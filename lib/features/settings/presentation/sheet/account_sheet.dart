@@ -18,7 +18,9 @@ import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../update/data/update_checker.dart';
+import '../../../update/domain/update_models.dart';
 import '../../../update/presentation/providers/update_providers.dart';
+import '../../../update/presentation/widgets/version_line.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/audio_quality_provider.dart';
 import 'sheet_route.dart';
@@ -207,7 +209,7 @@ class AccountPage extends ConsumerWidget {
               ),
             ],
           ),
-        const Center(child: _VersionLine()),
+        const Center(child: VersionLine()),
       ],
     );
   }
@@ -1124,11 +1126,12 @@ class AboutSettingsPage extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: _VersionLine(),
+                child: VersionLine(showBuild: true),
               ),
             ),
           ],
         ),
+        if (!kIsWeb) const _UpdateChannelSettings(),
         SettingsGroup(
           header: 'ライセンス・帰属表示',
           footer: '最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。',
@@ -1171,18 +1174,203 @@ class AboutSettingsPage extends StatelessWidget {
 // 共通
 // ---------------------------------------------------------------------------
 
-/// バージョン表示行。取得できない場合は何も出さない。
-class _VersionLine extends ConsumerWidget {
-  const _VersionLine();
+/// アップデートの受け取り方の切替と認証情報の入力。
+///
+/// 表示ラベルは中立なものだけを使う。認証情報は secure storage に
+/// 保存し、ここでは保存済みかどうかとユーザー名だけを表示する。
+class _UpdateChannelSettings extends ConsumerStatefulWidget {
+  const _UpdateChannelSettings();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final info = ref.watch(packageInfoProvider).value;
-    if (info == null) return const SizedBox.shrink();
-    return Text(
-      'Kotone バージョン ${info.version} (beta)',
-      key: const Key('settings_version_line'),
-      style: const TextStyle(fontSize: 12.5, color: Colors.white60),
+  ConsumerState<_UpdateChannelSettings> createState() =>
+      _UpdateChannelSettingsState();
+}
+
+class _UpdateChannelSettingsState
+    extends ConsumerState<_UpdateChannelSettings> {
+  final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  bool _hasSavedCredential = false;
+  bool _saving = false;
+  String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadCredential());
+  }
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCredential() async {
+    final credential = await ref
+        .read(updateChannelStoreProvider)
+        .loadCredential();
+    if (!mounted || credential == null) return;
+    setState(() {
+      _hasSavedCredential = true;
+      if (_usernameController.text.isEmpty) {
+        _usernameController.text = credential.username;
+      }
+    });
+  }
+
+  Future<void> _saveCredential() async {
+    final credential = UpdateCredential(
+      username: _usernameController.text.trim(),
+      password: _passwordController.text,
+    );
+    if (!credential.isValid) {
+      setState(() => _message = 'ユーザー名とパスワードを入力してください');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _message = null;
+    });
+    try {
+      await ref.read(updateChannelStoreProvider).saveCredential(credential);
+      if (!mounted) return;
+      setState(() {
+        _hasSavedCredential = true;
+        _passwordController.clear();
+        _message = '保存しました';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _message = '保存できませんでした');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _clearCredential() async {
+    try {
+      await ref.read(updateChannelStoreProvider).clearCredential();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _hasSavedCredential = false;
+      _usernameController.clear();
+      _passwordController.clear();
+      _message = '削除しました';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final channel = ref.watch(updateChannelProvider);
+    final isEarly = channel == UpdateChannel.early;
+    return SettingsGroup(
+      header: 'アップデート',
+      footer: isEarly
+          ? '案内された認証情報を入力すると、新しいバージョンを早めに受け取れます。認証できない場合は通常の受け取り方で確認します。'
+          : '新しいバージョンが公開されたときに通知します。',
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const Key('update_channel_standard_chip'),
+                  label: const Text('通常'),
+                  selected: !isEarly,
+                  onSelected: (selected) {
+                    if (!selected) return;
+                    unawaited(
+                      ref
+                          .read(updateChannelProvider.notifier)
+                          .setChannel(UpdateChannel.standard),
+                    );
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('update_channel_early_chip'),
+                  label: const Text('早めに受け取る'),
+                  selected: isEarly,
+                  onSelected: (selected) {
+                    if (!selected) return;
+                    unawaited(
+                      ref
+                          .read(updateChannelProvider.notifier)
+                          .setChannel(UpdateChannel.early),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (isEarly)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const Key('update_credential_username_field'),
+                  controller: _usernameController,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'ユーザー名',
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('update_credential_password_field'),
+                  controller: _passwordController,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: 'パスワード',
+                    hintText: _hasSavedCredential ? '保存済み' : null,
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    FilledButton(
+                      key: const Key('update_credential_save_btn'),
+                      onPressed: _saving
+                          ? null
+                          : () => unawaited(_saveCredential()),
+                      child: const Text('保存'),
+                    ),
+                    if (_hasSavedCredential) ...[
+                      const SizedBox(width: 8),
+                      TextButton(
+                        key: const Key('update_credential_clear_btn'),
+                        onPressed: () => unawaited(_clearCredential()),
+                        child: const Text('認証情報を削除'),
+                      ),
+                    ],
+                  ],
+                ),
+                if (_message != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _message!,
+                    key: const Key('update_credential_message'),
+                    style: const TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

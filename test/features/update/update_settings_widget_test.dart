@@ -1,0 +1,109 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
+import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
+import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
+import 'package:ytm_lyrics_ios/features/update/presentation/widgets/version_line.dart';
+
+class _FakeCredentialStore implements UpdateCredentialStore {
+  UpdateCredential? credential;
+
+  @override
+  Future<UpdateCredential?> load() async => credential;
+
+  @override
+  Future<void> save(UpdateCredential value) async {
+    credential = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    credential = null;
+  }
+}
+
+Widget _harness(Widget child, _FakeCredentialStore credentialStore) {
+  return ProviderScope(
+    overrides: [
+      packageInfoProvider.overrideWith(
+        (ref) async => PackageInfo(
+          appName: 'Kotone',
+          packageName: 'io.github.hisame1119.ytm_lyrics',
+          version: '0.2.0',
+          buildNumber: '123',
+          buildSignature: '',
+        ),
+      ),
+      updateChannelStoreProvider.overrideWith(
+        (ref) => UpdateChannelStore(credentialStore: credentialStore),
+      ),
+    ],
+    child: MaterialApp(home: Scaffold(body: child)),
+  );
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('バージョンとビルド番号を分けて表示する', (tester) async {
+    await tester.pumpWidget(
+      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
+    expect(find.text('ビルド 123'), findsOneWidget);
+  });
+
+  testWidgets('詳細表示でなければビルド番号を出さない', (tester) async {
+    await tester.pumpWidget(
+      _harness(const VersionLine(), _FakeCredentialStore()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
+    expect(find.text('ビルド 123'), findsNothing);
+  });
+
+  testWidgets('受け取り方は中立ラベルで切り替え、認証情報を保存できる', (tester) async {
+    final credentialStore = _FakeCredentialStore();
+    await tester.pumpWidget(
+      _harness(const AboutSettingsPage(), credentialStore),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
+    expect(find.text('ビルド 123'), findsOneWidget);
+    expect(find.text('通常'), findsOneWidget);
+    expect(find.text('早めに受け取る'), findsOneWidget);
+    expect(find.textContaining('stable'), findsNothing);
+    expect(find.textContaining('dev'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('update_channel_early_chip')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('update_credential_username_field')),
+      'user',
+    );
+    await tester.enterText(
+      find.byKey(const Key('update_credential_password_field')),
+      'pass',
+    );
+    await tester.ensureVisible(
+      find.byKey(const Key('update_credential_save_btn')),
+    );
+    await tester.tap(find.byKey(const Key('update_credential_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(credentialStore.credential?.username, 'user');
+    expect(credentialStore.credential?.password, 'pass');
+    expect(find.text('保存しました'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(updateChannelKey), UpdateChannel.early.name);
+  });
+}
