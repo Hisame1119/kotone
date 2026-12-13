@@ -56,11 +56,10 @@ String downloadPageUrlFor(UpdateChannel channel) =>
 ///
 /// 認証失敗（401 / 403）は例外として投げ、呼び出し側で通常の
 /// 判定へ戻す。それ以外の取得失敗も例外でよい。
-typedef LatestVersionFetcher =
-    Future<LatestVersion?> Function(
-      UpdateChannel channel,
-      UpdateCredential? credential,
-    );
+typedef LatestVersionFetcher = Future<LatestVersion?> Function(
+  UpdateChannel channel,
+  UpdateCredential? credential,
+);
 
 /// 起動時のアップデート確認。
 ///

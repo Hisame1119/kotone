@@ -1364,10 +1364,7 @@ class _UpdateChannelSettingsState
                   Text(
                     _message!,
                     key: const Key('update_credential_message'),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white60,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                 ],
               ],

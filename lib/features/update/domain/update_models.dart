@@ -29,20 +29,14 @@ class UpdateCredential {
   String get authorizationHeader =>
       'Basic ${base64Encode(utf8.encode('$username:$password'))}';
 
-  Map<String, String> toJson() => {
-    'username': username,
-    'password': password,
-  };
+  Map<String, String> toJson() => {'username': username, 'password': password};
 
   static UpdateCredential? tryParse(Object? json) {
     if (json is! Map) return null;
     final username = json['username'];
     final password = json['password'];
     if (username is! String || password is! String) return null;
-    final credential = UpdateCredential(
-      username: username,
-      password: password,
-    );
+    final credential = UpdateCredential(username: username, password: password);
     return credential.isValid ? credential : null;
   }
 }

@@ -69,9 +69,7 @@ void main() {
   group('UpdateChannelStore', () {
     test('初期値は通常で、選択を保存・読み戻しできる', () async {
       SharedPreferences.setMockInitialValues({});
-      final store = UpdateChannelStore(
-        credentialStore: _FakeCredentialStore(),
-      );
+      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
       expect(await store.loadChannel(), UpdateChannel.standard);
       await store.saveChannel(UpdateChannel.early);
       expect(await store.loadChannel(), UpdateChannel.early);
@@ -79,17 +77,13 @@ void main() {
 
     test('不正な保存値は通常として扱う', () async {
       SharedPreferences.setMockInitialValues({updateChannelKey: 'unknown'});
-      final store = UpdateChannelStore(
-        credentialStore: _FakeCredentialStore(),
-      );
+      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
       expect(await store.loadChannel(), UpdateChannel.standard);
     });
 
     test('認証情報を保存・読み戻し・削除できる', () async {
       SharedPreferences.setMockInitialValues({});
-      final store = UpdateChannelStore(
-        credentialStore: _FakeCredentialStore(),
-      );
+      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
       expect(await store.loadCredential(), isNull);
       await store.saveCredential(_credential);
       final loaded = await store.loadCredential();
@@ -284,10 +278,7 @@ void main() {
         channelStore: _storeWithCredential(),
         fetcher: (_, _) async => null,
       );
-      expect(
-        await checker.consumeUpdateReport(currentBuildNumber: 21),
-        isTrue,
-      );
+      expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getInt(earlyLastSeenBuildKey), 21);
       expect(prefs.getInt(lastSeenBuildKey), 10);
@@ -302,10 +293,7 @@ void main() {
         ),
         fetcher: (_, _) async => null,
       );
-      expect(
-        await checker.consumeUpdateReport(currentBuildNumber: 21),
-        isTrue,
-      );
+      expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getInt(lastSeenBuildKey), 21);
       expect(prefs.getInt(earlyLastSeenBuildKey), isNull);
