@@ -50,6 +50,9 @@ jobs:
 
     env:
       HAS_SIGNING_SECRETS: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' && secrets.PROVISIONING_PROFILE_BASE64 != '' && secrets.EXPORT_OPTIONS_PLIST != '' }}
+      # タグビルドだけが通常配布物。タグ以外は平文 artifact を公開しない。
+      IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository
@@ -66,10 +69,24 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Read display version from pubspec
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::pubspec.yaml から表示バージョンを読めませんでした。"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::タグ $GITHUB_REF_NAME が pubspec の表示バージョン v$version と一致しません。"
+            exit 1
+          fi
+          echo "DISPLAY_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Display version: $version (build ${GITHUB_RUN_NUMBER})"
+
       - name: Build unsigned iOS app (SideStore / AltStore)
         if: env.HAS_SIGNING_SECRETS != 'true'
         run: |
-          flutter build ios --release --no-codesign --build-name="0.1.${GITHUB_RUN_NUMBER}" --build-number="${GITHUB_RUN_NUMBER}"
+          flutter build ios --release --no-codesign --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}"
           mkdir -p Payload dist
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -r -y dist/ytm-lyrics-ios-unsigned.ipa Payload
@@ -104,7 +121,7 @@ jobs:
       - name: Build signed iOS IPA
         if: env.HAS_SIGNING_SECRETS == 'true'
         run: |
-          flutter build ipa --release --build-name="0.1.${GITHUB_RUN_NUMBER}" --build-number="${GITHUB_RUN_NUMBER}" --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
+          flutter build ipa --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" --export-options-plist="$RUNNER_TEMP/ExportOptions.plist"
           mkdir -p dist
           cp build/ios/ipa/*.ipa dist/ytm-lyrics-ios-signed.ipa
 
@@ -114,11 +131,40 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/ExportOptions.plist" "$HOME/Library/MobileDevice/Provisioning Profiles/profile.mobileprovision"
 
-      - name: Upload IPA artifact
+      # タグ以外のビルドは平文で公開しない。パスフレーズがあれば
+      # 暗号化してから artifact にし、なければ artifact 自体を出さない。
+      # 復号: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in <file>.enc -out <file>
+      - name: Encrypt non-release IPA artifact
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          for f in dist/*.ipa; do
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+              -pass env:ARTIFACT_PASSPHRASE -in "$f" -out "$f.enc"
+            rm -f "$f"
+          done
+
+      - name: Skip plaintext artifact for non-release build
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE != 'true'
+        run: |
+          echo "::warning::ARTIFACT_PASSPHRASE が未設定のため、タグ以外のビルドの artifact は公開しません。"
+          rm -rf dist
+
+      - name: Upload IPA artifact (release tag)
+        if: env.IS_RELEASE_TAG == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ytm-lyrics-ios-ipa
           path: dist/*.ipa
+          if-no-files-found: error
+
+      - name: Upload encrypted IPA artifact (non-release)
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ytm-lyrics-ios-ipa-encrypted
+          path: dist/*.ipa.enc
           if-no-files-found: error
 
       - name: Attach IPA to GitHub Release on tag push
@@ -137,6 +183,9 @@ jobs:
 
     env:
       HAS_ANDROID_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+      # タグビルドだけが通常配布物。タグ以外は平文 artifact を公開しない。
+      IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository
@@ -158,6 +207,20 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Read display version from pubspec
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::pubspec.yaml から表示バージョンを読めませんでした。"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::タグ $GITHUB_REF_NAME が pubspec の表示バージョン v$version と一致しません。"
+            exit 1
+          fi
+          echo "DISPLAY_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Display version: $version (build ${GITHUB_RUN_NUMBER})"
 
       - name: Require Android release signing on non-PR builds
         if: github.event_name != 'pull_request' && env.HAS_ANDROID_SIGNING != 'true'
@@ -186,7 +249,7 @@ jobs:
 
       - name: Build release Android APK
         run: |
-          flutter build apk --release --build-name="0.1.${GITHUB_RUN_NUMBER}" --build-number="${GITHUB_RUN_NUMBER}"
+          flutter build apk --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}"
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/ytm-lyrics.apk
 
@@ -256,13 +319,42 @@ jobs:
         run: |
           rm -f android/key.properties "$RUNNER_TEMP/ytm-lyrics-release.jks"
 
-      - name: Upload APK artifact
+      # タグ以外のビルドは平文で公開しない（iOS と同じ扱い）。
+      - name: Encrypt non-release APK artifact
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          for f in dist/ytm-lyrics.apk dist/metadata-android.json; do
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+              -pass env:ARTIFACT_PASSPHRASE -in "$f" -out "$f.enc"
+            rm -f "$f"
+          done
+
+      - name: Skip plaintext artifact for non-release build
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE != 'true'
+        run: |
+          echo "::warning::ARTIFACT_PASSPHRASE が未設定のため、タグ以外のビルドの artifact は公開しません。"
+          rm -rf dist
+
+      - name: Upload APK artifact (release tag)
+        if: env.IS_RELEASE_TAG == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ytm-lyrics-android-apk
           path: |
             dist/ytm-lyrics.apk
             dist/metadata-android.json
+          if-no-files-found: error
+
+      - name: Upload encrypted APK artifact (non-release)
+        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ytm-lyrics-android-apk-encrypted
+          path: |
+            dist/ytm-lyrics.apk.enc
+            dist/metadata-android.json.enc
           if-no-files-found: error
 
       - name: Attach APK to GitHub Release on tag push

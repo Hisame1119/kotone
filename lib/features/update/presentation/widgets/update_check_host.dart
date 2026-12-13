@@ -83,12 +83,15 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       if (dontShowAgain) {
         // 記憶に失敗してもダウンロード遷移は止めない。
         try {
-          await checker.recordDismissed(latest.buildNumber);
+          await checker.recordDismissed(
+            latest.buildNumber,
+            channel: latest.channel,
+          );
         } catch (_) {}
       }
       if (download == true) {
         await launchUrl(
-          Uri.parse(downloadPageUrl),
+          Uri.parse(downloadPageUrlFor(latest.channel)),
           mode: LaunchMode.externalApplication,
         );
       }

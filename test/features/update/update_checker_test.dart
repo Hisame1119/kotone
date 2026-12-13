@@ -99,7 +99,7 @@ void main() {
 
   group('UpdateChecker', () {
     UpdateChecker checkerReturning(LatestVersion? latest) {
-      return UpdateChecker(dio: Dio(), fetcher: () async => latest);
+      return UpdateChecker(dio: Dio(), fetcher: (_, _) async => latest);
     }
 
     const latest39 = LatestVersion(
@@ -125,7 +125,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final checker = UpdateChecker(
         dio: Dio(),
-        fetcher: () async => throw Exception('offline'),
+        fetcher: (_, _) async => throw Exception('offline'),
       );
       final result = await checker.check(currentBuildNumber: 38);
       expect(result, isNull);
@@ -151,7 +151,7 @@ void main() {
 
   group('consumeUpdateReport', () {
     UpdateChecker checker() =>
-        UpdateChecker(dio: Dio(), fetcher: () async => null);
+        UpdateChecker(dio: Dio(), fetcher: (_, _) async => null);
 
     test('初回インストールでは出さず、現在ビルドを記録する', () async {
       SharedPreferences.setMockInitialValues({});
