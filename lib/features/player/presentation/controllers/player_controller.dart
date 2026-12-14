@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
@@ -50,6 +51,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   CancelToken? _activeCancelToken;
   int _playbackGeneration = 0;
+
+  /// 再生履歴へ記録済みの再生世代（同じ再生の回復・再開で二重記録しない）。
+  int _historyRecordedGeneration = -1;
   int _streamRecoveryAttempts = 0;
   int _lastStatePositionSyncMs = -1000;
   int _expectedDurationMs = 0;
@@ -103,6 +107,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final isError = backendState.status == PlayerPlaybackStatus.error;
       if (backendState.status == PlayerPlaybackStatus.playing || isError) {
         _awaitingInitialPlayback = false;
+      }
+      if (backendState.status == PlayerPlaybackStatus.playing) {
+        _maybeRecordPlaybackHistory();
       }
       final keepInitialLoading =
           _awaitingInitialPlayback &&
@@ -1133,6 +1140,29 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state = state.copyWith(isLoadingRelated: false);
       }
     }
+  }
+
+  /// 音が出始めた時点で、YouTube Music の再生履歴へ 1 再生 1 回だけ記録する。
+  /// ログイン中・設定オン・オンライン再生（ダウンロード済みのオフライン再生は
+  /// 除く）のときのみ。同じ再生の一時停止・再開・ストリーム再取得では
+  /// 記録しない（リピート再生は新しい再生として記録される）。失敗しても再生には影響させない。
+  void _maybeRecordPlaybackHistory() {
+    if (_historyRecordedGeneration == _playbackGeneration) return;
+    final track = state.currentTrack;
+    // オフライン再生と、ローカル音源を直接指定した再生（デモ等）は対象外。
+    if (track == null || _isPlayingOfflineTrack || _activeOverrideUrl != null) {
+      return;
+    }
+    _historyRecordedGeneration = _playbackGeneration;
+    // ログイン状態はクライアント側で確認する（未ログインなら何もしない）。
+    final api = _api;
+    final settings = ref.read(playbackHistoryProvider.notifier);
+    unawaited(() async {
+      try {
+        if (!await settings.isEnabledAfterLoad()) return;
+        await api.recordPlaybackHistory(track.videoId);
+      } catch (_) {}
+    }());
   }
 
   /// ストリームを取り直して同じ位置から再開する。

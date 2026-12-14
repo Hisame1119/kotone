@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -33,9 +34,26 @@ abstract interface class YtmApiClient {
     CancelToken? cancelToken,
   });
 
+  /// 楽曲一覧（プレイリスト・アルバム等）を全ページ取得する。
   Future<List<YtmTrack>> fetchBrowseTracks(
     String browseId, {
     String? params,
+    CancelToken? cancelToken,
+  });
+
+  /// 楽曲一覧を、最初のページから順に累積で流す（先頭ページを先に表示し、
+  /// 続きを後から足すため）。
+  Stream<List<YtmTrack>> watchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  });
+
+  /// ログイン中のアカウントの YouTube Music 再生履歴に [videoId] を
+  /// 記録する（Recap の集計元）。記録できたら true。失敗は例外にせず
+  /// false を返す（キャンセルのみ再送出）。
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
     CancelToken? cancelToken,
   });
 
@@ -357,23 +375,180 @@ class YtmInnerTubeClient implements YtmApiClient {
   }
 
   @override
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    // Web 版はプロキシ経由で Cookie を直接送れないため対象外。
+    if (_isWeb || videoId.trim().isEmpty || !_hasUsableCredentials()) {
+      return false;
+    }
+    final creds = _credentialsProvider!.call()!;
+    try {
+      // 認証済み WEB_REMIX の player 応答に、このアカウント用の
+      // 再生記録 URL（playbackTracking.videostatsPlaybackUrl）が入る。
+      final json = await _postWebRemix(
+        'player',
+        body: {'videoId': videoId, 'contentCheckOk': true, 'racyCheckOk': true},
+        cancelToken: cancelToken,
+      );
+      final baseUrl = YtmInnerTubeParser.extractPlaybackStatsUrl(json);
+      final target = buildPlaybackStatsUri(baseUrl, cpn: _generateCpn());
+      if (target == null) {
+        DeviceLog.write('history', 'no tracking url');
+        return false;
+      }
+      await _dio.getUri<void>(
+        target,
+        options: Options(
+          headers: {
+            ...SapisidHashGenerator.buildAuthHeaders(
+              credentials: creds,
+              isWeb: false,
+            ),
+            'User-Agent': webRemixUserAgent,
+            'Origin': 'https://music.youtube.com',
+            'Referer': 'https://music.youtube.com/',
+          },
+          responseType: ResponseType.bytes,
+          // リダイレクト先へ Cookie・認証ヘッダーを渡さない（許可リストは
+          // 最初の URL にしか効かないため、30x は失敗扱い）。
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 300,
+        ),
+        cancelToken: cancelToken,
+      );
+      DeviceLog.write('history', 'recorded');
+      return true;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      DeviceLog.write(
+        'history',
+        'failed status=${e.response?.statusCode} type=${e.type.name}',
+      );
+      return false;
+    } catch (e) {
+      DeviceLog.write('history', 'failed error=${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// 再生記録 URL に公式クライアントと同じ追加パラメータを付ける。
+  /// Cookie を送るため、https の YouTube ドメイン以外は拒否する。
+  @visibleForTesting
+  static Uri? buildPlaybackStatsUri(String? baseUrl, {required String cpn}) {
+    if (baseUrl == null || baseUrl.isEmpty) return null;
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.scheme != 'https') return null;
+    if (uri.userInfo.isNotEmpty || (uri.hasPort && uri.port != 443)) {
+      return null;
+    }
+    final host = uri.host.toLowerCase();
+    if (host != 'youtube.com' && !host.endsWith('.youtube.com')) return null;
+    final separator = baseUrl.contains('?') ? '&' : '?';
+    return Uri.parse(
+      '$baseUrl${separator}ver=2&c=WEB_REMIX&cpn=${Uri.encodeQueryComponent(cpn)}',
+    );
+  }
+
+  static const String _cpnAlphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+  /// 再生セッション識別子（client playback nonce、16 文字）。
+  static String _generateCpn() {
+    final random = Random.secure();
+    return String.fromCharCodes(
+      List.generate(
+        16,
+        (_) => _cpnAlphabet.codeUnitAt(random.nextInt(_cpnAlphabet.length)),
+      ),
+    );
+  }
+
+  /// 楽曲一覧の取得上限（曲数・ページ数）。巨大なプレイリストで
+  /// 際限なく取得し続けないための安全弁。
+  static const int maxBrowseTracks = 5000;
+  static const int maxBrowsePages = 60;
+
+  @override
   Future<List<YtmTrack>> fetchBrowseTracks(
     String browseId, {
     String? params,
     CancelToken? cancelToken,
   }) async {
-    if (browseId.trim().isEmpty) {
-      return const [];
+    var tracks = const <YtmTrack>[];
+    await for (final page in watchBrowseTracks(
+      browseId,
+      params: params,
+      cancelToken: cancelToken,
+    )) {
+      tracks = page;
     }
+    return tracks;
+  }
+
+  @override
+  Stream<List<YtmTrack>> watchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) {
+    if (browseId.trim().isEmpty) {
+      return Stream.value(const []);
+    }
+    return _watchPagedBrowseTracks({
+      'browseId': browseId,
+      if (params != null && params.isNotEmpty) 'params': params,
+    }, cancelToken: cancelToken);
+  }
+
+  /// 最初のページを取得して流し、棚の continuation を辿って続きを
+  /// 累積で流す。続きの取得に失敗した場合はそこまでで打ち切る
+  /// （先頭ページの失敗だけを呼び出し側へ伝える）。
+  ///
+  /// [strict] では続きの取得失敗も例外として伝える（キャッシュへ書く
+  /// いいね一覧が、部分結果を完全な結果として保存しないため）。
+  Stream<List<YtmTrack>> _watchPagedBrowseTracks(
+    Map<String, dynamic> body, {
+    CancelToken? cancelToken,
+    bool strict = false,
+  }) async* {
     final json = await _postWebRemix(
       'browse',
-      body: {
-        'browseId': browseId,
-        if (params != null && params.isNotEmpty) 'params': params,
-      },
+      body: body,
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseBrowseTracks(json);
+    final tracks = [...YtmInnerTubeParser.parseBrowseTracks(json)];
+    yield List.unmodifiable(tracks);
+
+    var token = YtmInnerTubeParser.extractBrowseTracksContinuation(json);
+    final seenTokens = <String>{};
+    var pages = 1;
+    while (token != null &&
+        tracks.length < maxBrowseTracks &&
+        pages < maxBrowsePages &&
+        seenTokens.add(token)) {
+      final ({List<YtmTrack> tracks, String? continuation}) page;
+      try {
+        final next = await _postWebRemix(
+          'browse',
+          body: {'continuation': token},
+          cancelToken: cancelToken,
+        );
+        page = YtmInnerTubeParser.parseBrowseTracksContinuation(next);
+      } on DioException catch (e) {
+        if (strict || e.type == DioExceptionType.cancel) rethrow;
+        return;
+      } catch (_) {
+        if (strict) rethrow;
+        return;
+      }
+      if (page.tracks.isEmpty) return;
+      tracks.addAll(page.tracks);
+      pages++;
+      yield List.unmodifiable(tracks);
+      token = page.continuation;
+    }
   }
 
   @override
@@ -1136,12 +1311,15 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
-    final json = await _postWebRemix(
-      'browse',
-      body: const {'browseId': 'FEmusic_liked_videos'},
+    var tracks = const <YtmTrack>[];
+    await for (final page in _watchPagedBrowseTracks(
+      const {'browseId': 'FEmusic_liked_videos'},
       cancelToken: cancelToken,
-    );
-    return YtmInnerTubeParser.parseBrowseTracks(json);
+      strict: true,
+    )) {
+      tracks = page;
+    }
+    return tracks;
   }
 
   @override

@@ -4550,10 +4550,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ),
         );
 
+        // 条件付きの子（ミニバー）の出入りで後続の要素が作り直されると、
+        // ドラッグ中のシートのヘッダー GestureDetector が破棄されて
+        // ジェスチャーが途切れる。キーで要素を固定する。
         return Stack(
           fit: StackFit.expand,
           children: [
             Positioned.fill(
+              key: const ValueKey('wide_drawer_scrim'),
               child: GestureDetector(
                 onTap: _closeDrawer,
                 child: ColoredBox(
@@ -4563,6 +4567,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ),
             if (fullMiniOpacity > 0.01)
               Positioned(
+                key: const ValueKey('wide_drawer_full_mini'),
                 left: 0,
                 right: 0,
                 top: safePadding.top,
@@ -4573,6 +4578,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             Positioned(
+              key: const ValueKey('wide_drawer_sheet'),
               left: 0,
               right: 0,
               top: fullTop,
