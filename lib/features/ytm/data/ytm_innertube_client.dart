@@ -91,8 +91,7 @@ class YtmInnerTubeClient implements YtmApiClient {
     Duration? attemptTimeout,
   }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
        _anonymousTimeout = anonymousTimeout ?? anonymousResolveTimeout,
-       _anonymousAttemptTimeout =
-           attemptTimeout ?? anonymousAttemptTimeout,
+       _anonymousAttemptTimeout = attemptTimeout ?? anonymousAttemptTimeout,
        _dio = dio ?? Dio(),
        _isWeb = isWeb ?? kIsWeb,
        _isIos =
@@ -457,9 +456,9 @@ class YtmInnerTubeClient implements YtmApiClient {
     // visitorData や残り時間は解決単位の値として持ち、同時解決
     // （再生とダウンロード）で競合させない。
     final resolution = _AnonymousResolution(
-      totalTimeout: _anonymousTimeout,
-      attemptTimeout: _anonymousAttemptTimeout,
-      outerCancelToken: cancelToken,
+      _totalTimeout: _anonymousTimeout,
+      _attemptTimeout: _anonymousAttemptTimeout,
+      _outerCancelToken: cancelToken,
       visitorData: _playerVisitorData,
     );
     DioException? iosError;
@@ -824,8 +823,7 @@ class YtmInnerTubeClient implements YtmApiClient {
       // OK 以外の playability status は再生不可系として分類する
       // （UNPLAYABLE、LOGIN_REQUIRED 等）。status が無い応答や
       // OK だが format が無い応答は再生不可系に含めない。
-      final playabilityUnavailable =
-          statusName != null && statusName != 'OK';
+      final playabilityUnavailable = statusName != null && statusName != 'OK';
       if (playabilityUnavailable) {
         // 不可応答の visitorData は取り込まず、後段の前に再取得させる。
         _invalidatePlayerVisitorData(resolution, visitorData);
@@ -930,7 +928,11 @@ class YtmInnerTubeClient implements YtmApiClient {
         : mimeType.split(';').first.trim();
     debugPrint(
       '[ytm-stream] route=$route outcome=$outcome status=$safeStatus '
-      'vd=${visitorDataPresent == null ? '-' : visitorDataPresent ? 'present' : 'absent'} '
+      'vd=${visitorDataPresent == null
+          ? '-'
+          : visitorDataPresent
+          ? 'present'
+          : 'absent'} '
       'mime=$mimeCategory elapsedMs=${resolution.elapsed.inMilliseconds}',
     );
   }
@@ -942,9 +944,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// 認証済みセッションの visitorData は流用しない。取得に失敗しても
   /// 再生解決自体は諦めず、visitorData なしで続行する。再生不可で
   /// 無効化された場合は後段の前に再取得を試みる。
-  Future<void> _ensurePlayerVisitorData(
-    _AnonymousResolution resolution,
-  ) async {
+  Future<void> _ensurePlayerVisitorData(_AnonymousResolution resolution) async {
     final current = resolution.visitorData;
     if (current != null && current.isNotEmpty) {
       return;
@@ -1184,14 +1184,11 @@ class _AnonymousAttemptTimeout implements Exception {
 /// 解決単位の visitorData を持ち、同時解決で共有しない。
 class _AnonymousResolution {
   _AnonymousResolution({
-    required Duration totalTimeout,
-    required Duration attemptTimeout,
-    required CancelToken? outerCancelToken,
+    required this._totalTimeout,
+    required this._attemptTimeout,
+    required this._outerCancelToken,
     required this.visitorData,
-  }) : _totalTimeout = totalTimeout,
-       _attemptTimeout = attemptTimeout,
-       _outerCancelToken = outerCancelToken,
-       _stopwatch = Stopwatch()..start();
+  }) : _stopwatch = Stopwatch()..start();
 
   final Duration _totalTimeout;
   final Duration _attemptTimeout;

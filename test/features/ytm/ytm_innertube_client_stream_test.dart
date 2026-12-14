@@ -1155,9 +1155,7 @@ void main() {
           return _playableAudioResponse('producer');
         }
         return _statusResponse(
-          client['clientName'] == 'VISIONOS'
-              ? 'LOGIN_REQUIRED'
-              : 'UNPLAYABLE',
+          client['clientName'] == 'VISIONOS' ? 'LOGIN_REQUIRED' : 'UNPLAYABLE',
         );
       });
 
@@ -1266,58 +1264,55 @@ void main() {
     },
   );
 
-  test(
-    'alternative search runs only after IOS_PRODUCER also fails',
-    () async {
-      final events = <String>[];
-      final adapter = _PlayerTestAdapter((options, body) {
-        if (options.path.contains('browse')) {
-          return {
-            'responseContext': {'visitorData': 'vd_alt_order'},
-          };
-        }
-        if (options.path.contains('search')) {
-          events.add('search');
-          return _searchResponse([
-            _searchItem(
-              videoId: 'mv_fortune',
-              title: 'fortune / はしメロ：Music Video',
-              artist: 'はしメロ',
-              duration: '2:40',
-            ),
-          ]);
-        }
-        events.add('${body['videoId']}:${_clientNameOf(body)}');
-        if (body['videoId'] == 'mv_fortune') {
-          return _playableAudioResponse('mv_after_producer');
-        }
-        return _statusResponse('UNPLAYABLE');
-      });
+  test('alternative search runs only after IOS_PRODUCER also fails', () async {
+    final events = <String>[];
+    final adapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_alt_order'},
+        };
+      }
+      if (options.path.contains('search')) {
+        events.add('search');
+        return _searchResponse([
+          _searchItem(
+            videoId: 'mv_fortune',
+            title: 'fortune / はしメロ：Music Video',
+            artist: 'はしメロ',
+            duration: '2:40',
+          ),
+        ]);
+      }
+      events.add('${body['videoId']}:${_clientNameOf(body)}');
+      if (body['videoId'] == 'mv_fortune') {
+        return _playableAudioResponse('mv_after_producer');
+      }
+      return _statusResponse('UNPLAYABLE');
+    });
 
-      final client = YtmInnerTubeClient(
-        dio: Dio()..httpClientAdapter = adapter,
-        isWeb: false,
-      );
-      final info = await client.resolveAudioStream(
-        'atv_fortune',
-        track: const YtmTrack(
-          videoId: 'atv_fortune',
-          title: 'fortune',
-          artist: 'はしメロ',
-          durationSeconds: 160,
-        ),
-      );
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+    );
+    final info = await client.resolveAudioStream(
+      'atv_fortune',
+      track: const YtmTrack(
+        videoId: 'atv_fortune',
+        title: 'fortune',
+        artist: 'はしメロ',
+        durationSeconds: 160,
+      ),
+    );
 
-      expect(info?.url, contains('tag=mv_after_producer'));
-      expect(events, [
-        'atv_fortune:VISIONOS',
-        'atv_fortune:IOS',
-        'atv_fortune:IOS_PRODUCER',
-        'search',
-        'mv_fortune:VISIONOS',
-      ]);
-    },
-  );
+    expect(info?.url, contains('tag=mv_after_producer'));
+    expect(events, [
+      'atv_fortune:VISIONOS',
+      'atv_fortune:IOS',
+      'atv_fortune:IOS_PRODUCER',
+      'search',
+      'mv_fortune:VISIONOS',
+    ]);
+  });
 
   test('web IOS_PRODUCER keeps stream headers empty', () async {
     final adapter = _PlayerTestAdapter((options, body) {
@@ -1435,94 +1430,88 @@ void main() {
     expect(seenClients, ['VISIONOS', 'IOS']);
   });
 
-  test(
-    'deadline truncates the attempt and starts no later route',
-    () async {
-      final seenClients = <String>[];
-      CancelToken? visionOsToken;
-      final adapter = _PlayerTestAdapter((options, body) async {
-        if (options.path.contains('browse')) {
-          return {
-            'responseContext': {'visitorData': 'vd_deadline'},
-          };
-        }
-        final clientName = _clientNameOf(body);
-        seenClients.add(clientName);
-        if (clientName == 'VISIONOS') {
-          visionOsToken = options.cancelToken;
-          // 1 試行上限（10 秒）ではなく総上限の残りで切り詰められる
-          await Future<void>.delayed(const Duration(milliseconds: 300));
-          return _playableAudioResponse('too_late');
-        }
-        return _playableAudioResponse('later_should_not_run');
-      });
+  test('deadline truncates the attempt and starts no later route', () async {
+    final seenClients = <String>[];
+    CancelToken? visionOsToken;
+    final adapter = _PlayerTestAdapter((options, body) async {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_deadline'},
+        };
+      }
+      final clientName = _clientNameOf(body);
+      seenClients.add(clientName);
+      if (clientName == 'VISIONOS') {
+        visionOsToken = options.cancelToken;
+        // 1 試行上限（10 秒）ではなく総上限の残りで切り詰められる
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return _playableAudioResponse('too_late');
+      }
+      return _playableAudioResponse('later_should_not_run');
+    });
 
-      final client = YtmInnerTubeClient(
-        dio: Dio()..httpClientAdapter = adapter,
-        isWeb: false,
-        anonymousTimeout: const Duration(milliseconds: 60),
-        attemptTimeout: const Duration(seconds: 10),
-      );
-      final stopwatch = Stopwatch()..start();
-      final info = await client.resolveAudioStream('vid_deadline');
-      stopwatch.stop();
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      anonymousTimeout: const Duration(milliseconds: 60),
+      attemptTimeout: const Duration(seconds: 10),
+    );
+    final stopwatch = Stopwatch()..start();
+    final info = await client.resolveAudioStream('vid_deadline');
+    stopwatch.stop();
 
-      expect(info, isNull);
-      expect(seenClients, ['VISIONOS']);
-      expect(visionOsToken?.isCancelled, isTrue);
-      expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
-    },
-  );
+    expect(info, isNull);
+    expect(seenClients, ['VISIONOS']);
+    expect(visionOsToken?.isCancelled, isTrue);
+    expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
+  });
 
-  test(
-    'deadline during alternative search keeps the held IOS error',
-    () async {
-      final adapter = _PlayerTestAdapter((options, body) async {
-        if (options.path.contains('browse')) {
-          return {
-            'responseContext': {'visitorData': 'vd_deadline_alt'},
-          };
-        }
-        if (options.path.contains('search')) {
-          await Future<void>.delayed(const Duration(milliseconds: 300));
-          return _searchResponse(const []);
-        }
-        if (_clientNameOf(body) == 'IOS') {
-          return DioException(
-            requestOptions: options,
-            type: DioExceptionType.badResponse,
-            message: 'ios_http_error',
-          );
-        }
-        return _statusResponse('UNPLAYABLE');
-      });
+  test('deadline during alternative search keeps the held IOS error', () async {
+    final adapter = _PlayerTestAdapter((options, body) async {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_deadline_alt'},
+        };
+      }
+      if (options.path.contains('search')) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return _searchResponse(const []);
+      }
+      if (_clientNameOf(body) == 'IOS') {
+        return DioException(
+          requestOptions: options,
+          type: DioExceptionType.badResponse,
+          message: 'ios_http_error',
+        );
+      }
+      return _statusResponse('UNPLAYABLE');
+    });
 
-      final client = YtmInnerTubeClient(
-        dio: Dio()..httpClientAdapter = adapter,
-        isWeb: false,
-        anonymousTimeout: const Duration(milliseconds: 80),
-        attemptTimeout: const Duration(seconds: 10),
-      );
-      await expectLater(
-        client.resolveAudioStream(
-          'atv_fortune',
-          track: const YtmTrack(
-            videoId: 'atv_fortune',
-            title: 'fortune',
-            artist: 'はしメロ',
-            durationSeconds: 160,
-          ),
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      anonymousTimeout: const Duration(milliseconds: 80),
+      attemptTimeout: const Duration(seconds: 10),
+    );
+    await expectLater(
+      client.resolveAudioStream(
+        'atv_fortune',
+        track: const YtmTrack(
+          videoId: 'atv_fortune',
+          title: 'fortune',
+          artist: 'はしメロ',
+          durationSeconds: 160,
         ),
-        throwsA(
-          isA<DioException>().having(
-            (e) => e.message,
-            'message',
-            'ios_http_error',
-          ),
+      ),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.message,
+          'message',
+          'ios_http_error',
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 
   test('outer cancel during a route starts no later route', () async {
     final seenClients = <String>[];
