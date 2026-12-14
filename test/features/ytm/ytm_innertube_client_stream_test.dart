@@ -858,7 +858,8 @@ void main() {
         track: track,
       );
       expect(third, isNull);
-      expect(searchCount, 2);
+      // 動画検索で候補が再生できなければ、曲検索も試す
+      expect(searchCount, 3);
     },
   );
 
@@ -1557,6 +1558,75 @@ void main() {
     );
     expect(seenClients, ['VISIONOS']);
   });
+
+  test(
+    'songs search finds a same-title release when no video matches',
+    () async {
+      final searchedParams = <Object?>[];
+      final searchedQueries = <String>[];
+      final adapter = _PlayerTestAdapter((options, body) {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_anon'},
+          };
+        }
+        if (options.path.contains('search')) {
+          searchedParams.add(body['params']);
+          searchedQueries.add(body['query'] as String);
+          if (body['params'] == YtmSearchFilter.videos.params) {
+            // ファンのアップロード等、曲名が一致しない動画だけ
+            return _searchResponse([
+              _searchItem(
+                videoId: 'fan_upload',
+                title: 'AVID - SawanoHiroyuki[nZk]:mizuki ( Ending 86 )',
+                artist: 'ShiRo',
+                duration: '4:11',
+              ),
+            ]);
+          }
+          return _searchResponse([
+            _searchItem(
+              videoId: 'single_avid',
+              title: 'Avid（feat. mizuki）',
+              artist: 'SawanoHiroyuki[nZk]',
+              duration: '4:11',
+            ),
+          ]);
+        }
+        if (body['videoId'] == 'single_avid') {
+          return _playableAudioResponse('single');
+        }
+        return {
+          'playabilityStatus': {'status': 'UNPLAYABLE'},
+        };
+      });
+
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+      final info = await client.resolveAudioStream(
+        'atv_avid',
+        track: const YtmTrack(
+          videoId: 'atv_avid',
+          title: 'Avid（feat. mizuki）',
+          artist: 'SawanoHiroyuki[nZk]',
+          durationSeconds: 248,
+        ),
+      );
+
+      expect(info?.videoId, 'single_avid');
+      expect(searchedParams, [
+        YtmSearchFilter.videos.params,
+        YtmSearchFilter.songs.params,
+      ]);
+      // 曲検索は曲名だけ・全角括弧は空白（アーティストを足すと落ちるため）
+      expect(searchedQueries, [
+        'Avid（feat. mizuki） SawanoHiroyuki[nZk]',
+        'Avid feat. mizuki',
+      ]);
+    },
+  );
 }
 
 Map<String, dynamic> _searchItem({

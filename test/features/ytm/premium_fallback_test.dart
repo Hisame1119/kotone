@@ -15,14 +15,17 @@ class _FakePremiumResolver implements PremiumAudioResolver {
   final YtmStreamInfo? _result;
   int resolveCalls = 0;
   int warmUpCalls = 0;
+  final List<bool> lastResortFlags = [];
 
   @override
   Future<YtmStreamInfo?> resolve(
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     resolveCalls++;
+    lastResortFlags.add(lastResort);
     return _result;
   }
 
@@ -40,6 +43,7 @@ class _HangingPremiumResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     await cancelToken?.whenCancel;
     cancelled = true;
@@ -54,6 +58,10 @@ class _HangingPremiumResolver implements PremiumAudioResolver {
 }
 
 class _Adapter implements HttpClientAdapter {
+  _Adapter({this.unplayable = false});
+
+  /// true なら匿名の全経路が UNPLAYABLE を返す（Premium 限定曲の再現）。
+  final bool unplayable;
   final List<String> clients = [];
 
   @override
@@ -77,6 +85,17 @@ class _Adapter implements HttpClientAdapter {
     final clientName =
         ((body['context'] as Map)['client'] as Map)['clientName'] as String;
     clients.add(clientName);
+    if (unplayable) {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'playabilityStatus': {'status': 'UNPLAYABLE'},
+        }),
+        200,
+        headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        },
+      );
+    }
     return ResponseBody.fromString(
       jsonEncode({
         'playabilityStatus': {'status': 'OK'},
@@ -228,5 +247,88 @@ void main() {
     final info = await client.resolveAudioStream('vid1');
     expect(adapter.clients, ['VISIONOS']);
     expect(info!.url, contains('tag=anonymous'));
+  });
+
+  group('Premium 限定曲（匿名が全経路 UNPLAYABLE）の最後の手段', () {
+    test('iOS でも認証経路で解決する（第一候補には使わない）', () async {
+      final adapter = _Adapter(unplayable: true);
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      client.warmUpPremiumAudio();
+      final info = await client.resolveAudioStream('vid1');
+      expect(premium.warmUpCalls, 0);
+      expect(premium.resolveCalls, 1);
+      // 匿名の全経路を試した後に認証経路へ進む
+      expect(premium.lastResortFlags, [true]);
+      expect(adapter.clients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
+      expect(info!.url, contains('tag=premium'));
+    });
+
+    test('通常音質でも認証経路で解決する', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: false,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => false,
+        premiumResolver: premium,
+      );
+      final info = await client.resolveAudioStream('vid1');
+      expect(premium.resolveCalls, 1);
+      expect(info!.url, contains('tag=premium'));
+    });
+
+    test('高音質で第一候補として失敗済みなら二度試さない', () async {
+      final premium = _FakePremiumResolver(null);
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: false,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      expect(await client.resolveAudioStream('vid1'), isNull);
+      expect(premium.resolveCalls, 1);
+    });
+
+    test('allowPremium false（再生エラーからの回復）では使わない', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      expect(
+        await client.resolveAudioStream('vid1', allowPremium: false),
+        isNull,
+      );
+      expect(premium.resolveCalls, 0);
+    });
+
+    test('未ログインなら最後の手段を試さない', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => null,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      expect(await client.resolveAudioStream('vid1'), isNull);
+      expect(premium.resolveCalls, 0);
+    });
   });
 }
