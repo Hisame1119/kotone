@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_pro
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
@@ -20,6 +21,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 
 class _FakeYtmApiClient implements YtmApiClient {
   int resolveStreamCallCount = 0;
+  final List<String> historyCalls = [];
   final List<bool> allowPremiumCalls = [];
 
   /// 解決したストリームの有効期限（既定 6 時間後）。期限切れの再現用。
@@ -80,6 +82,15 @@ class _FakeYtmApiClient implements YtmApiClient {
     return [
       YtmShelf(title: 'Related For $browseId', items: [trackB]),
     ];
+  }
+
+  @override
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    historyCalls.add(videoId);
+    return true;
   }
 
   @override
@@ -377,6 +388,58 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isFalse);
     },
   );
+
+  group('再生履歴への記録', () {
+    test('再生開始で 1 再生 1 回だけ記録し、次の曲でまた記録する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+
+      // 一時停止→再開は同じ再生なので記録しない
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a', 'track_b']);
+    });
+
+    test('設定オフ（保存値）なら記録しない', () async {
+      SharedPreferences.setMockInitialValues({
+        'record_playback_history_v1': false,
+      });
+      final offContainer = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(offContainer.dispose);
+      final controller = offContainer.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(offContainer.read(playerControllerProvider).isPlaying, isTrue);
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('設定で切り替えると以降の再生に反映される', () async {
+      await container.read(playbackHistoryProvider.notifier).setEnabled(false);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+  });
 
   test('resuming a paused track with an expired URL re-resolves with Premium allowed', () async {
     final controller = container.read(playerControllerProvider.notifier);

@@ -115,6 +115,12 @@ class _WidgetTestYtmClient implements YtmApiClient {
   }
 
   @override
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => false;
+
+  @override
   Stream<List<YtmTrack>> watchBrowseTracks(
     String browseId, {
     String? params,

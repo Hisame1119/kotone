@@ -55,6 +55,12 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   }) async => const [];
 
   @override
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => false;
+
+  @override
   Stream<List<YtmTrack>> watchBrowseTracks(
     String browseId, {
     String? params,

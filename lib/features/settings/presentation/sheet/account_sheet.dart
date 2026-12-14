@@ -23,6 +23,7 @@ import '../../../update/presentation/providers/update_providers.dart';
 import '../../../update/presentation/widgets/version_line.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/audio_quality_provider.dart';
+import '../providers/playback_history_provider.dart';
 import 'sheet_route.dart';
 
 /// 表示中のアカウントシートのルート。二重表示の防止用。
@@ -614,6 +615,7 @@ class AudioSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final audioQuality = ref.watch(audioQualityProvider);
+    final recordHistory = ref.watch(playbackHistoryProvider);
     return _SheetPage(
       pageKey: const Key('settings_audio_page'),
       title: '再生と音質',
@@ -666,6 +668,22 @@ class AudioSettingsPage extends ConsumerWidget {
             ),
           ],
         ),
+        // Web 版は Cookie を直接送れないため記録しない（設定も出さない）。
+        if (!kIsWeb)
+          SettingsGroup(
+            header: '再生履歴',
+            footer: 'ログイン中にアプリで再生した曲を、YouTube Music の再生履歴（Recap の集計対象）に記録します。ダウンロード済みの曲のオフライン再生は記録しません。',
+            children: [
+              SettingsSwitchTile(
+                key: const Key('settings_playback_history_switch'),
+                title: '再生履歴に記録',
+                value: recordHistory,
+                onChanged: (value) => unawaited(
+                  ref.read(playbackHistoryProvider.notifier).setEnabled(value),
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }

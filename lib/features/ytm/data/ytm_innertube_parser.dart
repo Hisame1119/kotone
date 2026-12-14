@@ -179,6 +179,14 @@ class YtmInnerTubeParser {
     return tracks;
   }
 
+  /// 認証済み `player` 応答から再生記録 URL（履歴への記録先）を取り出す。
+  static String? extractPlaybackStatsUrl(Map<String, dynamic> json) {
+    final tracking = _asMap(json['playbackTracking']);
+    final stats = _asMap(tracking?['videostatsPlaybackUrl']);
+    final url = _asString(stats?['baseUrl'])?.trim();
+    return (url == null || url.isEmpty) ? null : url;
+  }
+
   /// `browse` の楽曲一覧の続き（2 ページ目以降）を取得するトークン。
   ///
   /// プレイリストは 1 ページ 100 曲で、棚の末尾の

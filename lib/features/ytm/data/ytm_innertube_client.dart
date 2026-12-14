@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -45,6 +46,14 @@ abstract interface class YtmApiClient {
   Stream<List<YtmTrack>> watchBrowseTracks(
     String browseId, {
     String? params,
+    CancelToken? cancelToken,
+  });
+
+  /// ログイン中のアカウントの YouTube Music 再生履歴に [videoId] を
+  /// 記録する（Recap の集計元）。記録できたら true。失敗は例外にせず
+  /// false を返す（キャンセルのみ再送出）。
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
     CancelToken? cancelToken,
   });
 
@@ -363,6 +372,90 @@ class YtmInnerTubeClient implements YtmApiClient {
       cancelToken: cancelToken,
     );
     return YtmInnerTubeParser.parseBrowseShelves(json);
+  }
+
+  @override
+  Future<bool> recordPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    // Web 版はプロキシ経由で Cookie を直接送れないため対象外。
+    if (_isWeb || videoId.trim().isEmpty || !_hasUsableCredentials()) {
+      return false;
+    }
+    final creds = _credentialsProvider!.call()!;
+    try {
+      // 認証済み WEB_REMIX の player 応答に、このアカウント用の
+      // 再生記録 URL（playbackTracking.videostatsPlaybackUrl）が入る。
+      final json = await _postWebRemix(
+        'player',
+        body: {'videoId': videoId, 'contentCheckOk': true, 'racyCheckOk': true},
+        cancelToken: cancelToken,
+      );
+      final baseUrl = YtmInnerTubeParser.extractPlaybackStatsUrl(json);
+      final target = buildPlaybackStatsUri(baseUrl, cpn: _generateCpn());
+      if (target == null) {
+        DeviceLog.write('history', 'no tracking url');
+        return false;
+      }
+      await _dio.getUri<void>(
+        target,
+        options: Options(
+          headers: {
+            ...SapisidHashGenerator.buildAuthHeaders(
+              credentials: creds,
+              isWeb: false,
+            ),
+            'User-Agent': webRemixUserAgent,
+            'Origin': 'https://music.youtube.com',
+            'Referer': 'https://music.youtube.com/',
+          },
+          responseType: ResponseType.bytes,
+        ),
+        cancelToken: cancelToken,
+      );
+      DeviceLog.write('history', 'recorded');
+      return true;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      DeviceLog.write(
+        'history',
+        'failed status=${e.response?.statusCode} type=${e.type.name}',
+      );
+      return false;
+    } catch (e) {
+      DeviceLog.write('history', 'failed error=${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// 再生記録 URL に公式クライアントと同じ追加パラメータを付ける。
+  /// Cookie を送るため、https の YouTube ドメイン以外は拒否する。
+  @visibleForTesting
+  static Uri? buildPlaybackStatsUri(String? baseUrl, {required String cpn}) {
+    if (baseUrl == null || baseUrl.isEmpty) return null;
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.scheme != 'https') return null;
+    final host = uri.host.toLowerCase();
+    if (host != 'youtube.com' && !host.endsWith('.youtube.com')) return null;
+    final separator = baseUrl.contains('?') ? '&' : '?';
+    return Uri.parse(
+      '$baseUrl${separator}ver=2&c=WEB_REMIX&cpn=${Uri.encodeQueryComponent(cpn)}',
+    );
+  }
+
+  static const String _cpnAlphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+  /// 再生セッション識別子（client playback nonce、16 文字）。
+  static String _generateCpn() {
+    final random = Random.secure();
+    return String.fromCharCodes(
+      List.generate(
+        16,
+        (_) => _cpnAlphabet.codeUnitAt(random.nextInt(_cpnAlphabet.length)),
+      ),
+    );
   }
 
   /// 楽曲一覧の取得上限（曲数・ページ数）。巨大なプレイリストで
