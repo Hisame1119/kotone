@@ -126,7 +126,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       lyricsSettingsProvider.select((s) => s.lowPowerMode),
     );
     final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
     final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);

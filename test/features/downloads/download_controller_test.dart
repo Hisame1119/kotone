@@ -104,6 +104,11 @@ class _FakeDownloadYtmClient implements YtmApiClient {
       const [];
 
   @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
       const [];
 

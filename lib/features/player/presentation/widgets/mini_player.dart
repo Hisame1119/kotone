@@ -32,12 +32,21 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    final track = ref.watch(
+    final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
+    // 何も再生していない時は最後に再生した曲（他の端末の曲を含む）を出す。
+    final candidate = ref.watch(
+      playerControllerProvider.select((s) => s.resumeCandidate),
+    );
+    final fromOtherDevice = ref.watch(
+      playerControllerProvider.select((s) => s.resumeFromOtherDevice),
+    );
+    final track = currentTrack ?? candidate;
     if (track == null) {
       return const SizedBox.shrink();
     }
+    final isCandidate = currentTrack == null;
 
     final isPlaying = ref.watch(
       playerControllerProvider.select((s) => s.isPlaying),
@@ -61,43 +70,70 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final controller = ref.read(playerControllerProvider.notifier);
     final overlay = ref.read(playerOverlayControllerProvider);
 
+    void playCandidate({required bool expand}) {
+      // 先に再生を始めてキューを入れる（曲が無いと全画面はすぐ閉じるため）。
+      unawaited(controller.playTrack(track));
+      if (expand) overlay.expand();
+    }
+
     return GestureDetector(
-      key: const Key('mini_player_active'),
+      key: Key(isCandidate ? 'mini_player_resume' : 'mini_player_active'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => overlay.expand(),
-      onVerticalDragUpdate: (details) {
-        overlay.dragUpdate(details.delta.dy, MediaQuery.sizeOf(context).height);
-      },
-      onVerticalDragEnd: (details) {
-        overlay.dragEnd(details.primaryVelocity ?? 0);
-      },
-      onHorizontalDragStart: (_) {
-        setState(() => _isDraggingX = true);
-      },
-      onHorizontalDragUpdate: (details) {
-        setState(() {
-          _dragOffsetX = (_dragOffsetX + details.delta.dx).clamp(-48.0, 48.0);
-        });
-      },
-      onHorizontalDragCancel: () {
-        setState(() {
-          _isDraggingX = false;
-          _dragOffsetX = 0.0;
-        });
-      },
-      onHorizontalDragEnd: (details) {
-        final vx = details.primaryVelocity ?? 0;
-        final dx = _dragOffsetX;
-        setState(() {
-          _isDraggingX = false;
-          _dragOffsetX = 0.0;
-        });
-        if (vx < -240 || dx <= -36) {
-          unawaited(controller.skipToNext());
-        } else if (vx > 240 || dx >= 36) {
-          unawaited(controller.skipToPrevious());
-        }
-      },
+      onTap: isCandidate
+          ? () => playCandidate(expand: true)
+          : () => overlay.expand(),
+      // 候補だけの時は全画面に出す曲が無いので、上へのドラッグも無効。
+      onVerticalDragUpdate: isCandidate
+          ? null
+          : (details) {
+              overlay.dragUpdate(
+                details.delta.dy,
+                MediaQuery.sizeOf(context).height,
+              );
+            },
+      onVerticalDragEnd: isCandidate
+          ? null
+          : (details) {
+              overlay.dragEnd(details.primaryVelocity ?? 0);
+            },
+      onHorizontalDragStart: isCandidate
+          ? null
+          : (_) {
+              setState(() => _isDraggingX = true);
+            },
+      onHorizontalDragUpdate: isCandidate
+          ? null
+          : (details) {
+              setState(() {
+                _dragOffsetX = (_dragOffsetX + details.delta.dx).clamp(
+                  -48.0,
+                  48.0,
+                );
+              });
+            },
+      onHorizontalDragCancel: isCandidate
+          ? null
+          : () {
+              setState(() {
+                _isDraggingX = false;
+                _dragOffsetX = 0.0;
+              });
+            },
+      onHorizontalDragEnd: isCandidate
+          ? null
+          : (details) {
+              final vx = details.primaryVelocity ?? 0;
+              final dx = _dragOffsetX;
+              setState(() {
+                _isDraggingX = false;
+                _dragOffsetX = 0.0;
+              });
+              if (vx < -240 || dx <= -36) {
+                unawaited(controller.skipToNext());
+              } else if (vx > 240 || dx >= 36) {
+                unawaited(controller.skipToPrevious());
+              }
+            },
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: _dragOffsetX),
         duration: _isDraggingX
@@ -179,10 +215,30 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                   ),
                                 ),
                                 const SizedBox(height: 2),
-                                Text(
-                                  track.artist.isEmpty
-                                      ? 'YouTube Music'
-                                      : track.artist,
+                                Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      if (isCandidate && fromOtherDevice)
+                                        TextSpan(
+                                          text: '他の端末で再生 · ',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white.withValues(
+                                              alpha: 0.82,
+                                            ),
+                                          ),
+                                        ),
+                                      TextSpan(
+                                        text: track.artist.isEmpty
+                                            ? 'YouTube Music'
+                                            : track.artist,
+                                      ),
+                                    ],
+                                  ),
+                                  key: isCandidate && fromOtherDevice
+                                      ? const Key('mini_player_other_device')
+                                      : null,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -198,14 +254,15 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                         TactileScaleTap(
                           pressedScale: 0.90,
                           child: IconButton(
-                            tooltip: isPlaying ? '一時停止' : '再生',
+                            tooltip: !isCandidate && isPlaying ? '一時停止' : '再生',
                             constraints: const BoxConstraints.tightFor(
                               width: 40,
                               height: 40,
                             ),
                             padding: EdgeInsets.zero,
-                            onPressed: () =>
-                                unawaited(controller.togglePlayPause()),
+                            onPressed: isCandidate
+                                ? () => playCandidate(expand: false)
+                                : () => unawaited(controller.togglePlayPause()),
                             icon: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 160),
                               switchInCurve: AppMotion.standard,
@@ -222,7 +279,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                   ),
                                 );
                               },
-                              child: isLoading
+                              child: isLoading && !isCandidate
                                   ? const SizedBox(
                                       key: ValueKey('mini_loading'),
                                       width: 18,
@@ -232,61 +289,68 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                       ),
                                     )
                                   : Icon(
-                                      isPlaying
+                                      isPlaying && !isCandidate
                                           ? Icons.pause_rounded
                                           : Icons.play_arrow_rounded,
-                                      key: ValueKey<bool>(isPlaying),
+                                      key: ValueKey<bool>(
+                                        isPlaying && !isCandidate,
+                                      ),
                                       size: 26,
                                       color: Colors.white,
                                     ),
                             ),
                           ),
                         ),
-                        TactileScaleTap(
-                          pressedScale: 0.90,
-                          child: IconButton(
-                            tooltip: '次の曲',
-                            constraints: const BoxConstraints.tightFor(
-                              width: 40,
-                              height: 40,
-                            ),
-                            padding: EdgeInsets.zero,
-                            onPressed: () => unawaited(controller.skipToNext()),
-                            icon: const Icon(
-                              Icons.skip_next_rounded,
-                              size: 24,
-                              color: Colors.white,
+                        if (!isCandidate)
+                          TactileScaleTap(
+                            pressedScale: 0.90,
+                            child: IconButton(
+                              tooltip: '次の曲',
+                              constraints: const BoxConstraints.tightFor(
+                                width: 40,
+                                height: 40,
+                              ),
+                              padding: EdgeInsets.zero,
+                              onPressed: () =>
+                                  unawaited(controller.skipToNext()),
+                              icon: const Icon(
+                                Icons.skip_next_rounded,
+                                size: 24,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),
                 ),
-                Positioned(
-                  left: 24,
-                  right: 24,
-                  bottom: 2,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: positionNotifier,
-                      builder: (context, posMs, _) {
-                        final progress = durationMs > 0
-                            ? (posMs / durationMs).clamp(0.0, 1.0)
-                            : 0.0;
-                        return LinearProgressIndicator(
-                          value: isLoading ? null : progress,
-                          minHeight: 2.0,
-                          backgroundColor: Colors.white.withValues(alpha: 0.12),
-                          valueColor: const AlwaysStoppedAnimation<Color>(
-                            Color(0xFFFF2D55),
-                          ),
-                        );
-                      },
+                if (!isCandidate)
+                  Positioned(
+                    left: 24,
+                    right: 24,
+                    bottom: 2,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: positionNotifier,
+                        builder: (context, posMs, _) {
+                          final progress = durationMs > 0
+                              ? (posMs / durationMs).clamp(0.0, 1.0)
+                              : 0.0;
+                          return LinearProgressIndicator(
+                            value: isLoading ? null : progress,
+                            minHeight: 2.0,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.12,
+                            ),
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                              Color(0xFFFF2D55),
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

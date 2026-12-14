@@ -216,7 +216,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       playerControllerProvider.select((s) => s.searchHistory),
     );
     final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(

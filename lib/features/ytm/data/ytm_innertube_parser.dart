@@ -179,6 +179,27 @@ class YtmInnerTubeParser {
     return tracks;
   }
 
+  /// `FEmusic_history` の応答から、日付区切りの棚（今日・昨日など）を
+  /// またいで新しい順に単曲を取り出す。再生できない項目と重複は除く。
+  /// プレイリスト用のヘッダー補完（アルバム名など）は行わない。
+  static List<YtmTrack> parsePlaybackHistory(
+    Map<String, dynamic> json, {
+    int limit = 50,
+  }) {
+    final tracks = <YtmTrack>[];
+    final seen = <String>{};
+    for (final section in _extractSectionContents(json)) {
+      final shelf = _asMap(_asMap(section)?['musicShelfRenderer']);
+      if (shelf == null) continue;
+      for (final track in _parseShelfItems(shelf['contents'])) {
+        if (!track.isPlayable || !seen.add(track.videoId)) continue;
+        tracks.add(track);
+        if (tracks.length >= limit) return tracks;
+      }
+    }
+    return tracks;
+  }
+
   /// 認証済み `player` 応答から再生記録 URL（履歴への記録先）を取り出す。
   static String? extractPlaybackStatsUrl(Map<String, dynamic> json) =>
       extractStatsUrl(json, 'videostatsPlaybackUrl');

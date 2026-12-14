@@ -145,7 +145,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       playerControllerProvider.select((s) => s.recentTracks),
     );
     final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
@@ -198,7 +198,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             await _selectMood(mood, forceRefresh: true);
             return;
           }
-          await ref.read(ytmHomeShelvesProvider.notifier).refresh();
+          await Future.wait([
+            ref.read(ytmHomeShelvesProvider.notifier).refresh(),
+            ref
+                .read(playerControllerProvider.notifier)
+                .refreshPlaybackHistory(),
+          ]);
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),

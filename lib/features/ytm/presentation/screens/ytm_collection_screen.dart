@@ -147,7 +147,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   @override
   Widget build(BuildContext context) {
     final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(

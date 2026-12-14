@@ -96,7 +96,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final downloadsState = ref.watch(downloadControllerProvider);
     final accountLibraryAsync = ref.watch(ytmAccountLibraryProvider);
     final accountLikedAsync = ref.watch(ytmAccountLikedSongsProvider);
-    final hasTrack = playerState.currentTrack != null;
+    final hasTrack = playerState.hasMiniPlayerContent;
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
@@ -143,12 +143,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
+          final history = ref
+              .read(playerControllerProvider.notifier)
+              .refreshPlaybackHistory();
           if (authState.isSignedIn) {
             await Future.wait([
               ref.read(ytmAccountLibraryProvider.notifier).refresh(),
               ref.read(ytmAccountLikedSongsProvider.notifier).refresh(),
             ]);
           }
+          await history;
         },
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),

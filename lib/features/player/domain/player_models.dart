@@ -71,6 +71,8 @@ class PlayerQueueState {
     this.isLoadingLyrics = false,
     this.likedVideoIds = const {},
     this.recentTracks = const [],
+    this.localRecentTracks = const [],
+    this.remoteHistoryIds = const {},
     this.searchHistory = const [],
   });
 
@@ -89,7 +91,15 @@ class PlayerQueueState {
   final LyricsFetchOutcome? lyricsOutcome;
   final bool isLoadingLyrics;
   final Set<String> likedVideoIds;
+
+  /// 「最近再生した曲」の表示用（端末内の履歴と公式履歴をまとめたもの）。
   final List<YtmTrack> recentTracks;
+
+  /// この端末で再生した曲（新しい順、端末に保存する分）。
+  final List<YtmTrack> localRecentTracks;
+
+  /// 取得済みの公式履歴に含まれる videoId（未取得・未ログインなら空）。
+  final Set<String> remoteHistoryIds;
   final List<String> searchHistory;
 
   YtmTrack? get currentTrack =>
@@ -98,6 +108,22 @@ class PlayerQueueState {
       : null;
 
   bool get isPlaying => status == PlayerPlaybackStatus.playing;
+
+  /// 何も再生していない時にミニプレイヤーへ出す、最後に再生した曲。
+  YtmTrack? get resumeCandidate =>
+      currentTrack == null ? recentTracks.firstOrNull : null;
+
+  /// 候補が公式履歴から来た、この端末の最後の再生とは違う曲か。
+  bool get resumeFromOtherDevice {
+    final candidate = resumeCandidate;
+    return candidate != null &&
+        remoteHistoryIds.contains(candidate.videoId) &&
+        localRecentTracks.firstOrNull?.videoId != candidate.videoId;
+  }
+
+  /// ミニプレイヤーを出すか（再生中の曲または候補がある）。
+  bool get hasMiniPlayerContent =>
+      currentTrack != null || recentTracks.isNotEmpty;
 
   bool get isCurrentLiked {
     final track = currentTrack;
@@ -131,6 +157,8 @@ class PlayerQueueState {
     bool? isLoadingLyrics,
     Set<String>? likedVideoIds,
     List<YtmTrack>? recentTracks,
+    List<YtmTrack>? localRecentTracks,
+    Set<String>? remoteHistoryIds,
     List<String>? searchHistory,
   }) {
     return PlayerQueueState(
@@ -154,6 +182,8 @@ class PlayerQueueState {
       isLoadingLyrics: isLoadingLyrics ?? this.isLoadingLyrics,
       likedVideoIds: likedVideoIds ?? this.likedVideoIds,
       recentTracks: recentTracks ?? this.recentTracks,
+      localRecentTracks: localRecentTracks ?? this.localRecentTracks,
+      remoteHistoryIds: remoteHistoryIds ?? this.remoteHistoryIds,
       searchHistory: searchHistory ?? this.searchHistory,
     );
   }
