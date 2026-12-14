@@ -45,9 +45,11 @@ abstract interface class YtmApiClient {
 
   /// 音声ストリームを解決する。
   ///
-  /// [track] が渡され、匿名経路が UNPLAYABLE（Music Premium 限定曲など）の
-  /// 場合は、曲名・アーティスト・再生時間が一致する代替動画（MV 等）を
-  /// 検索して音源だけ差し替えるフォールバックが働く。
+  /// [track] が渡され、同一 videoId の匿名経路が UNPLAYABLE
+  /// （Music Premium 限定曲など）の場合は、曲名・アーティスト・再生時間が
+  /// 一致する代替動画（MV 等）を検索して音源だけ差し替える
+  /// フォールバックが働く。キャッシュ済みの代替も同一 videoId の経路を
+  /// 試した後の代替フェーズで最初に試す。
   ///
   /// [allowPremium] が false の場合は Premium 経路を使わず、匿名経路のみで
   /// 解決する（再生失敗時の回復など、Premium 経路の再試行を避けたい場合）。
@@ -85,7 +87,12 @@ class YtmInnerTubeClient implements YtmApiClient {
     this._highQualityAudioProvider,
     PremiumAudioResolver? premiumResolver,
     Duration? premiumTimeout,
+    Duration? anonymousTimeout,
+    Duration? attemptTimeout,
   }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
+       _anonymousTimeout = anonymousTimeout ?? anonymousResolveTimeout,
+       _anonymousAttemptTimeout =
+           attemptTimeout ?? anonymousAttemptTimeout,
        _dio = dio ?? Dio(),
        _isWeb = isWeb ?? kIsWeb,
        _isIos =
@@ -120,6 +127,16 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// ウォームアップ済みなら通常 1〜3 秒で解決する。
   static const Duration premiumResolveTimeout = Duration(seconds: 10);
 
+  /// 匿名解決フェーズ全体（visitorData 確保・同一 videoId の各経路・
+  /// native HLS・キャッシュ済み代替・代替検索と候補解決）の総上限。
+  /// Premium 経路の上限（[premiumResolveTimeout]）とは別枠で、解決全体の
+  /// 最悪待ちは約 35 秒になる。
+  static const Duration anonymousResolveTimeout = Duration(seconds: 25);
+
+  /// 匿名解決フェーズ内の 1 試行（player／検索／native HLS 取得等）の上限。
+  /// 実際の試行上限は総上限の残り時間で切り詰める。
+  static const Duration anonymousAttemptTimeout = Duration(seconds: 10);
+
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
@@ -128,9 +145,13 @@ class YtmInnerTubeClient implements YtmApiClient {
   static const String iosUserAgent =
       'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
 
-  static const String visionOsClientVersion = '0.1';
+  static const String visionOsClientVersion = '1.02';
   static const String visionOsUserAgent =
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+
+  static const String iosProducerClientVersion = '0.147.945';
+  static const String iosProducerUserAgent =
+      'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
 
   static const String webClientVersion = '2.20250101.01.00';
 
@@ -142,6 +163,8 @@ class YtmInnerTubeClient implements YtmApiClient {
   final bool Function()? _highQualityAudioProvider;
   PremiumAudioResolver? _premiumResolver;
   final Duration _premiumTimeout;
+  final Duration _anonymousTimeout;
+  final Duration _anonymousAttemptTimeout;
 
   /// Premium 経路のソルバー／プレイヤーを先行取得する。
   /// 高音質設定が有効な場合のみ動作し、再生をブロックしない。
@@ -164,8 +187,9 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   /// 代替 videoId のセッション内キャッシュ（元の videoId → 代替 videoId）。
   ///
-  /// Premium 限定曲などで匿名経路が UNPLAYABLE の場合に、検索で見つけた
-  /// 代替（MV 等）を次回から直行で使う。成功時のみ格納し、永続化しない。
+  /// Premium 限定曲などで匿名経路が再生不可の場合に、検索で見つけた
+  /// 代替（MV 等）を次回から使う。ただし同一 videoId の経路より前に
+  /// 直行させず、代替フェーズで最初に試す。成功時のみ格納し、永続化しない。
   final Map<String, String> _alternativeVideoIds = {};
 
   /// 音声ストリーム URL を Web 実行時のみ同一オリジン Range プロキシへ変換する。
@@ -428,77 +452,87 @@ class YtmInnerTubeClient implements YtmApiClient {
       }
     }
 
-    // キャッシュ済みの代替があれば直行する。失敗したら破棄して通常経路へ
-    // 落とし、再検索で回復できるようにする。キャッシュ経路のエラー
-    // （キャンセル以外）は吸収し、最終的な失敗は従来契約に戻す。
-    final cachedAlternative = metadata == null
-        ? null
-        : _alternativeVideoIds[videoId];
-    if (cachedAlternative != null) {
-      final cached = await _resolveAnonymousStream(
-        cachedAlternative,
-        cancelToken: cancelToken,
-      );
-      if (cached.stream != null) {
-        return cached.stream;
-      }
-      _alternativeVideoIds.remove(videoId);
-    }
-
-    final result = await _resolveAnonymousStream(
-      videoId,
-      cancelToken: cancelToken,
+    // 匿名解決フェーズ全体に総上限のデッドラインを置く。Premium 経路は
+    // 従来どおり別枠（全体 10 秒）で、本デッドラインの外にある。
+    // visitorData や残り時間は解決単位の値として持ち、同時解決
+    // （再生とダウンロード）で競合させない。
+    final resolution = _AnonymousResolution(
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
+      visitorData: _playerVisitorData,
     );
-    if (result.stream != null) {
-      return result.stream;
-    }
-
-    // Premium 限定曲など UNPLAYABLE の場合のみ、代替動画を検索する。
-    // ネットワークエラーだけの失敗では検索しない。
-    if (result.unplayable && metadata != null) {
-      final alternative = await _resolveAlternativeStream(
-        videoId,
-        metadata,
-        cancelToken: cancelToken,
-      );
-      if (alternative != null) {
-        _alternativeVideoIds[videoId] = alternative.videoId;
-        return alternative;
+    DioException? iosError;
+    try {
+      final result = await _resolveAnonymousStream(videoId, resolution);
+      iosError = result.iosError;
+      if (result.stream != null) {
+        return result.stream;
       }
+
+      // Premium 限定曲など UNPLAYABLE の場合のみ、代替フェーズへ進む。
+      // ネットワークエラーだけの失敗では代替を試さない。キャッシュ済みの
+      // 代替も同一 videoId より前に直行させず、代替フェーズの先頭で試す。
+      if (result.unplayable && metadata != null) {
+        final alternative = await _resolveAlternativeStream(
+          videoId,
+          metadata,
+          resolution,
+          cachedAlternative: _alternativeVideoIds[videoId],
+        );
+        if (alternative != null) {
+          _alternativeVideoIds[videoId] = alternative.videoId;
+          return alternative;
+        }
+      }
+    } on _AnonymousAttemptTimeout catch (e) {
+      // 1 試行のタイムアウトは各試行箇所で分類済みで、ここへ来るのは
+      // デッドライン到達のみ。到達後は後段の試行を開始せず、従来契約
+      // （保持済みの IOS 例外があれば送出、なければ null）へ戻す。
+      if (!e.deadlineExceeded) {
+        rethrow;
+      }
+      _logAnonymousAttempt(
+        route: 'deadline',
+        outcome: 'timeout',
+        resolution: resolution,
+      );
     }
-    if (result.iosError != null) {
-      throw result.iosError!;
+    if (iosError != null) {
+      throw iosError;
     }
     return null;
   }
 
-  /// 匿名経路（VISIONOS → IOS）でストリームを解決する。
+  /// 匿名経路（VISIONOS → IOS → IOS_PRODUCER）で同一 videoId の
+  /// ストリームを解決する。
   ///
-  /// UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す（インスタンス
-  /// フィールドだと再生とダウンロードの同時解決で競合するため）。
-  /// キャンセルは即座に再送出する。
+  /// IOS_PRODUCER は VISIONOS と IOS の両方が再生不可系応答
+  /// （UNPLAYABLE 等の playability 不可）でストリーム無しの場合のみ試す。
+  /// ネットワーク／HTTP エラー、タイムアウト、OK だが format なしだけでは
+  /// 発火させない。UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す
+  /// （インスタンスフィールドだと再生とダウンロードの同時解決で競合する
+  /// ため）。キャンセルとデッドライン到達は即座に再送出する。
   Future<({YtmStreamInfo? stream, bool unplayable, DioException? iosError})>
-  _resolveAnonymousStream(String videoId, {CancelToken? cancelToken}) async {
-    await _ensurePlayerVisitorData(cancelToken: cancelToken);
+  _resolveAnonymousStream(
+    String videoId,
+    _AnonymousResolution resolution,
+  ) async {
+    await _ensurePlayerVisitorData(resolution);
 
-    final visionOs = await _requestPlayerStream(
+    final visionOs = await _tryPlayerRoute(
       videoId: videoId,
-      hostAlias: 'www',
       clientName: 'VISIONOS',
       clientVersion: visionOsClientVersion,
       clientId: '101',
       userAgent: visionOsUserAgent,
       extraClientContext: const {
         'deviceMake': 'Apple',
-        'deviceModel': 'RealityDevice14,1',
+        'deviceModel': 'RealityDevice17,1',
         'osName': 'visionOS',
-        'osVersion': '1.3.21O771',
+        'osVersion': '26.5.23O471',
       },
-      visitorData: _playerVisitorData,
-      swallowNonCancelErrors: true,
-      captureToPlayerVisitorData: true,
-      invalidatePlayerVisitorDataOnUnplayable: true,
-      cancelToken: cancelToken,
+      resolution: resolution,
     );
     final visionOsStream = visionOs.stream;
     if (visionOsStream != null) {
@@ -507,7 +541,7 @@ class YtmInnerTubeClient implements YtmApiClient {
           visionOsStream.hlsUrl != null) {
         final hlsAudio = await _resolveNativeHlsAudioStream(
           visionOsStream,
-          cancelToken: cancelToken,
+          resolution,
         );
         if (hlsAudio != null) {
           return (stream: hlsAudio, unplayable: false, iosError: null);
@@ -516,59 +550,132 @@ class YtmInnerTubeClient implements YtmApiClient {
       return (stream: visionOsStream, unplayable: false, iosError: null);
     }
 
-    ({YtmStreamInfo? stream, bool unplayable}) ios = (
-      stream: null,
-      unplayable: false,
+    // 再生不可で visitorData を無効化した場合は、後段の前に再取得を試みる。
+    // 再取得に失敗したら visitorData なしで続行する。
+    await _ensurePlayerVisitorData(resolution);
+    final ios = await _tryPlayerRoute(
+      videoId: videoId,
+      clientName: 'IOS',
+      clientVersion: iosClientVersion,
+      clientId: '5',
+      userAgent: iosUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+      },
+      resolution: resolution,
     );
-    DioException? iosError;
-    try {
-      ios = await _requestPlayerStream(
+    if (ios.stream != null) {
+      return (stream: ios.stream, unplayable: false, iosError: null);
+    }
+
+    var unplayable = visionOs.unplayable || ios.unplayable;
+    if (visionOs.playabilityUnavailable && ios.playabilityUnavailable) {
+      await _ensurePlayerVisitorData(resolution);
+      final producer = await _tryPlayerRoute(
         videoId: videoId,
-        hostAlias: 'www',
-        clientName: 'IOS',
-        clientVersion: iosClientVersion,
-        clientId: '5',
-        userAgent: iosUserAgent,
+        clientName: 'IOS_PRODUCER',
+        clientVersion: iosProducerClientVersion,
+        clientId: '92',
+        userAgent: iosProducerUserAgent,
         extraClientContext: const {
           'deviceMake': 'Apple',
           'deviceModel': 'iPhone16,2',
           'osName': 'iPhone',
           'osVersion': '18.3.2.22D82',
         },
-        visitorData: _playerVisitorData,
-        swallowNonCancelErrors: false,
-        captureToPlayerVisitorData: true,
-        cancelToken: cancelToken,
+        resolution: resolution,
       );
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      iosError = e;
+      unplayable = unplayable || producer.unplayable;
+      if (producer.stream != null) {
+        return (stream: producer.stream, unplayable: false, iosError: null);
+      }
     }
-    return (
-      stream: ios.stream,
-      unplayable: visionOs.unplayable || ios.unplayable,
-      iosError: iosError,
-    );
+    return (stream: null, unplayable: unplayable, iosError: ios.error);
   }
 
-  /// UNPLAYABLE だった曲の代替動画（MV 等）を検索して解決する。
+  /// 1 経路分の player 試行。ネットワーク／HTTP エラーと 1 試行の
+  /// タイムアウトは結果の [error] に分類して返し、キャンセルと
+  /// デッドライン到達は再送出する。
+  Future<_PlayerRouteResult> _tryPlayerRoute({
+    required String videoId,
+    required String clientName,
+    required String clientVersion,
+    required String clientId,
+    required String userAgent,
+    required Map<String, dynamic> extraClientContext,
+    required _AnonymousResolution resolution,
+  }) async {
+    try {
+      return await _requestPlayerStream(
+        videoId: videoId,
+        clientName: clientName,
+        clientVersion: clientVersion,
+        clientId: clientId,
+        userAgent: userAgent,
+        extraClientContext: extraClientContext,
+        resolution: resolution,
+      );
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (e.deadlineExceeded) {
+        rethrow;
+      }
+      return _PlayerRouteResult(
+        error: DioException(
+          requestOptions: RequestOptions(path: 'player'),
+          type: DioExceptionType.receiveTimeout,
+          message: 'anonymous attempt timeout',
+        ),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        rethrow;
+      }
+      return _PlayerRouteResult(error: e);
+    }
+  }
+
+  /// UNPLAYABLE だった曲の代替動画（MV 等）を解決する。
   ///
+  /// 同一 videoId の全経路が失敗した後の代替フェーズとしてだけ呼ばれ、
+  /// キャッシュ済みの代替を先頭で試し、失敗したら破棄して検索へ進む。
   /// 曲名・アーティスト・再生時間の三点一致を通った候補だけを試し、
   /// 自信のある候補がなければ null を返す（誤った曲を再生しない）。
-  /// 検索・候補解決のエラー（キャンセル以外）は吸収する。候補の解決から
-  /// 再帰的に代替フォールバックは発火させない。
+  /// 検索・候補解決のエラー（キャンセルとデッドライン到達以外）は
+  /// 吸収する。候補の解決から再帰的に代替フォールバックは発火させない。
   Future<YtmStreamInfo?> _resolveAlternativeStream(
     String videoId,
-    _AlternativeMetadata metadata, {
-    CancelToken? cancelToken,
+    _AlternativeMetadata metadata,
+    _AnonymousResolution resolution, {
+    String? cachedAlternative,
   }) async {
+    if (cachedAlternative != null) {
+      final cached = await _resolveAnonymousStream(
+        cachedAlternative,
+        resolution,
+      );
+      if (cached.stream != null) {
+        return cached.stream;
+      }
+      _alternativeVideoIds.remove(videoId);
+    }
+
     final List<YtmTrack> results;
     try {
-      results = await search(
-        '${metadata.title} ${metadata.artist}',
-        filter: YtmSearchFilter.videos,
-        cancelToken: cancelToken,
+      results = await resolution.attempt(
+        (childToken) => search(
+          '${metadata.title} ${metadata.artist}',
+          filter: YtmSearchFilter.videos,
+          cancelToken: childToken,
+        ),
       );
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (e.deadlineExceeded) {
+        rethrow;
+      }
+      return null;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
       return null;
@@ -582,7 +689,7 @@ class YtmInnerTubeClient implements YtmApiClient {
     for (final candidate in candidates) {
       final result = await _resolveAnonymousStream(
         candidate.videoId,
-        cancelToken: cancelToken,
+        resolution,
       );
       if (result.stream != null) {
         return result.stream;
@@ -592,21 +699,24 @@ class YtmInnerTubeClient implements YtmApiClient {
   }
 
   Future<YtmStreamInfo?> _resolveNativeHlsAudioStream(
-    YtmStreamInfo visionOs, {
-    CancelToken? cancelToken,
-  }) async {
+    YtmStreamInfo visionOs,
+    _AnonymousResolution resolution,
+  ) async {
     final masterUrl = visionOs.hlsUrl?.trim();
     if (masterUrl == null || masterUrl.isEmpty) {
       return null;
     }
     try {
-      final response = await _dio.get<String>(
-        masterUrl,
-        options: Options(
-          headers: const {'User-Agent': visionOsUserAgent},
-          responseType: ResponseType.plain,
+      // 成功した経路と同じヘッダーで取得する（Web では空のまま）。
+      final response = await resolution.attempt(
+        (childToken) => _dio.get<String>(
+          masterUrl,
+          options: Options(
+            headers: visionOs.headers,
+            responseType: ResponseType.plain,
+          ),
+          cancelToken: childToken,
         ),
-        cancelToken: cancelToken,
       );
       final body = response.data;
       if (body == null || body.isEmpty) {
@@ -634,6 +744,10 @@ class YtmInnerTubeClient implements YtmApiClient {
         isHls: true,
         headers: visionOs.headers,
       );
+    } on _AnonymousAttemptTimeout {
+      // 既に直接ストリームを確保済みのため、デッドライン到達でも
+      // 直接ストリームへ落として返す。
+      return null;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
       return null;
@@ -642,24 +756,18 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
   }
 
-  Future<({YtmStreamInfo? stream, bool unplayable})> _requestPlayerStream({
+  Future<_PlayerRouteResult> _requestPlayerStream({
     required String videoId,
-    required String hostAlias,
     required String clientName,
     required String clientVersion,
     required String clientId,
     required String userAgent,
     required Map<String, dynamic> extraClientContext,
-    required String? visitorData,
-    required bool swallowNonCancelErrors,
-    bool captureToPlayerVisitorData = false,
-    bool invalidatePlayerVisitorDataOnUnplayable = false,
-    CancelToken? cancelToken,
+    required _AnonymousResolution resolution,
   }) async {
-    final url = _buildEndpointUrl(hostAlias: hostAlias, endpoint: 'player');
-    final origin = hostAlias == 'music'
-        ? 'https://music.youtube.com'
-        : 'https://www.youtube.com';
+    final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'player');
+    const origin = 'https://www.youtube.com';
+    final visitorData = resolution.visitorData;
     final payload = <String, dynamic>{
       'context': {
         'client': {
@@ -691,52 +799,162 @@ class YtmInnerTubeClient implements YtmApiClient {
     };
 
     try {
-      final response = await _dio.post<Map<String, dynamic>>(
-        url,
-        data: payload,
-        options: Options(headers: headers),
-        cancelToken: cancelToken,
+      final response = await resolution.attempt(
+        (childToken) => _dio.post<Map<String, dynamic>>(
+          url,
+          data: payload,
+          options: Options(headers: headers),
+          cancelToken: childToken,
+        ),
       );
 
       final data = response.data;
-      if (data == null) return (stream: null, unplayable: false);
+      if (data == null) {
+        _logAnonymousAttempt(
+          route: clientName,
+          outcome: 'no_data',
+          resolution: resolution,
+          visitorDataPresent: visitorData != null,
+        );
+        return const _PlayerRouteResult();
+      }
       final playability = data['playabilityStatus'];
-      final isUnplayable =
-          playability is Map && playability['status'] == 'UNPLAYABLE';
-      if (isUnplayable && invalidatePlayerVisitorDataOnUnplayable) {
-        _playerVisitorData = null;
-      } else if (captureToPlayerVisitorData) {
+      final status = playability is Map ? playability['status'] : null;
+      final statusName = status is String ? status : null;
+      // OK 以外の playability status は再生不可系として分類する
+      // （UNPLAYABLE、LOGIN_REQUIRED 等）。status が無い応答や
+      // OK だが format が無い応答は再生不可系に含めない。
+      final playabilityUnavailable =
+          statusName != null && statusName != 'OK';
+      if (playabilityUnavailable) {
+        // 不可応答の visitorData は取り込まず、後段の前に再取得させる。
+        _invalidatePlayerVisitorData(resolution, visitorData);
+      } else {
         final vd = _extractVisitorData(data);
         if (vd != null) {
-          _playerVisitorData = vd;
+          _capturePlayerVisitorData(resolution, visitorData, vd);
         }
       }
 
-      return (
-        stream: YtmInnerTubeParser.parsePlayerStream(
-          data,
-          requestedVideoId: videoId,
-          headers: _isWeb ? const {} : {'User-Agent': userAgent},
-        ),
-        unplayable: isUnplayable,
+      final stream = YtmInnerTubeParser.parsePlayerStream(
+        data,
+        requestedVideoId: videoId,
+        headers: _isWeb ? const {} : {'User-Agent': userAgent},
       );
+      _logAnonymousAttempt(
+        route: clientName,
+        outcome: stream != null
+            ? 'stream'
+            : playabilityUnavailable
+            ? 'playability_unavailable'
+            : statusName == 'OK'
+            ? 'ok_no_format'
+            : 'no_status',
+        resolution: resolution,
+        status: statusName,
+        visitorDataPresent: visitorData != null,
+        mimeType: stream?.mimeType,
+      );
+      return _PlayerRouteResult(
+        stream: stream,
+        unplayable: statusName == 'UNPLAYABLE',
+        playabilityUnavailable: playabilityUnavailable && stream == null,
+      );
+    } on _AnonymousAttemptTimeout catch (e) {
+      _logAnonymousAttempt(
+        route: clientName,
+        outcome: e.deadlineExceeded ? 'deadline' : 'attempt_timeout',
+        resolution: resolution,
+        visitorDataPresent: visitorData != null,
+      );
+      rethrow;
     } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel || !swallowNonCancelErrors) {
-        rethrow;
-      }
-      return (stream: null, unplayable: false);
+      _logAnonymousAttempt(
+        route: clientName,
+        outcome: e.type == DioExceptionType.cancel ? 'cancel' : 'network',
+        resolution: resolution,
+        visitorDataPresent: visitorData != null,
+      );
+      rethrow;
     }
+  }
+
+  /// 解決単位の visitorData を無効化し、後段の前に再取得させる。
+  /// 共有キャッシュは、自分が使った値のままの場合のみ消す
+  /// （同時解決が取り込んだ新しい値を壊さない）。
+  void _invalidatePlayerVisitorData(
+    _AnonymousResolution resolution,
+    String? usedVisitorData,
+  ) {
+    resolution.visitorData = null;
+    resolution.visitorDataNeedsReacquire = true;
+    if (usedVisitorData != null && _playerVisitorData == usedVisitorData) {
+      _playerVisitorData = null;
+    }
+  }
+
+  /// 応答の visitorData を解決単位の値として取り込む。共有キャッシュは
+  /// 自分が使った値のままの場合のみ更新する。
+  void _capturePlayerVisitorData(
+    _AnonymousResolution resolution,
+    String? usedVisitorData,
+    String newVisitorData,
+  ) {
+    resolution.visitorData = newVisitorData;
+    if (_playerVisitorData == usedVisitorData) {
+      _playerVisitorData = newVisitorData;
+    }
+  }
+
+  /// 匿名解決の診断内訳。経路名・status 分類・visitorData の有無・
+  /// format の mime 区分・経過時間だけを残し、曲名・videoId・
+  /// visitorData・URL・reason 原文は残さない。
+  void _logAnonymousAttempt({
+    required String route,
+    required String outcome,
+    required _AnonymousResolution resolution,
+    String? status,
+    bool? visitorDataPresent,
+    String? mimeType,
+  }) {
+    if (!kDebugMode) {
+      return;
+    }
+    final safeStatus = status != null && RegExp(r'^[A-Z_]+$').hasMatch(status)
+        ? status
+        : status == null
+        ? '-'
+        : 'other';
+    final mimeCategory = mimeType == null
+        ? '-'
+        : mimeType.split(';').first.trim();
+    debugPrint(
+      '[ytm-stream] route=$route outcome=$outcome status=$safeStatus '
+      'vd=${visitorDataPresent == null ? '-' : visitorDataPresent ? 'present' : 'absent'} '
+      'mime=$mimeCategory elapsedMs=${resolution.elapsed.inMilliseconds}',
+    );
   }
 
   /// 再生リクエスト用の匿名 visitorData を確保する。
   ///
   /// www ホスト宛てに認証ヘッダーなしで取得する。music ホスト経由だと
   /// Web 版でプロキシがサーバー認証を注入し、匿名にならないため。
-  /// 取得に失敗しても再生解決自体は諦めず、visitorData なしで続行する。
-  Future<void> _ensurePlayerVisitorData({CancelToken? cancelToken}) async {
-    if (_playerVisitorData != null && _playerVisitorData!.isNotEmpty) {
+  /// 認証済みセッションの visitorData は流用しない。取得に失敗しても
+  /// 再生解決自体は諦めず、visitorData なしで続行する。再生不可で
+  /// 無効化された場合は後段の前に再取得を試みる。
+  Future<void> _ensurePlayerVisitorData(
+    _AnonymousResolution resolution,
+  ) async {
+    final current = resolution.visitorData;
+    if (current != null && current.isNotEmpty) {
       return;
     }
+    if (resolution.visitorDataFetchAttempted &&
+        !resolution.visitorDataNeedsReacquire) {
+      return;
+    }
+    resolution.visitorDataFetchAttempted = true;
+    resolution.visitorDataNeedsReacquire = false;
     final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'browse');
     final payload = <String, dynamic>{
       'context': {
@@ -762,16 +980,25 @@ class YtmInnerTubeClient implements YtmApiClient {
       },
     };
     try {
-      final response = await _dio.post<Map<String, dynamic>>(
-        url,
-        data: payload,
-        options: Options(headers: headers),
-        cancelToken: cancelToken,
+      final response = await resolution.attempt(
+        (childToken) => _dio.post<Map<String, dynamic>>(
+          url,
+          data: payload,
+          options: Options(headers: headers),
+          cancelToken: childToken,
+        ),
       );
       final data = response.data;
-      if (data != null) {
-        _playerVisitorData = _extractVisitorData(data) ?? _playerVisitorData;
+      final vd = data == null ? null : _extractVisitorData(data);
+      if (vd != null) {
+        resolution.visitorData = vd;
+        _playerVisitorData ??= vd;
       }
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (e.deadlineExceeded) {
+        rethrow;
+      }
+      // 1 試行のタイムアウトでは visitorData なしで続行する。
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
     } catch (_) {}
@@ -919,6 +1146,145 @@ class YtmInnerTubeClient implements YtmApiClient {
       }
     }
     return null;
+  }
+}
+
+/// 匿名経路 1 試行分の結果分類。
+class _PlayerRouteResult {
+  const _PlayerRouteResult({
+    this.stream,
+    this.unplayable = false,
+    this.playabilityUnavailable = false,
+    this.error,
+  });
+
+  final YtmStreamInfo? stream;
+
+  /// playability status が UNPLAYABLE だったか（代替発火条件）。
+  final bool unplayable;
+
+  /// UNPLAYABLE 等の再生不可系応答でストリームが無かったか
+  /// （IOS_PRODUCER の発火条件）。
+  final bool playabilityUnavailable;
+
+  /// ネットワーク／HTTP エラーまたは 1 試行タイムアウトの例外。
+  final DioException? error;
+}
+
+/// 匿名解決の試行タイムアウト。[deadlineExceeded] が真なら総上限到達で、
+/// 後段の試行を開始しない。偽なら 1 試行の上限で、残り時間の範囲で
+/// 後段を試してよい。
+class _AnonymousAttemptTimeout implements Exception {
+  const _AnonymousAttemptTimeout({required this.deadlineExceeded});
+
+  final bool deadlineExceeded;
+}
+
+/// 匿名解決フェーズ 1 回分の状態。総上限デッドライン（単調時計）と
+/// 解決単位の visitorData を持ち、同時解決で共有しない。
+class _AnonymousResolution {
+  _AnonymousResolution({
+    required Duration totalTimeout,
+    required Duration attemptTimeout,
+    required CancelToken? outerCancelToken,
+    required this.visitorData,
+  }) : _totalTimeout = totalTimeout,
+       _attemptTimeout = attemptTimeout,
+       _outerCancelToken = outerCancelToken,
+       _stopwatch = Stopwatch()..start();
+
+  final Duration _totalTimeout;
+  final Duration _attemptTimeout;
+  final CancelToken? _outerCancelToken;
+  final Stopwatch _stopwatch;
+
+  /// この解決で共有する匿名 visitorData。
+  String? visitorData;
+
+  /// 取得を試みたか。失敗時は再生不可による無効化まで再試行しない。
+  bool visitorDataFetchAttempted = false;
+
+  /// 再生不可で無効化され、後段の前に再取得が必要か。
+  bool visitorDataNeedsReacquire = false;
+
+  Duration get elapsed => _stopwatch.elapsed;
+
+  Duration get _remaining => _totalTimeout - _stopwatch.elapsed;
+
+  /// 1 試行を実行する。試行上限は min（1 試行上限、デッドライン残り）
+  /// で切り詰め、上限到達時は子 CancelToken を切って裏処理も止める。
+  /// 残り時間が無い場合は試行を開始しない。外側キャンセルは
+  /// DioException（cancel）として即座に伝播させる。
+  Future<T> attempt<T>(Future<T> Function(CancelToken childToken) run) async {
+    final outer = _outerCancelToken;
+    if (outer != null && outer.isCancelled) {
+      throw DioException(
+        requestOptions: RequestOptions(path: ''),
+        type: DioExceptionType.cancel,
+      );
+    }
+    final remaining = _remaining;
+    if (remaining <= Duration.zero) {
+      throw const _AnonymousAttemptTimeout(deadlineExceeded: true);
+    }
+    final deadlineBound = remaining <= _attemptTimeout;
+    final limit = deadlineBound ? remaining : _attemptTimeout;
+    if (limit <= Duration.zero) {
+      throw _AnonymousAttemptTimeout(deadlineExceeded: deadlineBound);
+    }
+
+    final childToken = CancelToken();
+    final completer = Completer<T>();
+    final timer = Timer(limit, () {
+      if (!childToken.isCancelled) {
+        childToken.cancel(
+          deadlineBound ? 'anonymous deadline' : 'anonymous attempt timeout',
+        );
+      }
+      if (!completer.isCompleted) {
+        completer.completeError(
+          _AnonymousAttemptTimeout(deadlineExceeded: deadlineBound),
+        );
+      }
+    });
+    StreamSubscription<dynamic>? cancelSub;
+    if (outer != null) {
+      cancelSub = outer.whenCancel.asStream().listen((_) {
+        if (!childToken.isCancelled) {
+          childToken.cancel('cancelled');
+        }
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DioException(
+              requestOptions: RequestOptions(path: ''),
+              type: DioExceptionType.cancel,
+            ),
+          );
+        }
+      });
+    }
+    // タイムアウト・キャンセル後に裏処理が完了しても結果は捨て、
+    // 遅れて出たエラーで未処理例外にしない。
+    unawaited(
+      Future<T>.sync(() => run(childToken)).then(
+        (value) {
+          if (!completer.isCompleted) {
+            completer.complete(value);
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (!completer.isCompleted) {
+            completer.completeError(error, stackTrace);
+          }
+        },
+      ),
+    );
+    try {
+      return await completer.future;
+    } finally {
+      timer.cancel();
+      await cancelSub?.cancel();
+    }
   }
 }
 
