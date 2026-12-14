@@ -61,6 +61,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// いま聴いている区間の開始位置（ms）。再生中でなければ null。
   int? _historySegmentStartMs;
 
+  /// 直前に受け取った再生位置（ms）。アプリ外からの巻き戻しの検知に使う。
+  int? _historyLastPositionMs;
+
   /// 再生中に聴いた区間を区切って報告する間隔（ms）。
   static const int _historyReportIntervalMs = 30000;
   int _streamRecoveryAttempts = 0;
@@ -179,7 +182,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // 長く聴き続けている間も、落ちたときに聴いた時間が失われないよう
       // 一定間隔で区間を区切って報告する（公式 Web も定期的に報告する）。
       final segmentStart = _historySegmentStartMs;
-      if (segmentStart != null &&
+      final lastPos = _historyLastPositionMs;
+      _historyLastPositionMs = posMs;
+      if (segmentStart != null && lastPos != null && posMs < lastPos - 1500) {
+        // ロック画面・通知などアプリ外からの巻き戻し: 直前位置で区切る。
+        _flushHistorySegment(endMs: lastPos);
+        _historySegmentStartMs = posMs;
+      } else if (segmentStart != null &&
           posMs - segmentStart >= _historyReportIntervalMs) {
         _flushHistorySegment(endMs: posMs);
         _historySegmentStartMs = posMs;

@@ -527,6 +527,24 @@ void main() {
       expect(fakeApi.watchTimeCalls, isEmpty);
     });
 
+    test('アプリ外からの巻き戻しでは直前位置で区間を区切る', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(20000);
+      await _flushMicrotasks();
+      // 通知からの seek を想定（seekToMs を通らない）
+      mockBackend.simulatePosition(5000);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(15000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 0.0, end: 20.0),
+        (cpn: 'cpn_track_a', start: 5.0, end: 15.0),
+      ]);
+    });
+
     test('0.5 秒未満の区間は報告しない', () async {
       final controller = container.read(playerControllerProvider.notifier);
       await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
