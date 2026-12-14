@@ -401,6 +401,16 @@ class YtmInnerTubeClient implements YtmApiClient {
       return null;
     }
     final metadata = _AlternativeMetadata.fromTrack(track);
+    final diagCreds = _credentialsProvider?.call();
+    DeviceLog.write(
+      'ytm-stream',
+      'resolve start allowPremium=$allowPremium '
+          'resolver=${_premiumResolver != null} ios=$_isIos '
+          'hq=${_highQualityAudioProvider?.call()} '
+          'creds=${diagCreds != null} valid=${diagCreds?.isValid} '
+          'serverManaged=${diagCreds?.isServerManaged} '
+          'metadata=${metadata != null}',
+    );
 
     // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする（iOS 以外）。
     // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
@@ -443,6 +453,11 @@ class YtmInnerTubeClient implements YtmApiClient {
       // なら認証経路を最後の手段として試す（音質設定・プラットフォームに
       // よらず、まだ試していない場合のみ）。本来の曲を優先するため、
       // 別アップロードへの差し替えより先に試す。
+      DeviceLog.write(
+        'ytm-stream',
+        'anonymous done stream=false unplayable=${result.unplayable} '
+            'premiumTried=$premiumTried',
+      );
       if (result.unplayable &&
           allowPremium &&
           premiumResolver != null &&
