@@ -88,9 +88,11 @@ class YtmInnerTubeClient implements YtmApiClient {
     this._highQualityAudioProvider,
     PremiumAudioResolver? premiumResolver,
     Duration? premiumTimeout,
+    Duration? lastResortTimeout,
     Duration? anonymousTimeout,
     Duration? attemptTimeout,
   }) : _premiumTimeout = premiumTimeout ?? premiumResolveTimeout,
+       _lastResortTimeout = lastResortTimeout ?? premiumLastResortTimeout,
        _anonymousTimeout = anonymousTimeout ?? anonymousResolveTimeout,
        _anonymousAttemptTimeout = attemptTimeout ?? anonymousAttemptTimeout,
        _dio = dio ?? Dio(),
@@ -126,6 +128,12 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// Premium 経路全体のタイムアウト予算。超えたら匿名経路へ落とす。
   /// ウォームアップ済みなら通常 1〜3 秒で解決する。
   static const Duration premiumResolveTimeout = Duration(seconds: 10);
+
+  /// 匿名で再生できない曲の最後の手段としての認証経路の予算。
+  /// iOS はウォームアップしないため、初回は解読器の準備（プレイヤー JS の
+  /// 前処理）を含めて十数秒かかる。他に再生手段がないため長めに待つ。
+  /// 匿名フェーズのデッドラインはこの間止める（Premium 経路は別枠）。
+  static const Duration premiumLastResortTimeout = Duration(seconds: 25);
 
   /// 匿名解決フェーズ全体（visitorData 確保・同一 videoId の各経路・
   /// native HLS・キャッシュ済み代替・代替検索と候補解決）の総上限。
@@ -163,6 +171,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   final bool Function()? _highQualityAudioProvider;
   PremiumAudioResolver? _premiumResolver;
   final Duration _premiumTimeout;
+  final Duration _lastResortTimeout;
   final Duration _anonymousTimeout;
   final Duration _anonymousAttemptTimeout;
 
@@ -463,12 +472,18 @@ class YtmInnerTubeClient implements YtmApiClient {
           premiumResolver != null &&
           !premiumTried &&
           _hasUsableCredentials()) {
-        final lastResortStream = await _tryPremium(
-          premiumResolver,
-          videoId,
-          cancelToken: cancelToken,
-          lastResort: true,
-        );
+        resolution.pauseDeadline();
+        final YtmStreamInfo? lastResortStream;
+        try {
+          lastResortStream = await _tryPremium(
+            premiumResolver,
+            videoId,
+            cancelToken: cancelToken,
+            lastResort: true,
+          );
+        } finally {
+          resolution.resumeDeadline();
+        }
         if (lastResortStream != null) {
           return lastResortStream;
         }
@@ -550,7 +565,7 @@ class YtmInnerTubeClient implements YtmApiClient {
             lastResort: lastResort,
           )
           .timeout(
-            _premiumTimeout,
+            lastResort ? _lastResortTimeout : _premiumTimeout,
             onTimeout: () {
               timedOut = true;
               if (!premiumToken.isCancelled) {
@@ -1299,6 +1314,11 @@ class _AnonymousResolution {
   bool visitorDataNeedsReacquire = false;
 
   Duration get elapsed => _stopwatch.elapsed;
+
+  /// 匿名フェーズ外の処理（最後の手段の認証経路）の間、デッドラインを止める。
+  void pauseDeadline() => _stopwatch.stop();
+
+  void resumeDeadline() => _stopwatch.start();
 
   Duration get _remaining => _totalTimeout - _stopwatch.elapsed;
 

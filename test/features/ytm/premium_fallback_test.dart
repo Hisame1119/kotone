@@ -57,6 +57,27 @@ class _HangingPremiumResolver implements PremiumAudioResolver {
   Future<void> warmUp() async {}
 }
 
+class _SlowPremiumResolver implements PremiumAudioResolver {
+  _SlowPremiumResolver(this._delay, this._result);
+
+  final Duration _delay;
+  final YtmStreamInfo? _result;
+
+  @override
+  Future<YtmStreamInfo?> resolve(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+    bool lastResort = false,
+  }) async {
+    await Future<void>.delayed(_delay);
+    return _result;
+  }
+
+  @override
+  Future<void> warmUp() async {}
+}
+
 class _Adapter implements HttpClientAdapter {
   _Adapter({this.unplayable = false});
 
@@ -315,6 +336,40 @@ void main() {
         isNull,
       );
       expect(premium.resolveCalls, 0);
+    });
+
+    test('最後の手段は通常より長い予算で待つ（初回の解読器準備のため）', () async {
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: _SlowPremiumResolver(
+          const Duration(milliseconds: 150),
+          _premiumInfo(),
+        ),
+        premiumTimeout: const Duration(milliseconds: 50),
+        lastResortTimeout: const Duration(seconds: 2),
+      );
+      final info = await client.resolveAudioStream('vid1');
+      expect(info!.url, contains('tag=premium'));
+    });
+
+    test('最後の手段も予算を超えたら打ち切る', () async {
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: _SlowPremiumResolver(
+          const Duration(milliseconds: 300),
+          _premiumInfo(),
+        ),
+        lastResortTimeout: const Duration(milliseconds: 50),
+      );
+      expect(await client.resolveAudioStream('vid1'), isNull);
     });
 
     test('未ログインなら最後の手段を試さない', () async {

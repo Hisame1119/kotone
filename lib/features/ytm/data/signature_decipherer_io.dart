@@ -14,6 +14,17 @@ import 'signature_decipherer.dart';
 /// 設け、超過時は WebView を破棄して次回再生成する（実行時間上限）。
 /// プレイヤースクリプト由来のコードはこの隔離されたページ内でのみ
 /// 評価される。
+/// 解読用 WebView で許可するナビゲーションか。
+///
+/// iOS（WKWebView）は loadHtmlString 自身の about:blank 読み込みにも
+/// ナビゲーション判定を求めるため、全面禁止にするとページが読み込まれず
+/// 解読器が初期化できない（Android は判定を呼ばない）。最初のページ
+/// 読み込み完了前の about: スキームだけを許可し、それ以外は禁止する。
+bool allowsDecipherNavigation({required String url, required bool pageLoaded}) {
+  if (pageLoaded) return false;
+  return url.isEmpty || url.startsWith('about:');
+}
+
 class _WebViewSignatureDecipherer implements SignatureDecipherer {
   _WebViewSignatureDecipherer(this._loadSolverScripts);
 
@@ -193,7 +204,13 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onNavigationRequest: (_) => NavigationDecision.prevent,
+          onNavigationRequest: (request) =>
+              allowsDecipherNavigation(
+                url: request.url,
+                pageLoaded: pageLoaded.isCompleted,
+              )
+              ? NavigationDecision.navigate
+              : NavigationDecision.prevent,
           onPageFinished: (_) {
             if (!pageLoaded.isCompleted) pageLoaded.complete();
           },
