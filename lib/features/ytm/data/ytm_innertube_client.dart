@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../core/diagnostics/device_log.dart';
 import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
@@ -518,8 +519,15 @@ class YtmInnerTubeClient implements YtmApiClient {
         });
       }
     }
+    final stopwatch = Stopwatch()..start();
+    void diag(String outcome) => DeviceLog.write(
+      'ytm-stream',
+      'premium lastResort=$lastResort outcome=$outcome '
+          'elapsedMs=${stopwatch.elapsedMilliseconds}',
+    );
     try {
-      return await premiumResolver
+      var timedOut = false;
+      final stream = await premiumResolver
           .resolve(
             videoId,
             visitorData: _visitorData,
@@ -529,19 +537,24 @@ class YtmInnerTubeClient implements YtmApiClient {
           .timeout(
             _premiumTimeout,
             onTimeout: () {
+              timedOut = true;
               if (!premiumToken.isCancelled) {
                 premiumToken.cancel('premium timeout');
               }
               return null;
             },
           );
+      diag(timedOut ? 'timeout' : (stream != null ? 'ok' : 'null'));
+      return stream;
     } on DioException catch (e) {
+      diag('dio-${e.type.name}');
       if (e.type == DioExceptionType.cancel &&
           (cancelToken?.isCancelled ?? false)) {
         rethrow;
       }
       return null;
-    } catch (_) {
+    } catch (e) {
+      diag('error-${e.runtimeType}');
       // タイムアウト等は呼び出し側の次の手段へ落とす。
       return null;
     } finally {
@@ -745,7 +758,13 @@ class YtmInnerTubeClient implements YtmApiClient {
       final candidates = results
           .where((candidate) => metadata.matches(videoId, candidate))
           .where((candidate) => tried.add(candidate.videoId))
-          .take(metadata.durationSeconds == null ? 1 : 3);
+          .take(metadata.durationSeconds == null ? 1 : 3)
+          .toList();
+      DeviceLog.write(
+        'ytm-stream',
+        'alternative filter=${filter.name} results=${results.length} '
+            'matched=${candidates.length}',
+      );
       for (final candidate in candidates) {
         final result = await _resolveAnonymousStream(
           candidate.videoId,
@@ -977,9 +996,6 @@ class YtmInnerTubeClient implements YtmApiClient {
     bool? visitorDataPresent,
     String? mimeType,
   }) {
-    if (!kDebugMode) {
-      return;
-    }
     final safeStatus = status != null && RegExp(r'^[A-Z_]+$').hasMatch(status)
         ? status
         : status == null
@@ -988,15 +1004,16 @@ class YtmInnerTubeClient implements YtmApiClient {
     final mimeCategory = mimeType == null
         ? '-'
         : mimeType.split(';').first.trim();
-    debugPrint(
-      '[ytm-stream] route=$route outcome=$outcome status=$safeStatus '
-      'vd=${visitorDataPresent == null
-          ? '-'
-          : visitorDataPresent
-          ? 'present'
-          : 'absent'} '
-      'mime=$mimeCategory elapsedMs=${resolution.elapsed.inMilliseconds}',
-    );
+    final line =
+        'route=$route outcome=$outcome status=$safeStatus '
+        'vd=${visitorDataPresent == null
+            ? '-'
+            : visitorDataPresent
+            ? 'present'
+            : 'absent'} '
+        'mime=$mimeCategory elapsedMs=${resolution.elapsed.inMilliseconds}';
+    DeviceLog.write('ytm-stream', line);
+    if (kDebugMode) debugPrint('[ytm-stream] $line');
   }
 
   /// 再生リクエスト用の匿名 visitorData を確保する。

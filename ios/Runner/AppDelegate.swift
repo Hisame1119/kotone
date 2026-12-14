@@ -14,6 +14,21 @@ import WebKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
+    // リリースビルドで Dart の print がシステムログに出ないため、
+    // 診断行だけ NSLog へ流す（識別情報・秘密情報は Dart 側で渡さない）。
+    let deviceLogChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/device_log",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    deviceLogChannel.setMethodCallHandler { call, result in
+      if call.method == "log", let message = call.arguments as? String {
+        NSLog("[kotone] %@", message)
+        result(nil)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
     let cookieChannel = FlutterMethodChannel(
       name: "ytm_lyrics_ios/wkwebview_cookies",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
