@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -838,6 +839,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           );
           if (!ref.mounted || generation != _playbackGeneration) return;
           if (streamInfo == null) {
+            DeviceLog.write('player', 'stream unavailable');
             _suppressBackendEvents = false;
             _awaitingInitialPlayback = false;
             state = state.copyWith(

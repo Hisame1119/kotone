@@ -7,10 +7,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -3711,46 +3713,56 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  Future<void> _copyDiagnostics() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    await Clipboard.setData(ClipboardData(text: DeviceLog.dump()));
+    messenger?.showSnackBar(const SnackBar(content: Text('診断ログをコピーしました')));
+  }
+
   Widget _buildErrorBanner(PlayerQueueState playerState) {
     final track = playerState.currentTrack;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFF0033).withValues(alpha: 0.22),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: const Color(0xFFFF4D6D).withValues(alpha: 0.5),
+      child: GestureDetector(
+        // 長押しで再生経路の診断ログをコピーする（不具合報告用）。
+        onLongPress: () => unawaited(_copyDiagnostics()),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFF0033).withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: const Color(0xFFFF4D6D).withValues(alpha: 0.5),
+            ),
           ),
-        ),
-        child: Row(
-          children: [
-            const Icon(
-              Icons.error_outline_rounded,
-              size: 18,
-              color: Color(0xFFFF9EB0),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                playerState.errorMessage ?? '',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: Colors.white),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                size: 18,
+                color: Color(0xFFFF9EB0),
               ),
-            ),
-            if (track != null)
-              IconButton(
-                tooltip: '再試行',
-                onPressed: () => unawaited(
-                  ref
-                      .read(playerControllerProvider.notifier)
-                      .playTrack(track, queue: playerState.queue),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  playerState.errorMessage ?? '',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
                 ),
-                icon: const Icon(Icons.refresh_rounded, size: 20),
               ),
-          ],
+              if (track != null)
+                IconButton(
+                  tooltip: '再試行',
+                  onPressed: () => unawaited(
+                    ref
+                        .read(playerControllerProvider.notifier)
+                        .playTrack(track, queue: playerState.queue),
+                  ),
+                  icon: const Icon(Icons.refresh_rounded, size: 20),
+                ),
+            ],
+          ),
         ),
       ),
     );
