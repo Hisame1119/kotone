@@ -1548,6 +1548,54 @@ void main() {
   );
 
   testWidgets(
+    'Wide queue sheet keeps following a slow drag across the mini bar threshold',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      final sheetFinder = find.byKey(const Key('queue_glass_sheet'));
+      expect(sheetFinder, findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+
+      // シートのヘッダーをゆっくり下へ。ミニバーが消える閾値を跨いでも
+      // ジェスチャーが途切れず、シートが指に追従し続ける。
+      final start = tester.getRect(sheetFinder).topCenter + const Offset(0, 20);
+      final gesture = await tester.startGesture(start);
+      var lastTop = tester.getRect(sheetFinder).top;
+      var crossed = false;
+      for (var i = 0; i < 40; i++) {
+        await gesture.moveBy(const Offset(0, 10));
+        await tester.pump(const Duration(milliseconds: 16));
+        final top = tester.getRect(sheetFinder).top;
+        if (i > 2) {
+          expect(top, greaterThan(lastTop), reason: 'move $i');
+        }
+        lastTop = top;
+        if (find.byKey(const Key('queue_full_mini_bar')).evaluate().isEmpty) {
+          crossed = true;
+        }
+      }
+      expect(crossed, isTrue);
+      await gesture.up();
+      await _pumpFrames(tester, count: 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Artwork carousel does not switch tracks until finger release and cancels on slide back',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
