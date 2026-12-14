@@ -179,6 +179,83 @@ class YtmInnerTubeParser {
     return tracks;
   }
 
+  /// `browse` の楽曲一覧の続き（2 ページ目以降）を取得するトークン。
+  ///
+  /// プレイリストは 1 ページ 100 曲で、棚の末尾の
+  /// `continuationItemRenderer`（旧形式は棚の `continuations`）に続きの
+  /// トークンが入る。セクション一覧自体の続き（別の棚）は対象外。
+  static String? extractBrowseTracksContinuation(Map<String, dynamic> json) {
+    for (final section in _extractSectionContents(json)) {
+      final map = _asMap(section);
+      if (map == null) continue;
+      final shelf =
+          _asMap(map['musicPlaylistShelfRenderer']) ??
+          _asMap(map['musicShelfRenderer']);
+      if (shelf == null) continue;
+      final token =
+          _continuationTokenFromItems(shelf['contents']) ??
+          _legacyContinuationToken(shelf['continuations']);
+      if (token != null) return token;
+    }
+    return null;
+  }
+
+  /// `browse`（continuation 指定）の応答から楽曲と次のトークンを抽出する。
+  static ({List<YtmTrack> tracks, String? continuation})
+  parseBrowseTracksContinuation(Map<String, dynamic> json) {
+    final items = <Object?>[];
+    String? legacyToken;
+    for (final action in _asList(json['onResponseReceivedActions'])) {
+      final append = _asMap(_asMap(action)?['appendContinuationItemsAction']);
+      items.addAll(_asList(append?['continuationItems']));
+    }
+    final contents = _asMap(json['continuationContents']);
+    final legacyShelf =
+        _asMap(contents?['musicPlaylistShelfContinuation']) ??
+        _asMap(contents?['musicShelfContinuation']);
+    if (legacyShelf != null) {
+      items.addAll(_asList(legacyShelf['contents']));
+      legacyToken = _legacyContinuationToken(legacyShelf['continuations']);
+    }
+
+    final tracks = <YtmTrack>[];
+    for (final rawItem in items) {
+      final listItem = _asMap(
+        _asMap(rawItem)?['musicResponsiveListItemRenderer'],
+      );
+      if (listItem == null) continue;
+      final parsed = _parseResponsiveListItem(listItem);
+      if (parsed != null) tracks.add(parsed);
+    }
+    return (
+      tracks: tracks,
+      continuation: _continuationTokenFromItems(items) ?? legacyToken,
+    );
+  }
+
+  static String? _continuationTokenFromItems(Object? items) {
+    for (final item in _asList(items)) {
+      final renderer = _asMap(_asMap(item)?['continuationItemRenderer']);
+      if (renderer == null) continue;
+      final token = _asString(
+        _asMap(
+          _asMap(renderer['continuationEndpoint'])?['continuationCommand'],
+        )?['token'],
+      )?.trim();
+      if (token != null && token.isNotEmpty) return token;
+    }
+    return null;
+  }
+
+  static String? _legacyContinuationToken(Object? continuations) {
+    for (final cont in _asList(continuations)) {
+      final next = _asMap(_asMap(cont)?['nextContinuationData']);
+      final token = _asString(next?['continuation'])?.trim();
+      if (token != null && token.isNotEmpty) return token;
+    }
+    return null;
+  }
+
   /// `search` レスポンスから楽曲・アルバム・プレイリスト一覧を抽出する。
   static List<YtmTrack> parseSearchResults(Map<String, dynamic> json) {
     final sections = _extractSearchSections(json);

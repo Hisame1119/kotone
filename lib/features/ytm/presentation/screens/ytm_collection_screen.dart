@@ -49,6 +49,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   List<YtmTrack> _tracks = const [];
   bool _isLoading = true;
   String? _errorMessage;
+  StreamSubscription<List<YtmTrack>>? _tracksSub;
 
   Rect? _measureHeaderArtworkRect() {
     final box =
@@ -66,6 +67,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   @override
   void dispose() {
+    unawaited(_tracksSub?.cancel());
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
@@ -85,25 +87,37 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       _isLoading = true;
       _errorMessage = null;
     });
-    try {
-      final tracks = await ref
-          .read(ytmInnerTubeClientProvider)
-          .fetchBrowseTracks(
-            widget.args.browseId,
-            params: widget.args.browseParams,
-          );
-      if (!mounted) return;
-      setState(() {
-        _tracks = tracks;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _errorMessage = '読み込みに失敗しました: $e';
-      });
-    }
+    await _tracksSub?.cancel();
+    // 先頭ページ（100 曲）を受け取った時点で表示し、続きは届くたびに
+    // 末尾へ足す。先頭ページの失敗だけをエラー表示にする。
+    _tracksSub = ref
+        .read(ytmInnerTubeClientProvider)
+        .watchBrowseTracks(
+          widget.args.browseId,
+          params: widget.args.browseParams,
+        )
+        .listen(
+          (tracks) {
+            if (!mounted) return;
+            setState(() {
+              _tracks = tracks;
+              _isLoading = false;
+            });
+          },
+          onError: (Object e) {
+            if (!mounted) return;
+            setState(() {
+              _isLoading = false;
+              if (_tracks.isEmpty) {
+                _errorMessage = '読み込みに失敗しました: $e';
+              }
+            });
+          },
+          onDone: () {
+            if (!mounted || !_isLoading) return;
+            setState(() => _isLoading = false);
+          },
+        );
   }
 
   void _playAll(List<YtmTrack> playable, {bool shuffle = false}) {

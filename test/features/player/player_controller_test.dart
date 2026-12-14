@@ -83,6 +83,19 @@ class _FakeYtmApiClient implements YtmApiClient {
   }
 
   @override
+  Stream<List<YtmTrack>> watchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async* {
+    yield await fetchBrowseTracks(
+      browseId,
+      params: params,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
   Future<List<YtmTrack>> fetchBrowseTracks(
     String browseId, {
     String? params,

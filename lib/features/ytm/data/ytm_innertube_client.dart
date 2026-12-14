@@ -33,7 +33,16 @@ abstract interface class YtmApiClient {
     CancelToken? cancelToken,
   });
 
+  /// 楽曲一覧（プレイリスト・アルバム等）を全ページ取得する。
   Future<List<YtmTrack>> fetchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  });
+
+  /// 楽曲一覧を、最初のページから順に累積で流す（先頭ページを先に表示し、
+  /// 続きを後から足すため）。
+  Stream<List<YtmTrack>> watchBrowseTracks(
     String browseId, {
     String? params,
     CancelToken? cancelToken,
@@ -356,24 +365,83 @@ class YtmInnerTubeClient implements YtmApiClient {
     return YtmInnerTubeParser.parseBrowseShelves(json);
   }
 
+  /// 楽曲一覧の取得上限（曲数・ページ数）。巨大なプレイリストで
+  /// 際限なく取得し続けないための安全弁。
+  static const int maxBrowseTracks = 5000;
+  static const int maxBrowsePages = 60;
+
   @override
   Future<List<YtmTrack>> fetchBrowseTracks(
     String browseId, {
     String? params,
     CancelToken? cancelToken,
   }) async {
-    if (browseId.trim().isEmpty) {
-      return const [];
+    var tracks = const <YtmTrack>[];
+    await for (final page in watchBrowseTracks(
+      browseId,
+      params: params,
+      cancelToken: cancelToken,
+    )) {
+      tracks = page;
     }
+    return tracks;
+  }
+
+  @override
+  Stream<List<YtmTrack>> watchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) {
+    if (browseId.trim().isEmpty) {
+      return Stream.value(const []);
+    }
+    return _watchPagedBrowseTracks({
+      'browseId': browseId,
+      if (params != null && params.isNotEmpty) 'params': params,
+    }, cancelToken: cancelToken);
+  }
+
+  /// 最初のページを取得して流し、棚の continuation を辿って続きを
+  /// 累積で流す。続きの取得に失敗した場合はそこまでで打ち切る
+  /// （先頭ページの失敗だけを呼び出し側へ伝える）。
+  Stream<List<YtmTrack>> _watchPagedBrowseTracks(
+    Map<String, dynamic> body, {
+    CancelToken? cancelToken,
+  }) async* {
     final json = await _postWebRemix(
       'browse',
-      body: {
-        'browseId': browseId,
-        if (params != null && params.isNotEmpty) 'params': params,
-      },
+      body: body,
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseBrowseTracks(json);
+    final tracks = [...YtmInnerTubeParser.parseBrowseTracks(json)];
+    yield List.unmodifiable(tracks);
+
+    var token = YtmInnerTubeParser.extractBrowseTracksContinuation(json);
+    final seenTokens = <String>{};
+    var pages = 1;
+    while (token != null &&
+        tracks.length < maxBrowseTracks &&
+        pages < maxBrowsePages &&
+        seenTokens.add(token)) {
+      final Map<String, dynamic> next;
+      try {
+        next = await _postWebRemix(
+          'browse',
+          body: {'continuation': token},
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        return;
+      }
+      final page = YtmInnerTubeParser.parseBrowseTracksContinuation(next);
+      if (page.tracks.isEmpty) return;
+      tracks.addAll(page.tracks);
+      pages++;
+      yield List.unmodifiable(tracks);
+      token = page.continuation;
+    }
   }
 
   @override
@@ -1136,12 +1204,13 @@ class YtmInnerTubeClient implements YtmApiClient {
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
-    final json = await _postWebRemix(
-      'browse',
-      body: const {'browseId': 'FEmusic_liked_videos'},
-      cancelToken: cancelToken,
-    );
-    return YtmInnerTubeParser.parseBrowseTracks(json);
+    var tracks = const <YtmTrack>[];
+    await for (final page in _watchPagedBrowseTracks(const {
+      'browseId': 'FEmusic_liked_videos',
+    }, cancelToken: cancelToken)) {
+      tracks = page;
+    }
+    return tracks;
   }
 
   @override
