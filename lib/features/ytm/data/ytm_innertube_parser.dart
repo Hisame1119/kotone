@@ -180,9 +180,13 @@ class YtmInnerTubeParser {
   }
 
   /// 認証済み `player` 応答から再生記録 URL（履歴への記録先）を取り出す。
-  static String? extractPlaybackStatsUrl(Map<String, dynamic> json) {
+  static String? extractPlaybackStatsUrl(Map<String, dynamic> json) =>
+      extractStatsUrl(json, 'videostatsPlaybackUrl');
+
+  /// 認証済み `player` 応答の `playbackTracking` から [key] の記録 URL を取り出す。
+  static String? extractStatsUrl(Map<String, dynamic> json, String key) {
     final tracking = _asMap(json['playbackTracking']);
-    final stats = _asMap(tracking?['videostatsPlaybackUrl']);
+    final stats = _asMap(tracking?[key]);
     final url = _asString(stats?['baseUrl'])?.trim();
     return (url == null || url.isEmpty) ? null : url;
   }
