@@ -52,6 +52,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   String? _errorMessage;
   StreamSubscription<List<YtmTrack>>? _tracksSub;
   CancelToken? _tracksCancelToken;
+  int _loadGeneration = 0;
 
   Rect? _measureHeaderArtworkRect() {
     final box =
@@ -91,11 +92,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       _errorMessage = null;
     });
     // 前回の読み込み（再読み込み時）を止めてから始める。
+    final generation = ++_loadGeneration;
     _tracksCancelToken?.cancel('reload');
     final previous = _tracksSub;
     _tracksSub = null;
     await previous?.cancel();
-    if (!mounted) return;
+    // 待つ間に dispose・別の再読み込みが入ったら、この読み込みは始めない。
+    if (!mounted || generation != _loadGeneration) return;
     final cancelToken = CancelToken();
     _tracksCancelToken = cancelToken;
     // 先頭ページ（100 曲）を受け取った時点で表示し、続きは届くたびに
