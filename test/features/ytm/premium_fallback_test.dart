@@ -222,24 +222,50 @@ void main() {
     expect(info!.url, contains('tag=anonymous'));
   });
 
-  test('iOS never uses premium path even with high quality', () async {
-    final adapter = _Adapter();
-    final premium = _FakePremiumResolver(_premiumInfo());
-    final client = YtmInnerTubeClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      isWeb: false,
-      isIos: true,
-      credentialsProvider: () => _creds,
-      highQualityAudioProvider: () => true,
-      premiumResolver: premium,
-    );
-    client.warmUpPremiumAudio();
-    final info = await client.resolveAudioStream('vid1');
-    expect(premium.warmUpCalls, 0);
-    expect(premium.resolveCalls, 0);
-    expect(adapter.clients, ['VISIONOS']);
-    expect(info!.url, contains('tag=anonymous'));
-  });
+  test(
+    'iOS also uses premium path first and warms up with high quality',
+    () async {
+      final adapter = _Adapter();
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      client.warmUpPremiumAudio();
+      final info = await client.resolveAudioStream('vid1');
+      expect(premium.warmUpCalls, 1);
+      expect(premium.resolveCalls, 1);
+      expect(premium.lastResortFlags, [false]);
+      expect(adapter.clients, isEmpty);
+      expect(info!.url, contains('tag=premium'));
+    },
+  );
+
+  test(
+    'iOS with normal quality neither warms up nor uses premium first',
+    () async {
+      final adapter = _Adapter();
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => _creds,
+        highQualityAudioProvider: () => false,
+        premiumResolver: premium,
+      );
+      client.warmUpPremiumAudio();
+      final info = await client.resolveAudioStream('vid1');
+      expect(premium.warmUpCalls, 0);
+      expect(premium.resolveCalls, 0);
+      expect(adapter.clients, ['VISIONOS']);
+      expect(info!.url, contains('tag=anonymous'));
+    },
+  );
 
   test('allowPremium false resolves via anonymous path only', () async {
     final adapter = _Adapter();
@@ -271,7 +297,7 @@ void main() {
   });
 
   group('Premium 限定曲（匿名が全経路 UNPLAYABLE）の最後の手段', () {
-    test('iOS でも認証経路で解決する（第一候補には使わない）', () async {
+    test('iOS・通常音質でも匿名の全経路の後に認証経路で解決する', () async {
       final adapter = _Adapter(unplayable: true);
       final premium = _FakePremiumResolver(_premiumInfo());
       final client = YtmInnerTubeClient(
@@ -279,7 +305,7 @@ void main() {
         isWeb: false,
         isIos: true,
         credentialsProvider: () => _creds,
-        highQualityAudioProvider: () => true,
+        highQualityAudioProvider: () => false,
         premiumResolver: premium,
       );
       client.warmUpPremiumAudio();
@@ -344,7 +370,7 @@ void main() {
         isWeb: false,
         isIos: true,
         credentialsProvider: () => _creds,
-        highQualityAudioProvider: () => true,
+        highQualityAudioProvider: () => false,
         premiumResolver: _SlowPremiumResolver(
           const Duration(milliseconds: 150),
           _premiumInfo(),
@@ -362,7 +388,7 @@ void main() {
         isWeb: false,
         isIos: true,
         credentialsProvider: () => _creds,
-        highQualityAudioProvider: () => true,
+        highQualityAudioProvider: () => false,
         premiumResolver: _SlowPremiumResolver(
           const Duration(milliseconds: 300),
           _premiumInfo(),
@@ -379,7 +405,7 @@ void main() {
         isWeb: false,
         isIos: true,
         credentialsProvider: () => null,
-        highQualityAudioProvider: () => true,
+        highQualityAudioProvider: () => false,
         premiumResolver: premium,
       );
       expect(await client.resolveAudioStream('vid1'), isNull);

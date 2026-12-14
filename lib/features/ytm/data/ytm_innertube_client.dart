@@ -107,11 +107,9 @@ class YtmInnerTubeClient implements YtmApiClient {
                    defaultTargetPlatform == TargetPlatform.iOS)) {
     // Premium 経路は音質設定が配線されている場合のみ有効化する。
     // （テスト等で認証情報だけ渡された場合は匿名経路のみになる）
-    // iOS では Premium 経路を第一候補にしない: 0.1.42 の iPhone 実機で
-    // Premium 経路（WEB_REMIX progressive）が全曲再生不可になったため。
-    // ただし匿名経路が全て再生不可（Premium 限定曲など）の場合の
-    // 最後の手段としてだけ使う（悪くても従来どおり再生不可で終わる）。
-    // iOS ではウォームアップもしない。
+    // iOS も Android と同じく高音質設定なら第一候補・ウォームアップする
+    // （0.1.42 の iOS 全曲再生不可は解読用 WebView が about:blank を
+    // 読み込めなかったことが原因で、2026-12-14 に修正済み）。
     if (!_isWeb &&
         _credentialsProvider != null &&
         _highQualityAudioProvider != null) {
@@ -179,7 +177,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// 高音質設定が有効な場合のみ動作し、再生をブロックしない。
   void warmUpPremiumAudio() {
     final resolver = _premiumResolver;
-    if (resolver == null || _isIos) return;
+    if (resolver == null) return;
     if (!(_highQualityAudioProvider?.call() ?? false)) return;
     // ignore: discarded_futures
     resolver.warmUp();
@@ -421,13 +419,12 @@ class YtmInnerTubeClient implements YtmApiClient {
           'metadata=${metadata != null}',
     );
 
-    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする（iOS 以外）。
+    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする。
     // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
     final premiumResolver = _premiumResolver;
     var premiumTried = false;
     if (allowPremium &&
         premiumResolver != null &&
-        !_isIos &&
         (_highQualityAudioProvider?.call() ?? false)) {
       premiumTried = true;
       final premium = await _tryPremium(
