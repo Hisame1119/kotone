@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,16 +36,15 @@ const String earlyDismissedBuildKey = 'update_dismissed_build_early';
 /// 既存ユーザーの記録を引き継ぐため、従来のキー名をそのまま使う。
 const String lastSeenBuildKey = 'update_last_seen_build';
 
-/// 前回起動時のビルド番号を記憶するキー（早め）。
+/// 旧版で受け取り方「早め」用に分けていた前回起動ビルドのキー。
+///
+/// 前回起動ビルドの記録は受け取り方に関係なく共通（[lastSeenBuildKey]）
+/// になったため、移行時の引き継ぎにだけ使う。
 const String earlyLastSeenBuildKey = 'update_last_seen_build_early';
 
 /// 受け取り方ごとの「二度と表示しない」記録キー。
 String dismissedBuildKeyFor(UpdateChannel channel) =>
     channel == UpdateChannel.early ? earlyDismissedBuildKey : dismissedBuildKey;
-
-/// 受け取り方ごとの前回起動ビルド記録キー。
-String lastSeenBuildKeyFor(UpdateChannel channel) =>
-    channel == UpdateChannel.early ? earlyLastSeenBuildKey : lastSeenBuildKey;
 
 /// 受け取り方ごとの最新版情報の取得先。
 String latestVersionUrlFor(UpdateChannel channel) =>
@@ -98,7 +100,17 @@ class UpdateChecker {
             : {'Authorization': credential.authorizationHeader},
       ),
     );
-    return LatestVersion.tryParse(response.data);
+    // 配布サイトが JSON 以外の Content-Type で返すと Dio は文字列のまま
+    // 渡すため、自前でデコードする（失敗時は null で沈黙）。
+    var data = response.data;
+    if (data is String) {
+      try {
+        data = jsonDecode(data);
+      } catch (_) {
+        return null;
+      }
+    }
+    return LatestVersion.tryParse(data);
   }
 
   static bool _isAuthFailure(Object error) {
@@ -173,31 +185,41 @@ class UpdateChecker {
   /// 更新報告ポップアップを出すべきか判定し、現在ビルドを記録する。
   ///
   /// ローカル比較のみで完結し、ネットワーク成否に依存しない。
-  /// 記録は選択中の受け取り方ごとに分ける。前回記録があり現在が
-  /// 大きい場合のみ true。記録は表示前に済ませるため、表示中に
+  /// 記録は端末に入っているビルドの記録なので受け取り方に関係なく共通
+  /// （受け取り方を切り替えても同じ更新を二度報告しない）。前回記録が
+  /// あり現在が大きい場合のみ true。記録は表示前に済ませるため、表示中に
   /// 終了しても再表示しない。初回インストール（記録なし）と
   /// ダウングレード時は false で、現在値へ同期するだけ。
-  Future<bool> consumeUpdateReport({
-    required int currentBuildNumber,
-    UpdateChannel? channel,
-  }) async {
+  Future<bool> consumeUpdateReport({required int currentBuildNumber}) async {
     try {
-      final effectiveChannel = channel ?? await _channelStore.loadChannel();
-      final key = lastSeenBuildKeyFor(effectiveChannel);
       final prefs = await SharedPreferences.getInstance();
-      int? lastSeen;
-      try {
-        lastSeen = prefs.getInt(key);
-      } catch (_) {
-        // 型破損した記録は削除して自己修復する（初回扱いになる）。
-        await prefs.remove(key);
+      final common = _readBuild(prefs, lastSeenBuildKey);
+      final legacyEarly = _readBuild(prefs, earlyLastSeenBuildKey);
+      // 旧版で両方に記録がある場合は、端末に入っていた新しい方を採る。
+      final lastSeen = (common != null && legacyEarly != null)
+          ? (common > legacyEarly ? common : legacyEarly)
+          : (common ?? legacyEarly);
+      if (prefs.containsKey(earlyLastSeenBuildKey)) {
+        // 旧版の「早め」側の記録は共通キーへ引き継いで削除する。
+        await prefs.remove(earlyLastSeenBuildKey);
       }
-      if (lastSeen != currentBuildNumber) {
-        await prefs.setInt(key, currentBuildNumber);
+      // 引き継ぎ直後（共通キーなし）は値が同じでも書き込み、記録を失わない。
+      if (lastSeen != currentBuildNumber || common != currentBuildNumber) {
+        await prefs.setInt(lastSeenBuildKey, currentBuildNumber);
       }
       return lastSeen != null && currentBuildNumber > lastSeen;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// 記録済みビルド番号を読む。型破損した記録は削除して null（初回扱い）。
+  static int? _readBuild(SharedPreferences prefs, String key) {
+    try {
+      return prefs.getInt(key);
+    } catch (_) {
+      unawaited(prefs.remove(key));
+      return null;
     }
   }
 }

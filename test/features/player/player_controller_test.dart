@@ -21,6 +21,9 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _FakeYtmApiClient implements YtmApiClient {
   int resolveStreamCallCount = 0;
   final List<bool> allowPremiumCalls = [];
+
+  /// 解決したストリームの有効期限（既定 6 時間後）。期限切れの再現用。
+  Duration streamExpiresIn = const Duration(hours: 6);
   Completer<YtmWatchNextResult>? delayedWatchNextCompleter;
   final Map<String, int> perTrackStreamCount = {};
 
@@ -131,7 +134,7 @@ class _FakeYtmApiClient implements YtmApiClient {
       mimeType: 'audio/mp4',
       bitrate: 129000,
       durationSeconds: 180,
-      expiresAt: DateTime.now().add(const Duration(hours: 6)),
+      expiresAt: DateTime.now().add(streamExpiresIn),
     );
   }
 }
@@ -361,6 +364,28 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isFalse);
     },
   );
+
+  test('resuming a paused track with an expired URL re-resolves with Premium allowed', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+
+    // 解決直後から期限切れ扱いになるストリームを返す
+    fakeApi.streamExpiresIn = const Duration(minutes: -5);
+    await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+    await _flushMicrotasks();
+    mockBackend.simulatePosition(30000);
+    await controller.togglePlayPause();
+    await _flushMicrotasks();
+    expect(container.read(playerControllerProvider).isPlaying, isFalse);
+
+    // 再開時は期限切れのため再解決するが、再生エラーではないので
+    // Premium 経路を許可する（黙って通常音質へ落とさない）
+    fakeApi.streamExpiresIn = const Duration(hours: 6);
+    await controller.togglePlayPause();
+    await _flushMicrotasks();
+    expect(fakeApi.perTrackStreamCount['track_a'], 2);
+    expect(fakeApi.allowPremiumCalls, [true, true]);
+    expect(mockBackend.currentPositionMs, 30000);
+  });
 
   test(
     'stream error triggers single automatic re-resolution preserving position',

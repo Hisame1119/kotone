@@ -507,7 +507,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
         (_activeStreamInfo?.isExpired == true ||
             state.status == PlayerPlaybackStatus.error) &&
         state.currentTrack != null) {
-      await _recoverExpiredStream();
+      // URL の期限切れだけなら同じ経路（Premium 含む）で取り直す。
+      // 再生エラーからの回復のときだけ匿名経路に限定する。
+      await _recoverExpiredStream(
+        allowPremium: state.status != PlayerPlaybackStatus.error,
+      );
       return;
     }
 
@@ -1129,7 +1133,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  Future<void> _recoverExpiredStream() async {
+  /// ストリームを取り直して同じ位置から再開する。
+  ///
+  /// [allowPremium] が false（既定）の場合は匿名経路で再解決する。
+  /// 再生失敗の回復では Premium 経路のストリーム自体が再生できない
+  /// 可能性があり、同じ経路で取り直しても回復しないため。
+  Future<void> _recoverExpiredStream({bool allowPremium = false}) async {
     if (!ref.mounted) return;
     final track = state.currentTrack;
     if (track == null || !track.isPlayable || _recoveringStream) {
@@ -1149,14 +1158,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
         isLoadingStream: true,
         clearErrorMessage: true,
       );
-      // 再生失敗の回復では Premium 経路を再試行せず、匿名経路で再解決する。
-      // Premium 経路のストリーム自体が再生できない場合に、同じ経路で
-      // 再解決しても回復しないため。
       final refreshed = await _api.resolveAudioStream(
         track.videoId,
         cancelToken: _activeCancelToken,
         track: track,
-        allowPremium: false,
+        allowPremium: allowPremium,
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (refreshed == null) {

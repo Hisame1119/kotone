@@ -34,7 +34,9 @@ jobs:
       - name: Check formatting
         run: |
           dart format lib test
-          git diff --exit-code
+          # 整形対象（lib / test）だけを比較する。pub get が pubspec.lock を
+          # 更新しても整形チェックの失敗にしない。
+          git diff --exit-code -- lib test
 
       - name: Analyze project
         run: flutter analyze

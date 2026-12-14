@@ -26,13 +26,18 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
   /// 解読リクエストを直列化するキュー。
   Future<void> _queue = Future<void>.value();
 
+  /// 1 操作の上限。個々の JS 実行タイムアウトに加え、タイムアウトを
+  /// 持たない WebView 操作（ページ読み込み・スクリプト注入）が応答しなく
+  /// なってもキューが永久に詰まらないようにする。
+  static const Duration _opTimeout = Duration(seconds: 60);
+
   /// 操作を直列キューへ積む。JS がタイムアウトした場合は WebView を
   /// 破棄し、キューが詰まったままにならないようにする。
   Future<T> _enqueue<T>(Future<T> Function() op, T fallback) {
     final completer = Completer<T>();
     _queue = _queue.then((_) async {
       try {
-        completer.complete(await op());
+        completer.complete(await op().timeout(_opTimeout));
       } on TimeoutException {
         _discardController();
         completer.complete(fallback);
@@ -74,6 +79,9 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
         'globalThis.__kotone.loadPreprocessed(${jsonEncode(preprocessed)})',
       ).timeout(const Duration(seconds: 30));
       final ok = loaded != null && loaded['error'] == null;
+      // 打ち切られた後に遅れて戻った場合、作り直した WebView を
+      // ロード済みと誤認させない。
+      if (!identical(_controller, controller)) return false;
       _loadedPlayerId = ok ? playerId : null;
       return ok;
     }, false);
@@ -114,6 +122,9 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
       controller,
       'globalThis.__kotone.loadPlayer(${jsonEncode(playerId)}, ${jsonEncode(playerJs)})',
     ).timeout(const Duration(seconds: 30));
+    // 打ち切られた後に遅れて戻った場合、作り直した WebView を
+    // ロード済みと誤認させない。
+    if (!identical(_controller, controller)) return null;
     if (loaded == null || loaded['error'] != null) {
       _loadedPlayerId = null;
       return null;
@@ -147,7 +158,11 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
     final sig = solved['sig'];
     final n = solved['n'];
     // n チャレンジがないフォーマットでは n は空でよい（sig のみ解読）。
-    if (sig is! String || sig.isEmpty || n is! String) {
+    // sig チャレンジがない直リンクでは sig は空でよい（n のみ解読）。
+    if (sig is! String || n is! String) {
+      return null;
+    }
+    if (sigChallenge.isNotEmpty && sig.isEmpty) {
       return null;
     }
     if (nChallenge.isNotEmpty && n.isEmpty) {
@@ -186,21 +201,26 @@ class _WebViewSignatureDecipherer implements SignatureDecipherer {
       );
     _controller = controller;
     final initFuture = () async {
-      await controller.loadHtmlString(
-        '<!doctype html><html><head><meta charset="utf-8">'
-        '<meta http-equiv="Content-Security-Policy" content="'
-        "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'"
-        '"></head><body></body></html>',
-      );
-      await pageLoaded.future.timeout(const Duration(seconds: 15));
+      const stepTimeout = Duration(seconds: 15);
+      await controller
+          .loadHtmlString(
+            '<!doctype html><html><head><meta charset="utf-8">'
+            '<meta http-equiv="Content-Security-Policy" content="'
+            "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'"
+            '"></head><body></body></html>',
+          )
+          .timeout(stepTimeout);
+      await pageLoaded.future.timeout(stepTimeout);
       final scripts = await _loadSolverScripts();
-      await controller.runJavaScript(scripts.lib);
-      await controller.runJavaScript(
-        'Object.assign(globalThis, lib);'
-        'globalThis.require = function (name) { return lib[name]; };',
-      );
-      await controller.runJavaScript(scripts.core);
-      await controller.runJavaScript(_bootstrapJs);
+      await controller.runJavaScript(scripts.lib).timeout(stepTimeout);
+      await controller
+          .runJavaScript(
+            'Object.assign(globalThis, lib);'
+            'globalThis.require = function (name) { return lib[name]; };',
+          )
+          .timeout(stepTimeout);
+      await controller.runJavaScript(scripts.core).timeout(stepTimeout);
+      await controller.runJavaScript(_bootstrapJs).timeout(stepTimeout);
     }();
     _initFuture = initFuture;
     try {
@@ -288,7 +308,7 @@ globalThis.__kotone = {
   solve: function (sig, n) {
     try {
       var t0 = performance.now();
-      var solvedSig = this.fns.sig(sig);
+      var solvedSig = sig ? this.fns.sig(sig) : '';
       var solvedN = n ? this.fns.n(n) : '';
       return JSON.stringify({
         sig: solvedSig,

@@ -22,16 +22,26 @@ class UpdateCheckHost extends ConsumerStatefulWidget {
 
   @visibleForTesting
   static void resetCheckedForTest() => _UpdateCheckHostState._checked = false;
+
+  /// テスト（debug 実行）でも確認を有効にする。
+  @visibleForTesting
+  static void enableCheckForTest({bool enabled = true}) =>
+      _UpdateCheckHostState._checkEnabled = enabled;
 }
 
 class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
   /// 起動1回に留めるガード。再生成されても再確認しない。
   static bool _checked = false;
 
+  /// 確認を行うビルドか。テストでは有効化する。
+  static bool _checkEnabled = !kDebugMode;
+
   @override
   void initState() {
     super.initState();
-    if (kIsWeb || _checked) return;
+    // Web は再デプロイで常に最新。開発ビルド（flutter run 等）はビルド番号が
+    // 1 のままで毎回「新しい版」と判定されるため、リリースビルドのみ確認する。
+    if (kIsWeb || !_checkEnabled || _checked) return;
     _checked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
   }
@@ -44,9 +54,12 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       final checker = ref.read(updateCheckerProvider);
 
       // 更新報告はローカル判定のみで、オフラインでも表示する。
-      final showReport = await checker.consumeUpdateReport(
-        currentBuildNumber: currentBuild,
-      );
+      // 判定すると記録が進むため、表示先（ナビゲータ）が用意できている
+      // ときだけ判定する。用意できていなければ次回起動へ持ち越す。
+      final reportContext = _navigatorContext();
+      final showReport =
+          reportContext != null &&
+          await checker.consumeUpdateReport(currentBuildNumber: currentBuild);
       if (showReport) {
         final context = _navigatorContext();
         if (context != null && context.mounted) {
