@@ -47,7 +47,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         createSignatureDecipherer(loadSolverScripts: _loadSolverScripts);
   }
 
-  static const String webRemixClientVersion = '1.20250101.01.00';
+  static const String webRemixClientVersion = '1.20260707.12.00';
   static const String webRemixUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 

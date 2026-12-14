@@ -104,12 +104,12 @@ class YtmInnerTubeClient implements YtmApiClient {
                    defaultTargetPlatform == TargetPlatform.iOS)) {
     // Premium 経路は音質設定が配線されている場合のみ有効化する。
     // （テスト等で認証情報だけ渡された場合は匿名経路のみになる）
-    // iOS では Premium 経路を無効化する: 0.1.42 の iPhone 実機で
-    // Premium 経路（WEB_REMIX progressive）が全曲再生不可になったため、
-    // 実機検証が済むまで従来の匿名 HLS 経路のみにする。
-    // resolver を作らないことで warmUpPremiumAudio も no-op になる。
+    // iOS では Premium 経路を第一候補にしない: 0.1.42 の iPhone 実機で
+    // Premium 経路（WEB_REMIX progressive）が全曲再生不可になったため。
+    // ただし匿名経路が全て再生不可（Premium 限定曲など）の場合の
+    // 最後の手段としてだけ使う（悪くても従来どおり再生不可で終わる）。
+    // iOS ではウォームアップもしない。
     if (!_isWeb &&
-        !_isIos &&
         _credentialsProvider != null &&
         _highQualityAudioProvider != null) {
       _premiumResolver =
@@ -169,7 +169,7 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// 高音質設定が有効な場合のみ動作し、再生をブロックしない。
   void warmUpPremiumAudio() {
     final resolver = _premiumResolver;
-    if (resolver == null) return;
+    if (resolver == null || _isIos) return;
     if (!(_highQualityAudioProvider?.call() ?? false)) return;
     // ignore: discarded_futures
     resolver.warmUp();
@@ -401,53 +401,22 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
     final metadata = _AlternativeMetadata.fromTrack(track);
 
-    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする。
+    // 認証済み WEB_REMIX 経路（Premium 高音質）を第一候補とする（iOS 以外）。
     // 失敗・タイムアウト時は従来の匿名経路へフォールバックする。
     final premiumResolver = _premiumResolver;
+    var premiumTried = false;
     if (allowPremium &&
         premiumResolver != null &&
+        !_isIos &&
         (_highQualityAudioProvider?.call() ?? false)) {
-      // タイムアウト時は子 CancelToken を切って裏処理も止める。
-      // 外側のキャンセルも子へ伝播させる。
-      final premiumToken = CancelToken();
-      StreamSubscription<dynamic>? cancelSub;
-      if (cancelToken != null) {
-        if (cancelToken.isCancelled) {
-          premiumToken.cancel('cancelled');
-        } else {
-          cancelSub = cancelToken.whenCancel.asStream().listen((_) {
-            if (!premiumToken.isCancelled) premiumToken.cancel('cancelled');
-          });
-        }
-      }
-      try {
-        final premium = await premiumResolver
-            .resolve(
-              videoId,
-              visitorData: _visitorData,
-              cancelToken: premiumToken,
-            )
-            .timeout(
-              _premiumTimeout,
-              onTimeout: () {
-                if (!premiumToken.isCancelled) {
-                  premiumToken.cancel('premium timeout');
-                }
-                return null;
-              },
-            );
-        if (premium != null) {
-          return premium;
-        }
-      } on DioException catch (e) {
-        if (e.type == DioExceptionType.cancel &&
-            (cancelToken?.isCancelled ?? false)) {
-          rethrow;
-        }
-      } catch (_) {
-        // タイムアウト等は匿名経路へ落とす。
-      } finally {
-        await cancelSub?.cancel();
+      premiumTried = true;
+      final premium = await _tryPremium(
+        premiumResolver,
+        videoId,
+        cancelToken: cancelToken,
+      );
+      if (premium != null) {
+        return premium;
       }
     }
 
@@ -467,6 +436,24 @@ class YtmInnerTubeClient implements YtmApiClient {
       iosError = result.iosError;
       if (result.stream != null) {
         return result.stream;
+      }
+
+      // 匿名では全経路が再生不可（Premium 限定曲など）の場合、ログイン済み
+      // なら認証経路を最後の手段として試す（音質設定・プラットフォームに
+      // よらず、まだ試していない場合のみ）。本来の曲を優先するため、
+      // 別アップロードへの差し替えより先に試す。
+      if (result.unplayable &&
+          allowPremium &&
+          premiumResolver != null &&
+          !premiumTried) {
+        final lastResort = await _tryPremium(
+          premiumResolver,
+          videoId,
+          cancelToken: cancelToken,
+        );
+        if (lastResort != null) {
+          return lastResort;
+        }
       }
 
       // Premium 限定曲など UNPLAYABLE の場合のみ、代替フェーズへ進む。
@@ -501,6 +488,55 @@ class YtmInnerTubeClient implements YtmApiClient {
       throw iosError;
     }
     return null;
+  }
+
+  /// 認証済み WEB_REMIX 経路で解決する。全体を [_premiumTimeout] で打ち切り、
+  /// タイムアウト時は子 CancelToken を切って裏処理も止める。外側のキャンセル
+  /// も子へ伝播させる。失敗・タイムアウトは null（外側のキャンセルは再送出）。
+  Future<YtmStreamInfo?> _tryPremium(
+    PremiumAudioResolver premiumResolver,
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    final premiumToken = CancelToken();
+    StreamSubscription<dynamic>? cancelSub;
+    if (cancelToken != null) {
+      if (cancelToken.isCancelled) {
+        premiumToken.cancel('cancelled');
+      } else {
+        cancelSub = cancelToken.whenCancel.asStream().listen((_) {
+          if (!premiumToken.isCancelled) premiumToken.cancel('cancelled');
+        });
+      }
+    }
+    try {
+      return await premiumResolver
+          .resolve(
+            videoId,
+            visitorData: _visitorData,
+            cancelToken: premiumToken,
+          )
+          .timeout(
+            _premiumTimeout,
+            onTimeout: () {
+              if (!premiumToken.isCancelled) {
+                premiumToken.cancel('premium timeout');
+              }
+              return null;
+            },
+          );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel &&
+          (cancelToken?.isCancelled ?? false)) {
+        rethrow;
+      }
+      return null;
+    } catch (_) {
+      // タイムアウト等は呼び出し側の次の手段へ落とす。
+      return null;
+    } finally {
+      await cancelSub?.cancel();
+    }
   }
 
   /// 匿名経路（VISIONOS → IOS → IOS_PRODUCER）で同一 videoId の
@@ -661,37 +697,53 @@ class YtmInnerTubeClient implements YtmApiClient {
       _alternativeVideoIds.remove(videoId);
     }
 
-    final List<YtmTrack> results;
-    try {
-      results = await resolution.attempt(
-        (childToken) => search(
-          '${metadata.title} ${metadata.artist}',
-          filter: YtmSearchFilter.videos,
-          cancelToken: childToken,
-        ),
-      );
-    } on _AnonymousAttemptTimeout catch (e) {
-      if (e.deadlineExceeded) {
-        rethrow;
+    // 動画（MV・公式アップロード）を先に、見つからなければ曲（別リリースの
+    // 同名曲など）を探す。曲検索は曲名だけ（全角括弧等は空白に置換）で
+    // 引く: アーティスト名を足したり全角括弧のままだと、同名の別リリースが
+    // 検索結果から落ちることがあるため。候補には同じ三点一致と除外語を課す。
+    final tried = <String>{};
+    final searches = [
+      (
+        query: '${metadata.title} ${metadata.artist}',
+        filter: YtmSearchFilter.videos,
+      ),
+      (
+        query: _AlternativeMetadata.searchableTitle(metadata.title),
+        filter: YtmSearchFilter.songs,
+      ),
+    ];
+    for (final (:query, :filter) in searches) {
+      if (query.isEmpty) continue;
+      final List<YtmTrack> results;
+      try {
+        results = await resolution.attempt(
+          (childToken) =>
+              search(query, filter: filter, cancelToken: childToken),
+        );
+      } on _AnonymousAttemptTimeout catch (e) {
+        if (e.deadlineExceeded) {
+          rethrow;
+        }
+        continue;
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        continue;
+      } catch (_) {
+        continue;
       }
-      return null;
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      return null;
-    } catch (_) {
-      return null;
-    }
 
-    final candidates = results
-        .where((candidate) => metadata.matches(videoId, candidate))
-        .take(metadata.durationSeconds == null ? 1 : 3);
-    for (final candidate in candidates) {
-      final result = await _resolveAnonymousStream(
-        candidate.videoId,
-        resolution,
-      );
-      if (result.stream != null) {
-        return result.stream;
+      final candidates = results
+          .where((candidate) => metadata.matches(videoId, candidate))
+          .where((candidate) => tried.add(candidate.videoId))
+          .take(metadata.durationSeconds == null ? 1 : 3);
+      for (final candidate in candidates) {
+        final result = await _resolveAnonymousStream(
+          candidate.videoId,
+          resolution,
+        );
+        if (result.stream != null) {
+          return result.stream;
+        }
       }
     }
     return null;
@@ -1305,6 +1357,14 @@ class _AlternativeMetadata {
       return null;
     }
     return _AlternativeMetadata._(title, artist, track.durationSeconds);
+  }
+
+  /// 曲検索用に曲名を整える。全角の括弧・角括弧類を空白にし、空白を詰める。
+  static String searchableTitle(String title) {
+    return title
+        .replaceAll(RegExp(r'[（）［］【】「」『』〔〕｛｝]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 
   bool matches(String originalVideoId, YtmTrack candidate) {
