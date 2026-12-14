@@ -22,6 +22,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _FakeYtmApiClient implements YtmApiClient {
   int resolveStreamCallCount = 0;
   final List<String> historyCalls = [];
+  final List<({String cpn, double start, double end})> watchTimeCalls = [];
   final List<bool> allowPremiumCalls = [];
 
   /// 解決したストリームの有効期限（既定 6 時間後）。期限切れの再現用。
@@ -85,11 +86,33 @@ class _FakeYtmApiClient implements YtmApiClient {
   }
 
   @override
-  Future<bool> recordPlaybackHistory(
+  Future<YtmPlaybackHistorySession?> startPlaybackHistory(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
     historyCalls.add(videoId);
+    return YtmPlaybackHistorySession(
+      cpn: 'cpn_$videoId',
+      credentials: YtmAuthCredentials(
+        rawCookie: 'SAPISID=x',
+        sapisid: 'x',
+        savedAt: DateTime.utc(2026),
+      ),
+      watchtimeUrl: 'https://s.youtube.com/api/stats/watchtime',
+    );
+  }
+
+  @override
+  Future<bool> reportPlaybackWatchTime(
+    YtmPlaybackHistorySession session, {
+    required double startSeconds,
+    required double endSeconds,
+  }) async {
+    watchTimeCalls.add((
+      cpn: session.cpn,
+      start: startSeconds,
+      end: endSeconds,
+    ));
     return true;
   }
 
@@ -416,6 +439,57 @@ void main() {
       await controller.seekToMs(500);
       await _flushMicrotasks();
       expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('聴いた区間を一時停止・シーク・曲送りで区切って報告する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      // 0→30 秒聴いて一時停止
+      mockBackend.simulatePosition(30000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 0.0, end: 30.0),
+      ]);
+
+      // 再開して 40 秒まで聴き、60 秒へシーク、70 秒まで聴いて次の曲へ
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(40000);
+      await controller.seekToMs(60000);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(70000);
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 0.0, end: 30.0),
+        (cpn: 'cpn_track_a', start: 30.0, end: 40.0),
+        (cpn: 'cpn_track_a', start: 60.0, end: 70.0),
+      ]);
+      expect(fakeApi.historyCalls, ['track_a', 'track_b']);
+    });
+
+    test('曲の終わりまで聴いたら曲の長さまでを報告する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      final durationMs = container.read(playerControllerProvider).durationMs;
+      mockBackend.simulatePosition(durationMs);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls.first.start, 0.0);
+      expect(fakeApi.watchTimeCalls.first.end, durationMs / 1000);
+    });
+
+    test('0.5 秒未満の区間は報告しない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(300);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
     });
 
     test('設定オフ（保存値）なら記録しない', () async {

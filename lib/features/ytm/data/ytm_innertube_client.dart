@@ -11,6 +11,24 @@ import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
 
+/// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
+class YtmPlaybackHistorySession {
+  const YtmPlaybackHistorySession({
+    required this.cpn,
+    required this.credentials,
+    this.watchtimeUrl,
+  });
+
+  /// 再生セッション識別子（記録と再生時間の報告で共通）。
+  final String cpn;
+
+  /// 記録時の認証情報（報告時にログアウト・切替していても同じアカウントへ）。
+  final YtmAuthCredentials credentials;
+
+  /// 再生時間の報告先（応答に無ければ null で報告しない）。
+  final String? watchtimeUrl;
+}
+
 /// YouTube Music InnerTube API クライアントの抽象インターフェース。
 abstract interface class YtmApiClient {
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken});
@@ -49,12 +67,20 @@ abstract interface class YtmApiClient {
     CancelToken? cancelToken,
   });
 
-  /// ログイン中のアカウントの YouTube Music 再生履歴に [videoId] を
-  /// 記録する（Recap の集計元）。記録できたら true。失敗は例外にせず
-  /// false を返す（キャンセルのみ再送出）。
-  Future<bool> recordPlaybackHistory(
+  /// ログイン中のアカウントの YouTube Music 再生履歴に [videoId] の再生を
+  /// 記録し（Recap の集計元）、再生時間の報告に使うセッションを返す。
+  /// 記録できなければ null。失敗は例外にしない（キャンセルのみ再送出）。
+  Future<YtmPlaybackHistorySession?> startPlaybackHistory(
     String videoId, {
     CancelToken? cancelToken,
+  });
+
+  /// [session] の再生で実際に聴いた区間（曲内の秒）を報告する。
+  /// 報告できたら true。失敗は例外にしない。
+  Future<bool> reportPlaybackWatchTime(
+    YtmPlaybackHistorySession session, {
+    required double startSeconds,
+    required double endSeconds,
   });
 
   Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
@@ -375,68 +401,124 @@ class YtmInnerTubeClient implements YtmApiClient {
   }
 
   @override
-  Future<bool> recordPlaybackHistory(
+  Future<YtmPlaybackHistorySession?> startPlaybackHistory(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
     // Web 版はプロキシ経由で Cookie を直接送れないため対象外。
     if (_isWeb || videoId.trim().isEmpty || !_hasUsableCredentials()) {
-      return false;
+      return null;
     }
     final creds = _credentialsProvider!.call()!;
     try {
-      // 認証済み WEB_REMIX の player 応答に、このアカウント用の
-      // 再生記録 URL（playbackTracking.videostatsPlaybackUrl）が入る。
+      // 認証済み WEB_REMIX の player 応答に、このアカウント用の記録 URL
+      // （playbackTracking.videostatsPlaybackUrl / videostatsWatchtimeUrl）が入る。
       final json = await _postWebRemix(
         'player',
         body: {'videoId': videoId, 'contentCheckOk': true, 'racyCheckOk': true},
         cancelToken: cancelToken,
       );
-      final baseUrl = YtmInnerTubeParser.extractPlaybackStatsUrl(json);
-      final target = buildPlaybackStatsUri(baseUrl, cpn: _generateCpn());
-      if (target == null) {
-        DeviceLog.write('history', 'no tracking url');
-        return false;
-      }
-      await _dio.getUri<void>(
-        target,
-        options: Options(
-          headers: {
-            ...SapisidHashGenerator.buildAuthHeaders(
-              credentials: creds,
-              isWeb: false,
-            ),
-            'User-Agent': webRemixUserAgent,
-            'Origin': 'https://music.youtube.com',
-            'Referer': 'https://music.youtube.com/',
-          },
-          responseType: ResponseType.bytes,
-          // リダイレクト先へ Cookie・認証ヘッダーを渡さない（許可リストは
-          // 最初の URL にしか効かないため、30x は失敗扱い）。
-          followRedirects: false,
-          validateStatus: (status) => status != null && status < 300,
+      final session = YtmPlaybackHistorySession(
+        cpn: _generateCpn(),
+        credentials: creds,
+        watchtimeUrl: YtmInnerTubeParser.extractStatsUrl(
+          json,
+          'videostatsWatchtimeUrl',
         ),
-        cancelToken: cancelToken,
       );
+      final playback = buildPlaybackStatsUri(
+        YtmInnerTubeParser.extractStatsUrl(json, 'videostatsPlaybackUrl'),
+        {..._statsCommonParams(session.cpn), 'cmt': '0'},
+      );
+      if (playback == null) {
+        DeviceLog.write('history', 'no tracking url');
+        return null;
+      }
+      await _sendStatsPing(playback, creds, cancelToken: cancelToken);
       DeviceLog.write('history', 'recorded');
-      return true;
+      return session;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
       DeviceLog.write(
         'history',
         'failed status=${e.response?.statusCode} type=${e.type.name}',
       );
-      return false;
+      return null;
     } catch (e) {
       DeviceLog.write('history', 'failed error=${e.runtimeType}');
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> reportPlaybackWatchTime(
+    YtmPlaybackHistorySession session, {
+    required double startSeconds,
+    required double endSeconds,
+  }) async {
+    if (endSeconds <= startSeconds) return false;
+    final st = startSeconds.toStringAsFixed(3);
+    final et = endSeconds.toStringAsFixed(3);
+    final target = buildPlaybackStatsUri(session.watchtimeUrl, {
+      ..._statsCommonParams(session.cpn),
+      'cmt': et,
+      'st': st,
+      'et': et,
+    });
+    if (target == null) return false;
+    try {
+      await _sendStatsPing(target, session.credentials);
+      DeviceLog.write('history', 'watchtime sent');
+      return true;
+    } catch (e) {
+      DeviceLog.write('history', 'watchtime failed error=${e.runtimeType}');
       return false;
     }
+  }
+
+  /// 公式 Web クライアントと同じ共通パラメータ（el は既定だと
+  /// ショート扱いになるため detailpage を指定）。
+  static Map<String, String> _statsCommonParams(String cpn) => {
+    'ver': '2',
+    'c': 'WEB_REMIX',
+    'cpn': cpn,
+    'el': 'detailpage',
+  };
+
+  Future<void> _sendStatsPing(
+    Uri target,
+    YtmAuthCredentials creds, {
+    CancelToken? cancelToken,
+  }) async {
+    await _dio.getUri<void>(
+      target,
+      options: Options(
+        headers: {
+          ...SapisidHashGenerator.buildAuthHeaders(
+            credentials: creds,
+            isWeb: false,
+          ),
+          'User-Agent': webRemixUserAgent,
+          'Origin': 'https://music.youtube.com',
+          'Referer': 'https://music.youtube.com/',
+        },
+        responseType: ResponseType.bytes,
+        // リダイレクト先へ Cookie・認証ヘッダーを渡さない（許可リストは
+        // 最初の URL にしか効かないため、30x は失敗扱い）。
+        followRedirects: false,
+        validateStatus: (status) => status != null && status < 300,
+      ),
+      cancelToken: cancelToken,
+    );
   }
 
   /// 再生記録 URL に公式クライアントと同じ追加パラメータを付ける。
   /// Cookie を送るため、https の YouTube ドメイン以外は拒否する。
   @visibleForTesting
-  static Uri? buildPlaybackStatsUri(String? baseUrl, {required String cpn}) {
+  static Uri? buildPlaybackStatsUri(
+    String? baseUrl,
+    Map<String, String> params,
+  ) {
     if (baseUrl == null || baseUrl.isEmpty) return null;
     final uri = Uri.tryParse(baseUrl);
     if (uri == null || uri.scheme != 'https') return null;
@@ -445,10 +527,12 @@ class YtmInnerTubeClient implements YtmApiClient {
     }
     final host = uri.host.toLowerCase();
     if (host != 'youtube.com' && !host.endsWith('.youtube.com')) return null;
-    final separator = baseUrl.contains('?') ? '&' : '?';
-    return Uri.parse(
-      '$baseUrl${separator}ver=2&c=WEB_REMIX&cpn=${Uri.encodeQueryComponent(cpn)}',
-    );
+    // 既存のクエリ（同名キーの複数値も）を保ち、指定キーだけ上書きする。
+    final merged = <String, List<String>>{
+      for (final e in uri.queryParametersAll.entries) e.key: e.value,
+      for (final e in params.entries) e.key: [e.value],
+    };
+    return uri.replace(queryParameters: merged);
   }
 
   static const String _cpnAlphabet =

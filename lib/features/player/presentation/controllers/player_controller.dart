@@ -54,6 +54,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 再生履歴へ記録済みの再生世代（同じ再生の回復・再開で二重記録しない）。
   int _historyRecordedGeneration = -1;
+
+  /// 記録中の再生の履歴セッション（再生時間の報告に使う）。
+  Future<YtmPlaybackHistorySession?>? _historySession;
+
+  /// いま聴いている区間の開始位置（ms）。再生中でなければ null。
+  int? _historySegmentStartMs;
   int _streamRecoveryAttempts = 0;
   int _lastStatePositionSyncMs = -1000;
   int _expectedDurationMs = 0;
@@ -110,6 +116,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if (backendState.status == PlayerPlaybackStatus.playing) {
         _maybeRecordPlaybackHistory();
+        if (_historySession != null) {
+          _historySegmentStartMs ??= _backend.currentPositionMs;
+        }
+      } else {
+        _flushHistorySegment();
       }
       final keepInitialLoading =
           _awaitingInitialPlayback &&
@@ -165,6 +176,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     _completedSub = _backend.completedStream.listen((_) {
       if (!ref.mounted || _suppressBackendEvents) return;
+      _flushHistorySegment(
+        endMs: state.durationMs > 0 ? state.durationMs : null,
+      );
       unawaited(_handleTrackCompleted());
     });
 
@@ -188,6 +202,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _disposeResources() async {
+    _endHistorySession();
     _playbackStartWatchdog?.cancel();
     _activeCancelToken?.cancel('disposed');
     await _stateSub?.cancel();
@@ -299,6 +314,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
+    _endHistorySession();
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     final cancelToken = CancelToken();
@@ -384,6 +400,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       formatHint: demo.manifest.format,
     );
 
+    _endHistorySession();
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _activeCancelToken = CancelToken();
@@ -534,7 +551,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).value = clamped;
     _lastStatePositionSyncMs = clamped;
     state = state.copyWith(positionMs: clamped);
+    // シークを跨いだ区間を 1 区間として報告しないよう、ここで区切る。
+    final wasListening = _historySegmentStartMs != null;
+    _flushHistorySegment();
     await _backend.seek(clamped);
+    if (wasListening && state.isPlaying && _historySession != null) {
+      _historySegmentStartMs = clamped;
+    }
   }
 
   Future<void> setVolume(double volume, {bool persist = true}) async {
@@ -1142,7 +1165,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  /// 音が出始めた時点で、YouTube Music の再生履歴へ 1 再生 1 回だけ記録する。
+  /// 音が出始めた時点で、YouTube Music の再生履歴へ 1 再生 1 回だけ記録する
+  /// （実際に聴いた時間は区間ごとに [_flushHistorySegment] で報告する）。
   /// ログイン中・設定オン・オンライン再生（ダウンロード済みのオフライン再生は
   /// 除く）のときのみ。同じ再生の一時停止・再開・ストリーム再取得では
   /// 記録しない（リピート再生は新しい再生として記録される）。失敗しても再生には影響させない。
@@ -1154,15 +1178,47 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     _historyRecordedGeneration = _playbackGeneration;
-    // ログイン状態はクライアント側で確認する（未ログインなら何もしない）。
+    // ログイン状態はクライアント側で確認する（未ログインなら null）。
     final api = _api;
     final settings = ref.read(playbackHistoryProvider.notifier);
+    _historySession = () async {
+      try {
+        if (!await settings.isEnabledAfterLoad()) return null;
+        return await api.startPlaybackHistory(track.videoId);
+      } catch (_) {
+        return null;
+      }
+    }();
+  }
+
+  /// いま聴いている区間を終え、実際に聴いた区間（曲内の位置）を報告する。
+  /// 一時停止・停止・曲の終了・シーク・曲の切り替えで呼ぶ。0.5 秒未満の
+  /// 区間は報告しない。
+  void _flushHistorySegment({int? endMs}) {
+    final startMs = _historySegmentStartMs;
+    _historySegmentStartMs = null;
+    final session = _historySession;
+    if (startMs == null || session == null) return;
+    final end = endMs ?? _backend.currentPositionMs;
+    if (end - startMs < 500) return;
+    final api = _api;
     unawaited(() async {
       try {
-        if (!await settings.isEnabledAfterLoad()) return;
-        await api.recordPlaybackHistory(track.videoId);
+        final resolved = await session;
+        if (resolved == null) return;
+        await api.reportPlaybackWatchTime(
+          resolved,
+          startSeconds: startMs / 1000,
+          endSeconds: end / 1000,
+        );
       } catch (_) {}
     }());
+  }
+
+  /// 曲の切り替え・破棄の前に、残りの区間を報告してセッションを閉じる。
+  void _endHistorySession() {
+    _flushHistorySegment();
+    _historySession = null;
   }
 
   /// ストリームを取り直して同じ位置から再開する。
