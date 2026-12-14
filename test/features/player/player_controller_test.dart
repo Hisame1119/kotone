@@ -408,6 +408,16 @@ void main() {
       expect(fakeApi.historyCalls, ['track_a', 'track_b']);
     });
 
+    test('同じ再生で playing が重ねて届いても 1 回だけ記録する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(1000);
+      await controller.seekToMs(500);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
     test('設定オフ（保存値）なら記録しない', () async {
       SharedPreferences.setMockInitialValues({
         'record_playback_history_v1': false,

@@ -212,6 +212,22 @@ void main() {
       expect(adapter.bodies, hasLength(2));
     });
 
+    test('いいねした曲は続きの取得失敗を部分結果にせず失敗にする', () async {
+      final adapter = _BrowseAdapter((body) {
+        if (body['continuation'] == null) {
+          return _firstPage(0, 100, token: 'T1');
+        }
+        return DioException(
+          requestOptions: RequestOptions(path: 'browse'),
+          type: DioExceptionType.connectionError,
+        );
+      });
+      await expectLater(
+        _client(adapter).fetchLikedSongs(),
+        throwsA(isA<DioException>()),
+      );
+    });
+
     test('いいねした曲も全ページ取得する', () async {
       final adapter = _BrowseAdapter((body) {
         return body['continuation'] == null

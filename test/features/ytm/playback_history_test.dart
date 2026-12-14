@@ -8,11 +8,13 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 
 class _Adapter implements HttpClientAdapter {
   _Adapter({
+    this.statsStatus = 204,
     this.trackingUrl =
         'https://s.youtube.com/api/stats/playback?ns=yt&docid=vid1',
   });
 
   final String? trackingUrl;
+  final int statsStatus;
   final List<RequestOptions> requests = [];
 
   @override
@@ -23,7 +25,15 @@ class _Adapter implements HttpClientAdapter {
   ) async {
     requests.add(options);
     if (options.method == 'GET') {
-      return ResponseBody.fromString('', 204);
+      return ResponseBody.fromString(
+        '',
+        statsStatus,
+        headers: statsStatus == 302
+            ? {
+                'location': ['https://evil.example.com/collect'],
+              }
+            : const {},
+      );
     }
     return ResponseBody.fromString(
       jsonEncode({
@@ -118,6 +128,8 @@ void main() {
       'https://evil.example.com/api/stats/playback?x=1',
       'https://youtube.com.evil.example/api',
       'http://s.youtube.com/api/stats/playback',
+      'https://s.youtube.com:8443/api/stats/playback',
+      'https://user:pass@s.youtube.com/api/stats/playback',
     ]) {
       final adapter = _Adapter(trackingUrl: url);
       expect(
@@ -127,6 +139,16 @@ void main() {
       );
       expect(adapter.requests, hasLength(1), reason: url);
     }
+  });
+
+  test('記録先のリダイレクトは追わず失敗扱いにする', () async {
+    final adapter = _Adapter(statsStatus: 302);
+    expect(
+      await _client(adapter, creds: _creds).recordPlaybackHistory('vid1'),
+      isFalse,
+    );
+    expect(adapter.requests, hasLength(2));
+    expect(adapter.requests[1].followRedirects, isFalse);
   });
 
   test('buildPlaybackStatsUri は ? の有無に応じて連結する', () {

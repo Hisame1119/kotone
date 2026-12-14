@@ -1142,15 +1142,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  /// ストリームを取り直して同じ位置から再開する。
-  ///
   /// 音が出始めた時点で、YouTube Music の再生履歴へ 1 再生 1 回だけ記録する。
   /// ログイン中・設定オン・オンライン再生（ダウンロード済みのオフライン再生は
-  /// 除く）のときのみ。失敗しても再生には影響させない。
+  /// 除く）のときのみ。同じ再生の一時停止・再開・ストリーム再取得では
+  /// 記録しない（リピート再生は新しい再生として記録される）。失敗しても再生には影響させない。
   void _maybeRecordPlaybackHistory() {
     if (_historyRecordedGeneration == _playbackGeneration) return;
     final track = state.currentTrack;
-    if (track == null || _isPlayingOfflineTrack) return;
+    // オフライン再生と、ローカル音源を直接指定した再生（デモ等）は対象外。
+    if (track == null || _isPlayingOfflineTrack || _activeOverrideUrl != null) {
+      return;
+    }
     _historyRecordedGeneration = _playbackGeneration;
     // ログイン状態はクライアント側で確認する（未ログインなら何もしない）。
     final api = _api;
@@ -1163,6 +1165,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }());
   }
 
+  /// ストリームを取り直して同じ位置から再開する。
+  ///
   /// [allowPremium] が false（既定）の場合は匿名経路で再解決する。
   /// 再生失敗の回復では Premium 経路のストリーム自体が再生できない
   /// 可能性があり、同じ経路で取り直しても回復しないため。
