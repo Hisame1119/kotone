@@ -15,14 +15,17 @@ class _FakePremiumResolver implements PremiumAudioResolver {
   final YtmStreamInfo? _result;
   int resolveCalls = 0;
   int warmUpCalls = 0;
+  final List<bool> lastResortFlags = [];
 
   @override
   Future<YtmStreamInfo?> resolve(
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     resolveCalls++;
+    lastResortFlags.add(lastResort);
     return _result;
   }
 
@@ -40,6 +43,7 @@ class _HangingPremiumResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     await cancelToken?.whenCancel;
     cancelled = true;
@@ -262,6 +266,7 @@ void main() {
       expect(premium.warmUpCalls, 0);
       expect(premium.resolveCalls, 1);
       // 匿名の全経路を試した後に認証経路へ進む
+      expect(premium.lastResortFlags, [true]);
       expect(adapter.clients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
       expect(info!.url, contains('tag=premium'));
     });
@@ -309,6 +314,20 @@ void main() {
         await client.resolveAudioStream('vid1', allowPremium: false),
         isNull,
       );
+      expect(premium.resolveCalls, 0);
+    });
+
+    test('未ログインなら最後の手段を試さない', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = _Adapter(unplayable: true),
+        isWeb: false,
+        isIos: true,
+        credentialsProvider: () => null,
+        highQualityAudioProvider: () => true,
+        premiumResolver: premium,
+      );
+      expect(await client.resolveAudioStream('vid1'), isNull);
       expect(premium.resolveCalls, 0);
     });
   });

@@ -22,10 +22,14 @@ import 'ytm_innertube_parser.dart';
 /// 所要時間のみ）。
 /// Premium 高音質ストリーム解決の抽象インターフェース。
 abstract interface class PremiumAudioResolver {
+  /// [lastResort] が true のときは、匿名経路で再生できない曲を救う目的で
+  /// 標準音質のフォーマット（251 / 140）も受け入れる。false（高音質の
+  /// 第一候補）では Premium 判定（774 / 141）に通らなければ null。
   Future<YtmStreamInfo?> resolve(
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   });
 
   /// ソルバー／プレイヤーを先行取得・ロードする。再生をブロックしない。
@@ -168,6 +172,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) {
     final completer = Completer<YtmStreamInfo?>();
     _resolveQueue = _resolveQueue.then((_) async {
@@ -177,6 +182,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
             videoId,
             visitorData: visitorData,
             cancelToken: cancelToken,
+            lastResort: lastResort,
           ),
         );
       } catch (e, st) {
@@ -190,12 +196,14 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     _throwIfCancelled(cancelToken);
     final first = await _resolveOnce(
       videoId,
       visitorData: visitorData,
       cancelToken: cancelToken,
+      lastResort: lastResort,
     );
     if (first.stream != null || !first.decipherFailed) {
       return first.stream;
@@ -209,6 +217,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       videoId,
       visitorData: visitorData,
       cancelToken: cancelToken,
+      lastResort: lastResort,
     );
     return second.stream;
   }
@@ -226,6 +235,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     String videoId, {
     String? visitorData,
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     final creds = _credentialsProvider?.call();
     if (creds == null || !creds.isValid || creds.isServerManaged) {
@@ -316,7 +326,11 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       }
       _log('audio itags=${audioFormats.map((f) => f['itag']).join(',')}');
 
-      final chosen = _chooseFormat(audioFormats);
+      final chosen = chooseFormat(
+        audioFormats,
+        isIos: _isIos,
+        acceptStandardQuality: lastResort,
+      );
       if (chosen == null) {
         // Premium フォーマットなし（非 Premium・曲依存等）。
         // 認証エラーではないため無効化せず、次曲で再試行する。
@@ -454,19 +468,18 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     }
   }
 
-  Map<String, dynamic>? _chooseFormat(List<Map<String, dynamic>> formats) {
-    return chooseFormat(formats, isIos: _isIos);
-  }
-
   /// プラットフォーム別に Premium フォーマットを選ぶ。
   ///
   /// 優先順位は Android: 774 → 141 → 251 → 140、iOS: 141 → 140
   /// （iOS は Opus/WebM を再生できないため除外）。
   /// ただし Premium 判定は 774/141 の実在で行い、どちらもなければ
   /// null を返して匿名経路へ落とす（251/140 の解読結果は使わない）。
+  /// [acceptStandardQuality]（匿名で再生できない曲の最後の手段）では
+  /// 251/140 も受け入れる。
   static Map<String, dynamic>? chooseFormat(
     List<Map<String, dynamic>> formats, {
     required bool isIos,
+    bool acceptStandardQuality = false,
   }) {
     final priority = isIos ? const [141, 140] : const [774, 141, 251, 140];
     Map<String, dynamic>? chosen;
@@ -479,6 +492,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       }
       if (chosen != null) break;
     }
+    if (acceptStandardQuality) return chosen;
     final chosenItag = (chosen?['itag'] as num?)?.toInt();
     if (chosenItag != 774 && chosenItag != 141) return null;
     return chosen;

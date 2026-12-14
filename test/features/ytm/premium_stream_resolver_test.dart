@@ -235,6 +235,25 @@ void main() {
       expect(chosen?['itag'], 141);
     });
 
+    test('last resort accepts standard formats on both platforms', () {
+      expect(
+        PremiumStreamResolver.chooseFormat(
+          formats([251, 140]),
+          isIos: false,
+          acceptStandardQuality: true,
+        )?['itag'],
+        251,
+      );
+      expect(
+        PremiumStreamResolver.chooseFormat(
+          formats([774, 140]),
+          isIos: true,
+          acceptStandardQuality: true,
+        )?['itag'],
+        140,
+      );
+    });
+
     test('no premium format returns null on both platforms', () {
       expect(
         PremiumStreamResolver.chooseFormat(formats([251, 140]), isIos: false),

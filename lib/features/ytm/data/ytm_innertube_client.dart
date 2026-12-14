@@ -445,14 +445,16 @@ class YtmInnerTubeClient implements YtmApiClient {
       if (result.unplayable &&
           allowPremium &&
           premiumResolver != null &&
-          !premiumTried) {
-        final lastResort = await _tryPremium(
+          !premiumTried &&
+          _hasUsableCredentials()) {
+        final lastResortStream = await _tryPremium(
           premiumResolver,
           videoId,
           cancelToken: cancelToken,
+          lastResort: true,
         );
-        if (lastResort != null) {
-          return lastResort;
+        if (lastResortStream != null) {
+          return lastResortStream;
         }
       }
 
@@ -493,10 +495,17 @@ class YtmInnerTubeClient implements YtmApiClient {
   /// 認証済み WEB_REMIX 経路で解決する。全体を [_premiumTimeout] で打ち切り、
   /// タイムアウト時は子 CancelToken を切って裏処理も止める。外側のキャンセル
   /// も子へ伝播させる。失敗・タイムアウトは null（外側のキャンセルは再送出）。
+  /// 認証経路を使えるログイン状態か（サーバ管理セッションは対象外）。
+  bool _hasUsableCredentials() {
+    final creds = _credentialsProvider?.call();
+    return creds != null && creds.isValid && !creds.isServerManaged;
+  }
+
   Future<YtmStreamInfo?> _tryPremium(
     PremiumAudioResolver premiumResolver,
     String videoId, {
     CancelToken? cancelToken,
+    bool lastResort = false,
   }) async {
     final premiumToken = CancelToken();
     StreamSubscription<dynamic>? cancelSub;
@@ -515,6 +524,7 @@ class YtmInnerTubeClient implements YtmApiClient {
             videoId,
             visitorData: _visitorData,
             cancelToken: premiumToken,
+            lastResort: lastResort,
           )
           .timeout(
             _premiumTimeout,
