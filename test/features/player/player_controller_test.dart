@@ -482,6 +482,51 @@ void main() {
       expect(fakeApi.watchTimeCalls.first.end, durationMs / 1000);
     });
 
+    test('聴き続けている間も 30 秒ごとに区切って報告する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(20000);
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
+      mockBackend.simulatePosition(31000);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(62000);
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 0.0, end: 31.0),
+        (cpn: 'cpn_track_a', start: 31.0, end: 62.0),
+      ]);
+    });
+
+    test('1 曲リピートで最初に戻ったら新しい再生として記録する', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      controller.cycleRepeatMode();
+      controller.cycleRepeatMode();
+      expect(
+        container.read(playerControllerProvider).repeatMode,
+        PlayerRepeatMode.one,
+      );
+      mockBackend.simulatePosition(25000);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a', 'track_a']);
+      expect(fakeApi.watchTimeCalls.first.end, 25.0);
+    });
+
+    test('再生中に記録をオフにしたら残りの区間は報告しない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(20000);
+      await container.read(playbackHistoryProvider.notifier).setEnabled(false);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
+    });
+
     test('0.5 秒未満の区間は報告しない', () async {
       final controller = container.read(playerControllerProvider.notifier);
       await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
