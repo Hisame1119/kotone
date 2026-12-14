@@ -1,16 +1,20 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/audio/local_demo_loader.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
@@ -24,6 +28,13 @@ class _FakeYtmApiClient implements YtmApiClient {
   final List<String> historyCalls = [];
   final List<({String cpn, double start, double end})> watchTimeCalls = [];
   final List<bool> allowPremiumCalls = [];
+
+  /// 公式再生履歴の返り値（null は未ログイン相当）。
+  List<YtmTrack>? playbackHistory;
+  Object? playbackHistoryError;
+  Completer<List<YtmTrack>?>? playbackHistoryCompleter;
+  int playbackHistoryCalls = 0;
+  final List<CancelToken?> playbackHistoryTokens = [];
 
   /// 解決したストリームの有効期限（既定 6 時間後）。期限切れの再現用。
   Duration streamExpiresIn = const Duration(hours: 6);
@@ -157,6 +168,19 @@ class _FakeYtmApiClient implements YtmApiClient {
       const [];
 
   @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async {
+    playbackHistoryCalls++;
+    playbackHistoryTokens.add(cancelToken);
+    final completer = playbackHistoryCompleter;
+    if (completer != null) return completer.future;
+    final error = playbackHistoryError;
+    if (error != null) throw error;
+    return playbackHistory;
+  }
+
+  @override
   Future<void> setTrackLikeStatus(
     String videoId, {
     required bool liked,
@@ -236,6 +260,25 @@ class _NoOpLyricsTranslationService extends LyricsTranslationService {
     return doc;
   }
 }
+
+class _TestAuth extends AuthController {
+  _TestAuth(this.initial);
+
+  final YtmAuthState initial;
+
+  @override
+  YtmAuthState build() => initial;
+
+  void set(YtmAuthState next) => state = next;
+}
+
+YtmAuthState _signedIn(String sapisid) => YtmAuthState(
+  credentials: YtmAuthCredentials(
+    rawCookie: 'SAPISID=$sapisid',
+    sapisid: sapisid,
+    savedAt: DateTime.utc(2026),
+  ),
+);
 
 Future<void> _flushMicrotasks() async {
   await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -929,6 +972,241 @@ void main() {
       );
     },
   );
+
+  group('公式再生履歴との統合', () {
+    late _TestAuth auth;
+    final base = DateTime.utc(2026, 12, 15, 12);
+
+    ProviderContainer makeContainer(YtmAuthState initial) {
+      auth = _TestAuth(initial);
+      final c = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+          authControllerProvider.overrideWith(() => auth),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    PlayerController start(ProviderContainer c, {DateTime? now}) {
+      final controller = c.read(playerControllerProvider.notifier);
+      controller.clock = () => now ?? base;
+      return controller;
+    }
+
+    test('起動時にログイン中なら取得し、候補は他の端末の曲になる', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      start(c);
+      await _flushMicrotasks();
+
+      final state = c.read(playerControllerProvider);
+      expect(fakeApi.playbackHistoryCalls, 1);
+      expect(state.recentTracks.map((t) => t.videoId), ['track_b']);
+      expect(state.resumeCandidate?.videoId, 'track_b');
+      expect(state.resumeFromOtherDevice, isTrue);
+      expect(state.hasMiniPlayerContent, isTrue);
+    });
+
+    test('認証の読み込みが終わってから取得する', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(const YtmAuthState(isLoading: true));
+      start(c);
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 0);
+
+      auth.set(_signedIn('s1'));
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 1);
+      expect(
+        c.read(playerControllerProvider).recentTracks.single.videoId,
+        'track_b',
+      );
+    });
+
+    test('復帰時は前回の試行から 30 秒以上経っていれば取り直す', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      final controller = start(c);
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 1);
+
+      controller.clock = () => base.add(const Duration(seconds: 10));
+      controller.handleAppResumed();
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 1);
+
+      controller.clock = () => base.add(const Duration(seconds: 31));
+      controller.handleAppResumed();
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 2);
+    });
+
+    test('ログアウトで走っている取得を中断し、公式履歴を捨てる', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      final controller = start(c);
+      await _flushMicrotasks();
+      expect(c.read(playerControllerProvider).remoteHistoryIds, {'track_b'});
+
+      // 次の取得を保留にしておき、その間にログアウトする
+      final pending = Completer<List<YtmTrack>?>();
+      fakeApi.playbackHistoryCompleter = pending;
+      unawaited(controller.refreshPlaybackHistory());
+      await _flushMicrotasks();
+      final inflightToken = fakeApi.playbackHistoryTokens.last;
+
+      fakeApi.playbackHistoryCompleter = null;
+      fakeApi.playbackHistory = null;
+      auth.set(const YtmAuthState());
+      await _flushMicrotasks();
+      expect(inflightToken?.isCancelled, isTrue);
+
+      // 古い認証の結果が後から届いても使わない
+      pending.complete([fakeApi.trackA]);
+      await _flushMicrotasks();
+      final state = c.read(playerControllerProvider);
+      expect(state.remoteHistoryIds, isEmpty);
+      expect(state.recentTracks, isEmpty);
+      expect(state.hasMiniPlayerContent, isFalse);
+    });
+
+    test('アカウントを切り替えると前のアカウントの履歴を捨てて取り直す', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      start(c);
+      await _flushMicrotasks();
+
+      fakeApi.playbackHistory = [fakeApi.trackA];
+      auth.set(_signedIn('s2'));
+      await _flushMicrotasks();
+      expect(fakeApi.playbackHistoryCalls, 2);
+      expect(
+        c.read(playerControllerProvider).recentTracks.map((t) => t.videoId),
+        ['track_a'],
+      );
+    });
+
+    test('取得に失敗しても表示を保つ', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      final controller = start(c);
+      await _flushMicrotasks();
+
+      fakeApi.playbackHistoryError = DioException(
+        requestOptions: RequestOptions(path: '/browse'),
+        type: DioExceptionType.connectionError,
+      );
+      await controller.refreshPlaybackHistory();
+      expect(
+        c.read(playerControllerProvider).recentTracks.map((t) => t.videoId),
+        ['track_b'],
+      );
+    });
+
+    test('端末内の読み込みより取得が先でも統合し、公式の曲は保存しない', () async {
+      final localPlayedAt = base
+          .subtract(const Duration(minutes: 5))
+          .millisecondsSinceEpoch;
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([fakeApi.trackA.toJson()]),
+        'ytm_recent_played_at_v1': jsonEncode({
+          'track_a': localPlayedAt,
+          'stale_id': 1,
+        }),
+      });
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      final controller = start(c);
+      await _flushMicrotasks();
+
+      var state = c.read(playerControllerProvider);
+      // 直近 5 分の端末内の再生は未反映分として先頭
+      expect(state.recentTracks.map((t) => t.videoId), ['track_a', 'track_b']);
+      expect(state.resumeCandidate?.videoId, 'track_a');
+      expect(state.resumeFromOtherDevice, isFalse);
+
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      final prefs = await SharedPreferences.getInstance();
+      final saved =
+          jsonDecode(prefs.getString('ytm_recent_tracks_v1')!) as List;
+      expect(saved.map((e) => (e as Map)['videoId']), ['track_a']);
+      final savedAt =
+          jsonDecode(prefs.getString('ytm_recent_played_at_v1')!) as Map;
+      expect(savedAt.keys, ['track_a']);
+      state = c.read(playerControllerProvider);
+      expect(state.resumeCandidate, isNull);
+    });
+
+    test('端末の最後の曲と公式の先頭が違えば「他の端末で再生」', () async {
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([fakeApi.trackA.toJson()]),
+        'ytm_recent_played_at_v1': jsonEncode({
+          'track_a': base
+              .subtract(const Duration(hours: 2))
+              .millisecondsSinceEpoch,
+        }),
+      });
+      fakeApi.playbackHistory = [fakeApi.trackB, fakeApi.trackA];
+      final c = makeContainer(_signedIn('s1'));
+      start(c);
+      await _flushMicrotasks();
+      var state = c.read(playerControllerProvider);
+      expect(state.resumeCandidate?.videoId, 'track_b');
+      expect(state.resumeFromOtherDevice, isTrue);
+
+      fakeApi.playbackHistory = [fakeApi.trackA, fakeApi.trackB];
+      await c.read(playerControllerProvider.notifier).refreshPlaybackHistory();
+      state = c.read(playerControllerProvider);
+      expect(state.resumeCandidate?.videoId, 'track_a');
+      expect(state.resumeFromOtherDevice, isFalse);
+    });
+
+    test('ローカル音源（デモ）の再生も再生時刻を記録する', () async {
+      final c = makeContainer(const YtmAuthState());
+      final controller = start(c);
+      await _flushMicrotasks();
+      await controller.playLocalDemo(
+        const LoadedLocalDemo(
+          manifest: LocalDemoManifest(
+            videoId: 'demo_1',
+            title: 'Demo',
+            artist: 'Demo Artist',
+            audioPath: 'assets/demo.m4a',
+            lyricsPath: 'assets/demo.lrc',
+            format: 'lrc',
+          ),
+          rawLyrics: '[00:01.00]hello',
+        ),
+      );
+      await _flushMicrotasks();
+      final prefs = await SharedPreferences.getInstance();
+      final savedAt =
+          jsonDecode(prefs.getString('ytm_recent_played_at_v1')!) as Map;
+      expect(savedAt['demo_1'], base.millisecondsSinceEpoch);
+    });
+
+    test('未ログインでは端末内の最後の曲が候補（ラベルなし）', () async {
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([fakeApi.trackA.toJson()]),
+      });
+      final c = makeContainer(const YtmAuthState());
+      start(c);
+      await _flushMicrotasks();
+      final state = c.read(playerControllerProvider);
+      expect(state.resumeCandidate?.videoId, 'track_a');
+      expect(state.resumeFromOtherDevice, isFalse);
+    });
+  });
 }
 
 class _SpyLyricsTranslationService extends LyricsTranslationService {

@@ -114,6 +114,12 @@ abstract interface class YtmApiClient {
 
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken});
 
+  /// ログイン中のアカウントの YouTube Music 再生履歴（新しい順、最初の
+  /// 1 ページ、最大 [YtmInnerTubeClient.maxPlaybackHistoryTracks] 曲）。
+  /// 未ログイン・Web 版・認証停止中など取得できない場合は通信せず null。
+  /// 通信や解析の失敗は例外として返す。
+  Future<List<YtmTrack>?> fetchPlaybackHistory({CancelToken? cancelToken});
+
   Future<void> setTrackLikeStatus(
     String videoId, {
     required bool liked,
@@ -123,6 +129,9 @@ abstract interface class YtmApiClient {
 
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient implements YtmApiClient {
+  /// 再生履歴として読む最大曲数。
+  static const int maxPlaybackHistoryTracks = 50;
+
   YtmInnerTubeClient({
     Dio? dio,
     bool? isWeb,
@@ -1404,6 +1413,23 @@ class YtmInnerTubeClient implements YtmApiClient {
       tracks = page;
     }
     return tracks;
+  }
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async {
+    // 記録と同じく、Cookie を直接送れる端末内の認証情報がある時だけ。
+    if (_isWeb || !_hasUsableCredentials()) return null;
+    final json = await _postWebRemix(
+      'browse',
+      body: const {'browseId': 'FEmusic_history'},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parsePlaybackHistory(
+      json,
+      limit: maxPlaybackHistoryTracks,
+    );
   }
 
   @override

@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,12 +24,14 @@ import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/audio_backend.dart';
 import '../../domain/player_models.dart';
+import '../../domain/recent_history_merge.dart';
 import '../providers/player_providers.dart';
 
 /// キュー制御、音声ストリーム解決・自動復帰、歌詞・関連曲連動を担うコントローラ。
 class PlayerController extends Notifier<PlayerQueueState> {
   static const String _likedKey = 'ytm_liked_video_ids_v1';
   static const String _recentKey = 'ytm_recent_tracks_v1';
+  static const String _recentPlayedAtKey = 'ytm_recent_played_at_v1';
   static const String _searchHistoryKey = 'ytm_search_history_v1';
   static const String _volumeKey = 'ytm_player_volume_v1';
   static const int _maxRecentTracks = 30;
@@ -91,6 +94,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool _hasMutatedVolume = false;
   double _lastNonZeroVolume = 0.85;
 
+  /// 端末内の各曲を最後に再生した時刻（ms since epoch）。
+  Map<String, int> _recentPlayedAtMs = const {};
+
+  /// 取得済みの公式再生履歴（未ログイン・未取得なら null）。
+  List<YtmTrack>? _remoteHistory;
+
+  /// 公式履歴の取得世代（認証の切り替えで進め、古い結果を捨てる）。
+  int _remoteHistoryGeneration = 0;
+  CancelToken? _remoteHistoryToken;
+  Future<void>? _remoteHistoryInFlight;
+  DateTime? _lastRemoteHistoryAttempt;
+  AppLifecycleListener? _lifecycleListener;
+
+  /// 復帰時に公式履歴を取り直すまでの最短間隔（前回の試行から）。
+  static const Duration _remoteHistoryResumeInterval = Duration(seconds: 30);
+
+  /// テスト用の現在時刻。
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
+
   @override
   PlayerQueueState build() {
     _api = ref.watch(ytmInnerTubeClientProvider);
@@ -108,6 +131,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.listen(playbackHistoryProvider, (_, enabled) {
       if (!enabled) _dropHistorySession();
     });
+    ref.listen(
+      authControllerProvider.select(
+        (s) => (loading: s.isLoading, scope: s.feedCacheScope),
+      ),
+      (prev, next) {
+        if (prev != null && prev.scope != next.scope) {
+          // ログアウト・アカウント切り替え: 前の認証の結果は使わない。
+          _resetRemoteHistory();
+        }
+        if (next.loading) return;
+        if (prev == null || prev.loading || prev.scope != next.scope) {
+          // build 中に状態を変えないよう次のマイクロタスクで取得する。
+          scheduleMicrotask(() {
+            if (ref.mounted) unawaited(refreshPlaybackHistory());
+          });
+        }
+      },
+      fireImmediately: true,
+    );
+    try {
+      _lifecycleListener?.dispose();
+      _lifecycleListener = AppLifecycleListener(onResume: handleAppResumed);
+    } catch (_) {
+      // WidgetsBinding が無い環境（一部の単体テスト）では復帰を監視しない。
+      _lifecycleListener = null;
+    }
 
     return const PlayerQueueState();
   }
@@ -233,6 +282,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _disposeResources() async {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    // 作り直し後の取得が中断済みの古い取得にまとめられないようにする。
+    _remoteHistoryGeneration++;
+    _remoteHistoryToken?.cancel('disposed');
+    _remoteHistoryToken = null;
+    _remoteHistoryInFlight = null;
     _endHistorySession();
     _playbackStartWatchdog?.cancel();
     _activeCancelToken?.cancel('disposed');
@@ -252,6 +308,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           prefs.getStringList(_searchHistoryKey) ?? const <String>[];
       final savedVolume = prefs.getDouble(_volumeKey)?.clamp(0.0, 1.0);
       final rawRecent = prefs.getString(_recentKey);
+      final playedAt = _decodePlayedAt(prefs.getString(_recentPlayedAtKey));
       var recent = <YtmTrack>[];
       if (rawRecent != null && rawRecent.isNotEmpty) {
         final decoded = jsonDecode(rawRecent);
@@ -267,14 +324,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       if (!ref.mounted) return;
+      final localRecent = state.localRecentTracks;
       final mergedRecent = _hasMutatedRecent
           ? [
-              ...state.recentTracks,
+              ...localRecent,
               for (final item in recent)
-                if (!state.recentTracks.any((e) => e.videoId == item.videoId))
-                  item,
+                if (!localRecent.any((e) => e.videoId == item.videoId)) item,
             ].take(_maxRecentTracks).toList(growable: false)
           : recent;
+      // 読み込み中に再生した曲の時刻を優先する。
+      _recentPlayedAtMs = _prunePlayedAt({
+        ...playedAt,
+        ..._recentPlayedAtMs,
+      }, mergedRecent);
       final mergedHistory = _hasMutatedSearchHistory
           ? [
               ...state.searchHistory,
@@ -294,7 +356,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state = state.copyWith(
         likedVideoIds: _hasMutatedLikes ? state.likedVideoIds : liked.toSet(),
         searchHistory: mergedHistory,
-        recentTracks: mergedRecent,
+        localRecentTracks: mergedRecent,
+        recentTracks: _mergedRecent(mergedRecent),
         volume: resolvedVolume,
       );
     } catch (_) {
@@ -312,10 +375,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> _saveRecentTracks() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      // 公式履歴の曲は保存しない（端末内の再生だけ）。
       final encoded = jsonEncode([
-        for (final t in state.recentTracks) t.toJson(),
+        for (final t in state.localRecentTracks) t.toJson(),
       ]);
       await prefs.setString(_recentKey, encoded);
+      await prefs.setString(_recentPlayedAtKey, jsonEncode(_recentPlayedAtMs));
     } catch (_) {}
   }
 
@@ -386,7 +451,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
           fetchWatchNextContext &&
           overrideStreamUrl == null &&
           track.isPlayable,
-      recentTracks: updatedRecent,
+      localRecentTracks: updatedRecent,
+      recentTracks: _mergedRecent(updatedRecent),
     );
     unawaited(_saveRecentTracks());
 
@@ -456,6 +522,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
     _rawLyricsOutcome = localOutcome;
     _hasMutatedRecent = true;
+    final localRecent = _prependRecentTrack(track);
     final initialOutcome = _resolveOutcomeTranslations(localOutcome);
 
     state = state.copyWith(
@@ -470,7 +537,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       isLoadingLyrics: false,
       relatedShelves: const [],
       isLoadingRelated: false,
-      recentTracks: _prependRecentTrack(track),
+      localRecentTracks: localRecent,
+      recentTracks: _mergedRecent(localRecent),
     );
     unawaited(_saveRecentTracks());
     unawaited(
@@ -1385,11 +1453,126 @@ class PlayerController extends Notifier<PlayerQueueState> {
     return filtered;
   }
 
+  /// 端末内の履歴の先頭に [track] を加え、再生時刻を記録する。
   List<YtmTrack> _prependRecentTrack(YtmTrack track) {
-    return [
+    final updated = [
       track,
-      for (final existing in state.recentTracks)
+      for (final existing in state.localRecentTracks)
         if (existing.videoId != track.videoId) existing,
     ].take(_maxRecentTracks).toList(growable: false);
+    _recentPlayedAtMs = _prunePlayedAt({
+      ..._recentPlayedAtMs,
+      track.videoId: clock().millisecondsSinceEpoch,
+    }, updated);
+    return updated;
+  }
+
+  List<YtmTrack> _mergedRecent(List<YtmTrack> local) => mergeRecentTracks(
+    local: local,
+    playedAtMs: _recentPlayedAtMs,
+    remote: _remoteHistory,
+    nowMs: clock().millisecondsSinceEpoch,
+  );
+
+  static Map<String, int> _prunePlayedAt(
+    Map<String, int> playedAt,
+    List<YtmTrack> local,
+  ) {
+    final keep = {for (final t in local) t.videoId};
+    return {
+      for (final e in playedAt.entries)
+        if (keep.contains(e.key)) e.key: e.value,
+    };
+  }
+
+  static Map<String, int> _decodePlayedAt(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final e in decoded.entries)
+          if (e.key is String && e.value is int)
+            e.key as String: e.value as int,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  void _applyMergedRecent() {
+    final remote = _remoteHistory;
+    state = state.copyWith(
+      recentTracks: _mergedRecent(state.localRecentTracks),
+      remoteHistoryIds: remote == null
+          ? const <String>{}
+          : {for (final t in remote) t.videoId},
+    );
+  }
+
+  void _resetRemoteHistory() {
+    _remoteHistoryGeneration++;
+    _remoteHistoryToken?.cancel('auth changed');
+    _remoteHistoryToken = null;
+    _remoteHistoryInFlight = null;
+    if (_remoteHistory != null) {
+      _remoteHistory = null;
+      _applyMergedRecent();
+    }
+  }
+
+  /// アプリが前面に戻った時。前回の試行から一定時間経っていれば取り直す。
+  @visibleForTesting
+  void handleAppResumed() {
+    if (!ref.mounted) return;
+    final last = _lastRemoteHistoryAttempt;
+    if (last != null &&
+        clock().difference(last) < _remoteHistoryResumeInterval) {
+      return;
+    }
+    unawaited(refreshPlaybackHistory());
+  }
+
+  /// 公式の再生履歴を取り直して「最近再生した曲」に反映する。
+  /// 同時に呼ばれた場合は走っている取得にまとめる。失敗しても表示は保つ。
+  Future<void> refreshPlaybackHistory() {
+    final inFlight = _remoteHistoryInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _fetchRemoteHistory();
+    _remoteHistoryInFlight = future;
+    return future;
+  }
+
+  Future<void> _fetchRemoteHistory() async {
+    final generation = _remoteHistoryGeneration;
+    final token = CancelToken();
+    _remoteHistoryToken = token;
+    _lastRemoteHistoryAttempt = clock();
+    final stopwatch = Stopwatch()..start();
+    try {
+      final result = await _api.fetchPlaybackHistory(cancelToken: token);
+      if (!ref.mounted || generation != _remoteHistoryGeneration) return;
+      _remoteHistory = result;
+      _applyMergedRecent();
+      if (result != null) {
+        DeviceLog.write(
+          'history',
+          'remote fetched count=${result.length} '
+              'elapsedMs=${stopwatch.elapsedMilliseconds}',
+        );
+      }
+    } catch (e) {
+      if (generation != _remoteHistoryGeneration ||
+          (e is DioException && CancelToken.isCancel(e))) {
+        return;
+      }
+      final kind = e is DioException ? e.type.name : e.runtimeType.toString();
+      DeviceLog.write('history', 'remote fetch failed kind=$kind');
+    } finally {
+      if (generation == _remoteHistoryGeneration) {
+        _remoteHistoryInFlight = null;
+        if (identical(_remoteHistoryToken, token)) _remoteHistoryToken = null;
+      }
+    }
   }
 }

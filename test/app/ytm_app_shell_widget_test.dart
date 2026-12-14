@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -166,6 +167,11 @@ class _WidgetTestYtmClient implements YtmApiClient {
       YtmShelf(title: '保存済みプレイリスト', items: [_song1]),
     ];
   }
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
@@ -395,6 +401,12 @@ Widget _buildTestApp(
     child: const YtmLyricsApp(),
   );
 }
+
+String? _currentVideoId(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(Navigator).first))
+        .read(playerControllerProvider)
+        .currentTrack
+        ?.videoId;
 
 Future<void> _pumpFrames(WidgetTester tester, {int count = 6}) async {
   for (var i = 0; i < count; i++) {
@@ -1572,6 +1584,99 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('何も再生していない時のミニプレイヤー', () {
+    testWidgets('端末内の最後の曲を出し、再生ボタンで再生が始まる', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([
+          _WidgetTestYtmClient._song2.toJson(),
+        ]),
+      });
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+
+      final resume = find.byKey(const Key('mini_player_resume'));
+      expect(resume, findsOneWidget);
+      expect(find.byKey(const Key('mini_player_other_device')), findsNothing);
+      expect(
+        find.descendant(of: resume, matching: find.text('Dawn Horizon')),
+        findsOneWidget,
+      );
+
+      // 候補だけの時もミニプレイヤー分の下部余白を確保する
+      final homeList = tester.widget<ListView>(
+        find
+            .descendant(
+              of: find.byType(RefreshIndicator).first,
+              matching: find.byType(ListView),
+            )
+            .first,
+      );
+      expect(
+        (homeList.padding as EdgeInsets).bottom,
+        PlayerArtworkLayout.floatingBottomInset(
+          isMainTabRoute: true,
+          hasTrack: true,
+        ),
+      );
+
+      await tester.tap(
+        find.descendant(of: resume, matching: find.byTooltip('再生')),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      // 候補から実際の曲に替わる時に出現アニメをやり直さない
+      final miniOpacity = tester.widget<Opacity>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('overlay_mini_player')),
+              matching: find.byType(Opacity),
+            )
+            .first,
+      );
+      expect(miniOpacity.opacity, 1.0);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(_currentVideoId(tester), 'wt_song_2');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('他の端末の曲には印を付け、本体タップで再生して全画面を開く', (tester) async {
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(
+        _buildTestApp(
+          backend,
+          authStore: _MemoryAuthCredentialStore(
+            YtmAuthCredentials(
+              rawCookie: 'SAPISID=wt',
+              sapisid: 'wt',
+              savedAt: DateTime.utc(2026, 12, 15),
+            ),
+          ),
+          ytmClient: _HistoryYtmClient([_WidgetTestYtmClient._song1]),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      expect(find.byKey(const Key('mini_player_resume')), findsOneWidget);
+      expect(find.byKey(const Key('mini_player_other_device')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mini_player_resume')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(_currentVideoId(tester), 'wt_song_1');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('履歴が無ければミニプレイヤーを出さない', (tester) async {
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(_buildTestApp(backend));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mini_player_resume')), findsNothing);
+      expect(find.byKey(const Key('mini_player_active')), findsNothing);
+    });
+  });
 
   testWidgets(
     'Wide queue sheet keeps following a slow drag across the mini bar threshold',
@@ -3321,6 +3426,17 @@ class _DelayedAuthCredentialStore implements AuthCredentialStore {
   }
 }
 
+class _HistoryYtmClient extends _WidgetTestYtmClient {
+  _HistoryYtmClient(this.history);
+
+  final List<YtmTrack>? history;
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => history;
+}
+
 class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
   _TrackingAuthYtmClient({this.networkDelay = Duration.zero});
 
@@ -3378,6 +3494,11 @@ class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
       YtmShelf(title: 'アカウント棚キャッシュ', items: [_WidgetTestYtmClient._song1]),
     ];
   }
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {

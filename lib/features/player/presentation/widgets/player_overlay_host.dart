@@ -43,8 +43,9 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
       vsync: this,
       duration: const Duration(milliseconds: 340),
     );
-    final hasInitialTrack =
-        ref.read(playerControllerProvider).currentTrack != null;
+    final hasInitialTrack = ref
+        .read(playerControllerProvider)
+        .hasMiniPlayerContent;
     _miniAppearController = AnimationController(
       vsync: this,
       duration: AppMotion.medium,
@@ -76,8 +77,9 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
   @override
   Widget build(BuildContext context) {
+    // 候補（最後に再生した曲）から実際の曲に替わる時は出現し直さない。
     ref.listen<bool>(
-      playerControllerProvider.select((s) => s.currentTrack != null),
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
       (prev, next) {
         if (prev == false && next == true) {
           _miniAppearController.forward(from: 0.0);
@@ -93,6 +95,9 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     );
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
+    );
+    final hasMini = ref.watch(
+      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
     final offlineArtworkUrl = ref.watch(
       downloadControllerProvider.select(
@@ -251,7 +256,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ),
                     ),
                   ),
-                  if (currentTrack != null && progress < 1.0)
+                  if (hasMini && progress < 1.0)
                     AnimatedPositioned(
                       duration: AppMotion.page,
                       curve: AppMotion.standard,
@@ -284,7 +289,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         ),
                       ),
                     ),
-                  if (currentTrack != null && progress < 1.0)
+                  if (hasMini && progress < 1.0)
                     AnimatedPositioned(
                       key: const ValueKey('overlay_mini_player'),
                       duration: AppMotion.page,
