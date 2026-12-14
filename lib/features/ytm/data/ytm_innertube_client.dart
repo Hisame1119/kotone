@@ -456,9 +456,9 @@ class YtmInnerTubeClient implements YtmApiClient {
     // visitorData や残り時間は解決単位の値として持ち、同時解決
     // （再生とダウンロード）で競合させない。
     final resolution = _AnonymousResolution(
-      _totalTimeout: _anonymousTimeout,
-      _attemptTimeout: _anonymousAttemptTimeout,
-      _outerCancelToken: cancelToken,
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
       visitorData: _playerVisitorData,
     );
     DioException? iosError;
