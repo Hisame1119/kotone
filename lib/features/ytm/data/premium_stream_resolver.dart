@@ -10,6 +10,8 @@ import '../domain/ytm_models.dart';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/diagnostics/device_log.dart';
+
 import 'premium_script_cache.dart';
 import 'signature_decipherer.dart';
 import 'ytm_innertube_parser.dart';
@@ -239,11 +241,17 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   }) async {
     final creds = _credentialsProvider?.call();
     if (creds == null || !creds.isValid || creds.isServerManaged) {
+      _log(
+        'no usable credentials present=${creds != null} '
+        'valid=${creds?.isValid} serverManaged=${creds?.isServerManaged}',
+      );
       return (stream: null, decipherFailed: false);
     }
     if (_isAuthDisabled(creds)) {
+      _log('auth paused after repeated failures');
       return (stream: null, decipherFailed: false);
     }
+    _log('resolve start lastResort=$lastResort');
     final stopwatch = Stopwatch()..start();
     try {
       final meta = await _ensurePlayerMeta(cancelToken: cancelToken);
@@ -813,6 +821,8 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   }
 
   void _log(String message) {
+    // 識別情報・秘密情報を含まない診断行のみ（経路・状態・件数・時間）。
+    DeviceLog.write('premium-audio', message);
     if (kDebugMode || const bool.fromEnvironment('PREMIUM_AUDIO_LOG')) {
       // ignore: avoid_print
       print('[premium-audio] $message');
