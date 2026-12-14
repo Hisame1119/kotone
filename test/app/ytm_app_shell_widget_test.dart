@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
@@ -38,6 +40,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dar
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
   final List<String> searchedQueries = [];
@@ -1458,6 +1461,19 @@ void main() {
     expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
     expect(find.text('Test Listener'), findsOneWidget);
     expect(find.text('@testlistener'), findsOneWidget);
+
+    // 開いている間に /settings ランチャー等から再度開こうとしても重ねない
+    unawaited(
+      showAccountSheet(
+        tester.element(find.byKey(const Key('account_avatar_button')).first),
+        openSettings: true,
+      ),
+    );
+    await _pumpFrames(tester, count: 8);
+    expect(
+      find.byKey(const Key('account_sheet_page'), skipOffstage: false),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

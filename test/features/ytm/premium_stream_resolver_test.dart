@@ -14,6 +14,7 @@ class _FakeDecipherer implements SignatureDecipherer {
   final bool failFirst;
   final bool implausible;
   String? lastNChallenge;
+  String? lastSigChallenge;
   int decipherCalls = 0;
   int prepareCalls = 0;
   int resetCalls = 0;
@@ -49,12 +50,13 @@ class _FakeDecipherer implements SignatureDecipherer {
   }) async {
     decipherCalls++;
     lastNChallenge = nChallenge;
+    lastSigChallenge = sigChallenge;
     if (failFirst && decipherCalls == 1) return null;
     if (implausible) {
       return const DecipherResult(sig: 'bad sig!', n: 'solved-n', solveMs: 1);
     }
     return DecipherResult(
-      sig: 'solved-sig',
+      sig: sigChallenge.isEmpty ? '' : 'solved-sig',
       n: nChallenge.isEmpty ? '' : 'solved-n',
       solveMs: 1,
     );
@@ -170,6 +172,7 @@ PremiumStreamResolver _resolver(
   _FakeDecipherer? decipherer,
   _MemoryCache? cache,
   bool isIos = false,
+  DateTime Function()? clock,
 }) {
   return PremiumStreamResolver(
     dio: Dio()..httpClientAdapter = adapter,
@@ -177,6 +180,7 @@ PremiumStreamResolver _resolver(
     isIos: isIos,
     decipherer: decipherer ?? _FakeDecipherer(),
     scriptCache: cache ?? _MemoryCache(),
+    clock: clock,
   );
 }
 
@@ -268,16 +272,100 @@ void main() {
       expect(adapter.playerPosts, 2);
     });
 
-    test('LOGIN_REQUIRED suppresses retry for same credentials', () async {
+    Map<String, dynamic> loginRequired() => {
+      'playabilityStatus': {'status': 'LOGIN_REQUIRED'},
+    };
+
+    test('a single LOGIN_REQUIRED does not pause premium', () async {
+      // 年齢制限曲など曲依存の LOGIN_REQUIRED で全曲を止めない
+      var call = 0;
       final adapter = _Adapter(
-        () => {
-          'playabilityStatus': {'status': 'LOGIN_REQUIRED'},
-        },
+        () => ++call == 1 ? loginRequired() : _premiumResponse(),
       );
       final resolver = _resolver(adapter);
       expect(await resolver.resolve('vid1'), isNull);
-      expect(await resolver.resolve('vid2'), isNull);
-      expect(adapter.playerPosts, 1);
+      expect(await resolver.resolve('vid2'), isNotNull);
+      expect(adapter.playerPosts, 2);
+    });
+
+    test(
+      'consecutive auth failures pause premium until cooldown ends',
+      () async {
+        var now = DateTime.utc(2026, 12, 14, 12);
+        final adapter = _Adapter(loginRequired);
+        final resolver = _resolver(adapter, clock: () => now);
+        expect(await resolver.resolve('vid1'), isNull);
+        expect(await resolver.resolve('vid2'), isNull);
+        expect(adapter.playerPosts, 2);
+        // 一時停止中は問い合わせない
+        expect(await resolver.resolve('vid3'), isNull);
+        expect(adapter.playerPosts, 2);
+        // 再開時刻を過ぎたら同じ認証情報でも再試行する
+        now = now.add(PremiumStreamResolver.authDisableCooldown);
+        expect(await resolver.resolve('vid4'), isNull);
+        expect(adapter.playerPosts, 3);
+      },
+    );
+
+    test('a success between auth failures resets the count', () async {
+      final responses = [
+        loginRequired(),
+        _premiumResponse(),
+        loginRequired(),
+        _premiumResponse(),
+      ];
+      var call = 0;
+      final adapter = _Adapter(() => responses[call++]);
+      final resolver = _resolver(adapter);
+      expect(await resolver.resolve('vid1'), isNull);
+      expect(await resolver.resolve('vid2'), isNotNull);
+      expect(await resolver.resolve('vid3'), isNull);
+      expect(await resolver.resolve('vid4'), isNotNull);
+      expect(adapter.playerPosts, 4);
+    });
+
+    Map<String, dynamic> directUrlResponse({required bool withN}) => {
+      'playabilityStatus': {'status': 'OK'},
+      'videoDetails': {'lengthSeconds': '200'},
+      'streamingData': {
+        'adaptiveFormats': [
+          {
+            'itag': 774,
+            'mimeType': 'audio/webm; codecs="opus"',
+            'bitrate': 270000,
+            'url': withN
+                ? 'https://example.com/videoplayback?n=old-n&itag=774'
+                : 'https://example.com/videoplayback?itag=774',
+          },
+        ],
+      },
+    };
+
+    test('direct url with n gets only n deciphered', () async {
+      final adapter = _Adapter(() => directUrlResponse(withN: true));
+      final decipherer = _FakeDecipherer();
+      final info = await _resolver(
+        adapter,
+        decipherer: decipherer,
+      ).resolve('vid1');
+      expect(info, isNotNull);
+      expect(
+        info!.url,
+        'https://example.com/videoplayback?n=solved-n&itag=774',
+      );
+      expect(decipherer.lastSigChallenge, isEmpty);
+      expect(decipherer.lastNChallenge, 'old-n');
+    });
+
+    test('direct url without n is used as is', () async {
+      final adapter = _Adapter(() => directUrlResponse(withN: false));
+      final decipherer = _FakeDecipherer();
+      final info = await _resolver(
+        adapter,
+        decipherer: decipherer,
+      ).resolve('vid1');
+      expect(info!.url, 'https://example.com/videoplayback?itag=774');
+      expect(decipherer.decipherCalls, 0);
     });
 
     test('decipher failure invalidates cache and retries once', () async {

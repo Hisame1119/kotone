@@ -39,7 +39,9 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     required this._isIos,
     SignatureDecipherer? decipherer,
     PremiumScriptCache? scriptCache,
-  }) : _scriptCache = scriptCache ?? createPremiumScriptCache() {
+    DateTime Function()? clock,
+  }) : _scriptCache = scriptCache ?? createPremiumScriptCache(),
+       _clock = clock ?? DateTime.now {
     _decipherer =
         decipherer ??
         createSignatureDecipherer(loadSolverScripts: _loadSolverScripts);
@@ -68,7 +70,16 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   final YtmAuthCredentials? Function()? _credentialsProvider;
   final bool _isIos;
   final PremiumScriptCache _scriptCache;
+  final DateTime Function() _clock;
   late final SignatureDecipherer _decipherer;
+
+  /// 認証エラーが何回連続したら Premium を一時停止するか。
+  /// 年齢制限曲などの曲依存 LOGIN_REQUIRED や一過性の 403 で
+  /// 全曲を匿名経路へ落とさないため、1 回では止めない。
+  static const int authFailureThreshold = 2;
+
+  /// 認証エラーで一時停止した Premium を自動で再試行するまでの時間。
+  static const Duration authDisableCooldown = Duration(minutes: 15);
 
   ({String lib, String core})? _solverScripts;
   ({String playerId, String playerJs, int sts, DateTime fetchedAt})?
@@ -76,10 +87,44 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   Future<void>? _warmUpFuture;
   String? _preparedPlayerId;
 
-  /// 認証エラー（LOGIN_REQUIRED / 401 / 403）で無効化した認証情報の識別子。
-  /// 認証情報が変われば再試行する。曲依存で Premium フォーマットが
-  /// ない場合は無効化せず、次曲で再試行する。
+  /// 認証エラー（LOGIN_REQUIRED / 401 / 403）の連続回数と、その認証情報。
+  /// 成功で 0 に戻る。認証情報が変われば数え直す。
+  String? _authFailureKey;
+  int _authFailureCount = 0;
+
+  /// 連続認証エラーで Premium を一時停止した認証情報と再開時刻。
+  /// 認証情報が変わるか再開時刻を過ぎれば再試行する。
   String? _authDisabledKey;
+  DateTime? _authDisabledUntil;
+
+  bool _isAuthDisabled(YtmAuthCredentials creds) {
+    if (_authDisabledKey != creds.sapisid) return false;
+    final until = _authDisabledUntil;
+    if (until != null && !_clock().isBefore(until)) {
+      _authDisabledKey = null;
+      _authDisabledUntil = null;
+      _authFailureCount = 0;
+      return false;
+    }
+    return true;
+  }
+
+  void _recordAuthFailure(YtmAuthCredentials creds) {
+    if (_authFailureKey != creds.sapisid) {
+      _authFailureKey = creds.sapisid;
+      _authFailureCount = 0;
+    }
+    _authFailureCount += 1;
+    if (_authFailureCount >= authFailureThreshold) {
+      _authDisabledKey = creds.sapisid;
+      _authDisabledUntil = _clock().add(authDisableCooldown);
+      _log('auth failures=$_authFailureCount; premium paused');
+    }
+  }
+
+  void _recordAuthSuccess(YtmAuthCredentials creds) {
+    if (_authFailureKey == creds.sapisid) _authFailureCount = 0;
+  }
 
   /// 解決処理を直列化するキュー。タイムアウト後も裏で走る解決と
   /// 次曲の解決が競合しないようにする。
@@ -95,7 +140,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         if (creds == null || !creds.isValid || creds.isServerManaged) {
           return;
         }
-        if (_authDisabledKey == creds.sapisid) return;
+        if (_isAuthDisabled(creds)) return;
         final stopwatch = Stopwatch()..start();
         // ソルバー読み込みをプレイヤー取得と並行させる。
         final solverFuture = _loadSolverScripts().then((_) {}, onError: (_) {});
@@ -186,7 +231,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     if (creds == null || !creds.isValid || creds.isServerManaged) {
       return (stream: null, decipherFailed: false);
     }
-    if (_authDisabledKey == creds.sapisid) {
+    if (_isAuthDisabled(creds)) {
       return (stream: null, decipherFailed: false);
     }
     final stopwatch = Stopwatch()..start();
@@ -245,7 +290,10 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       if (status != 'OK') {
         _log('playability=$status');
         if (status == 'LOGIN_REQUIRED') {
-          _authDisabledKey = creds.sapisid;
+          _recordAuthFailure(creds);
+        } else {
+          // 認証は通っている（曲依存の不可）ので連続数を戻す。
+          _recordAuthSuccess(creds);
         }
         return (stream: null, decipherFailed: false);
       }
@@ -287,7 +335,35 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       int? evalMs;
       final directUrl = chosen['url'];
       if (directUrl is String && directUrl.isNotEmpty) {
-        url = directUrl;
+        // 署名なしの直リンクでも n が付いていれば変換しないと帯域制限で
+        // 再生が止まるため、n のみ解読する。
+        final nChallenge = Uri.parse(directUrl).queryParameters['n'] ?? '';
+        if (nChallenge.isEmpty) {
+          url = directUrl;
+        } else {
+          _throwIfCancelled(cancelToken);
+          await _ensureDeciphererPrepared(meta);
+          _throwIfCancelled(cancelToken);
+          final deciphered = await _decipherer.decipher(
+            playerId: meta.playerId,
+            playerJs: meta.playerJs,
+            sigChallenge: '',
+            nChallenge: nChallenge,
+          );
+          if (deciphered == null ||
+              !isPlausibleN(n: deciphered.n, nChallenge: nChallenge)) {
+            _log('n decipher failed itag=$itag');
+            return (stream: null, decipherFailed: true);
+          }
+          solveMs = deciphered.solveMs;
+          preprocessMs = deciphered.preprocessMs;
+          evalMs = deciphered.evalMs;
+          url = buildDecipheredUrl(
+            baseUrl: directUrl,
+            sig: null,
+            n: deciphered.n,
+          );
+        }
       } else {
         final cipher = chosen['signatureCipher'] as String;
         final parts = Uri.splitQueryString(cipher);
@@ -334,6 +410,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
           n: deciphered.n,
         );
       }
+      _recordAuthSuccess(creds);
 
       final videoDetails = data['videoDetails'];
       final durationSeconds = videoDetails is Map
@@ -368,7 +445,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       final status = e.response?.statusCode;
       _log('request failed status=$status type=${e.type}');
       if (status == 401 || status == 403) {
-        _authDisabledKey = creds.sapisid;
+        _recordAuthFailure(creds);
       }
       return (stream: null, decipherFailed: false);
     } catch (e) {
@@ -411,16 +488,18 @@ class PremiumStreamResolver implements PremiumAudioResolver {
   ///
   /// 他のクエリパラメータのエンコーディングを壊さないよう、
   /// 文字列置換で n を差し替え、sig を末尾に追加する。
+  /// [sig] が null（署名なしの直リンク）の場合は n の差し替えのみ。
   static String buildDecipheredUrl({
     required String baseUrl,
-    required String sp,
-    required String sig,
+    String sp = 'sig',
+    required String? sig,
     required String n,
   }) {
     final replaced = baseUrl.replaceFirstMapped(
       RegExp(r'([?&]n=)[^&]*'),
       (m) => '${m.group(1)}${Uri.encodeQueryComponent(n)}',
     );
+    if (sig == null) return replaced;
     final separator = replaced.contains('?') ? '&' : '?';
     return '$replaced$separator${Uri.encodeQueryComponent(sp)}='
         '${Uri.encodeQueryComponent(sig)}';
@@ -439,6 +518,11 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     if (!_decipheredCharset.hasMatch(sig)) return false;
     if (sig == sigChallenge) return false;
     if (nChallenge.isEmpty) return n.isEmpty;
+    return isPlausibleN(n: n, nChallenge: nChallenge);
+  }
+
+  /// n 解読結果の形式検証（n チャレンジがある場合）。
+  static bool isPlausibleN({required String n, required String nChallenge}) {
     if (n.length < 4 || n.length > 128) return false;
     if (!_decipheredCharset.hasMatch(n)) return false;
     if (n == nChallenge) return false;

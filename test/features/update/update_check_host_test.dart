@@ -16,7 +16,10 @@ const _latest39 = LatestVersion(
   commitTitle: 'feat: something',
 );
 
-Widget _harness({required LatestVersionFetcher fetcher}) {
+Widget _harness({
+  required LatestVersionFetcher fetcher,
+  bool attachNavigator = true,
+}) {
   return ProviderScope(
     overrides: [
       packageInfoProvider.overrideWith(
@@ -35,7 +38,10 @@ Widget _harness({required LatestVersionFetcher fetcher}) {
     child: Consumer(
       builder: (context, ref, _) {
         return MaterialApp(
-          navigatorKey: ref.watch(rootNavigatorKeyProvider),
+          // attachNavigator=false でナビゲータ未準備（キー未接続）を再現する
+          navigatorKey: attachNavigator
+              ? ref.watch(rootNavigatorKeyProvider)
+              : null,
           home: const UpdateCheckHost(child: Scaffold(body: Text('home'))),
         );
       },
@@ -46,7 +52,37 @@ Widget _harness({required LatestVersionFetcher fetcher}) {
 void main() {
   setUp(() {
     UpdateCheckHost.resetCheckedForTest();
+    UpdateCheckHost.enableCheckForTest();
     SharedPreferences.setMockInitialValues({});
+  });
+
+  tearDown(() => UpdateCheckHost.enableCheckForTest(enabled: false));
+
+  testWidgets('開発ビルド（確認無効）では確認もポップアップもしない', (tester) async {
+    UpdateCheckHost.enableCheckForTest(enabled: false);
+    var fetched = false;
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) async {
+          fetched = true;
+          return _latest39;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(fetched, isFalse);
+    expect(find.text('新しいバージョンがあります'), findsNothing);
+  });
+
+  testWidgets('表示先が未準備なら更新報告を記録せず次回へ持ち越す', (tester) async {
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
+    await tester.pumpWidget(
+      _harness(fetcher: (_, _) async => null, attachNavigator: false),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(lastSeenBuildKey), 37);
   });
 
   testWidgets('新しいビルドがあるとポップアップが出る', (tester) async {

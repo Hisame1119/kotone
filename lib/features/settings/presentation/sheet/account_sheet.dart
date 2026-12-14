@@ -25,25 +25,39 @@ import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/audio_quality_provider.dart';
 import 'sheet_route.dart';
 
+/// 表示中のアカウントシートのルート。二重表示の防止用。
+///
+/// Future ではなくルートを持ち、`isActive` で判定する。Navigator ごと
+/// 破棄された場合も表示中と誤判定しない。
+Route<void>? _openAccountSheetRoute;
+
 /// アカウントシートを下から開く（アカウント → 設定 → カテゴリ）。
 ///
 /// [openSettings] が true なら、設定トップを開いた状態で始める（`/settings` からの導線）。
+/// 既に表示中なら新しく開かず（[openSettings] も適用しない）、表示中の
+/// シートが閉じるまでの Future を返す。
 Future<void> showAccountSheet(
   BuildContext context, {
   bool openSettings = false,
 }) {
+  // /settings ランチャーとアバターボタン等、コードから続けて呼ばれても
+  // シートを重ねない。表示中なら閉じるまでの Future を返す。
+  final existing = _openAccountSheetRoute;
+  if (existing != null && existing.isActive) {
+    return existing.popped.then((_) {});
+  }
   final backdrop = ProviderScope.containerOf(
     context,
     listen: false,
   ).read(sheetBackdropProgressProvider);
-  return Navigator.of(context, rootNavigator: true).push<void>(
-    StackedSheetRoute<void>(
-      depth: 1,
-      backdrop: backdrop,
-      settings: const RouteSettings(name: 'account_sheet'),
-      builder: (_) => AccountSheet(openSettings: openSettings),
-    ),
+  final route = StackedSheetRoute<void>(
+    depth: 1,
+    backdrop: backdrop,
+    settings: const RouteSettings(name: 'account_sheet'),
+    builder: (_) => AccountSheet(openSettings: openSettings),
   );
+  _openAccountSheetRoute = route;
+  return Navigator.of(context, rootNavigator: true).push<void>(route);
 }
 
 /// アカウントシートの中身。シート内の画面送りはネストした Navigator で右へスライドする。

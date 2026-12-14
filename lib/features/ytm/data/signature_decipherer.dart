@@ -41,6 +41,8 @@ abstract interface class SignatureDecipherer {
   /// ロード済みプレイヤーを破棄する（解読失敗時の再取得用）。
   void reset();
 
+  /// sig / n チャレンジを解読する。どちらかは空でもよく、空のものは
+  /// 空文字を返す（署名なし直リンクは n のみ、n なしフォーマットは sig のみ）。
   Future<DecipherResult?> decipher({
     required String playerId,
     required String playerJs,

@@ -27,6 +27,10 @@ class _FakeCredentialStore implements UpdateCredentialStore {
 }
 
 class _CapturingAdapter implements HttpClientAdapter {
+  _CapturingAdapter({this.contentType = Headers.jsonContentType});
+
+  /// 応答の Content-Type。JSON 以外で返す配布サイトの再現用。
+  final String contentType;
   RequestOptions? options;
 
   @override
@@ -44,7 +48,7 @@ class _CapturingAdapter implements HttpClientAdapter {
       }),
       200,
       headers: {
-        Headers.contentTypeHeader: [Headers.jsonContentType],
+        Headers.contentTypeHeader: [contentType],
       },
     );
   }
@@ -266,12 +270,25 @@ void main() {
     });
   });
 
-  group('consumeUpdateReport の受け取り方別記録', () {
-    test('早め側の記録だけを更新し、通常側は触らない', () async {
+  test('version.json が JSON 以外の Content-Type でも最新版を読める', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dio = Dio()
+      ..httpClientAdapter = _CapturingAdapter(
+        contentType: 'text/plain; charset=utf-8',
+      );
+    final checker = UpdateChecker(
+      dio: dio,
+      channelStore: UpdateChannelStore(credentialStore: _FakeCredentialStore()),
+    );
+    final latest = await checker.check(currentBuildNumber: 40);
+    expect(latest?.buildNumber, 50);
+  });
+
+  group('consumeUpdateReport の記録は受け取り方に関係なく共通', () {
+    test('早めを選んでいても共通キーで判定・記録する', () async {
       SharedPreferences.setMockInitialValues({
         updateChannelKey: UpdateChannel.early.name,
-        lastSeenBuildKey: 10,
-        earlyLastSeenBuildKey: 20,
+        lastSeenBuildKey: 20,
       });
       final checker = UpdateChecker(
         dio: Dio(),
@@ -280,12 +297,65 @@ void main() {
       );
       expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(earlyLastSeenBuildKey), 21);
-      expect(prefs.getInt(lastSeenBuildKey), 10);
+      expect(prefs.getInt(lastSeenBuildKey), 21);
     });
 
-    test('通常側は従来キーを継続して使う', () async {
-      SharedPreferences.setMockInitialValues({lastSeenBuildKey: 20});
+    test('受け取り方を戻しても同じ更新を二度報告しない', () async {
+      // 通常 10 → 早め 15 へ更新 → 通常へ戻して 15 のまま再起動
+      SharedPreferences.setMockInitialValues({lastSeenBuildKey: 10});
+      final checker = UpdateChecker(
+        dio: Dio(),
+        channelStore: UpdateChannelStore(
+          credentialStore: _FakeCredentialStore(),
+        ),
+        fetcher: (_, _) async => null,
+      );
+      expect(await checker.consumeUpdateReport(currentBuildNumber: 15), isTrue);
+      expect(
+        await checker.consumeUpdateReport(currentBuildNumber: 15),
+        isFalse,
+      );
+    });
+
+    test('引き継ぎ時に同じビルドでも記録を失わず、次の更新を報告する', () async {
+      SharedPreferences.setMockInitialValues({earlyLastSeenBuildKey: 20});
+      final checker = UpdateChecker(
+        dio: Dio(),
+        channelStore: UpdateChannelStore(
+          credentialStore: _FakeCredentialStore(),
+        ),
+        fetcher: (_, _) async => null,
+      );
+      expect(
+        await checker.consumeUpdateReport(currentBuildNumber: 20),
+        isFalse,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(lastSeenBuildKey), 20);
+      expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
+    });
+
+    test('旧版で両方に記録があれば新しい方で判定する', () async {
+      SharedPreferences.setMockInitialValues({
+        lastSeenBuildKey: 10,
+        earlyLastSeenBuildKey: 20,
+      });
+      final checker = UpdateChecker(
+        dio: Dio(),
+        channelStore: UpdateChannelStore(
+          credentialStore: _FakeCredentialStore(),
+        ),
+        fetcher: (_, _) async => null,
+      );
+      // 端末は既に 20 なので、誤って更新報告しない
+      expect(
+        await checker.consumeUpdateReport(currentBuildNumber: 20),
+        isFalse,
+      );
+    });
+
+    test('旧版の早め側の記録は共通キーへ引き継いで削除する', () async {
+      SharedPreferences.setMockInitialValues({earlyLastSeenBuildKey: 20});
       final checker = UpdateChecker(
         dio: Dio(),
         channelStore: UpdateChannelStore(
@@ -296,7 +366,7 @@ void main() {
       expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getInt(lastSeenBuildKey), 21);
-      expect(prefs.getInt(earlyLastSeenBuildKey), isNull);
+      expect(prefs.containsKey(earlyLastSeenBuildKey), isFalse);
     });
   });
 }
