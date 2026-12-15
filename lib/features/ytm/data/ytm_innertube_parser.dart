@@ -497,11 +497,10 @@ class YtmInnerTubeParser {
     final source = responsive ?? detail;
     if (source == null) return const YtmCollectionHeader();
 
-    final privacy = _asString(
-      _asMap(
-        _asMap(editable?['editHeader'])?['musicPlaylistEditHeaderRenderer'],
-      )?['privacy'],
+    final editHeader = _asMap(
+      _asMap(editable?['editHeader'])?['musicPlaylistEditHeaderRenderer'],
     );
+    final privacy = _asString(editHeader?['privacy']);
     final descriptionShelf = _asMap(
       _asMap(source['description'])?['musicDescriptionShelfRenderer'],
     );
@@ -517,7 +516,7 @@ class YtmInnerTubeParser {
           _extractText(source['description'])?.trim(),
       artworkUrl: extractBestThumbnailUrl(source['thumbnail']),
       artists: _collectRunRefs([artistsSource]).artists,
-      isEditable: editable != null,
+      isEditable: editable != null && editHeader != null,
       privacy: privacy,
     );
   }

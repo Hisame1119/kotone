@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
@@ -76,6 +77,8 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  static const String _gridViewPrefKey = 'library_grid_view_v1';
+
   _LibraryFilter? _filter;
   bool _isGridView = false;
   _LocalLibrarySort _localSort = _LocalLibrarySort.recent;
@@ -89,12 +92,34 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    unawaited(_loadSavedViewMode());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (ref.read(authControllerProvider).isSignedIn) {
         unawaited(_fetchRemoteLibraryPage());
       }
     });
+  }
+
+  Future<void> _loadSavedViewMode() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_gridViewPrefKey);
+      if (saved != null && mounted && saved != _isGridView) {
+        setState(() => _isGridView = saved);
+      }
+    } catch (_) {
+      // テスト環境等で SharedPreferences 未初期化の場合は既定値のまま
+    }
+  }
+
+  Future<void> _toggleViewMode() async {
+    final next = !_isGridView;
+    setState(() => _isGridView = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_gridViewPrefKey, next);
+    } catch (_) {}
   }
 
   @override
@@ -648,7 +673,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           IconButton(
             key: const Key('library_view_mode_toggle'),
             tooltip: _isGridView ? 'リスト表示に切替' : 'グリッド表示に切替',
-            onPressed: () => setState(() => _isGridView = !_isGridView),
+            onPressed: _toggleViewMode,
             icon: AnimatedSwitcher(
               duration: AppMotion.fast,
               switchInCurve: AppMotion.standard,

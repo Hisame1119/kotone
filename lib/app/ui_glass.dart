@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ui_motion.dart';
+
 /// iOS（IPA）ビルドでのみ Liquid Glass を有効化するデザインフラグ。
 class AppGlass {
   const AppGlass._();
@@ -319,4 +321,46 @@ class _LiquidGlassRimPainter extends CustomPainter {
     return oldDelegate.borderRadius != borderRadius ||
         oldDelegate.highlightStrength != highlightStrength;
   }
+}
+
+/// Liquid Glass（iOS）対応のボトムシートを表示する共通ヘルパー。
+Future<T?> showLiquidGlassSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool showDragHandle = true,
+}) {
+  return showSpringBottomSheet<T>(
+    context: context,
+    builder: (sheetContext) {
+      final viewInsetsBottom = MediaQuery.viewInsetsOf(sheetContext).bottom;
+      return Padding(
+        padding: EdgeInsets.only(bottom: viewInsetsBottom),
+        child: FrostedGlassSurface(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          blurSigma: 28,
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showDragHandle)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, bottom: 6),
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.28),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                Flexible(child: builder(sheetContext)),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

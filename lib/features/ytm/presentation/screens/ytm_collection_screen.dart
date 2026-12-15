@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -217,223 +218,350 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
 
+    final bgColor = Theme.of(context).scaffoldBackgroundColor;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    final displayTitle = _header.title?.isNotEmpty ?? false
+        ? _header.title!
+        : widget.args.title;
+    final reorderable =
+        _canModify && _tracks.every((t) => t.setVideoId != null);
+
     return Scaffold(
+      extendBodyBehindAppBar: !isCardGrid,
       appBar: AppBar(
+        backgroundColor: (_showAppBarTitle || isCardGrid)
+            ? bgColor.withValues(alpha: 0.92)
+            : Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
           tooltip: '戻る',
           onPressed: () => Navigator.of(context).maybePop(),
           icon: const BackButtonIcon(),
         ),
         title: AnimatedOpacity(
-          opacity: _showAppBarTitle ? 1.0 : 0.0,
+          opacity: (_showAppBarTitle || isCardGrid) ? 1.0 : 0.0,
           duration: AppMotion.fast,
           curve: AppMotion.standard,
-          child: Text(widget.args.title),
+          child: Text(displayTitle),
         ),
+        actions: [
+          if (_isEditablePlaylist)
+            PopupMenuButton<String>(
+              key: const Key('collection_playlist_menu'),
+              useRootNavigator: true,
+              tooltip: 'プレイリストのメニュー',
+              enabled: !_mutating,
+              onSelected: (value) => unawaited(_onPlaylistMenu(value)),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  key: Key('collection_edit_details'),
+                  value: 'edit',
+                  child: Text('名前・説明・公開設定を編集'),
+                ),
+                PopupMenuItem(
+                  key: Key('collection_delete_playlist'),
+                  value: 'delete',
+                  child: Text('プレイリストを削除'),
+                ),
+              ],
+            ),
+        ],
       ),
       body: CustomScrollView(
         controller: _scrollController,
         slivers: [
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              child: Column(
-                children: [
-                  // カードの一覧（アーティストの「すべて表示」など）は見出しの画像を出さない
-                  if (!isCardGrid) ...[
-                    _buildHeaderArtwork(headerArt),
-                    const SizedBox(height: 16),
-                  ],
-                  Text(
-                    _header.title?.isNotEmpty ?? false
-                        ? _header.title!
-                        : widget.args.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!isCardGrid)
+                  SizedBox(
+                    height: 260.0 + topPadding,
+                    width: double.infinity,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        KeyedSubtree(
+                          key: _headerArtworkKey,
+                          child: widget.args.heroTag == null
+                              ? _buildFullBleedArtwork(headerArt, bgColor)
+                              : Hero(
+                                  tag: widget.args.heroTag!,
+                                  child: _buildFullBleedArtwork(
+                                    headerArt,
+                                    bgColor,
+                                  ),
+                                ),
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.45, 0.82, 1.0],
+                              colors: [
+                                Colors.black.withValues(alpha: 0.36),
+                                Colors.transparent,
+                                bgColor.withValues(alpha: 0.72),
+                                bgColor,
+                              ],
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 20,
+                          right: 20,
+                          bottom: 6,
+                          child: Text(
+                            displayTitle,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.headlineSmall
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  height: 1.15,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: Text(
+                      displayTitle,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
-                  ..._buildHeaderMeta(context),
-                  if (_isEditablePlaylist) _buildEditBar(context),
-                  AnimatedSize(
-                    duration: AppMotion.medium,
-                    curve: AppMotion.standard,
-                    alignment: Alignment.topCenter,
-                    child: AnimatedSwitcher(
-                      duration: AppMotion.medium,
-                      switchInCurve: AppMotion.standard,
-                      switchOutCurve: AppMotion.exit,
-                      child: playable.isEmpty
-                          ? const SizedBox.shrink(
-                              key: ValueKey('collection_actions_empty'),
-                            )
-                          : Column(
-                              key: const ValueKey('collection_actions_ready'),
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const SizedBox(height: 16),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 360,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: TactileScaleTap(
-                                          pressedScale: 0.94,
-                                          child: Tooltip(
-                                            message: 'すべて再生',
-                                            child: FilledButton.icon(
-                                              style: FilledButton.styleFrom(
-                                                backgroundColor: Colors.white
-                                                    .withValues(alpha: 0.14),
-                                                foregroundColor: Colors.white,
-                                                shape: const StadiumBorder(),
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      vertical: 12,
-                                                    ),
-                                              ),
-                                              onPressed: () =>
-                                                  _playAll(playable),
-                                              icon: const Icon(
-                                                Icons.play_arrow_rounded,
-                                                size: 22,
-                                                color: Color(0xFFFF2D55),
-                                              ),
-                                              label: const Text(
-                                                '再生',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(children: _buildHeaderMeta(context)),
+                ),
+                AnimatedSize(
+                  duration: AppMotion.medium,
+                  curve: AppMotion.standard,
+                  alignment: Alignment.topCenter,
+                  child: (playable.isEmpty && !_isEditablePlaylist)
+                      ? const SizedBox(
+                          key: ValueKey('collection_actions_empty'),
+                          height: 12,
+                        )
+                      : Padding(
+                          key: const ValueKey('collection_actions_ready'),
+                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+                          child: Row(
+                            children: [
+                              if (playable.isNotEmpty) ...[
+                                TactileScaleTap(
+                                  pressedScale: 0.92,
+                                  child: Tooltip(
+                                    message: allDownloaded
+                                        ? 'すべてダウンロード済み'
+                                        : anyDownloading
+                                        ? 'ダウンロード中...'
+                                        : 'すべてダウンロード',
+                                    child: SizedBox(
+                                      width: 46,
+                                      height: 46,
+                                      child: FilledButton(
+                                        key: const Key(
+                                          'collection_download_all_btn',
                                         ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: TactileScaleTap(
-                                          pressedScale: 0.94,
-                                          child: Tooltip(
-                                            message: 'シャッフル再生',
-                                            child: FilledButton.icon(
-                                              style: FilledButton.styleFrom(
-                                                backgroundColor: Colors.white
-                                                    .withValues(alpha: 0.14),
-                                                foregroundColor: Colors.white,
-                                                shape: const StadiumBorder(),
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      vertical: 12,
-                                                    ),
-                                              ),
-                                              onPressed: () => _playAll(
-                                                playable,
-                                                shuffle: true,
-                                              ),
-                                              icon: const Icon(
-                                                Icons.shuffle_rounded,
-                                                size: 20,
-                                                color: Color(0xFFFF2D55),
-                                              ),
-                                              label: const Text(
-                                                'シャッフル',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.12),
+                                          foregroundColor: Colors.white,
+                                          padding: EdgeInsets.zero,
+                                          shape: const CircleBorder(),
                                         ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      TactileScaleTap(
-                                        pressedScale: 0.92,
-                                        child: Tooltip(
-                                          message: allDownloaded
-                                              ? 'すべてダウンロード済み'
-                                              : anyDownloading
-                                              ? 'ダウンロード中...'
-                                              : 'すべてダウンロード',
-                                          child: SizedBox(
-                                            width: 44,
-                                            height: 44,
-                                            child: FilledButton(
-                                              key: const Key(
-                                                'collection_download_all_btn',
-                                              ),
-                                              style: FilledButton.styleFrom(
-                                                backgroundColor: Colors.white
-                                                    .withValues(alpha: 0.14),
-                                                foregroundColor: Colors.white,
-                                                padding: EdgeInsets.zero,
-                                                shape: const CircleBorder(),
-                                              ),
-                                              onPressed: allDownloaded
-                                                  ? null
-                                                  : () async {
-                                                      final messenger =
-                                                          ScaffoldMessenger.maybeOf(
-                                                            context,
-                                                          );
-                                                      final added = await ref
-                                                          .read(
-                                                            downloadControllerProvider
-                                                                .notifier,
-                                                          )
-                                                          .downloadTracks(
-                                                            playable,
-                                                          );
-                                                      if (added > 0) {
-                                                        messenger?.showSnackBar(
-                                                          SnackBar(
-                                                            content: Text(
-                                                              '$added 曲のダウンロードを開始しました',
-                                                            ),
-                                                          ),
-                                                        );
-                                                      }
-                                                    },
-                                              child: anyDownloading
-                                                  ? const SizedBox(
-                                                      width: 18,
-                                                      height: 18,
-                                                      child:
-                                                          CircularProgressIndicator(
-                                                            strokeWidth: 2,
-                                                            color: Colors.white,
-                                                          ),
+                                        onPressed: allDownloaded
+                                            ? null
+                                            : () async {
+                                                final messenger =
+                                                    ScaffoldMessenger.maybeOf(
+                                                      context,
+                                                    );
+                                                final added = await ref
+                                                    .read(
+                                                      downloadControllerProvider
+                                                          .notifier,
                                                     )
-                                                  : Icon(
-                                                      allDownloaded
-                                                          ? Icons
-                                                                .download_done_rounded
-                                                          : Icons
-                                                                .download_rounded,
-                                                      size: 20,
-                                                      color: allDownloaded
-                                                          ? const Color(
-                                                              0xFF4ADE80,
-                                                            )
-                                                          : Colors.white,
+                                                    .downloadTracks(playable);
+                                                if (added > 0) {
+                                                  messenger?.showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        '$added 曲のダウンロードを開始しました',
+                                                      ),
                                                     ),
-                                            ),
-                                          ),
+                                                  );
+                                                }
+                                              },
+                                        child: anyDownloading
+                                            ? const SizedBox(
+                                                width: 18,
+                                                height: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                              )
+                                            : Icon(
+                                                allDownloaded
+                                                    ? Icons
+                                                          .download_done_rounded
+                                                    : Icons.download_rounded,
+                                                size: 21,
+                                                color: allDownloaded
+                                                    ? const Color(0xFF4ADE80)
+                                                    : Colors.white,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                              ],
+                              if (_isEditablePlaylist)
+                                TactileScaleTap(
+                                  pressedScale: 0.92,
+                                  child: Tooltip(
+                                    message: _editMode ? '完了' : '並べ替え',
+                                    child: SizedBox(
+                                      width: 46,
+                                      height: 46,
+                                      child: FilledButton(
+                                        key: const Key(
+                                          'collection_edit_toggle',
+                                        ),
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: _editMode
+                                              ? Colors.white
+                                              : Colors.white.withValues(
+                                                  alpha: 0.12,
+                                                ),
+                                          foregroundColor: _editMode
+                                              ? Colors.black
+                                              : Colors.white,
+                                          padding: EdgeInsets.zero,
+                                          shape: const CircleBorder(),
+                                        ),
+                                        onPressed: _editMode || reorderable
+                                            ? () => setState(
+                                                () => _editMode = !_editMode,
+                                              )
+                                            : null,
+                                        child: Icon(
+                                          _editMode
+                                              ? Icons.check_rounded
+                                              : Icons.edit_rounded,
+                                          size: 20,
                                         ),
                                       ),
-                                    ],
+                                    ),
+                                  ),
+                                ),
+                              const Spacer(),
+                              if (playable.isNotEmpty) ...[
+                                TactileScaleTap(
+                                  pressedScale: 0.92,
+                                  child: IconButton(
+                                    tooltip: 'シャッフル再生',
+                                    onPressed: () =>
+                                        _playAll(playable, shuffle: true),
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: Colors.white.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(46, 46),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.shuffle_rounded,
+                                      size: 22,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                TactileScaleTap(
+                                  pressedScale: 0.92,
+                                  child: IconButton(
+                                    tooltip: 'すべて再生',
+                                    onPressed: () => _playAll(playable),
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: Colors.black,
+                                      minimumSize: const Size(54, 54),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 30,
+                                    ),
                                   ),
                                 ),
                               ],
+                            ],
+                          ),
+                        ),
+                ),
+                if (_isEditablePlaylist)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: TextButton(
+                      key: const Key('collection_add_song'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 6,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: _canModify && !_editMode
+                          ? () => unawaited(_openAddSongSheet())
+                          : null,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(8),
                             ),
+                            child: const Icon(
+                              Icons.add_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Text(
+                            '曲を追加',
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
           const SliverToBoxAdapter(child: Divider(height: 1)),
@@ -632,8 +760,34 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     );
   }
 
+  /// Recap・高評価・ラジオ・ミックスなど YouTube 自動生成の編集不可プレイリストか。
+  bool get _isSystemAutoPlaylist {
+    final id = _playlistId.toUpperCase();
+    if (id.isEmpty) return true;
+    if (id.startsWith('RD') ||
+        id == 'LM' ||
+        id == 'SE' ||
+        id == 'SS' ||
+        id.startsWith('OLAK')) {
+      return true;
+    }
+    final title = (_header.title ?? widget.args.title).toLowerCase();
+    if (title.contains('recap') || title.contains('リキャップ')) {
+      return true;
+    }
+    final subtitle = (_header.subtitle ?? widget.args.subtitle ?? '')
+        .toLowerCase();
+    if (subtitle.contains('youtube music') ||
+        subtitle.contains('自動プレイリスト') ||
+        subtitle.contains('auto playlist')) {
+      return true;
+    }
+    return false;
+  }
+
   /// 操作の処理の中での、自分のプレイリストかどうか（依存を登録しない）。
   bool get _isEditableNow =>
+      !_isSystemAutoPlaylist &&
       canEditYtmPlaylistsNow(ref) &&
       (_header.isEditable ||
           (_header.title == null &&
@@ -727,11 +881,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final container = ProviderScope.containerOf(context, listen: false);
     final known = _knownVideoIds();
     var added = 0;
-    await showModalBottomSheet<void>(
+    await showLiquidGlassSheet<void>(
       context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => _AddSongSheet(
         onAdd: (sheetCtx, track) async {
           final outcome = await addTrackToYtmPlaylist(
@@ -756,6 +907,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   /// 自分のプレイリスト（編集できる見出し）で、ログイン中か。
   bool get _isEditablePlaylist =>
+      !_isSystemAutoPlaylist &&
       canEditYtmPlaylists(ref) &&
       (_header.isEditable ||
           // 空のプレイリストは公式が見出しを返さない。作った直後だけ編集できる。
@@ -772,64 +924,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   /// 操作の処理の中での判定（依存を登録しない）。
   bool get _canModifyNow =>
-      canEditYtmPlaylistsNow(ref) &&
-      (_header.isEditable ||
-          (_header.title == null &&
-              ref.read(ytmCreatedPlaylistsProvider).contains(_playlistId))) &&
+      _isEditableNow &&
       _isComplete &&
       !_isTruncated &&
       !_mutating &&
       !_isLoading;
 
   String get _playlistId => bareYtmPlaylistId(widget.args.browseId);
-
-  Widget _buildEditBar(BuildContext context) {
-    final reorderable =
-        _canModify && _tracks.every((t) => t.setVideoId != null);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          TextButton.icon(
-            key: const Key('collection_add_song'),
-            onPressed: _canModify && !_editMode
-                ? () => unawaited(_openAddSongSheet())
-                : null,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('曲を追加'),
-          ),
-          TextButton.icon(
-            key: const Key('collection_edit_toggle'),
-            onPressed: _editMode || reorderable
-                ? () => setState(() => _editMode = !_editMode)
-                : null,
-            icon: Icon(_editMode ? Icons.check_rounded : Icons.reorder_rounded),
-            label: Text(_editMode ? '完了' : '並べ替え'),
-          ),
-          PopupMenuButton<String>(
-            key: const Key('collection_playlist_menu'),
-            useRootNavigator: true,
-            tooltip: 'プレイリストのメニュー',
-            enabled: !_mutating,
-            onSelected: (value) => unawaited(_onPlaylistMenu(value)),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                key: Key('collection_edit_details'),
-                value: 'edit',
-                child: Text('名前・説明・公開設定を編集'),
-              ),
-              PopupMenuItem(
-                key: Key('collection_delete_playlist'),
-                value: 'delete',
-                child: Text('プレイリストを削除'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _onPlaylistMenu(String value) async {
     if (value == 'edit') {
@@ -1009,34 +1110,32 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     return '$countText ・ $timeText';
   }
 
-  Widget _buildHeaderArtwork(String? artworkUrl) {
-    final art = DecoratedBox(
+  Widget _buildFullBleedArtwork(String? artworkUrl, Color bgColor) {
+    final imageProvider = resolveArtworkImageProvider(artworkUrl);
+    return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.45),
-            blurRadius: 22,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: AppMotion.standard,
-        child: YtmArtwork(
-          key: ValueKey<String>(artworkUrl ?? 'fallback'),
-          artworkUrl: artworkUrl,
-          size: 164,
-          borderRadius: BorderRadius.circular(14),
-          fallbackIcon: Icons.album_rounded,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white.withValues(alpha: 0.08), bgColor],
         ),
       ),
-    );
-    final heroTag = widget.args.heroTag;
-    return KeyedSubtree(
-      key: _headerArtworkKey,
-      child: heroTag == null ? art : Hero(tag: heroTag, child: art),
+      child: imageProvider != null
+          ? Image(
+              image: imageProvider,
+              fit: BoxFit.cover,
+              alignment: const Alignment(0, -0.15),
+              errorBuilder: (_, _, _) => const Center(
+                child: Icon(
+                  Icons.album_rounded,
+                  size: 72,
+                  color: Colors.white24,
+                ),
+              ),
+            )
+          : const Center(
+              child: Icon(Icons.album_rounded, size: 72, color: Colors.white24),
+            ),
     );
   }
 }

@@ -519,7 +519,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.only(bottom: bottomInset),
         children: [
-          if (history.isNotEmpty) ...[
+          if (_isSearchFocused && history.isNotEmpty) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
               child: Row(

@@ -5,8 +5,16 @@ import '../features/update/presentation/widgets/update_check_host.dart';
 import 'frame_timing_overlay.dart';
 import 'orientation_policy_host.dart';
 import 'router.dart';
+import 'ui_glass.dart';
 
 ThemeData buildYtmDarkTheme() {
+  final isLiquid = AppGlass.isLiquidGlass;
+  final glassMenuColor = isLiquid
+      ? const Color(0xFF161722).withValues(alpha: 0.84)
+      : const Color(0xFF181922);
+  final glassBorderColor = Colors.white.withValues(
+    alpha: isLiquid ? 0.22 : 0.12,
+  );
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
@@ -22,6 +30,32 @@ ThemeData buildYtmDarkTheme() {
       seedColor: const Color(0xFFFF0033),
       brightness: Brightness.dark,
       surface: const Color(0xFF09090D),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: glassMenuColor,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: glassBorderColor, width: 0.8),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: glassMenuColor,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: glassBorderColor, width: 0.8),
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      modalBackgroundColor: glassMenuColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(color: glassBorderColor, width: 0.8),
+      ),
     ),
   );
 }

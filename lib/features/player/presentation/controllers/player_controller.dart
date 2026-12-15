@@ -112,6 +112,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Duration playbackStartWatchdogDelay = const Duration(seconds: 2);
 
   static const int _maxPlaybackStartRetries = 2;
+  List<YtmTrack>? _unshuffledQueue;
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
   bool _hasMutatedSearchHistory = false;
@@ -641,6 +642,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         if (t.isPlayable) t,
     ];
     if (playable.isEmpty) return;
+    _unshuffledQueue = null;
     final safeIndex = initialIndex.clamp(0, playable.length - 1);
     await playTrack(playable[safeIndex], queue: playable);
   }
@@ -996,7 +998,58 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   void toggleShuffle() {
-    state = state.copyWith(shuffle: !state.shuffle);
+    final nextShuffle = !state.shuffle;
+    final queue = state.queue;
+    if (queue.length <= 1) {
+      if (!nextShuffle) _unshuffledQueue = null;
+      state = state.copyWith(shuffle: nextShuffle);
+      return;
+    }
+
+    final currentIdx = state.currentIndex.clamp(0, queue.length - 1);
+    final currentTrack = queue[currentIdx];
+
+    if (nextShuffle) {
+      _unshuffledQueue = List<YtmTrack>.from(queue);
+      final others = <YtmTrack>[
+        for (var i = 0; i < queue.length; i++)
+          if (i != currentIdx) queue[i],
+      ]..shuffle(_random);
+      state = state.copyWith(
+        queue: [currentTrack, ...others],
+        currentIndex: 0,
+        shuffle: true,
+      );
+    } else {
+      final original = _unshuffledQueue;
+      _unshuffledQueue = null;
+      if (original != null && original.isNotEmpty) {
+        final remainingById = <String, List<YtmTrack>>{};
+        for (final t in queue) {
+          remainingById.putIfAbsent(t.videoId, () => []).add(t);
+        }
+        final restored = <YtmTrack>[];
+        for (final t in original) {
+          final bucket = remainingById[t.videoId];
+          if (bucket != null && bucket.isNotEmpty) {
+            restored.add(bucket.removeAt(0));
+          }
+        }
+        for (final bucket in remainingById.values) {
+          restored.addAll(bucket);
+        }
+        final restoredIdx = restored.indexWhere(
+          (t) => t.videoId == currentTrack.videoId,
+        );
+        state = state.copyWith(
+          queue: restored,
+          currentIndex: restoredIdx >= 0 ? restoredIdx : 0,
+          shuffle: false,
+        );
+      } else {
+        state = state.copyWith(shuffle: false);
+      }
+    }
   }
 
   void cycleRepeatMode() {
@@ -1785,14 +1838,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int? _resolveNextIndex({required bool fromCompletion}) {
     final len = state.queue.length;
     if (len == 0) return null;
-
-    if (state.shuffle && len > 1) {
-      var candidate = _random.nextInt(len);
-      if (candidate == state.currentIndex) {
-        candidate = (candidate + 1) % len;
-      }
-      return candidate;
-    }
 
     final next = state.currentIndex + 1;
     if (next < len) {

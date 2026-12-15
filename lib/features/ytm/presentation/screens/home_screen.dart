@@ -184,7 +184,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           IconButton(
             key: const Key('home_search_btn'),
             tooltip: '検索',
-            onPressed: () => context.go('/search'),
+            onPressed: () {
+              ref.read(searchTabFocusTriggerProvider.notifier).trigger();
+              context.go('/search');
+            },
             icon: const Icon(Icons.search_rounded),
           ),
           const AccountSettingsButton(),
