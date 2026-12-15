@@ -16,6 +16,7 @@ import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
@@ -28,6 +29,15 @@ class _FakeYtmApiClient implements YtmApiClient {
   final List<String> historyCalls = [];
   final List<({String cpn, double start, double end})> watchTimeCalls = [];
   final List<bool> allowPremiumCalls = [];
+
+  /// 自動再生（RDAMVM）の応答と呼び出し記録。
+  List<YtmTrack> autoplayQueue = const [
+    YtmTrack(videoId: 'auto_c', title: 'Auto C', artist: 'X'),
+    YtmTrack(videoId: 'auto_d', title: 'Auto D', artist: 'X'),
+  ];
+  final List<String> autoplaySeeds = [];
+  Object? autoplayError;
+  Completer<YtmWatchNextResult>? autoplayCompleter;
 
   /// watch-next のキューを差し替える（ID の補完の確認用）。
   List<YtmTrack>? watchNextQueue;
@@ -79,6 +89,20 @@ class _FakeYtmApiClient implements YtmApiClient {
     String? params,
     CancelToken? cancelToken,
   }) async {
+    if (playlistId != null && playlistId.startsWith('RDAMVM')) {
+      autoplaySeeds.add(videoId);
+      final error = autoplayError;
+      if (error != null) throw error;
+      final pending = autoplayCompleter;
+      if (pending != null) return pending.future;
+      // 公式と同じく先頭は種の曲
+      return YtmWatchNextResult(
+        queue: [
+          YtmTrack(videoId: videoId, title: 'seed', artist: 'X'),
+          ...autoplayQueue,
+        ],
+      );
+    }
     final completer = delayedWatchNextCompleter;
     if (videoId == 'track_a' && completer != null) {
       return completer.future;
@@ -996,6 +1020,170 @@ void main() {
       );
     },
   );
+
+  group('自動再生', () {
+    Future<PlayerController> playAB() async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      return controller;
+    }
+
+    List<String> ids(List<YtmTrack> tracks) => [
+      for (final t in tracks) t.videoId,
+    ];
+
+    test('キューの残りが少なければキュー末尾を種に関連曲を取り、種とキューの曲を除く', () async {
+      await playAB();
+      final state = container.read(playerControllerProvider);
+      expect(fakeApi.autoplaySeeds, ['track_b']);
+      expect(ids(state.autoplayTracks), ['auto_c', 'auto_d']);
+    });
+
+    test('最後の曲が終わると自動再生の曲をキューへ移して続ける', () async {
+      final controller = await playAB();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'auto_c');
+      expect(ids(state.queue), ['track_a', 'track_b', 'auto_c']);
+      expect(ids(state.autoplayTracks), contains('auto_d'));
+    });
+
+    test('キュー画面の薄い曲を押すとその曲までをキューへ移して再生する', () async {
+      final controller = await playAB();
+      await controller.playAutoplayIndex(1);
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'auto_d');
+      expect(ids(state.queue), ['track_a', 'track_b', 'auto_c', 'auto_d']);
+    });
+
+    test('リピート中・シャッフル中は取得せず、手元の曲も捨てる', () async {
+      final controller = await playAB();
+      expect(
+        container.read(playerControllerProvider).autoplayTracks,
+        isNotEmpty,
+      );
+      controller.cycleRepeatMode(); // 全曲リピート
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).autoplayTracks, isEmpty);
+      controller.cycleRepeatMode(); // 1 曲リピート
+      controller.cycleRepeatMode(); // オフ
+      controller.toggleShuffle();
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).autoplayTracks, isEmpty);
+      expect(fakeApi.autoplaySeeds, ['track_b']);
+    });
+
+    test('設定オフなら取得せず、最後の手動の次へは従来どおり先頭へ', () async {
+      await container.read(autoplayProvider.notifier).setEnabled(false);
+      final controller = await playAB();
+      expect(fakeApi.autoplaySeeds, isEmpty);
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
+    test('設定をオフにすると手元の自動再生の曲を捨てる', () async {
+      await playAB();
+      await container.read(autoplayProvider.notifier).setEnabled(false);
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).autoplayTracks, isEmpty);
+    });
+
+    test('取得に失敗したら最後の曲で止まる', () async {
+      fakeApi.autoplayError = DioException(
+        requestOptions: RequestOptions(path: '/next'),
+        type: DioExceptionType.connectionError,
+      );
+      final controller = await playAB();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_b');
+      expect(state.isPlaying, isFalse);
+    });
+
+    test('取得を待つ間に別の曲を再生したら自動再生へ移らない', () async {
+      final pending = Completer<YtmWatchNextResult>();
+      fakeApi.autoplayCompleter = pending;
+      final controller = await playAB();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      final waiting = controller.skipToNext();
+      await _flushMicrotasks();
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      pending.complete(YtmWatchNextResult(queue: [...fakeApi.autoplayQueue]));
+      await waiting;
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
+    test('曲の終了時に取得中なら待ってから移る', () async {
+      final pending = Completer<YtmWatchNextResult>();
+      fakeApi.autoplayCompleter = pending;
+      final controller = await playAB();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      pending.complete(YtmWatchNextResult(queue: [...fakeApi.autoplayQueue]));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'auto_c',
+      );
+    });
+
+    test('移した後に残りが少なければ新しい種で追加で取る', () async {
+      final controller = await playAB();
+      fakeApi.autoplayQueue = const [
+        YtmTrack(videoId: 'auto_e', title: 'Auto E', artist: 'X'),
+      ];
+      await controller.playAutoplayIndex(1);
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_b', 'auto_d']);
+      expect(ids(container.read(playerControllerProvider).autoplayTracks), [
+        'auto_e',
+      ]);
+    });
+
+    test('取得後に「次に再生」で入れた曲は二重にキューへ入れない', () async {
+      final controller = await playAB();
+      controller.enqueueNext(fakeApi.autoplayQueue.first); // auto_c
+      await _flushMicrotasks();
+      await controller.playAutoplayIndex(0);
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.queue.where((t) => t.videoId == 'auto_c'), hasLength(1));
+      expect(state.currentTrack?.videoId, 'auto_c');
+    });
+
+    test('キューが 1 曲でも自動再生の曲があれば次へ進める', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, queue: [fakeApi.trackA]);
+      await _flushMicrotasks();
+      expect(controller.canSkipToNextTrack, isTrue);
+    });
+  });
 
   group('再生中の曲のアーティスト・アルバムの補完', () {
     const refsA = YtmTrack(

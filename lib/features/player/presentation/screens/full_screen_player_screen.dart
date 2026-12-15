@@ -28,6 +28,7 @@ import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
+import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -4766,6 +4767,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ],
       );
     }
+    final autoplayOn = ref.watch(autoplayProvider);
+    final autoplayTracks = playerState.autoplayTracks;
+    final autoplayNote = !autoplayOn
+        ? null
+        : playerState.repeatMode != PlayerRepeatMode.off
+        ? 'リピート中は自動再生しません'
+        : playerState.shuffle
+        ? 'シャッフル中は自動再生しません'
+        : null;
 
     return Column(
       children: [
@@ -4779,8 +4789,33 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               0,
               math.max(24.0, safePadding.bottom + 24.0) + extraBottomInset,
             ),
-            itemCount: queue.length,
+            itemCount: queue.length + 1 + autoplayTracks.length,
             itemBuilder: (context, index) {
+              if (index == queue.length) {
+                return _buildAutoplayHeader(autoplayOn, autoplayNote);
+              }
+              if (index > queue.length) {
+                final autoIndex = index - queue.length - 1;
+                return Opacity(
+                  key: ValueKey<String>('queue_autoplay_item_$autoIndex'),
+                  opacity: 0.55,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: YtmTrackTile(
+                      track: autoplayTracks[autoIndex],
+                      openPlayerOnPlay: false,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      onTap: () {
+                        unawaited(controller.playAutoplayIndex(autoIndex));
+                        _closeDrawer();
+                      },
+                    ),
+                  ),
+                );
+              }
               final item = queue[index];
               final isActive = index == playerState.currentIndex;
               return AnimatedContainer(
@@ -4811,6 +4846,46 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ),
         ),
       ],
+    );
+  }
+
+  /// キューの末尾の「自動再生」スイッチ（公式と同じ位置）。
+  Widget _buildAutoplayHeader(bool enabled, String? note) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 10, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '自動再生',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  note ?? '関連するコンテンツを最後に追加します',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.white.withValues(alpha: 0.6),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            key: const Key('queue_autoplay_switch'),
+            value: enabled,
+            onChanged: (v) =>
+                unawaited(ref.read(autoplayProvider.notifier).setEnabled(v)),
+          ),
+        ],
+      ),
     );
   }
 
