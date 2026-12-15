@@ -20,15 +20,29 @@ void main() {
     expect(_ids(merged), ['a', 'b']);
   });
 
-  test('公式に反映済みの曲より後の端末内の再生を先頭に重ねる', () {
-    // 端末: c 11:30（未反映）, a 10:00（反映済み）。公式: [y, a]
+  test('公式にある曲は、直近の再生でも公式の並びに任せる（他の端末の新しい再生が上）', () {
+    // 端末で lav 11:50・night 11:52 を再生（公式に反映済み）。
+    // その後、他の端末で summer を再生し、公式は [summer, night, lav]。
     final merged = mergeRecentTracks(
-      local: [_t('c'), _t('a')],
-      playedAtMs: {'c': _at(11, 30), 'a': _at(10)},
-      remote: [_t('y'), _t('a')],
+      local: [_t('night'), _t('lav')],
+      playedAtMs: {'night': _at(11, 52), 'lav': _at(11, 50)},
+      remote: [_t('summer'), _t('night'), _t('lav')],
+      remoteFetchedAtMs: _at(11, 58),
+      nowMs: _at(12),
+    );
+    expect(_ids(merged), ['summer', 'night', 'lav']);
+  });
+
+  test('公式履歴を取り始めた後の端末内の再生は先頭に重ねる', () {
+    // 取得 11:00 の後に、公式では古い位置にある a を再生し直した
+    final merged = mergeRecentTracks(
+      local: [_t('a'), _t('b')],
+      playedAtMs: {'a': _at(11, 30), 'b': _at(9)},
+      remote: [_t('y'), _t('b'), _t('a')],
+      remoteFetchedAtMs: _at(11),
       nowMs: _at(13),
     );
-    expect(_ids(merged), ['c', 'y', 'a']);
+    expect(_ids(merged), ['a', 'y', 'b']);
   });
 
   test('他の端末で同じ曲を後から再生しても順序が崩れない（反例 X/Z/Y）', () {
@@ -37,50 +51,44 @@ void main() {
       local: [_t('z'), _t('x')],
       playedAtMs: {'z': _at(10, 30), 'x': _at(10)},
       remote: [_t('y'), _t('x'), _t('z')],
+      remoteFetchedAtMs: _at(11, 10),
       nowMs: _at(12),
     );
     expect(_ids(merged), ['y', 'x', 'z']);
   });
 
-  test('直近 15 分以内の再生は公式で古い位置にあっても先頭に重ねる', () {
-    // a を 11:55 に再生し直したが、公式はまだ古い再生の位置（末尾）
-    final merged = mergeRecentTracks(
-      local: [_t('a'), _t('b')],
-      playedAtMs: {'a': _at(11, 55), 'b': _at(11, 58) - 3 * 3600 * 1000},
-      remote: [_t('y'), _t('b'), _t('a')],
-      nowMs: _at(12),
-    );
-    expect(_ids(merged), ['a', 'y', 'b']);
-  });
-
-  test('公式に端末の曲が無い時は直近 15 分の再生だけを重ねる', () {
+  test('公式に無い取得前の再生は、直近 15 分以内だけ反映待ちとして先頭に重ねる', () {
     final merged = mergeRecentTracks(
       local: [_t('n'), _t('old')],
       playedAtMs: {'n': _at(11, 50), 'old': _at(8)},
       remote: [_t('y'), _t('z')],
+      remoteFetchedAtMs: _at(11, 55),
       nowMs: _at(12),
     );
+    // old（別の ID で載った曲や記録オフの再生）は先頭に居座らない
     expect(_ids(merged), ['n', 'y', 'z']);
   });
 
-  test('時刻の無い旧データ（0）は未反映分として扱わない', () {
+  test('時刻の無い旧データ（0）は先頭に重ねない', () {
     final merged = mergeRecentTracks(
       local: [_t('legacy'), _t('a')],
       playedAtMs: {'a': _at(10)},
       remote: [_t('y'), _t('a')],
+      remoteFetchedAtMs: _at(11),
       nowMs: _at(12),
     );
     expect(_ids(merged), ['y', 'a']);
   });
 
-  test('履歴記録オフで公式に載らない再生は、反映済みの曲より新しければ先頭に積まれる', () {
+  test('先頭に重ねる曲は再生時刻の新しい順', () {
     final merged = mergeRecentTracks(
-      local: [_t('off2'), _t('off1'), _t('a')],
-      playedAtMs: {'off2': _at(11), 'off1': _at(10, 30), 'a': _at(9)},
+      local: [_t('p2'), _t('p1'), _t('a')],
+      playedAtMs: {'p2': _at(12, 5), 'p1': _at(12, 1), 'a': _at(9)},
       remote: [_t('a'), _t('r')],
-      nowMs: _at(13),
+      remoteFetchedAtMs: _at(12),
+      nowMs: _at(12, 10),
     );
-    expect(_ids(merged), ['off2', 'off1', 'a', 'r']);
+    expect(_ids(merged), ['p2', 'p1', 'a', 'r']);
   });
 
   test('重複は先に出た方を残し、最大件数で打ち切る', () {
@@ -88,6 +96,7 @@ void main() {
       local: [_t('a')],
       playedAtMs: {'a': _at(11, 59)},
       remote: [for (var i = 0; i < 60; i++) _t(i == 3 ? 'a' : 'r$i')],
+      remoteFetchedAtMs: _at(11, 58),
       nowMs: _at(12),
       limit: 50,
     );

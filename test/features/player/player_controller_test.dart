@@ -1171,6 +1171,30 @@ void main() {
       expect(state.resumeFromOtherDevice, isFalse);
     });
 
+    test('この端末の再生は取得まで先頭、取得後は他の端末の新しい再生が上', () async {
+      fakeApi.playbackHistory = [fakeApi.trackB];
+      final c = makeContainer(_signedIn('s1'));
+      final controller = start(c);
+      await _flushMicrotasks();
+
+      controller.clock = () => base.add(const Duration(minutes: 1));
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(
+        c.read(playerControllerProvider).recentTracks.map((t) => t.videoId),
+        ['track_a', 'track_b'],
+      );
+
+      // その後、他の端末で track_b を再生し、公式は [track_b, track_a]
+      controller.clock = () => base.add(const Duration(minutes: 3));
+      fakeApi.playbackHistory = [fakeApi.trackB, fakeApi.trackA];
+      await controller.refreshPlaybackHistory();
+      expect(
+        c.read(playerControllerProvider).recentTracks.map((t) => t.videoId),
+        ['track_b', 'track_a'],
+      );
+    });
+
     test('ローカル音源（デモ）の再生も再生時刻を記録する', () async {
       final c = makeContainer(const YtmAuthState());
       final controller = start(c);
