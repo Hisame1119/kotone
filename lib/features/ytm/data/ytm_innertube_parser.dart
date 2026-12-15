@@ -1,4 +1,5 @@
 import '../domain/ytm_models.dart';
+import 'ytm_playlist_api.dart';
 
 /// YouTube Music InnerTube API レスポンスを純粋関数で構造化するパーサー。
 class YtmInnerTubeParser {
@@ -94,6 +95,28 @@ class YtmInnerTubeParser {
   }
 
   /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
+  /// `playlist/get_add_to_playlist` から自分のプレイリストの一覧を取り出す。
+  static List<YtmPlaylistOption> parseAddToPlaylistOptions(
+    Map<String, dynamic> json,
+  ) {
+    final renderer = _findRendererRecursive(json, 'addToPlaylistRenderer');
+    final options = <YtmPlaylistOption>[];
+    for (final raw in _asList(renderer?['playlists'])) {
+      final option = _asMap(_asMap(raw)?['playlistAddToOptionRenderer']);
+      final id = _asString(option?['playlistId'])?.trim() ?? '';
+      final title = _extractText(option?['title'])?.trim() ?? '';
+      if (id.isEmpty || title.isEmpty) continue;
+      // 応答には曲が入っているかの情報が無い（重複は追加時に中身で確認する）。
+      options.add(
+        YtmPlaylistOption(
+          playlistId: id.startsWith('VL') ? id.substring(2) : id,
+          title: title,
+        ),
+      );
+    }
+    return options;
+  }
+
   /// アーティスト画面（`browse` の `UC...`）の見出しと棚を取り出す。
   static YtmArtistPage parseArtistPage(Map<String, dynamic> json) {
     final headerMap = _asMap(json['header']);
