@@ -201,6 +201,32 @@ class YtmInnerTubeParser {
     }
 
     final descriptionShelf = _findDescriptionShelfRecursive(json);
+    final rawMonthlyAudience = _extractText(header?['monthlyListenerCount'])
+        ?.trim();
+    final monthlyAudienceText =
+        (rawMonthlyAudience != null && rawMonthlyAudience.isNotEmpty)
+        ? rawMonthlyAudience
+        : null;
+
+    final subRenderer = _asMap(
+      _asMap(header?['subscriptionButton'])?['subscribeButtonRenderer'],
+    );
+    YtmArtistSubscription? subscription;
+    if (subRenderer != null) {
+      final channelId = _asString(subRenderer['channelId'])?.trim();
+      if (channelId != null && channelId.isNotEmpty) {
+        final rawCount = _extractText(subRenderer['shortSubscriberCountText'])
+            ?.trim();
+        subscription = YtmArtistSubscription(
+          channelId: channelId,
+          subscribed: subRenderer['subscribed'] == true,
+          subscriberCountText: (rawCount != null && rawCount.isNotEmpty)
+              ? rawCount
+              : null,
+        );
+      }
+    }
+
     return YtmArtistPage(
       name: _extractText(header?['title'])?.trim() ?? '',
       artworkUrl:
@@ -209,10 +235,140 @@ class YtmInnerTubeParser {
       description:
           _extractText(_asMap(header?['description']))?.trim() ??
           _extractText(descriptionShelf?['description'])?.trim(),
+      monthlyAudienceText: monthlyAudienceText,
+      subscription: subscription,
       shuffle: target(header?['playButton']),
       radio: target(header?['startRadioButton']),
       shelves: parseBrowseShelves(json),
     );
+  }
+
+  /// IOS_MUSIC のアーティスト `browse` 応答から新曲・注目カードを取り出す。
+  /// アルバム・プレイリスト以外の移動先と壊れた項目は除外する。
+  static List<YtmArtistHighlight> parseArtistHighlights(
+    Map<String, dynamic> json,
+  ) {
+    final carousels = <Map<String, dynamic>>[];
+    _collectMapsByKey(json, 'musicListItemCarouselModel', carousels);
+    if (carousels.isEmpty) return const [];
+
+    final results = <YtmArtistHighlight>[];
+    final seenBrowseIds = <String>{};
+
+    for (final carousel in carousels) {
+      for (final rawItem in _asList(carousel['items'])) {
+        final item = _asMap(rawItem);
+        if (item == null) continue;
+
+        final title = _extractElementText(item['title']);
+        if (title == null || title.isEmpty) continue;
+
+        final browseEndpoint = _asMap(
+          _asMap(_asMap(item['onTap'])?['innertubeCommand'])?['browseEndpoint'],
+        );
+        if (browseEndpoint == null) continue;
+
+        final browseId = _asString(browseEndpoint['browseId'])?.trim();
+        if (browseId == null || browseId.isEmpty) continue;
+
+        final pageType = _pageTypeOf(browseEndpoint);
+        final YtmItemType itemType;
+        if (pageType == 'MUSIC_PAGE_TYPE_ALBUM') {
+          itemType = YtmItemType.album;
+        } else if (pageType == 'MUSIC_PAGE_TYPE_PLAYLIST') {
+          itemType = YtmItemType.playlist;
+        } else {
+          continue;
+        }
+
+        if (!seenBrowseIds.add(browseId)) continue;
+
+        final subtitle = _extractElementText(item['subtitle']);
+        final browseParams = _asString(browseEndpoint['params'])?.trim();
+        final thumbnailUrl = _extractElementThumbnailUrl(item['thumbnail']);
+
+        results.add(
+          YtmArtistHighlight(
+            title: title,
+            subtitle: (subtitle != null && subtitle.isNotEmpty)
+                ? subtitle
+                : null,
+            thumbnailUrl: thumbnailUrl,
+            browseId: browseId,
+            browseParams: (browseParams != null && browseParams.isNotEmpty)
+                ? browseParams
+                : null,
+            itemType: itemType,
+          ),
+        );
+      }
+    }
+
+    return results;
+  }
+
+  static void _collectMapsByKey(
+    dynamic node,
+    String targetKey,
+    List<Map<String, dynamic>> out,
+  ) {
+    if (node is Map) {
+      final matched = _asMap(node[targetKey]);
+      if (matched != null) {
+        out.add(matched);
+      }
+      for (final value in node.values) {
+        _collectMapsByKey(value, targetKey, out);
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        _collectMapsByKey(item, targetKey, out);
+      }
+    }
+  }
+
+  static String? _extractElementText(dynamic obj) {
+    if (obj is String) {
+      final trimmed = obj.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+    final map = _asMap(obj);
+    if (map == null) return null;
+    final content = _asString(map['content'])?.trim();
+    if (content != null && content.isNotEmpty) return content;
+    final text = _extractText(map)?.trim();
+    return (text != null && text.isNotEmpty) ? text : null;
+  }
+
+  static String? _extractElementThumbnailUrl(dynamic obj) {
+    final standard = extractBestThumbnailUrl(obj);
+    if (standard != null) return standard;
+
+    final map = _asMap(obj);
+    if (map == null) return null;
+
+    final sources = _asList(map['sources']).isNotEmpty
+        ? _asList(map['sources'])
+        : _asList(_asMap(map['image'])?['sources']);
+    if (sources.isEmpty) return null;
+
+    String? bestUrl;
+    var bestArea = -1;
+    for (final entry in sources) {
+      final item = _asMap(entry);
+      if (item == null) continue;
+      final url = _asString(item['url'])?.trim();
+      if (url == null || url.isEmpty) continue;
+      final width = (item['width'] as num?)?.toInt() ?? 0;
+      final height = (item['height'] as num?)?.toInt() ?? 0;
+      final area = width * height;
+      if (bestUrl == null || area >= bestArea) {
+        bestUrl = url;
+        bestArea = area;
+      }
+    }
+    if (bestUrl == null) return null;
+    return upscaleThumbnailUrl(bestUrl);
   }
 
   /// アルバム・プレイリスト画面の見出しを取り出す。

@@ -125,6 +125,21 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   }) async => const YtmArtistPage(name: 'Test Artist');
 
   @override
+  Future<List<YtmArtistHighlight>> fetchArtistHighlights(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<void> setArtistSubscription(
+    String channelId, {
+    required bool subscribed,
+    CancelToken? cancelToken,
+  }) async {
+    throw const YtmAuthRequiredException('subscription');
+  }
+
+  @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({
     CancelToken? cancelToken,
   }) async => null;

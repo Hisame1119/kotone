@@ -6,11 +6,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/artist_highlights_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
+import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_shelf_section.dart';
 
 /// `/artist` アーティスト画面のルート引数。
@@ -26,7 +30,7 @@ class YtmArtistRouteArgs {
   final String? artworkUrl;
 }
 
-/// アーティスト画面（見出し＋公式が返す棚をそのまま表示）。
+/// アーティスト画面（本家配置の見出し＋新曲カード＋公式が返す棚を表示）。
 class YtmArtistScreen extends ConsumerStatefulWidget {
   const YtmArtistScreen({super.key, required this.args});
 
@@ -39,10 +43,13 @@ class YtmArtistScreen extends ConsumerStatefulWidget {
 class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
   final ScrollController _scrollController = ScrollController();
   YtmArtistPage? _page;
+  List<YtmArtistHighlight> _highlights = const [];
   bool _isLoading = true;
   bool _hasError = false;
   bool _startingPlayback = false;
+  bool _subscribing = false;
   bool _showAppBarTitle = false;
+  int _generation = 0;
   CancelToken? _cancelToken;
   CancelToken? _playToken;
 
@@ -63,7 +70,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
   }
 
   void _onScroll() {
-    final show = _scrollController.hasClients && _scrollController.offset > 190;
+    final show = _scrollController.hasClients && _scrollController.offset > 220;
     if (show != _showAppBarTitle) setState(() => _showAppBarTitle = show);
   }
 
@@ -71,21 +78,24 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     _cancelToken?.cancel('reload');
     final token = CancelToken();
     _cancelToken = token;
+    final gen = ++_generation;
     setState(() {
       _isLoading = true;
       _hasError = false;
+      _subscribing = false;
     });
+    unawaited(_loadHighlights(gen));
     try {
       final page = await ref
           .read(ytmInnerTubeClientProvider)
           .fetchArtist(widget.args.browseId, cancelToken: token);
-      if (!mounted || token.isCancelled) return;
+      if (!mounted || token.isCancelled || gen != _generation) return;
       setState(() {
         _page = page;
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted || token.isCancelled) return;
+      if (!mounted || token.isCancelled || gen != _generation) return;
       DeviceLog.write('artist', 'load failed kind=${e.runtimeType}');
       setState(() {
         _isLoading = false;
@@ -94,7 +104,81 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     }
   }
 
-  /// シャッフル・ラジオ: 公式のエンドポイントでキューを作って再生する。
+  Future<void> _loadHighlights(int gen) async {
+    final items = await ref
+        .read(artistHighlightsProvider)
+        .fetch(widget.args.browseId);
+    if (!mounted || gen != _generation) return;
+    setState(() => _highlights = items);
+  }
+
+  Future<void> _onSubscribePressed(String artistName) async {
+    if (_subscribing || _isLoading) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!ref.read(authControllerProvider).isSignedIn) {
+      messenger?.showSnackBar(const SnackBar(content: Text('登録するにはログインが必要です')));
+      return;
+    }
+    final sub = _page?.subscription;
+    if (sub == null) return;
+
+    final gen = _generation;
+    final targetSubscribed = !sub.subscribed;
+    if (!targetSubscribed) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          content: Text('$artistName の登録を解除しますか？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('キャンセル'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('登録解除'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || gen != _generation) return;
+    }
+
+    final currentPage = _page;
+    final previousSub = currentPage?.subscription;
+    if (currentPage == null || previousSub == null) return;
+
+    setState(() {
+      _subscribing = true;
+      _page = currentPage.copyWith(
+        subscription: previousSub.copyWith(subscribed: targetSubscribed),
+      );
+    });
+
+    try {
+      await ref
+          .read(ytmInnerTubeClientProvider)
+          .setArtistSubscription(
+            previousSub.channelId,
+            subscribed: targetSubscribed,
+          );
+      if (!mounted || gen != _generation) return;
+      setState(() => _subscribing = false);
+    } catch (e) {
+      if (!mounted || gen != _generation) return;
+      DeviceLog.write('artist', 'subscribe failed kind=${e.runtimeType}');
+      setState(() {
+        _subscribing = false;
+        _page = _page?.copyWith(subscription: previousSub);
+      });
+      final message = e is YtmAuthRequiredException
+          ? '登録するにはログインが必要です'
+          : (targetSubscribed ? '登録できませんでした' : '登録を解除できませんでした');
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  /// ミックス・再生: 公式のエンドポイントでキューを作って再生する。
   Future<void> _playTarget(YtmWatchTarget target) async {
     if (_startingPlayback) return;
     setState(() => _startingPlayback = true);
@@ -134,6 +218,17 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      authControllerProvider.select(
+        (s) => (s.isSignedIn, s.feedCacheScope, s.feedRevision),
+      ),
+      (prev, next) {
+        if (prev != null && prev != next) {
+          unawaited(_load());
+        }
+      },
+    );
+
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
@@ -149,7 +244,13 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         : widget.args.name;
 
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
+        backgroundColor: _showAppBarTitle
+            ? Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92)
+            : Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         leading: IconButton(
           tooltip: '戻る',
           onPressed: () => Navigator.of(context).maybePop(),
@@ -190,6 +291,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
               ),
             )
           else ...[
+            if (_highlights.isNotEmpty) _buildHighlightsStrip(context),
             for (final shelf in page.shelves)
               YtmShelfSection(
                 shelf: shelf,
@@ -216,82 +318,295 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
 
   Widget _buildHeader(BuildContext context, String name, YtmArtistPage? page) {
     final artwork = page?.artworkUrl ?? widget.args.artworkUrl;
+    final monthlyAudience = page?.monthlyAudienceText;
+    final subscription = page?.subscription;
     final shuffle = page?.shuffle;
     final radio = page?.radio;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-      child: Column(
-        children: [
-          YtmArtwork(
-            artworkUrl: artwork,
-            size: 164,
-            borderRadius: BorderRadius.circular(82),
-            fallbackIcon: Icons.person_rounded,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            name,
-            key: const Key('artist_name'),
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w800, color: Colors.white),
-          ),
-          if (shuffle != null || radio != null) ...[
-            const SizedBox(height: 16),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Row(
-                children: [
-                  if (shuffle != null)
-                    Expanded(
-                      child: _actionButton(
-                        key: const Key('artist_shuffle_btn'),
-                        icon: Icons.shuffle_rounded,
-                        label: 'シャッフル',
-                        onPressed: () => _playTarget(shuffle),
+    final topPadding = MediaQuery.paddingOf(context).top;
+    final heroHeight = 260.0 + topPadding;
+    final bgColor = Theme.of(context).scaffoldBackgroundColor;
+    final imageProvider = resolveArtworkImageProvider(artwork);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: heroHeight,
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.white.withValues(alpha: 0.08), bgColor],
+                  ),
+                ),
+                child: imageProvider != null
+                    ? Image(
+                        image: imageProvider,
+                        fit: BoxFit.cover,
+                        alignment: const Alignment(0, -0.25),
+                        errorBuilder: (_, _, _) => const Center(
+                          child: Icon(
+                            Icons.person_rounded,
+                            size: 72,
+                            color: Colors.white24,
+                          ),
+                        ),
+                      )
+                    : const Center(
+                        child: Icon(
+                          Icons.person_rounded,
+                          size: 72,
+                          color: Colors.white24,
+                        ),
                       ),
-                    ),
-                  if (shuffle != null && radio != null)
-                    const SizedBox(width: 12),
-                  if (radio != null)
-                    Expanded(
-                      child: _actionButton(
-                        key: const Key('artist_radio_btn'),
-                        icon: Icons.sensors_rounded,
-                        label: 'ラジオ',
-                        onPressed: () => _playTarget(radio),
-                      ),
-                    ),
-                ],
               ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.45, 1.0],
+                    colors: [
+                      Colors.black.withValues(alpha: 0.35),
+                      Colors.transparent,
+                      bgColor,
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 8,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      name,
+                      key: const Key('artist_name'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            height: 1.15,
+                          ),
+                    ),
+                    if (monthlyAudience != null &&
+                        monthlyAudience.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        monthlyAudience,
+                        key: const Key('artist_monthly_audience'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Colors.white.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (subscription != null || radio != null || shuffle != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            child: Row(
+              children: [
+                if (subscription != null)
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: _buildSubscribeButton(context, name, subscription),
+                    ),
+                  )
+                else
+                  const Spacer(),
+                if (subscription != null && (radio != null || shuffle != null))
+                  const SizedBox(width: 12),
+                if (radio != null)
+                  IconButton(
+                    key: const Key('artist_radio_btn'),
+                    tooltip: 'ミックス',
+                    onPressed: _startingPlayback
+                        ? null
+                        : () => _playTarget(radio),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(Icons.podcasts_rounded, size: 22),
+                  ),
+                if (radio != null && shuffle != null) const SizedBox(width: 12),
+                if (shuffle != null)
+                  IconButton(
+                    key: const Key('artist_shuffle_btn'),
+                    tooltip: '再生',
+                    onPressed: _startingPlayback
+                        ? null
+                        : () => _playTarget(shuffle),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
+                      disabledBackgroundColor: Colors.white.withValues(
+                        alpha: 0.4,
+                      ),
+                      disabledForegroundColor: Colors.black54,
+                      minimumSize: const Size(52, 52),
+                    ),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 30),
+                  ),
+              ],
             ),
-          ],
-        ],
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSubscribeButton(
+    BuildContext context,
+    String artistName,
+    YtmArtistSubscription sub,
+  ) {
+    final label = sub.subscribed ? '登録済み' : '登録';
+    final count = sub.subscriberCountText;
+    final text = (count != null && count.isNotEmpty) ? '$label  $count' : label;
+
+    final disabled = _subscribing || _isLoading;
+    if (sub.subscribed) {
+      return OutlinedButton(
+        key: const Key('artist_subscribe_btn'),
+        onPressed: disabled ? null : () => _onSubscribePressed(artistName),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.45)),
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          minimumSize: const Size(0, 40),
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      );
+    }
+
+    return FilledButton(
+      key: const Key('artist_subscribe_btn'),
+      onPressed: disabled ? null : () => _onSubscribePressed(artistName),
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+        disabledBackgroundColor: Colors.white.withValues(alpha: 0.5),
+        disabledForegroundColor: Colors.black54,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        minimumSize: const Size(0, 40),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w700),
       ),
     );
   }
 
-  Widget _actionButton({
-    required Key key,
-    required IconData icon,
-    required String label,
-    required VoidCallback onPressed,
-  }) {
-    return TactileScaleTap(
-      pressedScale: 0.94,
-      child: FilledButton.icon(
-        key: key,
-        style: FilledButton.styleFrom(
-          backgroundColor: Colors.white.withValues(alpha: 0.14),
-          foregroundColor: Colors.white,
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(vertical: 12),
-        ),
-        onPressed: _startingPlayback ? null : onPressed,
-        icon: Icon(icon, size: 20, color: const Color(0xFFFF2D55)),
-        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+  Widget _buildHighlightsStrip(BuildContext context) {
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final stripHeight =
+        76.0 + (textScale > 1.0 ? (textScale - 1.0) * 36.0 : 0.0);
+    return SizedBox(
+      height: stripHeight,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+        itemCount: _highlights.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (context, index) {
+          final item = _highlights[index];
+          return InkWell(
+            key: Key('artist_highlight_$index'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => showYtmBrowseSheet(
+              context,
+              title: item.title,
+              browseId: item.browseId,
+              browseParams: item.browseParams,
+              artworkUrl: item.thumbnailUrl,
+              subtitle: item.subtitle,
+              itemType: item.itemType,
+            ),
+            child: Container(
+              width: _highlights.length == 1 ? 320 : 280,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  YtmArtwork(
+                    artworkUrl: item.thumbnailUrl,
+                    size: 48,
+                    borderRadius: BorderRadius.circular(6),
+                    fallbackIcon: Icons.album_rounded,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                        ),
+                        if (item.subtitle != null &&
+                            item.subtitle!.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            item.subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.65),
+                                ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: Colors.white.withValues(alpha: 0.65),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
