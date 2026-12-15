@@ -111,6 +111,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         widget.location == '/home' ||
         widget.location == '/search' ||
         widget.location == '/library';
+    final navCollapsed =
+        isMainTabRoute && ref.watch(appNavBarCollapsedProvider);
 
     if (currentTrack == null && _expandController.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -144,13 +146,14 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final miniAppearSlideY = (1.0 - appearVal) * 24.0;
             final miniBottom = PlayerArtworkLayout.computeMiniBottom(
               safePadding: safePadding,
-              isMainTabRoute: isMainTabRoute,
+              isMainTabRoute: isMainTabRoute && !navCollapsed,
             );
 
             final miniArtRect = PlayerArtworkLayout.computeMiniArtworkRect(
               viewportSize: viewportSize,
               safePadding: safePadding,
               isMainTabRoute: isMainTabRoute,
+              navCollapsed: navCollapsed,
             );
             final windowSize = MediaQuery.sizeOf(context);
             final layoutClass = AppLayoutClass.resolve(
@@ -314,9 +317,22 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                                     maxWidth:
                                         PlayerArtworkLayout.floatingMaxWidth,
                                   ),
-                                  child: MiniPlayer(
-                                    hideArtwork: progress > 0.0,
-                                    enableBlur: miniAlpha >= 0.99,
+                                  child: AnimatedPadding(
+                                    duration: AppMotion.page,
+                                    curve: AppMotion.standard,
+                                    padding: EdgeInsets.only(
+                                      left: navCollapsed
+                                          ? PlayerArtworkLayout
+                                                    .floatingNavHeight +
+                                                PlayerArtworkLayout
+                                                    .collapsedNavGap
+                                          : 0.0,
+                                    ),
+                                    child: MiniPlayer(
+                                      hideArtwork: progress > 0.0,
+                                      enableBlur: miniAlpha >= 0.99,
+                                      compact: navCollapsed,
+                                    ),
                                   ),
                                 ),
                               ),

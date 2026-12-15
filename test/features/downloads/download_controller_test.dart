@@ -25,6 +25,10 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _FakeDownloadYtmClient implements YtmApiClient {
   int resolveStreamCalls = 0;
   bool returnHlsWithFallback = false;
+  List<YtmTrack> likedSongs = const [];
+  List<YtmTrack> playbackHistory = const [];
+  List<YtmShelf> libraryShelves = const [];
+  Map<String, List<YtmTrack>> browseTracks = const {};
 
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async =>
@@ -86,7 +90,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
     String browseId, {
     String? params,
     CancelToken? cancelToken,
-  }) async => const [];
+  }) async => browseTracks[browseId] ?? const [];
 
   @override
   Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
@@ -102,7 +106,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
 
   @override
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
-      const [];
+      libraryShelves;
 
   @override
   Future<YtmLibraryPage> fetchLibraryPage({
@@ -155,11 +159,11 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({
     CancelToken? cancelToken,
-  }) async => null;
+  }) async => playbackHistory.isEmpty ? null : playbackHistory;
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
-      const [];
+      likedSongs;
 
   @override
   Future<void> setTrackLikeStatus(
@@ -985,5 +989,97 @@ void main() {
         expect(prefs.getString('download_pending_queue_v1'), isNull);
       },
     );
+
+    test('smart downloads queues recent, liked, and library collections and protects manual downloads', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _FakeDownloadYtmClient()
+        ..playbackHistory = const [
+          YtmTrack(videoId: 'sm_rec_1', title: 'Recent 1', artist: 'A'),
+        ]
+        ..likedSongs = const [
+          YtmTrack(videoId: 'sm_like_1', title: 'Liked 1', artist: 'B'),
+        ]
+        ..libraryShelves = const [
+          YtmShelf(
+            title: 'Playlists',
+            items: [
+              YtmTrack(
+                videoId: '',
+                title: 'Anime Mix',
+                artist: 'Hisame',
+                browseId: 'VLPL_ANIME',
+              ),
+            ],
+          ),
+        ]
+        ..browseTracks = const {
+          'VLPL_ANIME': [
+            YtmTrack(videoId: 'sm_pl_1', title: 'Anime 1', artist: 'C'),
+            YtmTrack(videoId: 'sm_pl_2', title: 'Anime 2', artist: 'C'),
+          ],
+        };
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+
+      final container = ProviderContainer(
+        overrides: [
+          offlineMediaStoreProvider.overrideWithValue(store),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(
+              providers: [lyricsProvider],
+              missCacheTtl: Duration.zero,
+            ),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpTranslationService(),
+          ),
+          downloadBytesFetcherProvider.overrideWithValue((
+            String url, {
+            Map<String, String> headers = const {},
+            CancelToken? cancelToken,
+            void Function(int received, int total)? onReceiveProgress,
+          }) async {
+            return (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              contentType: 'audio/mp4',
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final dl = container.read(downloadControllerProvider.notifier);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // 先に手動で 1 曲ダウンロードしておく
+      await dl.downloadTrack(
+        const YtmTrack(videoId: 'manual_1', title: 'Manual Song', artist: 'M'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      // スマートダウンロードをオンにする
+      await dl.setSmartDownloadsEnabled(true, maxTracks: 20);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+
+      final state = container.read(downloadControllerProvider);
+      expect(state.smartSettings.enabled, isTrue);
+      expect(state.smartSettings.maxTracks, 20);
+      expect(state.isDownloaded('manual_1'), isTrue);
+      expect(state.isDownloaded('sm_rec_1'), isTrue);
+      expect(state.isDownloaded('sm_like_1'), isTrue);
+      expect(state.isDownloaded('sm_pl_1'), isTrue);
+      expect(state.isDownloaded('sm_pl_2'), isTrue);
+      expect(state.collections['VLPL_ANIME']?.isSmart, isTrue);
+      expect(state.smartTrackIds.contains('manual_1'), isFalse);
+
+      // clearSmartDownloads でスマート分だけ消えて手動分は残ること
+      await dl.clearSmartDownloads();
+      final afterClearSmart = container.read(downloadControllerProvider);
+      expect(afterClearSmart.isDownloaded('manual_1'), isTrue);
+      expect(afterClearSmart.isDownloaded('sm_rec_1'), isFalse);
+      expect(afterClearSmart.isDownloaded('sm_pl_1'), isFalse);
+      expect(afterClearSmart.collections.containsKey('VLPL_ANIME'), isFalse);
+    });
   });
 }

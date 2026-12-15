@@ -17,10 +17,12 @@ class MiniPlayer extends ConsumerStatefulWidget {
     super.key,
     this.hideArtwork = false,
     this.enableBlur = true,
+    this.compact = false,
   });
 
   final bool hideArtwork;
   final bool enableBlur;
+  final bool compact;
 
   @override
   ConsumerState<MiniPlayer> createState() => _MiniPlayerState();
@@ -301,7 +303,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             ),
                           ),
                         ),
-                        if (!isCandidate)
+                        if (!isCandidate && !widget.compact)
                           TactileScaleTap(
                             pressedScale: 0.90,
                             child: IconButton(
