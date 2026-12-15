@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -24,6 +25,7 @@ import '../../../update/domain/update_models.dart';
 import '../../../update/presentation/providers/update_providers.dart';
 import '../../../update/presentation/widgets/version_line.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../providers/app_icon_provider.dart';
 import '../providers/audio_quality_provider.dart';
 import '../providers/playback_history_provider.dart';
 import 'sheet_route.dart';
@@ -918,10 +920,39 @@ class DisplaySettingsPage extends ConsumerWidget {
     // 折りたたみの開閉で端末初期値が変わったら説明文も追従させる
     MediaQuery.sizeOf(context);
     final deviceDefault = AppLayout.deviceDefaultLandscape();
+    final appIconState = ref.watch(appIconProvider);
     return _SheetPage(
       pageKey: const Key('settings_display_page'),
       title: '表示とパフォーマンス',
       children: [
+        if (!kIsWeb)
+          SettingsGroup(
+            header: '外観',
+            children: [
+              SettingsTile(
+                key: const Key('settings_app_icon_tile'),
+                title: 'アプリアイコン',
+                subtitle: appIconState.currentVariant.displayName,
+                trailing: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.asset(
+                    appIconState.currentVariant.previewAssetPath,
+                    width: 30,
+                    height: 30,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const Icon(
+                      Icons.apps_rounded,
+                      size: 22,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+                showChevron: true,
+                onTap: () =>
+                    _pushSheetPage(context, (_) => const AppIconSettingsPage()),
+              ),
+            ],
+          ),
         SettingsGroup(
           children: [
             SettingsSwitchTile(
@@ -951,6 +982,206 @@ class DisplaySettingsPage extends ConsumerWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class AppIconSettingsPage extends ConsumerWidget {
+  const AppIconSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final iconState = ref.watch(appIconProvider);
+    final notifier = ref.read(appIconProvider.notifier);
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+    Future<void> handleSelect(AppIconVariant variant) async {
+      final ok = await notifier.selectVariant(variant);
+      if (!context.mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (ok) {
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              isAndroid
+                  ? 'アプリアイコンを「${variant.displayName}」へ変更しました（ホーム画面の反映まで数秒かかる場合があります）'
+                  : 'アプリアイコンを「${variant.displayName}」へ変更しました',
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      } else {
+        final msg = ref.read(appIconProvider).errorMessage ?? 'アイコンの変更に失敗しました';
+        messenger?.showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+        );
+      }
+    }
+
+    return _SheetPage(
+      pageKey: const Key('settings_app_icon_page'),
+      title: 'アプリアイコン',
+      children: [
+        if (!iconState.isSupported)
+          const SettingsGroup(
+            children: [
+              SettingsTile(
+                title: 'この端末ではアイコン変更を利用できません',
+                subtitle: 'iOS または Android 端末のアプリから変更できます',
+              ),
+            ],
+          ),
+        for (final style in AppIconStyle.values)
+          SettingsGroup(
+            header: style.label,
+            footer: style.description,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 14,
+                  children: [
+                    for (final variant in AppIconVariant.forStyle(style))
+                      _AppIconOptionTile(
+                        key: Key('app_icon_option_${variant.id}'),
+                        variant: variant,
+                        selected: iconState.currentVariant == variant,
+                        enabled: iconState.isSupported && !iconState.isApplying,
+                        onTap: () => unawaited(handleSelect(variant)),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        SettingsGroup(
+          footer: isAndroid
+              ? 'Android の仕様上、アイコンを切り替えるとホーム画面の更新に伴いアプリが一時的に閉じることがあります。'
+              : 'iOS では変更後にシステムの確認ダイアログが表示されます。',
+          children: [
+            SettingsTile(
+              key: const Key('settings_app_icon_reset_btn'),
+              title: 'デフォルトのアイコンに戻す',
+              accent: true,
+              onTap:
+                  iconState.isSupported &&
+                      !iconState.isApplying &&
+                      !iconState.currentVariant.isDefault
+                  ? () => unawaited(handleSelect(AppIconVariant.defaultVariant))
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _AppIconOptionTile extends StatelessWidget {
+  const _AppIconOptionTile({
+    super.key,
+    required this.variant,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final AppIconVariant variant;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accentColor = Theme.of(context).colorScheme.primary;
+    return SizedBox(
+      width: 68,
+      child: GestureDetector(
+        onTap: enabled ? onTap : null,
+        behavior: HitTestBehavior.opaque,
+        child: Opacity(
+          opacity: enabled ? 1.0 : 0.45,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: selected
+                            ? accentColor
+                            : Colors.white.withValues(alpha: 0.14),
+                        width: selected ? 2.2 : 1.0,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(13),
+                      child: Image.asset(
+                        variant.previewAssetPath,
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 56,
+                          height: 56,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          child: const Icon(
+                            Icons.music_note_rounded,
+                            color: Colors.white54,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: Container(
+                        width: 20,
+                        height: 20,
+                        decoration: BoxDecoration(
+                          color: accentColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFF16161C),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                variant.color.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.72),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
