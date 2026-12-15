@@ -1177,6 +1177,52 @@ void main() {
       expect(state.currentTrack?.videoId, 'auto_c');
     });
 
+    test('終了後に自動再生の取得を待つ間、状態が変わっても関連曲へ進む', () async {
+      final pending = Completer<YtmWatchNextResult>();
+      fakeApi.autoplayCompleter = pending;
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        fakeApi.trackA,
+        queue: [fakeApi.trackA],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_a']);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      // iOS は終了後に曲の長さを通知し直し、状態が「読み込み中」に変わることがある
+      mockBackend.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await _flushMicrotasks();
+      pending.complete(YtmWatchNextResult(queue: [...fakeApi.autoplayQueue]));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'auto_c',
+      );
+    });
+
+    test('終了後の待ちの間に同じ曲を再生し直したら関連曲へ移らない', () async {
+      final pending = Completer<YtmWatchNextResult>();
+      fakeApi.autoplayCompleter = pending;
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        fakeApi.trackA,
+        queue: [fakeApi.trackA],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      await controller.togglePlayPause(); // 最初から再生し直す
+      await _flushMicrotasks();
+      pending.complete(YtmWatchNextResult(queue: [...fakeApi.autoplayQueue]));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
     test('キューが 1 曲でも自動再生の曲があれば次へ進める', () async {
       final controller = container.read(playerControllerProvider.notifier);
       await controller.playTrack(fakeApi.trackA, queue: [fakeApi.trackA]);
