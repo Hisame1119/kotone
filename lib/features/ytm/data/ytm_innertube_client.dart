@@ -1913,6 +1913,24 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
   }
 
   @override
+  Future<void> setCollectionSavedToLibrary(
+    String playlistId, {
+    required bool saved,
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth(saved ? 'library_save' : 'library_remove');
+    final id = bareYtmPlaylistId(playlistId.trim());
+    if (id.isEmpty) throw YtmPlaylistException('library_save');
+    await _postWebRemix(
+      saved ? 'like/like' : 'like/removelike',
+      body: {
+        'target': {'playlistId': id},
+      },
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
   Future<void> deletePlaylist(
     String playlistId, {
     CancelToken? cancelToken,

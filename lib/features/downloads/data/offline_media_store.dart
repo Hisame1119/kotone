@@ -30,6 +30,18 @@ abstract class OfflineMediaStore {
 
   Future<void> deleteTrack(String videoId);
 
+  /// まとまりの画像・曲のサムネイルを [key] で保存する（Web では何もしない）。
+  Future<void> saveImage(String key, Uint8List bytes, String mimeType);
+
+  /// 保存した画像の表示用 URL（無ければ・Web では null）。
+  Future<String?> resolveImageUrl(String key);
+
+  Future<void> deleteImage(String key);
+
+  /// 保存した画像のキーの一覧（Web では空）。
+  Future<List<String>> listImageKeys();
+
+  /// 曲・画像をすべて消す。
   Future<void> clearAll();
 
   Future<void> dispose();
@@ -45,6 +57,9 @@ class InMemoryOfflineMediaStore implements OfflineMediaStore {
   final Map<String, Uint8List> _audio = {};
   final Map<String, Uint8List> _artwork = {};
   final Map<String, LyricsFetchOutcome> _lyrics = {};
+  final Map<String, Uint8List> _images = {};
+
+  Uint8List? imageBytesFor(String key) => _images[key];
 
   Uint8List? audioBytesFor(String videoId) => _audio[videoId];
 
@@ -104,11 +119,32 @@ class InMemoryOfflineMediaStore implements OfflineMediaStore {
   }
 
   @override
+  Future<void> saveImage(String key, Uint8List bytes, String mimeType) async {
+    _images[key] = Uint8List.fromList(bytes);
+  }
+
+  @override
+  Future<String?> resolveImageUrl(String key) async {
+    if (!_images.containsKey(key)) return null;
+    return 'memory://offline/image/${Uri.encodeComponent(key)}';
+  }
+
+  @override
+  Future<void> deleteImage(String key) async {
+    _images.remove(key);
+  }
+
+  @override
+  Future<List<String>> listImageKeys() async =>
+      _images.keys.toList(growable: false);
+
+  @override
   Future<void> clearAll() async {
     _records.clear();
     _audio.clear();
     _artwork.clear();
     _lyrics.clear();
+    _images.clear();
   }
 
   @override

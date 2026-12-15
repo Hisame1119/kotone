@@ -1170,5 +1170,82 @@ void main() {
         quickAccessTrackKey(albumCard),
       );
     });
+
+    // 実際のアルバムの応答（MPREb_hqiB0KumHYT「THE BOOK」・2026-12-16 取得）を
+    // 見出しの再生ボタンと microformat だけに縮めたもの
+    Map<String, dynamic> albumResponse({
+      required bool withPlayButton,
+      required bool withMicroformat,
+    }) => {
+      'contents': {
+        'twoColumnBrowseResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'contents': [
+                      {
+                        'musicResponsiveHeaderRenderer': {
+                          'title': {
+                            'runs': [
+                              {'text': 'THE BOOK'},
+                            ],
+                          },
+                          'buttons': [
+                            {'toggleButtonRenderer': <String, dynamic>{}},
+                            if (withPlayButton)
+                              {
+                                'musicPlayButtonRenderer': {
+                                  'playNavigationEndpoint': {
+                                    'watchPlaylistEndpoint': {
+                                      'playlistId': 'OLAK5uy_k4cmWyB5cAixdkEkidgnSKbtGX2PGt2Nc',
+                                    },
+                                  },
+                                },
+                              },
+                            {'menuRenderer': <String, dynamic>{}},
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      if (withMicroformat)
+        'microformat': {
+          'microformatDataRenderer': {
+            'urlCanonical': 'https://music.youtube.com/playlist?list=OLAK5uy_k4cmWyB5cAixdkEkidgnSKbtGX2PGt2Nc',
+          },
+        },
+    };
+
+    test('parseCollectionHeader reads the album audioPlaylistId', () {
+      // 再生ボタンから
+      expect(
+        YtmInnerTubeParser.parseCollectionHeader(
+          albumResponse(withPlayButton: true, withMicroformat: false),
+        ).audioPlaylistId,
+        'OLAK5uy_k4cmWyB5cAixdkEkidgnSKbtGX2PGt2Nc',
+      );
+      // 再生ボタンが無ければ microformat の正規 URL から
+      expect(
+        YtmInnerTubeParser.parseCollectionHeader(
+          albumResponse(withPlayButton: false, withMicroformat: true),
+        ).audioPlaylistId,
+        'OLAK5uy_k4cmWyB5cAixdkEkidgnSKbtGX2PGt2Nc',
+      );
+      // どちらも無ければ null
+      expect(
+        YtmInnerTubeParser.parseCollectionHeader(
+          albumResponse(withPlayButton: false, withMicroformat: false),
+        ).audioPlaylistId,
+        isNull,
+      );
+    });
   });
 }

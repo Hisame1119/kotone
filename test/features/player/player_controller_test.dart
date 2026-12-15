@@ -1005,6 +1005,41 @@ void main() {
   });
 
   test(
+    'enqueueNextAll and addAllToQueue insert several tracks in order',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      const c = YtmTrack(videoId: 'track_c', title: 'C', artist: 'X');
+      const d = YtmTrack(videoId: 'track_d', title: 'D', artist: 'X');
+      const e = YtmTrack(videoId: 'track_e', title: 'E', artist: 'X');
+      const f = YtmTrack(videoId: 'track_f', title: 'F', artist: 'X');
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      // 次に再生: 現在の曲の直後へ、順番どおりに入る（逆順にならない）
+      controller.enqueueNextAll([c, d]);
+      // キューに入れる: 末尾へ順番どおり。再生できない項目は入れない
+      controller.addAllToQueue([
+        e,
+        const YtmTrack(
+          videoId: '',
+          title: 'Album',
+          artist: 'X',
+          browseId: 'MPREb_x',
+        ),
+        f,
+      ]);
+      expect(
+        container
+            .read(playerControllerProvider)
+            .queue
+            .map((t) => t.videoId)
+            .toList(),
+        ['track_a', 'track_c', 'track_d', 'track_b', 'track_e', 'track_f'],
+      );
+    },
+  );
+
+  test(
     'clearUpcomingQueue keeps tracks up to currentIndex and drops remaining',
     () async {
       final controller = container.read(playerControllerProvider.notifier);

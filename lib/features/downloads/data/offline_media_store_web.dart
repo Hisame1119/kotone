@@ -341,6 +341,19 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
     await txDone;
   }
 
+  // Web 版は解体予定のため、まとまりの画像・サムネイルは保存しない（ネットの画像を使う）。
+  @override
+  Future<void> saveImage(String key, Uint8List bytes, String mimeType) async {}
+
+  @override
+  Future<String?> resolveImageUrl(String key) async => null;
+
+  @override
+  Future<void> deleteImage(String key) async {}
+
+  @override
+  Future<List<String>> listImageKeys() async => const [];
+
   @override
   Future<void> clearAll() async {
     _revokeAllBlobUrls();

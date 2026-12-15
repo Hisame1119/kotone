@@ -670,6 +670,38 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(queue: [...state.queue, track]);
   }
 
+  /// 「次に再生」として複数曲を、順番どおり現在位置の直後に挿入する。
+  /// キューが空なら先頭から再生する。
+  void enqueueNextAll(List<YtmTrack> tracks) {
+    final playable = [
+      for (final t in tracks)
+        if (t.isPlayable) t,
+    ];
+    if (playable.isEmpty) return;
+    if (state.queue.isEmpty) {
+      unawaited(playQueue(playable));
+      return;
+    }
+    final nextQueue = [...state.queue];
+    final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
+    nextQueue.insertAll(insertAt, playable);
+    state = state.copyWith(queue: nextQueue);
+  }
+
+  /// キュー末尾に複数曲を順番どおり追加する。キューが空なら先頭から再生する。
+  void addAllToQueue(List<YtmTrack> tracks) {
+    final playable = [
+      for (final t in tracks)
+        if (t.isPlayable) t,
+    ];
+    if (playable.isEmpty) return;
+    if (state.queue.isEmpty) {
+      unawaited(playQueue(playable));
+      return;
+    }
+    state = state.copyWith(queue: [...state.queue, ...playable]);
+  }
+
   /// 現在再生中の楽曲より後のキューを削除する。
   void clearUpcomingQueue() {
     if (state.currentIndex < 0 ||

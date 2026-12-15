@@ -1,0 +1,613 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../../../core/diagnostics/device_log.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../player/presentation/providers/player_overlay_provider.dart';
+import '../../../player/presentation/providers/player_providers.dart';
+import '../../data/ytm_playlist_api.dart';
+import '../../domain/ytm_models.dart';
+import '../providers/ytm_providers.dart';
+import '../screens/ytm_collection_screen.dart';
+import 'ytm_track_tile.dart';
+
+/// ライブラリの 3 点メニューを出すまとまりの種類。
+enum LibraryCollectionKind {
+  album,
+  playlist,
+  artist,
+
+  /// 本家に無い自動のまとまり（「ダウンロードした曲」・スマートダウンロード・
+  /// 保存した曲から作ったアルバムのまとまり）。
+  auto,
+}
+
+/// 3 点メニューの対象。
+class LibraryCollectionTarget {
+  const LibraryCollectionTarget({
+    required this.kind,
+    required this.title,
+    this.browseId = '',
+    this.subtitle,
+    this.artworkUrl,
+    this.item,
+    this.downloadedCollectionId,
+    this.localTrackIds = const [],
+    this.fromDownloads = false,
+    this.isSmart = false,
+    this.inLibrary = false,
+  });
+
+  /// ライブラリの一覧の項目から作る。
+  factory LibraryCollectionTarget.fromLibraryItem(
+    YtmTrack item, {
+    bool inLibrary = true,
+  }) {
+    final browseId = item.browseId?.trim() ?? '';
+    final type = item.itemType;
+    final kind =
+        item.isArtist ||
+            YtmItemType.fromBrowseId(browseId) == YtmItemType.artist
+        ? LibraryCollectionKind.artist
+        : (type == YtmItemType.album ||
+              YtmItemType.fromBrowseId(browseId) == YtmItemType.album)
+        ? LibraryCollectionKind.album
+        : LibraryCollectionKind.playlist;
+    return LibraryCollectionTarget(
+      kind: kind,
+      title: item.title,
+      browseId: browseId,
+      subtitle: item.artist.isNotEmpty ? item.artist : item.subtitle,
+      artworkUrl: item.artworkUrl,
+      item: item,
+      inLibrary: inLibrary,
+    );
+  }
+
+  final LibraryCollectionKind kind;
+  final String title;
+
+  /// 本家の browseId（自動のまとまりは空）。
+  final String browseId;
+  final String? subtitle;
+  final String? artworkUrl;
+
+  /// ピン止めに使う項目（無ければ見出しから作る）。
+  final YtmTrack? item;
+
+  /// 「ダウンロード」タブの保存の記録の ID。
+  final String? downloadedCollectionId;
+
+  /// 「ダウンロード」タブで、このまとまりに入っている保存済みの曲。
+  final List<String> localTrackIds;
+
+  /// 「ダウンロード」タブのまとまりか（再生などは保存済みの曲だけを使う）。
+  final bool fromDownloads;
+  final bool isSmart;
+
+  /// ライブラリの一覧から開いた（本家のライブラリに入っている）か。
+  final bool inLibrary;
+
+  bool get isAlbumOrPlaylist =>
+      kind == LibraryCollectionKind.album ||
+      kind == LibraryCollectionKind.playlist;
+
+  /// ピン止め・ライブラリの判定に使う、まとまりの項目。
+  YtmTrack get pinItem =>
+      item ??
+      YtmTrack(
+        videoId: '',
+        title: title,
+        artist: subtitle ?? '',
+        browseId: browseId,
+        artworkUrl: artworkUrl,
+        itemType: kind == LibraryCollectionKind.album
+            ? YtmItemType.album
+            : YtmItemType.playlist,
+      );
+}
+
+enum _CollectionMenuAction {
+  shuffle,
+  playNext,
+  addToQueue,
+  download,
+  deleteDownload,
+  saveToLibrary,
+  removeFromLibrary,
+  pin,
+  unpin,
+  edit,
+  artistShuffle,
+  artistMix,
+  share,
+}
+
+/// 共有（テストでは差し替える）。
+typedef YtmShareFunction = Future<void> Function(String url, {Rect? origin});
+
+final ytmShareProvider = Provider<YtmShareFunction>((ref) {
+  return (url, {origin}) async {
+    await SharePlus.instance.share(
+      ShareParams(uri: Uri.parse(url), sharePositionOrigin: origin),
+    );
+  };
+});
+
+/// アーティストの共有用 URL。
+String ytmArtistShareUrl(String browseId) =>
+    'https://music.youtube.com/channel/$browseId';
+
+/// ライブラリ・「ダウンロード」タブのまとまりの 3 点メニューを開く
+/// （長押しでも同じメニュー）。
+Future<void> showLibraryCollectionMenu(
+  BuildContext context,
+  WidgetRef ref,
+  LibraryCollectionTarget target, {
+  required RelativeRect position,
+  Rect? shareOrigin,
+}) async {
+  final items = _buildItems(ref, target);
+  if (items.isEmpty) return;
+  final action = await showMenu<_CollectionMenuAction>(
+    context: context,
+    useRootNavigator: true,
+    position: position,
+    items: items,
+  );
+  if (action == null || !context.mounted) return;
+  await _runAction(context, ref, target, action, shareOrigin: shareOrigin);
+}
+
+PopupMenuItem<_CollectionMenuAction> _item(
+  _CollectionMenuAction value,
+  IconData icon,
+  String label, {
+  bool enabled = true,
+}) {
+  return PopupMenuItem(
+    key: Key('collection_menu_${value.name}'),
+    value: value,
+    enabled: enabled,
+    child: Row(
+      children: [Icon(icon, size: 20), const SizedBox(width: 10), Text(label)],
+    ),
+  );
+}
+
+/// 手動のまとまりの記録があり、その全曲が保存済みなら「ダウンロードを削除」。
+bool _showsDeleteDownload(DownloadsState dl, LibraryCollectionTarget target) {
+  if (target.kind == LibraryCollectionKind.auto) return true;
+  final recordId = target.downloadedCollectionId ?? target.browseId;
+  return recordId.isNotEmpty && dl.isCollectionFullyDownloaded(recordId);
+}
+
+bool _isInAccountLibrary(WidgetRef ref, LibraryCollectionTarget target) {
+  if (target.inLibrary) return true;
+  final shelves =
+      ref.read(ytmAccountLibraryProvider).asData?.value ?? const <YtmShelf>[];
+  return shelves.any(
+    (shelf) => shelf.items.any((i) => i.browseId == target.browseId),
+  );
+}
+
+List<PopupMenuEntry<_CollectionMenuAction>> _buildItems(
+  WidgetRef ref,
+  LibraryCollectionTarget target,
+) {
+  if (target.kind == LibraryCollectionKind.artist) {
+    return [
+      _item(
+        _CollectionMenuAction.artistShuffle,
+        Icons.shuffle_rounded,
+        'シャッフル',
+      ),
+      _item(_CollectionMenuAction.artistMix, Icons.radio_rounded, 'Mix 再生'),
+      if (!kIsWeb)
+        _item(_CollectionMenuAction.share, Icons.share_rounded, '共有'),
+    ];
+  }
+  final dl = ref.read(downloadControllerProvider);
+  final loaded = dl.isLoaded;
+  final common = [
+    _item(_CollectionMenuAction.shuffle, Icons.shuffle_rounded, 'シャッフル再生'),
+    _item(_CollectionMenuAction.playNext, Icons.playlist_play_rounded, '次に再生'),
+    _item(
+      _CollectionMenuAction.addToQueue,
+      Icons.queue_music_rounded,
+      'キューに入れる',
+    ),
+  ];
+  if (target.kind == LibraryCollectionKind.auto) {
+    return [
+      ...common,
+      if (!kIsWeb)
+        _item(
+          _CollectionMenuAction.deleteDownload,
+          Icons.delete_outline_rounded,
+          'ダウンロードを削除',
+          enabled: loaded,
+        ),
+    ];
+  }
+  final signedIn = ref.read(authControllerProvider).isSignedIn;
+  final hasApi = ref.read(ytmPlaylistApiProvider) != null;
+  final hasBrowseId = target.browseId.isNotEmpty;
+  final isPinned =
+      hasBrowseId &&
+      ref.read(ytmQuickAccessPinsProvider.notifier).isPinned(target.pinItem);
+  return [
+    ...common,
+    if (!kIsWeb)
+      _showsDeleteDownload(dl, target)
+          ? _item(
+              _CollectionMenuAction.deleteDownload,
+              Icons.delete_outline_rounded,
+              'ダウンロードを削除',
+              enabled: loaded,
+            )
+          : _item(
+              _CollectionMenuAction.download,
+              Icons.download_rounded,
+              'ダウンロード',
+              enabled: loaded && hasBrowseId,
+            ),
+    if (signedIn && hasApi && hasBrowseId)
+      _isInAccountLibrary(ref, target)
+          ? _item(
+              _CollectionMenuAction.removeFromLibrary,
+              Icons.library_add_check_rounded,
+              'ライブラリから削除',
+            )
+          : _item(
+              _CollectionMenuAction.saveToLibrary,
+              Icons.library_add_rounded,
+              'ライブラリに保存',
+            ),
+    if (hasBrowseId)
+      isPinned
+          ? _item(
+              _CollectionMenuAction.unpin,
+              Icons.push_pin_rounded,
+              'ピン止めを解除',
+            )
+          : _item(_CollectionMenuAction.pin, Icons.push_pin_outlined, 'ピン止め'),
+    if (target.kind == LibraryCollectionKind.playlist && hasBrowseId)
+      _item(_CollectionMenuAction.edit, Icons.edit_rounded, '編集'),
+  ];
+}
+
+void _toast(ScaffoldMessengerState? messenger, String text) {
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+  );
+}
+
+/// まとまりの全曲を、続きを最後まで読んで返す。失敗したら null。
+/// 打ち切りがあった（続きの取得に失敗・上限）ときは `isTruncated` が true。
+Future<YtmCollectionPage?> loadFullYtmCollection(
+  ProviderContainer container,
+  String browseId, {
+  String? params,
+}) async {
+  YtmCollectionPage? last;
+  try {
+    await for (final page
+        in container
+            .read(ytmInnerTubeClientProvider)
+            .watchBrowseCollection(browseId, params: params)) {
+      last = page;
+    }
+  } catch (e) {
+    DeviceLog.write('library', 'load collection failed kind=${e.runtimeType}');
+    if (last == null) return null;
+    return last.copyWith(isComplete: true, isTruncated: true);
+  }
+  return last?.copyWith(isComplete: true);
+}
+
+/// 「ダウンロード」タブのまとまりの保存済みの曲（まとまりの順）。
+List<YtmTrack> _savedTracksOf(
+  DownloadsState dl,
+  LibraryCollectionTarget target,
+) {
+  final ids = <String>[
+    ...?dl.collections[target.downloadedCollectionId]?.trackIds,
+    if (dl.collections[target.downloadedCollectionId] == null)
+      ...target.localTrackIds,
+  ];
+  return [
+    for (final id in ids)
+      if (dl.items[id] != null) dl.items[id]!.track,
+  ];
+}
+
+/// シャッフル再生・次に再生・キューに入れる・ダウンロードで使う曲を集める。
+Future<List<YtmTrack>?> _resolveTracks(
+  ProviderContainer container,
+  ScaffoldMessengerState? messenger,
+  LibraryCollectionTarget target, {
+  required bool forDownload,
+}) async {
+  if (target.fromDownloads && !forDownload) {
+    return _savedTracksOf(container.read(downloadControllerProvider), target);
+  }
+  _toast(messenger, '読み込み中…');
+  final page = await loadFullYtmCollection(container, target.browseId);
+  if (page == null) {
+    _toast(messenger, '曲を読み込めませんでした');
+    return null;
+  }
+  final playable = [
+    for (final t in page.items)
+      if (t.isPlayable) t,
+  ];
+  if (page.isTruncated) {
+    if (forDownload) {
+      _toast(messenger, 'すべての曲を読み込めなかったため保存できません');
+      return null;
+    }
+    _toast(messenger, '一部の曲だけを使いました');
+  } else {
+    messenger?.hideCurrentSnackBar();
+  }
+  return playable;
+}
+
+Future<void> _runAction(
+  BuildContext context,
+  WidgetRef ref,
+  LibraryCollectionTarget target,
+  _CollectionMenuAction action, {
+  Rect? shareOrigin,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final container = ProviderScope.containerOf(context, listen: false);
+  switch (action) {
+    case _CollectionMenuAction.shuffle:
+    case _CollectionMenuAction.playNext:
+    case _CollectionMenuAction.addToQueue:
+      final tracks = await _resolveTracks(
+        container,
+        messenger,
+        target,
+        forDownload: false,
+      );
+      if (tracks == null) return;
+      if (tracks.isEmpty) {
+        _toast(messenger, '再生できる曲がありません');
+        return;
+      }
+      final player = container.read(playerControllerProvider.notifier);
+      if (action == _CollectionMenuAction.shuffle) {
+        unawaited(player.playQueue([...tracks]..shuffle()));
+        container
+            .read(playerOverlayControllerProvider)
+            .expand(showLyrics: false);
+      } else if (action == _CollectionMenuAction.playNext) {
+        player.enqueueNextAll(tracks);
+        _toast(messenger, '${tracks.length} 曲を次に再生します');
+      } else {
+        player.addAllToQueue(tracks);
+        _toast(messenger, '${tracks.length} 曲をキューに追加しました');
+      }
+    case _CollectionMenuAction.download:
+      final tracks = await _resolveTracks(
+        container,
+        messenger,
+        target,
+        forDownload: true,
+      );
+      if (tracks == null) return;
+      if (tracks.isEmpty) {
+        _toast(messenger, '保存できる曲がありません');
+        return;
+      }
+      final added = await container
+          .read(downloadControllerProvider.notifier)
+          .saveCollection(
+            id: target.downloadedCollectionId ?? target.browseId,
+            title: target.title,
+            isPlaylist: target.kind == LibraryCollectionKind.playlist,
+            tracks: tracks,
+            subtitle: target.subtitle,
+            artworkUrl: target.artworkUrl,
+          );
+      _toast(messenger, added > 0 ? '$added 曲のダウンロードを開始しました' : 'すべての曲を保存済みです');
+    case _CollectionMenuAction.deleteDownload:
+      if (!context.mounted) return;
+      final ok = await _confirmDeleteDownload(context, target);
+      if (ok != true) return;
+      final dl = container.read(downloadControllerProvider.notifier);
+      if (target.isSmart) {
+        await dl.clearSmartDownloads();
+      } else if (target.downloadedCollectionId != null &&
+          container
+              .read(downloadControllerProvider)
+              .collections
+              .containsKey(target.downloadedCollectionId)) {
+        await dl.deleteCollection(target.downloadedCollectionId!);
+      } else if (target.kind == LibraryCollectionKind.auto) {
+        await dl.deleteTracks(target.localTrackIds);
+      } else {
+        await dl.deleteCollection(target.browseId);
+      }
+      _toast(messenger, '「${target.title}」のダウンロードを削除しました');
+    case _CollectionMenuAction.saveToLibrary:
+    case _CollectionMenuAction.removeFromLibrary:
+      await _setInLibrary(
+        container,
+        messenger,
+        target,
+        saved: action == _CollectionMenuAction.saveToLibrary,
+      );
+    case _CollectionMenuAction.pin:
+    case _CollectionMenuAction.unpin:
+      final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
+      final wasPinned = notifier.isPinned(target.pinItem);
+      final nowPinned = await notifier.togglePin(target.pinItem);
+      if (nowPinned == wasPinned) {
+        _toast(messenger, 'ピン止めの同期に失敗しました');
+        return;
+      }
+      _toast(
+        messenger,
+        nowPinned
+            ? '「${target.title}」をピン止めしました'
+            : '「${target.title}」のピン止めを解除しました',
+      );
+    case _CollectionMenuAction.edit:
+      if (!context.mounted) return;
+      unawaited(
+        context.push(
+          '/browse',
+          extra: YtmCollectionRouteArgs(
+            title: target.title,
+            browseId: target.browseId,
+            artworkUrl: target.artworkUrl,
+            subtitle: target.subtitle,
+            openEditOnLoad: true,
+          ),
+        ),
+      );
+    case _CollectionMenuAction.artistShuffle:
+    case _CollectionMenuAction.artistMix:
+      await _playArtist(
+        container,
+        messenger,
+        target,
+        mix: action == _CollectionMenuAction.artistMix,
+      );
+    case _CollectionMenuAction.share:
+      try {
+        await container.read(ytmShareProvider)(
+          ytmArtistShareUrl(target.browseId),
+          origin: shareOrigin,
+        );
+      } catch (e) {
+        DeviceLog.write('library', 'share failed kind=${e.runtimeType}');
+        _toast(messenger, '共有できませんでした');
+      }
+  }
+}
+
+Future<bool?> _confirmDeleteDownload(
+  BuildContext context,
+  LibraryCollectionTarget target,
+) {
+  final body = target.isSmart
+      ? 'スマートダウンロードで保存した曲をすべて削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。スマートダウンロードの設定は変わりません。'
+      : '「${target.title}」の保存した曲を端末から削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。';
+  return showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('ダウンロードを削除しますか？'),
+      content: Text(body),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('collection_delete_download_confirm'),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFFF2D55),
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('削除'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// ライブラリに保存・削除する。アルバムは見出しの `audioPlaylistId` を使う。
+Future<void> _setInLibrary(
+  ProviderContainer container,
+  ScaffoldMessengerState? messenger,
+  LibraryCollectionTarget target, {
+  required bool saved,
+}) async {
+  final api = container.read(ytmPlaylistApiProvider);
+  if (api == null) return;
+  try {
+    String? playlistId;
+    if (target.kind == LibraryCollectionKind.album) {
+      final first = await container
+          .read(ytmInnerTubeClientProvider)
+          .watchBrowseCollection(target.browseId)
+          .first;
+      playlistId = first.header.audioPlaylistId;
+    } else {
+      playlistId = bareYtmPlaylistId(target.browseId);
+    }
+    if (playlistId == null || playlistId.isEmpty) {
+      throw const YtmPlaylistException('library_save');
+    }
+    await api.setCollectionSavedToLibrary(playlistId, saved: saved);
+    unawaited(container.read(ytmAccountLibraryProvider.notifier).refresh());
+    _toast(
+      messenger,
+      saved
+          ? '「${target.title}」をライブラリに保存しました'
+          : '「${target.title}」をライブラリから削除しました',
+    );
+  } catch (e) {
+    DeviceLog.write('library', 'library save failed kind=${e.runtimeType}');
+    _toast(messenger, 'ライブラリを変更できませんでした');
+  }
+}
+
+/// アーティストの「シャッフル」・「Mix（ラジオ）」の再生先を再生する。
+Future<void> _playArtist(
+  ProviderContainer container,
+  ScaffoldMessengerState? messenger,
+  LibraryCollectionTarget target, {
+  required bool mix,
+}) async {
+  try {
+    final page = await container
+        .read(ytmInnerTubeClientProvider)
+        .fetchArtist(target.browseId);
+    final watch = mix ? page.radio : page.shuffle;
+    if (watch == null) {
+      _toast(messenger, '再生できる曲が見つかりませんでした');
+      return;
+    }
+    final result = await container
+        .read(ytmInnerTubeClientProvider)
+        .fetchWatchNext(
+          watch.videoId ?? '',
+          playlistId: watch.playlistId,
+          params: watch.params,
+        );
+    final queue = [
+      for (final t in result.queue)
+        if (t.isPlayable) t,
+    ];
+    if (queue.isEmpty) {
+      _toast(messenger, '再生できる曲が見つかりませんでした');
+      return;
+    }
+    unawaited(
+      container.read(playerControllerProvider.notifier).playQueue(queue),
+    );
+    container.read(playerOverlayControllerProvider).expand(showLyrics: false);
+  } catch (e) {
+    DeviceLog.write('library', 'artist play failed kind=${e.runtimeType}');
+    _toast(messenger, '再生を開始できませんでした');
+  }
+}
+
+/// メニューの位置（[ytmMenuPositionFor] の別名。ライブラリの行から使う）。
+RelativeRect libraryMenuPositionFor(BuildContext context, {Offset? at}) =>
+    ytmMenuPositionFor(context, at: at);

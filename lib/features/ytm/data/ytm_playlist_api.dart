@@ -100,6 +100,15 @@ abstract interface class YtmPlaylistApi {
 
   Future<void> deletePlaylist(String playlistId, {CancelToken? cancelToken});
 
+  /// アルバム・プレイリストを YouTube Music のライブラリに保存（[saved] が
+  /// true）・削除する。[playlistId] はプレイリストなら `VL` を外した ID、
+  /// アルバムなら `OLAK5uy_…`。
+  Future<void> setCollectionSavedToLibrary(
+    String playlistId, {
+    required bool saved,
+    CancelToken? cancelToken,
+  });
+
   /// 自分のプレイリストへのおすすめの曲（[reloadToken] で別のおすすめへ）。
   Future<YtmPlaylistSuggestions> fetchPlaylistSuggestions(
     String playlistId, {
