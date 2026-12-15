@@ -40,6 +40,8 @@ def build_monochrome(tinted: pathlib.Path) -> Image.Image:
     lum = np.asarray(Image.open(tinted).convert("L")).astype(np.float64)
     h, w = lum.shape
     ys, xs = np.nonzero(lum > THRESHOLD)
+    if xs.size == 0:
+        raise ValueError(f"図形が見つかりません: {tinted}")
     cy, cx = (h - 1) / 2, (w - 1) / 2
     r_px = float(np.sqrt((xs - cx) ** 2 + (ys - cy) ** 2).max())
     dp_per_px = min(MAX_ICON_DP / w, SAFE_RADIUS_DP / r_px)
@@ -52,7 +54,7 @@ def build_monochrome(tinted: pathlib.Path) -> Image.Image:
     canvas_px = CANVAS_DP * PX_PER_DP
     out = Image.new("RGBA", (canvas_px, canvas_px), (255, 255, 255, 0))
     off = (canvas_px - size) // 2
-    out.paste(glyph, (off, off), glyph)
+    out.paste(glyph, (off, off))  # 透明キャンバスへそのまま置く（マスク付きだとアルファが二乗になる）
     return out
 
 
