@@ -82,6 +82,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool _isPlayingOfflineTrack = false;
   bool _recoveringStream = false;
   Timer? _playbackStartWatchdog;
+
+  /// 曲の終わりの見張り（iOS は終わり際へシークすると終了の合図を出さず、
+  /// 再生中のまま止まることがあるため）。
+  Timer? _endWatchTimer;
+  int _endWatchLastPositionMs = -1;
+  int _endWatchStallTicks = 0;
+
+  /// 終了を処理した再生世代（合図と見張りで二重に次へ進まないため）。
+  int _completionHandledGeneration = -1;
+
+  /// 見張りで終了とみなすまでの、終わり際で止まっている時間（秒）。
+  static const int _endWatchStallSeconds = 2;
+
+  /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め誤差も含めて拾う。
+  static const int _endWatchMarginMs = 1500;
+
+  /// テスト用: 見張りの間隔。
+  @visibleForTesting
+  Duration endWatchInterval = const Duration(seconds: 1);
   int _playbackStartRetries = 0;
 
   /// 再生開始が OS 側で空振りしたときに、再生指示を再送するまでの間隔。
@@ -210,6 +229,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _awaitingInitialPlayback = false;
       }
       if (backendState.status == PlayerPlaybackStatus.playing) {
+        _startEndWatch();
+      } else if (backendState.status == PlayerPlaybackStatus.loading) {
+        // iOS の just_audio は終わり際で位置が止まると 100ms で buffering
+        // (loading) に切り替わるため、再生開始後に loading へ移った場合は
+        // 見張りを止めずに維持する（一時停止からのシークや初回読込は除く）。
+        if (_awaitingInitialPlayback || _recoveringStream) {
+          _stopEndWatch();
+        }
+      } else {
+        _stopEndWatch();
+      }
+      if (backendState.status == PlayerPlaybackStatus.playing) {
         _maybeRecordPlaybackHistory();
         if (_historySession != null) {
           _historySegmentStartMs ??= _backend.currentPositionMs;
@@ -285,15 +316,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     _completedSub = _backend.completedStream.listen((_) {
       if (!ref.mounted || _suppressBackendEvents) return;
-      // 実位置を優先し、取れない（0 や曲長超え）ときだけ曲長で閉じる。
-      final pos = _backend.currentPositionMs;
-      final duration = state.durationMs;
-      _flushHistorySegment(
-        endMs: pos > 0 && (duration <= 0 || pos <= duration)
-            ? pos
-            : (duration > 0 ? duration : null),
-      );
-      unawaited(_handleTrackCompleted());
+      _onTrackCompleted(source: 'event');
     });
 
     _skipNextSub = _backend.skipToNextRequestedStream.listen((_) {
@@ -312,6 +335,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // 状態だけでは区別できないため、開始確認を取り消す。
       _awaitingInitialPlayback = false;
       _playbackStartWatchdog?.cancel();
+      _stopEndWatch();
     });
   }
 
@@ -329,6 +353,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _autoplayInFlight = null;
     _endHistorySession();
     _playbackStartWatchdog?.cancel();
+    _stopEndWatch();
     _activeCancelToken?.cancel('disposed');
     await _stateSub?.cancel();
     await _positionSub?.cancel();
@@ -449,6 +474,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     _endHistorySession();
+    _stopEndWatch();
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     final cancelToken = CancelToken();
@@ -536,6 +562,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
 
     _endHistorySession();
+    _stopEndWatch();
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _activeCancelToken = CancelToken();
@@ -658,11 +685,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _userPlaybackActionSerial++;
     if (state.isPlaying) {
       _awaitingInitialPlayback = false;
+      _stopEndWatch();
       await _backend.pause();
       return;
     }
 
-    if (state.status == PlayerPlaybackStatus.completed) {
+    if (state.status == PlayerPlaybackStatus.completed ||
+        _completionHandledGeneration == _playbackGeneration) {
       _restartHistoryForReplay();
       await seekToMs(0);
     }
@@ -685,8 +714,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<void> seekToMs(int positionMs) async {
     _userPlaybackActionSerial++;
+    // 頭出し（1 曲リピート・終了後の再生し直し）では、終了の処理をやり直せる
+    // ようにする。
+    _completionHandledGeneration = -1;
+    _endWatchStallTicks = 0;
+    _endWatchLastPositionMs = -1;
+    // 曲の長さは実際の音声より少し長いことがあり、その外へ飛ぶと iOS は
+    // 終了の合図を出さないため、終わりの 0.5 秒手前までにする。
+    final maxMs = state.durationMs > 1500
+        ? state.durationMs - 500
+        : state.durationMs;
     final clamped = state.durationMs > 0
-        ? positionMs.clamp(0, state.durationMs)
+        ? positionMs.clamp(0, maxMs)
         : (positionMs < 0 ? 0 : positionMs);
     ref.read(playerPositionNotifierProvider).value = clamped;
     _lastStatePositionSyncMs = clamped;
@@ -730,6 +769,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _restartHistoryForReplay();
       await seekToMs(0);
       await _backend.play();
+      if (ref.mounted && state.status == PlayerPlaybackStatus.playing) {
+        _startEndWatch();
+      }
       return;
     }
 
@@ -1539,6 +1581,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     _recoveringStream = true;
+    _stopEndWatch();
     // 取り直しの無音時間を聴いた時間に含めない（再開後の playing で再開）。
     _flushHistorySegment();
     _isPlayingOfflineTrack = false;
@@ -1598,6 +1641,71 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     } finally {
       _recoveringStream = false;
+    }
+  }
+
+  /// 曲の終了を 1 回だけ処理する（プレイヤーの合図と見張りの共通入口）。
+  void _onTrackCompleted({required String source}) {
+    if (_completionHandledGeneration == _playbackGeneration) return;
+    _completionHandledGeneration = _playbackGeneration;
+    _stopEndWatch();
+    // 実位置を優先し、取れない（0 や曲長超え）ときだけ曲長で閉じる。
+    final pos = _backend.currentPositionMs;
+    final duration = state.durationMs;
+    _flushHistorySegment(
+      endMs: pos > 0 && (duration <= 0 || pos <= duration)
+          ? pos
+          : (duration > 0 ? duration : null),
+    );
+    DeviceLog.write('player', 'track completed source=$source');
+    unawaited(_handleTrackCompleted());
+  }
+
+  void _startEndWatch() {
+    if (_endWatchTimer != null) return;
+    _endWatchLastPositionMs = -1;
+    _endWatchStallTicks = 0;
+    _endWatchTimer = Timer.periodic(endWatchInterval, (_) => _checkEndWatch());
+  }
+
+  void _stopEndWatch() {
+    _endWatchTimer?.cancel();
+    _endWatchTimer = null;
+    _endWatchStallTicks = 0;
+  }
+
+  /// 再生中（または再生開始後のバッファ待ち）なのに終わり際で位置が
+  /// 進まなければ、終了の合図が来なくても終わったものとして次へ進める。
+  void _checkEndWatch() {
+    if (!ref.mounted ||
+        _suppressBackendEvents ||
+        _recoveringStream ||
+        _awaitingInitialPlayback) {
+      return;
+    }
+    if (_completionHandledGeneration == _playbackGeneration) return;
+    final watchableStatus =
+        state.status == PlayerPlaybackStatus.playing ||
+        state.status == PlayerPlaybackStatus.loading;
+    if (!watchableStatus) return;
+    final duration = state.durationMs;
+    if (duration <= 0) return;
+    final pos = _backend.currentPositionMs;
+    final nearEnd = pos >= duration - _endWatchMarginMs;
+    final stalled =
+        _endWatchLastPositionMs >= 0 && pos - _endWatchLastPositionMs < 200;
+    _endWatchLastPositionMs = pos;
+    if (nearEnd && stalled) {
+      _endWatchStallTicks++;
+    } else {
+      _endWatchStallTicks = 0;
+    }
+    if (_endWatchStallTicks >= _endWatchStallSeconds) {
+      DeviceLog.write(
+        'player',
+        'end stall detected status=${state.status.name} remainingMs=${duration - pos}',
+      );
+      _onTrackCompleted(source: 'watch');
     }
   }
 
