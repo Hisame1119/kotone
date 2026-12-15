@@ -1314,28 +1314,109 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     }
   }
 
+  String _formatLastRefreshed(DateTime? dt) {
+    if (dt == null) return '未更新';
+    final diff = DateTime.now().toUtc().difference(dt.toUtc());
+    if (diff.inMinutes < 1) return 'たった今';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} 分前';
+    if (diff.inHours < 24) return '${diff.inHours} 時間前';
+    return '${diff.inDays} 日前';
+  }
+
   @override
   Widget build(BuildContext context) {
     final downloads = ref.watch(downloadControllerProvider);
-    return SettingsGroup(
-      header: 'オフラインダウンロード',
-      footer: 'ダウンロードした曲は、通信がなくても再生できます。',
+    final smart = downloads.smartSettings;
+    final notifier = ref.read(downloadControllerProvider.notifier);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        SettingsTile(
-          title: '保存済み: ${downloads.count} 曲（${downloads.formattedTotalSize}）',
-          trailing: OutlinedButton(
-            key: const Key('settings_clear_downloads_btn'),
-            onPressed: (_clearing || downloads.count == 0)
-                ? null
-                : _clearDownloads,
-            child: _clearing
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('すべて削除'),
-          ),
+        SettingsGroup(
+          header: 'スマートダウンロード',
+          footer: 'アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。手動ダウンロードした曲は自動削除されません。',
+          children: [
+            SettingsTile(
+              title: 'スマートダウンロード',
+              subtitle: smart.enabled
+                  ? '${smart.maxTracks} 曲（約 ${smart.estimatedSizeMb.round()} MB）・最終更新: ${_formatLastRefreshed(smart.lastRefreshedAt)}'
+                  : 'オフ',
+              trailing: Switch(
+                key: const Key('settings_smart_downloads_switch'),
+                value: smart.enabled,
+                onChanged: (value) =>
+                    unawaited(notifier.setSmartDownloadsEnabled(value)),
+              ),
+            ),
+            if (smart.enabled) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Slider(
+                  key: const Key('settings_smart_downloads_slider'),
+                  value: smart.maxTracks.toDouble(),
+                  min: 20,
+                  max: 500,
+                  divisions: 48,
+                  activeColor: const Color(0xFF4DA3FF),
+                  onChanged: (v) => unawaited(
+                    notifier.setSmartDownloadMaxTracks((v / 10).round() * 10),
+                  ),
+                ),
+              ),
+              SettingsTile(
+                title: '最近再生した曲',
+                subtitle: '最近再生した曲を最大 20 曲まで自動ダウンロードします',
+                trailing: Switch(
+                  key: const Key('settings_smart_recent_switch'),
+                  value: smart.includeRecentlyPlayed,
+                  onChanged: (value) =>
+                      unawaited(notifier.setSmartIncludeRecentlyPlayed(value)),
+                ),
+              ),
+              SettingsTile(
+                title: '今すぐ更新',
+                subtitle: downloads.isSmartRefreshing
+                    ? '候補を取得中...'
+                    : 'スマートダウンロードの候補を再取得して補充します',
+                trailing: OutlinedButton(
+                  key: const Key('settings_smart_refresh_btn'),
+                  onPressed: downloads.isSmartRefreshing
+                      ? null
+                      : () => unawaited(notifier.refreshSmartDownloads()),
+                  child: downloads.isSmartRefreshing
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('更新'),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        SettingsGroup(
+          header: 'オフラインダウンロード',
+          footer: 'ダウンロードした曲は、通信がなくても再生できます。',
+          children: [
+            SettingsTile(
+              title:
+                  '保存済み: ${downloads.count} 曲（${downloads.formattedTotalSize}）',
+              trailing: OutlinedButton(
+                key: const Key('settings_clear_downloads_btn'),
+                onPressed: (_clearing || downloads.count == 0)
+                    ? null
+                    : _clearDownloads,
+                child: _clearing
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('すべて削除'),
+              ),
+            ),
+          ],
         ),
       ],
     );

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,6 +36,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   bool _warmedOnce = false;
   bool _isSyncingPage = false;
   int _pageSyncGen = 0;
+  double _verticalScrollAccum = 0.0;
 
   @override
   void initState() {
@@ -77,6 +79,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.targetTabIndex != widget.targetTabIndex) {
+      _verticalScrollAccum = 0.0;
+      ref.read(appNavBarCollapsedProvider.notifier).expand();
       if (widget.targetTabIndex != 1) {
         ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
         FocusManager.instance.primaryFocus?.unfocus();
@@ -109,6 +113,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _selectTab(int index) {
+    _verticalScrollAccum = 0.0;
+    ref.read(appNavBarCollapsedProvider.notifier).expand();
     ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
     FocusManager.instance.primaryFocus?.unfocus();
     if (index != widget.targetTabIndex &&
@@ -126,6 +132,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );
+    final navCollapsed = ref.watch(appNavBarCollapsedProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
@@ -134,12 +141,41 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: NotificationListener<ScrollStartNotification>(
+            child: NotificationListener<ScrollNotification>(
               onNotification: (notification) {
-                if (notification.dragDetails != null &&
+                if (notification is ScrollStartNotification &&
+                    notification.dragDetails != null &&
                     notification.metrics.axis == Axis.horizontal &&
                     widget.targetTabIndex == 1) {
                   FocusManager.instance.primaryFocus?.unfocus();
+                }
+                if (notification.metrics.axis == Axis.vertical) {
+                  if (notification is OverscrollNotification &&
+                      notification.overscroll < -4.0) {
+                    // Android 等のクランプ物理で先頭へ押し戻した反動で展開
+                    _verticalScrollAccum = 0.0;
+                    ref.read(appNavBarCollapsedProvider.notifier).expand();
+                  } else if (notification is ScrollUpdateNotification) {
+                    final pixels = notification.metrics.pixels;
+                    final dy = notification.scrollDelta ?? 0.0;
+                    if (pixels < -8.0 || (pixels <= 0.0 && dy <= -12.0)) {
+                      // iOS のバウンス反動や勢いよく先頭へ戻った動きで展開
+                      _verticalScrollAccum = 0.0;
+                      ref.read(appNavBarCollapsedProvider.notifier).expand();
+                    } else if (notification.dragDetails != null && dy > 0) {
+                      _verticalScrollAccum += dy;
+                      if (_verticalScrollAccum >= 28.0 && pixels > 36.0) {
+                        _verticalScrollAccum = 0.0;
+                        ref
+                            .read(appNavBarCollapsedProvider.notifier)
+                            .setCollapsed(true);
+                      }
+                    } else if (dy < 0) {
+                      _verticalScrollAccum = 0.0;
+                    }
+                  } else if (notification is ScrollEndNotification) {
+                    _verticalScrollAccum = 0.0;
+                  }
                 }
                 return false;
               },
@@ -147,6 +183,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                 controller: _pageController,
                 onPageChanged: (index) {
                   if (_isSyncingPage) return;
+                  _verticalScrollAccum = 0.0;
+                  ref.read(appNavBarCollapsedProvider.notifier).expand();
                   if (index != 1) {
                     FocusManager.instance.primaryFocus?.unfocus();
                   }
@@ -165,12 +203,14 @@ class _AppShellState extends ConsumerState<AppShell> {
             ),
           ),
           AnimatedPositioned(
-            duration: AppMotion.medium,
+            duration: AppMotion.page,
             curve: AppMotion.standard,
             left: 0,
             right: 0,
             bottom: 0,
-            height: safePadding.bottom + (hasTrack ? 168.0 : 88.0),
+            height:
+                safePadding.bottom +
+                ((hasTrack && !navCollapsed) ? 168.0 : 88.0),
             child: const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -221,7 +261,12 @@ class _AppShellState extends ConsumerState<AppShell> {
                   selectedIndex: selectedIndex,
                   lowPowerMode: lowPowerMode,
                   enableBlur: opacity >= 0.99,
+                  collapsed: navCollapsed,
                   onSelectTab: _selectTab,
+                  onExpand: () {
+                    _verticalScrollAccum = 0.0;
+                    ref.read(appNavBarCollapsedProvider.notifier).expand();
+                  },
                 );
                 return IgnorePointer(
                   ignoring: hasTrack && progress > 0.15,
@@ -248,16 +293,42 @@ class _FloatingGlassNavBar extends StatelessWidget {
     required this.selectedIndex,
     required this.lowPowerMode,
     this.enableBlur = true,
+    this.collapsed = false,
     required this.onSelectTab,
+    required this.onExpand,
   });
 
   final PageController pageController;
   final int selectedIndex;
   final bool lowPowerMode;
   final bool enableBlur;
+  final bool collapsed;
   final ValueChanged<int> onSelectTab;
+  final VoidCallback onExpand;
 
   static const Color _accentColor = Color(0xFFFF2D55);
+
+  IconData _selectedIconFor(int index) {
+    switch (index) {
+      case 1:
+        return Icons.search_rounded;
+      case 2:
+        return Icons.library_music_rounded;
+      default:
+        return Icons.home_rounded;
+    }
+  }
+
+  String _labelFor(int index) {
+    switch (index) {
+      case 1:
+        return '検索';
+      case 2:
+        return 'ライブラリ';
+      default:
+        return 'ホーム';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -270,93 +341,167 @@ class _FloatingGlassNavBar extends StatelessWidget {
           constraints: const BoxConstraints(
             maxWidth: PlayerArtworkLayout.floatingMaxWidth,
           ),
-          child: SizedBox(
-            height: PlayerArtworkLayout.floatingNavHeight,
-            child: FrostedGlassSurface(
-              key: const Key('floating_glass_nav_bar'),
-              borderRadius: BorderRadius.circular(999),
-              lowPowerMode: lowPowerMode,
-              enableBlur: enableBlur,
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: AnimatedBuilder(
-                animation: pageController,
-                builder: (context, _) {
-                  var page = selectedIndex.toDouble();
-                  if (pageController.hasClients &&
-                      pageController.position.haveDimensions) {
-                    page = (pageController.page ?? page).clamp(0.0, 2.0);
-                  }
-                  final pillAlignmentX = -1.0 + page;
-
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Align(
-                        alignment: Alignment(pillAlignmentX, 0.0),
-                        child: FractionallySizedBox(
-                          widthFactor: 1.0 / 3.0,
-                          heightFactor: 1.0,
-                          child: AppGlass.isLiquidGlass
-                              ? const LiquidGlassPill(
-                                  selected: true,
-                                  child: SizedBox.expand(),
+          child: LayoutBuilder(
+            builder: (context, outerConstraints) {
+              final fullWidth = math.min(
+                outerConstraints.maxWidth,
+                PlayerArtworkLayout.floatingMaxWidth,
+              );
+              final targetWidth = collapsed
+                  ? PlayerArtworkLayout.floatingNavHeight
+                  : fullWidth;
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: AnimatedContainer(
+                  duration: AppMotion.page,
+                  curve: AppMotion.standard,
+                  width: targetWidth,
+                  height: PlayerArtworkLayout.floatingNavHeight,
+                  child: FrostedGlassSurface(
+                    key: const Key('floating_glass_nav_bar'),
+                    borderRadius: BorderRadius.circular(999),
+                    lowPowerMode: lowPowerMode,
+                    enableBlur: enableBlur,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: collapsed ? 0 : 6,
+                      vertical: collapsed ? 0 : 4,
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, innerConstraints) {
+                        final showCompact =
+                            collapsed || innerConstraints.maxWidth < 160.0;
+                        return AnimatedSwitcher(
+                          duration: AppMotion.fast,
+                          switchInCurve: AppMotion.standard,
+                          switchOutCurve: AppMotion.standard,
+                          child: showCompact
+                              ? Semantics(
+                                  key: const ValueKey('nav_bar_collapsed_view'),
+                                  button: true,
+                                  label: '${_labelFor(selectedIndex)}タブを展開',
+                                  child: Material(
+                                    type: MaterialType.transparency,
+                                    child: InkWell(
+                                      key: const Key('nav_bar_expand_btn'),
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: onExpand,
+                                      child: Center(
+                                        child: Icon(
+                                          _selectedIconFor(selectedIndex),
+                                          size: 24,
+                                          color: _accentColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 )
-                              : DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
+                              : KeyedSubtree(
+                                  key: const ValueKey('nav_bar_expanded_view'),
+                                  child: AnimatedBuilder(
+                                    animation: pageController,
+                                    builder: (context, _) {
+                                      var page = selectedIndex.toDouble();
+                                      if (pageController.hasClients &&
+                                          pageController
+                                              .position
+                                              .haveDimensions) {
+                                        page = (pageController.page ?? page)
+                                            .clamp(0.0, 2.0);
+                                      }
+                                      final pillAlignmentX = -1.0 + page;
+
+                                      return Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Align(
+                                            alignment: Alignment(
+                                              pillAlignmentX,
+                                              0.0,
+                                            ),
+                                            child: FractionallySizedBox(
+                                              widthFactor: 1.0 / 3.0,
+                                              heightFactor: 1.0,
+                                              child: AppGlass.isLiquidGlass
+                                                  ? const LiquidGlassPill(
+                                                      selected: true,
+                                                      child: SizedBox.expand(),
+                                                    )
+                                                  : DecoratedBox(
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.14,
+                                                            ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              999,
+                                                            ),
+                                                      ),
+                                                    ),
+                                            ),
+                                          ),
+                                          Row(
+                                            children: [
+                                              _NavPillTabItem(
+                                                tabKey: const Key(
+                                                  'nav_tab_home',
+                                                ),
+                                                icon: Icons.home_outlined,
+                                                selectedIcon:
+                                                    Icons.home_rounded,
+                                                label: 'ホーム',
+                                                selected: selectedIndex == 0,
+                                                selectionFactor:
+                                                    (1.0 - (page - 0).abs())
+                                                        .clamp(0.0, 1.0),
+                                                accentColor: _accentColor,
+                                                onTap: () => onSelectTab(0),
+                                              ),
+                                              _NavPillTabItem(
+                                                tabKey: const Key(
+                                                  'nav_tab_search',
+                                                ),
+                                                icon: Icons.search_outlined,
+                                                selectedIcon:
+                                                    Icons.search_rounded,
+                                                label: '検索',
+                                                selected: selectedIndex == 1,
+                                                selectionFactor:
+                                                    (1.0 - (page - 1).abs())
+                                                        .clamp(0.0, 1.0),
+                                                accentColor: _accentColor,
+                                                onTap: () => onSelectTab(1),
+                                              ),
+                                              _NavPillTabItem(
+                                                tabKey: const Key(
+                                                  'nav_tab_library',
+                                                ),
+                                                icon: Icons
+                                                    .library_music_outlined,
+                                                selectedIcon:
+                                                    Icons.library_music_rounded,
+                                                label: 'ライブラリ',
+                                                selected: selectedIndex == 2,
+                                                selectionFactor:
+                                                    (1.0 - (page - 2).abs())
+                                                        .clamp(0.0, 1.0),
+                                                accentColor: _accentColor,
+                                                onTap: () => onSelectTab(2),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      );
+                                    },
                                   ),
                                 ),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          _NavPillTabItem(
-                            tabKey: const Key('nav_tab_home'),
-                            icon: Icons.home_outlined,
-                            selectedIcon: Icons.home_rounded,
-                            label: 'ホーム',
-                            selected: selectedIndex == 0,
-                            selectionFactor: (1.0 - (page - 0).abs()).clamp(
-                              0.0,
-                              1.0,
-                            ),
-                            accentColor: _accentColor,
-                            onTap: () => onSelectTab(0),
-                          ),
-                          _NavPillTabItem(
-                            tabKey: const Key('nav_tab_search'),
-                            icon: Icons.search_outlined,
-                            selectedIcon: Icons.search_rounded,
-                            label: '検索',
-                            selected: selectedIndex == 1,
-                            selectionFactor: (1.0 - (page - 1).abs()).clamp(
-                              0.0,
-                              1.0,
-                            ),
-                            accentColor: _accentColor,
-                            onTap: () => onSelectTab(1),
-                          ),
-                          _NavPillTabItem(
-                            tabKey: const Key('nav_tab_library'),
-                            icon: Icons.library_music_outlined,
-                            selectedIcon: Icons.library_music_rounded,
-                            label: 'ライブラリ',
-                            selected: selectedIndex == 2,
-                            selectionFactor: (1.0 - (page - 2).abs()).clamp(
-                              0.0,
-                              1.0,
-                            ),
-                            accentColor: _accentColor,
-                            onTap: () => onSelectTab(2),
-                          ),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),

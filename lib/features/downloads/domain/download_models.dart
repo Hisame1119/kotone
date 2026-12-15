@@ -89,6 +89,67 @@ class DownloadProgress {
   }
 }
 
+/// スマートダウンロードの設定。
+class SmartDownloadSettings {
+  const SmartDownloadSettings({
+    this.enabled = false,
+    this.maxTracks = 100,
+    this.includeRecentlyPlayed = true,
+    this.bannerDismissed = false,
+    this.lastRefreshedAt,
+  });
+
+  factory SmartDownloadSettings.fromJson(Map<String, dynamic> json) {
+    final rawMax = (json['maxTracks'] as num?)?.toInt() ?? 100;
+    return SmartDownloadSettings(
+      enabled: json['enabled'] == true,
+      maxTracks: rawMax.clamp(20, 500),
+      includeRecentlyPlayed: json['includeRecentlyPlayed'] != false,
+      bannerDismissed: json['bannerDismissed'] == true,
+      lastRefreshedAt: DateTime.tryParse(
+        json['lastRefreshedAt'] as String? ?? '',
+      ),
+    );
+  }
+
+  final bool enabled;
+  final int maxTracks;
+  final bool includeRecentlyPlayed;
+  final bool bannerDismissed;
+  final DateTime? lastRefreshedAt;
+
+  /// おおよその容量目安（1曲あたり約 3MB 換算）。
+  double get estimatedSizeMb => maxTracks * 3.0;
+
+  SmartDownloadSettings copyWith({
+    bool? enabled,
+    int? maxTracks,
+    bool? includeRecentlyPlayed,
+    bool? bannerDismissed,
+    DateTime? lastRefreshedAt,
+  }) {
+    return SmartDownloadSettings(
+      enabled: enabled ?? this.enabled,
+      maxTracks: (maxTracks ?? this.maxTracks).clamp(20, 500),
+      includeRecentlyPlayed:
+          includeRecentlyPlayed ?? this.includeRecentlyPlayed,
+      bannerDismissed: bannerDismissed ?? this.bannerDismissed,
+      lastRefreshedAt: lastRefreshedAt ?? this.lastRefreshedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'enabled': enabled,
+      'maxTracks': maxTracks,
+      'includeRecentlyPlayed': includeRecentlyPlayed,
+      'bannerDismissed': bannerDismissed,
+      if (lastRefreshedAt != null)
+        'lastRefreshedAt': lastRefreshedAt!.toUtc().toIso8601String(),
+    };
+  }
+}
+
 /// プレイリスト・アルバム単位で一括ダウンロードしたコレクションのメタデータ。
 class DownloadedCollectionRecord {
   const DownloadedCollectionRecord({
@@ -96,6 +157,7 @@ class DownloadedCollectionRecord {
     required this.title,
     required this.isPlaylist,
     required this.trackIds,
+    this.isSmart = false,
     this.subtitle,
     this.artworkUrl,
     required this.downloadedAt,
@@ -116,6 +178,7 @@ class DownloadedCollectionRecord {
       title: (json['title'] as String? ?? '').trim(),
       isPlaylist: json['isPlaylist'] == true,
       trackIds: List.unmodifiable(ids),
+      isSmart: json['isSmart'] == true,
       subtitle: (json['subtitle'] as String?)?.trim(),
       artworkUrl: (json['artworkUrl'] as String?)?.trim(),
       downloadedAt:
@@ -128,6 +191,7 @@ class DownloadedCollectionRecord {
   final String title;
   final bool isPlaylist;
   final List<String> trackIds;
+  final bool isSmart;
   final String? subtitle;
   final String? artworkUrl;
   final DateTime downloadedAt;
@@ -138,6 +202,7 @@ class DownloadedCollectionRecord {
       'title': title,
       'isPlaylist': isPlaylist,
       'trackIds': trackIds,
+      if (isSmart) 'isSmart': true,
       if (subtitle != null && subtitle!.isNotEmpty) 'subtitle': subtitle,
       if (artworkUrl != null && artworkUrl!.isNotEmpty)
         'artworkUrl': artworkUrl,
@@ -153,6 +218,9 @@ class DownloadsState {
     this.activeTasks = const {},
     this.offlineArtworkUrls = const {},
     this.collections = const {},
+    this.smartSettings = const SmartDownloadSettings(),
+    this.smartTrackIds = const {},
+    this.isSmartRefreshing = false,
     this.isLoaded = false,
   });
 
@@ -160,6 +228,9 @@ class DownloadsState {
   final Map<String, DownloadProgress> activeTasks;
   final Map<String, String> offlineArtworkUrls;
   final Map<String, DownloadedCollectionRecord> collections;
+  final SmartDownloadSettings smartSettings;
+  final Set<String> smartTrackIds;
+  final bool isSmartRefreshing;
   final bool isLoaded;
 
   bool isDownloaded(String videoId) =>
@@ -198,6 +269,9 @@ class DownloadsState {
     Map<String, DownloadProgress>? activeTasks,
     Map<String, String>? offlineArtworkUrls,
     Map<String, DownloadedCollectionRecord>? collections,
+    SmartDownloadSettings? smartSettings,
+    Set<String>? smartTrackIds,
+    bool? isSmartRefreshing,
     bool? isLoaded,
   }) {
     return DownloadsState(
@@ -205,6 +279,9 @@ class DownloadsState {
       activeTasks: activeTasks ?? this.activeTasks,
       offlineArtworkUrls: offlineArtworkUrls ?? this.offlineArtworkUrls,
       collections: collections ?? this.collections,
+      smartSettings: smartSettings ?? this.smartSettings,
+      smartTrackIds: smartTrackIds ?? this.smartTrackIds,
+      isSmartRefreshing: isSmartRefreshing ?? this.isSmartRefreshing,
       isLoaded: isLoaded ?? this.isLoaded,
     );
   }

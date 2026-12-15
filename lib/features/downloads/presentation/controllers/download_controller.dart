@@ -31,6 +31,9 @@ class DownloadController extends Notifier<DownloadsState> {
   static const int _maxConcurrent = 1;
   static const String _pendingQueuePrefKey = 'download_pending_queue_v1';
   static const String _collectionsPrefKey = 'download_collections_v1';
+  static const String _smartSettingsPrefKey = 'smart_download_settings_v1';
+  static const String _smartTrackIdsPrefKey = 'smart_download_track_ids_v1';
+  static const Duration _smartAutoRefreshInterval = Duration(hours: 6);
 
   late YtmApiClient _api;
   late OfflineMediaStore _store;
@@ -76,13 +79,19 @@ class DownloadController extends Notifier<DownloadsState> {
       final records = await _store.listRecords();
       final persistedQueue = await _readPersistedQueue();
       final persistedCollections = await _readPersistedCollections();
+      final persistedSmartSettings = await _readSmartSettings();
+      final persistedSmartTrackIds = await _readSmartTrackIds();
       if (!ref.mounted) return;
       if (_clearedDuringLoad) {
         _queueLoaded = true;
         _queuePersistDirty = false;
         _schedulePersistPendingQueue();
         _schedulePersistCollections(const {});
-        state = state.copyWith(isLoaded: true);
+        _schedulePersistSmartTrackIds(const {});
+        state = state.copyWith(
+          smartSettings: persistedSmartSettings,
+          isLoaded: true,
+        );
         return;
       }
       final items = <String, DownloadedTrackRecord>{};
@@ -154,11 +163,23 @@ class DownloadController extends Notifier<DownloadsState> {
         activeTasks: nextTasks,
       );
 
+      final mergedSmartIds =
+          <String>{...persistedSmartTrackIds, ...state.smartTrackIds}
+            ..removeWhere(
+              (id) =>
+                  !mergedItems.containsKey(id) && !nextTasks.containsKey(id),
+            );
+
       state = state.copyWith(
         items: mergedItems,
         activeTasks: nextTasks,
         offlineArtworkUrls: {...artworkUrls, ...state.offlineArtworkUrls},
         collections: prunedCollections,
+        smartSettings:
+            state.smartSettings.enabled || state.smartSettings.bannerDismissed
+            ? state.smartSettings
+            : persistedSmartSettings,
+        smartTrackIds: Set.unmodifiable(mergedSmartIds),
         isLoaded: true,
       );
 
@@ -170,8 +191,19 @@ class DownloadController extends Notifier<DownloadsState> {
       if (prunedCollections.length != mergedCollections.length) {
         _schedulePersistCollections(prunedCollections);
       }
+      if (mergedSmartIds.length != persistedSmartTrackIds.length) {
+        _schedulePersistSmartTrackIds(mergedSmartIds);
+      }
       if (restoredCount > 0 || _pendingQueue.isNotEmpty) {
         _pumpQueue();
+      }
+      if (state.smartSettings.enabled) {
+        final last = state.smartSettings.lastRefreshedAt;
+        if (last == null ||
+            DateTime.now().toUtc().difference(last) >=
+                _smartAutoRefreshInterval) {
+          unawaited(refreshSmartDownloads());
+        }
       }
     } catch (_) {
       if (ref.mounted) {
@@ -336,6 +368,313 @@ class DownloadController extends Notifier<DownloadsState> {
     } catch (_) {}
   }
 
+  Future<SmartDownloadSettings> _readSmartSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_smartSettingsPrefKey);
+      if (raw == null || raw.isEmpty) return const SmartDownloadSettings();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const SmartDownloadSettings();
+      return SmartDownloadSettings.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      return const SmartDownloadSettings();
+    }
+  }
+
+  Future<Set<String>> _readSmartTrackIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_smartTrackIdsPrefKey);
+      if (raw == null || raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const {};
+      return {
+        for (final item in decoded)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  void _schedulePersistSmartSettings(SmartDownloadSettings settings) {
+    if (!ref.mounted) return;
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _smartSettingsPrefKey,
+          jsonEncode(settings.toJson()),
+        );
+      } catch (_) {}
+    });
+  }
+
+  void _schedulePersistSmartTrackIds(Set<String> ids) {
+    if (!ref.mounted) return;
+    final snapshot = ids.toList(growable: false);
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (snapshot.isEmpty) {
+          await prefs.remove(_smartTrackIdsPrefKey);
+        } else {
+          await prefs.setString(_smartTrackIdsPrefKey, jsonEncode(snapshot));
+        }
+      } catch (_) {}
+    });
+  }
+
+  /// スマートダウンロードのオン／オフを切り替える。
+  Future<void> setSmartDownloadsEnabled(bool enabled, {int? maxTracks}) async {
+    final next = state.smartSettings.copyWith(
+      enabled: enabled,
+      maxTracks: maxTracks,
+      bannerDismissed: enabled ? false : state.smartSettings.bannerDismissed,
+    );
+    state = state.copyWith(smartSettings: next);
+    _schedulePersistSmartSettings(next);
+    if (enabled) {
+      await _evictExcessSmartTracks();
+      unawaited(refreshSmartDownloads());
+    }
+  }
+
+  /// スマートダウンロードの上限曲数を変更する（20〜500 曲）。
+  Future<void> setSmartDownloadMaxTracks(int maxTracks) async {
+    final next = state.smartSettings.copyWith(maxTracks: maxTracks);
+    state = state.copyWith(smartSettings: next);
+    _schedulePersistSmartSettings(next);
+    if (next.enabled) {
+      await _evictExcessSmartTracks();
+      unawaited(refreshSmartDownloads());
+    }
+  }
+
+  /// スマートダウンロードに「最近再生した曲（最大 20 曲）」を含めるか切り替える。
+  Future<void> setSmartIncludeRecentlyPlayed(bool include) async {
+    final next = state.smartSettings.copyWith(includeRecentlyPlayed: include);
+    state = state.copyWith(smartSettings: next);
+    _schedulePersistSmartSettings(next);
+    if (next.enabled) {
+      unawaited(refreshSmartDownloads());
+    }
+  }
+
+  /// ダウンロードタブのスマートダウンロード案内カードを閉じる。
+  Future<void> dismissSmartDownloadBanner() async {
+    final next = state.smartSettings.copyWith(bannerDismissed: true);
+    state = state.copyWith(smartSettings: next);
+    _schedulePersistSmartSettings(next);
+  }
+
+  /// スマートダウンロードで自動保存された曲・コレクションだけを削除する（手動保存は残す）。
+  Future<void> clearSmartDownloads() async {
+    final smartIds = state.smartTrackIds.toList(growable: false);
+    for (final id in smartIds) {
+      await deleteDownload(id);
+    }
+    if (!ref.mounted) return;
+    final remainingCollections = <String, DownloadedCollectionRecord>{
+      for (final entry in state.collections.entries)
+        if (!entry.value.isSmart) entry.key: entry.value,
+    };
+    state = state.copyWith(
+      collections: remainingCollections,
+      smartTrackIds: const {},
+    );
+    _schedulePersistCollections(remainingCollections);
+    _schedulePersistSmartTrackIds(const {});
+  }
+
+  /// 上限曲数を超えているスマートダウンロード曲だけを古い順に削除する。
+  Future<void> _evictExcessSmartTracks() async {
+    final maxTracks = state.smartSettings.maxTracks;
+    final smartSaved = [
+      for (final id in state.smartTrackIds)
+        if (state.items.containsKey(id)) state.items[id]!,
+    ]..sort((a, b) => a.downloadedAt.compareTo(b.downloadedAt));
+    final excess = smartSaved.length - maxTracks;
+    if (excess <= 0) return;
+    for (var i = 0; i < excess; i++) {
+      await deleteDownload(smartSaved[i].videoId);
+      if (!ref.mounted) return;
+    }
+  }
+
+  /// スマートダウンロードの候補（最近再生・高評価・ライブラリ）を集めて自動キュー登録する。
+  Future<int> refreshSmartDownloads() async {
+    if (!ref.mounted ||
+        !state.smartSettings.enabled ||
+        state.isSmartRefreshing) {
+      return 0;
+    }
+    state = state.copyWith(isSmartRefreshing: true);
+    var totalAdded = 0;
+
+    try {
+      await _evictExcessSmartTracks();
+      if (!ref.mounted || !state.smartSettings.enabled) return 0;
+
+      final maxTracks = state.smartSettings.maxTracks;
+      var currentSmartCount = state.smartTrackIds
+          .where((id) => state.isDownloaded(id) || state.isDownloading(id))
+          .length;
+      final newSmartIds = Set<String>.from(state.smartTrackIds);
+      final nextCollections = Map<String, DownloadedCollectionRecord>.from(
+        state.collections,
+      );
+      final toEnqueue = <YtmTrack>[];
+      final queuedSet = <String>{};
+
+      void collectGroup({
+        required String id,
+        required String title,
+        required bool isPlaylist,
+        required List<YtmTrack> candidates,
+        String? subtitle,
+        String? artworkUrl,
+        int? groupLimit,
+      }) {
+        final chosenIds = <String>[];
+        for (final track in candidates) {
+          if (!track.isPlayable) continue;
+          if (groupLimit != null && chosenIds.length >= groupLimit) break;
+          final vid = track.videoId;
+          final alreadyHeld =
+              state.isDownloaded(vid) ||
+              state.isDownloading(vid) ||
+              queuedSet.contains(vid);
+          if (alreadyHeld) {
+            chosenIds.add(vid);
+            continue;
+          }
+          if (currentSmartCount >= maxTracks) break;
+          queuedSet.add(vid);
+          newSmartIds.add(vid);
+          toEnqueue.add(track);
+          chosenIds.add(vid);
+          currentSmartCount++;
+        }
+        if (chosenIds.isNotEmpty) {
+          nextCollections[id] = DownloadedCollectionRecord(
+            id: id,
+            title: title,
+            isPlaylist: isPlaylist,
+            isSmart: true,
+            trackIds: List.unmodifiable(chosenIds),
+            subtitle: subtitle,
+            artworkUrl: artworkUrl,
+            downloadedAt: DateTime.now().toUtc(),
+          );
+        }
+      }
+
+      // 1. 最近再生した曲（最大 20 曲）
+      if (state.smartSettings.includeRecentlyPlayed &&
+          currentSmartCount < maxTracks) {
+        try {
+          final history = await _api.fetchPlaybackHistory();
+          if (!ref.mounted || !state.smartSettings.enabled) return 0;
+          if (history != null && history.isNotEmpty) {
+            collectGroup(
+              id: 'smart:recent',
+              title: '最近再生した曲',
+              isPlaylist: true,
+              candidates: history,
+              groupLimit: 20,
+            );
+          }
+        } catch (_) {}
+      }
+
+      // 2. 高評価した曲
+      if (currentSmartCount < maxTracks) {
+        try {
+          final liked = await _api.fetchLikedSongs();
+          if (!ref.mounted || !state.smartSettings.enabled) return 0;
+          if (liked.isNotEmpty) {
+            collectGroup(
+              id: 'smart:liked',
+              title: '高評価した曲',
+              isPlaylist: true,
+              candidates: liked,
+            );
+          }
+        } catch (_) {}
+      }
+
+      // 3. ライブラリのプレイリスト・アルバム（最大 5 コレクション）
+      if (currentSmartCount < maxTracks) {
+        try {
+          final shelves = await _api.fetchLibrary();
+          if (!ref.mounted || !state.smartSettings.enabled) return 0;
+          final collectionCandidates = <YtmTrack>[];
+          final seenBrowseIds = <String>{};
+          for (final shelf in shelves) {
+            for (final item in shelf.items) {
+              final bid = item.browseId?.trim() ?? '';
+              if (!item.isCollection ||
+                  bid.isEmpty ||
+                  item.isArtist ||
+                  !seenBrowseIds.add(bid)) {
+                continue;
+              }
+              collectionCandidates.add(item);
+              if (collectionCandidates.length >= 5) break;
+            }
+            if (collectionCandidates.length >= 5) break;
+          }
+          for (final col in collectionCandidates) {
+            if (currentSmartCount >= maxTracks) break;
+            final bid = col.browseId!.trim();
+            if (nextCollections.containsKey(bid) &&
+                !nextCollections[bid]!.isSmart) {
+              continue;
+            }
+            try {
+              final tracks = await _api.fetchBrowseTracks(bid);
+              if (!ref.mounted || !state.smartSettings.enabled) return 0;
+              if (tracks.isEmpty) continue;
+              final isPlaylist =
+                  YtmItemType.fromBrowseId(bid) != YtmItemType.album;
+              collectGroup(
+                id: bid,
+                title: col.title,
+                isPlaylist: isPlaylist,
+                subtitle: col.artist.isNotEmpty ? col.artist : col.subtitle,
+                artworkUrl: col.artworkUrl,
+                candidates: tracks,
+              );
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
+
+      if (!ref.mounted) return 0;
+      final updatedSettings = state.smartSettings.copyWith(
+        lastRefreshedAt: DateTime.now().toUtc(),
+      );
+      state = state.copyWith(
+        collections: nextCollections,
+        smartTrackIds: Set.unmodifiable(newSmartIds),
+        smartSettings: updatedSettings,
+      );
+      _schedulePersistCollections(nextCollections);
+      _schedulePersistSmartTrackIds(newSmartIds);
+      _schedulePersistSmartSettings(updatedSettings);
+
+      if (toEnqueue.isNotEmpty) {
+        totalAdded = await downloadTracks(toEnqueue);
+      }
+      return totalAdded;
+    } finally {
+      if (ref.mounted) {
+        state = state.copyWith(isSmartRefreshing: false);
+      }
+    }
+  }
+
   /// 単曲をオフライン保存キューに追加する。
   Future<void> downloadTrack(YtmTrack track) async {
     if (!track.isPlayable) return;
@@ -352,7 +691,18 @@ class DownloadController extends Notifier<DownloadsState> {
     );
     _cancelledDuringLoad.remove(id);
     _deletedDuringLoad.remove(id);
-    state = state.copyWith(activeTasks: nextTasks);
+    // 手動ダウンロードされた曲はスマート自動削除の対象外にする
+    Set<String>? updatedSmartIds;
+    if (state.smartTrackIds.contains(id)) {
+      updatedSmartIds = Set<String>.from(state.smartTrackIds)..remove(id);
+      _schedulePersistSmartTrackIds(updatedSmartIds);
+    }
+    state = state.copyWith(
+      activeTasks: nextTasks,
+      smartTrackIds: updatedSmartIds == null
+          ? null
+          : Set.unmodifiable(updatedSmartIds),
+    );
     _pendingQueue.add(track);
     _schedulePersistPendingQueue();
     _pumpQueue();
@@ -381,13 +731,23 @@ class DownloadController extends Notifier<DownloadsState> {
         id: cleanId,
         title: cleanTitle,
         isPlaylist: isPlaylist,
+        isSmart: false,
         trackIds: List.unmodifiable(playableIds),
         subtitle: subtitle?.trim(),
         artworkUrl: artworkUrl?.trim(),
         downloadedAt: DateTime.now().toUtc(),
       );
-      state = state.copyWith(collections: nextCollections);
+      final updatedSmartIds = Set<String>.from(state.smartTrackIds)
+        ..removeAll(playableIds);
+      final smartChanged = updatedSmartIds.length != state.smartTrackIds.length;
+      state = state.copyWith(
+        collections: nextCollections,
+        smartTrackIds: smartChanged ? Set.unmodifiable(updatedSmartIds) : null,
+      );
       _schedulePersistCollections(nextCollections);
+      if (smartChanged) {
+        _schedulePersistSmartTrackIds(updatedSmartIds);
+      }
     }
     return downloadTracks(tracks);
   }
@@ -469,13 +829,19 @@ class DownloadController extends Notifier<DownloadsState> {
       items: nextItems,
       activeTasks: state.activeTasks,
     );
+    final nextSmartIds = Set<String>.from(state.smartTrackIds)..remove(videoId);
+    final smartChanged = nextSmartIds.length != state.smartTrackIds.length;
     state = state.copyWith(
       items: nextItems,
       offlineArtworkUrls: nextArt,
       collections: nextCollections,
+      smartTrackIds: smartChanged ? Set.unmodifiable(nextSmartIds) : null,
     );
     if (nextCollections.length != prevCollectionCount) {
       _schedulePersistCollections(nextCollections);
+    }
+    if (smartChanged) {
+      _schedulePersistSmartTrackIds(nextSmartIds);
     }
   }
 
@@ -490,6 +856,7 @@ class DownloadController extends Notifier<DownloadsState> {
     _pendingQueue.clear();
     _schedulePersistPendingQueue();
     _schedulePersistCollections(const {});
+    _schedulePersistSmartTrackIds(const {});
     await _persistChain;
     await _store.clearAll();
     if (!ref.mounted) return;
@@ -498,6 +865,7 @@ class DownloadController extends Notifier<DownloadsState> {
       activeTasks: const {},
       offlineArtworkUrls: const {},
       collections: const {},
+      smartTrackIds: const {},
     );
   }
 

@@ -60,22 +60,30 @@ class PlayerArtworkLayout {
     return safePadding.bottom + floatingNavBottomMargin;
   }
 
+  static const double collapsedNavGap = 10.0;
+
   static Rect computeMiniContainerRect({
     required Size viewportSize,
     required EdgeInsets safePadding,
     required bool isMainTabRoute,
+    bool navCollapsed = false,
   }) {
     final pillWidth = math.min(
       math.max(0.0, viewportSize.width - floatingHorizontalMargin * 2),
       floatingMaxWidth,
     );
-    final left = (viewportSize.width - pillWidth) / 2;
+    final baseLeft = (viewportSize.width - pillWidth) / 2;
+    final collapseInset = (isMainTabRoute && navCollapsed)
+        ? (floatingNavHeight + collapsedNavGap)
+        : 0.0;
+    final effectiveWidth = math.max(0.0, pillWidth - collapseInset);
+    final left = baseLeft + collapseInset;
     final bottom = computeMiniBottom(
       safePadding: safePadding,
-      isMainTabRoute: isMainTabRoute,
+      isMainTabRoute: isMainTabRoute && !navCollapsed,
     );
     final top = viewportSize.height - bottom - miniPlayerHeight;
-    return Rect.fromLTWH(left, top, pillWidth, miniPlayerHeight);
+    return Rect.fromLTWH(left, top, effectiveWidth, miniPlayerHeight);
   }
 
   static double computeExpandedArtworkTopGap({
@@ -305,11 +313,13 @@ class PlayerArtworkLayout {
     required Size viewportSize,
     required EdgeInsets safePadding,
     required bool isMainTabRoute,
+    bool navCollapsed = false,
   }) {
     final box = computeMiniContainerRect(
       viewportSize: viewportSize,
       safePadding: safePadding,
       isMainTabRoute: isMainTabRoute,
+      navCollapsed: navCollapsed,
     );
     return Rect.fromLTWH(
       box.left + miniArtworkLeftPadding,
@@ -547,3 +557,22 @@ class SearchTabFocusTrigger extends Notifier<int> {
 
 final searchTabFocusTriggerProvider =
     NotifierProvider<SearchTabFocusTrigger, int>(SearchTabFocusTrigger.new);
+
+/// 下スクロール時に下部ナビバーを左の円形ボタンへ折りたたむ状態。
+class AppNavBarCollapseNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setCollapsed(bool collapsed) {
+    if (state != collapsed) {
+      state = collapsed;
+    }
+  }
+
+  void expand() => setCollapsed(false);
+}
+
+final appNavBarCollapsedProvider =
+    NotifierProvider<AppNavBarCollapseNotifier, bool>(
+      AppNavBarCollapseNotifier.new,
+    );

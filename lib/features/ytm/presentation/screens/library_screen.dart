@@ -81,6 +81,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   _LibraryFilter? _filter;
   bool _isGridView = false;
+  int _smartDraftMaxTracks = 100;
   _LocalLibrarySort _localSort = _LocalLibrarySort.recent;
 
   YtmLibraryPage? _remotePage;
@@ -722,6 +723,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
           ),
+        if (!downloadsState.smartSettings.enabled &&
+            !downloadsState.smartSettings.bannerDismissed)
+          _buildSmartDownloadCard(context, downloadsState),
         if (activeDownloads.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -763,10 +767,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
           ),
-        if (downloadedTracks.isEmpty && activeDownloads.isEmpty)
+        if (downloadedTracks.isEmpty &&
+            activeDownloads.isEmpty &&
+            downloadsState.collections.isEmpty)
           _buildEmptyNotice(context, '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます')
-        else if (downloadedTracks.isNotEmpty) ...[
-          _buildPlayShufflePills(downloadedTracks),
+        else ...[
+          if (downloadedTracks.isNotEmpty)
+            _buildPlayShufflePills(downloadedTracks),
           ...() {
             final groups = _groupDownloadedCollections(
               downloadedTracks,
@@ -791,6 +798,109 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           }(),
         ],
       ],
+    );
+  }
+
+  Widget _buildSmartDownloadCard(
+    BuildContext context,
+    DownloadsState downloadsState,
+  ) {
+    final approxMb = (_smartDraftMaxTracks * 3.0).round();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Container(
+        key: const Key('smart_downloads_setup_card'),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'スマートダウンロード',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800, color: Colors.white),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '$_smartDraftMaxTracks 曲（約 $approxMb MB・音声のみ）',
+              style: const TextStyle(fontSize: 13, color: Colors.white70),
+            ),
+            Slider(
+              value: _smartDraftMaxTracks.toDouble(),
+              min: 20,
+              max: 500,
+              divisions: 48,
+              activeColor: const Color(0xFF4DA3FF),
+              onChanged: (v) =>
+                  setState(() => _smartDraftMaxTracks = (v / 10).round() * 10),
+            ),
+            const Text(
+              'アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。曲数を選ぶだけであとは自動です。',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: Colors.white60,
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Row(
+              children: [
+                Icon(
+                  Icons.auto_awesome_outlined,
+                  size: 16,
+                  color: Colors.white70,
+                ),
+                SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'スマートダウンロードにはこのアイコンが付きます',
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton(
+                  key: const Key('smart_downloads_cancel_btn'),
+                  onPressed: () => unawaited(
+                    ref
+                        .read(downloadControllerProvider.notifier)
+                        .dismissSmartDownloadBanner(),
+                  ),
+                  child: const Text('キャンセル'),
+                ),
+                const SizedBox(width: 10),
+                FilledButton(
+                  key: const Key('smart_downloads_enable_btn'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black,
+                  ),
+                  onPressed: () => unawaited(
+                    ref
+                        .read(downloadControllerProvider.notifier)
+                        .setSmartDownloadsEnabled(
+                          true,
+                          maxTracks: _smartDraftMaxTracks,
+                        ),
+                  ),
+                  child: const Text(
+                    'オンにする',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -819,13 +929,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
     for (final col in savedCollections) {
       final members = <YtmTrack>[];
+      var downloadingCount = 0;
       for (final id in col.trackIds) {
         final track = trackById[id];
         if (track != null) {
           members.add(track);
+        } else if (downloadsState.isDownloading(id)) {
+          downloadingCount++;
         }
       }
-      if (members.isEmpty) continue;
+      if (members.isEmpty && downloadingCount == 0) continue;
       for (final m in members) {
         claimedIds.add(m.videoId);
       }
@@ -845,13 +958,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (u) => u != null && u.isNotEmpty,
                   orElse: () => null,
                 );
+      final activeTaskTracks = [
+        for (final id in col.trackIds)
+          if (downloadsState.activeTasks[id] != null)
+            downloadsState.activeTasks[id]!.track,
+      ];
+      artUrl ??= activeTaskTracks
+          .map((t) => t.artworkUrl)
+          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
       groups.add(
         _DownloadedCollectionGroup(
           key: 'col:${col.id}',
           title: col.title,
           artist: col.subtitle ?? '',
           isPlaylist: col.isPlaylist,
-          browseId: col.id,
+          isSmart: col.isSmart,
+          isDownloading: downloadingCount > 0,
+          totalExpectedCount: members.length + downloadingCount,
+          browseId: col.id.startsWith('smart:') ? null : col.id,
           artworkUrl: artUrl,
           tracks: List.unmodifiable(members),
         ),
@@ -1470,6 +1594,9 @@ class _DownloadedCollectionGroup {
     required this.isPlaylist,
     required this.tracks,
     this.isAutoDownloadedSongs = false,
+    this.isSmart = false,
+    this.isDownloading = false,
+    this.totalExpectedCount,
     this.browseId,
     this.artworkUrl,
   });
@@ -1479,9 +1606,14 @@ class _DownloadedCollectionGroup {
   final String artist;
   final bool isPlaylist;
   final bool isAutoDownloadedSongs;
+  final bool isSmart;
+  final bool isDownloading;
+  final int? totalExpectedCount;
   final String? browseId;
   final String? artworkUrl;
   final List<YtmTrack> tracks;
+
+  int get displayCount => totalExpectedCount ?? tracks.length;
 }
 
 class _DownloadedCollectionArtwork extends StatelessWidget {
@@ -1497,8 +1629,9 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget base;
     if (group.isAutoDownloadedSongs) {
-      return ClipRRect(
+      base = ClipRRect(
         borderRadius: borderRadius,
         child: Container(
           width: size,
@@ -1527,14 +1660,54 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
           ),
         ),
       );
+    } else {
+      base = YtmArtwork(
+        artworkUrl: group.artworkUrl,
+        size: size,
+        borderRadius: borderRadius,
+        fallbackIcon: group.isPlaylist
+            ? Icons.queue_music_rounded
+            : Icons.album_rounded,
+      );
     }
-    return YtmArtwork(
-      artworkUrl: group.artworkUrl,
-      size: size,
-      borderRadius: borderRadius,
-      fallbackIcon: group.isPlaylist
-          ? Icons.queue_music_rounded
-          : Icons.album_rounded,
+
+    if (!group.isDownloading) return base;
+    final badgeSize = math.max(24.0, math.min(36.0, size * 0.28));
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          base,
+          ClipRRect(
+            borderRadius: borderRadius,
+            child: Container(
+              width: size,
+              height: size,
+              color: Colors.black.withValues(alpha: 0.36),
+            ),
+          ),
+          SizedBox(
+            width: badgeSize,
+            height: badgeSize,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+                Icon(
+                  Icons.arrow_downward_rounded,
+                  size: badgeSize * 0.55,
+                  color: Colors.white,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1551,8 +1724,8 @@ class _DownloadedCollectionRow extends StatelessWidget {
         ? '自動プレイリスト'
         : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
     final subtitle = group.artist.isNotEmpty
-        ? '$typeLabel • ${group.artist} • ${group.tracks.length}曲'
-        : '$typeLabel • ${group.tracks.length}曲';
+        ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
+        : '$typeLabel • ${group.displayCount}曲';
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -1583,8 +1756,10 @@ class _DownloadedCollectionRow extends StatelessWidget {
                   const SizedBox(height: 2),
                   Row(
                     children: [
-                      const Icon(
-                        Icons.check_circle_rounded,
+                      Icon(
+                        group.isSmart
+                            ? Icons.auto_awesome_outlined
+                            : Icons.check_circle_rounded,
                         size: 13,
                         color: Colors.white60,
                       ),
@@ -1660,8 +1835,8 @@ class _DownloadedCollectionGrid extends StatelessWidget {
                   ? '自動プレイリスト'
                   : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
               final subtitle = group.artist.isNotEmpty
-                  ? '${group.artist} • ${group.tracks.length}曲'
-                  : '$typeLabel • ${group.tracks.length}曲';
+                  ? '${group.artist} • ${group.displayCount}曲'
+                  : '$typeLabel • ${group.displayCount}曲';
               return TactileScaleTap(
                 pressedScale: 0.96,
                 child: InkWell(
@@ -1688,7 +1863,9 @@ class _DownloadedCollectionGrid extends StatelessWidget {
                       Row(
                         children: [
                           Icon(
-                            Icons.check_circle_rounded,
+                            group.isSmart
+                                ? Icons.auto_awesome_outlined
+                                : Icons.check_circle_rounded,
                             size: 12,
                             color: Colors.white.withValues(alpha: 0.62),
                           ),

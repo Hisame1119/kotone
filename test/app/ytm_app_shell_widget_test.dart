@@ -2721,7 +2721,12 @@ void main() {
       await _pumpFrames(tester, count: 8);
       // 全削除は確認の重ねシートを経由する。キャンセルなら消えない
       expect(find.byKey(const Key('confirm_sheet')), findsOneWidget);
-      await tester.tap(find.text('キャンセル'));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('confirm_sheet')),
+          matching: find.text('キャンセル'),
+        ),
+      );
       await _pumpFrames(tester, count: 8);
       expect(await offlineStore.listRecords(), hasLength(2));
       await tester.tap(clearBtn);
