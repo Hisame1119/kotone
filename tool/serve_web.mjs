@@ -165,6 +165,11 @@ const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
   'account/account_menu',
   'like/like',
   'like/removelike',
+  // プレイリストの作成・編集（ログイン時のみ）
+  'playlist/get_add_to_playlist',
+  'playlist/create',
+  'browse/edit_playlist',
+  'playlist/delete',
 ]);
 
 const ALLOWED_STREAM_HOST_SUFFIXES = [

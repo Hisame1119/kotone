@@ -9,6 +9,7 @@ import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
+import 'ytm_playlist_api.dart';
 import 'ytm_innertube_parser.dart';
 
 /// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
@@ -143,7 +144,7 @@ abstract interface class YtmApiClient {
 }
 
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
-class YtmInnerTubeClient implements YtmApiClient {
+class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
 
@@ -1539,6 +1540,167 @@ class YtmInnerTubeClient implements YtmApiClient {
       },
       cancelToken: cancelToken,
     );
+  }
+
+  // ---- プレイリストの作成・編集（YtmPlaylistApi） ----
+
+  void _requirePlaylistAuth(String operation) {
+    final creds = _credentialsProvider?.call();
+    if (creds == null || !creds.isValid) {
+      throw YtmPlaylistException(operation);
+    }
+  }
+
+  Future<void> _editPlaylist(
+    String operation,
+    String playlistId,
+    List<Map<String, dynamic>> actions, {
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth(operation);
+    final json = await _postWebRemix(
+      'browse/edit_playlist',
+      body: {'playlistId': bareYtmPlaylistId(playlistId), 'actions': actions},
+      cancelToken: cancelToken,
+    );
+    if (json['status'] != 'STATUS_SUCCEEDED') {
+      DeviceLog.write('playlist', '$operation failed status');
+      throw YtmPlaylistException(operation);
+    }
+    DeviceLog.write('playlist', '$operation ok');
+  }
+
+  @override
+  Future<List<YtmPlaylistOption>> fetchAddToPlaylistOptions(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth('options');
+    final json = await _postWebRemix(
+      'playlist/get_add_to_playlist',
+      body: {
+        'videoIds': [videoId],
+      },
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseAddToPlaylistOptions(json);
+  }
+
+  @override
+  Future<String> createPlaylist({
+    required String title,
+    String description = '',
+    YtmPlaylistPrivacy privacy = YtmPlaylistPrivacy.private,
+    List<String> videoIds = const [],
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth('create');
+    final json = await _postWebRemix(
+      'playlist/create',
+      body: {
+        'title': title,
+        'description': description,
+        'privacyStatus': privacy.apiValue,
+        if (videoIds.isNotEmpty) 'videoIds': videoIds,
+      },
+      cancelToken: cancelToken,
+    );
+    final id = json['playlistId'];
+    if (id is! String || id.isEmpty) {
+      DeviceLog.write('playlist', 'create failed');
+      throw const YtmPlaylistException('create');
+    }
+    DeviceLog.write('playlist', 'create ok');
+    return bareYtmPlaylistId(id);
+  }
+
+  @override
+  Future<void> addToPlaylist(
+    String playlistId,
+    String videoId, {
+    bool allowDuplicate = false,
+    CancelToken? cancelToken,
+  }) => _editPlaylist('add', playlistId, [
+    {
+      'action': 'ACTION_ADD_VIDEO',
+      'addedVideoId': videoId,
+      // 公式は重複を判定しないため、重複は追加前に中身を読んで確認する。
+      // 承知で入れる時は重複処理の指定を送らない（SKIP は「重複を入れない」）。
+      if (!allowDuplicate) 'dedupeOption': 'DEDUPE_OPTION_CHECK',
+    },
+  ], cancelToken: cancelToken);
+
+  @override
+  Future<void> removeFromPlaylist(
+    String playlistId, {
+    required String videoId,
+    required String setVideoId,
+    CancelToken? cancelToken,
+  }) => _editPlaylist('remove', playlistId, [
+    {
+      'action': 'ACTION_REMOVE_VIDEO',
+      'removedVideoId': videoId,
+      'setVideoId': setVideoId,
+    },
+  ], cancelToken: cancelToken);
+
+  @override
+  Future<void> movePlaylistItem(
+    String playlistId, {
+    required String setVideoId,
+    String? beforeSetVideoId,
+    CancelToken? cancelToken,
+  }) => _editPlaylist('move', playlistId, [
+    {
+      'action': 'ACTION_MOVE_VIDEO_BEFORE',
+      'setVideoId': setVideoId,
+      'movedSetVideoIdSuccessor': ?beforeSetVideoId,
+    },
+  ], cancelToken: cancelToken);
+
+  @override
+  Future<void> editPlaylistDetails(
+    String playlistId, {
+    String? title,
+    String? description,
+    YtmPlaylistPrivacy? privacy,
+    CancelToken? cancelToken,
+  }) {
+    final actions = <Map<String, dynamic>>[
+      if (title != null)
+        {'action': 'ACTION_SET_PLAYLIST_NAME', 'playlistName': title},
+      if (description != null)
+        {
+          'action': 'ACTION_SET_PLAYLIST_DESCRIPTION',
+          'playlistDescription': description,
+        },
+      if (privacy != null)
+        {
+          'action': 'ACTION_SET_PLAYLIST_PRIVACY',
+          'playlistPrivacy': privacy.apiValue,
+        },
+    ];
+    if (actions.isEmpty) return Future.value();
+    return _editPlaylist('edit', playlistId, actions, cancelToken: cancelToken);
+  }
+
+  @override
+  Future<void> deletePlaylist(
+    String playlistId, {
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth('delete');
+    final json = await _postWebRemix(
+      'playlist/delete',
+      body: {'playlistId': bareYtmPlaylistId(playlistId)},
+      cancelToken: cancelToken,
+    );
+    final status = json['status'];
+    if (status != null && status != 'STATUS_SUCCEEDED') {
+      DeviceLog.write('playlist', 'delete failed status');
+      throw const YtmPlaylistException('delete');
+    }
+    DeviceLog.write('playlist', 'delete ok');
   }
 
   Future<Map<String, dynamic>> _postWebRemix(

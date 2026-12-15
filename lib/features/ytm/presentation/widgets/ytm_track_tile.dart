@@ -13,6 +13,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_playlist_actions.dart';
 import 'ytm_track_navigation.dart';
 
 enum _TrackMenuAction {
@@ -23,6 +24,8 @@ enum _TrackMenuAction {
   toggleQuickPin,
   goToArtist,
   goToAlbum,
+  addToPlaylist,
+  removeFromPlaylist,
 }
 
 /// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
@@ -38,6 +41,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
       horizontal: 16,
       vertical: 6,
     ),
+    this.onRemoveFromPlaylist,
   });
 
   final YtmTrack track;
@@ -46,6 +50,9 @@ class YtmTrackTile extends ConsumerStatefulWidget {
   final Widget? trailingWidget;
   final bool openPlayerOnPlay;
   final EdgeInsetsGeometry contentPadding;
+
+  /// 自分のプレイリスト画面で「プレイリストから削除」を出す時の処理。
+  final VoidCallback? onRemoveFromPlaylist;
 
   @override
   ConsumerState<YtmTrackTile> createState() => _YtmTrackTileState();
@@ -72,6 +79,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         (s) => s.likedVideoIds.contains(track.videoId),
       ),
     );
+    final canEditPlaylists = canEditYtmPlaylists(ref);
     final isQuickPinned = ref.watch(
       ytmQuickAccessPinsProvider.select((pins) {
         final target = quickAccessTrackKey(track);
@@ -312,6 +320,30 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ],
                     ),
                   ),
+                  if (canEditPlaylists)
+                    const PopupMenuItem(
+                      key: Key('track_menu_add_to_playlist'),
+                      value: _TrackMenuAction.addToPlaylist,
+                      child: Row(
+                        children: [
+                          Icon(Icons.playlist_add_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('プレイリストに追加'),
+                        ],
+                      ),
+                    ),
+                  if (widget.onRemoveFromPlaylist != null)
+                    const PopupMenuItem(
+                      key: Key('track_menu_remove_from_playlist'),
+                      value: _TrackMenuAction.removeFromPlaylist,
+                      child: Row(
+                        children: [
+                          Icon(Icons.playlist_remove_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('プレイリストから削除'),
+                        ],
+                      ),
+                    ),
                   // 動画にはアルバムが無い（ID がある時だけ出す）
                   if (track.itemType != YtmItemType.video ||
                       track.albumBrowseId != null)
@@ -420,6 +452,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         unawaited(goToTrackArtist(context, ref, track));
       case _TrackMenuAction.goToAlbum:
         unawaited(goToTrackAlbum(context, ref, track));
+      case _TrackMenuAction.addToPlaylist:
+        unawaited(showAddToPlaylistSheet(context, ref, track));
+      case _TrackMenuAction.removeFromPlaylist:
+        widget.onRemoveFromPlaylist?.call();
     }
   }
 }

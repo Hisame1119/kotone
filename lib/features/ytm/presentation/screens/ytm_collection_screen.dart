@@ -11,7 +11,10 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
+import '../../../../core/diagnostics/device_log.dart';
+import '../../data/ytm_playlist_api.dart';
 import '../widgets/ytm_browse_sheet.dart';
+import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
@@ -52,6 +55,16 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   List<YtmTrack> _tracks = const [];
   YtmCollectionHeader _header = const YtmCollectionHeader();
   bool _isComplete = false;
+  bool _isTruncated = false;
+
+  /// 並べ替えモード（自分のプレイリストのみ）。
+  bool _editMode = false;
+
+  /// 編集の操作を送っている間（操作は 1 つずつ順に送る）。
+  bool _mutating = false;
+
+  /// 曲を削除した後は公式の見出しの曲数が古いので、数えて出す。
+  bool _locallyModified = false;
   bool _isLoading = true;
   String? _errorMessage;
   StreamSubscription<YtmCollectionPage>? _tracksSub;
@@ -100,11 +113,14 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     _tracksCancelToken?.cancel('reload');
     final previous = _tracksSub;
     _tracksSub = null;
-    await previous?.cancel();
+    // cancel() の時点で古い購読の通知は止まる。完了を待つと、終わった
+    // 購読では返りが遅れることがあるため待たない。
+    unawaited(previous?.cancel());
     // 待つ間に dispose・別の再読み込みが入ったら、この読み込みは始めない。
     if (!mounted || generation != _loadGeneration) return;
     final cancelToken = CancelToken();
     _tracksCancelToken = cancelToken;
+
     // 先頭ページ（100 曲）を受け取った時点で表示し、続きは届くたびに
     // 末尾へ足す。先頭ページの失敗だけをエラー表示にする。
     _tracksSub = ref
@@ -120,7 +136,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             setState(() {
               _tracks = page.items;
               _header = page.header;
+              _locallyModified = false;
               _isComplete = page.isComplete;
+              _isTruncated = page.isTruncated;
               _isLoading = false;
             });
           },
@@ -225,6 +243,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                     ),
                   ),
                   ..._buildHeaderMeta(context),
+                  if (_isEditablePlaylist) _buildEditBar(context),
                   AnimatedSize(
                     duration: AppMotion.medium,
                     curve: AppMotion.standard,
@@ -458,6 +477,38 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 ),
               ),
             )
+          else if (_editMode)
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
+              sliver: SliverReorderableList(
+                itemCount: _tracks.length,
+                onReorderItem: _onReorder,
+                itemBuilder: (context, index) {
+                  final track = _tracks[index];
+                  return Material(
+                    key: ValueKey<String>(
+                      'reorder_${track.setVideoId ?? '${track.videoId}_$index'}',
+                    ),
+                    color: Colors.transparent,
+                    child: YtmTrackTile(
+                      track: track,
+                      queueContext: playable,
+                      trailingWidget: ReorderableDragStartListener(
+                        index: index,
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Icon(
+                            Icons.drag_handle_rounded,
+                            key: Key('reorder_handle_$index'),
+                            color: Colors.white.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            )
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
@@ -465,15 +516,181 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 itemCount: _tracks.length,
                 itemBuilder: (context, index) {
                   final track = _tracks[index];
+                  final canRemove =
+                      _canModify &&
+                      track.setVideoId != null &&
+                      track.videoId.isNotEmpty;
                   return StaggeredFadeSlide(
                     index: index.clamp(0, 6),
                     beginOffset: const Offset(0, 0.04),
-                    child: YtmTrackTile(track: track, queueContext: playable),
+                    child: YtmTrackTile(
+                      track: track,
+                      queueContext: playable,
+                      onRemoveFromPlaylist: canRemove
+                          ? () => unawaited(_removeTrack(track.setVideoId!))
+                          : null,
+                    ),
                   );
                 },
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// 自分のプレイリスト（編集できる見出し）で、ログイン中か。
+  bool get _isEditablePlaylist =>
+      canEditYtmPlaylists(ref) &&
+      (_header.isEditable ||
+          // 空のプレイリストは公式が見出しを返さない。作った直後だけ編集できる。
+          (_header.title == null &&
+              ref.watch(ytmCreatedPlaylistsProvider).contains(_playlistId)));
+
+  /// 削除・並べ替えができるか（続きを読み終え、打ち切っておらず、送信中でない）。
+  bool get _canModify =>
+      _isEditablePlaylist &&
+      _isComplete &&
+      !_isTruncated &&
+      !_mutating &&
+      !_isLoading;
+
+  /// 操作の処理の中での判定（依存を登録しない）。
+  bool get _canModifyNow =>
+      canEditYtmPlaylistsNow(ref) &&
+      (_header.isEditable ||
+          (_header.title == null &&
+              ref.read(ytmCreatedPlaylistsProvider).contains(_playlistId))) &&
+      _isComplete &&
+      !_isTruncated &&
+      !_mutating &&
+      !_isLoading;
+
+  String get _playlistId => bareYtmPlaylistId(widget.args.browseId);
+
+  Widget _buildEditBar(BuildContext context) {
+    final reorderable =
+        _canModify && _tracks.every((t) => t.setVideoId != null);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          TextButton.icon(
+            key: const Key('collection_edit_toggle'),
+            onPressed: _editMode || reorderable
+                ? () => setState(() => _editMode = !_editMode)
+                : null,
+            icon: Icon(_editMode ? Icons.check_rounded : Icons.reorder_rounded),
+            label: Text(_editMode ? '完了' : '並べ替え'),
+          ),
+          PopupMenuButton<String>(
+            key: const Key('collection_playlist_menu'),
+            tooltip: 'プレイリストのメニュー',
+            enabled: !_mutating,
+            onSelected: (value) => unawaited(_onPlaylistMenu(value)),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                key: Key('collection_edit_details'),
+                value: 'edit',
+                child: Text('名前・説明・公開設定を編集'),
+              ),
+              PopupMenuItem(
+                key: Key('collection_delete_playlist'),
+                value: 'delete',
+                child: Text('プレイリストを削除'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onPlaylistMenu(String value) async {
+    if (value == 'edit') {
+      final changed = await editYtmPlaylistDetails(
+        context,
+        ref,
+        playlistId: _playlistId,
+        header: _header,
+        fallbackTitle: widget.args.title,
+      );
+      if (changed && mounted) unawaited(_load());
+      return;
+    }
+    if (value == 'delete') {
+      final deleted = await deleteYtmPlaylist(
+        context,
+        ref,
+        playlistId: _playlistId,
+        title: _header.title ?? widget.args.title,
+      );
+      if (deleted && mounted) Navigator.of(context).maybePop();
+    }
+  }
+
+  /// 操作を 1 つ送る。画面は先に更新済みで、失敗したら取り直して戻す。
+  Future<void> _mutate(
+    String failureMessage,
+    Future<void> Function(YtmPlaylistApi api) send,
+  ) async {
+    final api = ref.read(ytmPlaylistApiProvider);
+    if (api == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _mutating = true);
+    try {
+      await send(api);
+    } catch (e) {
+      DeviceLog.write('playlist', 'mutate failed kind=${e.runtimeType}');
+      messenger?.showSnackBar(SnackBar(content: Text(failureMessage)));
+      if (mounted) {
+        setState(() => _editMode = false);
+        unawaited(_load());
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  Future<void> _removeTrack(String setVideoId) async {
+    // メニューを開いている間に一覧が変わっても別の曲を消さないよう、
+    // 実行する時に行 ID で探す。
+    final index = _tracks.indexWhere((t) => t.setVideoId == setVideoId);
+    if (!_canModifyNow || index < 0) return;
+    final track = _tracks[index];
+    setState(() {
+      _tracks = [..._tracks]..removeAt(index);
+      _locallyModified = true;
+    });
+    await _mutate(
+      '曲を削除できませんでした',
+      (api) => api.removeFromPlaylist(
+        _playlistId,
+        videoId: track.videoId,
+        setVideoId: setVideoId,
+      ),
+    );
+  }
+
+  void _onReorder(int oldIndex, int newIndex) {
+    // onReorderItem は取り除いた後の位置を渡す。
+    if (!_canModifyNow || newIndex == oldIndex) return;
+    final updated = [..._tracks];
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(newIndex, moved);
+    final successor = newIndex + 1 < updated.length
+        ? updated[newIndex + 1].setVideoId
+        : null;
+    setState(() => _tracks = updated);
+    unawaited(
+      _mutate(
+        '並べ替えを保存できませんでした',
+        (api) => api.movePlaylistItem(
+          _playlistId,
+          setVideoId: moved.setVideoId!,
+          beforeSetVideoId: successor,
+        ),
       ),
     );
   }
@@ -547,7 +764,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   /// 「N 曲 ・ X 分」。公式の値があればそれを使い、無ければ数えて出す。
   String? _itemCountLabel() {
     final official = _header.secondSubtitle;
-    if (official != null && official.isNotEmpty) return official;
+    if (!_locallyModified && official != null && official.isNotEmpty) {
+      return official;
+    }
     final playable = [
       for (final t in _tracks)
         if (t.isPlayable) t,

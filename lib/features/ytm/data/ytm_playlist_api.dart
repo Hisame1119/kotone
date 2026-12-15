@@ -1,0 +1,98 @@
+import 'package:dio/dio.dart';
+
+/// プレイリストの公開設定。
+enum YtmPlaylistPrivacy {
+  private('PRIVATE', '非公開'),
+  unlisted('UNLISTED', '限定公開'),
+  public('PUBLIC', '公開');
+
+  const YtmPlaylistPrivacy(this.apiValue, this.label);
+
+  final String apiValue;
+  final String label;
+
+  static YtmPlaylistPrivacy? fromApi(String? value) {
+    for (final p in values) {
+      if (p.apiValue == value) return p;
+    }
+    return null;
+  }
+}
+
+/// 「プレイリストに追加」の候補（自分のプレイリスト）。
+class YtmPlaylistOption {
+  const YtmPlaylistOption({required this.playlistId, required this.title});
+
+  /// `VL` を付けない ID。
+  final String playlistId;
+  final String title;
+}
+
+/// プレイリストの操作に失敗した（公式が成功を返さなかった）。
+class YtmPlaylistException implements Exception {
+  const YtmPlaylistException(this.operation);
+
+  final String operation;
+
+  @override
+  String toString() => 'YtmPlaylistException($operation)';
+}
+
+/// YouTube Music に保存されるプレイリストの作成・編集（ログイン時のみ）。
+abstract interface class YtmPlaylistApi {
+  /// [videoId] を追加できる自分のプレイリスト。公式の応答には、曲がすでに
+  /// 入っているかの情報は無い。
+  Future<List<YtmPlaylistOption>> fetchAddToPlaylistOptions(
+    String videoId, {
+    CancelToken? cancelToken,
+  });
+
+  /// 作成して `VL` の無い playlistId を返す。
+  Future<String> createPlaylist({
+    required String title,
+    String description = '',
+    YtmPlaylistPrivacy privacy = YtmPlaylistPrivacy.private,
+    List<String> videoIds = const [],
+    CancelToken? cancelToken,
+  });
+
+  /// [allowDuplicate] は、すでに入っている曲を承知で追加する時に true。
+  Future<void> addToPlaylist(
+    String playlistId,
+    String videoId, {
+    bool allowDuplicate = false,
+    CancelToken? cancelToken,
+  });
+
+  Future<void> removeFromPlaylist(
+    String playlistId, {
+    required String videoId,
+    required String setVideoId,
+    CancelToken? cancelToken,
+  });
+
+  /// [setVideoId] の行を [beforeSetVideoId] の行の前へ移す（null なら最後尾）。
+  Future<void> movePlaylistItem(
+    String playlistId, {
+    required String setVideoId,
+    String? beforeSetVideoId,
+    CancelToken? cancelToken,
+  });
+
+  Future<void> editPlaylistDetails(
+    String playlistId, {
+    String? title,
+    String? description,
+    YtmPlaylistPrivacy? privacy,
+    CancelToken? cancelToken,
+  });
+
+  Future<void> deletePlaylist(String playlistId, {CancelToken? cancelToken});
+}
+
+/// `VL` を外した playlistId（編集・削除の API はこちらを受け取る）。
+String bareYtmPlaylistId(String id) =>
+    id.startsWith('VL') ? id.substring(2) : id;
+
+/// 画面へ移動する時の browseId（`VL` 付き）。
+String ytmPlaylistBrowseId(String id) => id.startsWith('VL') ? id : 'VL$id';

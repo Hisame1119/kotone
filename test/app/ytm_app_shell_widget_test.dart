@@ -35,6 +35,7 @@ import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
@@ -383,6 +384,7 @@ Widget _buildTestApp(
   YtmApiClient? ytmClient,
   OfflineMediaStore? offlineStore,
   LyricsProvider? lyricsProvider,
+  YtmPlaylistApi? playlistApi,
 }) {
   return ProviderScope(
     overrides: [
@@ -418,6 +420,8 @@ Widget _buildTestApp(
       ),
       if (webAuthClient != null)
         webServerAuthClientProvider.overrideWithValue(webAuthClient),
+      if (playlistApi != null)
+        ytmPlaylistApiProvider.overrideWithValue(playlistApi),
     ],
     child: const YtmLyricsApp(),
   );
@@ -1724,6 +1728,194 @@ void main() {
       await _pumpFrames(tester, count: 14);
       expect(client.artistCalls, ['UCguest']);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('プレイリスト', () {
+    _MemoryAuthCredentialStore signedIn() => _MemoryAuthCredentialStore(
+      YtmAuthCredentials(
+        rawCookie: 'SAPISID=wt',
+        sapisid: 'wt',
+        savedAt: DateTime.utc(2026, 12, 15),
+      ),
+    );
+
+    testWidgets('全画面プレイヤーから追加: 入っている曲は確認してから追加する', (tester) async {
+      final api = _FakePlaylistApi();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byKey(const Key('player_add_to_playlist_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('playlist_sheet_option_0')));
+      await _pumpFrames(tester, count: 8);
+      // テスト用クライアントの一覧には再生中の曲がすでに入っている
+      expect(find.text('すでに追加されています'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('playlist_duplicate_confirm')));
+      await _pumpFrames(tester, count: 8);
+      expect(api.calls, ['add:PLmine:wt_song_1:dup']);
+      expect(find.text('「Mine」に追加しました'), findsWidgets);
+    });
+
+    testWidgets('ライブラリから新しいプレイリストを作って開く', (tester) async {
+      final api = _FakePlaylistApi();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('library_new_playlist_btn')));
+      await _pumpFrames(tester, count: 6);
+      await tester.enterText(
+        find.byKey(const Key('playlist_title_field')),
+        'Road Trip',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('playlist_draft_confirm')));
+      await _pumpFrames(tester, count: 12);
+      expect(api.calls, ['create:Road Trip:PRIVATE:']);
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    });
+
+    testWidgets('自分のプレイリスト: 曲を削除すると曲数を数え直し、失敗したら取り直す', (tester) async {
+      final api = _FakePlaylistApi();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+          ytmClient: _OwnPlaylistYtmClient(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Neon Album').first);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('collection_edit_toggle')), findsOneWidget);
+      await tester.tap(find.byTooltip('メニュー').first);
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 8);
+      expect(api.calls, ['remove:MPRE_neon:S1']);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('collection_item_count')))
+            .data,
+        startsWith('1 曲'),
+      );
+
+      // 失敗したら公式の内容を取り直して戻す
+      api.failRemove = true;
+      await tester.tap(find.byTooltip('メニュー').first);
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('曲を削除できませんでした'), findsWidgets);
+      expect(find.text('Midnight Velocity'), findsWidgets);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+    });
+
+    testWidgets('自分のプレイリスト: 名前の変更と、確認してからの削除', (tester) async {
+      final api = _FakePlaylistApi();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+          ytmClient: _OwnPlaylistYtmClient(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Neon Album').first);
+      await _pumpFrames(tester, count: 12);
+      await tester.tap(find.byKey(const Key('collection_playlist_menu')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('collection_edit_details')));
+      await _pumpFrames(tester, count: 6);
+      await tester.enterText(
+        find.byKey(const Key('playlist_title_field')),
+        'Renamed',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('playlist_draft_confirm')));
+      await _pumpFrames(tester, count: 8);
+      expect(api.calls, ['edit:MPRE_neon:Renamed']);
+
+      await tester.tap(find.byKey(const Key('collection_playlist_menu')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('collection_delete_playlist')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('playlist_delete_confirm')));
+      await _pumpFrames(tester, count: 12);
+      expect(api.calls.last, 'delete:MPRE_neon');
+      expect(find.byType(YtmCollectionScreen), findsNothing);
+    });
+
+    testWidgets('自分のプレイリスト: 並べ替えは移した行と後ろの行を送る', (tester) async {
+      final api = _FakePlaylistApi();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+          ytmClient: _OwnPlaylistYtmClient(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Neon Album').first);
+      await _pumpFrames(tester, count: 12);
+      await tester.tap(find.byKey(const Key('collection_edit_toggle')));
+      await _pumpFrames(tester, count: 6);
+      // 1 行目（S1）を 2 行目の下へ → 最後尾なので後ろの行は無し
+      final handle = find.byKey(const Key('reorder_handle_0'));
+      await tester.ensureVisible(handle);
+      await _pumpFrames(tester, count: 4);
+      final gesture = await tester.startGesture(tester.getCenter(handle));
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(0, 20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await _pumpFrames(tester, count: 10);
+      expect(api.calls, ['move:S1:null']);
+
+      // 戻す: 2 行目（S1）を 1 行目の上へ → 後ろの行は S2
+      final handle1 = find.byKey(const Key('reorder_handle_1'));
+      final gesture2 = await tester.startGesture(tester.getCenter(handle1));
+      await tester.pump(const Duration(milliseconds: 50));
+      for (var i = 0; i < 10; i++) {
+        await gesture2.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture2.up();
+      await _pumpFrames(tester, count: 10);
+      expect(api.calls.last, 'move:S1:S2');
+    });
+
+    testWidgets('未ログインではプレイリストの項目を出さない', (tester) async {
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('player_add_to_playlist_btn')), findsNothing);
     });
   });
 
@@ -3721,6 +3913,97 @@ class _AutoplayYtmClient extends _WidgetTestYtmClient {
       playlistId: playlistId,
       params: params,
       cancelToken: cancelToken,
+    );
+  }
+}
+
+class _FakePlaylistApi implements YtmPlaylistApi {
+  final List<String> calls = [];
+  bool failRemove = false;
+
+  @override
+  Future<List<YtmPlaylistOption>> fetchAddToPlaylistOptions(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => const [YtmPlaylistOption(playlistId: 'PLmine', title: 'Mine')];
+
+  @override
+  Future<String> createPlaylist({
+    required String title,
+    String description = '',
+    YtmPlaylistPrivacy privacy = YtmPlaylistPrivacy.private,
+    List<String> videoIds = const [],
+    CancelToken? cancelToken,
+  }) async {
+    calls.add('create:$title:${privacy.apiValue}:${videoIds.join(',')}');
+    return 'PLnew';
+  }
+
+  @override
+  Future<void> addToPlaylist(
+    String playlistId,
+    String videoId, {
+    bool allowDuplicate = false,
+    CancelToken? cancelToken,
+  }) async =>
+      calls.add('add:$playlistId:$videoId${allowDuplicate ? ':dup' : ''}');
+
+  @override
+  Future<void> removeFromPlaylist(
+    String playlistId, {
+    required String videoId,
+    required String setVideoId,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add('remove:$playlistId:$setVideoId');
+    if (failRemove) throw const YtmPlaylistException('remove');
+  }
+
+  @override
+  Future<void> movePlaylistItem(
+    String playlistId, {
+    required String setVideoId,
+    String? beforeSetVideoId,
+    CancelToken? cancelToken,
+  }) async => calls.add('move:$setVideoId:$beforeSetVideoId');
+
+  @override
+  Future<void> editPlaylistDetails(
+    String playlistId, {
+    String? title,
+    String? description,
+    YtmPlaylistPrivacy? privacy,
+    CancelToken? cancelToken,
+  }) async => calls.add('edit:$playlistId:$title');
+
+  @override
+  Future<void> deletePlaylist(
+    String playlistId, {
+    CancelToken? cancelToken,
+  }) async => calls.add('delete:$playlistId');
+}
+
+/// 自分のプレイリスト（編集できる見出し）を返すクライアント。
+class _OwnPlaylistYtmClient extends _WidgetTestYtmClient {
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) {
+    return Stream.value(
+      YtmCollectionPage(
+        header: const YtmCollectionHeader(
+          title: 'Mine',
+          secondSubtitle: '2 曲 • 7 分',
+          isEditable: true,
+          privacy: 'PRIVATE',
+        ),
+        items: [
+          _WidgetTestYtmClient._song1.copyWith(setVideoId: 'S1'),
+          _WidgetTestYtmClient._song2.copyWith(setVideoId: 'S2'),
+        ],
+      ),
     );
   }
 }

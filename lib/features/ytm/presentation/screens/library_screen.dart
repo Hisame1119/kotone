@@ -16,6 +16,8 @@ import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import '../../data/ytm_playlist_api.dart';
+import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
@@ -254,6 +256,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           ),
                     ],
                   ],
+                  if (showPlaylists && canEditYtmPlaylists(ref))
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const Key('library_new_playlist_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                          ),
+                          onPressed: () async {
+                            final created = await createYtmPlaylist(
+                              context,
+                              ref,
+                            );
+                            if (created == null || !context.mounted) return;
+                            unawaited(
+                              showYtmBrowseSheet(
+                                context,
+                                title: created.title,
+                                browseId: ytmPlaylistBrowseId(created.id),
+                                itemType: YtmItemType.playlist,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text('新しいプレイリスト'),
+                        ),
+                      ),
+                    ),
                   if (authState.isSignedIn && showPlaylists)
                     SmoothContentSwitcher(
                       alignment: Alignment.topCenter,

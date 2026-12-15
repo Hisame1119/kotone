@@ -26,6 +26,7 @@ import '../../../lyrics/presentation/widgets/lyrics_view.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
@@ -3593,6 +3594,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ],
             ),
           ),
+          if (canEditYtmPlaylists(ref) && track.videoId.isNotEmpty)
+            IconButton(
+              key: const Key('player_add_to_playlist_btn'),
+              tooltip: 'プレイリストに追加',
+              onPressed: () =>
+                  unawaited(showAddToPlaylistSheet(context, ref, track)),
+              icon: Icon(
+                Icons.playlist_add_rounded,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
           _buildLikeButton(playerState, controller, track),
         ],
       ),

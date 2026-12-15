@@ -1,0 +1,473 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/diagnostics/device_log.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../data/ytm_playlist_api.dart';
+import '../../domain/ytm_models.dart';
+import '../providers/ytm_providers.dart';
+
+/// プレイリストの操作を出してよいか（ログイン中で、対応するクライアント）。
+/// build の中で使う（依存を登録する）。
+bool canEditYtmPlaylists(WidgetRef ref) =>
+    ref.watch(authControllerProvider.select((s) => s.isSignedIn)) &&
+    ref.watch(ytmPlaylistApiProvider) != null;
+
+/// 操作の処理の中で使う版（依存を登録しない）。
+bool canEditYtmPlaylistsNow(WidgetRef ref) =>
+    ref.read(authControllerProvider).isSignedIn &&
+    ref.read(ytmPlaylistApiProvider) != null;
+
+void _toast(ScaffoldMessengerState? messenger, String text) {
+  messenger?.showSnackBar(SnackBar(content: Text(text)));
+}
+
+/// 画面が先に破棄されても使えるよう、await の前に取っておく。
+ProviderContainer _containerOf(BuildContext context) =>
+    ProviderScope.containerOf(context, listen: false);
+
+/// ライブラリのプレイリスト一覧を取り直す（端末のキャッシュも更新）。
+void refreshYtmLibrary(ProviderContainer container) {
+  unawaited(container.read(ytmAccountLibraryProvider.notifier).refresh());
+}
+
+/// 入力内容（名前・説明・公開設定）。
+class YtmPlaylistDraft {
+  const YtmPlaylistDraft({
+    required this.title,
+    required this.description,
+    required this.privacy,
+  });
+
+  final String title;
+  final String description;
+  final YtmPlaylistPrivacy privacy;
+}
+
+/// 名前・説明・公開設定の入力ダイアログ（作成・編集で共通）。
+Future<YtmPlaylistDraft?> showPlaylistDraftDialog(
+  BuildContext context, {
+  required String heading,
+  required String confirmLabel,
+  String initialTitle = '',
+  String initialDescription = '',
+  YtmPlaylistPrivacy initialPrivacy = YtmPlaylistPrivacy.private,
+}) {
+  return showDialog<YtmPlaylistDraft>(
+    context: context,
+    useRootNavigator: true,
+    builder: (_) => _PlaylistDraftDialog(
+      heading: heading,
+      confirmLabel: confirmLabel,
+      initialTitle: initialTitle,
+      initialDescription: initialDescription,
+      initialPrivacy: initialPrivacy,
+    ),
+  );
+}
+
+class _PlaylistDraftDialog extends StatefulWidget {
+  const _PlaylistDraftDialog({
+    required this.heading,
+    required this.confirmLabel,
+    required this.initialTitle,
+    required this.initialDescription,
+    required this.initialPrivacy,
+  });
+
+  final String heading;
+  final String confirmLabel;
+  final String initialTitle;
+  final String initialDescription;
+  final YtmPlaylistPrivacy initialPrivacy;
+
+  @override
+  State<_PlaylistDraftDialog> createState() => _PlaylistDraftDialogState();
+}
+
+class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
+  late final TextEditingController _title = TextEditingController(
+    text: widget.initialTitle,
+  );
+  late final TextEditingController _description = TextEditingController(
+    text: widget.initialDescription,
+  );
+  late YtmPlaylistPrivacy _privacy = widget.initialPrivacy;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canSubmit = _title.text.trim().isNotEmpty;
+    return AlertDialog(
+      title: Text(widget.heading),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('playlist_title_field'),
+              controller: _title,
+              autofocus: true,
+              maxLength: 150,
+              decoration: const InputDecoration(labelText: 'タイトル'),
+              onChanged: (_) => setState(() {}),
+            ),
+            TextField(
+              key: const Key('playlist_description_field'),
+              controller: _description,
+              maxLength: 5000,
+              maxLines: 3,
+              minLines: 1,
+              decoration: const InputDecoration(labelText: '説明（任意）'),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<YtmPlaylistPrivacy>(
+              key: const Key('playlist_privacy_field'),
+              initialValue: _privacy,
+              decoration: const InputDecoration(labelText: '公開設定'),
+              items: [
+                for (final p in YtmPlaylistPrivacy.values)
+                  DropdownMenuItem(value: p, child: Text(p.label)),
+              ],
+              onChanged: (p) {
+                if (p != null) setState(() => _privacy = p);
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('playlist_draft_confirm'),
+          onPressed: canSubmit
+              ? () => Navigator.of(context).pop(
+                  YtmPlaylistDraft(
+                    title: _title.text.trim(),
+                    description: _description.text.trim(),
+                    privacy: _privacy,
+                  ),
+                )
+              : null,
+          child: Text(widget.confirmLabel),
+        ),
+      ],
+    );
+  }
+}
+
+/// 新しいプレイリストを作る（[videoId] を指定するとその曲を入れて作る）。
+/// 作成したプレイリスト（`VL` の無い ID と名前）を返す。
+Future<({String id, String title})?> createYtmPlaylist(
+  BuildContext context,
+  WidgetRef ref, {
+  String? videoId,
+}) async {
+  final api = ref.read(ytmPlaylistApiProvider);
+  if (api == null) return null;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final container = _containerOf(context);
+  final draft = await showPlaylistDraftDialog(
+    context,
+    heading: '新しいプレイリスト',
+    confirmLabel: '作成',
+  );
+  if (draft == null) return null;
+  try {
+    final id = await api.createPlaylist(
+      title: draft.title,
+      description: draft.description,
+      privacy: draft.privacy,
+      videoIds: [?videoId],
+    );
+    _toast(
+      messenger,
+      videoId == null
+          ? '「${draft.title}」を作成しました'
+          : '「${draft.title}」を作成して追加しました',
+    );
+    container.read(ytmCreatedPlaylistsProvider.notifier).add(id);
+    refreshYtmLibrary(container);
+    return (id: id, title: draft.title);
+  } catch (e) {
+    DeviceLog.write('playlist', 'create ui failed kind=${e.runtimeType}');
+    _toast(messenger, 'プレイリストを作成できませんでした');
+    return null;
+  }
+}
+
+/// 「プレイリストに追加」シート（自分のプレイリストと新規作成）。
+Future<void> showAddToPlaylistSheet(
+  BuildContext context,
+  WidgetRef ref,
+  YtmTrack track,
+) async {
+  final api = ref.read(ytmPlaylistApiProvider);
+  if (api == null || track.videoId.isEmpty) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final container = _containerOf(context);
+  final choice = await showModalBottomSheet<Object>(
+    context: context,
+    useRootNavigator: true,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => _AddToPlaylistSheet(api: api, videoId: track.videoId),
+  );
+  if (!context.mounted || choice == null) return;
+  if (choice == _newPlaylistChoice) {
+    await createYtmPlaylist(context, ref, videoId: track.videoId);
+    return;
+  }
+  if (choice is! YtmPlaylistOption) return;
+  // 公式の応答には「すでに入っているか」が無いので、中身を読んで確かめる。
+  final checking = messenger?.showSnackBar(
+    const SnackBar(
+      content: Text('プレイリストを確認しています…'),
+      duration: Duration(seconds: 15),
+    ),
+  );
+  bool alreadyAdded;
+  try {
+    final items = await container
+        .read(ytmInnerTubeClientProvider)
+        .fetchBrowseTracks(ytmPlaylistBrowseId(choice.playlistId));
+    alreadyAdded = items.any((t) => t.videoId == track.videoId);
+  } catch (e) {
+    // 確かめられなくても追加はできる（重複は画面から削除できる）。
+    DeviceLog.write('playlist', 'duplicate check failed kind=${e.runtimeType}');
+    alreadyAdded = false;
+  } finally {
+    checking?.close();
+  }
+  if (alreadyAdded) {
+    // 確認には画面が要る。離れていたら追加しない（重複を黙って入れない）。
+    if (!context.mounted) return;
+    final again = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('すでに追加されています'),
+        content: Text('「${choice.title}」にこの曲はすでにあります。追加しますか？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            key: const Key('playlist_duplicate_confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('追加'),
+          ),
+        ],
+      ),
+    );
+    if (again != true) return;
+  }
+  try {
+    await api.addToPlaylist(
+      choice.playlistId,
+      track.videoId,
+      allowDuplicate: alreadyAdded,
+    );
+    _toast(messenger, '「${choice.title}」に追加しました');
+  } catch (e) {
+    DeviceLog.write('playlist', 'add ui failed kind=${e.runtimeType}');
+    _toast(messenger, 'プレイリストに追加できませんでした');
+  }
+}
+
+final Object _newPlaylistChoice = Object();
+
+class _AddToPlaylistSheet extends StatefulWidget {
+  const _AddToPlaylistSheet({required this.api, required this.videoId});
+
+  final YtmPlaylistApi api;
+  final String videoId;
+
+  @override
+  State<_AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
+}
+
+class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
+  late final Future<List<YtmPlaylistOption>> _options = widget.api
+      .fetchAddToPlaylistOptions(widget.videoId);
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                'プレイリストに追加',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+            ListTile(
+              key: const Key('playlist_sheet_new'),
+              leading: const Icon(Icons.add_rounded),
+              title: const Text('新しいプレイリスト'),
+              onTap: () => Navigator.of(context).pop(_newPlaylistChoice),
+            ),
+            const Divider(height: 1),
+            Flexible(
+              child: FutureBuilder<List<YtmPlaylistOption>>(
+                future: _options,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  if (snapshot.hasError) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('プレイリストを読み込めませんでした'),
+                    );
+                  }
+                  final options = snapshot.data ?? const [];
+                  if (options.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('追加できるプレイリストがありません'),
+                    );
+                  }
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: options.length,
+                    itemBuilder: (context, i) {
+                      final o = options[i];
+                      return ListTile(
+                        key: Key('playlist_sheet_option_$i'),
+                        leading: const Icon(Icons.queue_music_rounded),
+                        title: Text(o.title),
+                        onTap: () => Navigator.of(context).pop(o),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 自分のプレイリストの名前・説明・公開設定を変える。変えたら true。
+Future<bool> editYtmPlaylistDetails(
+  BuildContext context,
+  WidgetRef ref, {
+  required String playlistId,
+  required YtmCollectionHeader header,
+  String? fallbackTitle,
+}) async {
+  final api = ref.read(ytmPlaylistApiProvider);
+  if (api == null) return false;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final container = _containerOf(context);
+  final oldTitle = header.title ?? fallbackTitle ?? '';
+  final oldDescription = header.description ?? '';
+  final oldPrivacy =
+      YtmPlaylistPrivacy.fromApi(header.privacy) ?? YtmPlaylistPrivacy.private;
+  final draft = await showPlaylistDraftDialog(
+    context,
+    heading: 'プレイリストを編集',
+    confirmLabel: '保存',
+    initialTitle: oldTitle,
+    initialDescription: oldDescription,
+    initialPrivacy: oldPrivacy,
+  );
+  if (draft == null) return false;
+  try {
+    await api.editPlaylistDetails(
+      playlistId,
+      title: draft.title != oldTitle ? draft.title : null,
+      description: draft.description != oldDescription
+          ? draft.description
+          : null,
+      privacy: draft.privacy != oldPrivacy ? draft.privacy : null,
+    );
+    _toast(messenger, 'プレイリストを更新しました');
+    refreshYtmLibrary(container);
+    return true;
+  } catch (e) {
+    DeviceLog.write('playlist', 'edit ui failed kind=${e.runtimeType}');
+    _toast(messenger, 'プレイリストを更新できませんでした');
+    return false;
+  }
+}
+
+/// 確認してから自分のプレイリストを削除する。削除したら true。
+Future<bool> deleteYtmPlaylist(
+  BuildContext context,
+  WidgetRef ref, {
+  required String playlistId,
+  required String title,
+}) async {
+  final api = ref.read(ytmPlaylistApiProvider);
+  if (api == null) return false;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final container = _containerOf(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    useRootNavigator: true,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('プレイリストを削除しますか？'),
+      content: Text('「$title」を YouTube Music から削除します。元に戻せません。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: const Key('playlist_delete_confirm'),
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xFFFF2D55),
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('削除'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  try {
+    await api.deletePlaylist(playlistId);
+    _toast(messenger, '「$title」を削除しました');
+    container
+        .read(ytmCreatedPlaylistsProvider.notifier)
+        .remove(bareYtmPlaylistId(playlistId));
+    refreshYtmLibrary(container);
+    unawaited(
+      container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .unpinBrowseId(ytmPlaylistBrowseId(playlistId)),
+    );
+    return true;
+  } catch (e) {
+    DeviceLog.write('playlist', 'delete ui failed kind=${e.runtimeType}');
+    _toast(messenger, 'プレイリストを削除できませんでした');
+    return false;
+  }
+}

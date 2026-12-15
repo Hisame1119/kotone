@@ -8,6 +8,7 @@ import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
+import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -356,6 +357,21 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     return current.any((t) => quickAccessTrackKey(t) == key);
   }
 
+  /// 削除したプレイリストなど、[browseId] のピンを外す（無ければ何もしない）。
+  Future<void> unpinBrowseId(String browseId) async {
+    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final store = ref.read(ytmQuickAccessStoreProvider);
+    final current = List<YtmTrack>.from(
+      state.asData?.value ?? await store.loadPins(scope),
+    );
+    if (!ref.mounted) return;
+    final before = current.length;
+    current.removeWhere((t) => t.browseId == browseId);
+    if (current.length == before) return;
+    state = AsyncData(List<YtmTrack>.unmodifiable(current));
+    await store.savePins(scope, current);
+  }
+
   /// ピン止め状態を切り替え、上限 9 枠を超えた場合は最も古いピンを押し出して保存する。
   Future<bool> togglePin(YtmTrack track) async {
     final scope = ref.read(authControllerProvider).feedCacheScope;
@@ -391,4 +407,26 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
 final ytmQuickAccessPinsProvider =
     AsyncNotifierProvider<YtmQuickAccessPinsNotifier, List<YtmTrack>>(
       YtmQuickAccessPinsNotifier.new,
+    );
+
+/// プレイリストの作成・編集（本体のクライアントが対応していなければ常に失敗）。
+final ytmPlaylistApiProvider = Provider<YtmPlaylistApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmPlaylistApi ? client as YtmPlaylistApi : null;
+});
+
+/// このアプリで作ったプレイリスト（`VL` の無い ID）。空のプレイリストは公式が
+/// 編集できる見出しを返さないため、作った直後の編集・削除の判定に使う。
+class YtmCreatedPlaylistsNotifier extends Notifier<Set<String>> {
+  @override
+  Set<String> build() => const {};
+
+  void add(String playlistId) => state = {...state, playlistId};
+
+  void remove(String playlistId) => state = {...state}..remove(playlistId);
+}
+
+final ytmCreatedPlaylistsProvider =
+    NotifierProvider<YtmCreatedPlaylistsNotifier, Set<String>>(
+      YtmCreatedPlaylistsNotifier.new,
     );
