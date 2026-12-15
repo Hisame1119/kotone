@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
@@ -1676,6 +1678,124 @@ void main() {
       expect(find.byKey(const Key('artist_name')), findsOneWidget);
       expect(find.byType(FullScreenPlayerScreen), findsNothing);
       expect(find.text('人気曲'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('アーティスト画面では下のタブバーが折りたたんだ形で出て、広げてタブへ移れる', (tester) async {
+      await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+
+      // 最初から折りたたんだ形（丸いボタン）で、ミニプレイヤーはその右隣
+      final subNav = find.byKey(const ValueKey('overlay_subroute_nav'));
+      expect(subNav, findsOneWidget);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_library')), findsNothing);
+      final expandRect = tester.getRect(
+        find.byKey(const Key('nav_bar_expand_btn')),
+      );
+      final miniRect = tester.getRect(
+        find.byKey(const ValueKey('overlay_mini_player')),
+      );
+      expect(miniRect.bottom, closeTo(expandRect.bottom, 1.0));
+
+      // 下へスクロールしても折りたたんだまま。丸いボタンで広げる
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_library')), findsOneWidget);
+      // 広げるとミニプレイヤーはバーの上へ
+      expect(
+        tester
+            .getRect(find.byKey(const ValueKey('overlay_mini_player')))
+            .bottom,
+        lessThan(tester.getRect(subNav).top + 1.0),
+      );
+
+      // 下へスクロールすると、タブ画面と同じく折りたたまれる
+      // （テスト用の画面は短くて実際にはスクロールできないため、画面の中から
+      // 指で下へスクロールしたときの通知を送る）
+      final pageContext = tester.element(find.byKey(const Key('artist_name')));
+      final metrics = FixedScrollMetrics(
+        minScrollExtent: 0,
+        maxScrollExtent: 2000,
+        pixels: 120,
+        viewportDimension: 800,
+        axisDirection: AxisDirection.down,
+        devicePixelRatio: 1,
+      );
+      ScrollUpdateNotification(
+        metrics: metrics,
+        context: pageContext,
+        scrollDelta: 40,
+        dragDetails: DragUpdateDetails(
+          globalPosition: Offset.zero,
+          delta: const Offset(0, -40),
+        ),
+      ).dispatch(pageContext);
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_library')), findsNothing);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+
+      // 広げてライブラリを選ぶと、アーティスト画面を閉じてライブラリへ
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('artist_name')), findsNothing);
+      expect(find.byKey(const Key('library_filter_downloads')), findsOneWidget);
+      expect(find.byKey(const ValueKey('overlay_subroute_nav')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('同じ種類の画面（別のアーティスト）へ移っても、戻っても折りたたんだ形から始まる', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_home')), findsOneWidget);
+
+      // 別のアーティスト画面へ（同じ /artist）
+      final pageContext = tester.element(find.byKey(const Key('artist_name')));
+      unawaited(
+        GoRouter.of(pageContext).push(
+          '/artist',
+          extra: const YtmArtistRouteArgs(
+            browseId: 'UCtestwave',
+            name: 'Testwave',
+          ),
+        ),
+      );
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCguest', 'UCtestwave']);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_home')), findsNothing);
+
+      // 広げてから戻っても、折りたたんだ形から始まる
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_home')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_home')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('別のサブ画面へ移ると、また折りたたんだ形から始まる', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_home')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('collection_header_artist_0')));
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCtestwave']);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_home')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

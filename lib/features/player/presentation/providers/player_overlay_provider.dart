@@ -44,7 +44,8 @@ class PlayerArtworkLayout {
     if (!isMainTabRoute && hasTrack) {
       return floatingNavBottomMargin + miniPlayerHeight + 16.0;
     }
-    return 28.0;
+    // プレイリスト・アーティスト画面は曲が無くても折りたたんだタブバー（丸いボタン）を出す
+    return floatingNavBottomMargin + floatingNavHeight + 16.0;
   }
 
   static double computeMiniBottom({
