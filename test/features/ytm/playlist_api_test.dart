@@ -227,4 +227,186 @@ void main() {
     expect(options.map((o) => o.playlistId), ['LM', 'PLmine']);
     expect(options[1].title, 'Mine');
   });
+
+  test('追加: 応答から追加した行の setVideoId を返す', () async {
+    final s = _setup(
+      creds: _creds,
+      respond: (_) => {
+        'status': 'STATUS_SUCCEEDED',
+        'playlistEditResults': [
+          {
+            'playlistEditVideoAddedResultData': {
+              'videoId': 'v1',
+              'setVideoId': 'SETNEW',
+            },
+          },
+        ],
+      },
+    );
+    expect(await s.client.addToPlaylist('PLabc', 'v1'), 'SETNEW');
+  });
+
+  test('おすすめ: 2 列目の続きを取り、棚の曲と更新用の続きを返す', () async {
+    Map<String, dynamic> row(String id) => {
+      'musicResponsiveListItemRenderer': {
+        'flexColumns': [
+          {
+            'musicResponsiveListItemFlexColumnRenderer': {
+              'text': {
+                'runs': [
+                  {
+                    'text': 'Song $id',
+                    'navigationEndpoint': {
+                      'watchEndpoint': {'videoId': id},
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+    final s = _setup(creds: _creds, respond: (path) => {});
+    // 1 回目: プレイリストの応答（2 列目にセクション一覧の続き）
+    final responses = <Map<String, dynamic>>[
+      {
+        'contents': {
+          'twoColumnBrowseResultsRenderer': {
+            'secondaryContents': {
+              'sectionListRenderer': {
+                'contents': [
+                  {
+                    'musicPlaylistShelfRenderer': {
+                      'contents': [row('p1')],
+                    },
+                  },
+                ],
+                'continuations': [
+                  {
+                    'nextContinuationData': {'continuation': 'SUGTOKEN'},
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        'continuationContents': {
+          'sectionListContinuation': {
+            'contents': [
+              {
+                'musicShelfRenderer': {
+                  'contents': [row('s1'), row('s2')],
+                  'continuations': [
+                    {
+                      'reloadContinuationData': {'continuation': 'RELOAD'},
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    ];
+    var call = 0;
+    final adapter = _Adapter((_) => responses[call++]);
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      credentialsProvider: () => _creds,
+    );
+    final result = await client.fetchPlaylistSuggestions('PLabc');
+    expect(result.tracks.map((t) => t.videoId), ['s1', 's2']);
+    expect(result.reloadToken, 'RELOAD');
+    expect(adapter.requests.first.data['browseId'], 'VLPLabc');
+    expect(adapter.requests.last.data['continuation'], 'SUGTOKEN');
+    expect(s.adapter.requests, isEmpty);
+  });
+
+  test('おすすめの更新: 棚の続き（musicShelfContinuation）を解析する', () {
+    final result = YtmInnerTubeParser.parsePlaylistSuggestions({
+      'continuationContents': {
+        'musicShelfContinuation': {
+          'contents': [
+            {
+              'musicResponsiveListItemRenderer': {
+                'flexColumns': [
+                  {
+                    'musicResponsiveListItemFlexColumnRenderer': {
+                      'text': {
+                        'runs': [
+                          {
+                            'text': 'Again',
+                            'navigationEndpoint': {
+                              'watchEndpoint': {'videoId': 'r1'},
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          'continuations': [
+            {
+              'reloadContinuationData': {'continuation': 'RELOAD2'},
+            },
+          ],
+        },
+      },
+    });
+    expect(result.tracks.single.videoId, 'r1');
+    expect(result.reloadToken, 'RELOAD2');
+  });
+
+  test('プレイリストの曲の棚がある時は、ほかの曲の棚を曲として読まない', () {
+    Map<String, dynamic> row(String id) => {
+      'musicResponsiveListItemRenderer': {
+        'flexColumns': [
+          {
+            'musicResponsiveListItemFlexColumnRenderer': {
+              'text': {
+                'runs': [
+                  {
+                    'text': id,
+                    'navigationEndpoint': {
+                      'watchEndpoint': {'videoId': id},
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    };
+    final tracks = YtmInnerTubeParser.parseBrowseTracks({
+      'contents': {
+        'twoColumnBrowseResultsRenderer': {
+          'secondaryContents': {
+            'sectionListRenderer': {
+              'contents': [
+                {
+                  'musicPlaylistShelfRenderer': {
+                    'contents': [row('p1')],
+                  },
+                },
+                {
+                  'musicShelfRenderer': {
+                    'contents': [row('suggest')],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(tracks.map((t) => t.videoId), ['p1']);
+  });
 }

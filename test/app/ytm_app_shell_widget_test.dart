@@ -1908,6 +1908,186 @@ void main() {
       expect(api.calls.last, 'move:S1:S2');
     });
 
+    Future<({_FakePlaylistApi api, _OwnPlaylistYtmClient client})> openOwn(
+      WidgetTester tester, {
+      bool empty = false,
+    }) async {
+      final api = _FakePlaylistApi();
+      final client = _OwnPlaylistYtmClient(empty: empty);
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: api,
+          ytmClient: client,
+        ),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Neon Album').first);
+      await _pumpFrames(tester, count: 12);
+      return (api: api, client: client);
+    }
+
+    testWidgets('おすすめを＋で追加すると一覧へ移り、別のおすすめに入れ替えられる', (tester) async {
+      final env = await openOwn(tester);
+      expect(env.api.suggestionCalls, 1);
+      final add = find.byKey(const Key('suggestion_add_0'));
+      await tester.ensureVisible(add);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(add);
+      await _pumpFrames(tester, count: 8);
+      expect(env.api.calls, ['add:MPRE_neon:sug_1']);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('collection_item_count')))
+            .data,
+        startsWith('3 曲'),
+      );
+      expect(find.text('おすすめはありません'), findsOneWidget);
+      final refresh = find.byKey(const Key('playlist_suggestions_refresh'));
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await _pumpFrames(tester, count: 6);
+      expect(find.text('Suggested Again'), findsOneWidget);
+      expect(env.client.collectionLoads, 1);
+    });
+
+    testWidgets('おすすめで追加した行も、その場でプレイリストから削除できる', (tester) async {
+      final env = await openOwn(tester);
+      final add = find.byKey(const Key('suggestion_add_0'));
+      await tester.ensureVisible(add);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(add);
+      await _pumpFrames(tester, count: 8);
+      final menus = find.byTooltip('メニュー');
+      await tester.ensureVisible(menus.at(2));
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(menus.at(2));
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 8);
+      expect(env.api.calls.last, 'remove:MPRE_neon:NEW1');
+    });
+
+    testWidgets('送信中は「曲を追加」を押せない', (tester) async {
+      final env = await openOwn(tester);
+      final gate = Completer<void>();
+      env.api.addGate = gate;
+      final add = find.byKey(const Key('suggestion_add_0'));
+      await tester.ensureVisible(add);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(add);
+      await _pumpFrames(tester, count: 4);
+      TextButton addSongButton() => tester.widget<TextButton>(
+        find.ancestor(
+          of: find.text('曲を追加'),
+          matching: find.byWidgetPredicate((w) => w is TextButton),
+        ),
+      );
+      expect(addSongButton().onPressed, isNull);
+      gate.complete();
+      await _pumpFrames(tester, count: 8);
+      expect(addSongButton().onPressed, isNotNull);
+    });
+
+    testWidgets('空の自分のプレイリストでは、おすすめを出す', (tester) async {
+      await openOwn(tester, empty: true);
+      expect(find.text('楽曲が見つかりませんでした'), findsNothing);
+      expect(find.text('Suggested One'), findsOneWidget);
+    });
+
+    testWidgets('曲を追加: 検索結果から続けて 2 曲追加できる', (tester) async {
+      final env = await openOwn(tester);
+      await tester.tap(find.byKey(const Key('collection_add_song')));
+      await _pumpFrames(tester, count: 6);
+      await tester.enterText(
+        find.byKey(const Key('add_song_search_field')),
+        'song',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpFrames(tester, count: 6);
+      for (final i in [0, 1]) {
+        await tester.tap(find.byKey(Key('add_song_result_$i')));
+        await _pumpFrames(tester, count: 6);
+        await tester.tap(find.byKey(const Key('playlist_duplicate_confirm')));
+        await _pumpFrames(tester, count: 6);
+      }
+      expect(env.api.calls, [
+        'add:MPRE_neon:wt_song_1:dup',
+        'add:MPRE_neon:wt_song_2:dup',
+      ]);
+    });
+
+    testWidgets('おすすめの追加に失敗したらおすすめへ戻す', (tester) async {
+      final env = await openOwn(tester);
+      env.api.failAdd = true;
+      final add = find.byKey(const Key('suggestion_add_0'));
+      await tester.ensureVisible(add);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(add);
+      await _pumpFrames(tester, count: 8);
+      expect(find.text('Suggested One'), findsOneWidget);
+      expect(find.text('プレイリストに追加できませんでした'), findsWidgets);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('collection_item_count')))
+            .data,
+        '2 曲 • 7 分',
+      );
+    });
+
+    testWidgets('曲を追加: 検索して＋、入っている曲は確認し、追加したら閉じた時に取り直す', (tester) async {
+      final env = await openOwn(tester);
+      await tester.tap(find.byKey(const Key('collection_add_song')));
+      await _pumpFrames(tester, count: 6);
+      await tester.enterText(
+        find.byKey(const Key('add_song_search_field')),
+        'midnight',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('add_song_result_0')));
+      await _pumpFrames(tester, count: 6);
+      expect(find.text('すでに追加されています'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('playlist_duplicate_confirm')));
+      await _pumpFrames(tester, count: 6);
+      expect(env.api.calls, ['add:MPRE_neon:wt_song_1:dup']);
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester, count: 10);
+      expect(env.client.collectionLoads, 2);
+    });
+
+    testWidgets('曲を追加: 何も追加しなければ取り直さない', (tester) async {
+      final env = await openOwn(tester);
+      await tester.tap(find.byKey(const Key('collection_add_song')));
+      await _pumpFrames(tester, count: 6);
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester, count: 10);
+      expect(env.client.collectionLoads, 1);
+    });
+
+    testWidgets('ミニプレイヤーを出した状態でも、⋮メニューの下の項目を押せる', (tester) async {
+      final previous = WidgetController.hitTestWarningShouldBeFatal;
+      WidgetController.hitTestWarningShouldBeFatal = true;
+      addTearDown(
+        () => WidgetController.hitTestWarningShouldBeFatal = previous,
+      );
+      final env = await openOwn(tester);
+      expect(env.api.calls, isEmpty);
+      // 再生してミニプレイヤーを出す（一覧の曲を再生 → 全画面を閉じる）
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byTooltip('閉じる').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+      await tester.tap(find.byTooltip('メニュー').last);
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('track_menu_go_album')));
+      await _pumpFrames(tester, count: 6);
+    });
+
     testWidgets('未ログインではプレイリストの項目を出さない', (tester) async {
       await tester.pumpWidget(
         _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
@@ -3939,14 +4119,44 @@ class _FakePlaylistApi implements YtmPlaylistApi {
     return 'PLnew';
   }
 
+  bool failAdd = false;
+  Completer<void>? addGate;
+  int _setCounter = 0;
+  int suggestionCalls = 0;
+
   @override
-  Future<void> addToPlaylist(
+  Future<String?> addToPlaylist(
     String playlistId,
     String videoId, {
     bool allowDuplicate = false,
     CancelToken? cancelToken,
-  }) async =>
-      calls.add('add:$playlistId:$videoId${allowDuplicate ? ':dup' : ''}');
+  }) async {
+    calls.add('add:$playlistId:$videoId${allowDuplicate ? ':dup' : ''}');
+    final gate = addGate;
+    if (gate != null) await gate.future;
+    if (failAdd) throw const YtmPlaylistException('add');
+    return 'NEW${++_setCounter}';
+  }
+
+  @override
+  Future<YtmPlaylistSuggestions> fetchPlaylistSuggestions(
+    String playlistId, {
+    String? reloadToken,
+    CancelToken? cancelToken,
+  }) async {
+    suggestionCalls++;
+    return YtmPlaylistSuggestions(
+      tracks: [
+        YtmTrack(
+          videoId: reloadToken == null ? 'sug_1' : 'sug_r',
+          title: reloadToken == null ? 'Suggested One' : 'Suggested Again',
+          artist: 'Sug Artist',
+          durationSeconds: 200,
+        ),
+      ],
+      reloadToken: 'RELOAD',
+    );
+  }
 
   @override
   Future<void> removeFromPlaylist(
@@ -3985,12 +4195,18 @@ class _FakePlaylistApi implements YtmPlaylistApi {
 
 /// 自分のプレイリスト（編集できる見出し）を返すクライアント。
 class _OwnPlaylistYtmClient extends _WidgetTestYtmClient {
+  _OwnPlaylistYtmClient({this.empty = false});
+
+  final bool empty;
+  int collectionLoads = 0;
+
   @override
   Stream<YtmCollectionPage> watchBrowseCollection(
     String browseId, {
     String? params,
     CancelToken? cancelToken,
   }) {
+    collectionLoads++;
     return Stream.value(
       YtmCollectionPage(
         header: const YtmCollectionHeader(
@@ -3999,10 +4215,12 @@ class _OwnPlaylistYtmClient extends _WidgetTestYtmClient {
           isEditable: true,
           privacy: 'PRIVATE',
         ),
-        items: [
-          _WidgetTestYtmClient._song1.copyWith(setVideoId: 'S1'),
-          _WidgetTestYtmClient._song2.copyWith(setVideoId: 'S2'),
-        ],
+        items: empty
+            ? const []
+            : [
+                _WidgetTestYtmClient._song1.copyWith(setVideoId: 'S1'),
+                _WidgetTestYtmClient._song2.copyWith(setVideoId: 'S2'),
+              ],
       ),
     );
   }

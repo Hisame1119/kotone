@@ -230,35 +230,73 @@ Future<void> showAddToPlaylistSheet(
     return;
   }
   if (choice is! YtmPlaylistOption) return;
-  // 公式の応答には「すでに入っているか」が無いので、中身を読んで確かめる。
-  final checking = messenger?.showSnackBar(
-    const SnackBar(
-      content: Text('プレイリストを確認しています…'),
-      duration: Duration(seconds: 15),
-    ),
+  await addTrackToYtmPlaylist(
+    context,
+    container: container,
+    api: api,
+    playlistId: choice.playlistId,
+    playlistTitle: choice.title,
+    track: track,
+    messenger: messenger,
   );
+}
+
+/// 追加の結果。
+enum YtmPlaylistAddOutcome { added, cancelled, failed }
+
+/// 重複を確かめてから [track] を追加する（シート・おすすめ・検索で共通）。
+/// [knownVideoIds] を渡すと、その集合で重複を判定する（画面に読み込み済みの
+/// 曲など）。null なら、そのプレイリストの中身を読んで確かめる。
+/// 追加できたら [onAdded] に追加した行の setVideoId（不明なら null）を渡す。
+Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
+  BuildContext context, {
+  required ProviderContainer container,
+  required YtmPlaylistApi api,
+  required String playlistId,
+  required String playlistTitle,
+  required YtmTrack track,
+  Set<String>? knownVideoIds,
+  void Function(String? setVideoId)? onAdded,
+  bool showSuccessToast = true,
+  ScaffoldMessengerState? messenger,
+}) async {
+  messenger ??= context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
   bool alreadyAdded;
-  try {
-    final items = await container
-        .read(ytmInnerTubeClientProvider)
-        .fetchBrowseTracks(ytmPlaylistBrowseId(choice.playlistId));
-    alreadyAdded = items.any((t) => t.videoId == track.videoId);
-  } catch (e) {
-    // 確かめられなくても追加はできる（重複は画面から削除できる）。
-    DeviceLog.write('playlist', 'duplicate check failed kind=${e.runtimeType}');
-    alreadyAdded = false;
-  } finally {
-    checking?.close();
+  if (knownVideoIds != null) {
+    alreadyAdded = knownVideoIds.contains(track.videoId);
+  } else {
+    // 公式の応答には「すでに入っているか」が無いので、中身を読んで確かめる。
+    final checking = messenger?.showSnackBar(
+      const SnackBar(
+        content: Text('プレイリストを確認しています…'),
+        duration: Duration(seconds: 15),
+      ),
+    );
+    try {
+      final items = await container
+          .read(ytmInnerTubeClientProvider)
+          .fetchBrowseTracks(ytmPlaylistBrowseId(playlistId));
+      alreadyAdded = items.any((t) => t.videoId == track.videoId);
+    } catch (e) {
+      // 確かめられなくても追加はできる（重複は画面から削除できる）。
+      DeviceLog.write(
+        'playlist',
+        'duplicate check failed kind=${e.runtimeType}',
+      );
+      alreadyAdded = false;
+    } finally {
+      checking?.close();
+    }
   }
   if (alreadyAdded) {
     // 確認には画面が要る。離れていたら追加しない（重複を黙って入れない）。
-    if (!context.mounted) return;
+    if (!context.mounted) return YtmPlaylistAddOutcome.cancelled;
     final again = await showDialog<bool>(
       context: context,
       useRootNavigator: true,
       builder: (dialogContext) => AlertDialog(
         title: const Text('すでに追加されています'),
-        content: Text('「${choice.title}」にこの曲はすでにあります。追加しますか？'),
+        content: Text('「$playlistTitle」にこの曲はすでにあります。追加しますか？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -272,18 +310,21 @@ Future<void> showAddToPlaylistSheet(
         ],
       ),
     );
-    if (again != true) return;
+    if (again != true) return YtmPlaylistAddOutcome.cancelled;
   }
   try {
-    await api.addToPlaylist(
-      choice.playlistId,
+    final setVideoId = await api.addToPlaylist(
+      playlistId,
       track.videoId,
       allowDuplicate: alreadyAdded,
     );
-    _toast(messenger, '「${choice.title}」に追加しました');
+    onAdded?.call(setVideoId);
+    if (showSuccessToast) _toast(messenger, '「$playlistTitle」に追加しました');
+    return YtmPlaylistAddOutcome.added;
   } catch (e) {
     DeviceLog.write('playlist', 'add ui failed kind=${e.runtimeType}');
     _toast(messenger, 'プレイリストに追加できませんでした');
+    return YtmPlaylistAddOutcome.failed;
   }
 }
 
