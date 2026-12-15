@@ -37,6 +37,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   bool _isSyncingPage = false;
   int _pageSyncGen = 0;
   double _verticalScrollAccum = 0.0;
+  int _dragTopOverscrollCount = 0;
+  bool _inDragTopOverscroll = false;
 
   @override
   void initState() {
@@ -150,31 +152,71 @@ class _AppShellState extends ConsumerState<AppShell> {
                   FocusManager.instance.primaryFocus?.unfocus();
                 }
                 if (notification.metrics.axis == Axis.vertical) {
-                  if (notification is OverscrollNotification &&
-                      notification.overscroll < -4.0) {
-                    // Android 等のクランプ物理で先頭へ押し戻した反動で展開
-                    _verticalScrollAccum = 0.0;
-                    ref.read(appNavBarCollapsedProvider.notifier).expand();
+                  if (notification is ScrollStartNotification &&
+                      notification.dragDetails != null) {
+                    _dragTopOverscrollCount = 0;
+                    _inDragTopOverscroll = false;
+                  } else if (notification is OverscrollNotification) {
+                    if (notification.overscroll < -2.0) {
+                      if (notification.dragDetails == null) {
+                        // 慣性で上端にぶつかったときに展開
+                        _verticalScrollAccum = 0.0;
+                        ref.read(appNavBarCollapsedProvider.notifier).expand();
+                      } else if (!_inDragTopOverscroll) {
+                        // 指を離さないまま 2 回目のオーバースクロールで必ず展開
+                        _inDragTopOverscroll = true;
+                        _dragTopOverscrollCount++;
+                        if (_dragTopOverscrollCount >= 2) {
+                          _verticalScrollAccum = 0.0;
+                          ref
+                              .read(appNavBarCollapsedProvider.notifier)
+                              .expand();
+                        }
+                      }
+                    }
                   } else if (notification is ScrollUpdateNotification) {
                     final pixels = notification.metrics.pixels;
                     final dy = notification.scrollDelta ?? 0.0;
-                    if (pixels < -8.0 || (pixels <= 0.0 && dy <= -12.0)) {
-                      // iOS のバウンス反動や勢いよく先頭へ戻った動きで展開
-                      _verticalScrollAccum = 0.0;
-                      ref.read(appNavBarCollapsedProvider.notifier).expand();
-                    } else if (notification.dragDetails != null && dy > 0) {
-                      _verticalScrollAccum += dy;
-                      if (_verticalScrollAccum >= 28.0 && pixels > 36.0) {
+                    if (notification.dragDetails == null) {
+                      // 慣性（フリック後）で上端のバウンス領域へ突入した瞬間に展開
+                      // （丁寧に離した後の跳ね戻り dy > 0 では展開しない）
+                      if (pixels < -4.0 && dy < 0) {
                         _verticalScrollAccum = 0.0;
-                        ref
-                            .read(appNavBarCollapsedProvider.notifier)
-                            .setCollapsed(true);
+                        ref.read(appNavBarCollapsedProvider.notifier).expand();
                       }
-                    } else if (dy < 0) {
-                      _verticalScrollAccum = 0.0;
+                    } else {
+                      if (pixels < -6.0) {
+                        if (!_inDragTopOverscroll) {
+                          _inDragTopOverscroll = true;
+                          _dragTopOverscrollCount++;
+                          if (_dragTopOverscrollCount >= 2) {
+                            _verticalScrollAccum = 0.0;
+                            ref
+                                .read(appNavBarCollapsedProvider.notifier)
+                                .expand();
+                          }
+                        }
+                      } else if (pixels >= 0.0) {
+                        if (pixels > 4.0 || dy > 0) {
+                          _inDragTopOverscroll = false;
+                        }
+                        if (dy > 0) {
+                          _verticalScrollAccum += dy;
+                          if (_verticalScrollAccum >= 28.0 && pixels > 36.0) {
+                            _verticalScrollAccum = 0.0;
+                            ref
+                                .read(appNavBarCollapsedProvider.notifier)
+                                .setCollapsed(true);
+                          }
+                        } else if (dy < 0) {
+                          _verticalScrollAccum = 0.0;
+                        }
+                      }
                     }
                   } else if (notification is ScrollEndNotification) {
                     _verticalScrollAccum = 0.0;
+                    _dragTopOverscrollCount = 0;
+                    _inDragTopOverscroll = false;
                   }
                 }
                 return false;
