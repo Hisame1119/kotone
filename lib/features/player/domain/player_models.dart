@@ -74,6 +74,7 @@ class PlayerQueueState {
     this.localRecentTracks = const [],
     this.remoteHistoryIds = const {},
     this.searchHistory = const [],
+    this.autoplayTracks = const [],
   });
 
   final List<YtmTrack> queue;
@@ -101,6 +102,9 @@ class PlayerQueueState {
   /// 取得済みの公式履歴に含まれる videoId（未取得・未ログインなら空）。
   final Set<String> remoteHistoryIds;
   final List<String> searchHistory;
+
+  /// キューの後に自動再生する関連曲（キュー画面で薄く表示）。
+  final List<YtmTrack> autoplayTracks;
 
   YtmTrack? get currentTrack =>
       (currentIndex >= 0 && currentIndex < queue.length)
@@ -160,6 +164,7 @@ class PlayerQueueState {
     List<YtmTrack>? localRecentTracks,
     Set<String>? remoteHistoryIds,
     List<String>? searchHistory,
+    List<YtmTrack>? autoplayTracks,
   }) {
     return PlayerQueueState(
       queue: queue ?? this.queue,
@@ -184,6 +189,7 @@ class PlayerQueueState {
       recentTracks: recentTracks ?? this.recentTracks,
       localRecentTracks: localRecentTracks ?? this.localRecentTracks,
       remoteHistoryIds: remoteHistoryIds ?? this.remoteHistoryIds,
+      autoplayTracks: autoplayTracks ?? this.autoplayTracks,
       searchHistory: searchHistory ?? this.searchHistory,
     );
   }

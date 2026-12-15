@@ -898,13 +898,22 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('queue_clear_upcoming_pill')));
     await _pumpFrames(tester, count: 4);
+    // キューからは消え、自動再生（初期値オン）の関連曲として薄く並ぶ
     expect(
       find.descendant(
         of: find.byKey(const Key('queue_glass_sheet')),
         matching: find.text('Dawn Horizon'),
       ),
-      findsNothing,
+      findsOneWidget,
     );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('queue_autoplay_item_0')),
+        matching: find.text('Dawn Horizon'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('queue_autoplay_switch')), findsOneWidget);
     await tester.tap(find.byTooltip('キューを閉じる'));
     await _pumpFrames(tester, count: 8);
 
@@ -1714,6 +1723,50 @@ void main() {
       await tester.tap(find.byKey(const Key('artist_choice_1')));
       await _pumpFrames(tester, count: 14);
       expect(client.artistCalls, ['UCguest']);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('自動再生', () {
+    testWidgets('キュー画面に関連曲が薄く並び、押すと再生、スイッチで消える', (tester) async {
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), ytmClient: _AutoplayYtmClient()),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 8);
+      final autoItem = find.byKey(
+        const ValueKey<String>('queue_autoplay_item_0'),
+      );
+      await tester.scrollUntilVisible(
+        autoItem,
+        120,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('queue_glass_sheet')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.descendant(of: autoItem, matching: find.text('Auto Song')),
+        findsOneWidget,
+      );
+      final autoplaySwitch = find.byKey(const Key('queue_autoplay_switch'));
+      await tester.ensureVisible(autoplaySwitch);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(autoplaySwitch);
+      await _pumpFrames(tester, count: 6);
+      expect(autoItem, findsNothing);
+      await tester.tap(autoplaySwitch);
+      await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(find.text('Auto Song'));
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.text('Auto Song'));
+      await _pumpFrames(tester, count: 10);
+      expect(_currentVideoId(tester), 'wt_auto_1');
       expect(tester.takeException(), isNull);
     });
   });
@@ -3639,6 +3692,35 @@ class _RefsYtmClient extends _WidgetTestYtmClient {
           isTrackList: true,
         ),
       ],
+    );
+  }
+}
+
+class _AutoplayYtmClient extends _WidgetTestYtmClient {
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async {
+    if (playlistId != null && playlistId.startsWith('RDAMVM')) {
+      return const YtmWatchNextResult(
+        queue: [
+          YtmTrack(
+            videoId: 'wt_auto_1',
+            title: 'Auto Song',
+            artist: 'Auto Artist',
+            durationSeconds: 200,
+          ),
+        ],
+      );
+    }
+    return super.fetchWatchNext(
+      videoId,
+      playlistId: playlistId,
+      params: params,
+      cancelToken: cancelToken,
     );
   }
 }

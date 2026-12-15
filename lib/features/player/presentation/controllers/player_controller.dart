@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -114,6 +115,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 復帰時に公式履歴を取り直すまでの最短間隔（前回の試行から）。
   static const Duration _remoteHistoryResumeInterval = Duration(seconds: 30);
 
+  /// 自動再生の曲を取った種（キュー末尾の videoId）。
+  String? _autoplaySeedId;
+
+  /// 取得に失敗した種（同じ種での取り直しを、最後の曲の終了時まで控える）。
+  String? _autoplayFailedSeed;
+  CancelToken? _autoplayToken;
+  Future<void>? _autoplayInFlight;
+  int _autoplayGeneration = 0;
+
+  /// キューの残りがこの曲数以下になったら自動再生の曲を取る。
+  static const int _autoplayPrefetchRemaining = 2;
+  static const int _maxAutoplayTracks = 25;
+
   /// テスト用の現在時刻。
   @visibleForTesting
   DateTime Function() clock = DateTime.now;
@@ -134,6 +148,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
     ref.listen(playbackHistoryProvider, (_, enabled) {
       if (!enabled) _dropHistorySession();
+    });
+    ref.listen(autoplayProvider, (_, _) => _scheduleAutoplaySync());
+    // キュー・再生位置・リピート・シャッフルが変わったら自動再生を見直す。
+    listenSelf((prev, next) {
+      if (prev == null ||
+          !identical(prev.queue, next.queue) ||
+          prev.currentIndex != next.currentIndex ||
+          prev.repeatMode != next.repeatMode ||
+          prev.shuffle != next.shuffle ||
+          prev.isLoadingRelated != next.isLoadingRelated) {
+        _scheduleAutoplaySync();
+      }
     });
     ref.listen(
       authControllerProvider.select(
@@ -293,6 +319,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _remoteHistoryToken?.cancel('disposed');
     _remoteHistoryToken = null;
     _remoteHistoryInFlight = null;
+    _autoplayGeneration++;
+    _autoplayToken?.cancel('disposed');
+    _autoplayToken = null;
+    _autoplayInFlight = null;
     _endHistorySession();
     _playbackStartWatchdog?.cancel();
     _activeCancelToken?.cancel('disposed');
@@ -697,6 +727,24 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
+    // キューの最後: 自動再生がオンなら関連曲へ続ける（取得中なら待つ）。
+    if (state.currentIndex >= state.queue.length - 1 && _autoplayEligible()) {
+      final generation = _playbackGeneration;
+      if (state.autoplayTracks.isEmpty) {
+        _syncAutoplay(force: true);
+        await _autoplayInFlight;
+      }
+      if (!ref.mounted || generation != _playbackGeneration) return;
+      // 待つ間に同じ曲を最初から再生し直していたら移らない。
+      if (fromCompletion && state.status != PlayerPlaybackStatus.completed) {
+        return;
+      }
+      if (state.autoplayTracks.isNotEmpty && _autoplayEligible()) {
+        await playAutoplayIndex(0);
+        return;
+      }
+    }
+
     final nextIndex = _resolveNextIndex(fromCompletion: fromCompletion);
     if (nextIndex == null) {
       _awaitingInitialPlayback = false;
@@ -714,7 +762,137 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 手動の「次へ」で別の曲に切り替わるか（UI のスワイプ演出判定用・副作用なし）。
   ///
   /// 手動送りは末尾で先頭へ折り返すため、2 曲以上あれば必ず別の曲になる。
-  bool get canSkipToNextTrack => state.queue.length > 1;
+  /// 1 曲だけでも、自動再生の曲があればそこへ進む。
+  bool get canSkipToNextTrack =>
+      state.queue.length > 1 ||
+      ((state.autoplayTracks.isNotEmpty || _autoplayInFlight != null) &&
+          _autoplayEligible());
+
+  /// 自動再生の [index] 番目までをキューの末尾へ移し、その曲を再生する。
+  Future<void> playAutoplayIndex(int index) async {
+    final auto = state.autoplayTracks;
+    if (index < 0 || index >= auto.length) return;
+    final target = auto[index];
+    // 取得後に「次に再生」などでキューへ入った曲は二重に入れない。
+    final inQueue = {for (final t in state.queue) t.videoId};
+    final moving = [
+      for (final t in auto.sublist(0, index + 1))
+        if (!inQueue.contains(t.videoId) || identical(t, target)) t,
+    ];
+    final nextQueue = [
+      for (final t in state.queue)
+        if (t.videoId != target.videoId) t,
+      ...moving,
+    ];
+    // 移した曲が新しい種になる。残りの自動再生の曲はそのまま使う。
+    _autoplaySeedId = moving.last.videoId;
+    state = state.copyWith(autoplayTracks: auto.sublist(index + 1));
+    await playTrack(moving.last, queue: nextQueue, fetchWatchNextContext: true);
+  }
+
+  bool _autoplayEligible() =>
+      ref.read(autoplayProvider) &&
+      state.repeatMode == PlayerRepeatMode.off &&
+      !state.shuffle &&
+      state.queue.isNotEmpty;
+
+  void _scheduleAutoplaySync() {
+    scheduleMicrotask(() {
+      if (ref.mounted) _syncAutoplay();
+    });
+  }
+
+  void _clearAutoplay() {
+    _autoplayGeneration++;
+    _autoplayToken?.cancel('autoplay reset');
+    _autoplayToken = null;
+    _autoplayInFlight = null;
+    _autoplaySeedId = null;
+    if (state.autoplayTracks.isNotEmpty) {
+      state = state.copyWith(autoplayTracks: const []);
+    }
+  }
+
+  /// 自動再生の曲を見直す: 条件を満たさなければ捨て、種（キュー末尾）が
+  /// 変わったら取り直し、残りが少なければ取得する。
+  void _syncAutoplay({bool force = false}) {
+    if (!_autoplayEligible()) {
+      if (_autoplaySeedId != null ||
+          state.autoplayTracks.isNotEmpty ||
+          _autoplayInFlight != null) {
+        _clearAutoplay();
+      }
+      return;
+    }
+    final seed = state.queue.last.videoId;
+    if (_autoplaySeedId != null && _autoplaySeedId != seed) {
+      _clearAutoplay();
+    }
+    final remaining = state.queue.length - 1 - state.currentIndex;
+    if (remaining > _autoplayPrefetchRemaining) return;
+    if (_autoplayInFlight != null) return;
+    // 曲を選んだ直後は watch-next でキューが作り直されるので、それを待つ。
+    if (!force && state.isLoadingRelated) return;
+    if (!force && _autoplayFailedSeed == seed) return;
+    if (state.autoplayTracks.length > _autoplayPrefetchRemaining) return;
+    _autoplaySeedId = seed;
+    _autoplayInFlight = _fetchAutoplay(seed);
+  }
+
+  Future<void> _fetchAutoplay(String seed) async {
+    final generation = _autoplayGeneration;
+    final token = CancelToken();
+    _autoplayToken = token;
+    try {
+      // 保存値がオフなのに起動直後の初期値（オン）で送らないよう待つ。
+      final enabled = await ref
+          .read(autoplayProvider.notifier)
+          .isEnabledAfterLoad();
+      if (!ref.mounted || generation != _autoplayGeneration || !enabled) {
+        return;
+      }
+      final result = await _api.fetchWatchNext(
+        seed,
+        playlistId: 'RDAMVM$seed',
+        cancelToken: token,
+      );
+      if (!ref.mounted || generation != _autoplayGeneration) return;
+      final exclude = {
+        seed,
+        ?state.currentTrack?.videoId,
+        for (final t in state.queue) t.videoId,
+        for (final t in state.autoplayTracks) t.videoId,
+      };
+      final added = [
+        for (final t in result.queue)
+          if (t.isPlayable && exclude.add(t.videoId)) t,
+      ];
+      state = state.copyWith(
+        autoplayTracks: [
+          ...state.autoplayTracks,
+          ...added,
+        ].take(_maxAutoplayTracks).toList(growable: false),
+      );
+      // 新しい曲が無ければ、同じ種での取り直しを控える。
+      _autoplayFailedSeed = added.isEmpty && state.autoplayTracks.isEmpty
+          ? seed
+          : null;
+      DeviceLog.write('autoplay', 'fetched count=${added.length}');
+    } catch (e) {
+      if (generation != _autoplayGeneration ||
+          (e is DioException && CancelToken.isCancel(e))) {
+        return;
+      }
+      _autoplayFailedSeed = seed;
+      final kind = e is DioException ? e.type.name : e.runtimeType.toString();
+      DeviceLog.write('autoplay', 'fetch failed kind=$kind');
+    } finally {
+      if (generation == _autoplayGeneration) {
+        _autoplayInFlight = null;
+        if (identical(_autoplayToken, token)) _autoplayToken = null;
+      }
+    }
+  }
 
   /// 手動の「前へ」が別の曲への切り替えになるか（頭出しになる場合は false）。
   bool get willSkipToPreviousTrack {
