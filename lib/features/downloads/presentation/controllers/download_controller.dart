@@ -61,6 +61,10 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 自動のまとまりの削除・すべて削除で進める番号（更新中の反映を止める）。
   int _smartGeneration = 0;
 
+  /// スマートダウンロードの更新中に削除・取り消しされた曲（反映で入れ直さない）。
+  /// 更新を始めるときに空にする。
+  final Set<String> _removedDuringSmartRefresh = {};
+
   /// 画像を取る作業の番号（まとまりごと）。削除・更新で進める。
   final Map<String, int> _imageJobGen = {};
 
@@ -624,6 +628,7 @@ class DownloadController extends Notifier<DownloadsState> {
     }
     state = state.copyWith(isSmartRefreshing: true);
     final generation = _smartGeneration;
+    _removedDuringSmartRefresh.clear();
 
     try {
       await _withRecordLock(_evictExcessSmartTracks);
@@ -786,9 +791,10 @@ class DownloadController extends Notifier<DownloadsState> {
           // するものでもない曲）は入れ直さない
           final current = [
             for (final t in rec.tracks)
-              if (state.isDownloaded(t.videoId) ||
-                  state.isDownloading(t.videoId) ||
-                  enqueueIds.contains(t.videoId))
+              if (!_removedDuringSmartRefresh.contains(t.videoId) &&
+                  (state.isDownloaded(t.videoId) ||
+                      state.isDownloading(t.videoId) ||
+                      enqueueIds.contains(t.videoId)))
                 t,
           ];
           if (current.isEmpty) continue;
@@ -806,7 +812,9 @@ class DownloadController extends Notifier<DownloadsState> {
           collections: nextCollections,
           smartTrackIds: Set.unmodifiable({
             ...state.smartTrackIds,
-            ...addedSmartIds,
+            ...addedSmartIds.where(
+              (id) => !_removedDuringSmartRefresh.contains(id),
+            ),
           }),
           smartSettings: updatedSettings,
         );
@@ -818,8 +826,13 @@ class DownloadController extends Notifier<DownloadsState> {
       if (appliedIds == null || !ref.mounted) return 0;
 
       var totalAdded = 0;
-      if (toEnqueue.isNotEmpty) {
-        totalAdded = await downloadTracks(toEnqueue);
+      // 更新中に削除・取り消しされた曲は保存し直さない
+      final enqueue = [
+        for (final t in toEnqueue)
+          if (!_removedDuringSmartRefresh.contains(t.videoId)) t,
+      ];
+      if (enqueue.isNotEmpty) {
+        totalAdded = await downloadTracks(enqueue);
       }
       unawaited(_cleanupUnusedImages());
       for (final id in appliedIds) {
@@ -1050,6 +1063,7 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 実行中または待機中のダウンロードをキャンセルする。
   void cancelDownload(String videoId) {
     _cancelledDuringLoad.add(videoId);
+    if (state.isSmartRefreshing) _removedDuringSmartRefresh.add(videoId);
     _pendingQueue.removeWhere((t) => t.videoId == videoId);
     final token = _cancelTokens.remove(videoId);
     if (token != null && !token.isCancelled) {
@@ -1068,6 +1082,7 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 保存済み 1 曲を削除する（単曲の印も外す）。
   Future<void> deleteDownload(String videoId) {
     _deletedDuringLoad.add(videoId);
+    if (state.isSmartRefreshing) _removedDuringSmartRefresh.add(videoId);
     return _withRecordLock(() => _deleteTrackLocked(videoId));
   }
 

@@ -371,6 +371,31 @@ void main() {
     expect(s.isDownloaded('k1') || s.isDownloading('k1'), isFalse);
   });
 
+  test('smart refresh does not re-queue a new candidate removed while it '
+      'was refreshing', () async {
+    final api = _Api()..likedSongs = [_t('n1')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(150);
+
+    // n2 はまだ保存していない新しい候補。選んだ後に削除（取り消し）される
+    api
+      ..likedSongs = [_t('n1'), _t('n2')]
+      ..libraryGate = Completer<void>();
+    final refresh = _dl(c).refreshSmartDownloads();
+    await _settle();
+    await _dl(c).deleteDownload('n2');
+    api.libraryGate!.complete();
+    await refresh;
+    await _settle();
+    final s = _state(c);
+    expect(s.collections['smart:liked']?.trackIds, ['n1']);
+    expect(s.smartTrackIds.contains('n2'), isFalse);
+    expect(s.isDownloaded('n2') || s.isDownloading('n2'), isFalse);
+  });
+
   test('a delete issued before startup loading finishes is not undone by '
       'the load', () async {
     final record = DownloadedCollectionRecord.withTracks(
