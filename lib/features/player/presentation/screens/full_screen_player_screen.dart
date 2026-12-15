@@ -32,6 +32,7 @@ import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../widgets/horizontal_track_swipe.dart';
+import '../widgets/track_artist_album_line.dart';
 
 enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
 
@@ -3076,12 +3077,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                     ),
                               ),
                               const SizedBox(height: 1),
-                              Text(
-                                track.artist.isEmpty
-                                    ? 'YouTube Music'
-                                    : track.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              TrackArtistAlbumLine(
+                                track: track,
                                 style: Theme.of(context).textTheme.bodyMedium
                                     ?.copyWith(
                                       fontSize: 13.5,
@@ -3554,10 +3551,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     bool compactHeight = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
-    final subtitle = [
-      if (track.artist.isNotEmpty) track.artist,
-      if (track.album != null && track.album!.isNotEmpty) track.album!,
-    ].join(' • ');
 
     return SmoothContentSwitcher(
       duration: const Duration(milliseconds: 240),
@@ -3588,10 +3581,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(
-                  subtitle.isEmpty ? 'YouTube Music' : subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                TrackArtistAlbumLine(
+                  track: track,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     fontSize: 15,

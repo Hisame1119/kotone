@@ -10,6 +10,7 @@ import '../features/player/presentation/widgets/player_overlay_host.dart';
 import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
+import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'app_layout.dart';
 import 'app_shell.dart';
 
@@ -67,6 +68,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               return CupertinoPage<void>(
                 key: state.pageKey,
                 child: YtmCollectionScreen(args: args),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/artist',
+            pageBuilder: (context, state) {
+              final args = state.extra is YtmArtistRouteArgs
+                  ? state.extra as YtmArtistRouteArgs
+                  : const YtmArtistRouteArgs(browseId: '', name: 'アーティスト');
+              return CupertinoPage<void>(
+                key: state.pageKey,
+                child: YtmArtistScreen(args: args),
               );
             },
           ),

@@ -201,6 +201,39 @@ void main() {
       expect(tracks, hasLength(100));
     });
 
+    test('一覧画面の流れ: 続きの取得中は未完了、失敗したら完了かつ続きが残る', () async {
+      final adapter = _BrowseAdapter((body) {
+        if (body['continuation'] == null) {
+          return _firstPage(0, 100, token: 'T1');
+        }
+        return DioException(
+          requestOptions: RequestOptions(path: 'browse'),
+          type: DioExceptionType.connectionError,
+        );
+      });
+      final pages = await _client(adapter)
+          .watchBrowseCollection('VLPL1')
+          .toList();
+      expect(pages.first.isComplete, isFalse);
+      expect(pages.last.isComplete, isTrue);
+      expect(pages.last.isTruncated, isTrue);
+      expect(pages.last.items, hasLength(100));
+    });
+
+    test('一覧画面の流れ: 最後まで読めば完了で続きは残らない', () async {
+      final adapter = _BrowseAdapter((body) {
+        return body['continuation'] == null
+            ? _firstPage(0, 100, token: 'T1')
+            : _appendPage(100, 150);
+      });
+      final pages = await _client(adapter)
+          .watchBrowseCollection('VLPL1')
+          .toList();
+      expect(pages.last.isComplete, isTrue);
+      expect(pages.last.isTruncated, isFalse);
+      expect(pages.last.items, hasLength(150));
+    });
+
     test('同じトークンが返り続けても止まる', () async {
       final adapter = _BrowseAdapter((body) {
         return body['continuation'] == null

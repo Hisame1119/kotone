@@ -6,12 +6,87 @@ enum YtmSearchFilter {
   songs(label: '曲', params: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D'),
   videos(label: '動画', params: 'EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D'),
   albums(label: 'アルバム', params: 'EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D'),
+  artists(label: 'アーティスト', params: 'EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D'),
   playlists(label: 'プレイリスト', params: 'EgeKAQQoAEABagoQAxAEEAkQCRAF');
 
   const YtmSearchFilter({required this.label, required this.params});
 
   final String label;
   final String? params;
+}
+
+/// 項目の種類（移動先の振り分けに使う）。
+enum YtmItemType {
+  song,
+  video,
+  album,
+  playlist,
+  artist,
+  unknown;
+
+  static YtmItemType? tryParse(Object? raw) {
+    if (raw is! String) return null;
+    for (final value in values) {
+      if (value.name == raw) return value;
+    }
+    return null;
+  }
+
+  /// browseId の接頭辞から種類を推定する（pageType が無い旧データ用）。
+  static YtmItemType? fromBrowseId(String? browseId) {
+    final id = browseId?.trim() ?? '';
+    if (id.isEmpty) return null;
+    if (id.startsWith('UC') || id.startsWith('MPLAUC')) return artist;
+    if (id.startsWith('MPRE')) return album;
+    if (id.startsWith('VL') || id.startsWith('PL') || id.startsWith('RD')) {
+      return playlist;
+    }
+    return null;
+  }
+}
+
+/// アーティストへの参照（表示名と browseId）。
+class YtmArtistRef {
+  const YtmArtistRef({required this.name, this.browseId});
+
+  /// 壊れた値は null にする。
+  static YtmArtistRef? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final name = raw['name'];
+    if (name is! String || name.trim().isEmpty) return null;
+    final id = raw['browseId'];
+    return YtmArtistRef(
+      name: name.trim(),
+      browseId: id is String && id.trim().isNotEmpty ? id.trim() : null,
+    );
+  }
+
+  final String name;
+  final String? browseId;
+
+  bool get hasPage => browseId?.isNotEmpty ?? false;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    if (browseId != null) 'browseId': browseId,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YtmArtistRef && name == other.name && browseId == other.browseId;
+
+  @override
+  int get hashCode => Object.hash(name, browseId);
+}
+
+bool _artistListEquals(List<YtmArtistRef> a, List<YtmArtistRef> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// YouTube Music の楽曲・アルバム・プレイリスト項目。
@@ -26,10 +101,25 @@ class YtmTrack {
     this.browseId,
     this.playlistId,
     this.subtitle,
+    this._itemType,
+    this.artists = const [],
+    this.albumBrowseId,
+    this.itemCount,
+    this.setVideoId,
   });
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
+    final rawArtists = json['artists'];
+    final albumId = json['albumBrowseId'];
+    final count = json['itemCount'];
     return YtmTrack(
+      itemType: YtmItemType.tryParse(json['itemType']),
+      artists: [
+        if (rawArtists is List)
+          for (final raw in rawArtists) ?YtmArtistRef.tryFromJson(raw),
+      ],
+      albumBrowseId: albumId is String && albumId.isNotEmpty ? albumId : null,
+      itemCount: count is String && count.isNotEmpty ? count : null,
       videoId: (json['videoId'] as String? ?? '').trim(),
       title: (json['title'] as String? ?? '').trim(),
       artist: (json['artist'] as String? ?? '').trim(),
@@ -51,6 +141,27 @@ class YtmTrack {
   final String? browseId;
   final String? playlistId;
   final String? subtitle;
+  final YtmItemType? _itemType;
+
+  /// 曲のアーティスト（複数可）。ID が無い旧データでは空。
+  final List<YtmArtistRef> artists;
+
+  /// 曲が収録されているアルバム（シングル）の browseId。
+  final String? albumBrowseId;
+
+  /// コレクションの曲数の表示文字列（公式が返す時だけ）。
+  final String? itemCount;
+
+  /// プレイリスト内の行 ID（並べ替え・削除用）。一時的な値なので保存しない。
+  final String? setVideoId;
+
+  /// 項目の種類。解析時に分からなかった場合は browseId から推定する。
+  YtmItemType get itemType =>
+      _itemType ??
+      YtmItemType.fromBrowseId(browseId) ??
+      (browseId?.isNotEmpty ?? false ? YtmItemType.unknown : YtmItemType.song);
+
+  bool get isArtist => itemType == YtmItemType.artist;
 
   /// アルバムやプレイリスト等のコレクション参照項目かどうか。
   bool get isCollection => browseId?.isNotEmpty ?? false;
@@ -94,6 +205,10 @@ class YtmTrack {
       if (browseId != null) 'browseId': browseId,
       if (playlistId != null) 'playlistId': playlistId,
       if (subtitle != null) 'subtitle': subtitle,
+      if (_itemType != null) 'itemType': _itemType.name,
+      if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
+      if (albumBrowseId != null) 'albumBrowseId': albumBrowseId,
+      if (itemCount != null) 'itemCount': itemCount,
     };
   }
 
@@ -107,8 +222,18 @@ class YtmTrack {
     String? browseId,
     String? playlistId,
     String? subtitle,
+    YtmItemType? itemType,
+    List<YtmArtistRef>? artists,
+    String? albumBrowseId,
+    String? itemCount,
+    String? setVideoId,
   }) {
     return YtmTrack(
+      itemType: itemType ?? _itemType,
+      artists: artists ?? this.artists,
+      albumBrowseId: albumBrowseId ?? this.albumBrowseId,
+      itemCount: itemCount ?? this.itemCount,
+      setVideoId: setVideoId ?? this.setVideoId,
       videoId: videoId ?? this.videoId,
       title: title ?? this.title,
       artist: artist ?? this.artist,
@@ -134,7 +259,11 @@ class YtmTrack {
           artworkUrl == other.artworkUrl &&
           browseId == other.browseId &&
           playlistId == other.playlistId &&
-          subtitle == other.subtitle;
+          subtitle == other.subtitle &&
+          _itemType == other._itemType &&
+          albumBrowseId == other.albumBrowseId &&
+          itemCount == other.itemCount &&
+          _artistListEquals(artists, other.artists);
 
   @override
   int get hashCode => Object.hash(
@@ -147,6 +276,73 @@ class YtmTrack {
     browseId,
     playlistId,
     subtitle,
+    _itemType,
+    albumBrowseId,
+    itemCount,
+    Object.hashAll(artists),
+  );
+}
+
+/// アルバム・プレイリスト画面の見出し。
+class YtmCollectionHeader {
+  const YtmCollectionHeader({
+    this.title,
+    this.subtitle,
+    this.secondSubtitle,
+    this.description,
+    this.artworkUrl,
+    this.artists = const [],
+    this.isEditable = false,
+    this.privacy,
+  });
+
+  final String? title;
+
+  /// 種類・年など（例「アルバム • 2024」）。
+  final String? subtitle;
+
+  /// 曲数と時間（例「12 曲 • 48 分」）。公式が返す時だけ。
+  final String? secondSubtitle;
+  final String? description;
+  final String? artworkUrl;
+
+  /// 見出しのアーティスト（アルバムの作者）。
+  final List<YtmArtistRef> artists;
+
+  /// 自分のプレイリスト（編集できる見出し）か。
+  final bool isEditable;
+
+  /// 公開設定（PRIVATE / UNLISTED / PUBLIC）。編集できる見出しの時だけ。
+  final String? privacy;
+}
+
+/// アルバム・プレイリスト画面の内容（見出し＋曲／カード）。
+class YtmCollectionPage {
+  const YtmCollectionPage({
+    required this.header,
+    required this.items,
+    this.isComplete = true,
+    this.isTruncated = false,
+  });
+
+  final YtmCollectionHeader header;
+  final List<YtmTrack> items;
+
+  /// 続きの読み込みが終わったか。
+  final bool isComplete;
+
+  /// 続きが残ったまま終えたか（上限・続きの取得失敗・同じ続きの繰り返し）。
+  final bool isTruncated;
+
+  YtmCollectionPage copyWith({
+    List<YtmTrack>? items,
+    bool? isComplete,
+    bool? isTruncated,
+  }) => YtmCollectionPage(
+    header: header,
+    items: items ?? this.items,
+    isComplete: isComplete ?? this.isComplete,
+    isTruncated: isTruncated ?? this.isTruncated,
   );
 }
 
@@ -157,6 +353,7 @@ class YtmShelf {
     required this.items,
     this.browseId,
     this.browseParams,
+    this.isTrackList = false,
   });
 
   factory YtmShelf.fromJson(Map<String, dynamic> json) {
@@ -176,6 +373,7 @@ class YtmShelf {
       items: parsedItems,
       browseId: json['browseId'] as String?,
       browseParams: json['browseParams'] as String?,
+      isTrackList: json['isTrackList'] == true,
     );
   }
 
@@ -184,12 +382,16 @@ class YtmShelf {
   final String? browseId;
   final String? browseParams;
 
+  /// 曲の一覧として表示する棚か（アーティスト画面の人気曲など）。
+  final bool isTrackList;
+
   Map<String, dynamic> toJson() {
     return {
       'title': title,
       'items': [for (final item in items) item.toJson()],
       if (browseId != null) 'browseId': browseId,
       if (browseParams != null) 'browseParams': browseParams,
+      if (isTrackList) 'isTrackList': true,
     };
   }
 
@@ -198,6 +400,7 @@ class YtmShelf {
       identical(this, other) ||
       other is YtmShelf &&
           runtimeType == other.runtimeType &&
+          isTrackList == other.isTrackList &&
           title == other.title &&
           browseId == other.browseId &&
           browseParams == other.browseParams &&
@@ -288,4 +491,35 @@ bool _listEquals<T>(List<T> a, List<T> b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// 再生を始めるための watch エンドポイント（シャッフル・ラジオ）。
+class YtmWatchTarget {
+  const YtmWatchTarget({this.videoId, this.playlistId, this.params});
+
+  final String? videoId;
+  final String? playlistId;
+  final String? params;
+
+  bool get isValid =>
+      (videoId?.isNotEmpty ?? false) || (playlistId?.isNotEmpty ?? false);
+}
+
+/// アーティスト画面の内容。
+class YtmArtistPage {
+  const YtmArtistPage({
+    required this.name,
+    this.artworkUrl,
+    this.description,
+    this.shuffle,
+    this.radio,
+    this.shelves = const [],
+  });
+
+  final String name;
+  final String? artworkUrl;
+  final String? description;
+  final YtmWatchTarget? shuffle;
+  final YtmWatchTarget? radio;
+  final List<YtmShelf> shelves;
 }

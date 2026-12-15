@@ -70,6 +70,7 @@ class YtmInnerTubeParser {
               items: items,
               browseId: _asString(browseEndpoint?['browseId']),
               browseParams: _asString(browseEndpoint?['params']),
+              isTrackList: true,
             ),
           );
         }
@@ -93,6 +94,128 @@ class YtmInnerTubeParser {
   }
 
   /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
+  /// アーティスト画面（`browse` の `UC...`）の見出しと棚を取り出す。
+  static YtmArtistPage parseArtistPage(Map<String, dynamic> json) {
+    final headerMap = _asMap(json['header']);
+    final header =
+        _asMap(headerMap?['musicImmersiveHeaderRenderer']) ??
+        _asMap(headerMap?['musicVisualHeaderRenderer']) ??
+        _asMap(headerMap?['musicHeaderRenderer']);
+    YtmWatchTarget? target(Object? button) {
+      final endpoint = _asMap(
+        _asMap(_asMap(button)?['buttonRenderer'])?['navigationEndpoint'],
+      );
+      final watch =
+          _asMap(endpoint?['watchEndpoint']) ??
+          _asMap(endpoint?['watchPlaylistEndpoint']);
+      if (watch == null) return null;
+      final t = YtmWatchTarget(
+        videoId: _asString(watch['videoId']),
+        playlistId: _asString(watch['playlistId']),
+        params: _asString(watch['params']),
+      );
+      return t.isValid ? t : null;
+    }
+
+    final descriptionShelf = _findDescriptionShelfRecursive(json);
+    return YtmArtistPage(
+      name: _extractText(header?['title'])?.trim() ?? '',
+      artworkUrl:
+          extractBestThumbnailUrl(header?['thumbnail']) ??
+          extractBestThumbnailUrl(header?['foregroundThumbnail']),
+      description:
+          _extractText(_asMap(header?['description']))?.trim() ??
+          _extractText(descriptionShelf?['description'])?.trim(),
+      shuffle: target(header?['playButton']),
+      radio: target(header?['startRadioButton']),
+      shelves: parseBrowseShelves(json),
+    );
+  }
+
+  /// アルバム・プレイリスト画面の見出しを取り出す。
+  static YtmCollectionHeader parseCollectionHeader(Map<String, dynamic> json) {
+    Map<String, dynamic>? responsive;
+    Map<String, dynamic>? editable;
+    final twoColumn = _asMap(
+      _asMap(json['contents'])?['twoColumnBrowseResultsRenderer'],
+    );
+    for (final tab in _asList(twoColumn?['tabs'])) {
+      final contents = _asList(
+        _asMap(
+          _asMap(
+            _asMap(_asMap(tab)?['tabRenderer'])?['content'],
+          )?['sectionListRenderer'],
+        )?['contents'],
+      );
+      for (final item in contents) {
+        final map = _asMap(item);
+        responsive ??= _asMap(map?['musicResponsiveHeaderRenderer']);
+        final edit = _asMap(map?['musicEditablePlaylistDetailHeaderRenderer']);
+        if (edit != null) {
+          editable ??= edit;
+          responsive ??= _asMap(
+            _asMap(edit['header'])?['musicResponsiveHeaderRenderer'],
+          );
+        }
+      }
+    }
+    final headerMap = _asMap(json['header']);
+    final legacyEditable = _asMap(
+      headerMap?['musicEditablePlaylistDetailHeaderRenderer'],
+    );
+    editable ??= legacyEditable;
+    final detail =
+        _asMap(headerMap?['musicDetailHeaderRenderer']) ??
+        _asMap(_asMap(legacyEditable?['header'])?['musicDetailHeaderRenderer']);
+    final source = responsive ?? detail;
+    if (source == null) return const YtmCollectionHeader();
+
+    final privacy = _asString(
+      _asMap(
+        _asMap(editable?['editHeader'])?['musicPlaylistEditHeaderRenderer'],
+      )?['privacy'],
+    );
+    final descriptionShelf = _asMap(
+      _asMap(source['description'])?['musicDescriptionShelfRenderer'],
+    );
+    final artistsSource = responsive != null
+        ? responsive['straplineTextOne']
+        : detail?['subtitle'];
+    return YtmCollectionHeader(
+      title: _extractText(source['title'])?.trim(),
+      subtitle: _extractText(source['subtitle'])?.trim(),
+      secondSubtitle: _extractText(source['secondSubtitle'])?.trim(),
+      description:
+          _extractText(descriptionShelf?['description'])?.trim() ??
+          _extractText(source['description'])?.trim(),
+      artworkUrl: extractBestThumbnailUrl(source['thumbnail']),
+      artists: _collectRunRefs([artistsSource]).artists,
+      isEditable: editable != null,
+      privacy: privacy,
+    );
+  }
+
+  /// アルバム画面の曲に、開いたアルバムとその見出しのアーティストを補う。
+  static List<YtmTrack> applyCollectionContext(
+    List<YtmTrack> tracks, {
+    required String browseId,
+    required YtmCollectionHeader header,
+  }) {
+    final isAlbum = YtmItemType.fromBrowseId(browseId) == YtmItemType.album;
+    if (!isAlbum) return tracks;
+    return [
+      for (final t in tracks)
+        if (t.isCollection)
+          t
+        else
+          t.copyWith(
+            albumBrowseId: t.albumBrowseId ?? browseId,
+            album: t.album ?? header.title,
+            artists: t.artists.isEmpty ? header.artists : null,
+          ),
+    ];
+  }
+
   static List<YtmTrack> parseBrowseTracks(Map<String, dynamic> json) {
     String? headerAlbumTitle;
     String? headerArtist;
@@ -141,6 +264,12 @@ class YtmInnerTubeParser {
     for (final section in sections) {
       final map = _asMap(section);
       if (map == null) continue;
+      // アーティスト画面の「もっと見る」はカードのグリッドで返る。
+      final grid = _asMap(map['gridRenderer']);
+      if (grid != null) {
+        tracks.addAll(_parseShelfItems(grid['items']));
+        continue;
+      }
       final shelf =
           _asMap(map['musicShelfRenderer']) ??
           _asMap(map['musicPlaylistShelfRenderer']);
@@ -297,12 +426,69 @@ class YtmInnerTubeParser {
     for (final section in sections) {
       final map = _asMap(section);
       if (map == null) continue;
+      // 「すべて」の一番上の結果（アーティスト・アルバム・曲のカード）
+      final card = _asMap(map['musicCardShelfRenderer']);
+      if (card != null) {
+        final top = _parseTopResultCard(card);
+        if (top != null) results.add(top);
+        results.addAll(_parseShelfItems(card['contents']));
+        continue;
+      }
       final shelf = _asMap(map['musicShelfRenderer']);
       if (shelf == null) continue;
       results.addAll(_parseShelfItems(shelf['contents']));
     }
 
-    return results;
+    final seen = <String>{};
+    return [
+      for (final r in results)
+        if (seen.add(r.isCollection ? 'b:${r.browseId}' : 'v:${r.videoId}')) r,
+    ];
+  }
+
+  static YtmTrack? _parseTopResultCard(Map<String, dynamic> card) {
+    final title = _extractText(card['title'])?.trim() ?? '';
+    if (title.isEmpty) return null;
+    final titleRun = _asMap(
+      _asList(_asMap(card['title'])?['runs']).firstOrNull,
+    );
+    final nav =
+        _asMap(titleRun?['navigationEndpoint']) ?? _asMap(card['onTap']);
+    final browse = _asMap(nav?['browseEndpoint']);
+    final watch = _asMap(nav?['watchEndpoint']);
+    final subtitleRuns = _extractRunsList(card['subtitle']);
+    final meta = _parseMetadataTokens(subtitleRuns);
+    final refs = _collectRunRefs([card['subtitle']]);
+    final artwork = extractBestThumbnailUrl(card['thumbnail']);
+    final browseId = _asString(browse?['browseId']);
+    if (browseId != null && browseId.isNotEmpty) {
+      final type = _itemTypeOfBrowse(browse);
+      return YtmTrack(
+        videoId: '',
+        title: title,
+        artist: type == YtmItemType.artist ? '' : meta.artist,
+        artworkUrl: artwork,
+        browseId: browseId,
+        subtitle: subtitleRuns.join(''),
+        itemType: type,
+        artists: refs.artists,
+      );
+    }
+    final videoId = _asString(watch?['videoId']) ?? '';
+    if (videoId.isEmpty) return null;
+    return YtmTrack(
+      videoId: videoId,
+      title: title,
+      artist: meta.artist,
+      album: meta.album,
+      durationSeconds: meta.durationSeconds,
+      artworkUrl: artwork,
+      playlistId: _asString(watch?['playlistId']),
+      subtitle: subtitleRuns.join(''),
+      itemType: _itemTypeOfWatch(watch),
+      artists: refs.artists,
+      albumBrowseId: refs.albumBrowseId,
+    );
   }
 
   /// `next` レスポンスから再生キューと Lyrics/Related の browseId を抽出する。
@@ -930,6 +1116,16 @@ class YtmInnerTubeParser {
     final artworkUrl = extractBestThumbnailUrl(
       item['thumbnail'] ?? item['thumbnailRenderer'],
     );
+    // プレイリストの行ではアルバムが 3 列目にあるため、2 列目以降を全て見る。
+    final refs = _collectRunRefs([
+      for (var i = 1; i < flexColumns.length; i++)
+        _asMap(
+          _asMap(flexColumns[i])?['musicResponsiveListItemFlexColumnRenderer'],
+        )?['text'],
+    ]);
+    final setVideoId = _asString(
+      _asMap(item['playlistItemData'])?['playlistSetVideoId'],
+    );
 
     return YtmTrack(
       videoId: videoId,
@@ -941,6 +1137,13 @@ class YtmInnerTubeParser {
       browseId: browseId,
       playlistId: playlistId,
       subtitle: subtitleRuns.join(''),
+      itemType: isCollectionItem
+          ? _itemTypeOfBrowse(browseEndpoint)
+          : _itemTypeOfWatch(col0Watch ?? overlayWatch ?? navWatch),
+      artists: refs.artists,
+      albumBrowseId: refs.albumBrowseId,
+      itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
+      setVideoId: setVideoId,
     );
   }
 
@@ -992,6 +1195,7 @@ class YtmInnerTubeParser {
     final artworkUrl = extractBestThumbnailUrl(
       item['thumbnailRenderer'] ?? item['thumbnail'],
     );
+    final refs = _collectRunRefs([item['subtitle']]);
 
     return YtmTrack(
       videoId: videoId,
@@ -1003,6 +1207,14 @@ class YtmInnerTubeParser {
       browseId: browseId,
       playlistId: playlistId,
       subtitle: subtitleRuns.join(''),
+      itemType: isCollectionItem
+          ? _itemTypeOfBrowse(browseEndpoint)
+          : (videoId.isEmpty
+                ? YtmItemType.playlist
+                : _itemTypeOfWatch(navWatch ?? overlayWatch)),
+      artists: refs.artists,
+      albumBrowseId: refs.albumBrowseId,
+      itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
     );
   }
 
@@ -1032,6 +1244,12 @@ class YtmInnerTubeParser {
       )?['playlistId'],
     );
 
+    final refs = _collectRunRefs([
+      _extractRunsList(panel['longBylineText']).isNotEmpty
+          ? panel['longBylineText']
+          : panel['shortBylineText'],
+    ]);
+
     return YtmTrack(
       videoId: videoId,
       title: title,
@@ -1041,7 +1259,100 @@ class YtmInnerTubeParser {
       artworkUrl: artworkUrl,
       playlistId: playlistId,
       subtitle: bylineRuns.join(''),
+      itemType: _itemTypeOfWatch(
+        _asMap(_asMap(panel['navigationEndpoint'])?['watchEndpoint']),
+      ),
+      artists: refs.artists,
+      albumBrowseId: refs.albumBrowseId,
     );
+  }
+
+  /// browseEndpoint の pageType から項目の種類を判定する（無ければ接頭辞）。
+  static YtmItemType _itemTypeOfBrowse(Map<String, dynamic>? browseEndpoint) {
+    final pageType = _pageTypeOf(browseEndpoint);
+    switch (pageType) {
+      case 'MUSIC_PAGE_TYPE_ARTIST':
+      case 'MUSIC_PAGE_TYPE_USER_CHANNEL':
+      case 'MUSIC_PAGE_TYPE_LIBRARY_ARTIST':
+        return YtmItemType.artist;
+      case 'MUSIC_PAGE_TYPE_ALBUM':
+      case 'MUSIC_PAGE_TYPE_AUDIOBOOK':
+        return YtmItemType.album;
+      case 'MUSIC_PAGE_TYPE_PLAYLIST':
+        return YtmItemType.playlist;
+    }
+    return YtmItemType.fromBrowseId(_asString(browseEndpoint?['browseId'])) ??
+        YtmItemType.unknown;
+  }
+
+  static String? _pageTypeOf(Map<String, dynamic>? browseEndpoint) {
+    return _asString(
+      _asMap(
+        _asMap(
+          browseEndpoint?['browseEndpointContextSupportedConfigs'],
+        )?['browseEndpointContextMusicConfig'],
+      )?['pageType'],
+    );
+  }
+
+  /// watchEndpoint の musicVideoType から曲か動画かを判定する。
+  static YtmItemType? _itemTypeOfWatch(Map<String, dynamic>? watchEndpoint) {
+    final type = _asString(
+      _asMap(
+        _asMap(
+          watchEndpoint?['watchEndpointMusicSupportedConfigs'],
+        )?['watchEndpointMusicConfig'],
+      )?['musicVideoType'],
+    );
+    if (type == null) return null;
+    return type == 'MUSIC_VIDEO_TYPE_ATV'
+        ? YtmItemType.song
+        : YtmItemType.video;
+  }
+
+  /// テキストの run からアーティスト（複数）とアルバムへのリンクを集める。
+  static ({List<YtmArtistRef> artists, String? albumBrowseId}) _collectRunRefs(
+    List<dynamic> textObjs,
+  ) {
+    final artists = <YtmArtistRef>[];
+    String? albumBrowseId;
+    for (final textObj in textObjs) {
+      for (final rawRun in _asList(_asMap(textObj)?['runs'])) {
+        final run = _asMap(rawRun);
+        final text = _asString(run?['text'])?.trim() ?? '';
+        final browse = _asMap(
+          _asMap(run?['navigationEndpoint'])?['browseEndpoint'],
+        );
+        final id = _asString(browse?['browseId'])?.trim() ?? '';
+        if (text.isEmpty || id.isEmpty) continue;
+        switch (_itemTypeOfBrowse(browse)) {
+          case YtmItemType.artist:
+            if (!artists.any((a) => a.browseId == id)) {
+              artists.add(YtmArtistRef(name: text, browseId: id));
+            }
+          case YtmItemType.album:
+            albumBrowseId ??= id;
+          default:
+            break;
+        }
+      }
+    }
+    return (artists: artists, albumBrowseId: albumBrowseId);
+  }
+
+  static final RegExp _itemCountPattern = RegExp(
+    r'^\d[\d,.]*\s*(曲|本の動画|件|songs?|tracks?|videos?|episodes?)$',
+    caseSensitive: false,
+  );
+
+  /// カードの副題から曲数の表示（例「12 曲」）を取り出す。
+  static String? _itemCountOf(List<String> subtitleRuns) {
+    for (final segment
+        in subtitleRuns.join('').split(RegExp(r'\s*[•·・|]\s*'))) {
+      final token = segment.trim();
+      if (_itemCountPattern.hasMatch(token)) return token;
+    }
+    return null;
   }
 
   static _ParsedMetadata _parseMetadataTokens(

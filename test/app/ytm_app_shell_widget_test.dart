@@ -96,6 +96,7 @@ class _WidgetTestYtmClient implements YtmApiClient {
   Future<YtmWatchNextResult> fetchWatchNext(
     String videoId, {
     String? playlistId,
+    String? params,
     CancelToken? cancelToken,
   }) async {
     return const YtmWatchNextResult(
@@ -167,6 +168,26 @@ class _WidgetTestYtmClient implements YtmApiClient {
       YtmShelf(title: '保存済みプレイリスト', items: [_song1]),
     ];
   }
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) =>
+      watchBrowseTracks(browseId, params: params, cancelToken: cancelToken).map(
+        (items) => YtmCollectionPage(
+          header: const YtmCollectionHeader(),
+          items: items,
+          isComplete: false,
+        ),
+      );
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const YtmArtistPage(name: 'Test Artist');
 
   @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({
@@ -1584,6 +1605,118 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('アーティスト・アルバムへの移動', () {
+    Future<_RefsYtmClient> openPlayer(WidgetTester tester) async {
+      final client = _RefsYtmClient();
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), ytmClient: client),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      return client;
+    }
+
+    testWidgets('全画面プレイヤーのアーティスト名を押すと全画面を閉じてアーティスト画面へ', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCguest']);
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(find.text('人気曲'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('アルバム名でアルバム画面へ、見出しの曲数とアーティストのリンク', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _pumpFrames(tester, count: 14);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('collection_item_count')))
+            .data,
+        '2 曲 • 7 分',
+      );
+      await tester.tap(find.byKey(const Key('collection_header_artist_0')));
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCtestwave']);
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('押している間に再生位置の更新で作り直されてもタップが通る', (tester) async {
+      final backend = MockAudioBackend();
+      final client = _RefsYtmClient();
+      await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 12);
+      final range = find.textRange.ofSubstring('Guest').evaluate().first;
+      final boxes = range.renderObject.getBoxesForSelection(
+        TextSelection(
+          baseOffset: range.textRange.start,
+          extentOffset: range.textRange.end,
+        ),
+      );
+      final center = range.renderObject.localToGlobal(
+        boxes.first.toRect().center,
+      );
+      final gesture = await tester.startGesture(center);
+      // 押している最中に再生位置が進み、全画面プレイヤーが作り直される
+      for (var i = 1; i <= 4; i++) {
+        backend.simulatePosition(i * 300);
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await gesture.up();
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCguest']);
+    });
+
+    testWidgets('アーティストのカードはアーティスト画面へ', (tester) async {
+      final client = _RefsYtmClient();
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), ytmClient: client),
+      );
+      await _pumpFrames(tester);
+      await tester.ensureVisible(find.text('Card Artist'));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Card Artist'));
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCcard']);
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+    });
+
+    testWidgets('補完しても移動先が無い曲は案内を出す', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _pumpFrames(tester, count: 14);
+      // 2 曲目（Dawn Horizon）は watch-next にも ID が無い
+      await tester.tap(find.byTooltip('メニュー').at(1));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('track_menu_go_artist')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.text('移動先が見つかりませんでした'), findsOneWidget);
+      expect(client.artistCalls, isEmpty);
+    });
+
+    testWidgets('⋮メニューの「アーティストに移動」は複数いれば選ぶ', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byTooltip('メニュー').first);
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('track_menu_go_artist')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('artist_choice_1')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('artist_choice_1')));
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCguest']);
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   group('何も再生していない時のミニプレイヤー', () {
     testWidgets('端末内の最後の曲を出し、再生ボタンで再生が始まる', (tester) async {
@@ -3423,6 +3556,90 @@ class _DelayedAuthCredentialStore implements AuthCredentialStore {
   @override
   Future<void> clear() async {
     creds = null;
+  }
+}
+
+const _refsSong1 = YtmTrack(
+  videoId: 'wt_song_1',
+  title: 'Midnight Velocity',
+  artist: 'TestWave、Guest',
+  album: 'SynthEP',
+  durationSeconds: 190,
+  artists: [
+    YtmArtistRef(name: 'TestWave', browseId: 'UCtestwave'),
+    YtmArtistRef(name: 'Guest', browseId: 'UCguest'),
+  ],
+  albumBrowseId: 'MPREb_synth',
+);
+
+class _RefsYtmClient extends _WidgetTestYtmClient {
+  final List<String> artistCalls = [];
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => const [
+    YtmShelf(
+      title: 'クイックピック',
+      items: [_WidgetTestYtmClient._song1, _WidgetTestYtmClient._song2],
+    ),
+    YtmShelf(
+      title: 'おすすめのアーティスト',
+      items: [
+        YtmTrack(
+          videoId: '',
+          title: 'Card Artist',
+          artist: '',
+          browseId: 'UCcard',
+          itemType: YtmItemType.artist,
+        ),
+      ],
+    ),
+  ];
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async => const YtmWatchNextResult(
+    queue: [_refsSong1, _WidgetTestYtmClient._song2],
+    lyricsBrowseId: 'MPLYt_wt',
+    relatedBrowseId: 'MPTRt_wt',
+  );
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) => Stream.value(
+    const YtmCollectionPage(
+      header: YtmCollectionHeader(
+        title: 'SynthEP',
+        subtitle: 'アルバム • 2024',
+        secondSubtitle: '2 曲 • 7 分',
+        artists: [YtmArtistRef(name: 'TestWave', browseId: 'UCtestwave')],
+      ),
+      items: [_refsSong1, _WidgetTestYtmClient._song2],
+    ),
+  );
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async {
+    artistCalls.add(browseId);
+    return YtmArtistPage(
+      name: browseId == 'UCguest' ? 'Guest' : 'TestWave',
+      shelves: const [
+        YtmShelf(
+          title: '人気曲',
+          items: [_WidgetTestYtmClient._song2],
+          isTrackList: true,
+        ),
+      ],
+    );
   }
 }
 

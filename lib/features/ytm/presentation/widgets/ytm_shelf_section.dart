@@ -117,7 +117,7 @@ class YtmShelfSection extends ConsumerWidget {
                 return StaggeredFadeSlide(
                   index: index,
                   beginOffset: const Offset(0.06, 0),
-                  child: _ShelfCarouselCard(
+                  child: YtmShelfCard(
                     item: item,
                     queueContext: playableItems,
                     openPlayerOnPlay: openPlayerOnPlay,
@@ -132,8 +132,10 @@ class YtmShelfSection extends ConsumerWidget {
   }
 }
 
-class _ShelfCarouselCard extends ConsumerStatefulWidget {
-  const _ShelfCarouselCard({
+/// 棚・グリッドで使うカード（曲・アルバム・プレイリスト・アーティスト）。
+class YtmShelfCard extends ConsumerStatefulWidget {
+  const YtmShelfCard({
+    super.key,
     required this.item,
     required this.queueContext,
     required this.openPlayerOnPlay,
@@ -146,10 +148,10 @@ class _ShelfCarouselCard extends ConsumerStatefulWidget {
   final VoidCallback? onTrackPlayed;
 
   @override
-  ConsumerState<_ShelfCarouselCard> createState() => _ShelfCarouselCardState();
+  ConsumerState<YtmShelfCard> createState() => YtmShelfCardState();
 }
 
-class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
+class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
   final Object _heroTag = Object();
   final GlobalKey _artworkKey = GlobalKey();
 
@@ -166,15 +168,17 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
     final isCurrent = item.isPlayable && currentVideoId == item.videoId;
-    final sub = item.artist.isNotEmpty
-        ? item.artist
-        : (item.subtitle?.trim() ?? '');
+    final sub = ytmCardSubtitle(item);
+    // アーティストは丸いアイコンで出す（公式と同じ）。
+    final radius = BorderRadius.circular(item.isArtist ? 67 : 12);
 
     final artwork = YtmArtwork(
       artworkUrl: item.artworkUrl,
       size: 134,
-      borderRadius: BorderRadius.circular(12),
-      fallbackIcon: item.isCollection
+      borderRadius: radius,
+      fallbackIcon: item.isArtist
+          ? Icons.person_rounded
+          : item.isCollection
           ? Icons.album_rounded
           : Icons.music_note_rounded,
     );
@@ -194,6 +198,7 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
                   artworkUrl: item.artworkUrl,
                   subtitle: sub,
                   heroTag: _heroTag,
+                  itemType: item.itemType,
                 ),
               );
               return;
@@ -240,7 +245,7 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.52),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: radius,
                             ),
                             child: const Center(
                               child: Icon(
@@ -293,4 +298,14 @@ class _ShelfCarouselCardState extends ConsumerState<_ShelfCarouselCard> {
       ),
     );
   }
+}
+
+/// カードの副題。コレクションは公式が返す曲数を添える（重複しない時だけ）。
+String ytmCardSubtitle(YtmTrack item) {
+  final base = item.artist.isNotEmpty
+      ? item.artist
+      : (item.subtitle?.trim() ?? '');
+  final count = item.itemCount;
+  if (count == null || base.contains(count)) return base;
+  return base.isEmpty ? count : '$base • $count';
 }

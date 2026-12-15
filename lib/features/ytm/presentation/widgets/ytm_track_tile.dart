@@ -13,6 +13,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_track_navigation.dart';
 
 enum _TrackMenuAction {
   playNext,
@@ -20,6 +21,8 @@ enum _TrackMenuAction {
   toggleLike,
   toggleDownload,
   toggleQuickPin,
+  goToArtist,
+  goToAlbum,
 }
 
 /// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
@@ -298,6 +301,31 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ],
                     ),
                   ),
+                  const PopupMenuItem(
+                    key: Key('track_menu_go_artist'),
+                    value: _TrackMenuAction.goToArtist,
+                    child: Row(
+                      children: [
+                        Icon(Icons.person_rounded, size: 20),
+                        SizedBox(width: 10),
+                        Text('アーティストに移動'),
+                      ],
+                    ),
+                  ),
+                  // 動画にはアルバムが無い（ID がある時だけ出す）
+                  if (track.itemType != YtmItemType.video ||
+                      track.albumBrowseId != null)
+                    const PopupMenuItem(
+                      key: Key('track_menu_go_album'),
+                      value: _TrackMenuAction.goToAlbum,
+                      child: Row(
+                        children: [
+                          Icon(Icons.album_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('アルバムに移動'),
+                        ],
+                      ),
+                    ),
                 ],
               )
             else if (track.isCollection)
@@ -317,6 +345,16 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
       if (track.album != null && track.album!.isNotEmpty) track.album!,
       if (track.formattedDuration != null) track.formattedDuration!,
     ];
+    final count = track.itemCount;
+    if (count != null && !parts.contains(count)) {
+      final base = parts.isNotEmpty
+          ? parts.join(' • ')
+          : (track.subtitle?.trim() ?? '');
+      if (!base.contains(count)) {
+        return base.isEmpty ? count : '$base • $count';
+      }
+      return base;
+    }
     if (parts.isNotEmpty) {
       return parts.join(' • ');
     }
@@ -334,6 +372,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
           artworkUrl: track.artworkUrl,
           subtitle: subtitleText,
           heroTag: _heroTag,
+          itemType: track.itemType,
         ),
       );
       return;
@@ -377,6 +416,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         unawaited(
           ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track),
         );
+      case _TrackMenuAction.goToArtist:
+        unawaited(goToTrackArtist(context, ref, track));
+      case _TrackMenuAction.goToAlbum:
+        unawaited(goToTrackAlbum(context, ref, track));
     }
   }
 }
