@@ -107,12 +107,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _selectTab(int index) {
-    if (index == 1) {
-      ref.read(searchTabFocusTriggerProvider.notifier).trigger();
-    } else {
-      ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
-      FocusManager.instance.primaryFocus?.unfocus();
-    }
+    ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
+    FocusManager.instance.primaryFocus?.unfocus();
     if (index != widget.targetTabIndex &&
         index >= 0 &&
         index < _tabPaths.length) {

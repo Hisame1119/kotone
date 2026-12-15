@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
+
 import '../../../../core/diagnostics/device_log.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -87,34 +89,29 @@ Future<void> goToTrackArtist(
   }
   final target = artists.length == 1
       ? artists.single
-      : await showModalBottomSheet<YtmArtistRef>(
+      : await showLiquidGlassSheet<YtmArtistRef>(
           context: context,
-          // ミニプレイヤー・ナビの下に隠れないよう最前面に出す。
-          useRootNavigator: true,
-          showDragHandle: true,
-          builder: (sheetContext) => SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'アーティストを選択',
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
+          builder: (sheetContext) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'アーティストを選択',
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                for (var i = 0; i < artists.length; i++)
-                  ListTile(
-                    key: Key('artist_choice_$i'),
-                    leading: const Icon(Icons.person_rounded),
-                    title: Text(artists[i].name),
-                    onTap: () => Navigator.of(sheetContext).pop(artists[i]),
-                  ),
-              ],
-            ),
+              ),
+              for (var i = 0; i < artists.length; i++)
+                ListTile(
+                  key: Key('artist_choice_$i'),
+                  leading: const Icon(Icons.person_rounded),
+                  title: Text(artists[i].name),
+                  onTap: () => Navigator.of(sheetContext).pop(artists[i]),
+                ),
+            ],
           ),
         );
   if (target == null || !context.mounted) return;

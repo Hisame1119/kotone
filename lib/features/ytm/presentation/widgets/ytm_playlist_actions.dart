@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/ui_glass.dart';
+
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_playlist_api.dart';
@@ -217,11 +219,8 @@ Future<void> showAddToPlaylistSheet(
   if (api == null || track.videoId.isEmpty) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final container = _containerOf(context);
-  final choice = await showModalBottomSheet<Object>(
+  final choice = await showLiquidGlassSheet<Object>(
     context: context,
-    useRootNavigator: true,
-    showDragHandle: true,
-    isScrollControlled: true,
     builder: (_) => _AddToPlaylistSheet(api: api, videoId: track.videoId),
   );
   if (!context.mounted || choice == null) return;

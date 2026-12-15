@@ -1413,8 +1413,15 @@ void main() {
         return tester.widget<TextField>(finder).focusNode;
       }
 
-      // 検索タブ押下で入力欄にフォーカスが入り、左上戻るボタンが表示されること
+      // 下部ナビの検索タブ押下では自動フォーカスしないこと
       await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 8);
+      expect(searchFieldFocus()?.hasFocus, isFalse);
+
+      // ホームへ戻ってヘッダーの検索アイコンを押すと自動でフォーカスが入ること
+      await tester.tap(find.byKey(const Key('nav_tab_home')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('home_search_btn')));
       await _pumpFrames(tester, count: 8);
       expect(searchFieldFocus()?.hasFocus, isTrue);
       expect(find.byKey(const Key('search_back_button')), findsOneWidget);
@@ -1467,7 +1474,7 @@ void main() {
       expect(searchFieldFocus()?.hasFocus, isFalse);
 
       // 再度検索フォーカス中に設定画面へ push したらフォーカスが外れること
-      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await tester.tap(find.byKey(const Key('home_search_btn')));
       await _pumpFrames(tester, count: 8);
       expect(searchFieldFocus()?.hasFocus, isTrue);
 
