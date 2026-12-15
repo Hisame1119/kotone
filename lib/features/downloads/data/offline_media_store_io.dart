@@ -47,6 +47,8 @@ class IoOfflineMediaStore implements OfflineMediaStore {
         .create(recursive: true);
     await Directory('${root.path}${Platform.pathSeparator}lyrics')
         .create(recursive: true);
+    await Directory('${root.path}${Platform.pathSeparator}images')
+        .create(recursive: true);
     _rootDir = root;
     return root;
   }
@@ -93,6 +95,27 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   File _lyricsFile(Directory root, String videoId) => File(
     '${root.path}${Platform.pathSeparator}lyrics${Platform.pathSeparator}${_safeId(videoId)}.json',
   );
+
+  /// 画像のファイル名はキーを base64url にしたもの（キーへ戻せるように）。
+  File _imageFile(Directory root, String key) {
+    final encoded = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
+    return File(
+      '${root.path}${Platform.pathSeparator}images${Platform.pathSeparator}$encoded.img',
+    );
+  }
+
+  static String? _imageKeyFromFileName(String name) {
+    if (!name.endsWith('.img')) return null;
+    var encoded = name.substring(0, name.length - 4);
+    while (encoded.length % 4 != 0) {
+      encoded += '=';
+    }
+    try {
+      return utf8.decode(base64Url.decode(encoded));
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<Map<String, DownloadedTrackRecord>> _loadIndex() {
     final cached = _cachedIndex;
@@ -292,11 +315,58 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   }
 
   @override
+  Future<void> saveImage(String key, Uint8List bytes, String mimeType) {
+    return _serialized(() async {
+      final root = await _ensureRootDir();
+      final target = _imageFile(root, key);
+      final tmp = File('${target.path}.tmp');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+    });
+  }
+
+  @override
+  Future<String?> resolveImageUrl(String key) async {
+    final root = await _ensureRootDir();
+    final file = _imageFile(root, key);
+    if (!await file.exists()) return null;
+    return Uri.file(file.path).toString();
+  }
+
+  @override
+  Future<void> deleteImage(String key) {
+    return _serialized(() async {
+      final root = await _ensureRootDir();
+      final file = _imageFile(root, key);
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+    });
+  }
+
+  @override
+  Future<List<String>> listImageKeys() async {
+    final root = await _ensureRootDir();
+    final dir = Directory('${root.path}${Platform.pathSeparator}images');
+    if (!await dir.exists()) return const [];
+    final keys = <String>[];
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty
+          ? ''
+          : entity.uri.pathSegments.last;
+      final key = _imageKeyFromFileName(name);
+      if (key != null) keys.add(key);
+    }
+    return keys;
+  }
+
+  @override
   Future<void> clearAll() {
     return _serialized(() async {
       final index = await _loadIndex();
       final root = await _ensureRootDir();
-      for (final subName in const ['audio', 'artwork', 'lyrics']) {
+      for (final subName in const ['audio', 'artwork', 'lyrics', 'images']) {
         final dir = Directory('${root.path}${Platform.pathSeparator}$subName');
         try {
           if (await dir.exists()) {

@@ -317,6 +317,7 @@ class YtmCollectionHeader {
     this.artists = const [],
     this.isEditable = false,
     this.privacy,
+    this.audioPlaylistId,
   });
 
   final String? title;
@@ -337,6 +338,9 @@ class YtmCollectionHeader {
 
   /// 公開設定（PRIVATE / UNLISTED / PUBLIC）。編集できる見出しの時だけ。
   final String? privacy;
+
+  /// アルバムの再生リスト ID（`OLAK5uy_…`）。ライブラリへの保存に使う。
+  final String? audioPlaylistId;
 }
 
 /// アルバム・プレイリスト画面の内容（見出し＋曲／カード）。

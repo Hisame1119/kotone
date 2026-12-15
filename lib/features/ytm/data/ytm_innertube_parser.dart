@@ -518,7 +518,37 @@ class YtmInnerTubeParser {
       artists: _collectRunRefs([artistsSource]).artists,
       isEditable: editable != null && editHeader != null,
       privacy: privacy,
+      audioPlaylistId: _extractAudioPlaylistId(source, json),
     );
+  }
+
+  /// アルバムの再生リスト ID（`OLAK5uy_…`）を、見出しの再生ボタンから、
+  /// 無ければ microformat の正規 URL の `list=` から取り出す。
+  static String? _extractAudioPlaylistId(
+    Map<String, dynamic> header,
+    Map<String, dynamic> json,
+  ) {
+    bool isAudioPlaylist(String? id) => id != null && id.startsWith('OLAK5uy_');
+    for (final button in _asList(header['buttons'])) {
+      final play = _asMap(_asMap(button)?['musicPlayButtonRenderer']);
+      final endpoint = _asMap(play?['playNavigationEndpoint']);
+      final id =
+          _asString(
+            _asMap(endpoint?['watchPlaylistEndpoint'])?['playlistId'],
+          ) ??
+          _asString(_asMap(endpoint?['watchEndpoint'])?['playlistId']);
+      if (isAudioPlaylist(id)) return id;
+    }
+    final canonical = _asString(
+      _asMap(
+        _asMap(json['microformat'])?['microformatDataRenderer'],
+      )?['urlCanonical'],
+    );
+    if (canonical != null) {
+      final id = Uri.tryParse(canonical)?.queryParameters['list'];
+      if (isAudioPlaylist(id)) return id;
+    }
+    return null;
   }
 
   /// アルバム画面の曲に、開いたアルバムとその見出しのアーティストを補う。

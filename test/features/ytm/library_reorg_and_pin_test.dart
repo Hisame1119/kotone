@@ -17,6 +17,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_ove
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
@@ -383,6 +384,44 @@ void main() {
       expect(adapter.requests, hasLength(2));
       expect(adapter.requests[0].path, contains('youtubei/v1/feedback'));
       expect((adapter.requests[0].data as Map)['feedbackTokens'], ['TOK_PIN']);
+    });
+  });
+
+  group('YtmInnerTubeClient.setCollectionSavedToLibrary', () {
+    test('like/like・like/removelike に playlistId を送り、失敗の応答は例外にする', () async {
+      var fail = false;
+      final adapter = _StubAdapter((options) async {
+        if (fail) {
+          return _jsonResponse({
+            'error': {'code': 400},
+          });
+        }
+        return _jsonResponse({'responseContext': <String, dynamic>{}});
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = YtmInnerTubeClient(
+        dio: dio,
+        isWeb: false,
+        credentialsProvider: () => _validCreds,
+      );
+
+      await client.setCollectionSavedToLibrary('VLPL_MY', saved: true);
+      await client.setCollectionSavedToLibrary('OLAK5uy_x', saved: false);
+      expect(adapter.requests[0].path, contains('like/like'));
+      expect(adapter.requests[1].path, contains('like/removelike'));
+      Map<String, dynamic> bodyOf(RequestOptions o) => o.data is String
+          ? jsonDecode(o.data as String) as Map<String, dynamic>
+          : Map<String, dynamic>.from(o.data as Map);
+      expect(bodyOf(adapter.requests[0])['target'], {'playlistId': 'PL_MY'});
+      expect(bodyOf(adapter.requests[1])['target'], {
+        'playlistId': 'OLAK5uy_x',
+      });
+
+      fail = true;
+      await expectLater(
+        client.setCollectionSavedToLibrary('VLPL_MY', saved: true),
+        throwsA(isA<YtmPlaylistException>()),
+      );
     });
   });
 

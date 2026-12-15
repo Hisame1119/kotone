@@ -2828,11 +2828,14 @@ void main() {
       expect(find.text('Neon Album'), findsWidgets);
       await tester.tap(find.text('Neon Album').first);
       await _pumpFrames(tester, count: 8);
+      // 保存したまとまりは、プレイリストと同じ画面で開く
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
       expect(find.text('Midnight Velocity'), findsWidgets);
       expect(find.text('Dawn Horizon'), findsWidgets);
-      // シートを閉じる
-      await tester.binding.handlePopRoute();
-      await _pumpFrames(tester, count: 6);
+      // ignore: avoid_print
+      await tester.tap(find.byTooltip('戻る'));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(YtmCollectionScreen), findsNothing);
 
       // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
@@ -4271,6 +4274,17 @@ class _AutoplayYtmClient extends _WidgetTestYtmClient {
 class _FakePlaylistApi implements YtmPlaylistApi {
   final List<String> calls = [];
   bool failRemove = false;
+  bool failLibrary = false;
+
+  @override
+  Future<void> setCollectionSavedToLibrary(
+    String playlistId, {
+    required bool saved,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add('${saved ? 'librarySave' : 'libraryRemove'}:$playlistId');
+    if (failLibrary) throw const YtmPlaylistException('library_save');
+  }
 
   @override
   Future<List<YtmPlaylistOption>> fetchAddToPlaylistOptions(

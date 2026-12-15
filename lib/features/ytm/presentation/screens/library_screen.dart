@@ -9,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+
+import 'package:go_router/go_router.dart';
+
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -19,7 +22,10 @@ import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import '../screens/ytm_collection_screen.dart';
 import '../widgets/account_settings_button.dart';
+import '../widgets/library_collection_menu.dart';
+import '../widgets/library_collection_row.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
@@ -214,17 +220,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     }
   }
 
-  void _playSongs(List<YtmTrack> songs, {bool shuffle = false}) {
-    final playable = [
-      for (final s in songs)
-        if (s.isPlayable) s,
-    ];
-    if (playable.isEmpty) return;
-    final queue = shuffle ? ([...playable]..shuffle()) : playable;
-    unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
-    ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
-  }
-
   Future<void> _onCreatePlaylistPressed() async {
     final created = await createYtmPlaylist(context, ref);
     if (created == null || !mounted) return;
@@ -241,31 +236,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _openHistoryScreen() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const _LibraryHistoryScreen()),
-    );
-  }
-
-  Future<void> _togglePin(YtmTrack item) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final wasPinned = ref
-        .read(ytmQuickAccessPinsProvider.notifier)
-        .isPinned(item);
-    final nowPinned = await ref
-        .read(ytmQuickAccessPinsProvider.notifier)
-        .togglePin(item);
-    if (!mounted) return;
-    if (nowPinned == wasPinned) {
-      messenger?.showSnackBar(const SnackBar(content: Text('ピン止めの同期に失敗しました')));
-      return;
-    }
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(
-          nowPinned
-              ? '「${item.title}」をピン止めしました'
-              : '「${item.title}」のピン止めを解除しました',
-        ),
-        duration: const Duration(seconds: 2),
-      ),
     );
   }
 
@@ -469,7 +439,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             if (t.isPlayable) t,
                         ],
                         pinnedKeys: pinnedKeys,
-                        onLongPressPin: _togglePin,
                       )
                     else
                       for (final item in sortedRemoteItems)
@@ -482,7 +451,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           isPinned: pinnedKeys.contains(
                             quickAccessTrackKey(item),
                           ),
-                          onTogglePin: _togglePin,
                         ),
                   ],
                 ],
@@ -759,8 +727,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               return [
                 _DownloadedCollectionGrid(
                   groups: groups,
-                  onOpenGroup: (group) =>
-                      _showDownloadedCollectionSheet(context, group),
+                  pinnedKeys: pinnedKeys,
+                  onOpenGroup: _openDownloadedGroup,
+                  onMenu: _openDownloadedGroupMenu,
                 ),
               ];
             }
@@ -768,7 +737,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               for (final group in groups)
                 _DownloadedCollectionRow(
                   group: group,
-                  onTap: () => _showDownloadedCollectionSheet(context, group),
+                  isPinned:
+                      group.pinKey != null && pinnedKeys.contains(group.pinKey),
+                  onTap: () => _openDownloadedGroup(group),
+                  onMenu: (anchor, at) =>
+                      _openDownloadedGroupMenu(anchor, group, at),
                 ),
             ];
           }(),
@@ -914,12 +887,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           downloadingCount++;
         }
       }
-      if (members.isEmpty && downloadingCount == 0) continue;
+      // 曲の情報を持つ手動のまとまりは、保存済みの曲が無くても出す（開ける）
+      if (members.isEmpty && downloadingCount == 0 && !col.isPersistentManual) {
+        continue;
+      }
       for (final m in members) {
         claimedIds.add(m.videoId);
       }
-      String? artUrl;
+      String? artUrl = downloadsState.offlineCollectionImageUrlFor(col.id);
       for (final member in members) {
+        if (artUrl != null) break;
         final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
         if (offline != null && offline.isNotEmpty) {
           artUrl = offline;
@@ -951,8 +928,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           isSmart: col.isSmart,
           isDownloading: downloadingCount > 0,
           totalExpectedCount: members.length + downloadingCount,
-          browseId: col.id.startsWith('smart:') ? null : col.id,
+          browseId: col.browseId.isEmpty ? null : col.browseId,
+          recordId: col.id,
           artworkUrl: artUrl,
+          onlineArtworkUrl: col.artworkUrl,
           tracks: List.unmodifiable(members),
         ),
       );
@@ -1047,185 +1026,54 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     return groups;
   }
 
-  Future<void> _showDownloadedCollectionSheet(
-    BuildContext context,
-    _DownloadedCollectionGroup initialGroup,
-  ) async {
-    final initialIds = initialGroup.tracks.map((t) => t.videoId).toSet();
-    await showLiquidGlassSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return Consumer(
-          builder: (context, ref, _) {
-            final downloads = ref.watch(downloadControllerProvider);
-            final liveTracks = [
-              for (final track in initialGroup.tracks)
-                if (downloads.isDownloaded(track.videoId) &&
-                    initialIds.contains(track.videoId))
-                  track,
-            ];
-            final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
-            final typeLabel = initialGroup.isPlaylist ? 'プレイリスト' : 'アルバム';
-            final subtitle = initialGroup.artist.isNotEmpty
-                ? '$typeLabel • ${initialGroup.artist} • ${liveTracks.length}曲'
-                : '$typeLabel • ${liveTracks.length}曲';
-            return ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxHeight),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
-                      child: Row(
-                        children: [
-                          _DownloadedCollectionArtwork(
-                            group: initialGroup,
-                            size: 56,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  initialGroup.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleMedium
-                                      ?.copyWith(fontWeight: FontWeight.w700),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (initialGroup.browseId != null)
-                            IconButton(
-                              tooltip: initialGroup.isPlaylist
-                                  ? 'オンラインのプレイリストを開く'
-                                  : 'オンラインのアルバムを開く',
-                              icon: const Icon(
-                                Icons.open_in_new_rounded,
-                                size: 20,
-                              ),
-                              onPressed: () {
-                                Navigator.of(sheetContext).pop();
-                                unawaited(
-                                  showYtmBrowseSheet(
-                                    this.context,
-                                    title: initialGroup.title,
-                                    browseId: initialGroup.browseId!,
-                                    artworkUrl: initialGroup.artworkUrl,
-                                    subtitle: initialGroup.artist,
-                                    itemType: initialGroup.isPlaylist
-                                        ? YtmItemType.playlist
-                                        : YtmItemType.album,
-                                  ),
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (liveTracks.isNotEmpty)
-                      _buildPlayShufflePills(liveTracks),
-                    if (liveTracks.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(16, 12, 16, 20),
-                        child: Text(
-                          'ダウンロード済みの楽曲はありません',
-                          style: TextStyle(fontSize: 13, color: Colors.white60),
-                        ),
-                      )
-                    else
-                      Flexible(
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.only(bottom: 12),
-                          itemCount: liveTracks.length,
-                          itemBuilder: (context, index) {
-                            return YtmTrackTile(
-                              track: liveTracks[index],
-                              queueContext: liveTracks,
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+  /// 保存したまとまりを、プレイリストと同じ画面で開く。
+  void _openDownloadedGroup(_DownloadedCollectionGroup group) {
+    unawaited(
+      context.push(
+        '/browse',
+        extra: YtmCollectionRouteArgs(
+          title: group.title,
+          browseId: group.browseId ?? '',
+          artworkUrl: group.onlineArtworkUrl ?? group.artworkUrl,
+          subtitle: group.artist.isEmpty ? null : group.artist,
+          isPlaylist: group.isPlaylist,
+          downloadedCollectionId: group.recordId,
+          downloadedTrackIds: group.recordId == null
+              ? [for (final t in group.tracks) t.videoId]
+              : null,
+        ),
+      ),
     );
   }
 
-  Widget _buildPlayShufflePills(List<YtmTrack> tracks) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Tooltip(
-              message: 'すべて再生',
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.14),
-                  foregroundColor: Colors.white,
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                ),
-                onPressed: () => _playSongs(tracks),
-                icon: const Icon(
-                  Icons.play_arrow_rounded,
-                  size: 20,
-                  color: Color(0xFFFF2D55),
-                ),
-                label: const Text(
-                  '再生',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Tooltip(
-              message: 'シャッフル再生',
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white.withValues(alpha: 0.14),
-                  foregroundColor: Colors.white,
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                ),
-                onPressed: () => _playSongs(tracks, shuffle: true),
-                icon: const Icon(
-                  Icons.shuffle_rounded,
-                  size: 18,
-                  color: Color(0xFFFF2D55),
-                ),
-                label: const Text(
-                  'シャッフル',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-          ),
-        ],
+  void _openDownloadedGroupMenu(
+    BuildContext anchor,
+    _DownloadedCollectionGroup group,
+    Offset? at,
+  ) {
+    final isAuto =
+        group.isSmart || group.recordId == null || group.browseId == null;
+    final target = LibraryCollectionTarget(
+      kind: isAuto
+          ? LibraryCollectionKind.auto
+          : (group.isPlaylist
+                ? LibraryCollectionKind.playlist
+                : LibraryCollectionKind.album),
+      title: group.title,
+      browseId: isAuto ? '' : (group.browseId ?? ''),
+      subtitle: group.artist.isEmpty ? null : group.artist,
+      artworkUrl: group.onlineArtworkUrl ?? group.artworkUrl,
+      downloadedCollectionId: group.recordId,
+      localTrackIds: [for (final t in group.tracks) t.videoId],
+      fromDownloads: true,
+      isSmart: group.isSmart,
+    );
+    unawaited(
+      showLibraryCollectionMenu(
+        anchor,
+        ref,
+        target,
+        position: libraryMenuPositionFor(anchor, at: at),
       ),
     );
   }
@@ -1242,72 +1090,72 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 }
 
-/// ライブラリ一覧の 1 行（ピン止め中バッジ・長押し／コレクション用ピン止めボタン付き）。
-class _LibraryItemRow extends StatelessWidget {
+/// 部品の画面上の位置（iPad の共有シートの基準に使う）。
+Rect? _globalRectOf(BuildContext context) {
+  final box = context.findRenderObject() as RenderBox?;
+  if (box == null || !box.hasSize) return null;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// ライブラリ一覧の 1 行。まとまりは右端が 3 点のボタン、曲は曲の 3 点メニュー。
+/// どちらも長押しで同じメニューを開く。
+class _LibraryItemRow extends ConsumerWidget {
   const _LibraryItemRow({
     required this.item,
     required this.queueContext,
     required this.isPinned,
-    required this.onTogglePin,
   });
 
   final YtmTrack item;
   final List<YtmTrack> queueContext;
   final bool isPinned;
-  final ValueChanged<YtmTrack> onTogglePin;
 
   @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onLongPress: () => onTogglePin(item),
-      child: Stack(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: YtmTrackTile(track: item, queueContext: queueContext),
-              ),
-              if (item.isCollection)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: IconButton(
-                    tooltip: isPinned ? 'ピン止めを解除' : 'ピン止め',
-                    onPressed: () => onTogglePin(item),
-                    icon: Icon(
-                      isPinned
-                          ? Icons.push_pin_rounded
-                          : Icons.push_pin_outlined,
-                      size: 19,
-                      color: isPinned
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.48),
-                    ),
-                  ),
-                ),
-            ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (item.isCollection) {
+      final subtitle = ytmTrackSubtitle(item);
+      return LibraryCollectionRow(
+        title: item.title,
+        subtitle: subtitle,
+        isPinned: isPinned,
+        artwork: YtmArtwork(
+          artworkUrl: item.artworkUrl,
+          size: 52,
+          fallbackIcon: item.isArtist
+              ? Icons.person_rounded
+              : Icons.album_rounded,
+        ),
+        onTap: () => unawaited(
+          showYtmBrowseSheet(
+            context,
+            title: item.title,
+            browseId: item.browseId!,
+            artworkUrl: item.artworkUrl,
+            subtitle: subtitle,
+            itemType: item.itemType,
           ),
-          if (isPinned)
-            Positioned(
-              left: 12,
-              top: 4,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.push_pin_rounded,
-                    size: 11,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+        ),
+        onMenu: (anchor, at) => unawaited(
+          showLibraryCollectionMenu(
+            anchor,
+            ref,
+            LibraryCollectionTarget.fromLibraryItem(item),
+            position: libraryMenuPositionFor(anchor, at: at),
+            shareOrigin: _globalRectOf(anchor),
+          ),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        YtmTrackTile(
+          track: item,
+          queueContext: queueContext,
+          openMenuOnLongPress: true,
+        ),
+        if (isPinned)
+          const Positioned(left: 12, top: 4, child: LibraryPinBadge(size: 11)),
+      ],
     );
   }
 }
@@ -1366,13 +1214,11 @@ class _LibraryArtworkGrid extends StatelessWidget {
     required this.tracks,
     required this.queueContext,
     required this.pinnedKeys,
-    required this.onLongPressPin,
   });
 
   final List<YtmTrack> tracks;
   final List<YtmTrack> queueContext;
   final Set<String> pinnedKeys;
-  final ValueChanged<YtmTrack> onLongPressPin;
 
   @override
   Widget build(BuildContext context) {
@@ -1407,7 +1253,6 @@ class _LibraryArtworkGrid extends StatelessWidget {
                 queueContext: queueContext,
                 artworkSize: math.max(80.0, tileWidth),
                 isPinned: pinnedKeys.contains(quickAccessTrackKey(track)),
-                onLongPress: () => onLongPressPin(track),
               );
             },
           ),
@@ -1423,14 +1268,12 @@ class _LibraryGridCard extends ConsumerStatefulWidget {
     required this.queueContext,
     required this.artworkSize,
     required this.isPinned,
-    required this.onLongPress,
   });
 
   final YtmTrack track;
   final List<YtmTrack> queueContext;
   final double artworkSize;
   final bool isPinned;
-  final VoidCallback onLongPress;
 
   @override
   ConsumerState<_LibraryGridCard> createState() => _LibraryGridCardState();
@@ -1447,6 +1290,67 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
     return topLeft & renderBox.size;
   }
 
+  void _openMenu(BuildContext anchor, Offset? at) {
+    final track = widget.track;
+    final position = libraryMenuPositionFor(anchor, at: at);
+    if (track.isCollection) {
+      unawaited(
+        showLibraryCollectionMenu(
+          anchor,
+          ref,
+          LibraryCollectionTarget.fromLibraryItem(track),
+          position: position,
+          shareOrigin: _globalRectOf(anchor),
+        ),
+      );
+    } else if (track.isPlayable) {
+      unawaited(showYtmTrackMenu(anchor, ref, track, position: position));
+    }
+  }
+
+  void _onTap() {
+    final track = widget.track;
+    final subtitle = track.artist.isNotEmpty
+        ? track.artist
+        : (track.subtitle ?? '');
+    if (track.isCollection && track.browseId != null) {
+      unawaited(
+        showYtmBrowseSheet(
+          context,
+          title: track.title,
+          browseId: track.browseId!,
+          artworkUrl: track.artworkUrl,
+          subtitle: subtitle,
+          itemType: track.itemType,
+        ),
+      );
+      return;
+    }
+    if (!track.isPlayable) return;
+    final effectiveQueue = widget.queueContext.isNotEmpty
+        ? widget.queueContext
+        : [track];
+    final startIndex = effectiveQueue.indexWhere(
+      (t) => t.videoId == track.videoId,
+    );
+    unawaited(
+      ref
+          .read(playerControllerProvider.notifier)
+          .playQueue(
+            effectiveQueue,
+            initialIndex: startIndex >= 0 ? startIndex : 0,
+          ),
+    );
+    final sourceRect = _measureArtworkRect();
+    ref
+        .read(playerOverlayControllerProvider)
+        .expand(
+          fromArtworkRect: sourceRect,
+          fromRadius: 10.0,
+          showLyrics: false,
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final track = widget.track;
@@ -1455,109 +1359,28 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
         : (track.subtitle ?? '');
     final offlineArtUrl = ref.watch(
       downloadControllerProvider.select(
-        (s) => s.offlineArtworkUrlFor(track.videoId),
+        (s) => s.offlineTrackImageUrlFor(track.videoId),
       ),
     );
-    final artwork = YtmArtwork(
-      artworkUrl: offlineArtUrl ?? track.artworkUrl,
-      size: widget.artworkSize,
-      borderRadius: BorderRadius.circular(
-        track.isArtist ? widget.artworkSize / 2 : 10,
-      ),
-      fallbackIcon: track.isArtist
-          ? Icons.person_rounded
-          : (track.isCollection
-                ? Icons.album_rounded
-                : Icons.music_note_rounded),
-    );
-
-    return TactileScaleTap(
-      pressedScale: 0.96,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onLongPress: widget.onLongPress,
-        onTap: () {
-          if (track.isCollection && track.browseId != null) {
-            unawaited(
-              showYtmBrowseSheet(
-                context,
-                title: track.title,
-                browseId: track.browseId!,
-                artworkUrl: track.artworkUrl,
-                subtitle: subtitle,
-                itemType: track.itemType,
-              ),
-            );
-            return;
-          }
-          if (!track.isPlayable) return;
-          final effectiveQueue = widget.queueContext.isNotEmpty
-              ? widget.queueContext
-              : [track];
-          final startIndex = effectiveQueue.indexWhere(
-            (t) => t.videoId == track.videoId,
-          );
-          unawaited(
-            ref
-                .read(playerControllerProvider.notifier)
-                .playQueue(
-                  effectiveQueue,
-                  initialIndex: startIndex >= 0 ? startIndex : 0,
-                ),
-          );
-          final sourceRect = _measureArtworkRect();
-          ref
-              .read(playerOverlayControllerProvider)
-              .expand(
-                fromArtworkRect: sourceRect,
-                fromRadius: 10.0,
-                showLyrics: false,
-              );
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                KeyedSubtree(key: _artworkKey, child: artwork),
-                if (widget.isPinned)
-                  Positioned(
-                    top: 6,
-                    left: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.68),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.push_pin_rounded,
-                        size: 13,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              track.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(fontWeight: FontWeight.w700, color: Colors.white),
-            ),
-            if (subtitle.isNotEmpty)
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
-              ),
-          ],
+    return LibraryGridCard(
+      artworkKey: _artworkKey,
+      artwork: YtmArtwork(
+        artworkUrl: offlineArtUrl ?? track.artworkUrl,
+        size: widget.artworkSize,
+        borderRadius: BorderRadius.circular(
+          track.isArtist ? widget.artworkSize / 2 : 10,
         ),
+        fallbackIcon: track.isArtist
+            ? Icons.person_rounded
+            : (track.isCollection
+                  ? Icons.album_rounded
+                  : Icons.music_note_rounded),
       ),
+      title: track.title,
+      subtitle: subtitle,
+      isPinned: widget.isPinned,
+      onTap: _onTap,
+      onLongPressAt: _openMenu,
     );
   }
 }
@@ -1575,6 +1398,8 @@ class _DownloadedCollectionGroup {
     this.totalExpectedCount,
     this.browseId,
     this.artworkUrl,
+    this.recordId,
+    this.onlineArtworkUrl,
   });
 
   final String key;
@@ -1589,7 +1414,18 @@ class _DownloadedCollectionGroup {
   final String? artworkUrl;
   final List<YtmTrack> tracks;
 
+  /// 保存の記録の ID（記録の無い自動のまとまりは null）。
+  final String? recordId;
+
+  /// 本家の画像の URL（オンラインで開くとき・ピン止めに使う）。
+  final String? onlineArtworkUrl;
+
   int get displayCount => totalExpectedCount ?? tracks.length;
+
+  /// ピン止めのキー（本家にある手動のまとまりだけ。自動のまとまりは対象外）。
+  String? get pinKey => recordId != null && browseId != null && !isSmart
+      ? 'b:$browseId:$title'
+      : null;
 }
 
 class _DownloadedCollectionArtwork extends StatelessWidget {
@@ -1688,83 +1524,47 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
   }
 }
 
+String _downloadedGroupTypeLabel(_DownloadedCollectionGroup group) =>
+    group.isAutoDownloadedSongs
+    ? '自動プレイリスト'
+    : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+
+IconData _downloadedGroupMark(_DownloadedCollectionGroup group) =>
+    group.isSmart ? Icons.auto_awesome_outlined : Icons.check_circle_rounded;
+
+/// 「ダウンロード」タブの 1 行（ライブラリのまとまりの行と同じ見た目）。
 class _DownloadedCollectionRow extends StatelessWidget {
-  const _DownloadedCollectionRow({required this.group, required this.onTap});
+  const _DownloadedCollectionRow({
+    required this.group,
+    required this.isPinned,
+    required this.onTap,
+    required this.onMenu,
+  });
 
   final _DownloadedCollectionGroup group;
+  final bool isPinned;
   final VoidCallback onTap;
+  final void Function(BuildContext anchor, Offset? at) onMenu;
 
   @override
   Widget build(BuildContext context) {
-    final typeLabel = group.isAutoDownloadedSongs
-        ? '自動プレイリスト'
-        : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+    final typeLabel = _downloadedGroupTypeLabel(group);
     final subtitle = group.artist.isNotEmpty
         ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
         : '$typeLabel • ${group.displayCount}曲';
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            _DownloadedCollectionArtwork(
-              group: group,
-              size: 52,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    group.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Icon(
-                        group.isSmart
-                            ? Icons.auto_awesome_outlined
-                            : Icons.check_circle_rounded,
-                        size: 13,
-                        color: Colors.white60,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: Colors.white60,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: Colors.white54,
-            ),
-          ],
-        ),
+    return LibraryCollectionRow(
+      key: ValueKey('downloaded_group_${group.key}'),
+      title: group.title,
+      subtitle: subtitle,
+      leadingMark: _downloadedGroupMark(group),
+      isPinned: isPinned,
+      artwork: _DownloadedCollectionArtwork(
+        group: group,
+        size: 52,
+        borderRadius: BorderRadius.circular(8),
       ),
+      onTap: onTap,
+      onMenu: onMenu,
     );
   }
 }
@@ -1772,11 +1572,20 @@ class _DownloadedCollectionRow extends StatelessWidget {
 class _DownloadedCollectionGrid extends StatelessWidget {
   const _DownloadedCollectionGrid({
     required this.groups,
+    required this.pinnedKeys,
     required this.onOpenGroup,
+    required this.onMenu,
   });
 
   final List<_DownloadedCollectionGroup> groups;
+  final Set<String> pinnedKeys;
   final ValueChanged<_DownloadedCollectionGroup> onOpenGroup;
+  final void Function(
+    BuildContext anchor,
+    _DownloadedCollectionGroup group,
+    Offset? at,
+  )
+  onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -1807,61 +1616,25 @@ class _DownloadedCollectionGrid extends StatelessWidget {
             itemBuilder: (context, index) {
               final group = groups[index];
               final artworkSize = math.max(80.0, tileWidth);
-              final typeLabel = group.isAutoDownloadedSongs
-                  ? '自動プレイリスト'
-                  : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+              final typeLabel = _downloadedGroupTypeLabel(group);
+              // 行と同じ「種類 • アーティスト • 曲数」
               final subtitle = group.artist.isNotEmpty
-                  ? '${group.artist} • ${group.displayCount}曲'
+                  ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
                   : '$typeLabel • ${group.displayCount}曲';
-              return TactileScaleTap(
-                pressedScale: 0.96,
-                child: InkWell(
+              return LibraryGridCard(
+                key: ValueKey('downloaded_grid_${group.key}'),
+                artwork: _DownloadedCollectionArtwork(
+                  group: group,
+                  size: artworkSize,
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => onOpenGroup(group),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DownloadedCollectionArtwork(
-                        group: group,
-                        size: artworkSize,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        group.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Icon(
-                            group.isSmart
-                                ? Icons.auto_awesome_outlined
-                                : Icons.check_circle_rounded,
-                            size: 12,
-                            color: Colors.white.withValues(alpha: 0.62),
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: Colors.white.withValues(alpha: 0.62),
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
                 ),
+                title: group.title,
+                subtitle: subtitle,
+                leadingMark: _downloadedGroupMark(group),
+                isPinned:
+                    group.pinKey != null && pinnedKeys.contains(group.pinKey),
+                onTap: () => onOpenGroup(group),
+                onLongPressAt: (anchor, at) => onMenu(anchor, group, at),
               );
             },
           ),

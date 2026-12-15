@@ -161,7 +161,37 @@ class DownloadedCollectionRecord {
     this.subtitle,
     this.artworkUrl,
     required this.downloadedAt,
+    this.tracks = const [],
+    this.revision = 0,
   });
+
+  /// [tracks] から重複を除いた再生可能な曲だけを残し、`trackIds` をそれと
+  /// 同じ並びにした記録を作る。
+  factory DownloadedCollectionRecord.withTracks({
+    required String id,
+    required String title,
+    required bool isPlaylist,
+    required List<YtmTrack> tracks,
+    bool isSmart = false,
+    String? subtitle,
+    String? artworkUrl,
+    required DateTime downloadedAt,
+    int revision = 0,
+  }) {
+    final cleaned = dedupePlayableTracks(tracks);
+    return DownloadedCollectionRecord(
+      id: id,
+      title: title,
+      isPlaylist: isPlaylist,
+      trackIds: List.unmodifiable([for (final t in cleaned) t.videoId]),
+      isSmart: isSmart,
+      subtitle: subtitle,
+      artworkUrl: artworkUrl,
+      downloadedAt: downloadedAt,
+      tracks: List.unmodifiable(cleaned),
+      revision: revision,
+    );
+  }
 
   factory DownloadedCollectionRecord.fromJson(Map<String, dynamic> json) {
     final rawTrackIds = json['trackIds'];
@@ -173,11 +203,28 @@ class DownloadedCollectionRecord {
         }
       }
     }
+    final tracks = <YtmTrack>[];
+    final rawTracks = json['tracks'];
+    if (rawTracks is List) {
+      final seen = <String>{};
+      for (final item in rawTracks) {
+        if (item is! Map) continue;
+        try {
+          final track = YtmTrack.fromJson(Map<String, dynamic>.from(item));
+          if (track.isPlayable && seen.add(track.videoId)) tracks.add(track);
+        } catch (_) {}
+      }
+    }
     return DownloadedCollectionRecord(
       id: (json['id'] as String? ?? '').trim(),
       title: (json['title'] as String? ?? '').trim(),
       isPlaylist: json['isPlaylist'] == true,
-      trackIds: List.unmodifiable(ids),
+      // 曲の情報があるときは、その並びを正とする
+      trackIds: List.unmodifiable(
+        tracks.isNotEmpty ? [for (final t in tracks) t.videoId] : ids,
+      ),
+      tracks: List.unmodifiable(tracks),
+      revision: (json['revision'] as num?)?.toInt() ?? 0,
       isSmart: json['isSmart'] == true,
       subtitle: (json['subtitle'] as String?)?.trim(),
       artworkUrl: (json['artworkUrl'] as String?)?.trim(),
@@ -196,12 +243,56 @@ class DownloadedCollectionRecord {
   final String? artworkUrl;
   final DateTime downloadedAt;
 
+  /// 全曲の情報（記録の順）。古い記録・自動のまとまりの一部では空。
+  final List<YtmTrack> tracks;
+
+  /// 記録を書き換えるたびに 1 増える番号（裏の読み込みとの競合対策）。
+  final int revision;
+
+  /// 本家の browseId（自動のまとまりは空）。
+  String get browseId => id.startsWith('smart:') ? '' : id;
+
+  /// 曲の情報を持つ手動のまとまり（自動では消さない記録）。
+  bool get isPersistentManual => !isSmart && tracks.isNotEmpty;
+
+  /// まとまりの画像の保存キー。
+  String get imageKey => collectionImageKey(id);
+
+  DownloadedCollectionRecord copyWith({
+    String? title,
+    String? subtitle,
+    String? artworkUrl,
+    List<YtmTrack>? tracks,
+    int? revision,
+    DateTime? downloadedAt,
+  }) {
+    final nextTracks = tracks == null
+        ? this.tracks
+        : dedupePlayableTracks(tracks);
+    return DownloadedCollectionRecord(
+      id: id,
+      title: title ?? this.title,
+      isPlaylist: isPlaylist,
+      trackIds: tracks == null
+          ? trackIds
+          : List.unmodifiable([for (final t in nextTracks) t.videoId]),
+      isSmart: isSmart,
+      subtitle: subtitle ?? this.subtitle,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      downloadedAt: downloadedAt ?? this.downloadedAt,
+      tracks: tracks == null ? this.tracks : List.unmodifiable(nextTracks),
+      revision: revision ?? this.revision,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'id': id,
       'title': title,
       'isPlaylist': isPlaylist,
       'trackIds': trackIds,
+      if (tracks.isNotEmpty) 'tracks': [for (final t in tracks) t.toJson()],
+      if (revision != 0) 'revision': revision,
       if (isSmart) 'isSmart': true,
       if (subtitle != null && subtitle!.isNotEmpty) 'subtitle': subtitle,
       if (artworkUrl != null && artworkUrl!.isNotEmpty)
@@ -217,7 +308,9 @@ class DownloadsState {
     this.items = const {},
     this.activeTasks = const {},
     this.offlineArtworkUrls = const {},
+    this.offlineImageUrls = const {},
     this.collections = const {},
+    this.standaloneTrackIds = const {},
     this.smartSettings = const SmartDownloadSettings(),
     this.smartTrackIds = const {},
     this.isSmartRefreshing = false,
@@ -227,7 +320,14 @@ class DownloadsState {
   final Map<String, DownloadedTrackRecord> items;
   final Map<String, DownloadProgress> activeTasks;
   final Map<String, String> offlineArtworkUrls;
+
+  /// 取っておいた画像（キー → 表示用 URL）。キーは [collectionImageKey] /
+  /// [trackThumbImageKey]。
+  final Map<String, String> offlineImageUrls;
   final Map<String, DownloadedCollectionRecord> collections;
+
+  /// 1 曲だけで保存した曲（まとまりの削除では消さない）。
+  final Set<String> standaloneTrackIds;
   final SmartDownloadSettings smartSettings;
   final Set<String> smartTrackIds;
   final bool isSmartRefreshing;
@@ -246,6 +346,22 @@ class DownloadsState {
   DownloadProgress? taskFor(String videoId) => activeTasks[videoId];
 
   String? offlineArtworkUrlFor(String videoId) => offlineArtworkUrls[videoId];
+
+  /// 曲の画像（保存した曲の画像 → 取っておいたサムネイル）。
+  String? offlineTrackImageUrlFor(String videoId) =>
+      offlineArtworkUrls[videoId] ??
+      offlineImageUrls[trackThumbImageKey(videoId)];
+
+  /// まとまりの画像（取っておいた画像）。
+  String? offlineCollectionImageUrlFor(String collectionId) =>
+      offlineImageUrls[collectionImageKey(collectionId)];
+
+  /// 手動のまとまりの記録があり、その全曲が保存済みか。
+  bool isCollectionFullyDownloaded(String collectionId) {
+    final rec = collections[collectionId];
+    if (rec == null || rec.isSmart || rec.trackIds.isEmpty) return false;
+    return rec.trackIds.every(isDownloaded);
+  }
 
   List<DownloadedTrackRecord> get sortedRecords {
     final list = items.values.toList(growable: false);
@@ -268,7 +384,9 @@ class DownloadsState {
     Map<String, DownloadedTrackRecord>? items,
     Map<String, DownloadProgress>? activeTasks,
     Map<String, String>? offlineArtworkUrls,
+    Map<String, String>? offlineImageUrls,
     Map<String, DownloadedCollectionRecord>? collections,
+    Set<String>? standaloneTrackIds,
     SmartDownloadSettings? smartSettings,
     Set<String>? smartTrackIds,
     bool? isSmartRefreshing,
@@ -278,13 +396,52 @@ class DownloadsState {
       items: items ?? this.items,
       activeTasks: activeTasks ?? this.activeTasks,
       offlineArtworkUrls: offlineArtworkUrls ?? this.offlineArtworkUrls,
+      offlineImageUrls: offlineImageUrls ?? this.offlineImageUrls,
       collections: collections ?? this.collections,
+      standaloneTrackIds: standaloneTrackIds ?? this.standaloneTrackIds,
       smartSettings: smartSettings ?? this.smartSettings,
       smartTrackIds: smartTrackIds ?? this.smartTrackIds,
       isSmartRefreshing: isSmartRefreshing ?? this.isSmartRefreshing,
       isLoaded: isLoaded ?? this.isLoaded,
     );
   }
+}
+
+/// まとまりの画像の保存キー。
+String collectionImageKey(String collectionId) => 'collection:$collectionId';
+
+/// 曲のサムネイルの保存キー。
+String trackThumbImageKey(String videoId) => 'thumb:$videoId';
+
+/// 再生可能な曲だけを、重複を除いて（最初の 1 つを残して）順に返す。
+List<YtmTrack> dedupePlayableTracks(Iterable<YtmTrack> tracks) {
+  final seen = <String>{};
+  return [
+    for (final t in tracks)
+      if (t.isPlayable && seen.add(t.videoId)) t,
+  ];
+}
+
+/// 裏の読み込みで得た本家の一覧 [online] と、今の記録 [current] を合わせる。
+///
+/// 並びは本家の順。本家から消えた曲のうち [keep] が true の曲（保存済み・
+/// 保存中）は、記録での順のまま末尾に残す。それ以外の消えた曲は除く。
+List<YtmTrack> mergeCollectionTracks({
+  required DownloadedCollectionRecord current,
+  required List<YtmTrack> online,
+  required bool Function(String videoId) keep,
+  YtmTrack? Function(String videoId)? fallbackTrack,
+}) {
+  final merged = dedupePlayableTracks(online);
+  final onlineIds = {for (final t in merged) t.videoId};
+  final currentById = {for (final t in current.tracks) t.videoId: t};
+  for (final id in current.trackIds) {
+    if (onlineIds.contains(id) || !keep(id)) continue;
+    final track = currentById[id] ?? fallbackTrack?.call(id);
+    if (track == null || !track.isPlayable) continue;
+    if (onlineIds.add(id)) merged.add(track);
+  }
+  return merged;
 }
 
 /// バイト数を人間が読みやすい容量表記（B / KB / MB / GB）へ変換する。

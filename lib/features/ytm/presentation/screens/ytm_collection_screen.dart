@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -27,13 +28,35 @@ class YtmCollectionRouteArgs {
     this.browseParams,
     this.artworkUrl,
     this.subtitle,
+    this.downloadedCollectionId,
+    this.downloadedTrackIds,
+    this.isPlaylist = true,
+    this.openEditOnLoad = false,
   });
 
   final String title;
+
+  /// 本家の browseId（保存した自動のまとまりは空）。
   final String browseId;
   final String? browseParams;
   final String? artworkUrl;
   final String? subtitle;
+
+  /// 保存の記録の ID。あれば、保存した全曲の情報から開く（未保存の曲は灰色）。
+  final String? downloadedCollectionId;
+
+  /// 記録の無い自動のまとまり（「ダウンロードした曲」など）の保存済みの曲。
+  final List<String>? downloadedTrackIds;
+
+  /// 保存したまとまりの種類（オンラインで開くときの見た目に使う）。
+  final bool isPlaylist;
+
+  /// 読み込みが終わったら「名前・説明・公開設定を編集」を出す。
+  final bool openEditOnLoad;
+
+  /// 保存したまとまりとして開くか。
+  bool get isDownloadedView =>
+      downloadedCollectionId != null || downloadedTrackIds != null;
 }
 
 /// アルバム・プレイリストの収録曲一覧画面。
@@ -76,6 +99,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   CancelToken? _tracksCancelToken;
   int _loadGeneration = 0;
 
+  /// 「読み込み後に編集を出す」を処理したか。
+  bool _editPromptHandled = false;
+
+  /// 保存したまとまりとして開いたときの、取っておいた画像。
+  String? _offlineArtworkUrl;
+  ProviderSubscription<bool>? _downloadsLoadedSub;
+
   Rect? _measureHeaderArtworkRect() {
     final box =
         _headerArtworkKey.currentContext?.findRenderObject() as RenderBox?;
@@ -87,11 +117,16 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    unawaited(_load());
+    if (widget.args.isDownloadedView) {
+      _initDownloadedView();
+    } else {
+      unawaited(_load());
+    }
   }
 
   @override
   void dispose() {
+    _downloadsLoadedSub?.close();
     _tracksCancelToken?.cancel('disposed');
     unawaited(_tracksSub?.cancel());
     _scrollController.removeListener(_onScroll);
@@ -152,7 +187,10 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                   if (!inPlaylist.contains(t.videoId)) t,
               ];
             });
-            if (page.isComplete) _maybeLoadSuggestions();
+            if (page.isComplete) {
+              _maybeLoadSuggestions();
+              _maybeOpenEdit();
+            }
           },
           onError: (Object e) {
             if (!mounted || cancelToken.isCancelled) return;
@@ -162,6 +200,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 _errorMessage = '読み込みに失敗しました: $e';
               }
             });
+            if (_tracks.isEmpty) _maybeOpenEdit(failed: true);
           },
           onDone: () {
             if (!mounted) return;
@@ -170,8 +209,184 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               _isComplete = true;
             });
             _maybeLoadSuggestions();
+            _maybeOpenEdit();
           },
         );
+  }
+
+  // ---- 保存したまとまりとして開く ----
+
+  /// 保存の記録の読み込みを待ってから、記録で表示する。
+  void _initDownloadedView() {
+    _locallyModified = true;
+    if (ref.read(downloadControllerProvider).isLoaded) {
+      _showFromRecord(startBackground: true, inInit: true);
+      return;
+    }
+    _downloadsLoadedSub = ref.listenManual<bool>(
+      downloadControllerProvider.select((s) => s.isLoaded),
+      (_, loaded) {
+        if (!loaded || !mounted) return;
+        _downloadsLoadedSub?.close();
+        _downloadsLoadedSub = null;
+        _showFromRecord(startBackground: true);
+      },
+    );
+  }
+
+  DownloadedCollectionRecord? get _record {
+    final id = widget.args.downloadedCollectionId;
+    if (id == null) return null;
+    return ref.read(downloadControllerProvider).collections[id];
+  }
+
+  /// 本家に無い自動のまとまり（保存済みの曲だけを並べる）か。
+  bool get _isSavedOnlyView =>
+      widget.args.downloadedTrackIds != null ||
+      (widget.args.downloadedCollectionId != null &&
+          (_record?.browseId.isEmpty ?? widget.args.browseId.isEmpty));
+
+  /// 最新の記録から一覧を作り直す。
+  void _showFromRecord({bool startBackground = false, bool inInit = false}) {
+    final dl = ref.read(downloadControllerProvider);
+    final rec = _record;
+    final List<YtmTrack> tracks;
+    if (rec != null) {
+      tracks = rec.tracks.isNotEmpty
+          ? rec.tracks
+          : [
+              for (final id in rec.trackIds)
+                if (dl.items[id] != null) dl.items[id]!.track,
+            ];
+    } else {
+      tracks = [
+        for (final id in widget.args.downloadedTrackIds ?? const <String>[])
+          if (dl.items[id] != null) dl.items[id]!.track,
+      ];
+    }
+    void apply() {
+      _tracks = tracks;
+      _offlineArtworkUrl = rec == null
+          ? null
+          : dl.offlineCollectionImageUrlFor(rec.id);
+      _isComplete = true;
+      _isTruncated = false;
+      _isLoading = false;
+      _errorMessage = null;
+    }
+
+    if (inInit) {
+      apply();
+    } else if (mounted) {
+      setState(apply);
+    }
+    if (startBackground && rec != null && rec.browseId.isNotEmpty) {
+      _startBackgroundRefresh(rec);
+    }
+  }
+
+  /// 裏で本家の一覧を読み、打ち切りなしで読み終えたら記録を更新する。
+  /// 記録の更新が成功したときだけ表示を置き換え、拒否されたら最新の記録で
+  /// 作り直す。失敗・打ち切りのときは記録の一覧のまま。
+  void _startBackgroundRefresh(DownloadedCollectionRecord rec) {
+    final baseRevision = rec.revision;
+    final cancelToken = CancelToken();
+    _tracksCancelToken = cancelToken;
+    YtmCollectionPage? last;
+    var failed = false;
+    _tracksSub = ref
+        .read(ytmInnerTubeClientProvider)
+        .watchBrowseCollection(rec.browseId, cancelToken: cancelToken)
+        .listen(
+          (page) => last = page,
+          onError: (Object e) {
+            failed = true;
+            DeviceLog.write(
+              'downloads',
+              'background refresh failed kind=${e.runtimeType}',
+            );
+          },
+          onDone: () async {
+            final page = last;
+            if (!mounted || cancelToken.isCancelled || failed) return;
+            if (page == null || page.isTruncated) return;
+            final updated = await ref
+                .read(downloadControllerProvider.notifier)
+                .updateCollectionTracks(
+                  rec.id,
+                  page.items,
+                  baseRevision: baseRevision,
+                );
+            if (!mounted) return;
+            if (updated != null) {
+              setState(() {
+                _tracks = updated.tracks;
+                _header = page.header;
+              });
+            } else {
+              _showFromRecord();
+            }
+          },
+        );
+  }
+
+  /// 「読み込み後に編集を出す」で開いたときの処理。
+  void _maybeOpenEdit({bool failed = false}) {
+    if (!widget.args.openEditOnLoad || _editPromptHandled || !mounted) return;
+    _editPromptHandled = true;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (failed) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('プレイリストを読み込めないため編集できません')),
+      );
+      return;
+    }
+    if (!_isEditableNow) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('自分のプレイリストだけ編集できます')),
+      );
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_onPlaylistMenu('edit'));
+    });
+  }
+
+  /// 読み込みを終えた全曲を、手動のまとまりとして保存する。
+  Future<void> _downloadAll(
+    List<YtmTrack> playable, {
+    required String title,
+    required String? artworkUrl,
+  }) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (_isTruncated) {
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('すべての曲を読み込めなかったため保存できません')),
+      );
+      return;
+    }
+    final isPlaylist =
+        YtmItemType.fromBrowseId(widget.args.browseId) != YtmItemType.album;
+    final artistNames = _header.artists.map((a) => a.name).join('、');
+    final subtitle = widget.args.subtitle?.trim().isNotEmpty ?? false
+        ? widget.args.subtitle
+        : (artistNames.isNotEmpty ? artistNames : null);
+    final added = await ref
+        .read(downloadControllerProvider.notifier)
+        .saveCollection(
+          id: widget.args.browseId,
+          title: title,
+          isPlaylist: isPlaylist,
+          subtitle: subtitle,
+          artworkUrl: artworkUrl,
+          tracks: playable,
+        );
+    if (!mounted) return;
+    if (added > 0) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('$added 曲のダウンロードを開始しました')),
+      );
+    }
   }
 
   void _playAll(List<YtmTrack> playable, {bool shuffle = false}) {
@@ -195,10 +410,28 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           hasTrack: hasTrack,
         ) +
         MediaQuery.paddingOf(context).bottom;
-    final playable = [
-      for (final t in _tracks)
+    final isDownloadedView = widget.args.isDownloadedView;
+    // 保存したまとまりでは、未保存の曲を灰色にし、再生のボタンは保存済みの
+    // 曲だけを使う
+    final dlState = isDownloadedView
+        ? ref.watch(downloadControllerProvider)
+        : null;
+    final listedTracks = dlState != null && _isSavedOnlyView
+        ? [
+            for (final t in _tracks)
+              if (dlState.isDownloaded(t.videoId)) t,
+          ]
+        : _tracks;
+    final allPlayable = [
+      for (final t in listedTracks)
         if (t.isPlayable) t,
     ];
+    final playable = dlState == null
+        ? allPlayable
+        : [
+            for (final t in allPlayable)
+              if (dlState.isDownloaded(t.videoId)) t,
+          ];
     final dlSummary = ref.watch(
       downloadControllerProvider.select(
         (s) => (
@@ -212,7 +445,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final allDownloaded = dlSummary.allDownloaded;
     final anyDownloading = dlSummary.anyDownloading;
     final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
+    // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
+    final recordId = widget.args.downloadedCollectionId;
     final headerArt =
+        (recordId == null
+            ? null
+            : dlState?.offlineCollectionImageUrlFor(recordId)) ??
+        _offlineArtworkUrl ??
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
 
@@ -244,6 +483,26 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           child: Text(displayTitle),
         ),
         actions: [
+          if (isDownloadedView && widget.args.browseId.isNotEmpty)
+            IconButton(
+              key: const Key('collection_open_online'),
+              tooltip: widget.args.isPlaylist
+                  ? 'オンラインのプレイリストを開く'
+                  : 'オンラインのアルバムを開く',
+              icon: const Icon(Icons.open_in_new_rounded),
+              onPressed: () => unawaited(
+                showYtmBrowseSheet(
+                  context,
+                  title: displayTitle,
+                  browseId: widget.args.browseId,
+                  artworkUrl: widget.args.artworkUrl,
+                  subtitle: widget.args.subtitle,
+                  itemType: widget.args.isPlaylist
+                      ? YtmItemType.playlist
+                      : YtmItemType.album,
+                ),
+              ),
+            ),
           if (_isEditablePlaylist)
             PopupMenuButton<String>(
               key: const Key('collection_playlist_menu'),
@@ -351,7 +610,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
                           child: Row(
                             children: [
-                              if (playable.isNotEmpty) ...[
+                              if (playable.isNotEmpty && !isDownloadedView) ...[
                                 TactileScaleTap(
                                   pressedScale: 0.92,
                                   child: Tooltip(
@@ -374,42 +633,16 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                           padding: EdgeInsets.zero,
                                           shape: const CircleBorder(),
                                         ),
-                                        onPressed: allDownloaded
+                                        // 全曲を読み終えるまで押せない
+                                        onPressed: allDownloaded || !_isComplete
                                             ? null
-                                            : () async {
-                                                final messenger =
-                                                    ScaffoldMessenger.maybeOf(
-                                                      context,
-                                                    );
-                                                final isPlaylist =
-                                                    YtmItemType.fromBrowseId(
-                                                      widget.args.browseId,
-                                                    ) !=
-                                                    YtmItemType.album;
-                                                final added = await ref
-                                                    .read(
-                                                      downloadControllerProvider
-                                                          .notifier,
-                                                    )
-                                                    .downloadCollection(
-                                                      id: widget.args.browseId,
-                                                      title: displayTitle,
-                                                      isPlaylist: isPlaylist,
-                                                      subtitle:
-                                                          widget.args.subtitle,
-                                                      artworkUrl: headerArt,
-                                                      tracks: playable,
-                                                    );
-                                                if (added > 0) {
-                                                  messenger?.showSnackBar(
-                                                    SnackBar(
-                                                      content: Text(
-                                                        '$added 曲のダウンロードを開始しました',
-                                                      ),
-                                                    ),
-                                                  );
-                                                }
-                                              },
+                                            : () => unawaited(
+                                                _downloadAll(
+                                                  playable,
+                                                  title: displayTitle,
+                                                  artworkUrl: headerArt,
+                                                ),
+                                              ),
                                         child: anyDownloading
                                             ? const SizedBox(
                                                 width: 18,
@@ -571,7 +804,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           // 取り直す間は今の一覧を残す。空の自分のプレイリストはおすすめを出す。
           if ((_isLoading && _tracks.isEmpty) ||
               _errorMessage != null ||
-              (_tracks.isEmpty && !_isEditablePlaylist))
+              (listedTracks.isEmpty && !_isEditablePlaylist))
             SliverFillRemaining(
               hasScrollBody: false,
               child: SmoothContentSwitcher(
@@ -666,9 +899,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 _isEditablePlaylist ? 0 : bottomInset,
               ),
               sliver: SliverList.builder(
-                itemCount: _tracks.length,
+                itemCount: listedTracks.length,
                 itemBuilder: (context, index) {
-                  final track = _tracks[index];
+                  final track = listedTracks[index];
+                  final saved =
+                      dlState == null || dlState.isDownloaded(track.videoId);
                   final canRemove =
                       _canModify &&
                       track.setVideoId != null &&
@@ -678,7 +913,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                     beginOffset: const Offset(0, 0.04),
                     child: YtmTrackTile(
                       track: track,
-                      queueContext: playable,
+                      // 保存した曲は保存した曲の中で、灰色の曲は全曲の中で再生する
+                      queueContext: saved ? playable : allPlayable,
+                      dimmed: !saved,
                       onRemoveFromPlaylist: canRemove
                           ? () => unawaited(_removeTrack(track.setVideoId!))
                           : null,
@@ -765,6 +1002,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   /// Recap・高評価・ラジオ・ミックスなど YouTube 自動生成の編集不可プレイリストか。
   bool get _isSystemAutoPlaylist {
+    // 保存したまとまりとして開いたときは編集しない（本家と食い違うため）
+    if (widget.args.isDownloadedView) return true;
     final id = _playlistId.toUpperCase();
     if (id.isEmpty) return true;
     if (id.startsWith('RD') ||
