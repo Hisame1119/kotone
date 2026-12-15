@@ -1,0 +1,913 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_menu.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_row.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
+
+final _creds = YtmAuthCredentials(
+  rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+  sapisid: 'test_sapisid',
+  savedAt: DateTime.utc(2026, 12, 16),
+);
+
+YtmTrack _t(String id) => YtmTrack(
+  videoId: id,
+  title: 'Song $id',
+  artist: 'Artist',
+  durationSeconds: 180,
+  artworkUrl: 'https://img.example/$id.jpg',
+);
+
+const _playlistItem = YtmTrack(
+  videoId: '',
+  title: 'My List',
+  artist: 'Me',
+  browseId: 'VLPL_MY',
+  itemType: YtmItemType.playlist,
+);
+const _albumItem = YtmTrack(
+  videoId: '',
+  title: 'Big Album',
+  artist: 'Band',
+  browseId: 'MPREb_album',
+  itemType: YtmItemType.album,
+);
+const _artistItem = YtmTrack(
+  videoId: '',
+  title: 'Singer',
+  artist: '',
+  browseId: 'UCsinger',
+  itemType: YtmItemType.artist,
+);
+
+class _Client implements YtmApiClient {
+  Map<String, List<YtmTrack>> libraryPages = {
+    'FEmusic_liked_playlists': [_playlistItem],
+    'FEmusic_liked_albums': [_albumItem],
+    'FEmusic_library_corpus_track_artists': [_artistItem],
+    'FEmusic_liked_videos': [_t('song1')],
+  };
+  List<YtmShelf> accountShelves = const [];
+  int fetchLibraryCalls = 0;
+
+  /// browseId ごとの一覧（無ければ失敗）。
+  final Map<String, Stream<YtmCollectionPage> Function()> collections = {};
+  final List<YtmWatchTarget> watchNextCalls = [];
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
+    fetchLibraryCalls++;
+    return accountShelves;
+  }
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async => YtmLibraryPage(items: libraryPages[browseId] ?? const []);
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async => true;
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) {
+    final source = collections[browseId];
+    if (source == null) return Stream.error(StateError('offline'));
+    return source();
+  }
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const YtmArtistPage(
+    name: 'Singer',
+    shuffle: YtmWatchTarget(playlistId: 'RDshuffle', params: 'SHUF'),
+    radio: YtmWatchTarget(playlistId: 'RDmix'),
+  );
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async {
+    watchNextCalls.add(
+      YtmWatchTarget(videoId: videoId, playlistId: playlistId, params: params),
+    );
+    return YtmWatchNextResult(queue: [_t('w1'), _t('w2')]);
+  }
+
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+    YtmTrack? track,
+    bool allowPremium = true,
+  }) async => YtmStreamInfo(
+    videoId: videoId,
+    url: 'https://rr1.googlevideo.com/audio/$videoId.m4a',
+    mimeType: 'audio/mp4',
+    bitrate: 128000,
+    durationSeconds: 200,
+  );
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Stream<YtmCollectionPage> _pages(
+  List<List<YtmTrack>> pages, {
+  YtmCollectionHeader header = const YtmCollectionHeader(),
+  bool truncated = false,
+}) async* {
+  final acc = <YtmTrack>[];
+  for (var i = 0; i < pages.length; i++) {
+    acc.addAll(pages[i]);
+    final last = i == pages.length - 1;
+    yield YtmCollectionPage(
+      header: header,
+      items: List.of(acc),
+      isComplete: last,
+      isTruncated: last && truncated,
+    );
+  }
+}
+
+class _PlaylistApi implements YtmPlaylistApi {
+  final List<String> calls = [];
+  bool fail = false;
+
+  @override
+  Future<void> setCollectionSavedToLibrary(
+    String playlistId, {
+    required bool saved,
+    CancelToken? cancelToken,
+  }) async {
+    calls.add('${saved ? 'save' : 'remove'}:$playlistId');
+    if (fail) throw const YtmPlaylistException('library_save');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Player extends PlayerController {
+  final List<List<String>> played = [];
+  final List<List<String>> nextAll = [];
+  final List<List<String>> queuedAll = [];
+
+  @override
+  PlayerQueueState build() => const PlayerQueueState();
+
+  @override
+  Future<void> playQueue(
+    List<YtmTrack> tracks, {
+    int initialIndex = 0,
+    bool autoPlay = true,
+  }) async {
+    played.add([for (final t in tracks) t.videoId]);
+  }
+
+  @override
+  void enqueueNextAll(List<YtmTrack> tracks) =>
+      nextAll.add([for (final t in tracks) t.videoId]);
+
+  @override
+  void addAllToQueue(List<YtmTrack> tracks) =>
+      queuedAll.add([for (final t in tracks) t.videoId]);
+
+  @override
+  Future<void> refreshPlaybackHistory({bool force = false}) async {}
+}
+
+class _Auth extends AuthController {
+  _Auth(this._state);
+  final YtmAuthState _state;
+
+  @override
+  YtmAuthState build() => _state;
+}
+
+/// 起動時の読み込みを手で終わらせる保存の管理部品（画面が待つことの確認用）。
+class _SlowDownloads extends DownloadController {
+  _SlowDownloads(this.initial);
+  final DownloadsState initial;
+
+  @override
+  DownloadsState build() => initial;
+
+  void finishLoading(DownloadsState loaded) => state = loaded;
+}
+
+class _Harness {
+  _Harness(
+    this.container,
+    this.client,
+    this.player,
+    this.playlistApi,
+    this.shared,
+  );
+
+  final ProviderContainer container;
+  final _Client client;
+  final _Player player;
+  final _PlaylistApi playlistApi;
+  final List<String> shared;
+
+  DownloadController get dl =>
+      container.read(downloadControllerProvider.notifier);
+  DownloadsState get dlState => container.read(downloadControllerProvider);
+}
+
+Future<_Harness> _pump(
+  WidgetTester tester, {
+  bool signedIn = true,
+  _Client? client,
+  Set<String> failingAudio = const {},
+  DownloadController Function()? downloads,
+  String initialLocation = '/',
+  Object? initialExtra,
+}) async {
+  tester.view.physicalSize = const Size(430, 1600);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final api = client ?? _Client();
+  final player = _Player();
+  final playlistApi = _PlaylistApi();
+  final shared = <String>[];
+  final container = ProviderContainer(
+    overrides: [
+      ytmInnerTubeClientProvider.overrideWithValue(api),
+      authControllerProvider.overrideWith(
+        () => _Auth(YtmAuthState(credentials: signedIn ? _creds : null)),
+      ),
+      playerControllerProvider.overrideWith(() => player),
+      playerOverlayControllerProvider.overrideWithValue(
+        PlayerOverlayController(),
+      ),
+      ytmPlaylistApiProvider.overrideWithValue(playlistApi),
+      offlineMediaStoreProvider.overrideWithValue(InMemoryOfflineMediaStore()),
+      lyricsRepositoryProvider.overrideWithValue(
+        LyricsRepository(providers: const [], missCacheTtl: Duration.zero),
+      ),
+      downloadBytesFetcherProvider.overrideWithValue((
+        String url, {
+        Map<String, String> headers = const {},
+        CancelToken? cancelToken,
+        void Function(int received, int total)? onReceiveProgress,
+      }) async {
+        if (failingAudio.any((id) => url.contains('/$id.m4a'))) {
+          throw StateError('failed');
+        }
+        return (bytes: Uint8List.fromList([1, 2, 3]), contentType: null);
+      }),
+      ytmShareProvider.overrideWithValue((url, {origin}) async {
+        shared.add(url);
+      }),
+      if (downloads != null) downloadControllerProvider.overrideWith(downloads),
+    ],
+  );
+  addTearDown(container.dispose);
+  final router = GoRouter(
+    initialLocation: initialLocation,
+    initialExtra: initialExtra,
+    routes: [
+      GoRoute(path: '/', builder: (_, _) => const LibraryScreen()),
+      GoRoute(
+        path: '/browse',
+        builder: (_, state) =>
+            YtmCollectionScreen(args: state.extra! as YtmCollectionRouteArgs),
+      ),
+    ],
+  );
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(theme: ThemeData.dark(), routerConfig: router),
+    ),
+  );
+  await _settle(tester);
+  return _Harness(container, api, player, playlistApi, shared);
+}
+
+Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
+  for (var i = 0; i < frames; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+Future<void> _filter(WidgetTester tester, String keyName) async {
+  final chip = find.byKey(Key('library_filter_$keyName'));
+  await tester.ensureVisible(chip);
+  await _settle(tester, 4);
+  await tester.tap(chip);
+  await _settle(tester);
+}
+
+Future<void> _openMenuOf(WidgetTester tester, String title) async {
+  await tester.tap(
+    find.descendant(
+      of: find.ancestor(
+        of: find.text(title),
+        matching: find.byType(LibraryCollectionRow),
+      ),
+      matching: find.byKey(const Key('library_collection_menu_btn')),
+    ),
+  );
+  await _settle(tester);
+}
+
+List<String> _menuItems() => [
+  for (final e
+      in find
+          .byWidgetPredicate(
+            (w) =>
+                w is PopupMenuItem &&
+                (w.key is ValueKey<String>) &&
+                (w.key! as ValueKey<String>).value.startsWith(
+                  'collection_menu_',
+                ),
+          )
+          .evaluate())
+    (e.widget.key! as ValueKey<String>).value.replaceFirst(
+      'collection_menu_',
+      '',
+    ),
+];
+
+Future<void> _tapMenu(WidgetTester tester, String name) async {
+  await tester.tap(find.byKey(Key('collection_menu_$name')));
+  await _settle(tester);
+}
+
+Future<void> _saveCollection(
+  _Harness h,
+  WidgetTester tester,
+  String id,
+  List<String> ids, {
+  String title = 'My List',
+  bool isPlaylist = true,
+}) async {
+  await h.dl.saveCollection(
+    id: id,
+    title: title,
+    isPlaylist: isPlaylist,
+    tracks: [for (final i in ids) _t(i)],
+    subtitle: 'Me',
+  );
+  await _settle(tester);
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('Downloads rows match the library rows, keep the saved mark, '
+      'and the library rows use a 3-dot button instead of pin / chevron', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    await _saveCollection(h, tester, 'VLPL_MY', ['a', 'b']);
+
+    // 曲の行（YtmTrackTile）の高さ
+    await _filter(tester, 'songs');
+    final songRowHeight = tester
+        .getSize(find.byType(YtmTrackTile).first)
+        .height;
+
+    await _filter(tester, 'playlists');
+    final libraryRow = find.ancestor(
+      of: find.text('My List'),
+      matching: find.byType(LibraryCollectionRow),
+    );
+    expect(libraryRow, findsOneWidget);
+    expect(
+      find.descendant(
+        of: libraryRow,
+        matching: find.byKey(const Key('library_collection_menu_btn')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.push_pin_outlined), findsNothing);
+    expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+
+    await _filter(tester, 'downloads');
+    final dlRow = find.ancestor(
+      of: find.text('My List'),
+      matching: find.byType(LibraryCollectionRow),
+    );
+    expect(dlRow, findsOneWidget);
+    expect(tester.getSize(dlRow).height, songRowHeight);
+    final title = tester.widget<Text>(
+      find.descendant(of: dlRow, matching: find.text('My List')),
+    );
+    final theme = Theme.of(tester.element(dlRow));
+    expect(title.style?.fontSize, theme.textTheme.bodyLarge?.fontSize);
+    expect(title.style?.fontWeight, FontWeight.w500);
+    expect(
+      find.descendant(
+        of: dlRow,
+        matching: find.byIcon(Icons.check_circle_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: dlRow,
+        matching: find.textContaining('プレイリスト • Me • 2曲'),
+      ),
+      findsOneWidget,
+    );
+
+    // グリッドでも同じカードの形で、✓ の印が残る
+    await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+    await _settle(tester);
+    final card = find.ancestor(
+      of: find.text('My List'),
+      matching: find.byType(LibraryGridCard),
+    );
+    expect(card, findsOneWidget);
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byIcon(Icons.check_circle_rounded),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('long press opens the same menu in list and grid and never '
+      'pins directly', (tester) async {
+    final h = await _pump(tester);
+    await _filter(tester, 'playlists');
+
+    await tester.longPress(find.text('My List'));
+    await _settle(tester);
+    expect(_menuItems(), contains('pin'));
+    expect(h.container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+    await _settle(tester);
+    await tester.longPress(find.text('My List'));
+    await _settle(tester);
+    expect(_menuItems(), contains('pin'));
+    expect(h.container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
+
+    // メニューからピン止めすると印が付く
+    await _tapMenu(tester, 'pin');
+    await _settle(tester);
+    expect(
+      h.container
+          .read(ytmQuickAccessPinsProvider)
+          .asData
+          ?.value
+          .map((t) => t.browseId),
+      ['VLPL_MY'],
+    );
+    expect(find.byType(LibraryPinBadge), findsOneWidget);
+  });
+
+  testWidgets('menu items follow the kind, download, library and pin state, '
+      'and sign-in', (tester) async {
+    final h = await _pump(tester);
+
+    await _filter(tester, 'playlists');
+    await _openMenuOf(tester, 'My List');
+    expect(_menuItems(), [
+      'shuffle',
+      'playNext',
+      'addToQueue',
+      'download',
+      'removeFromLibrary',
+      'pin',
+      'edit',
+    ]);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    await _filter(tester, 'albums');
+    await _openMenuOf(tester, 'Big Album');
+    expect(_menuItems(), [
+      'shuffle',
+      'playNext',
+      'addToQueue',
+      'download',
+      'removeFromLibrary',
+      'pin',
+    ]);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    await _filter(tester, 'artists');
+    await _openMenuOf(tester, 'Singer');
+    expect(_menuItems(), ['artistShuffle', 'artistMix', 'share']);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    // 「ダウンロード」タブ: 全曲保存済みの手動のまとまりは「ダウンロードを削除」、
+    // 本家のライブラリに無ければ「ライブラリに保存」
+    await _saveCollection(h, tester, 'VLPL_MY', ['a', 'b']);
+    await h.dl.downloadTrack(_t('single'));
+    await _settle(tester);
+    await _filter(tester, 'downloads');
+    await _openMenuOf(tester, 'My List');
+    expect(_menuItems(), [
+      'shuffle',
+      'playNext',
+      'addToQueue',
+      'deleteDownload',
+      'saveToLibrary',
+      'pin',
+      'edit',
+    ]);
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    // 自動のまとまり（「ダウンロードした曲」）
+    await _openMenuOf(tester, 'ダウンロードした曲');
+    expect(_menuItems(), [
+      'shuffle',
+      'playNext',
+      'addToQueue',
+      'deleteDownload',
+    ]);
+  });
+
+  testWidgets('signed-out users do not get the library save item', (
+    tester,
+  ) async {
+    final h = await _pump(tester, signedIn: false);
+    await _saveCollection(h, tester, 'VLPL_MY', ['a']);
+    await _filter(tester, 'downloads');
+    await _openMenuOf(tester, 'My List');
+    expect(_menuItems(), isNot(contains('saveToLibrary')));
+    expect(_menuItems(), isNot(contains('removeFromLibrary')));
+  });
+
+  testWidgets('Downloads menu uses saved tracks only; library menu loads all '
+      'tracks in order', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('p1'), _t('p2')],
+        [_t('p3')],
+      ]);
+    final h = await _pump(tester, client: client, failingAudio: {'b'});
+    await _saveCollection(h, tester, 'VLPL_MY', ['a', 'b', 'c']);
+    expect(h.dlState.isDownloaded('b'), isFalse);
+
+    await _filter(tester, 'downloads');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'playNext');
+    expect(h.player.nextAll.last, ['a', 'c']);
+
+    await _filter(tester, 'playlists');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'addToQueue');
+    expect(h.player.queuedAll.last, ['p1', 'p2', 'p3']);
+
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'shuffle');
+    expect(h.player.played.last..sort(), ['p1', 'p2', 'p3']);
+  });
+
+  testWidgets('download from the menu saves every playable track, and a '
+      'truncated list is not saved', (tester) async {
+    final client = _Client();
+    client.collections['VLPL_MY'] = () => _pages([
+      [_t('d1'), _albumItem],
+      [_t('d2')],
+    ]);
+    client.collections['MPREb_album'] = () => _pages([
+      [_t('x1')],
+    ], truncated: true);
+    final h = await _pump(tester, client: client);
+
+    await _filter(tester, 'playlists');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'download');
+    await _settle(tester);
+    final rec = h.dlState.collections['VLPL_MY'];
+    expect(rec?.trackIds, ['d1', 'd2']);
+    expect(rec?.isSmart, isFalse);
+
+    await _filter(tester, 'albums');
+    await _openMenuOf(tester, 'Big Album');
+    await _tapMenu(tester, 'download');
+    expect(find.text('すべての曲を読み込めなかったため保存できません'), findsOneWidget);
+    expect(h.dlState.collections.containsKey('MPREb_album'), isFalse);
+  });
+
+  testWidgets('collection screen enables download only after every track is '
+      'loaded', (tester) async {
+    final gate = StreamController<YtmCollectionPage>();
+    final client = _Client()..collections['VLPL_MY'] = () => gate.stream;
+    final h = await _pump(
+      tester,
+      client: client,
+      initialLocation: '/browse',
+      initialExtra: const YtmCollectionRouteArgs(
+        title: 'My List',
+        browseId: 'VLPL_MY',
+      ),
+    );
+    gate.add(
+      YtmCollectionPage(
+        header: const YtmCollectionHeader(title: 'My List'),
+        items: [_t('e1')],
+        isComplete: false,
+      ),
+    );
+    await _settle(tester);
+    final button = find.byKey(const Key('collection_download_all_btn'));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+
+    gate.add(
+      YtmCollectionPage(
+        header: const YtmCollectionHeader(title: 'My List'),
+        items: [_t('e1'), _t('e2')],
+      ),
+    );
+    await gate.close();
+    await _settle(tester);
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    await tester.tap(button);
+    await _settle(tester);
+    expect(h.dlState.collections['VLPL_MY']?.trackIds, ['e1', 'e2']);
+  });
+
+  testWidgets('library save and remove send the right playlist IDs, refresh '
+      'the library and report failures', (tester) async {
+    final client = _Client()
+      ..collections['MPREb_album'] = () => _pages([
+        [_t('x1')],
+      ], header: const YtmCollectionHeader(audioPlaylistId: 'OLAK5uy_big'));
+    final h = await _pump(tester, client: client);
+    await _saveCollection(h, tester, 'VLPL_MY', ['a']);
+    await _saveCollection(
+      h,
+      tester,
+      'MPREb_album',
+      ['x1'],
+      title: 'Big Album',
+      isPlaylist: false,
+    );
+    final before = client.fetchLibraryCalls;
+
+    await _filter(tester, 'downloads');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'saveToLibrary');
+    await _openMenuOf(tester, 'Big Album');
+    await _tapMenu(tester, 'saveToLibrary');
+    expect(h.playlistApi.calls, ['save:PL_MY', 'save:OLAK5uy_big']);
+    expect(client.fetchLibraryCalls, greaterThan(before));
+
+    await _filter(tester, 'playlists');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'removeFromLibrary');
+    expect(h.playlistApi.calls.last, 'remove:PL_MY');
+
+    h.playlistApi.fail = true;
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'removeFromLibrary');
+    expect(find.text('ライブラリを変更できませんでした'), findsOneWidget);
+  });
+
+  testWidgets('edit opens the playlist and shows the edit dialog only for '
+      'own playlists', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('a')],
+      ], header: const YtmCollectionHeader(title: 'My List', isEditable: true));
+    await _pump(tester, client: client);
+    await _filter(tester, 'playlists');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'edit');
+    await _settle(tester, 20);
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    expect(find.text('プレイリストを編集'), findsOneWidget);
+  });
+
+  testWidgets('edit on a playlist that is not mine or cannot load shows a '
+      'notice', (tester) async {
+    for (final failing in [false, true]) {
+      SharedPreferences.setMockInitialValues({});
+      final client = _Client();
+      if (!failing) {
+        client.collections['VLPL_MY'] = () => _pages([
+          [_t('a')],
+        ], header: const YtmCollectionHeader(title: 'My List'));
+      }
+      await _pump(tester, client: client);
+      await _filter(tester, 'playlists');
+      await _openMenuOf(tester, 'My List');
+      await _tapMenu(tester, 'edit');
+      await _settle(tester, 20);
+      expect(find.text('プレイリストを編集'), findsNothing);
+      expect(
+        find.text(failing ? 'プレイリストを読み込めないため編集できません' : '自分のプレイリストだけ編集できます'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, 2);
+    }
+  });
+
+  testWidgets('artist menu plays the shuffle / mix targets and shares the '
+      'channel URL', (tester) async {
+    final h = await _pump(tester);
+    await _filter(tester, 'artists');
+
+    await _openMenuOf(tester, 'Singer');
+    await _tapMenu(tester, 'artistShuffle');
+    expect(h.client.watchNextCalls.last.playlistId, 'RDshuffle');
+    expect(h.client.watchNextCalls.last.params, 'SHUF');
+    expect(h.player.played.last, ['w1', 'w2']);
+
+    await _openMenuOf(tester, 'Singer');
+    await _tapMenu(tester, 'artistMix');
+    expect(h.client.watchNextCalls.last.playlistId, 'RDmix');
+
+    await _openMenuOf(tester, 'Singer');
+    await _tapMenu(tester, 'share');
+    expect(h.shared, ['https://music.youtube.com/channel/UCsinger']);
+  });
+
+  Finder tileOf(String title) =>
+      find.ancestor(of: find.text(title), matching: find.byType(YtmTrackTile));
+
+  bool isDimmed(WidgetTester tester, String title) {
+    final opacity = tester.widget<Opacity>(
+      find.descendant(of: tileOf(title), matching: find.byType(Opacity)).first,
+    );
+    return opacity.opacity < 1.0;
+  }
+
+  testWidgets('a saved collection opens in the collection screen with every '
+      'track, unsaved ones dimmed, even when the network fails', (
+    tester,
+  ) async {
+    final h = await _pump(tester, failingAudio: {'b'});
+    await _saveCollection(h, tester, 'VLPL_MY', ['a', 'b']);
+    await _filter(tester, 'downloads');
+    await tester.tap(find.text('My List'));
+    await _settle(tester, 20);
+
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    expect(tileOf('Song a'), findsOneWidget);
+    expect(tileOf('Song b'), findsOneWidget);
+    expect(isDimmed(tester, 'Song a'), isFalse);
+    expect(isDimmed(tester, 'Song b'), isTrue);
+    // 編集・ダウンロードのボタンは出さず、オンラインで開くボタンを出す
+    expect(find.byKey(const Key('collection_download_all_btn')), findsNothing);
+    expect(find.byKey(const Key('collection_open_online')), findsOneWidget);
+    // 見出しの再生は保存済みの曲だけ
+    await tester.tap(find.byTooltip('すべて再生'));
+    await _settle(tester);
+    expect(h.player.played.last, ['a']);
+  });
+
+  testWidgets('the screen waits for saved records to load, and automatic '
+      'groups list saved tracks only', (tester) async {
+    final record = DownloadedCollectionRecord.withTracks(
+      id: 'smart:liked',
+      title: '高評価した曲',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('s1'), _t('s2')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    final saved = DownloadedTrackRecord(
+      track: _t('s1'),
+      mimeType: 'audio/mp4',
+      audioSizeBytes: 3,
+      downloadedAt: DateTime.utc(2026),
+    );
+    late _SlowDownloads slow;
+    await _pump(
+      tester,
+      downloads: () => slow = _SlowDownloads(const DownloadsState()),
+      initialLocation: '/browse',
+      initialExtra: const YtmCollectionRouteArgs(
+        title: '高評価した曲',
+        browseId: '',
+        downloadedCollectionId: 'smart:liked',
+      ),
+    );
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(tileOf('Song s1'), findsNothing);
+
+    slow.finishLoading(
+      DownloadsState(
+        isLoaded: true,
+        items: {'s1': saved},
+        collections: {'smart:liked': record},
+      ),
+    );
+    await _settle(tester);
+    expect(tileOf('Song s1'), findsOneWidget);
+    expect(tileOf('Song s2'), findsNothing, reason: '自動のまとまりは保存済みだけ');
+  });
+
+  testWidgets('background loading updates the list and the record, and fills '
+      'old records without track metadata', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('n1'), _t('a')],
+      ], header: const YtmCollectionHeader(title: 'My List'));
+    // 古い記録（曲の情報なし）
+    final legacy = DownloadedCollectionRecord(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      trackIds: const ['a', 'gone'],
+      downloadedAt: DateTime.utc(2026),
+    );
+    final savedA = DownloadedTrackRecord(
+      track: _t('a'),
+      mimeType: 'audio/mp4',
+      audioSizeBytes: 3,
+      downloadedAt: DateTime.utc(2026),
+    );
+    final savedGone = DownloadedTrackRecord(
+      track: _t('gone'),
+      mimeType: 'audio/mp4',
+      audioSizeBytes: 3,
+      downloadedAt: DateTime.utc(2026),
+    );
+    late _SlowDownloads slow;
+    await _pump(
+      tester,
+      client: client,
+      downloads: () => slow = _SlowDownloads(
+        DownloadsState(
+          isLoaded: true,
+          items: {'a': savedA, 'gone': savedGone},
+          collections: {'VLPL_MY': legacy},
+        ),
+      ),
+      initialLocation: '/browse',
+      initialExtra: const YtmCollectionRouteArgs(
+        title: 'My List',
+        browseId: 'VLPL_MY',
+        downloadedCollectionId: 'VLPL_MY',
+      ),
+    );
+    await _settle(tester, 20);
+    // 本家の順（n1, a）＋本家から消えた保存済みの曲（gone）を末尾に
+    final titles = [
+      for (final e in find.byType(YtmTrackTile).evaluate())
+        (e.widget as YtmTrackTile).track.title,
+    ];
+    expect(titles, ['Song n1', 'Song a', 'Song gone']);
+    expect(isDimmed(tester, 'Song n1'), isTrue);
+    final rec = slow.state.collections['VLPL_MY']!;
+    expect(rec.trackIds, ['n1', 'a', 'gone']);
+    expect(rec.tracks, hasLength(3));
+  });
+}
