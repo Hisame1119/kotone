@@ -195,4 +195,281 @@ void main() {
       expect(prefs.getInt(lastSeenBuildKey), 39);
     });
   });
+
+  group('ChangelogFeed.tryParse & EarlyReleaseNotes.tryParse', () {
+    test('正常な changelog.json を読める', () {
+      final feed = ChangelogFeed.tryParse({
+        'format': 2,
+        'versions': [
+          {
+            'version': '0.2.0',
+            'buildNumber': 112,
+            'builds': [107, 112],
+            'notes': {
+              'ja': {
+                'new': ['アーティスト画面にヘッダー画像'],
+                'improved': ['ダウンロードを1曲ずつに変更'],
+                'fixed': ['`-0:00` で止まる不具合を修正'],
+              },
+              'en': {
+                'new': ['Header image on artist pages'],
+                'improved': ['Sequential downloads'],
+                'fixed': ['Fixed `-0:00` stall'],
+              },
+            },
+          },
+          {
+            'version': '0.1.48',
+            'buildNumber': 48,
+            'legacySummary': true,
+            'notes': {
+              'ja': {
+                'new': ['初期機能まとめ'],
+                'improved': <String>[],
+                'fixed': <String>[],
+              },
+              'en': {
+                'new': ['Initial summary'],
+                'improved': <String>[],
+                'fixed': <String>[],
+              },
+            },
+          },
+        ],
+      });
+
+      expect(feed, isNotNull);
+      expect(feed!.format, 2);
+      expect(feed.versions, hasLength(2));
+      expect(feed.versions[0].version, '0.2.0');
+      expect(feed.versions[0].buildNumber, 112);
+      expect(feed.versions[0].legacySummary, isFalse);
+      expect(feed.versions[0].notes.ja?.newItems, ['アーティスト画面にヘッダー画像']);
+      expect(feed.versions[0].notes.en?.fixedItems, ['Fixed `-0:00` stall']);
+      expect(feed.versions[1].legacySummary, isTrue);
+    });
+
+    test('項目欠け・リスト内の不正型・空の versions を安全に扱う', () {
+      final empty = ChangelogFeed.tryParse({'format': 2, 'versions': []});
+      expect(empty, isNotNull);
+      expect(empty!.versions, isEmpty);
+
+      final partial = ChangelogFeed.tryParse({
+        'format': 2,
+        'versions': [
+          {
+            'version': '0.2.0',
+            'buildNumber': 112,
+            'notes': {
+              'ja': {
+                'new': ['有効な項目', 123, '', '   ', null],
+                // improved / fixed は欠落
+              },
+              // en は欠落
+            },
+          },
+          // 不正なエントリはスキップされる
+          {'version': '', 'buildNumber': 100, 'notes': {}},
+          {'version': '0.1.0', 'buildNumber': '10', 'notes': {}},
+          'not-a-map',
+        ],
+      });
+      expect(partial, isNotNull);
+      expect(partial!.versions, hasLength(1));
+      expect(partial.versions.first.notes.ja?.newItems, ['有効な項目']);
+      expect(partial.versions.first.notes.ja?.improvedItems, isEmpty);
+      expect(partial.versions.first.notes.en, isNull);
+    });
+
+    test('トップレベルの型が不正なら null', () {
+      expect(ChangelogFeed.tryParse(null), isNull);
+      expect(ChangelogFeed.tryParse('invalid'), isNull);
+      expect(ChangelogFeed.tryParse({'format': '2', 'versions': []}), isNull);
+      expect(ChangelogFeed.tryParse({'format': 2, 'versions': {}}), isNull);
+      expect(ChangelogFeed.tryParse({'format': 2}), isNull);
+    });
+
+    test(
+      'LatestVersion.tryParse は early の releaseNotes を読め、不正時は null に落とす',
+      () {
+        final withNotes = LatestVersion.tryParse({
+          'version': '0.2.0',
+          'buildNumber': 115,
+          'commitTitle': 'feat: early',
+          'releaseNotes': {
+            'version': '0.2.0',
+            'notes': {
+              'ja': {
+                'new': ['早期版の新機能'],
+                'improved': [],
+                'fixed': [],
+              },
+              'en': {
+                'new': ['Early new feature'],
+                'improved': [],
+                'fixed': [],
+              },
+            },
+          },
+        });
+        expect(withNotes?.releaseNotes?.version, '0.2.0');
+        expect(withNotes?.releaseNotes?.notes.ja?.newItems, ['早期版の新機能']);
+
+        final nullNotes = LatestVersion.tryParse({
+          'version': '0.2.0',
+          'buildNumber': 115,
+          'commitTitle': 'feat: early',
+          'releaseNotes': null,
+        });
+        expect(nullNotes, isNotNull);
+        expect(nullNotes!.releaseNotes, isNull);
+
+        final brokenNotes = LatestVersion.tryParse({
+          'version': '0.2.0',
+          'buildNumber': 115,
+          'commitTitle': 'feat: early',
+          'releaseNotes': {'version': 123, 'notes': 'broken'},
+        });
+        expect(brokenNotes, isNotNull);
+        expect(brokenNotes!.releaseNotes, isNull);
+      },
+    );
+  });
+
+  group('selectReleaseNotesForUpdate', () {
+    const feed = ChangelogFeed(
+      format: 2,
+      versions: [
+        ChangelogVersionEntry(
+          version: '0.1.48',
+          buildNumber: 48,
+          legacySummary: true,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(newItems: ['0.1.48 まとめ']),
+            en: LocalizedReleaseNotes(newItems: ['0.1.48 summary']),
+          ),
+        ),
+        ChangelogVersionEntry(
+          version: '0.2.1',
+          buildNumber: 120,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(fixedItems: ['0.2.1 の修正']),
+            en: LocalizedReleaseNotes(fixedItems: ['0.2.1 fix']),
+          ),
+        ),
+        ChangelogVersionEntry(
+          version: '0.2.0',
+          buildNumber: 112,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(newItems: ['0.2.0 の新機能']),
+            en: LocalizedReleaseNotes(newItems: ['0.2.0 new']),
+          ),
+        ),
+      ],
+    );
+
+    test('通常: 自ビルドより新しい版だけを新しい順に返す', () {
+      const latest = LatestVersion(
+        version: '0.2.1',
+        buildNumber: 120,
+        commitTitle: 'fix: 0.2.1',
+      );
+      final selected = selectReleaseNotesForUpdate(
+        latest: latest,
+        currentBuildNumber: 48,
+        languageCode: 'ja',
+        changelog: feed,
+      );
+      expect(selected.map((e) => e.version).toList(), ['0.2.1', '0.2.0']);
+      expect(selected.first.notes.fixedItems, ['0.2.1 の修正']);
+    });
+
+    test('言語: 日本語以外は en を使う', () {
+      const latest = LatestVersion(
+        version: '0.2.1',
+        buildNumber: 120,
+        commitTitle: 'fix: 0.2.1',
+      );
+      final selected = selectReleaseNotesForUpdate(
+        latest: latest,
+        currentBuildNumber: 112,
+        languageCode: 'fr',
+        changelog: feed,
+      );
+      expect(selected, hasLength(1));
+      expect(selected.first.notes.fixedItems, ['0.2.1 fix']);
+    });
+
+    test('早期版: releaseNotes を先頭に置き、同じ版を changelog から重ねない', () {
+      const latest = LatestVersion(
+        version: '0.2.1',
+        buildNumber: 125,
+        commitTitle: 'feat: early 0.2.1',
+        channel: UpdateChannel.early,
+        releaseNotes: EarlyReleaseNotes(
+          version: '0.2.1',
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(newItems: ['早期版 0.2.1 ノート']),
+            en: LocalizedReleaseNotes(newItems: ['Early 0.2.1 notes']),
+          ),
+        ),
+      );
+      final selected = selectReleaseNotesForUpdate(
+        latest: latest,
+        currentBuildNumber: 40,
+        languageCode: 'ja',
+        changelog: feed,
+      );
+      expect(selected.map((e) => e.version).toList(), [
+        '0.2.1',
+        '0.2.0',
+        '0.1.48',
+      ]);
+      expect(selected.first.notes.newItems, ['早期版 0.2.1 ノート']);
+      expect(selected.last.legacySummary, isTrue);
+    });
+
+    test('取得失敗・空・該当なしでは空リストを返す（commitTitle フォールバック用）', () {
+      const latest = LatestVersion(
+        version: '0.2.1',
+        buildNumber: 120,
+        commitTitle: 'fallback title',
+      );
+      expect(
+        selectReleaseNotesForUpdate(
+          latest: latest,
+          currentBuildNumber: 48,
+          languageCode: 'ja',
+          changelog: null,
+        ),
+        isEmpty,
+      );
+      expect(
+        selectReleaseNotesForUpdate(
+          latest: latest,
+          currentBuildNumber: 48,
+          languageCode: 'ja',
+          changelog: const ChangelogFeed(format: 2, versions: []),
+        ),
+        isEmpty,
+      );
+      expect(
+        selectReleaseNotesForUpdate(
+          latest: latest,
+          currentBuildNumber: 120,
+          languageCode: 'ja',
+          changelog: feed,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('UpdateChecker.fetchChangelog は例外時に null を返す', () async {
+      final checker = UpdateChecker(
+        dio: Dio(),
+        changelogFetcher: () async => throw Exception('offline'),
+      );
+      expect(await checker.fetchChangelog(), isNull);
+    });
+  });
 }

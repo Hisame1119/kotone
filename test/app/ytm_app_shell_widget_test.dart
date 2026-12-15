@@ -2693,7 +2693,7 @@ void main() {
       await _pumpFrames(tester, count: 10);
       expect(await offlineStore.getRecord('wt_song_2'), isNotNull);
 
-      // ライブラリ -> ダウンロードフィルタで保存済み楽曲が表示されること
+      // ライブラリ -> ダウンロードフィルタで保存済みコレクション（Neon Album）が表示され、開くと収録曲が出ること
       await tester.tap(find.byTooltip('戻る'));
       await _pumpFrames(tester, count: 6);
       await tester.tap(find.byKey(const Key('nav_tab_library')));
@@ -2701,8 +2701,14 @@ void main() {
       await tester.tap(find.byKey(const Key('library_filter_downloads')));
       await _pumpFrames(tester, count: 6);
       expect(find.text('ダウンロード済み'), findsOneWidget);
+      expect(find.text('Neon Album'), findsWidgets);
+      await tester.tap(find.text('Neon Album').first);
+      await _pumpFrames(tester, count: 8);
       expect(find.text('Midnight Velocity'), findsWidgets);
       expect(find.text('Dawn Horizon'), findsWidgets);
+      // シートを閉じる
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 6);
 
       // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);

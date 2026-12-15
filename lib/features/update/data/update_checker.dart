@@ -23,6 +23,9 @@ const String earlyDownloadPageUrl = 'https://kotone.hisameria.com/early/';
 /// 更新内容の一覧ページ。
 const String changelogUrl = 'https://kotone.hisameria.com/changelog';
 
+/// 版ごとのリリースノート一覧 JSON（公開、認証なし）。
+const String changelogJsonUrl = 'https://kotone.hisameria.com/changelog.json';
+
 /// 「二度と表示しない」を選んだビルド番号を記憶するキー（通常）。
 ///
 /// 既存ユーザーの記録を引き継ぐため、従来のキー名をそのまま使う。
@@ -63,6 +66,9 @@ typedef LatestVersionFetcher = Future<LatestVersion?> Function(
   UpdateCredential? credential,
 );
 
+/// `changelog.json` の取得処理。テストでは差し替える。
+typedef ChangelogFetcher = Future<ChangelogFeed?> Function();
+
 /// 起動時のアップデート確認。
 ///
 /// 取得失敗・不正な応答はすべて null として扱い、呼び出し側は沈黙する。
@@ -72,14 +78,47 @@ class UpdateChecker {
   UpdateChecker({
     required Dio dio,
     LatestVersionFetcher? fetcher,
+    ChangelogFetcher? changelogFetcher,
     UpdateChannelStore? channelStore,
   }) : _fetcher =
            fetcher ??
            ((channel, credential) => _fetch(dio, channel, credential)),
+       _changelogFetcher = changelogFetcher ?? (() => _fetchChangelog(dio)),
        _channelStore = channelStore ?? UpdateChannelStore();
 
   final LatestVersionFetcher _fetcher;
+  final ChangelogFetcher _changelogFetcher;
   final UpdateChannelStore _channelStore;
+
+  static Future<ChangelogFeed?> _fetchChangelog(Dio dio) async {
+    final response = await dio.get<Object?>(
+      changelogJsonUrl,
+      options: Options(
+        responseType: ResponseType.json,
+        connectTimeout: const Duration(seconds: 5),
+        sendTimeout: const Duration(seconds: 5),
+        receiveTimeout: const Duration(seconds: 5),
+      ),
+    );
+    var data = response.data;
+    if (data is String) {
+      try {
+        data = jsonDecode(data);
+      } catch (_) {
+        return null;
+      }
+    }
+    return ChangelogFeed.tryParse(data);
+  }
+
+  /// `/changelog.json` を取得する。失敗時は null を返す。
+  Future<ChangelogFeed?> fetchChangelog() async {
+    try {
+      return await _changelogFetcher();
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<LatestVersion?> _fetch(
     Dio dio,

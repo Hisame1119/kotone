@@ -18,6 +18,7 @@ const _latest39 = LatestVersion(
 
 Widget _harness({
   required LatestVersionFetcher fetcher,
+  ChangelogFetcher? changelogFetcher,
   bool attachNavigator = true,
 }) {
   return ProviderScope(
@@ -32,7 +33,11 @@ Widget _harness({
         ),
       ),
       updateCheckerProvider.overrideWith(
-        (ref) => UpdateChecker(dio: Dio(), fetcher: fetcher),
+        (ref) => UpdateChecker(
+          dio: Dio(),
+          fetcher: fetcher,
+          changelogFetcher: changelogFetcher ?? () async => null,
+        ),
       ),
     ],
     child: Consumer(
@@ -195,5 +200,75 @@ void main() {
     expect(find.text('アップデートしました'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt(lastSeenBuildKey), 38);
+  });
+
+  testWidgets('changelog.json の複数版を日本語で新しい順に表示し、空カテゴリを出さない', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+
+    const latest = LatestVersion(
+      version: '0.2.0',
+      buildNumber: 112,
+      commitTitle: 'fallback commit title',
+    );
+    const feed = ChangelogFeed(
+      format: 2,
+      versions: [
+        ChangelogVersionEntry(
+          version: '0.2.0',
+          buildNumber: 112,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(
+              newItems: ['アーティスト画面にヘッダー画像'],
+              fixedItems: ['`-0:00` で止まる不具合を修正'],
+            ),
+            en: LocalizedReleaseNotes(
+              newItems: ['Header image on artist pages'],
+              fixedItems: ['Fixed `-0:00` stall'],
+            ),
+          ),
+        ),
+        ChangelogVersionEntry(
+          version: '0.1.48',
+          buildNumber: 48,
+          legacySummary: true,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(improvedItems: ['0.1.48 までの改善']),
+            en: LocalizedReleaseNotes(improvedItems: ['Summary improvements']),
+          ),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) async => latest,
+        changelogFetcher: () async => feed,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('バージョン 0.2.0'), findsOneWidget);
+    expect(find.text('新機能'), findsOneWidget);
+    expect(find.text('修正'), findsOneWidget);
+    expect(find.text('アーティスト画面にヘッダー画像'), findsOneWidget);
+    expect(find.textContaining('-0:00'), findsOneWidget);
+    expect(find.text('バージョン 0.1.48（0.1.48 までの変更のまとめ）'), findsOneWidget);
+    expect(find.text('0.1.48 までの改善'), findsOneWidget);
+    // changelog が表示されているときは commitTitle へフォールバックしない
+    expect(find.text('fallback commit title'), findsNothing);
+  });
+
+  testWidgets('changelog 取得失敗時は commitTitle を表示する', (tester) async {
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) async => _latest39,
+        changelogFetcher: () async => throw Exception('network error'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('新しいバージョンがあります'), findsOneWidget);
+    expect(find.text('feat: something'), findsOneWidget);
   });
 }

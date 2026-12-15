@@ -81,8 +81,17 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
 
       final latest = await checker.check(currentBuildNumber: currentBuild);
       if (latest == null) return;
+      final changelog = await checker.fetchChangelog();
       final context = _navigatorContext();
       if (context == null || !context.mounted) return;
+      final languageCode =
+          WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      final releaseNotes = selectReleaseNotesForUpdate(
+        latest: latest,
+        currentBuildNumber: currentBuild,
+        languageCode: languageCode,
+        changelog: changelog,
+      );
       // 背景タップ・戻るボタンでは pop 結果が null になるため、
       // チェック状態はダイアログ外で保持する。
       var dontShowAgain = false;
@@ -90,6 +99,8 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         context: context,
         builder: (context) => _UpdateDialog(
           latest: latest,
+          releaseNotes: releaseNotes,
+          isJapanese: languageCode.toLowerCase() == 'ja',
           onDontShowAgainChanged: (value) => dontShowAgain = value,
         ),
       );
@@ -154,10 +165,14 @@ class _UpdatedDialog extends StatelessWidget {
 class _UpdateDialog extends StatefulWidget {
   const _UpdateDialog({
     required this.latest,
+    required this.releaseNotes,
+    required this.isJapanese,
     required this.onDontShowAgainChanged,
   });
 
   final LatestVersion latest;
+  final List<UpdateNotesEntry> releaseNotes;
+  final bool isJapanese;
   final ValueChanged<bool> onDontShowAgainChanged;
 
   @override
@@ -170,6 +185,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   @override
   Widget build(BuildContext context) {
     final latest = widget.latest;
+    final notes = widget.releaseNotes;
     return AlertDialog(
       backgroundColor: const Color(0xFF17171F),
       title: const Text('新しいバージョンがあります'),
@@ -181,7 +197,27 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             'バージョン ${latest.version} (beta) が公開されています。',
             style: const TextStyle(fontSize: 13, color: Colors.white70),
           ),
-          if (latest.commitTitle.isNotEmpty) ...[
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < notes.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 12),
+                      _ReleaseNotesVersionSection(
+                        entry: notes[i],
+                        isJapanese: widget.isJapanese,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ] else if (latest.commitTitle.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
               latest.commitTitle,
@@ -230,5 +266,133 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   void _setDontShowAgain(bool value) {
     setState(() => _dontShowAgain = value);
     widget.onDontShowAgainChanged(value);
+  }
+}
+
+class _ReleaseNotesVersionSection extends StatelessWidget {
+  const _ReleaseNotesVersionSection({
+    required this.entry,
+    required this.isJapanese,
+  });
+
+  final UpdateNotesEntry entry;
+  final bool isJapanese;
+
+  @override
+  Widget build(BuildContext context) {
+    final headerText = entry.legacySummary
+        ? (isJapanese
+              ? 'バージョン ${entry.version}（${entry.version} までの変更のまとめ）'
+              : 'Version ${entry.version} (Summary up to ${entry.version})')
+        : (isJapanese ? 'バージョン ${entry.version}' : 'Version ${entry.version}');
+
+    final groups = <({String label, List<String> items})>[
+      if (entry.notes.newItems.isNotEmpty)
+        (label: isJapanese ? '新機能' : 'New', items: entry.notes.newItems),
+      if (entry.notes.improvedItems.isNotEmpty)
+        (
+          label: isJapanese ? '改善' : 'Improved',
+          items: entry.notes.improvedItems,
+        ),
+      if (entry.notes.fixedItems.isNotEmpty)
+        (label: isJapanese ? '修正' : 'Fixed', items: entry.notes.fixedItems),
+    ];
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          headerText,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
+          ),
+        ),
+        for (final group in groups) ...[
+          const SizedBox(height: 6),
+          Text(
+            group.label,
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white70,
+            ),
+          ),
+          const SizedBox(height: 3),
+          for (final item in group.items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '• ',
+                    style: TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+                  Expanded(child: _InlineCodeText(text: item)),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 平文テキストを描画する（HTML は解釈せず、行内の `` `code` `` だけ等幅にする）。
+class _InlineCodeText extends StatelessWidget {
+  const _InlineCodeText({required this.text});
+
+  final String text;
+
+  static const TextStyle _baseStyle = TextStyle(
+    fontSize: 12,
+    height: 1.35,
+    color: Colors.white60,
+  );
+  static const TextStyle _codeStyle = TextStyle(
+    fontSize: 11.5,
+    height: 1.35,
+    fontFamily: 'monospace',
+    color: Colors.white70,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = _buildSpans(text);
+    if (spans.length == 1 && spans.first.style == null) {
+      return Text(text, style: _baseStyle);
+    }
+    return Text.rich(TextSpan(style: _baseStyle, children: spans));
+  }
+
+  static List<TextSpan> _buildSpans(String input) {
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    while (cursor < input.length) {
+      final start = input.indexOf('`', cursor);
+      if (start < 0) {
+        spans.add(TextSpan(text: input.substring(cursor)));
+        break;
+      }
+      final end = input.indexOf('`', start + 1);
+      if (end < 0) {
+        spans.add(TextSpan(text: input.substring(cursor)));
+        break;
+      }
+      if (start > cursor) {
+        spans.add(TextSpan(text: input.substring(cursor, start)));
+      }
+      final code = input.substring(start + 1, end);
+      if (code.isNotEmpty) {
+        spans.add(TextSpan(text: code, style: _codeStyle));
+      } else {
+        spans.add(const TextSpan(text: '``'));
+      }
+      cursor = end + 1;
+    }
+    return spans.isEmpty ? [TextSpan(text: input)] : spans;
   }
 }
