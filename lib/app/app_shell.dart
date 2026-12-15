@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/auth/presentation/providers/auth_providers.dart';
+import '../features/downloads/presentation/providers/download_providers.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/player/presentation/providers/player_providers.dart';
@@ -63,6 +64,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _warmUpAllTabs({required bool signedIn}) {
+    ref.read(downloadControllerProvider);
     ref.read(ytmHomeShelvesProvider);
     ref.read(ytmExploreShelvesProvider);
     if (signedIn) {
