@@ -39,7 +39,6 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
-import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
@@ -169,6 +168,25 @@ class _WidgetTestYtmClient implements YtmApiClient {
       YtmShelf(title: '保存済みプレイリスト', items: [_song1]),
     ];
   }
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async {
+    final shelves = await fetchLibrary(cancelToken: cancelToken);
+    return YtmLibraryPage(
+      items: [for (final s in shelves) ...s.items],
+      shelves: shelves,
+    );
+  }
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async => true;
 
   @override
   Stream<YtmCollectionPage> watchBrowseCollection(
@@ -521,7 +539,7 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   // ライブラリタブやサブ画面（設定）遷移中でもミニプレイヤーは継続表示される
   await tester.tap(find.byKey(const Key('nav_tab_library')));
   await _pumpFrames(tester, count: 8);
-  expect(find.text('いいねした曲'), findsOneWidget);
+  expect(find.byKey(const Key('library_sort_dropdown')), findsOneWidget);
   expect(find.byType(MiniPlayer), findsOneWidget);
 
   await tester.tap(find.byTooltip('設定・アカウント').last);
@@ -653,7 +671,7 @@ void main() {
     },
   );
 
-  testWidgets('opens LyricsPlaygroundScreen from Library utility card', (
+  testWidgets('opens History screen from Library header button', (
     tester,
   ) async {
     final backend = MockAudioBackend();
@@ -663,10 +681,12 @@ void main() {
     await tester.tap(find.byKey(const Key('nav_tab_library')));
     await _pumpFrames(tester, count: 8);
 
-    await tester.tap(find.text('歌詞プレイグラウンド'));
+    expect(find.text('ローカル検証・歌詞ツール'), findsNothing);
+    expect(find.text('歌詞プレイグラウンド'), findsNothing);
+    await tester.tap(find.byKey(const Key('library_history_btn')));
     await _pumpFrames(tester, count: 8);
 
-    expect(find.text('Midnight Neon Horizon'), findsOneWidget);
+    expect(find.byKey(const Key('library_history_list')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -751,21 +771,12 @@ void main() {
     expect(find.text('T'), findsOneWidget);
     expect(find.text('連携中: Test Listener'), findsNothing);
     expect(find.text('@testlistener'), findsNothing);
-    expect(find.text('保存済みプレイリスト'), findsOneWidget);
-    expect(find.text('YouTube Music の高評価した曲'), findsOneWidget);
-    expect(find.text('Dawn Horizon'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('いいねした曲'),
-      200,
-      scrollable: find
-          .descendant(
-            of: find.byType(LibraryScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    await _pumpFrames(tester);
-    expect(find.text('いいねした曲'), findsOneWidget);
+    expect(find.byKey(const Key('library_sort_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('library_history_btn')), findsOneWidget);
+    expect(find.text('Midnight Velocity'), findsWidgets);
+    expect(find.text('YouTube Music の高評価した曲'), findsNothing);
+    expect(find.text('いいねした曲'), findsNothing);
+    expect(find.text('最近再生した曲'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -967,21 +978,24 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav_tab_library')));
     await _pumpFrames(tester, count: 8);
-    final recentFilterFinder = find.byKey(const Key('library_filter_recent'));
-    await tester.ensureVisible(recentFilterFinder);
+    final downloadsFilterFinder = find.byKey(
+      const Key('library_filter_downloads'),
+    );
+    await tester.ensureVisible(downloadsFilterFinder);
     await _pumpFrames(tester, count: 2);
-    await tester.tap(recentFilterFinder);
+    await tester.tap(downloadsFilterFinder);
     await _pumpFrames(tester, count: 4);
-    expect(find.text('最近再生した曲'), findsOneWidget);
     expect(find.text('ローカル検証・歌詞ツール'), findsNothing);
+    await tester.tap(downloadsFilterFinder);
+    await _pumpFrames(tester, count: 4);
 
     await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
     await _pumpFrames(tester, count: 4);
-    expect(find.byKey(const Key('library_grid_view')), findsOneWidget);
+    expect(find.byTooltip('リスト表示に切替'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
     await _pumpFrames(tester, count: 4);
-    expect(find.byKey(const Key('library_grid_view')), findsNothing);
+    expect(find.byTooltip('グリッド表示に切替'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   }
@@ -1363,7 +1377,7 @@ void main() {
       // ライブラリ・検索へ移動してもキャッシュから即座に表示されること
       await tester.tap(find.byKey(const Key('nav_tab_library')));
       await _pumpFrames(tester, count: 4);
-      expect(find.text('アカウント棚キャッシュ'), findsOneWidget);
+      expect(find.text('Dawn Horizon'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('nav_tab_search')));
       await _pumpFrames(tester, count: 4);
