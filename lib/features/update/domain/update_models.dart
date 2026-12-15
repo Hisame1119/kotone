@@ -41,6 +41,152 @@ class UpdateCredential {
   }
 }
 
+/// 1 言語分のリリースノート項目（新機能・改善・修正）。
+class LocalizedReleaseNotes {
+  const LocalizedReleaseNotes({
+    this.newItems = const [],
+    this.improvedItems = const [],
+    this.fixedItems = const [],
+  });
+
+  final List<String> newItems;
+  final List<String> improvedItems;
+  final List<String> fixedItems;
+
+  bool get isEmpty =>
+      newItems.isEmpty && improvedItems.isEmpty && fixedItems.isEmpty;
+
+  bool get isNotEmpty => !isEmpty;
+
+  static LocalizedReleaseNotes? tryParse(Object? json) {
+    if (json is! Map) return null;
+    return LocalizedReleaseNotes(
+      newItems: _parseStringList(json['new']),
+      improvedItems: _parseStringList(json['improved']),
+      fixedItems: _parseStringList(json['fixed']),
+    );
+  }
+
+  static List<String> _parseStringList(Object? raw) {
+    if (raw is! List) return const [];
+    final result = <String>[];
+    for (final item in raw) {
+      if (item is String && item.trim().isNotEmpty) {
+        result.add(item);
+      }
+    }
+    return List.unmodifiable(result);
+  }
+}
+
+/// 日英のリリースノート。
+class BilingualReleaseNotes {
+  const BilingualReleaseNotes({this.ja, this.en});
+
+  final LocalizedReleaseNotes? ja;
+  final LocalizedReleaseNotes? en;
+
+  /// アプリの表示言語が日本語なら `ja`、それ以外は `en` を返す。
+  LocalizedReleaseNotes? forLanguageCode(String languageCode) {
+    return languageCode.toLowerCase() == 'ja' ? ja : en;
+  }
+
+  static BilingualReleaseNotes? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final ja = LocalizedReleaseNotes.tryParse(json['ja']);
+    final en = LocalizedReleaseNotes.tryParse(json['en']);
+    if (ja == null && en == null) return null;
+    return BilingualReleaseNotes(ja: ja, en: en);
+  }
+}
+
+/// 早期版 `/early/version.json` に含まれる `releaseNotes`。
+class EarlyReleaseNotes {
+  const EarlyReleaseNotes({required this.version, required this.notes});
+
+  final String version;
+  final BilingualReleaseNotes notes;
+
+  static EarlyReleaseNotes? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final version = json['version'];
+    if (version is! String || version.isEmpty) return null;
+    final notes = BilingualReleaseNotes.tryParse(json['notes']);
+    if (notes == null) return null;
+    return EarlyReleaseNotes(version: version, notes: notes);
+  }
+}
+
+/// `/changelog.json` の 1 バージョン分のエントリ。
+class ChangelogVersionEntry {
+  const ChangelogVersionEntry({
+    required this.version,
+    required this.buildNumber,
+    required this.notes,
+    this.legacySummary = false,
+  });
+
+  final String version;
+  final int buildNumber;
+  final BilingualReleaseNotes notes;
+  final bool legacySummary;
+
+  static ChangelogVersionEntry? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final version = json['version'];
+    final buildNumber = json['buildNumber'];
+    if (version is! String || version.isEmpty) return null;
+    if (buildNumber is! int || buildNumber <= 0) return null;
+    final notes = BilingualReleaseNotes.tryParse(json['notes']);
+    if (notes == null) return null;
+    final legacySummary = json['legacySummary'] == true;
+    return ChangelogVersionEntry(
+      version: version,
+      buildNumber: buildNumber,
+      notes: notes,
+      legacySummary: legacySummary,
+    );
+  }
+}
+
+/// `/changelog.json` 全体のパース結果。
+class ChangelogFeed {
+  const ChangelogFeed({required this.format, required this.versions});
+
+  final int format;
+  final List<ChangelogVersionEntry> versions;
+
+  static ChangelogFeed? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final format = json['format'];
+    final rawVersions = json['versions'];
+    if (format is! int || rawVersions is! List) return null;
+    final parsed = <ChangelogVersionEntry>[];
+    for (final entry in rawVersions) {
+      final item = ChangelogVersionEntry.tryParse(entry);
+      if (item != null) {
+        parsed.add(item);
+      }
+    }
+    return ChangelogFeed(format: format, versions: List.unmodifiable(parsed));
+  }
+}
+
+/// 更新のお知らせダイアログに表示する 1 バージョン分のデータ。
+class UpdateNotesEntry {
+  const UpdateNotesEntry({
+    required this.version,
+    required this.notes,
+    this.buildNumber,
+    this.legacySummary = false,
+  });
+
+  final String version;
+  final int? buildNumber;
+  final bool legacySummary;
+  final LocalizedReleaseNotes notes;
+}
+
 /// 配布サイトの `version.json` が返す最新版情報。
 class LatestVersion {
   const LatestVersion({
@@ -48,6 +194,7 @@ class LatestVersion {
     required this.buildNumber,
     required this.commitTitle,
     this.channel = UpdateChannel.standard,
+    this.releaseNotes,
   });
 
   /// 表示バージョン（例: `0.2.0`）。ビルド番号とは分けて扱う。
@@ -66,12 +213,19 @@ class LatestVersion {
   /// 記録先を分けるために使う。
   final UpdateChannel channel;
 
-  LatestVersion copyWith({UpdateChannel? channel}) {
+  /// 早期版 `/early/version.json` に含まれるリリースノート（無ければ null）。
+  final EarlyReleaseNotes? releaseNotes;
+
+  LatestVersion copyWith({
+    UpdateChannel? channel,
+    EarlyReleaseNotes? releaseNotes,
+  }) {
     return LatestVersion(
       version: version,
       buildNumber: buildNumber,
       commitTitle: commitTitle,
       channel: channel ?? this.channel,
+      releaseNotes: releaseNotes ?? this.releaseNotes,
     );
   }
 
@@ -87,8 +241,71 @@ class LatestVersion {
       version: version,
       buildNumber: buildNumber,
       commitTitle: commitTitle is String ? commitTitle : '',
+      releaseNotes: EarlyReleaseNotes.tryParse(json['releaseNotes']),
     );
   }
+}
+
+/// 更新のお知らせに表示するリリースノート一覧を組み立てる。
+///
+/// - 通常: [changelog] のうち `buildNumber > currentBuildNumber` の版を新しい順。
+/// - 早期版: `latest.releaseNotes` を先頭に置き、続けて [changelog] のうち
+///   `buildNumber > currentBuildNumber` かつ `releaseNotes.version` と
+///   同じ版ではないものを新しい順で並べる。
+/// - 対象言語の項目がすべて空、または該当版が無い場合は空リストを返す
+///   （呼び出し側で `commitTitle` へフォールバックする）。
+List<UpdateNotesEntry> selectReleaseNotesForUpdate({
+  required LatestVersion latest,
+  required int currentBuildNumber,
+  required String languageCode,
+  ChangelogFeed? changelog,
+}) {
+  final result = <UpdateNotesEntry>[];
+  String? earlyVersionToSkip;
+
+  if (latest.channel == UpdateChannel.early && latest.releaseNotes != null) {
+    final early = latest.releaseNotes!;
+    earlyVersionToSkip = early.version;
+    final localized = early.notes.forLanguageCode(languageCode);
+    if (localized != null && localized.isNotEmpty) {
+      result.add(
+        UpdateNotesEntry(
+          version: early.version,
+          buildNumber: latest.buildNumber,
+          notes: localized,
+        ),
+      );
+    }
+  }
+
+  if (changelog != null && changelog.versions.isNotEmpty) {
+    final newer =
+        changelog.versions
+            .where(
+              (entry) =>
+                  entry.buildNumber > currentBuildNumber &&
+                  (earlyVersionToSkip == null ||
+                      entry.version != earlyVersionToSkip),
+            )
+            .toList()
+          ..sort((a, b) => b.buildNumber.compareTo(a.buildNumber));
+
+    for (final entry in newer) {
+      final localized = entry.notes.forLanguageCode(languageCode);
+      if (localized != null && localized.isNotEmpty) {
+        result.add(
+          UpdateNotesEntry(
+            version: entry.version,
+            buildNumber: entry.buildNumber,
+            legacySummary: entry.legacySummary,
+            notes: localized,
+          ),
+        );
+      }
+    }
+  }
+
+  return List.unmodifiable(result);
 }
 
 /// アップデートポップアップを出すべきかどうか。

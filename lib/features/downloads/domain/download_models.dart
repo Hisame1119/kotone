@@ -89,18 +89,77 @@ class DownloadProgress {
   }
 }
 
+/// プレイリスト・アルバム単位で一括ダウンロードしたコレクションのメタデータ。
+class DownloadedCollectionRecord {
+  const DownloadedCollectionRecord({
+    required this.id,
+    required this.title,
+    required this.isPlaylist,
+    required this.trackIds,
+    this.subtitle,
+    this.artworkUrl,
+    required this.downloadedAt,
+  });
+
+  factory DownloadedCollectionRecord.fromJson(Map<String, dynamic> json) {
+    final rawTrackIds = json['trackIds'];
+    final ids = <String>[];
+    if (rawTrackIds is List) {
+      for (final item in rawTrackIds) {
+        if (item is String && item.trim().isNotEmpty) {
+          ids.add(item.trim());
+        }
+      }
+    }
+    return DownloadedCollectionRecord(
+      id: (json['id'] as String? ?? '').trim(),
+      title: (json['title'] as String? ?? '').trim(),
+      isPlaylist: json['isPlaylist'] == true,
+      trackIds: List.unmodifiable(ids),
+      subtitle: (json['subtitle'] as String?)?.trim(),
+      artworkUrl: (json['artworkUrl'] as String?)?.trim(),
+      downloadedAt:
+          DateTime.tryParse(json['downloadedAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    );
+  }
+
+  final String id;
+  final String title;
+  final bool isPlaylist;
+  final List<String> trackIds;
+  final String? subtitle;
+  final String? artworkUrl;
+  final DateTime downloadedAt;
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'title': title,
+      'isPlaylist': isPlaylist,
+      'trackIds': trackIds,
+      if (subtitle != null && subtitle!.isNotEmpty) 'subtitle': subtitle,
+      if (artworkUrl != null && artworkUrl!.isNotEmpty)
+        'artworkUrl': artworkUrl,
+      'downloadedAt': downloadedAt.toUtc().toIso8601String(),
+    };
+  }
+}
+
 /// アプリ全体のダウンロード状態。
 class DownloadsState {
   const DownloadsState({
     this.items = const {},
     this.activeTasks = const {},
     this.offlineArtworkUrls = const {},
+    this.collections = const {},
     this.isLoaded = false,
   });
 
   final Map<String, DownloadedTrackRecord> items;
   final Map<String, DownloadProgress> activeTasks;
   final Map<String, String> offlineArtworkUrls;
+  final Map<String, DownloadedCollectionRecord> collections;
   final bool isLoaded;
 
   bool isDownloaded(String videoId) =>
@@ -138,12 +197,14 @@ class DownloadsState {
     Map<String, DownloadedTrackRecord>? items,
     Map<String, DownloadProgress>? activeTasks,
     Map<String, String>? offlineArtworkUrls,
+    Map<String, DownloadedCollectionRecord>? collections,
     bool? isLoaded,
   }) {
     return DownloadsState(
       items: items ?? this.items,
       activeTasks: activeTasks ?? this.activeTasks,
       offlineArtworkUrls: offlineArtworkUrls ?? this.offlineArtworkUrls,
+      collections: collections ?? this.collections,
       isLoaded: isLoaded ?? this.isLoaded,
     );
   }

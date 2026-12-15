@@ -30,6 +30,7 @@ typedef DownloadBytesFetcher =
 class DownloadController extends Notifier<DownloadsState> {
   static const int _maxConcurrent = 1;
   static const String _pendingQueuePrefKey = 'download_pending_queue_v1';
+  static const String _collectionsPrefKey = 'download_collections_v1';
 
   late YtmApiClient _api;
   late OfflineMediaStore _store;
@@ -74,11 +75,13 @@ class DownloadController extends Notifier<DownloadsState> {
     try {
       final records = await _store.listRecords();
       final persistedQueue = await _readPersistedQueue();
+      final persistedCollections = await _readPersistedCollections();
       if (!ref.mounted) return;
       if (_clearedDuringLoad) {
         _queueLoaded = true;
         _queuePersistDirty = false;
         _schedulePersistPendingQueue();
+        _schedulePersistCollections(const {});
         state = state.copyWith(isLoaded: true);
         return;
       }
@@ -101,6 +104,7 @@ class DownloadController extends Notifier<DownloadsState> {
         _queueLoaded = true;
         _queuePersistDirty = false;
         _schedulePersistPendingQueue();
+        _schedulePersistCollections(const {});
         state = state.copyWith(isLoaded: true);
         return;
       }
@@ -140,10 +144,21 @@ class DownloadController extends Notifier<DownloadsState> {
         restoredCount++;
       }
 
+      final mergedCollections = <String, DownloadedCollectionRecord>{
+        ...persistedCollections,
+        ...state.collections,
+      };
+      final prunedCollections = _pruneEmptyCollections(
+        mergedCollections,
+        items: mergedItems,
+        activeTasks: nextTasks,
+      );
+
       state = state.copyWith(
         items: mergedItems,
         activeTasks: nextTasks,
         offlineArtworkUrls: {...artworkUrls, ...state.offlineArtworkUrls},
+        collections: prunedCollections,
         isLoaded: true,
       );
 
@@ -151,6 +166,9 @@ class DownloadController extends Notifier<DownloadsState> {
       if (_queuePersistDirty || prunedPersisted) {
         _queuePersistDirty = false;
         _schedulePersistPendingQueue();
+      }
+      if (prunedCollections.length != mergedCollections.length) {
+        _schedulePersistCollections(prunedCollections);
       }
       if (restoredCount > 0 || _pendingQueue.isNotEmpty) {
         _pumpQueue();
@@ -165,6 +183,79 @@ class DownloadController extends Notifier<DownloadsState> {
         state = state.copyWith(isLoaded: true);
       }
     }
+  }
+
+  Future<Map<String, DownloadedCollectionRecord>>
+  _readPersistedCollections() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_collectionsPrefKey);
+      if (raw == null || raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const {};
+      final result = <String, DownloadedCollectionRecord>{};
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        try {
+          final rec = DownloadedCollectionRecord.fromJson(
+            Map<String, dynamic>.from(entry),
+          );
+          if (rec.id.isEmpty || rec.title.isEmpty || rec.trackIds.isEmpty) {
+            continue;
+          }
+          result[rec.id] = rec;
+        } catch (_) {
+          // 1件の破損レコードで他のコレクションを失わないようスキップ
+        }
+      }
+      return result;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Map<String, DownloadedCollectionRecord> _pruneEmptyCollections(
+    Map<String, DownloadedCollectionRecord> source, {
+    required Map<String, DownloadedTrackRecord> items,
+    required Map<String, DownloadProgress> activeTasks,
+  }) {
+    final result = <String, DownloadedCollectionRecord>{};
+    for (final entry in source.entries) {
+      final hasAny = entry.value.trackIds.any(
+        (id) =>
+            items.containsKey(id) ||
+            (activeTasks[id]?.status == DownloadTaskStatus.queued ||
+                activeTasks[id]?.status == DownloadTaskStatus.downloading),
+      );
+      if (hasAny) {
+        result[entry.key] = entry.value;
+      }
+    }
+    return result;
+  }
+
+  void _schedulePersistCollections(
+    Map<String, DownloadedCollectionRecord> collections,
+  ) {
+    if (!ref.mounted) return;
+    final snapshot = collections.values.toList(growable: false);
+    _persistChain = _persistChain.then(
+      (_) => _writePersistedCollections(snapshot),
+    );
+  }
+
+  Future<void> _writePersistedCollections(
+    List<DownloadedCollectionRecord> collections,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (collections.isEmpty) {
+        await prefs.remove(_collectionsPrefKey);
+      } else {
+        final encoded = jsonEncode([for (final c in collections) c.toJson()]);
+        await prefs.setString(_collectionsPrefKey, encoded);
+      }
+    } catch (_) {}
   }
 
   Future<List<YtmTrack>> _readPersistedQueue() async {
@@ -267,6 +358,40 @@ class DownloadController extends Notifier<DownloadsState> {
     _pumpQueue();
   }
 
+  /// プレイリスト・アルバム単位で一括ダウンロードし、コレクション情報を保存する。
+  Future<int> downloadCollection({
+    required String id,
+    required String title,
+    required bool isPlaylist,
+    required List<YtmTrack> tracks,
+    String? subtitle,
+    String? artworkUrl,
+  }) async {
+    final cleanId = id.trim();
+    final cleanTitle = title.trim();
+    final playableIds = [
+      for (final t in tracks)
+        if (t.isPlayable) t.videoId,
+    ];
+    if (cleanId.isNotEmpty && cleanTitle.isNotEmpty && playableIds.isNotEmpty) {
+      final nextCollections = Map<String, DownloadedCollectionRecord>.from(
+        state.collections,
+      );
+      nextCollections[cleanId] = DownloadedCollectionRecord(
+        id: cleanId,
+        title: cleanTitle,
+        isPlaylist: isPlaylist,
+        trackIds: List.unmodifiable(playableIds),
+        subtitle: subtitle?.trim(),
+        artworkUrl: artworkUrl?.trim(),
+        downloadedAt: DateTime.now().toUtc(),
+      );
+      state = state.copyWith(collections: nextCollections);
+      _schedulePersistCollections(nextCollections);
+    }
+    return downloadTracks(tracks);
+  }
+
   /// 複数曲（アルバム・プレイリスト・いいね一覧など）を一括ダウンロードする。
   Future<int> downloadTracks(List<YtmTrack> tracks) async {
     var added = 0;
@@ -311,7 +436,19 @@ class DownloadController extends Notifier<DownloadsState> {
     if (state.activeTasks.containsKey(videoId)) {
       final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks)
         ..remove(videoId);
-      state = state.copyWith(activeTasks: nextTasks);
+      final prevCollectionCount = state.collections.length;
+      final nextCollections = _pruneEmptyCollections(
+        state.collections,
+        items: state.items,
+        activeTasks: nextTasks,
+      );
+      state = state.copyWith(
+        activeTasks: nextTasks,
+        collections: nextCollections,
+      );
+      if (nextCollections.length != prevCollectionCount) {
+        _schedulePersistCollections(nextCollections);
+      }
     }
     _schedulePersistPendingQueue();
   }
@@ -326,7 +463,20 @@ class DownloadController extends Notifier<DownloadsState> {
       ..remove(videoId);
     final nextArt = Map<String, String>.from(state.offlineArtworkUrls)
       ..remove(videoId);
-    state = state.copyWith(items: nextItems, offlineArtworkUrls: nextArt);
+    final prevCollectionCount = state.collections.length;
+    final nextCollections = _pruneEmptyCollections(
+      state.collections,
+      items: nextItems,
+      activeTasks: state.activeTasks,
+    );
+    state = state.copyWith(
+      items: nextItems,
+      offlineArtworkUrls: nextArt,
+      collections: nextCollections,
+    );
+    if (nextCollections.length != prevCollectionCount) {
+      _schedulePersistCollections(nextCollections);
+    }
   }
 
   /// 保存済みの全楽曲を削除する。
@@ -339,6 +489,7 @@ class DownloadController extends Notifier<DownloadsState> {
     }
     _pendingQueue.clear();
     _schedulePersistPendingQueue();
+    _schedulePersistCollections(const {});
     await _persistChain;
     await _store.clearAll();
     if (!ref.mounted) return;
@@ -346,6 +497,7 @@ class DownloadController extends Notifier<DownloadsState> {
       items: const {},
       activeTasks: const {},
       offlineArtworkUrls: const {},
+      collections: const {},
     );
   }
 
@@ -614,10 +766,12 @@ class DownloadController extends Notifier<DownloadsState> {
         status: DownloadTaskStatus.failed,
         errorMessage: 'ダウンロード失敗: ${e.message ?? e.type.name}',
       );
+      _pruneCollectionsAfterTaskFailure();
       _schedulePersistPendingQueue();
     } catch (e) {
       if (cancelToken.isCancelled) return;
       _updateTask(id, status: DownloadTaskStatus.failed, errorMessage: '$e');
+      _pruneCollectionsAfterTaskFailure();
       _schedulePersistPendingQueue();
     } finally {
       if (!auxCancelToken.isCancelled) {
@@ -630,6 +784,20 @@ class DownloadController extends Notifier<DownloadsState> {
       if (ref.mounted) {
         _pumpQueue();
       }
+    }
+  }
+
+  void _pruneCollectionsAfterTaskFailure() {
+    if (!ref.mounted || state.collections.isEmpty) return;
+    final prevCount = state.collections.length;
+    final nextCollections = _pruneEmptyCollections(
+      state.collections,
+      items: state.items,
+      activeTasks: state.activeTasks,
+    );
+    if (nextCollections.length != prevCount) {
+      state = state.copyWith(collections: nextCollections);
+      _schedulePersistCollections(nextCollections);
     }
   }
 

@@ -440,17 +440,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       showHeader: true,
                     ),
                   ] else ...[
-                    if (_filter == null &&
-                        (sortedDownloads.isNotEmpty ||
-                            activeDownloads.isNotEmpty))
-                      _buildDownloadsContent(
-                        context,
-                        downloadsState: downloadsState,
-                        downloadedTracks: sortedDownloads,
-                        activeDownloads: activeDownloads,
-                        pinnedKeys: pinnedKeys,
-                        showHeader: true,
-                      ),
                     if (!authState.isSignedIn)
                       _buildEmptyNotice(
                         context,
@@ -778,23 +767,309 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           _buildEmptyNotice(context, '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます')
         else if (downloadedTracks.isNotEmpty) ...[
           _buildPlayShufflePills(downloadedTracks),
-          if (_isGridView)
-            _LibraryArtworkGrid(
-              tracks: downloadedTracks,
-              queueContext: downloadedTracks,
-              pinnedKeys: pinnedKeys,
-              onLongPressPin: _togglePin,
-            )
-          else
-            for (final track in downloadedTracks)
-              _LibraryItemRow(
-                item: track,
-                queueContext: downloadedTracks,
-                isPinned: pinnedKeys.contains(quickAccessTrackKey(track)),
-                onTogglePin: _togglePin,
-              ),
+          ...() {
+            final groups = _groupDownloadedCollections(
+              downloadedTracks,
+              downloadsState,
+            );
+            if (_isGridView) {
+              return [
+                _DownloadedCollectionGrid(
+                  groups: groups,
+                  onOpenGroup: (group) =>
+                      _showDownloadedCollectionSheet(context, group),
+                ),
+              ];
+            }
+            return [
+              for (final group in groups)
+                _DownloadedCollectionRow(
+                  group: group,
+                  onTap: () => _showDownloadedCollectionSheet(context, group),
+                ),
+            ];
+          }(),
         ],
       ],
+    );
+  }
+
+  static String? _albumGroupKeyFor(YtmTrack track) {
+    final albumName = track.album?.trim() ?? '';
+    if (albumName.isEmpty) return null;
+    final albumId = track.albumBrowseId?.trim() ?? '';
+    if (albumId.isNotEmpty) {
+      return 'id:$albumId';
+    }
+    return 'name:${albumName.toLowerCase()}|${track.artist.trim().toLowerCase()}';
+  }
+
+  List<_DownloadedCollectionGroup> _groupDownloadedCollections(
+    List<YtmTrack> tracks,
+    DownloadsState downloadsState,
+  ) {
+    final trackById = <String, YtmTrack>{
+      for (final track in tracks) track.videoId: track,
+    };
+    final claimedIds = <String>{};
+    final groups = <_DownloadedCollectionGroup>[];
+
+    // 1. プレイリスト・アルバム単位で一括ダウンロードされたコレクションを優先表示
+    final savedCollections = downloadsState.collections.values.toList()
+      ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
+    for (final col in savedCollections) {
+      final members = <YtmTrack>[];
+      for (final id in col.trackIds) {
+        final track = trackById[id];
+        if (track != null) {
+          members.add(track);
+        }
+      }
+      if (members.isEmpty) continue;
+      for (final m in members) {
+        claimedIds.add(m.videoId);
+      }
+      String? artUrl;
+      for (final member in members) {
+        final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
+        if (offline != null && offline.isNotEmpty) {
+          artUrl = offline;
+          break;
+        }
+      }
+      artUrl ??= (col.artworkUrl != null && col.artworkUrl!.isNotEmpty)
+          ? col.artworkUrl
+          : members
+                .map((t) => t.artworkUrl)
+                .firstWhere(
+                  (u) => u != null && u.isNotEmpty,
+                  orElse: () => null,
+                );
+      groups.add(
+        _DownloadedCollectionGroup(
+          key: 'col:${col.id}',
+          title: col.title,
+          artist: col.subtitle ?? '',
+          isPlaylist: col.isPlaylist,
+          browseId: col.id,
+          artworkUrl: artUrl,
+          tracks: List.unmodifiable(members),
+        ),
+      );
+    }
+
+    // 2. 残りの曲のうち、同じアルバムが 2 曲以上あるものはアルバムでまとめる
+    final remaining = [
+      for (final track in tracks)
+        if (!claimedIds.contains(track.videoId)) track,
+    ];
+    final byAlbum = <String, List<YtmTrack>>{};
+    for (final track in remaining) {
+      final key = _albumGroupKeyFor(track);
+      if (key == null) continue;
+      byAlbum.putIfAbsent(key, () => <YtmTrack>[]).add(track);
+    }
+
+    final emittedAlbums = <String>{};
+    final singleTracks = <YtmTrack>[];
+    for (final track in remaining) {
+      final key = _albumGroupKeyFor(track);
+      final members = key == null ? null : byAlbum[key];
+      if (key != null && members != null && members.length >= 2) {
+        if (!emittedAlbums.add(key)) continue;
+        final artists = members
+            .map((t) => t.artist.trim())
+            .where((a) => a.isNotEmpty)
+            .toSet();
+        final albumArtist = artists.length == 1
+            ? artists.first
+            : (members.first.artist.trim().isNotEmpty
+                  ? members.first.artist.trim()
+                  : 'Various Artists');
+        String? artUrl;
+        for (final member in members) {
+          final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
+          if (offline != null && offline.isNotEmpty) {
+            artUrl = offline;
+            break;
+          }
+        }
+        artUrl ??= members
+            .map((t) => t.artworkUrl)
+            .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
+        final albumBrowseId = members
+            .map((t) => t.albumBrowseId?.trim())
+            .firstWhere(
+              (id) => id != null && id.isNotEmpty,
+              orElse: () => null,
+            );
+        groups.add(
+          _DownloadedCollectionGroup(
+            key: 'alb:$key',
+            title: members.first.album!.trim(),
+            artist: albumArtist,
+            isPlaylist: false,
+            browseId: albumBrowseId,
+            artworkUrl: artUrl,
+            tracks: List.unmodifiable(members),
+          ),
+        );
+      } else {
+        singleTracks.add(track);
+      }
+    }
+
+    // 3. 単体でダウンロードした曲は「ダウンロードした曲」プレイリストに自動集約
+    if (singleTracks.isNotEmpty) {
+      String? artUrl;
+      for (final member in singleTracks) {
+        final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
+        if (offline != null && offline.isNotEmpty) {
+          artUrl = offline;
+          break;
+        }
+      }
+      artUrl ??= singleTracks
+          .map((t) => t.artworkUrl)
+          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
+      groups.add(
+        _DownloadedCollectionGroup(
+          key: 'downloaded_singles',
+          title: 'ダウンロードした曲',
+          artist: '',
+          isPlaylist: true,
+          isAutoDownloadedSongs: true,
+          tracks: List.unmodifiable(singleTracks),
+        ),
+      );
+    }
+
+    return groups;
+  }
+
+  Future<void> _showDownloadedCollectionSheet(
+    BuildContext context,
+    _DownloadedCollectionGroup initialGroup,
+  ) async {
+    final initialIds = initialGroup.tracks.map((t) => t.videoId).toSet();
+    await showLiquidGlassSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return Consumer(
+          builder: (context, ref, _) {
+            final downloads = ref.watch(downloadControllerProvider);
+            final liveTracks = [
+              for (final track in initialGroup.tracks)
+                if (downloads.isDownloaded(track.videoId) &&
+                    initialIds.contains(track.videoId))
+                  track,
+            ];
+            final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+            final typeLabel = initialGroup.isPlaylist ? 'プレイリスト' : 'アルバム';
+            final subtitle = initialGroup.artist.isNotEmpty
+                ? '$typeLabel • ${initialGroup.artist} • ${liveTracks.length}曲'
+                : '$typeLabel • ${liveTracks.length}曲';
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+                      child: Row(
+                        children: [
+                          _DownloadedCollectionArtwork(
+                            group: initialGroup,
+                            size: 56,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  initialGroup.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: Colors.white60,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (initialGroup.browseId != null)
+                            IconButton(
+                              tooltip: initialGroup.isPlaylist
+                                  ? 'オンラインのプレイリストを開く'
+                                  : 'オンラインのアルバムを開く',
+                              icon: const Icon(
+                                Icons.open_in_new_rounded,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                Navigator.of(sheetContext).pop();
+                                unawaited(
+                                  showYtmBrowseSheet(
+                                    this.context,
+                                    title: initialGroup.title,
+                                    browseId: initialGroup.browseId!,
+                                    artworkUrl: initialGroup.artworkUrl,
+                                    subtitle: initialGroup.artist,
+                                    itemType: initialGroup.isPlaylist
+                                        ? YtmItemType.playlist
+                                        : YtmItemType.album,
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (liveTracks.isNotEmpty)
+                      _buildPlayShufflePills(liveTracks),
+                    if (liveTracks.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 12, 16, 20),
+                        child: Text(
+                          'ダウンロード済みの楽曲はありません',
+                          style: TextStyle(fontSize: 13, color: Colors.white60),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.only(bottom: 12),
+                          itemCount: liveTracks.length,
+                          itemBuilder: (context, index) {
+                            return YtmTrackTile(
+                              track: liveTracks[index],
+                              queueContext: liveTracks,
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -1183,6 +1458,262 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DownloadedCollectionGroup {
+  const _DownloadedCollectionGroup({
+    required this.key,
+    required this.title,
+    required this.artist,
+    required this.isPlaylist,
+    required this.tracks,
+    this.isAutoDownloadedSongs = false,
+    this.browseId,
+    this.artworkUrl,
+  });
+
+  final String key;
+  final String title;
+  final String artist;
+  final bool isPlaylist;
+  final bool isAutoDownloadedSongs;
+  final String? browseId;
+  final String? artworkUrl;
+  final List<YtmTrack> tracks;
+}
+
+class _DownloadedCollectionArtwork extends StatelessWidget {
+  const _DownloadedCollectionArtwork({
+    required this.group,
+    required this.size,
+    required this.borderRadius,
+  });
+
+  final _DownloadedCollectionGroup group;
+  final double size;
+  final BorderRadius borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    if (group.isAutoDownloadedSongs) {
+      return ClipRRect(
+        borderRadius: borderRadius,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFB794F4), Color(0xFF5A6EE8), Color(0xFF3E4EB8)],
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Container(
+            width: size * 0.56,
+            height: size * 0.56,
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.check_rounded,
+              size: size * 0.36,
+              color: const Color(0xFF5A6EE8),
+            ),
+          ),
+        ),
+      );
+    }
+    return YtmArtwork(
+      artworkUrl: group.artworkUrl,
+      size: size,
+      borderRadius: borderRadius,
+      fallbackIcon: group.isPlaylist
+          ? Icons.queue_music_rounded
+          : Icons.album_rounded,
+    );
+  }
+}
+
+class _DownloadedCollectionRow extends StatelessWidget {
+  const _DownloadedCollectionRow({required this.group, required this.onTap});
+
+  final _DownloadedCollectionGroup group;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final typeLabel = group.isAutoDownloadedSongs
+        ? '自動プレイリスト'
+        : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+    final subtitle = group.artist.isNotEmpty
+        ? '$typeLabel • ${group.artist} • ${group.tracks.length}曲'
+        : '$typeLabel • ${group.tracks.length}曲';
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            _DownloadedCollectionArtwork(
+              group: group,
+              size: 52,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.check_circle_rounded,
+                        size: 13,
+                        color: Colors.white60,
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.white60,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: Colors.white54,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DownloadedCollectionGrid extends StatelessWidget {
+  const _DownloadedCollectionGrid({
+    required this.groups,
+    required this.onOpenGroup,
+  });
+
+  final List<_DownloadedCollectionGroup> groups;
+  final ValueChanged<_DownloadedCollectionGroup> onOpenGroup;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      key: const Key('library_grid_view'),
+      builder: (context, constraints) {
+        final crossAxisCount = AppLayout.gridColumns(constraints.maxWidth);
+        const spacing = 12.0;
+        final tileWidth =
+            (constraints.maxWidth - 32 - spacing * (crossAxisCount - 1)) /
+            crossAxisCount;
+        final tileHeight = math.max(120.0, tileWidth + 54.0);
+        final rows = (groups.length + crossAxisCount - 1) ~/ crossAxisCount;
+        final totalHeight = rows * tileHeight + (rows - 1) * spacing + 12.0;
+
+        return SizedBox(
+          height: totalHeight,
+          child: GridView.builder(
+            physics: const NeverScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: crossAxisCount,
+              crossAxisSpacing: spacing,
+              mainAxisSpacing: spacing,
+              childAspectRatio: tileWidth / tileHeight,
+            ),
+            itemCount: groups.length,
+            itemBuilder: (context, index) {
+              final group = groups[index];
+              final artworkSize = math.max(80.0, tileWidth);
+              final typeLabel = group.isAutoDownloadedSongs
+                  ? '自動プレイリスト'
+                  : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+              final subtitle = group.artist.isNotEmpty
+                  ? '${group.artist} • ${group.tracks.length}曲'
+                  : '$typeLabel • ${group.tracks.length}曲';
+              return TactileScaleTap(
+                pressedScale: 0.96,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => onOpenGroup(group),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _DownloadedCollectionArtwork(
+                        group: group,
+                        size: artworkSize,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        group.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle_rounded,
+                            size: 12,
+                            color: Colors.white.withValues(alpha: 0.62),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.62),
+                                  ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

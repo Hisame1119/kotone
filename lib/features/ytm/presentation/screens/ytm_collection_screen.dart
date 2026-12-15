@@ -381,12 +381,25 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                     ScaffoldMessenger.maybeOf(
                                                       context,
                                                     );
+                                                final isPlaylist =
+                                                    YtmItemType.fromBrowseId(
+                                                      widget.args.browseId,
+                                                    ) !=
+                                                    YtmItemType.album;
                                                 final added = await ref
                                                     .read(
                                                       downloadControllerProvider
                                                           .notifier,
                                                     )
-                                                    .downloadTracks(playable);
+                                                    .downloadCollection(
+                                                      id: widget.args.browseId,
+                                                      title: displayTitle,
+                                                      isPlaylist: isPlaylist,
+                                                      subtitle:
+                                                          widget.args.subtitle,
+                                                      artworkUrl: headerArt,
+                                                      tracks: playable,
+                                                    );
                                                 if (added > 0) {
                                                   messenger?.showSnackBar(
                                                     SnackBar(
