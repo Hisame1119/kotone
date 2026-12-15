@@ -675,5 +675,315 @@ void main() {
         'Offline synced line for Fallback Song',
       );
     });
+
+    test('batch download runs strictly one track at a time in order', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _FakeDownloadYtmClient();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      var inFlight = 0;
+      var maxInFlight = 0;
+      final startedOrder = <String>[];
+      final gates = <String, Completer<void>>{
+        'seq_1': Completer<void>(),
+        'seq_2': Completer<void>(),
+        'seq_3': Completer<void>(),
+      };
+
+      final container = ProviderContainer(
+        overrides: [
+          offlineMediaStoreProvider.overrideWithValue(store),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(
+              providers: [lyricsProvider],
+              missCacheTtl: Duration.zero,
+            ),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpTranslationService(),
+          ),
+          downloadBytesFetcherProvider.overrideWithValue((
+            String url, {
+            Map<String, String> headers = const {},
+            CancelToken? cancelToken,
+            void Function(int received, int total)? onReceiveProgress,
+          }) async {
+            final id = gates.keys.firstWhere((k) => url.contains(k));
+            startedOrder.add(id);
+            inFlight++;
+            if (inFlight > maxInFlight) maxInFlight = inFlight;
+            try {
+              await gates[id]!.future;
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            } finally {
+              inFlight--;
+            }
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final dl = container.read(downloadControllerProvider.notifier);
+      const tracks = [
+        YtmTrack(videoId: 'seq_1', title: 'Track 1', artist: 'Artist'),
+        YtmTrack(videoId: 'seq_2', title: 'Track 2', artist: 'Artist'),
+        YtmTrack(videoId: 'seq_3', title: 'Track 3', artist: 'Artist'),
+      ];
+
+      final added = await dl.downloadTracks(tracks);
+      expect(added, 3);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(startedOrder, ['seq_1']);
+      expect(maxInFlight, 1);
+
+      gates['seq_1']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(startedOrder, ['seq_1', 'seq_2']);
+      expect(maxInFlight, 1);
+
+      gates['seq_2']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(startedOrder, ['seq_1', 'seq_2', 'seq_3']);
+      expect(maxInFlight, 1);
+
+      gates['seq_3']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      final finalState = container.read(downloadControllerProvider);
+      expect(finalState.count, 3);
+      expect(finalState.activeTasks, isEmpty);
+      expect(maxInFlight, 1);
+    });
+
+    test(
+      'persists download queue and resumes remaining tracks after app restart',
+      () async {
+        final store = InMemoryOfflineMediaStore();
+        final api1 = _FakeDownloadYtmClient();
+        final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+        final track2Gate = Completer<void>();
+
+        final container1 = ProviderContainer(
+          overrides: [
+            offlineMediaStoreProvider.overrideWithValue(store),
+            ytmInnerTubeClientProvider.overrideWithValue(api1),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(
+                providers: [lyricsProvider],
+                missCacheTtl: Duration.zero,
+              ),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpTranslationService(),
+            ),
+            downloadBytesFetcherProvider.overrideWithValue((
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int received, int total)? onReceiveProgress,
+            }) async {
+              if (url.contains('res_2')) {
+                await track2Gate.future;
+              }
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            }),
+          ],
+        );
+
+        final dl1 = container1.read(downloadControllerProvider.notifier);
+        // 初期ロード完了を待つ
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        const tracks = [
+          YtmTrack(videoId: 'res_1', title: 'Resume 1', artist: 'Artist'),
+          YtmTrack(videoId: 'res_2', title: 'Resume 2', artist: 'Artist'),
+          YtmTrack(videoId: 'res_3', title: 'Resume 3', artist: 'Artist'),
+        ];
+        await dl1.downloadTracks(tracks);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        // res_1 は完了し、res_2 が実行中・res_3 が待機中の状態でアプリ終了を模擬
+        final midState = container1.read(downloadControllerProvider);
+        expect(midState.isDownloaded('res_1'), isTrue);
+        expect(midState.isDownloaded('res_2'), isFalse);
+        expect(midState.isDownloading('res_2'), isTrue);
+        expect(midState.isDownloading('res_3'), isTrue);
+
+        container1.dispose();
+        // 進行中だった fetch を解放
+        if (!track2Gate.isCompleted) {
+          track2Gate.complete();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // アプリ再起動を模擬（同じ store と SharedPreferences で新コンテナ生成）
+        final resumedIds = <String>[];
+        final api2 = _FakeDownloadYtmClient();
+        final container2 = ProviderContainer(
+          overrides: [
+            offlineMediaStoreProvider.overrideWithValue(store),
+            ytmInnerTubeClientProvider.overrideWithValue(api2),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(
+                providers: [lyricsProvider],
+                missCacheTtl: Duration.zero,
+              ),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpTranslationService(),
+            ),
+            downloadBytesFetcherProvider.overrideWithValue((
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int received, int total)? onReceiveProgress,
+            }) async {
+              if (url.contains('res_1')) resumedIds.add('res_1');
+              if (url.contains('res_2')) resumedIds.add('res_2');
+              if (url.contains('res_3')) resumedIds.add('res_3');
+              return (
+                bytes: Uint8List.fromList([5, 6, 7, 8]),
+                contentType: 'audio/mp4',
+              );
+            }),
+          ],
+        );
+        addTearDown(container2.dispose);
+
+        // プロバイダを読むだけで自動再開されること
+        container2.read(downloadControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        final afterRestart = container2.read(downloadControllerProvider);
+        expect(afterRestart.isDownloaded('res_1'), isTrue);
+        expect(afterRestart.isDownloaded('res_2'), isTrue);
+        expect(afterRestart.isDownloaded('res_3'), isTrue);
+        expect(afterRestart.activeTasks, isEmpty);
+        // 完了済みの res_1 は再ダウンロードせず、res_2 -> res_3 の順に再開すること
+        expect(resumedIds, ['res_2', 'res_3']);
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('download_pending_queue_v1'), isNull);
+      },
+    );
+
+    test(
+      'cancelDownload and clearAllDownloads remove tracks from persisted queue',
+      () async {
+        final store = InMemoryOfflineMediaStore();
+        final api = _FakeDownloadYtmClient();
+        final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+        final gate = Completer<void>();
+
+        final container1 = ProviderContainer(
+          overrides: [
+            offlineMediaStoreProvider.overrideWithValue(store),
+            ytmInnerTubeClientProvider.overrideWithValue(api),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(
+                providers: [lyricsProvider],
+                missCacheTtl: Duration.zero,
+              ),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpTranslationService(),
+            ),
+            downloadBytesFetcherProvider.overrideWithValue((
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int received, int total)? onReceiveProgress,
+            }) async {
+              await gate.future;
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            }),
+          ],
+        );
+
+        final dl1 = container1.read(downloadControllerProvider.notifier);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        await dl1.downloadTracks(const [
+          YtmTrack(videoId: 'can_1', title: 'Keep 1', artist: 'Artist'),
+          YtmTrack(videoId: 'can_2', title: 'Cancel 2', artist: 'Artist'),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        // can_2 をキャンセルしてから終了
+        dl1.cancelDownload('can_2');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        container1.dispose();
+        if (!gate.isCompleted) gate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // 再起動後は can_1 のみ再開し、キャンセルした can_2 は再開しないこと
+        final fetchedIds = <String>[];
+        final container2 = ProviderContainer(
+          overrides: [
+            offlineMediaStoreProvider.overrideWithValue(store),
+            ytmInnerTubeClientProvider.overrideWithValue(
+              _FakeDownloadYtmClient(),
+            ),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(
+                providers: [lyricsProvider],
+                missCacheTtl: Duration.zero,
+              ),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpTranslationService(),
+            ),
+            downloadBytesFetcherProvider.overrideWithValue((
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int received, int total)? onReceiveProgress,
+            }) async {
+              if (url.contains('can_1')) fetchedIds.add('can_1');
+              if (url.contains('can_2')) fetchedIds.add('can_2');
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            }),
+          ],
+        );
+        addTearDown(container2.dispose);
+
+        container2.read(downloadControllerProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        expect(fetchedIds, ['can_1']);
+        expect(
+          container2.read(downloadControllerProvider).isDownloaded('can_1'),
+          isTrue,
+        );
+        expect(
+          container2.read(downloadControllerProvider).isDownloaded('can_2'),
+          isFalse,
+        );
+
+        // clearAllDownloads で永続キューも空になること
+        await container2
+            .read(downloadControllerProvider.notifier)
+            .clearAllDownloads();
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('download_pending_queue_v1'), isNull);
+      },
+    );
   });
 }

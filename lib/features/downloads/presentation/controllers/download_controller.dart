@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
@@ -26,7 +28,8 @@ typedef DownloadBytesFetcher =
 
 /// オフライン保存（音声・ジャケット・同期歌詞）のキュー・進捗・削除を管理するコントローラ。
 class DownloadController extends Notifier<DownloadsState> {
-  static const int _maxConcurrent = 2;
+  static const int _maxConcurrent = 1;
+  static const String _pendingQueuePrefKey = 'download_pending_queue_v1';
 
   late YtmApiClient _api;
   late OfflineMediaStore _store;
@@ -37,7 +40,11 @@ class DownloadController extends Notifier<DownloadsState> {
   final Map<String, CancelToken> _cancelTokens = {};
   final Set<String> _runningIds = {};
   final Set<String> _deletedDuringLoad = {};
+  final Set<String> _cancelledDuringLoad = {};
   bool _clearedDuringLoad = false;
+  bool _queueLoaded = false;
+  bool _queuePersistDirty = false;
+  Future<void> _persistChain = Future<void>.value();
 
   @override
   DownloadsState build() {
@@ -66,8 +73,12 @@ class DownloadController extends Notifier<DownloadsState> {
   Future<void> _loadSavedRecords() async {
     try {
       final records = await _store.listRecords();
+      final persistedQueue = await _readPersistedQueue();
       if (!ref.mounted) return;
       if (_clearedDuringLoad) {
+        _queueLoaded = true;
+        _queuePersistDirty = false;
+        _schedulePersistPendingQueue();
         state = state.copyWith(isLoaded: true);
         return;
       }
@@ -87,6 +98,9 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       if (!ref.mounted) return;
       if (_clearedDuringLoad) {
+        _queueLoaded = true;
+        _queuePersistDirty = false;
+        _schedulePersistPendingQueue();
         state = state.copyWith(isLoaded: true);
         return;
       }
@@ -94,16 +108,141 @@ class DownloadController extends Notifier<DownloadsState> {
         items.remove(deletedId);
         artworkUrls.remove(deletedId);
       }
+
+      final mergedItems = {...items, ...state.items};
+      final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks);
+      var restoredCount = 0;
+      var prunedPersisted = false;
+
+      for (final track in persistedQueue) {
+        final id = track.videoId;
+        if (!track.isPlayable ||
+            mergedItems.containsKey(id) ||
+            _deletedDuringLoad.contains(id) ||
+            _cancelledDuringLoad.contains(id)) {
+          prunedPersisted = true;
+          continue;
+        }
+        final existing = nextTasks[id];
+        final alreadyActive =
+            existing != null &&
+            (existing.status == DownloadTaskStatus.queued ||
+                existing.status == DownloadTaskStatus.downloading);
+        if (alreadyActive) {
+          continue;
+        }
+        nextTasks[id] = DownloadProgress(
+          track: track,
+          status: DownloadTaskStatus.queued,
+          progress: 0.0,
+        );
+        _pendingQueue.add(track);
+        restoredCount++;
+      }
+
       state = state.copyWith(
-        items: {...items, ...state.items},
+        items: mergedItems,
+        activeTasks: nextTasks,
         offlineArtworkUrls: {...artworkUrls, ...state.offlineArtworkUrls},
         isLoaded: true,
       );
+
+      _queueLoaded = true;
+      if (_queuePersistDirty || prunedPersisted) {
+        _queuePersistDirty = false;
+        _schedulePersistPendingQueue();
+      }
+      if (restoredCount > 0 || _pendingQueue.isNotEmpty) {
+        _pumpQueue();
+      }
     } catch (_) {
       if (ref.mounted) {
+        _queueLoaded = true;
+        if (_queuePersistDirty) {
+          _queuePersistDirty = false;
+          _schedulePersistPendingQueue();
+        }
         state = state.copyWith(isLoaded: true);
       }
     }
+  }
+
+  Future<List<YtmTrack>> _readPersistedQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pendingQueuePrefKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final result = <YtmTrack>[];
+      final seen = <String>{};
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final track = YtmTrack.fromJson(Map<String, dynamic>.from(entry));
+        if (!track.isPlayable || !seen.add(track.videoId)) continue;
+        result.add(track);
+      }
+      return result;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<YtmTrack> _buildPersistableQueueSnapshot() {
+    final result = <YtmTrack>[];
+    final seen = <String>{};
+
+    // 実行中の曲を先頭に保持し、再起動時に先頭から再開できるようにする
+    for (final id in _runningIds) {
+      final task = state.activeTasks[id];
+      if (task == null ||
+          state.isDownloaded(id) ||
+          (task.status != DownloadTaskStatus.downloading &&
+              task.status != DownloadTaskStatus.queued)) {
+        continue;
+      }
+      if (task.track.isPlayable && seen.add(id)) {
+        result.add(task.track);
+      }
+    }
+
+    for (final track in _pendingQueue) {
+      final id = track.videoId;
+      final task = state.activeTasks[id];
+      if (task == null ||
+          state.isDownloaded(id) ||
+          (task.status != DownloadTaskStatus.downloading &&
+              task.status != DownloadTaskStatus.queued)) {
+        continue;
+      }
+      if (track.isPlayable && seen.add(id)) {
+        result.add(track);
+      }
+    }
+
+    return result;
+  }
+
+  void _schedulePersistPendingQueue() {
+    if (!ref.mounted) return;
+    if (!_queueLoaded) {
+      _queuePersistDirty = true;
+      return;
+    }
+    final snapshot = _buildPersistableQueueSnapshot();
+    _persistChain = _persistChain.then((_) => _writePersistedQueue(snapshot));
+  }
+
+  Future<void> _writePersistedQueue(List<YtmTrack> tracks) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (tracks.isEmpty) {
+        await prefs.remove(_pendingQueuePrefKey);
+      } else {
+        final encoded = jsonEncode([for (final t in tracks) t.toJson()]);
+        await prefs.setString(_pendingQueuePrefKey, encoded);
+      }
+    } catch (_) {}
   }
 
   /// 単曲をオフライン保存キューに追加する。
@@ -120,8 +259,11 @@ class DownloadController extends Notifier<DownloadsState> {
       status: DownloadTaskStatus.queued,
       progress: 0.0,
     );
+    _cancelledDuringLoad.remove(id);
+    _deletedDuringLoad.remove(id);
     state = state.copyWith(activeTasks: nextTasks);
     _pendingQueue.add(track);
+    _schedulePersistPendingQueue();
     _pumpQueue();
   }
 
@@ -145,11 +287,14 @@ class DownloadController extends Notifier<DownloadsState> {
         status: DownloadTaskStatus.queued,
         progress: 0.0,
       );
+      _cancelledDuringLoad.remove(id);
+      _deletedDuringLoad.remove(id);
       _pendingQueue.add(track);
       added++;
     }
     if (added > 0) {
       state = state.copyWith(activeTasks: nextTasks);
+      _schedulePersistPendingQueue();
       _pumpQueue();
     }
     return added;
@@ -157,6 +302,7 @@ class DownloadController extends Notifier<DownloadsState> {
 
   /// 実行中または待機中のダウンロードをキャンセルする。
   void cancelDownload(String videoId) {
+    _cancelledDuringLoad.add(videoId);
     _pendingQueue.removeWhere((t) => t.videoId == videoId);
     final token = _cancelTokens.remove(videoId);
     if (token != null && !token.isCancelled) {
@@ -167,6 +313,7 @@ class DownloadController extends Notifier<DownloadsState> {
         ..remove(videoId);
       state = state.copyWith(activeTasks: nextTasks);
     }
+    _schedulePersistPendingQueue();
   }
 
   /// 保存済み 1 曲を削除する。
@@ -186,9 +333,13 @@ class DownloadController extends Notifier<DownloadsState> {
   Future<void> clearAllDownloads() async {
     _clearedDuringLoad = true;
     _deletedDuringLoad.clear();
+    _cancelledDuringLoad.clear();
     for (final id in state.activeTasks.keys.toList(growable: false)) {
       cancelDownload(id);
     }
+    _pendingQueue.clear();
+    _schedulePersistPendingQueue();
+    await _persistChain;
     await _store.clearAll();
     if (!ref.mounted) return;
     state = state.copyWith(
@@ -275,13 +426,75 @@ class DownloadController extends Notifier<DownloadsState> {
     );
   }
 
+  Future<({Uint8List bytes, String mime})?> _fetchArtworkForTrack(
+    YtmTrack track, {
+    required CancelToken cancelToken,
+  }) async {
+    final artUrl = resolveSizedArtworkUrl(track.artworkUrl, targetSize: 544);
+    if (artUrl == null || artUrl.isEmpty) return null;
+    try {
+      final artResp = await _fetchBytes(
+        artUrl,
+        headers: const {},
+        cancelToken: cancelToken,
+      );
+      if (!cancelToken.isCancelled && artResp.bytes.isNotEmpty) {
+        return (
+          bytes: artResp.bytes,
+          mime: _normalizeImageMime(artResp.contentType),
+        );
+      }
+    } catch (_) {
+      // ジャケット取得失敗時はオンラインURLフォールバックに任せる
+    }
+    return null;
+  }
+
+  Future<LyricsFetchOutcome?> _fetchLyricsForTrack(
+    YtmTrack track, {
+    required CancelToken cancelToken,
+  }) async {
+    try {
+      final fetched = await _lyricsRepository.getLyrics(
+        track.toLyricsQuery(),
+        cancelToken: cancelToken,
+      );
+      if (!cancelToken.isCancelled &&
+          fetched.document.syncLevel != LyricsSyncLevel.none &&
+          fetched.document.lines.isNotEmpty) {
+        return fetched;
+      }
+    } catch (_) {
+      // 歌詞取得失敗時は通常取得へ委ねる
+    }
+    return null;
+  }
+
   Future<void> _runSingleDownload(YtmTrack track) async {
     final id = track.videoId;
     final cancelToken = CancelToken();
+    final auxCancelToken = CancelToken();
+    unawaited(
+      cancelToken.whenCancel.then((reason) {
+        if (!auxCancelToken.isCancelled) {
+          auxCancelToken.cancel(reason);
+        }
+      }),
+    );
     _cancelTokens[id] = cancelToken;
 
     try {
       _updateTask(id, status: DownloadTaskStatus.downloading, progress: 0.04);
+
+      // 1曲の中でジャケットと同期歌詞を音声解決・ダウンロードと並行取得して待ち時間を短縮する
+      final artworkFuture = _fetchArtworkForTrack(
+        track,
+        cancelToken: auxCancelToken,
+      );
+      final lyricsFuture = _fetchLyricsForTrack(
+        track,
+        cancelToken: auxCancelToken,
+      );
 
       final stream = await _api.resolveAudioStream(
         id,
@@ -298,6 +511,7 @@ class DownloadController extends Notifier<DownloadsState> {
         throw StateError('ダウンロード可能な音声形式が見つかりませんでした');
       }
 
+      var lastReportedProgress = 0.04;
       final audioResp = await _fetchBytes(
         target.url,
         headers: target.headers,
@@ -306,7 +520,11 @@ class DownloadController extends Notifier<DownloadsState> {
           if (cancelToken.isCancelled || !ref.mounted) return;
           if (total > 0) {
             final ratio = (received / total).clamp(0.0, 1.0);
-            _updateTask(id, progress: 0.08 + ratio * 0.77);
+            final nextProgress = 0.08 + ratio * 0.77;
+            if (ratio >= 1.0 || nextProgress - lastReportedProgress >= 0.02) {
+              lastReportedProgress = nextProgress;
+              _updateTask(id, progress: nextProgress);
+            }
           }
         },
       );
@@ -320,42 +538,15 @@ class DownloadController extends Notifier<DownloadsState> {
         fallback: target.mimeType,
       );
 
-      // ジャケット画像を取得（失敗しても音声保存は継続）
-      _updateTask(id, progress: 0.87);
-      Uint8List? artworkBytes;
-      String? artworkMime;
-      final artUrl = resolveSizedArtworkUrl(track.artworkUrl, targetSize: 544);
-      if (artUrl != null && artUrl.isNotEmpty) {
-        try {
-          final artResp = await _fetchBytes(
-            artUrl,
-            headers: const {},
-            cancelToken: cancelToken,
-          );
-          if (!cancelToken.isCancelled && artResp.bytes.isNotEmpty) {
-            artworkBytes = artResp.bytes;
-            artworkMime = _normalizeImageMime(artResp.contentType);
-          }
-        } catch (_) {
-          // ジャケット取得失敗時はオンラインURLフォールバックに任せる
-        }
-      }
+      // 並行取得しておいたジャケット・同期歌詞の完了を待機
+      _updateTask(id, progress: 0.90);
+      final artworkResult = await artworkFuture;
+      if (cancelToken.isCancelled || !ref.mounted) return;
+      final lyricsOutcome = await lyricsFuture;
       if (cancelToken.isCancelled || !ref.mounted) return;
 
-      // 同期歌詞も同時取得してオフライン保存（空結果・失敗は固定せず通常取得へ委ねる）
-      _updateTask(id, progress: 0.93);
-      LyricsFetchOutcome? lyricsOutcome;
-      try {
-        final fetched = await _lyricsRepository.getLyrics(
-          track.toLyricsQuery(),
-          cancelToken: cancelToken,
-        );
-        if (fetched.document.syncLevel != LyricsSyncLevel.none &&
-            fetched.document.lines.isNotEmpty) {
-          lyricsOutcome = fetched;
-        }
-      } catch (_) {}
-      if (cancelToken.isCancelled || !ref.mounted) return;
+      final artworkBytes = artworkResult?.bytes;
+      final artworkMime = artworkResult?.mime;
 
       final resolvedDurationSec =
           (track.durationSeconds != null && track.durationSeconds! > 0)
@@ -413,6 +604,7 @@ class DownloadController extends Notifier<DownloadsState> {
         activeTasks: nextTasks,
         offlineArtworkUrls: nextArt,
       );
+      _schedulePersistPendingQueue();
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || cancelToken.isCancelled) {
         return;
@@ -422,15 +614,22 @@ class DownloadController extends Notifier<DownloadsState> {
         status: DownloadTaskStatus.failed,
         errorMessage: 'ダウンロード失敗: ${e.message ?? e.type.name}',
       );
+      _schedulePersistPendingQueue();
     } catch (e) {
       if (cancelToken.isCancelled) return;
       _updateTask(id, status: DownloadTaskStatus.failed, errorMessage: '$e');
+      _schedulePersistPendingQueue();
     } finally {
+      if (!auxCancelToken.isCancelled) {
+        auxCancelToken.cancel('finished');
+      }
       if (identical(_cancelTokens[id], cancelToken)) {
         _cancelTokens.remove(id);
       }
       _runningIds.remove(id);
-      _pumpQueue();
+      if (ref.mounted) {
+        _pumpQueue();
+      }
     }
   }
 
