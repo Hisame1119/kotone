@@ -103,11 +103,23 @@ class LrchubLyricsProvider implements LyricsProvider {
         durationSeconds: query.durationSeconds,
       );
 
+      final recordId = _nonEmpty(data['record_id']) ?? _nonEmpty(data['id']);
+      final songPageUrl = recordId != null
+          ? Uri.https('lrchub.coreone.work', '/lyrics', {
+              'record_id': recordId,
+            }).toString()
+          : _attribution.providerUrl;
+      final attribution = LyricsAttribution(
+        providerName: _attribution.providerName,
+        providerUrl: _attribution.providerUrl,
+        songPageUrl: songPageUrl,
+      );
+
       var doc = parserDispatcher.parse(
         rawLyrics: rawLyrics,
         query: normalizedQuery,
         source: LyricsProviderType.lrchub,
-        attribution: _attribution,
+        attribution: attribution,
       );
 
       if (doc.lines.isEmpty && doc.syncLevel == LyricsSyncLevel.none) {

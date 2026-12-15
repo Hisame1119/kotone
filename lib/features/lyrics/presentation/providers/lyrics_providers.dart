@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,9 +19,29 @@ import '../../data/providers/lyrics_repository.dart';
 import '../../data/providers/netease_lyrics_provider.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
+import '../../domain/lyrics_models.dart';
 import 'unison_community_provider.dart';
 
 export '../../../../app/dio_provider.dart';
+
+/// ユーザー設定可能な歌詞プロバイダの既定優先順。
+const List<LyricsProviderType> kDefaultLyricsProviderOrder = [
+  LyricsProviderType.unison,
+  LyricsProviderType.betterLyricsCompat,
+  LyricsProviderType.lrchub,
+  LyricsProviderType.lrclib,
+  LyricsProviderType.netease,
+  LyricsProviderType.kugou,
+  LyricsProviderType.ytmOfficial,
+];
+
+/// 設定リスト・ドロップダウン表示用のプロバイダ名。
+String lyricsProviderLabel(LyricsProviderType type) {
+  if (type == LyricsProviderType.betterLyricsCompat) {
+    return 'LyricsPlus';
+  }
+  return type.displayName;
+}
 
 class LyricsSettingsState {
   const LyricsSettingsState({
@@ -33,6 +55,8 @@ class LyricsSettingsState {
     this.showPerformanceOverlay = false,
     this.landscapeLayout,
     this.prefsLoaded = false,
+    this.providerOrder = kDefaultLyricsProviderOrder,
+    this.disabledProviders = const {},
   });
 
   final bool showTranslation;
@@ -50,6 +74,25 @@ class LyricsSettingsState {
   /// 保存値の読み込みが済んだかどうか。向きの固定はこれが true になってから行う。
   final bool prefsLoaded;
 
+  /// 歌詞プロバイダの優先順（設定可能な全 7 サイトを含む）。
+  final List<LyricsProviderType> providerOrder;
+
+  /// 自動取得から除外する歌詞プロバイダ集合。
+  final Set<LyricsProviderType> disabledProviders;
+
+  /// 自動取得で試行する有効なプロバイダ一覧（設定順）。
+  List<LyricsProviderType> get enabledProviders => [
+    for (final p in providerOrder)
+      if (!disabledProviders.contains(p)) p,
+  ];
+
+  bool isProviderEnabled(LyricsProviderType type) =>
+      !disabledProviders.contains(type);
+
+  bool get isDefaultProviderConfig =>
+      disabledProviders.isEmpty &&
+      listEquals(providerOrder, kDefaultLyricsProviderOrder);
+
   static const Object _unset = Object();
 
   LyricsSettingsState copyWith({
@@ -63,6 +106,8 @@ class LyricsSettingsState {
     bool? showPerformanceOverlay,
     Object? landscapeLayout = _unset,
     bool? prefsLoaded,
+    List<LyricsProviderType>? providerOrder,
+    Set<LyricsProviderType>? disabledProviders,
   }) {
     return LyricsSettingsState(
       showTranslation: showTranslation ?? this.showTranslation,
@@ -78,6 +123,8 @@ class LyricsSettingsState {
           ? this.landscapeLayout
           : landscapeLayout as bool?,
       prefsLoaded: prefsLoaded ?? this.prefsLoaded,
+      providerOrder: providerOrder ?? this.providerOrder,
+      disabledProviders: disabledProviders ?? this.disabledProviders,
     );
   }
 
@@ -95,7 +142,9 @@ class LyricsSettingsState {
           autoTransliterate == other.autoTransliterate &&
           showPerformanceOverlay == other.showPerformanceOverlay &&
           landscapeLayout == other.landscapeLayout &&
-          prefsLoaded == other.prefsLoaded;
+          prefsLoaded == other.prefsLoaded &&
+          listEquals(providerOrder, other.providerOrder) &&
+          setEquals(disabledProviders, other.disabledProviders);
 
   @override
   int get hashCode => Object.hash(
@@ -109,6 +158,8 @@ class LyricsSettingsState {
     showPerformanceOverlay,
     landscapeLayout,
     prefsLoaded,
+    Object.hashAll(providerOrder),
+    Object.hashAllUnordered(disabledProviders),
   );
 }
 
@@ -120,11 +171,66 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   static const String _autoTranslitKey = 'lyrics_pref_auto_translit_v1';
   static const String _perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
   static const String _landscapeLayoutKey = 'lyrics_pref_landscape_layout_v1';
+  static const String _providerOrderKey = 'lyrics_pref_provider_order_v1';
+  static const String _disabledProvidersKey =
+      'lyrics_pref_disabled_providers_v1';
+
+  bool _mutatedProviderPrefs = false;
 
   @override
   LyricsSettingsState build() {
     unawaited(_loadPrefs());
     return const LyricsSettingsState();
+  }
+
+  List<LyricsProviderType> _decodeOrder(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return kDefaultLyricsProviderOrder;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return kDefaultLyricsProviderOrder;
+      final byName = {for (final p in kDefaultLyricsProviderOrder) p.name: p};
+      final result = <LyricsProviderType>[];
+      final seen = <LyricsProviderType>{};
+      for (final item in decoded) {
+        if (item is! String) continue;
+        final matched = byName[item];
+        if (matched != null && seen.add(matched)) {
+          result.add(matched);
+        }
+      }
+      for (final fallback in kDefaultLyricsProviderOrder) {
+        if (seen.add(fallback)) {
+          result.add(fallback);
+        }
+      }
+      return List.unmodifiable(result);
+    } catch (_) {
+      return kDefaultLyricsProviderOrder;
+    }
+  }
+
+  Set<LyricsProviderType> _decodeDisabled(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return const {};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const {};
+      final byName = {for (final p in kDefaultLyricsProviderOrder) p.name: p};
+      final result = <LyricsProviderType>{};
+      for (final item in decoded) {
+        if (item is! String) continue;
+        final matched = byName[item];
+        if (matched != null) {
+          result.add(matched);
+        }
+      }
+      return Set.unmodifiable(result);
+    } catch (_) {
+      return const {};
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -149,6 +255,12 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
         // 読み込み前に切り替えられていたら、その値を優先する
         landscapeLayout:
             state.landscapeLayout ?? prefs.getBool(_landscapeLayoutKey),
+        providerOrder: _mutatedProviderPrefs
+            ? state.providerOrder
+            : _decodeOrder(prefs.getString(_providerOrderKey)),
+        disabledProviders: _mutatedProviderPrefs
+            ? state.disabledProviders
+            : _decodeDisabled(prefs.getString(_disabledProvidersKey)),
         prefsLoaded: true,
       );
     } catch (_) {
@@ -156,6 +268,87 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
         state = state.copyWith(prefsLoaded: true);
       }
     }
+  }
+
+  Future<void> _saveProviderPrefs(
+    List<LyricsProviderType> order,
+    Set<LyricsProviderType> disabled,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _providerOrderKey,
+        jsonEncode([for (final p in order) p.name]),
+      );
+      await prefs.setString(
+        _disabledProvidersKey,
+        jsonEncode([for (final p in disabled) p.name]),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> reorderProviders(
+    int oldIndex,
+    int newIndex, {
+    bool adjustForRemoval = false,
+  }) async {
+    final current = List<LyricsProviderType>.from(state.providerOrder);
+    if (oldIndex < 0 || oldIndex >= current.length) return;
+    var target = newIndex;
+    if (adjustForRemoval && target > oldIndex) {
+      target -= 1;
+    }
+    target = target.clamp(0, current.length - 1);
+    if (oldIndex == target) return;
+    final moved = current.removeAt(oldIndex);
+    current.insert(target, moved);
+    final nextOrder = List<LyricsProviderType>.unmodifiable(current);
+    _mutatedProviderPrefs = true;
+    state = state.copyWith(providerOrder: nextOrder);
+    await _saveProviderPrefs(nextOrder, state.disabledProviders);
+  }
+
+  Future<void> moveProvider(int index, int delta) async {
+    final target = index + delta;
+    if (index < 0 ||
+        index >= state.providerOrder.length ||
+        target < 0 ||
+        target >= state.providerOrder.length) {
+      return;
+    }
+    final current = List<LyricsProviderType>.from(state.providerOrder);
+    final moved = current.removeAt(index);
+    current.insert(target, moved);
+    final nextOrder = List<LyricsProviderType>.unmodifiable(current);
+    _mutatedProviderPrefs = true;
+    state = state.copyWith(providerOrder: nextOrder);
+    await _saveProviderPrefs(nextOrder, state.disabledProviders);
+  }
+
+  Future<void> toggleProviderEnabled(
+    LyricsProviderType type,
+    bool enabled,
+  ) async {
+    final next = Set<LyricsProviderType>.from(state.disabledProviders);
+    if (enabled) {
+      next.remove(type);
+    } else {
+      next.add(type);
+    }
+    if (setEquals(next, state.disabledProviders)) return;
+    final nextDisabled = Set<LyricsProviderType>.unmodifiable(next);
+    _mutatedProviderPrefs = true;
+    state = state.copyWith(disabledProviders: nextDisabled);
+    await _saveProviderPrefs(state.providerOrder, nextDisabled);
+  }
+
+  Future<void> resetProviderPreferences() async {
+    _mutatedProviderPrefs = true;
+    state = state.copyWith(
+      providerOrder: kDefaultLyricsProviderOrder,
+      disabledProviders: const {},
+    );
+    await _saveProviderPrefs(kDefaultLyricsProviderOrder, const {});
   }
 
   Future<void> _saveBool(String key, bool value) async {
@@ -262,6 +455,8 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   final unisonIdentity = ref.watch(unisonIdentityManagerProvider);
   return LyricsRepository(
     persistentCache: cacheStore,
+    activeProviderOrder: () =>
+        ref.read(lyricsSettingsProvider).enabledProviders,
     providers: [
       UnisonLyricsProvider(
         dio: dio,

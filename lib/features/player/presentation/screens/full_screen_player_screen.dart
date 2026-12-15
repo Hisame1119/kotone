@@ -30,6 +30,7 @@ import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
+import '../../../settings/presentation/sheet/account_sheet.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -4084,6 +4085,26 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  Future<void> _handleSelectLyricsProvider(
+    LyricsProviderType? providerType,
+  ) async {
+    _revealLyricsControls();
+    final messenger = ScaffoldMessenger.of(context);
+    final found = await ref
+        .read(playerControllerProvider.notifier)
+        .selectLyricsProvider(providerType);
+    if (!mounted) return;
+    if (providerType != null && !found) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${lyricsProviderLabel(providerType)} にはこの曲の歌詞が見つかりませんでした',
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildLyricsIconToolbar(
     BuildContext context,
     LyricsDocument? doc,
@@ -4146,6 +4167,25 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       doc: doc,
                       height: style.iconSize,
                       iconOnly: !style.chipShowsText,
+                      providerOrder: settings.providerOrder,
+                      disabledProviders: settings.disabledProviders,
+                      canSwitchProvider:
+                          !playerState.isLoadingLyrics &&
+                          doc.source != LyricsProviderType.sample &&
+                          track != null &&
+                          track.isPlayable,
+                      onMenuOpened: _revealLyricsControls,
+                      onSelectProvider: (selected) =>
+                          unawaited(_handleSelectLyricsProvider(selected)),
+                      onOpenOrderSettings: () {
+                        _revealLyricsControls();
+                        unawaited(
+                          showAccountSheet(
+                            context,
+                            openLyricsProviderOrder: true,
+                          ),
+                        );
+                      },
                     ),
                   ),
                   if (hasVotes) ...[
@@ -5908,17 +5948,43 @@ class _LyricsToolbarStyle {
   }
 }
 
-/// 歌詞の出典（プロバイダ名・同期レベル）チップ。狭いときはアイコンだけにする。
+class _LyricsProviderMenuChoice {
+  const _LyricsProviderMenuChoice.auto()
+    : provider = null,
+      openSettings = false;
+  const _LyricsProviderMenuChoice.provider(this.provider)
+    : openSettings = false;
+  const _LyricsProviderMenuChoice.settings()
+    : provider = null,
+      openSettings = true;
+
+  final LyricsProviderType? provider;
+  final bool openSettings;
+}
+
+/// 歌詞の出典（プロバイダ名・同期レベル）チップ。タップでプロバイダ切替リストを下に表示する。
 class _LyricsSourceChip extends StatelessWidget {
   const _LyricsSourceChip({
     required this.doc,
     required this.height,
     required this.iconOnly,
+    this.providerOrder = kDefaultLyricsProviderOrder,
+    this.disabledProviders = const {},
+    this.canSwitchProvider = false,
+    this.onMenuOpened,
+    this.onSelectProvider,
+    this.onOpenOrderSettings,
   });
 
   final LyricsDocument doc;
   final double height;
   final bool iconOnly;
+  final List<LyricsProviderType> providerOrder;
+  final Set<LyricsProviderType> disabledProviders;
+  final bool canSwitchProvider;
+  final VoidCallback? onMenuOpened;
+  final ValueChanged<LyricsProviderType?>? onSelectProvider;
+  final VoidCallback? onOpenOrderSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -5929,42 +5995,168 @@ class _LyricsSourceChip extends StatelessWidget {
       size: height * 0.44,
       color: Colors.white70,
     );
-    return Tooltip(
-      message: '${doc.source.displayName}・${doc.syncLevel.label}',
-      child: AnimatedContainer(
-        key: const Key('lyrics_source_chip'),
-        duration: AppMotion.fast,
-        curve: AppMotion.standard,
-        height: height,
-        constraints: BoxConstraints(minWidth: height),
-        padding: EdgeInsets.symmetric(horizontal: iconOnly ? 0 : 10),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        alignment: Alignment.center,
-        child: iconOnly
-            ? icon
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  icon,
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      doc.source.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: height * 0.36,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white70,
-                      ),
+    final labelText = lyricsProviderLabel(doc.source);
+    final chip = AnimatedContainer(
+      key: const Key('lyrics_source_chip'),
+      duration: AppMotion.fast,
+      curve: AppMotion.standard,
+      height: height,
+      constraints: BoxConstraints(minWidth: height),
+      padding: EdgeInsets.symmetric(
+        horizontal: iconOnly ? 0 : (canSwitchProvider ? 9 : 10),
+      ),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      alignment: Alignment.center,
+      child: iconOnly
+          ? icon
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                icon,
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    labelText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: height * 0.36,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white70,
                     ),
                   ),
+                ),
+                if (canSwitchProvider) ...[
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: height * 0.44,
+                    color: Colors.white60,
+                  ),
                 ],
-              ),
+              ],
+            ),
+    );
+
+    if (!canSwitchProvider || onSelectProvider == null) {
+      return Tooltip(message: '$labelText・${doc.syncLevel.label}', child: chip);
+    }
+
+    return PopupMenuButton<_LyricsProviderMenuChoice>(
+      tooltip: '$labelText・${doc.syncLevel.label}（タップで切替）',
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      color: const Color(0xFF1C1C26),
+      surfaceTintColor: Colors.transparent,
+      elevation: 10,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
       ),
+      onOpened: onMenuOpened,
+      onSelected: (choice) {
+        if (choice.openSettings) {
+          onOpenOrderSettings?.call();
+          return;
+        }
+        onSelectProvider?.call(choice.provider);
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem<_LyricsProviderMenuChoice>(
+          key: Key('lyrics_provider_menu_auto'),
+          value: _LyricsProviderMenuChoice.auto(),
+          height: 40,
+          child: Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, size: 16, color: Colors.white70),
+              SizedBox(width: 10),
+              Text(
+                '自動（設定の優先順）',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(height: 8),
+        for (final provider in providerOrder)
+          PopupMenuItem<_LyricsProviderMenuChoice>(
+            key: Key('lyrics_provider_menu_${provider.name}'),
+            value: _LyricsProviderMenuChoice.provider(provider),
+            height: 40,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: doc.source == provider
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 16,
+                          color: Color(0xFF93C5FD),
+                        )
+                      : null,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    lyricsProviderLabel(provider),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: doc.source == provider
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: disabledProviders.contains(provider)
+                          ? Colors.white54
+                          : Colors.white,
+                    ),
+                  ),
+                ),
+                if (disabledProviders.contains(provider))
+                  Container(
+                    margin: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'オフ',
+                      style: TextStyle(fontSize: 10.5, color: Colors.white54),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (onOpenOrderSettings != null) ...[
+          const PopupMenuDivider(height: 8),
+          const PopupMenuItem<_LyricsProviderMenuChoice>(
+            key: Key('lyrics_provider_menu_settings'),
+            value: _LyricsProviderMenuChoice.settings(),
+            height: 40,
+            child: Row(
+              children: [
+                Icon(Icons.tune_rounded, size: 16, color: Colors.white70),
+                SizedBox(width: 10),
+                Text(
+                  '取得順序を設定…',
+                  style: TextStyle(fontSize: 13.5, color: Colors.white70),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+      child: chip,
     );
   }
 }

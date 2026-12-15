@@ -1056,6 +1056,57 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _saveSearchHistory();
   }
 
+  /// 現在の楽曲の歌詞を指定プロバイダ（`null` なら優先順による自動取得）で再取得する。
+  ///
+  /// 特定プロバイダ指定時に歌詞が見つからなかった場合は、表示中の既存歌詞を
+  /// 維持したまま `false` を返す。
+  Future<bool> selectLyricsProvider(LyricsProviderType? providerType) async {
+    final track = state.currentTrack;
+    if (track == null || !track.isPlayable) return false;
+    final token = CancelToken();
+    _activeCancelToken = token;
+    final generation = _playbackGeneration;
+    final previousRaw = _rawLyricsOutcome;
+    state = state.copyWith(isLoadingLyrics: true);
+
+    try {
+      final outcome = await _lyricsRepository.getLyrics(
+        track.toLyricsQuery(),
+        forceRefresh: true,
+        preferredProvider: providerType,
+        cancelToken: token,
+      );
+      if (!ref.mounted || generation != _playbackGeneration) return false;
+
+      final hasLyrics =
+          outcome.document.syncLevel != LyricsSyncLevel.none &&
+          outcome.document.lines.isNotEmpty;
+      if (providerType != null && !hasLyrics && previousRaw != null) {
+        state = state.copyWith(isLoadingLyrics: false);
+        return false;
+      }
+
+      _rawLyricsOutcome = outcome;
+      state = state.copyWith(
+        lyricsOutcome: _resolveOutcomeTranslations(outcome),
+        isLoadingLyrics: false,
+      );
+      unawaited(
+        _applyLyricsEnhancement(
+          generation: generation,
+          rawOutcome: outcome,
+          cancelToken: token,
+        ),
+      );
+      return hasLyrics;
+    } catch (_) {
+      if (ref.mounted && generation == _playbackGeneration) {
+        state = state.copyWith(isLoadingLyrics: false);
+      }
+      return false;
+    }
+  }
+
   Future<void> retryCurrentLyrics() async {
     final track = state.currentTrack;
     if (track == null || !track.isPlayable) return;

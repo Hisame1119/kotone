@@ -19,11 +19,12 @@ class LyricsFetchOutcome {
   final bool fromCache;
 }
 
-/// 優先順（Unison → LyricsPlus → LRCHub → LRCLIB → NetEase → KuGou → YTM 公式）に従い
-/// フォールバックとインメモリ／永続キャッシュを制御する歌詞リポジトリ。
+/// 優先順（既定: Unison → LyricsPlus → LRCHub → LRCLIB → NetEase → KuGou → YTM 公式、
+/// ユーザー設定で順序・オン/オフ変更可）に従いフォールバックとキャッシュを制御する歌詞リポジトリ。
 class LyricsRepository {
   LyricsRepository({
     required List<LyricsProvider> providers,
+    this.activeProviderOrder,
     this._persistentCache,
     this.hitCacheTtl = const Duration(days: 7),
     this.missCacheTtl = const Duration(minutes: 15),
@@ -32,6 +33,7 @@ class LyricsRepository {
        _clock = clock ?? DateTime.now;
 
   final List<LyricsProvider> _providers;
+  final List<LyricsProviderType> Function()? activeProviderOrder;
   final LyricsCacheStore? _persistentCache;
   final Duration hitCacheTtl;
   final Duration missCacheTtl;
@@ -39,19 +41,56 @@ class LyricsRepository {
 
   final Map<String, _CacheEntry> _cache = {};
 
+  List<LyricsProvider> _resolveActiveProviders() {
+    final resolver = activeProviderOrder;
+    if (resolver == null) {
+      return _providers;
+    }
+    final desiredOrder = resolver();
+    final byType = <LyricsProviderType, LyricsProvider>{
+      for (final p in _providers) p.type: p,
+    };
+    final result = <LyricsProvider>[];
+    final seen = <LyricsProviderType>{};
+    for (final type in desiredOrder) {
+      final provider = byType[type];
+      if (provider != null && seen.add(type)) {
+        result.add(provider);
+      }
+    }
+    return result;
+  }
+
   Future<LyricsFetchOutcome> getLyrics(
     LyricsQuery query, {
     bool forceRefresh = false,
+    LyricsProviderType? preferredProvider,
     CancelToken? cancelToken,
   }) async {
-    final cacheKey = query.storageKey;
+    final baseKey = query.storageKey;
     final now = _clock();
 
+    if (preferredProvider != null) {
+      return _getLyricsFromSingleProvider(
+        query: query,
+        baseKey: baseKey,
+        providerType: preferredProvider,
+        forceRefresh: forceRefresh,
+        now: now,
+        cancelToken: cancelToken,
+      );
+    }
+
+    final activeProviders = _resolveActiveProviders();
+    final activeTypes = <LyricsProviderType>{
+      for (final p in activeProviders) p.type,
+    };
+
     if (!forceRefresh) {
-      final cached = _cache[cacheKey];
+      final cached = _cache[baseKey];
       if (cached != null &&
           now.isBefore(cached.expiresAt) &&
-          !_isStaleUnisonDocument(cached.outcome.document)) {
+          !_isStaleCachedDocument(cached.outcome.document, activeTypes)) {
         return LyricsFetchOutcome(
           document: cached.outcome.document,
           attemptedProviders: cached.outcome.attemptedProviders,
@@ -59,10 +98,10 @@ class LyricsRepository {
         );
       }
 
-      final persisted = await _persistentCache?.load(cacheKey, now: now);
+      final persisted = await _persistentCache?.load(baseKey, now: now);
       if (persisted != null &&
-          !_isStaleUnisonDocument(persisted.outcome.document)) {
-        _cache[cacheKey] = _CacheEntry(
+          !_isStaleCachedDocument(persisted.outcome.document, activeTypes)) {
+        _cache[baseKey] = _CacheEntry(
           outcome: persisted.outcome,
           expiresAt: persisted.expiresAt,
         );
@@ -73,7 +112,7 @@ class LyricsRepository {
     final attempted = <String>[];
     LyricsDocument? bestDoc;
 
-    for (final provider in _providers) {
+    for (final provider in activeProviders) {
       if (cancelToken?.isCancelled == true) {
         break;
       }
@@ -128,10 +167,91 @@ class LyricsRepository {
         ? missCacheTtl
         : hitCacheTtl;
     final expiresAt = now.add(ttl);
-    _cache[cacheKey] = _CacheEntry(outcome: outcome, expiresAt: expiresAt);
-    await _persistentCache?.save(cacheKey, outcome, expiresAt);
+    _cache[baseKey] = _CacheEntry(outcome: outcome, expiresAt: expiresAt);
+    await _persistentCache?.save(baseKey, outcome, expiresAt);
 
     return outcome;
+  }
+
+  Future<LyricsFetchOutcome> _getLyricsFromSingleProvider({
+    required LyricsQuery query,
+    required String baseKey,
+    required LyricsProviderType providerType,
+    required bool forceRefresh,
+    required DateTime now,
+    CancelToken? cancelToken,
+  }) async {
+    final scopedKey = '$baseKey::provider:${providerType.name}';
+    if (!forceRefresh) {
+      final cached = _cache[scopedKey];
+      if (cached != null &&
+          now.isBefore(cached.expiresAt) &&
+          !_isStaleUnisonDocument(cached.outcome.document)) {
+        return LyricsFetchOutcome(
+          document: cached.outcome.document,
+          attemptedProviders: cached.outcome.attemptedProviders,
+          fromCache: true,
+        );
+      }
+    }
+
+    LyricsProvider? target;
+    for (final p in _providers) {
+      if (p.type == providerType) {
+        target = p;
+        break;
+      }
+    }
+
+    if (target == null) {
+      return LyricsFetchOutcome(
+        document: LyricsDocument(
+          videoId: query.videoId,
+          title: query.title,
+          artist: query.artist,
+          album: query.album,
+          syncLevel: LyricsSyncLevel.none,
+          lines: const [],
+          source: providerType,
+        ),
+        attemptedProviders: const [],
+      );
+    }
+
+    final candidate = await target.fetchLyrics(query, cancelToken: cancelToken);
+    final finalDoc =
+        candidate ??
+        LyricsDocument(
+          videoId: query.videoId,
+          title: query.title,
+          artist: query.artist,
+          album: query.album,
+          syncLevel: LyricsSyncLevel.none,
+          lines: const [],
+          source: providerType,
+        );
+    final outcome = LyricsFetchOutcome(
+      document: finalDoc,
+      attemptedProviders: [target.displayName],
+    );
+    final ttl = finalDoc.syncLevel == LyricsSyncLevel.none
+        ? missCacheTtl
+        : hitCacheTtl;
+    _cache[scopedKey] = _CacheEntry(outcome: outcome, expiresAt: now.add(ttl));
+    return outcome;
+  }
+
+  bool _isStaleCachedDocument(
+    LyricsDocument document,
+    Set<LyricsProviderType> activeTypes,
+  ) {
+    if (_isStaleUnisonDocument(document)) return true;
+    if (activeProviderOrder != null &&
+        document.syncLevel != LyricsSyncLevel.none &&
+        !activeTypes.contains(document.source)) {
+      return true;
+    }
+    return false;
   }
 
   /// 投票機能の追加前に保存された Unison ドキュメントは `unisonLyricsId` を

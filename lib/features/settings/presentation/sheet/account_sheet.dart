@@ -13,6 +13,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -40,6 +41,7 @@ Route<void>? _openAccountSheetRoute;
 Future<void> showAccountSheet(
   BuildContext context, {
   bool openSettings = false,
+  bool openLyricsProviderOrder = false,
 }) {
   // /settings ランチャーとアバターボタン等、コードから続けて呼ばれても
   // シートを重ねない。表示中なら閉じるまでの Future を返す。
@@ -55,7 +57,10 @@ Future<void> showAccountSheet(
     depth: 1,
     backdrop: backdrop,
     settings: const RouteSettings(name: 'account_sheet'),
-    builder: (_) => AccountSheet(openSettings: openSettings),
+    builder: (_) => AccountSheet(
+      openSettings: openSettings,
+      openLyricsProviderOrder: openLyricsProviderOrder,
+    ),
   );
   _openAccountSheetRoute = route;
   return Navigator.of(context, rootNavigator: true).push<void>(route);
@@ -63,9 +68,14 @@ Future<void> showAccountSheet(
 
 /// アカウントシートの中身。シート内の画面送りはネストした Navigator で右へスライドする。
 class AccountSheet extends StatefulWidget {
-  const AccountSheet({super.key, this.openSettings = false});
+  const AccountSheet({
+    super.key,
+    this.openSettings = false,
+    this.openLyricsProviderOrder = false,
+  });
 
   final bool openSettings;
+  final bool openLyricsProviderOrder;
 
   @override
   State<AccountSheet> createState() => _AccountSheetState();
@@ -85,8 +95,12 @@ class _AccountSheetState extends State<AccountSheet> {
         key: _nestedKey,
         onGenerateInitialRoutes: (navigator, initialRoute) => [
           _sheetPageRoute((_) => const AccountPage()),
-          if (widget.openSettings)
+          if (widget.openSettings || widget.openLyricsProviderOrder)
             _sheetPageRoute((_) => const SettingsTopPage()),
+          if (widget.openLyricsProviderOrder) ...[
+            _sheetPageRoute((_) => const LyricsSettingsPage()),
+            _sheetPageRoute((_) => const LyricsProviderOrderPage()),
+          ],
         ],
       ),
     );
@@ -547,10 +561,31 @@ class LyricsSettingsPage extends ConsumerWidget {
           .refreshCurrentLyricsEnhancement(),
     );
 
+    final enabled = settings.enabledProviders;
+    final orderSubtitle = enabled.isEmpty
+        ? 'すべてオフ（手動切替のみ）'
+        : '${enabled.length}/${settings.providerOrder.length} 件有効・先頭: ${lyricsProviderLabel(enabled.first)}';
+
     return _SheetPage(
       pageKey: const Key('settings_lyrics_page'),
       title: '歌詞と対訳',
       children: [
+        SettingsGroup(
+          header: '歌詞の取得',
+          children: [
+            SettingsTile(
+              key: const Key('settings_lyrics_provider_order_tile'),
+              leadingIcon: Icons.format_list_numbered_rounded,
+              title: '歌詞の取得順序',
+              subtitle: orderSubtitle,
+              showChevron: true,
+              onTap: () => _pushSheetPage(
+                context,
+                (_) => const LyricsProviderOrderPage(),
+              ),
+            ),
+          ],
+        ),
         SettingsGroup(
           header: '優先する歌詞対訳の言語',
           footer: '自動翻訳は使わず、歌詞に付属する対訳を採用します（複数言語がある場合は選択言語を優先）。',
@@ -597,6 +632,185 @@ class LyricsSettingsPage extends ConsumerWidget {
               title: '読み仮名・ローマ字を表示',
               value: settings.showTransliteration,
               onChanged: (_) => notifier.toggleTransliteration(),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 歌詞の取得順序
+// ---------------------------------------------------------------------------
+
+class LyricsProviderOrderPage extends ConsumerWidget {
+  const LyricsProviderOrderPage({super.key});
+
+  static String _providerDescription(LyricsProviderType type) {
+    return switch (type) {
+      LyricsProviderType.unison => '単語同期対応・BetterLyrics コミュニティ',
+      LyricsProviderType.betterLyricsCompat =>
+        'Apple / Musixmatch / Spotify TTML',
+      LyricsProviderType.lrchub => '単語・行同期対応（サイトで直接編集可）',
+      LyricsProviderType.lrclib => '行同期 LRC コミュニティ',
+      LyricsProviderType.netease => '単語同期 (YRC) / 行同期',
+      LyricsProviderType.kugou => '行同期 LRC',
+      LyricsProviderType.ytmOfficial => 'YouTube Music 公式歌詞',
+      LyricsProviderType.sample => 'ローカルサンプル',
+    };
+  }
+
+  void _applyAndRefresh(WidgetRef ref) {
+    ref.read(lyricsRepositoryProvider).clearCache();
+    final hasTrack = ref.read(playerControllerProvider).currentTrack != null;
+    if (hasTrack) {
+      unawaited(
+        ref.read(playerControllerProvider.notifier).retryCurrentLyrics(),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(lyricsSettingsProvider);
+    final notifier = ref.read(lyricsSettingsProvider.notifier);
+    final order = settings.providerOrder;
+
+    return _SheetPage(
+      pageKey: const Key('settings_lyrics_order_page'),
+      title: '歌詞の取得順序',
+      children: [
+        SettingsGroup(
+          header: 'ドラッグで優先順を変更・スイッチでオン/オフ',
+          footer: '上にあるプロバイダほど優先されます（同じ同期精度の場合）。単語同期が見つかると確定します。オフにしたプロバイダは自動取得から除外されますが、歌詞画面の左上メニューから個別に選択できます。',
+          children: [
+            ReorderableListView.builder(
+              key: const Key('settings_lyrics_order_list'),
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              buildDefaultDragHandles: false,
+              proxyDecorator: (child, index, animation) {
+                return Material(
+                  color: const Color(0xFF262634),
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(12),
+                  child: child,
+                );
+              },
+              itemCount: order.length,
+              onReorderItem: (oldIndex, newIndex) async {
+                await notifier.reorderProviders(oldIndex, newIndex);
+                _applyAndRefresh(ref);
+              },
+              itemBuilder: (context, index) {
+                final type = order[index];
+                final enabled = settings.isProviderEnabled(type);
+                return Column(
+                  key: ValueKey<LyricsProviderType>(type),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (index > 0)
+                      Divider(
+                        height: 1,
+                        thickness: 0.5,
+                        indent: 48,
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          ReorderableDragStartListener(
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 6,
+                              ),
+                              child: Icon(
+                                Icons.drag_handle_rounded,
+                                size: 20,
+                                color: Colors.white.withValues(alpha: 0.50),
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 22,
+                            child: Text(
+                              '${index + 1}',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: enabled
+                                    ? Colors.white70
+                                    : Colors.white30,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  lyricsProviderLabel(type),
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: enabled
+                                        ? Colors.white
+                                        : Colors.white38,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  _providerDescription(type),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: enabled
+                                        ? Colors.white54
+                                        : Colors.white24,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch.adaptive(
+                            key: Key('lyrics_provider_switch_${type.name}'),
+                            value: enabled,
+                            onChanged: (value) async {
+                              await notifier.toggleProviderEnabled(type, value);
+                              _applyAndRefresh(ref);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('settings_lyrics_order_reset_btn'),
+              leadingIcon: Icons.restart_alt_rounded,
+              title: '初期順序に戻す',
+              onTap: settings.isDefaultProviderConfig
+                  ? null
+                  : () async {
+                      await notifier.resetProviderPreferences();
+                      _applyAndRefresh(ref);
+                    },
             ),
           ],
         ),
