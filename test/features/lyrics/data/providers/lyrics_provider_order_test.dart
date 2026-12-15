@@ -212,7 +212,11 @@ void main() {
       addTearDown(container1.dispose);
 
       final notifier1 = container1.read(lyricsSettingsProvider.notifier);
-      await notifier1.reorderProviders(2, 0); // LRCHub を先頭へ
+      final lrchubIndex = container1
+          .read(lyricsSettingsProvider)
+          .providerOrder
+          .indexOf(LyricsProviderType.lrchub);
+      await notifier1.reorderProviders(lrchubIndex, 0); // LRCHub を先頭へ
       await notifier1.toggleProviderEnabled(LyricsProviderType.kugou, false);
 
       final savedState = container1.read(lyricsSettingsProvider);

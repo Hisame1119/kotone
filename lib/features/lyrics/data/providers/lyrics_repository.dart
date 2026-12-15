@@ -19,8 +19,13 @@ class LyricsFetchOutcome {
   final bool fromCache;
 }
 
-/// 優先順（既定: Unison → LyricsPlus → LRCHub → LRCLIB → NetEase → KuGou → YTM 公式、
-/// ユーザー設定で順序・オン/オフ変更可）に従いフォールバックとキャッシュを制御する歌詞リポジトリ。
+/// 優先順（既定: Unison → AMLL → BuaaaBot → LyricsPlus → LRCHub → LRCLIB → NetEase →
+/// KuGou → LiriQo → YTM 公式、ユーザー設定で順序・オン/オフ変更可）に従い
+/// フォールバックとキャッシュを制御する歌詞リポジトリ。
+///
+/// プロバイダが [LyricsProviderTemporarilyUnavailable] を投げたら次へ進む。
+/// そのうえで歌詞が無かった場合は、休止明けに取り直せるよう、結果を永続キャッシュに
+/// 保存せずメモリに [transientMissTtl] だけ置く。キャンセルされた取得は保存しない。
 class LyricsRepository {
   LyricsRepository({
     required List<LyricsProvider> providers,
@@ -28,6 +33,7 @@ class LyricsRepository {
     this._persistentCache,
     this.hitCacheTtl = const Duration(days: 7),
     this.missCacheTtl = const Duration(minutes: 15),
+    this.transientMissTtl = const Duration(minutes: 3),
     DateTime Function()? clock,
   }) : _providers = List.unmodifiable(providers),
        _clock = clock ?? DateTime.now;
@@ -37,6 +43,7 @@ class LyricsRepository {
   final LyricsCacheStore? _persistentCache;
   final Duration hitCacheTtl;
   final Duration missCacheTtl;
+  final Duration transientMissTtl;
   final DateTime Function() _clock;
 
   final Map<String, _CacheEntry> _cache = {};
@@ -100,7 +107,8 @@ class LyricsRepository {
 
       final persisted = await _persistentCache?.load(baseKey, now: now);
       if (persisted != null &&
-          !_isStaleCachedDocument(persisted.outcome.document, activeTypes)) {
+          !_isStaleCachedDocument(persisted.outcome.document, activeTypes) &&
+          !_isFromOlderProviderSet(persisted)) {
         _cache[baseKey] = _CacheEntry(
           outcome: persisted.outcome,
           expiresAt: persisted.expiresAt,
@@ -111,6 +119,7 @@ class LyricsRepository {
 
     final attempted = <String>[];
     LyricsDocument? bestDoc;
+    var hadTransientFailure = false;
 
     for (final provider in activeProviders) {
       if (cancelToken?.isCancelled == true) {
@@ -118,10 +127,13 @@ class LyricsRepository {
       }
       attempted.add(provider.displayName);
 
-      final candidate = await provider.fetchLyrics(
-        query,
-        cancelToken: cancelToken,
-      );
+      final LyricsDocument? candidate;
+      try {
+        candidate = await provider.fetchLyrics(query, cancelToken: cancelToken);
+      } on LyricsProviderTemporarilyUnavailable {
+        hadTransientFailure = true;
+        continue;
+      }
       if (candidate == null) {
         continue;
       }
@@ -163,9 +175,21 @@ class LyricsRepository {
       attemptedProviders: List.unmodifiable(attempted),
     );
 
-    final ttl = finalDoc.syncLevel == LyricsSyncLevel.none
-        ? missCacheTtl
-        : hitCacheTtl;
+    // 曲送りで途中終了した結果は不完全なので覚えない
+    if (cancelToken?.isCancelled == true) {
+      return outcome;
+    }
+
+    final isMiss = finalDoc.syncLevel == LyricsSyncLevel.none;
+    if (isMiss && hadTransientFailure) {
+      _cache[baseKey] = _CacheEntry(
+        outcome: outcome,
+        expiresAt: now.add(transientMissTtl),
+      );
+      return outcome;
+    }
+
+    final ttl = isMiss ? missCacheTtl : hitCacheTtl;
     final expiresAt = now.add(ttl);
     _cache[baseKey] = _CacheEntry(outcome: outcome, expiresAt: expiresAt);
     await _persistentCache?.save(baseKey, outcome, expiresAt);
@@ -218,7 +242,13 @@ class LyricsRepository {
       );
     }
 
-    final candidate = await target.fetchLyrics(query, cancelToken: cancelToken);
+    LyricsDocument? candidate;
+    var hadTransientFailure = false;
+    try {
+      candidate = await target.fetchLyrics(query, cancelToken: cancelToken);
+    } on LyricsProviderTemporarilyUnavailable {
+      hadTransientFailure = true;
+    }
     final finalDoc =
         candidate ??
         LyricsDocument(
@@ -234,9 +264,13 @@ class LyricsRepository {
       document: finalDoc,
       attemptedProviders: [target.displayName],
     );
-    final ttl = finalDoc.syncLevel == LyricsSyncLevel.none
-        ? missCacheTtl
-        : hitCacheTtl;
+    // 曲送りで途中終了した結果は覚えない
+    if (cancelToken?.isCancelled == true) {
+      return outcome;
+    }
+    final ttl = finalDoc.syncLevel != LyricsSyncLevel.none
+        ? hitCacheTtl
+        : (hadTransientFailure ? transientMissTtl : missCacheTtl);
     _cache[scopedKey] = _CacheEntry(outcome: outcome, expiresAt: now.add(ttl));
     return outcome;
   }
@@ -252,6 +286,14 @@ class LyricsRepository {
       return true;
     }
     return false;
+  }
+
+  /// プロバイダ構成の変更前に保存された結果のうち、単語同期でないものは取り直す
+  /// （新しいプロバイダで単語同期が見つかる可能性があるため）。単語同期はそのまま使う。
+  bool _isFromOlderProviderSet(LyricsCachedRecord record) {
+    return record.providerSetVersion <
+            LyricsCacheStore.currentProviderSetVersion &&
+        record.outcome.document.syncLevel != LyricsSyncLevel.syllable;
   }
 
   /// 投票機能の追加前に保存された Unison ドキュメントは `unisonLyricsId` を

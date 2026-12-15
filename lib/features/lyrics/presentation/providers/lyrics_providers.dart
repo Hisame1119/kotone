@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/dio_provider.dart';
@@ -11,12 +12,16 @@ import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/cache/lyrics_cache_store.dart';
 import '../../data/cache/lyrics_offset_store.dart';
+import '../../data/providers/amll_lyrics_provider.dart';
+import '../../data/providers/buaaa_lyrics_provider.dart';
 import '../../data/providers/kugou_lyrics_provider.dart';
+import '../../data/providers/liriqo_lyrics_provider.dart';
 import '../../data/providers/lrchub_lyrics_provider.dart';
 import '../../data/providers/lrclib_lyrics_provider.dart';
 import '../../data/providers/lyrics_plus_ttml_provider.dart';
 import '../../data/providers/lyrics_repository.dart';
 import '../../data/providers/netease_lyrics_provider.dart';
+import '../../data/providers/netease_search_client.dart';
 import '../../data/providers/unison_lyrics_provider.dart';
 import '../../data/providers/ytm_official_lyrics_provider.dart';
 import '../../domain/lyrics_models.dart';
@@ -24,23 +29,80 @@ import 'unison_community_provider.dart';
 
 export '../../../../app/dio_provider.dart';
 
-/// ユーザー設定可能な歌詞プロバイダの既定優先順。
+/// ユーザー設定可能な歌詞プロバイダの既定優先順（全実行環境の和集合）。
+///
+/// 実際に使う並びは [defaultLyricsProviderOrder]（実行環境で使えないものを除く）。
 const List<LyricsProviderType> kDefaultLyricsProviderOrder = [
   LyricsProviderType.unison,
+  LyricsProviderType.amll,
+  LyricsProviderType.buaaa,
   LyricsProviderType.betterLyricsCompat,
   LyricsProviderType.lrchub,
   LyricsProviderType.lrclib,
   LyricsProviderType.netease,
   LyricsProviderType.kugou,
+  LyricsProviderType.liriqo,
   LyricsProviderType.ytmOfficial,
 ];
 
-/// 設定リスト・ドロップダウン表示用のプロバイダ名。
-String lyricsProviderLabel(LyricsProviderType type) {
-  if (type == LyricsProviderType.betterLyricsCompat) {
-    return 'LyricsPlus';
+/// Web 版では使わないプロバイダ（Web 版は解体予定のため、プロキシや CORS の対応をしない）。
+const Set<LyricsProviderType> kNativeOnlyLyricsProviders = {
+  LyricsProviderType.amll,
+  LyricsProviderType.buaaa,
+  LyricsProviderType.liriqo,
+};
+
+/// テストで Web として振る舞わせるための上書き。null なら実際の実行環境に従う。
+@visibleForTesting
+bool? debugLyricsProvidersWebOverride;
+
+bool get _isWebRuntime => debugLyricsProvidersWebOverride ?? kIsWeb;
+
+/// この実行環境で使える歌詞プロバイダ。
+Set<LyricsProviderType> supportedLyricsProviders() {
+  return {
+    for (final p in kDefaultLyricsProviderOrder)
+      if (!_isWebRuntime || !kNativeOnlyLyricsProviders.contains(p)) p,
+  };
+}
+
+/// この実行環境での既定の並び。
+List<LyricsProviderType> defaultLyricsProviderOrder() {
+  final supported = supportedLyricsProviders();
+  return List.unmodifiable([
+    for (final p in kDefaultLyricsProviderOrder)
+      if (supported.contains(p)) p,
+  ]);
+}
+
+/// 保存済みの並びを、この実行環境で使えるものに絞り、並びに無いものを
+/// 既定の位置に差し込む。
+///
+/// 差し込む位置は、既定の並びでその種類より前にあるプロバイダのうち、
+/// 保存済みの並びに含まれる最も近いものの直後（無ければ先頭）。
+List<LyricsProviderType> mergeLyricsProviderOrder(
+  List<LyricsProviderType> saved,
+) {
+  final defaults = defaultLyricsProviderOrder();
+  final supported = defaults.toSet();
+  final result = <LyricsProviderType>[];
+  for (final p in saved) {
+    if (supported.contains(p) && !result.contains(p)) result.add(p);
   }
-  return type.displayName;
+  for (var i = 0; i < defaults.length; i++) {
+    final type = defaults[i];
+    if (result.contains(type)) continue;
+    var insertAt = 0;
+    for (var j = i - 1; j >= 0; j--) {
+      final anchor = result.indexOf(defaults[j]);
+      if (anchor >= 0) {
+        insertAt = anchor + 1;
+        break;
+      }
+    }
+    result.insert(insertAt, type);
+  }
+  return List.unmodifiable(result);
 }
 
 class LyricsSettingsState {
@@ -74,7 +136,7 @@ class LyricsSettingsState {
   /// 保存値の読み込みが済んだかどうか。向きの固定はこれが true になってから行う。
   final bool prefsLoaded;
 
-  /// 歌詞プロバイダの優先順（設定可能な全 7 サイトを含む）。
+  /// 歌詞プロバイダの優先順（この実行環境で使える全プロバイダを含む）。
   final List<LyricsProviderType> providerOrder;
 
   /// 自動取得から除外する歌詞プロバイダ集合。
@@ -91,7 +153,7 @@ class LyricsSettingsState {
 
   bool get isDefaultProviderConfig =>
       disabledProviders.isEmpty &&
-      listEquals(providerOrder, kDefaultLyricsProviderOrder);
+      listEquals(providerOrder, defaultLyricsProviderOrder());
 
   static const Object _unset = Object();
 
@@ -180,34 +242,23 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   @override
   LyricsSettingsState build() {
     unawaited(_loadPrefs());
-    return const LyricsSettingsState();
+    return LyricsSettingsState(providerOrder: defaultLyricsProviderOrder());
   }
 
   List<LyricsProviderType> _decodeOrder(String? raw) {
     if (raw == null || raw.isEmpty) {
-      return kDefaultLyricsProviderOrder;
+      return defaultLyricsProviderOrder();
     }
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return kDefaultLyricsProviderOrder;
-      final byName = {for (final p in kDefaultLyricsProviderOrder) p.name: p};
-      final result = <LyricsProviderType>[];
-      final seen = <LyricsProviderType>{};
-      for (final item in decoded) {
-        if (item is! String) continue;
-        final matched = byName[item];
-        if (matched != null && seen.add(matched)) {
-          result.add(matched);
-        }
-      }
-      for (final fallback in kDefaultLyricsProviderOrder) {
-        if (seen.add(fallback)) {
-          result.add(fallback);
-        }
-      }
-      return List.unmodifiable(result);
+      if (decoded is! List) return defaultLyricsProviderOrder();
+      final byName = {for (final p in LyricsProviderType.values) p.name: p};
+      return mergeLyricsProviderOrder([
+        for (final item in decoded)
+          if (item is String && byName[item] != null) byName[item]!,
+      ]);
     } catch (_) {
-      return kDefaultLyricsProviderOrder;
+      return defaultLyricsProviderOrder();
     }
   }
 
@@ -218,7 +269,7 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const {};
-      final byName = {for (final p in kDefaultLyricsProviderOrder) p.name: p};
+      final byName = {for (final p in supportedLyricsProviders()) p.name: p};
       final result = <LyricsProviderType>{};
       for (final item in decoded) {
         if (item is! String) continue;
@@ -344,11 +395,12 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
 
   Future<void> resetProviderPreferences() async {
     _mutatedProviderPrefs = true;
+    final defaults = defaultLyricsProviderOrder();
     state = state.copyWith(
-      providerOrder: kDefaultLyricsProviderOrder,
+      providerOrder: defaults,
       disabledProviders: const {},
     );
-    await _saveProviderPrefs(kDefaultLyricsProviderOrder, const {});
+    await _saveProviderPrefs(defaults, const {});
   }
 
   Future<void> _saveBool(String key, bool value) async {
@@ -450,6 +502,8 @@ final lyricsTranslationServiceProvider = Provider<LyricsTranslationService>((
 
 final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
   final dio = ref.watch(dioProvider);
+  final neteaseSearch = NeteaseSearchClient(dio: dio);
+  final native = !_isWebRuntime;
   final ytmClient = ref.watch(ytmInnerTubeClientProvider);
   final cacheStore = ref.watch(lyricsCacheStoreProvider);
   final unisonIdentity = ref.watch(unisonIdentityManagerProvider);
@@ -462,15 +516,28 @@ final lyricsRepositoryProvider = Provider<LyricsRepository>((ref) {
         dio: dio,
         keyIdResolver: unisonIdentity.getStoredKeyId,
       ),
+      if (native) AmllLyricsProvider(dio: dio, searchClient: neteaseSearch),
+      if (native) BuaaaLyricsProvider(dio: dio),
       LyricsPlusTtmlProvider(dio: dio),
       LrchubLyricsProvider(dio: dio),
       LrclibLyricsProvider(dio: dio),
-      NeteaseLyricsProvider(dio: dio),
+      NeteaseLyricsProvider(dio: dio, searchClient: neteaseSearch),
       KugouLyricsProvider(dio: dio),
+      if (native)
+        LiriqoLyricsProvider(dio: dio, appVersion: _appVersionForUserAgent),
       YtmOfficialLyricsProvider(client: ytmClient),
     ],
   );
 });
+
+/// LiriQo の `User-Agent` に載せるアプリのバージョン（取れなければ空）。
+Future<String> _appVersionForUserAgent() async {
+  try {
+    return (await PackageInfo.fromPlatform()).version;
+  } catch (_) {
+    return '';
+  }
+}
 
 final lyricsSettingsProvider =
     NotifierProvider<LyricsSettingsNotifier, LyricsSettingsState>(

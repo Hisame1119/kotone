@@ -1,0 +1,148 @@
+{
+ "type": "Word",
+ "metadata": {
+  "source": "BuaaaBot",
+  "title": "Lemon",
+  "artist": "米津玄師",
+  "totalDuration": "4:06.662"
+ },
+ "lyrics": [
+  {
+   "time": 2687,
+   "duration": 4643,
+   "text": "らららららららららららららららら",
+   "syllabus": [
+    {
+     "time": 2687,
+     "duration": 372,
+     "text": "ら"
+    },
+    {
+     "time": 3059,
+     "duration": 432,
+     "text": "らら"
+    },
+    {
+     "time": 3491,
+     "duration": 510,
+     "text": "ら"
+    },
+    {
+     "time": 4001,
+     "duration": 1430,
+     "text": "らららら"
+    },
+    {
+     "time": 5431,
+     "duration": 646,
+     "text": "ららら"
+    },
+    {
+     "time": 6077,
+     "duration": 138,
+     "text": "ら"
+    },
+    {
+     "time": 6215,
+     "duration": 900,
+     "text": "ららら"
+    },
+    {
+     "time": 7115,
+     "duration": 215,
+     "text": "ら"
+    }
+   ]
+  },
+  {
+   "time": 8148,
+   "duration": 4947,
+   "text": "らららららららららららららら",
+   "syllabus": [
+    {
+     "time": 8148,
+     "duration": 1503,
+     "text": "ららら"
+    },
+    {
+     "time": 9651,
+     "duration": 885,
+     "text": "ららら"
+    },
+    {
+     "time": 10536,
+     "duration": 280,
+     "text": "ら"
+    },
+    {
+     "time": 10816,
+     "duration": 950,
+     "text": "らら"
+    },
+    {
+     "time": 11766,
+     "duration": 116,
+     "text": "ら"
+    },
+    {
+     "time": 11882,
+     "duration": 335,
+     "text": "ら"
+    },
+    {
+     "time": 12217,
+     "duration": 307,
+     "text": "ら"
+    },
+    {
+     "time": 12524,
+     "duration": 571,
+     "text": "らら"
+    }
+   ]
+  },
+  {
+   "time": 239882,
+   "duration": 6779,
+   "text": "らららららららららららら",
+   "syllabus": [
+    {
+     "time": 239882,
+     "duration": 306,
+     "text": "ら"
+    },
+    {
+     "time": 240188,
+     "duration": 683,
+     "text": "らら"
+    },
+    {
+     "time": 240871,
+     "duration": 1039,
+     "text": "ららら"
+    },
+    {
+     "time": 241910,
+     "duration": 284,
+     "text": "ら"
+    },
+    {
+     "time": 242194,
+     "duration": 1014,
+     "text": "ららら"
+    },
+    {
+     "time": 243208,
+     "duration": 365,
+     "text": "ら"
+    },
+    {
+     "time": 243573,
+     "duration": 3089,
+     "text": "ら"
+    }
+   ]
+  }
+ ],
+ "status": "success"
+}

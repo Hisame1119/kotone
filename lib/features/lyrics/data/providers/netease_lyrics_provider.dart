@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
@@ -7,6 +5,7 @@ import '../../domain/lyrics_models.dart';
 import '../../domain/lyrics_provider.dart';
 import '../parsers/lrc_parser.dart';
 import '../parsers/lyrics_parser_dispatcher.dart';
+import 'netease_search_client.dart';
 
 /// NetEase Cloud Music (`https://music.163.com`) 歌詞プロバイダ。
 ///
@@ -18,13 +17,19 @@ class NeteaseLyricsProvider implements LyricsProvider {
     required this.dio,
     this.parserDispatcher = const LyricsParserDispatcher(),
     String? baseUrl,
+    NeteaseSearchClient? searchClient,
   }) : baseUrl =
            baseUrl ??
-           (kIsWeb ? '/api/lyrics-proxy/netease' : 'https://music.163.com');
+           (kIsWeb ? '/api/lyrics-proxy/netease' : 'https://music.163.com'),
+       searchClient =
+           searchClient ?? NeteaseSearchClient(dio: dio, baseUrl: baseUrl);
 
   final Dio dio;
   final LyricsParserDispatcher parserDispatcher;
   final String baseUrl;
+
+  /// 曲検索（AMLL と共有して二重検索を避ける）。
+  final NeteaseSearchClient searchClient;
 
   static const LyricsAttribution _attribution = LyricsAttribution(
     providerName: 'NetEase Cloud Music',
@@ -33,33 +38,6 @@ class NeteaseLyricsProvider implements LyricsProvider {
 
   static final RegExp _yrcLinePattern = RegExp(r'^\[(\d+),(\d+)\](.*)$');
   static final RegExp _yrcWordPattern = RegExp(r'\((\d+),(\d+),(-?\d+)\)');
-  static final RegExp _nonAlnumPattern = RegExp(
-    r'[^\p{L}\p{N}]',
-    unicode: true,
-  );
-  static final RegExp _bracketSuffixPattern = RegExp(
-    r'\s*(?:[\(\[（【《][^()\[\]（）【】《》]+[\)\]）】》]|-\s+[^-]+)\s*$',
-  );
-  static const List<String> _versionWords = [
-    'live',
-    'remix',
-    'mix',
-    'edit',
-    'slowed',
-    'speed',
-    'nightcore',
-    'reverb',
-    'acoustic',
-    'instrumental',
-    'inst',
-    'version',
-    'ver',
-    'cover',
-    'demo',
-    'karaoke',
-    'remaster',
-    'remastered',
-  ];
 
   @override
   LyricsProviderType get type => LyricsProviderType.netease;
@@ -67,54 +45,21 @@ class NeteaseLyricsProvider implements LyricsProvider {
   @override
   String get displayName => 'NetEase Cloud Music';
 
-  Options _requestOptions() {
-    return Options(
-      sendTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 6),
-      responseType: ResponseType.json,
-      headers: kIsWeb
-          ? null
-          : const {
-              'Referer': 'https://music.163.com',
-              'User-Agent': 'Mozilla/5.0',
-            },
-    );
-  }
-
   @override
   Future<LyricsDocument?> fetchLyrics(
     LyricsQuery query, {
     CancelToken? cancelToken,
   }) async {
     final title = query.title.trim();
-    final mainArtist = _extractMainArtist(query.artist);
-    if (title.isEmpty || mainArtist.isEmpty) {
+    if (title.isEmpty || query.artist.trim().isEmpty) {
       return null;
     }
 
     try {
-      final baseTitle = _stripTrailingTranslation(title) ?? title;
-      final searchKeyword = '$baseTitle $mainArtist'.trim();
-      final searchResp = await dio.get<dynamic>(
-        '$baseUrl/api/cloudsearch/pc',
-        queryParameters: {'s': searchKeyword, 'type': 1, 'limit': 10},
-        cancelToken: cancelToken,
-        options: _requestOptions(),
-      );
-
-      final searchMap = _asJsonMap(searchResp.data);
-      final resultMap = searchMap?['result'];
-      final songs = (resultMap is Map ? resultMap['songs'] : null);
-      if (songs is! List || songs.isEmpty) {
-        return null;
-      }
-
       final durationMs = (query.durationSeconds ?? 0) * 1000;
-      final candidateIds = _matchCandidateIds(
-        songs: songs,
-        title: title,
-        artist: mainArtist,
-        durationMs: durationMs,
+      final candidateIds = await searchClient.searchCandidateIds(
+        query,
+        cancelToken: cancelToken,
       );
       if (candidateIds.isEmpty) {
         return null;
@@ -193,96 +138,15 @@ class NeteaseLyricsProvider implements LyricsProvider {
         '$baseUrl/api/song/lyric/v1',
         queryParameters: {'id': songId, 'lv': -1, 'tv': -1, 'rv': -1, 'yv': -1},
         cancelToken: cancelToken,
-        options: _requestOptions(),
+        options: NeteaseSearchClient.requestOptions(),
       );
-      return _asJsonMap(resp.data);
+      return NeteaseSearchClient.asJsonMap(resp.data);
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         rethrow;
       }
       return null;
     }
-  }
-
-  List<int> _matchCandidateIds({
-    required List<dynamic> songs,
-    required String title,
-    required String artist,
-    required int durationMs,
-  }) {
-    final normTitle = _normalizeName(title);
-    final strippedTitle = _stripTrailingTranslation(title);
-    final normTitles = <String>{
-      if (normTitle.isNotEmpty) normTitle,
-      if (strippedTitle != null && _normalizeName(strippedTitle).isNotEmpty)
-        _normalizeName(strippedTitle),
-    };
-    final normArtist = _normalizeName(artist);
-    if (normTitles.isEmpty || normArtist.isEmpty) {
-      return const [];
-    }
-
-    final hasDuration = durationMs > 0;
-    final hits = <_NeteaseHit>[];
-
-    for (final raw in songs) {
-      if (raw is! Map) continue;
-      final song = Map<String, dynamic>.from(raw);
-      final id = (song['id'] as num?)?.toInt();
-      if (id == null) continue;
-      final lengthMs = ((song['dt'] ?? song['duration']) as num?)?.toInt() ?? 0;
-      final deltaMs = (hasDuration && lengthMs > 0)
-          ? (lengthMs - durationMs).abs()
-          : 0;
-      if (hasDuration && lengthMs > 0 && deltaMs > 4000) {
-        continue;
-      }
-
-      final songNames = _extractAllNormalizedNames(song);
-      final titleMatches = songNames.any(normTitles.contains);
-      if (!titleMatches) {
-        continue;
-      }
-
-      final rawArtists = (song['ar'] ?? song['artists']);
-      final artistList = rawArtists is List ? rawArtists : const [];
-      var artistMatched = false;
-      for (final a in artistList) {
-        if (a is! Map) continue;
-        final aNames = _extractAllNormalizedNames(Map<String, dynamic>.from(a));
-        if (aNames.contains(normArtist)) {
-          artistMatched = true;
-          break;
-        }
-      }
-
-      if (!artistMatched && !(hasDuration && lengthMs > 0 && deltaMs <= 1000)) {
-        continue;
-      }
-
-      final exactTitle = songNames.contains(normTitle);
-      hits.add(
-        _NeteaseHit(
-          id: id,
-          artistMatched: artistMatched,
-          exactTitle: exactTitle,
-          deltaMs: deltaMs,
-        ),
-      );
-    }
-
-    if (hits.isEmpty) {
-      return const [];
-    }
-
-    final artistMatchedHits = hits.where((h) => h.artistMatched).toList();
-    final pool = artistMatchedHits.isNotEmpty ? artistMatchedHits : hits;
-    pool.sort((a, b) {
-      if (a.exactTitle != b.exactTitle) return a.exactTitle ? -1 : 1;
-      final deltaCmp = a.deltaMs.compareTo(b.deltaMs);
-      return deltaCmp != 0 ? deltaCmp : a.id.compareTo(b.id);
-    });
-    return [for (final h in pool) h.id];
   }
 
   LyricsDocument? _parseNeteasePayload(
@@ -523,81 +387,4 @@ class NeteaseLyricsProvider implements LyricsProvider {
         trimmed.contains('作词 :') ||
         trimmed.contains('作曲 :');
   }
-
-  String _extractMainArtist(String rawArtist) {
-    final trimmed = rawArtist.trim();
-    if (trimmed.isEmpty) return '';
-    return trimmed
-        .split(
-          RegExp(r'\s*(?:,|、|&|/| feat\.| ft\.|×)\s*', caseSensitive: false),
-        )
-        .first
-        .trim();
-  }
-
-  String? _stripTrailingTranslation(String title) {
-    final match = _bracketSuffixPattern.firstMatch(title);
-    if (match == null) return null;
-    final suffixLower = match.group(0)!.toLowerCase();
-    for (final w in _versionWords) {
-      if (suffixLower.contains(w)) {
-        return null;
-      }
-    }
-    final stripped = title.substring(0, match.start).trim();
-    return stripped.isEmpty ? null : stripped;
-  }
-
-  List<String> _extractAllNormalizedNames(Map<String, dynamic> map) {
-    final result = <String>[];
-    void add(dynamic raw) {
-      if (raw is String) {
-        final norm = _normalizeName(raw);
-        if (norm.isNotEmpty) result.add(norm);
-      } else if (raw is List) {
-        for (final item in raw) {
-          add(item);
-        }
-      }
-    }
-
-    add(map['name']);
-    add(map['alia']);
-    add(map['alias']);
-    add(map['tns']);
-    add(map['transNames']);
-    return result;
-  }
-
-  String _normalizeName(String raw) {
-    return raw.toLowerCase().replaceAll(_nonAlnumPattern, '');
-  }
-
-  Map<String, dynamic>? _asJsonMap(dynamic raw) {
-    dynamic decoded = raw;
-    if (decoded is String) {
-      decoded = jsonDecode(decoded);
-    }
-    if (decoded is Map<String, dynamic>) {
-      return decoded;
-    }
-    if (decoded is Map) {
-      return Map<String, dynamic>.from(decoded);
-    }
-    return null;
-  }
-}
-
-class _NeteaseHit {
-  const _NeteaseHit({
-    required this.id,
-    required this.artistMatched,
-    required this.exactTitle,
-    required this.deltaMs,
-  });
-
-  final int id;
-  final bool artistMatched;
-  final bool exactTitle;
-  final int deltaMs;
 }

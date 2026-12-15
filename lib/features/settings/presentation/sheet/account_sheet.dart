@@ -567,7 +567,7 @@ class LyricsSettingsPage extends ConsumerWidget {
     final enabled = settings.enabledProviders;
     final orderSubtitle = enabled.isEmpty
         ? 'すべてオフ（手動切替のみ）'
-        : '${enabled.length}/${settings.providerOrder.length} 件有効・先頭: ${lyricsProviderLabel(enabled.first)}';
+        : '${enabled.length}/${settings.providerOrder.length} 件有効・先頭: ${enabled.first.displayName}';
 
     return _SheetPage(
       pageKey: const Key('settings_lyrics_page'),
@@ -654,7 +654,10 @@ class LyricsProviderOrderPage extends ConsumerWidget {
     return switch (type) {
       LyricsProviderType.unison => '単語同期対応・BetterLyrics コミュニティ',
       LyricsProviderType.betterLyricsCompat =>
-        'Apple / Musixmatch / Spotify TTML',
+        'Apple / Musixmatch / Spotify 由来の TTML（共用サーバー）',
+      LyricsProviderType.amll => '有志が手で付けた単語同期（CC0・収録は少なめ）',
+      LyricsProviderType.buaaa => '日本語の曲が中心の単語同期',
+      LyricsProviderType.liriqo => 'Apple Music などを束ねた API（応答が遅め・最後の手段向き）',
       LyricsProviderType.lrchub => '単語・行同期対応（サイトで直接編集可）',
       LyricsProviderType.lrclib => '行同期 LRC コミュニティ',
       LyricsProviderType.netease => '単語同期 (YRC) / 行同期',
@@ -761,7 +764,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  lyricsProviderLabel(type),
+                                  type.displayName,
                                   style: TextStyle(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w600,

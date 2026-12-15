@@ -1,0 +1,42 @@
+{
+ "videoId": "ZRtdQ81jPUQ",
+ "metadata": {
+  "title": "YOASOBI「アイドル」 Official Music Video",
+  "artist": "YOASOBI",
+  "album": null,
+  "duration": 211,
+  "isrc": null
+ },
+ "count": 1,
+ "tracks": [
+  {
+   "provider": "lrclib",
+   "upstreamProvider": "LRCLib",
+   "syncLevel": "line",
+   "title": "YOASOBI「アイドル」 Official Music Video",
+   "artist": "YOASOBI",
+   "duration": 211,
+   "plain": "ららららららららららららら\nらららららららららららららら\nらららららららららららららら",
+   "timed": [
+    {
+     "id": 0,
+     "start": 560,
+     "end": 5560,
+     "text": "ららららららららららららら"
+    },
+    {
+     "id": 1,
+     "start": 3110,
+     "end": 8110,
+     "text": "らららららららららららららら"
+    },
+    {
+     "id": 73,
+     "start": 205720,
+     "end": 210720,
+     "text": "らららら らら ららららららら らら らららら ららららららら らら らららららら らららららら"
+    }
+   ]
+  }
+ ]
+}

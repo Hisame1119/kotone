@@ -4097,9 +4097,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (providerType != null && !found) {
       messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            '${lyricsProviderLabel(providerType)} にはこの曲の歌詞が見つかりませんでした',
-          ),
+          content: Text('${providerType.displayName} にはこの曲の歌詞が見つかりませんでした'),
         ),
       );
     }
@@ -5988,6 +5986,8 @@ class _LyricsSourceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // この実行環境で使えないプロバイダ（Web 版の AMLL など）は切替メニューに出さない
+    final supported = supportedLyricsProviders();
     final icon = Icon(
       doc.syncLevel == LyricsSyncLevel.syllable
           ? Icons.graphic_eq_rounded
@@ -5995,7 +5995,7 @@ class _LyricsSourceChip extends StatelessWidget {
       size: height * 0.44,
       color: Colors.white70,
     );
-    final labelText = lyricsProviderLabel(doc.source);
+    final labelText = doc.source.displayName;
     final chip = AnimatedContainer(
       key: const Key('lyrics_source_chip'),
       duration: AppMotion.fast,
@@ -6086,57 +6086,58 @@ class _LyricsSourceChip extends StatelessWidget {
         ),
         const PopupMenuDivider(height: 8),
         for (final provider in providerOrder)
-          PopupMenuItem<_LyricsProviderMenuChoice>(
-            key: Key('lyrics_provider_menu_${provider.name}'),
-            value: _LyricsProviderMenuChoice.provider(provider),
-            height: 40,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 18,
-                  child: doc.source == provider
-                      ? const Icon(
-                          Icons.check_rounded,
-                          size: 16,
-                          color: Color(0xFF93C5FD),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    lyricsProviderLabel(provider),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: doc.source == provider
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                      color: disabledProviders.contains(provider)
-                          ? Colors.white54
-                          : Colors.white,
+          if (supported.contains(provider))
+            PopupMenuItem<_LyricsProviderMenuChoice>(
+              key: Key('lyrics_provider_menu_${provider.name}'),
+              value: _LyricsProviderMenuChoice.provider(provider),
+              height: 40,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    child: doc.source == provider
+                        ? const Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: Color(0xFF93C5FD),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      provider.displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: doc.source == provider
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: disabledProviders.contains(provider)
+                            ? Colors.white54
+                            : Colors.white,
+                      ),
                     ),
                   ),
-                ),
-                if (disabledProviders.contains(provider))
-                  Container(
-                    margin: const EdgeInsets.only(left: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
+                  if (disabledProviders.contains(provider))
+                    Container(
+                      margin: const EdgeInsets.only(left: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'オフ',
+                        style: TextStyle(fontSize: 10.5, color: Colors.white54),
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'オフ',
-                      style: TextStyle(fontSize: 10.5, color: Colors.white54),
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
         if (onOpenOrderSettings != null) ...[
           const PopupMenuDivider(height: 8),
           const PopupMenuItem<_LyricsProviderMenuChoice>(
