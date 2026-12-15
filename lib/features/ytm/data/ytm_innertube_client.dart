@@ -30,6 +30,26 @@ class YtmPlaybackHistorySession {
   final String? watchtimeUrl;
 }
 
+/// 認証が必要な操作を未ログイン状態で呼んだ。
+class YtmAuthRequiredException implements Exception {
+  const YtmAuthRequiredException([this.operation = '']);
+
+  final String operation;
+
+  @override
+  String toString() => 'YtmAuthRequiredException($operation)';
+}
+
+/// アーティストの登録・解除に失敗した（公式が成功の確認アクションを返さなかった）。
+class YtmSubscriptionException implements Exception {
+  const YtmSubscriptionException(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'YtmSubscriptionException($reason)';
+}
+
 /// YouTube Music InnerTube API クライアントの抽象インターフェース。
 abstract interface class YtmApiClient {
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken});
@@ -80,6 +100,20 @@ abstract interface class YtmApiClient {
   /// アーティスト画面（見出しと棚）を取得する。
   Future<YtmArtistPage> fetchArtist(
     String browseId, {
+    CancelToken? cancelToken,
+  });
+
+  /// アーティスト画面の新曲・注目カードを匿名 IOS_MUSIC で取得する。
+  /// Web 版では通信せず空リストを返す。
+  Future<List<YtmArtistHighlight>> fetchArtistHighlights(
+    String browseId, {
+    CancelToken? cancelToken,
+  });
+
+  /// アーティストのチャンネル登録・解除を行う（ログイン時のみ）。
+  Future<void> setArtistSubscription(
+    String channelId, {
+    required bool subscribed,
     CancelToken? cancelToken,
   });
 
@@ -227,6 +261,11 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
   static const String iosProducerClientVersion = '0.147.945';
   static const String iosProducerUserAgent =
       'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)';
+
+  static const String iosMusicClientVersion = '8.49.3';
+  static const String iosMusicUserAgent =
+      'com.google.ios.youtubemusic/8.49.3 (iPhone16,2; U; CPU iOS 18_0 like Mac OS X;)';
+  static const Duration artistHighlightsReceiveTimeout = Duration(seconds: 10);
 
   static const String webClientVersion = '2.20250101.01.00';
 
@@ -645,6 +684,100 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
       cancelToken: cancelToken,
     );
     return YtmInnerTubeParser.parseArtistPage(json);
+  }
+
+  @override
+  Future<List<YtmArtistHighlight>> fetchArtistHighlights(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async {
+    final id = browseId.trim();
+    if (_isWeb || id.isEmpty) return const [];
+    final json = await _postMusicAppBrowse(id, cancelToken: cancelToken);
+    return YtmInnerTubeParser.parseArtistHighlights(json);
+  }
+
+  @override
+  Future<void> setArtistSubscription(
+    String channelId, {
+    required bool subscribed,
+    CancelToken? cancelToken,
+  }) async {
+    final creds = _credentialsProvider?.call();
+    if (creds == null || !creds.isValid) {
+      throw const YtmAuthRequiredException('subscription');
+    }
+    final id = channelId.trim();
+    if (id.isEmpty) {
+      throw const YtmSubscriptionException('empty_channel_id');
+    }
+    final endpoint = subscribed
+        ? 'subscription/subscribe'
+        : 'subscription/unsubscribe';
+    final json = await _postWebRemix(
+      endpoint,
+      body: {
+        'channelIds': [id],
+      },
+      cancelToken: cancelToken,
+    );
+    if (json['error'] != null) {
+      DeviceLog.write('artist', 'subscription failed api_error');
+      throw const YtmSubscriptionException('api_error');
+    }
+    final actions = json['actions'];
+    var confirmed = false;
+    if (actions is List) {
+      for (final rawAction in actions) {
+        if (rawAction is! Map) continue;
+        final update =
+            rawAction['updateSubscribeButtonAction'] ??
+            rawAction['updateSubscribeButtonCommand'];
+        if (update is Map && update['subscribed'] == subscribed) {
+          confirmed = true;
+          break;
+        }
+      }
+    }
+    if (!confirmed) {
+      DeviceLog.write('artist', 'subscription failed missing_confirmation');
+      throw const YtmSubscriptionException('missing_confirmation');
+    }
+    DeviceLog.write('artist', 'subscription ok subscribed=$subscribed');
+  }
+
+  /// 公式アプリ（IOS_MUSIC）向けの匿名 browse 問い合わせ（新曲カード用）。
+  Future<Map<String, dynamic>> _postMusicAppBrowse(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async {
+    final url = _buildEndpointUrl(hostAlias: 'music', endpoint: 'browse');
+    final payload = <String, dynamic>{
+      'context': {
+        'client': {
+          'clientName': 'IOS_MUSIC',
+          'clientVersion': iosMusicClientVersion,
+          'hl': 'ja',
+          'gl': 'JP',
+        },
+      },
+      'browseId': browseId,
+    };
+    final response = await _dio.post<Map<String, dynamic>>(
+      url,
+      data: payload,
+      options: Options(
+        headers: const {
+          'Content-Type': 'application/json',
+          'User-Agent': iosMusicUserAgent,
+          'X-YouTube-Client-Name': '26',
+          'X-YouTube-Client-Version': iosMusicClientVersion,
+        },
+        receiveTimeout: artistHighlightsReceiveTimeout,
+      ),
+      cancelToken: cancelToken,
+    );
+    return response.data ?? const <String, dynamic>{};
   }
 
   /// 最初のページを取得して流し、棚の continuation を辿って続きを

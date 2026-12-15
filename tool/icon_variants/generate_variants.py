@@ -190,7 +190,16 @@ def svg_current(color_key: str, uid: str = "c") -> str:
     return f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">{body}</svg>'
 
 
-def _ytm_disc_svg_inner(uid: str, bg: str, c_top: str, c_bot: str, glow: str, fg: str) -> str:
+def _ytm_disc_svg_inner(
+    uid: str,
+    bg: str,
+    c_top: str,
+    c_bot: str,
+    glow: str,
+    fg: str,
+    tri_fill: str = "#FFFFFF",
+    tri_stroke: str = "rgba(255,255,255,.95)",
+) -> str:
     """添付の公式 Liquid Glass 版 YouTube Music アイコンの特徴を再現した SVG 中身。
     - 外円（Disc）: 直径約 78%、縦グラデ、カラーグロウ、外周の立体ガラスベベル＆リム光沢
     - 内円（Inner Ring）: ドーナツ型の立体ガラスリング（外ふち・内ふちのハイライト＆シェード＋影）
@@ -241,8 +250,8 @@ def _ytm_disc_svg_inner(uid: str, bg: str, c_top: str, c_bot: str, glow: str, fg
         f'</linearGradient>'
         # 再生三角の立体グラデ
         f'<linearGradient id="{uid}tri" x1="0.2" y1="0" x2="0.8" y2="1">'
-        f'<stop offset="0" stop-color="#FFFFFF" stop-opacity=".98"/>'
-        f'<stop offset="1" stop-color="#FFFFFF" stop-opacity=".84"/>'
+        f'<stop offset="0" stop-color="{tri_fill}" stop-opacity=".98"/>'
+        f'<stop offset="1" stop-color="{tri_fill}" stop-opacity=".84"/>'
         f'</linearGradient>'
         f'<filter id="{uid}sh" x="-25%" y="-25%" width="150%" height="150%">'
         f'<feDropShadow dx="0" dy="2.6" stdDeviation="3.4" flood-color="#000000" flood-opacity=".28"/>'
@@ -266,7 +275,7 @@ def _ytm_disc_svg_inner(uid: str, bg: str, c_top: str, c_bot: str, glow: str, fg
         f'</g>'
         # 3. 再生三角（立体ふち＋影）
         f'<g filter="url(#{uid}sh)">'
-        f'<polygon fill="url(#{uid}tri)" stroke="rgba(255,255,255,.95)" stroke-width="1.4" '
+        f'<polygon fill="url(#{uid}tri)" stroke="{tri_stroke}" stroke-width="1.4" '
         f'stroke-linejoin="round" points="72,111 112,88 72,65"/>'
         f'</g>'
         f'</g>'
@@ -614,11 +623,15 @@ def build_web_preview() -> str:
                     f'</g></svg>'
                 )
             elif style_key == "ytm":
-                _, dark_bg, c_top, c_bot, glow, fg = YTM_PALETTES[color_key]
+                _, dark_bg, c_top, c_bot, glow, _ = YTM_PALETTES[color_key]
                 dt = c_top if color_key != "mono" else "#23232B"
                 db = c_bot if color_key != "mono" else "#484856"
                 dg = glow if color_key != "mono" else "#525262"
-                dark_svg = f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">{_ytm_disc_svg_inner(uid + "d_", dark_bg, dt, db, dg, fg)}</svg>'
+                dark_svg = (
+                    f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+                    f'{_ytm_disc_svg_inner(uid + "d_", dark_bg, dt, db, dg, dark_bg, tri_fill=dark_bg, tri_stroke=dark_bg)}'
+                    f'</svg>'
+                )
             elif style_key == "k3":
                 dark_svg = svg_k3_dark(color_key, uid=uid + "d_")
             else:

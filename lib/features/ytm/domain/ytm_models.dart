@@ -505,12 +505,90 @@ class YtmWatchTarget {
       (videoId?.isNotEmpty ?? false) || (playlistId?.isNotEmpty ?? false);
 }
 
+/// アーティストのチャンネル登録情報。
+class YtmArtistSubscription {
+  const YtmArtistSubscription({
+    required this.channelId,
+    required this.subscribed,
+    this.subscriberCountText,
+  });
+
+  final String channelId;
+  final bool subscribed;
+  final String? subscriberCountText;
+
+  YtmArtistSubscription copyWith({
+    String? channelId,
+    bool? subscribed,
+    String? subscriberCountText,
+  }) {
+    return YtmArtistSubscription(
+      channelId: channelId ?? this.channelId,
+      subscribed: subscribed ?? this.subscribed,
+      subscriberCountText: subscriberCountText ?? this.subscriberCountText,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YtmArtistSubscription &&
+          channelId == other.channelId &&
+          subscribed == other.subscribed &&
+          subscriberCountText == other.subscriberCountText;
+
+  @override
+  int get hashCode => Object.hash(channelId, subscribed, subscriberCountText);
+}
+
+/// アーティスト画面の新曲・注目カード（IOS_MUSIC のハイライト枠）。
+class YtmArtistHighlight {
+  const YtmArtistHighlight({
+    required this.title,
+    this.subtitle,
+    this.thumbnailUrl,
+    required this.browseId,
+    this.browseParams,
+    required this.itemType,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? thumbnailUrl;
+  final String browseId;
+  final String? browseParams;
+  final YtmItemType itemType;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YtmArtistHighlight &&
+          title == other.title &&
+          subtitle == other.subtitle &&
+          thumbnailUrl == other.thumbnailUrl &&
+          browseId == other.browseId &&
+          browseParams == other.browseParams &&
+          itemType == other.itemType;
+
+  @override
+  int get hashCode => Object.hash(
+    title,
+    subtitle,
+    thumbnailUrl,
+    browseId,
+    browseParams,
+    itemType,
+  );
+}
+
 /// アーティスト画面の内容。
 class YtmArtistPage {
   const YtmArtistPage({
     required this.name,
     this.artworkUrl,
     this.description,
+    this.monthlyAudienceText,
+    this.subscription,
     this.shuffle,
     this.radio,
     this.shelves = const [],
@@ -519,7 +597,31 @@ class YtmArtistPage {
   final String name;
   final String? artworkUrl;
   final String? description;
+  final String? monthlyAudienceText;
+  final YtmArtistSubscription? subscription;
   final YtmWatchTarget? shuffle;
   final YtmWatchTarget? radio;
   final List<YtmShelf> shelves;
+
+  YtmArtistPage copyWith({
+    String? name,
+    String? artworkUrl,
+    String? description,
+    String? monthlyAudienceText,
+    YtmArtistSubscription? subscription,
+    YtmWatchTarget? shuffle,
+    YtmWatchTarget? radio,
+    List<YtmShelf>? shelves,
+  }) {
+    return YtmArtistPage(
+      name: name ?? this.name,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      description: description ?? this.description,
+      monthlyAudienceText: monthlyAudienceText ?? this.monthlyAudienceText,
+      subscription: subscription ?? this.subscription,
+      shuffle: shuffle ?? this.shuffle,
+      radio: radio ?? this.radio,
+      shelves: shelves ?? this.shelves,
+    );
+  }
 }
