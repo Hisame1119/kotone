@@ -37,10 +37,10 @@ void main() {
   });
 
   group('AppIconVariant & AppIconNotifier', () {
-    test('全 28 バリエーションの ID とネイティブ名が一意かつ整合する', () {
-      expect(AppIconVariant.all.length, 28);
+    test('全 35 バリエーションの ID とネイティブ名が一意かつ整合する', () {
+      expect(AppIconVariant.all.length, 35);
       final ids = AppIconVariant.all.map((v) => v.id).toSet();
-      expect(ids.length, 28);
+      expect(ids.length, 35);
       expect(AppIconVariant.defaultVariant.isDefault, isTrue);
       expect(AppIconVariant.defaultVariant.nativeIconName, isNull);
 
@@ -51,6 +51,16 @@ void main() {
       expect(oceanA.id, 'kotone_a_ocean');
       expect(oceanA.nativeIconName, 'kotone_a_ocean');
       expect(AppIconVariant.fromNativeName('kotone_a_ocean'), oceanA);
+      const flatRose = AppIconVariant(
+        style: AppIconStyle.ytmFlat,
+        color: AppIconColor.rose,
+      );
+      expect(flatRose.id, 'kotone_ytm_flat_rose');
+      expect(
+        flatRose.previewAssetPath,
+        'assets/icons/previews/ytm_flat_rose.png',
+      );
+      expect(AppIconVariant.fromNativeName('kotone_ytm_flat_rose'), flatRose);
       expect(
         AppIconVariant.fromNativeName(null),
         AppIconVariant.defaultVariant,

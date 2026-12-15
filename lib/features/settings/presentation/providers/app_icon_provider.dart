@@ -8,13 +8,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// アプリアイコンのデザイン系統。
 enum AppIconStyle {
-  current('現行（音符ライン）', 'パステルグラデと音符バー'),
-  a('ガラスと歌詞', '透明感のある歌詞カプセル'),
-  k3('アンビエント K', 'Kotone の頭文字 K'),
-  ytm('ミュージック', 'リングと再生マーク');
+  current('current', '現行（音符ライン）', 'パステルグラデと音符バー'),
+  a('a', 'ガラスと歌詞', '透明感のある歌詞カプセル'),
+  k3('k3', 'アンビエント K', 'Kotone の頭文字 K'),
+  ytm('ytm', 'ミュージック（iOS 風）', '立体グロスとリング・再生マーク'),
+  ytmFlat('ytm_flat', 'ミュージック（Android 風）', 'フラットな白枠とリング・再生マーク');
 
-  const AppIconStyle(this.label, this.description);
+  const AppIconStyle(this.assetKey, this.label, this.description);
 
+  final String assetKey;
   final String label;
   final String description;
 }
@@ -58,7 +60,7 @@ class AppIconVariant {
   ];
 
   /// ネイティブ側（iOS Asset Catalog / Android alias マップ）と共通の識別子。
-  String get id => 'kotone_${style.name}_${color.name}';
+  String get id => 'kotone_${style.assetKey}_${color.name}';
 
   bool get isDefault =>
       style == AppIconStyle.current && color == AppIconColor.rose;
@@ -68,7 +70,7 @@ class AppIconVariant {
 
   /// 設定画面のプレビュー表示に使うアセットパス。
   String get previewAssetPath =>
-      'assets/icons/previews/${style.name}_${color.name}.png';
+      'assets/icons/previews/${style.assetKey}_${color.name}.png';
 
   String get displayName => '${style.label} / ${color.label}';
 

@@ -38,6 +38,13 @@ class MainActivity : AudioServiceActivity() {
       "kotone_ytm_ocean" to ".IconAlias_ytm_ocean",
       "kotone_ytm_violet" to ".IconAlias_ytm_violet",
       "kotone_ytm_mono" to ".IconAlias_ytm_mono",
+      "kotone_ytm_flat_rose" to ".IconAlias_ytm_flat_rose",
+      "kotone_ytm_flat_sunset" to ".IconAlias_ytm_flat_sunset",
+      "kotone_ytm_flat_amber" to ".IconAlias_ytm_flat_amber",
+      "kotone_ytm_flat_emerald" to ".IconAlias_ytm_flat_emerald",
+      "kotone_ytm_flat_ocean" to ".IconAlias_ytm_flat_ocean",
+      "kotone_ytm_flat_violet" to ".IconAlias_ytm_flat_violet",
+      "kotone_ytm_flat_mono" to ".IconAlias_ytm_flat_mono",
     )
   }
 
