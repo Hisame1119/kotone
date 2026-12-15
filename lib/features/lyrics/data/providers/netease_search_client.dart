@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -88,15 +89,12 @@ class NeteaseSearchClient {
     final now = _clock();
     final cached = _memo[key];
     if (cached != null && now.isBefore(cached.expiresAt)) {
-      return cached.future;
+      return _followCancel(cached.future, cancelToken);
     }
 
-    final future = _search(
-      query,
-      title: title,
-      mainArtist: mainArtist,
-      cancelToken: cancelToken,
-    );
+    // 共有する問い合わせは呼び出し元のキャンセルに縛らない（AMLL 側の曲送りで
+    // NetEase 側まで止まらないように）。各呼び出し元は自分のキャンセルだけで抜ける。
+    final future = _search(query, title: title, mainArtist: mainArtist);
     final entry = _MemoEntry(future: future, expiresAt: now.add(memoTtl));
     _memo[key] = entry;
     // 失敗（キャンセル含む）は覚えない。次の呼び出しで取り直す。
@@ -109,21 +107,43 @@ class NeteaseSearchClient {
       },
     );
     _pruneExpired(now);
-    return future;
+    return _followCancel(future, cancelToken);
+  }
+
+  /// [shared] を待つが、[cancelToken] がキャンセルされたらその呼び出し元だけ
+  /// キャンセル例外で抜ける（共有の問い合わせは続ける）。
+  static Future<T> _followCancel<T>(
+    Future<T> shared,
+    CancelToken? cancelToken,
+  ) {
+    if (cancelToken == null) return shared;
+    final alreadyCancelled = cancelToken.cancelError;
+    if (alreadyCancelled != null) return Future.error(alreadyCancelled);
+    final completer = Completer<T>();
+    shared.then(
+      (value) {
+        if (!completer.isCompleted) completer.complete(value);
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!completer.isCompleted) completer.completeError(error, stack);
+      },
+    );
+    cancelToken.whenCancel.then((error) {
+      if (!completer.isCompleted) completer.completeError(error);
+    });
+    return completer.future;
   }
 
   Future<List<int>> _search(
     LyricsQuery query, {
     required String title,
     required String mainArtist,
-    CancelToken? cancelToken,
   }) async {
     final baseTitle = stripTrailingTranslation(title) ?? title;
     final searchKeyword = '$baseTitle $mainArtist'.trim();
     final searchResp = await dio.get<dynamic>(
       '$baseUrl/api/cloudsearch/pc',
       queryParameters: {'s': searchKeyword, 'type': 1, 'limit': 10},
-      cancelToken: cancelToken,
       options: requestOptions(),
     );
 

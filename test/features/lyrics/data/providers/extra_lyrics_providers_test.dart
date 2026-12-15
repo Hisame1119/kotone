@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -22,7 +23,9 @@ import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
@@ -75,6 +78,27 @@ ResponseBody _text(
 );
 
 Dio _dio(_Router router) => Dio()..httpClientAdapter = router;
+
+/// 応答を [gate] まで遅らせる。キャンセルされたら即座に抜ける（Dio の実アダプタと同じ）。
+class _DelayedAdapter implements HttpClientAdapter {
+  _DelayedAdapter(this.inner, this.gate);
+
+  final _Router inner;
+  final Future<void> gate;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    await gate;
+    return inner.fetch(options, requestStream, cancelFuture);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 /// 時計を進められる休止管理。
 class _Clock {
@@ -1054,6 +1078,153 @@ void main() {
       expect(find.text('AMLL TTML Database'), findsNothing);
       expect(find.text('BuaaaBot'), findsNothing);
       expect(find.text('LiriQo'), findsNothing);
+    });
+  });
+
+  group('監査指摘の修正', () {
+    test('NetEase 検索の共有: 片方のキャンセルはもう片方を止めない', () async {
+      final release = Completer<void>();
+      final router = _Router((o) => _json(_neteaseSearchHit));
+      final dio = Dio()
+        ..httpClientAdapter = _DelayedAdapter(router, release.future);
+      final search = NeteaseSearchClient(dio: dio);
+      final tokenA = CancelToken();
+      final tokenB = CancelToken();
+      final a = search.searchCandidateIds(_lemon, cancelToken: tokenA);
+      final b = search.searchCandidateIds(_lemon, cancelToken: tokenB);
+      tokenA.cancel('next track');
+      await expectLater(
+        a,
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      release.complete();
+      expect(await b, [536622304]);
+      expect(router.requests, hasLength(1));
+      // 共有の問い合わせは成功したので覚えている
+      expect(await search.searchCandidateIds(_lemon), [536622304]);
+      expect(router.requests, hasLength(1));
+    });
+
+    test('プロバイダ切替の経路でも、キャンセルされた結果は覚えない', () async {
+      final token = CancelToken();
+      final provider = _FakeProvider(LyricsProviderType.amll, (t) async {
+        t?.cancel('next track');
+        return _doc(LyricsProviderType.amll, LyricsSyncLevel.syllable);
+      });
+      final repo = LyricsRepository(providers: [provider]);
+      const q = LyricsQuery(videoId: 'v', title: 't', artist: 'a');
+      await repo.getLyrics(
+        q,
+        preferredProvider: LyricsProviderType.amll,
+        cancelToken: token,
+      );
+      provider.behavior = (_) async =>
+          _doc(LyricsProviderType.amll, LyricsSyncLevel.syllable);
+      final again = await repo.getLyrics(
+        q,
+        preferredProvider: LyricsProviderType.amll,
+      );
+      expect(again.fromCache, isFalse);
+      expect(provider.calls, 2);
+    });
+
+    test('LiriQo: 最上位のトラックが壊れていれば次の細かさのトラックを使う', () {
+      final doc = LiriqoLyricsProvider.convertLiriqoResponse({
+        'tracks': [
+          {
+            'provider': 'broken',
+            'syncLevel': 'syllable',
+            'timed': [
+              {'text': 'no start'},
+              'x',
+            ],
+          },
+          {
+            'provider': 'lrclib',
+            'syncLevel': 'line',
+            'timed': [
+              {'start': 0, 'end': 1000, 'text': 'ok'},
+            ],
+          },
+        ],
+      }, const LyricsQuery(videoId: 'v', title: 't', artist: 'a'));
+      expect(doc, isNotNull);
+      expect(doc!.syncLevel, LyricsSyncLevel.line);
+      expect(doc.attribution?.providerName, 'LiriQo (lrclib)');
+    });
+
+    testWidgets('切替メニューは実行環境で使えないプロバイダを出さない', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final unison = _FakeProvider(
+        LyricsProviderType.unison,
+        (_) async => _doc(
+          LyricsProviderType.unison,
+          LyricsSyncLevel.line,
+          videoId: 'vid_menu',
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [unison]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.runAsync(
+        () => container
+            .read(playerControllerProvider.notifier)
+            .playTrack(
+              const YtmTrack(
+                videoId: 'vid_menu',
+                title: 'Menu',
+                artist: 'Artist',
+                durationSeconds: 180,
+              ),
+              overrideStreamUrl: 'https://example.com/a.m4a',
+              fetchWatchNextContext: false,
+            ),
+      );
+      container.read(playerOverlayControllerProvider).setShowLyrics(true);
+      // 並びはネイティブ用（AMLL などを含む）のまま、Web として描画する
+      expect(
+        container.read(lyricsSettingsProvider).providerOrder,
+        contains(LyricsProviderType.amll),
+      );
+      debugLyricsProvidersWebOverride = true;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: const FullScreenPlayerScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byKey(const Key('lyrics_source_chip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(
+        find.byKey(const Key('lyrics_provider_menu_unison')),
+        findsOneWidget,
+      );
+      for (final t in kNativeOnlyLyricsProviders) {
+        expect(find.byKey(Key('lyrics_provider_menu_${t.name}')), findsNothing);
+      }
     });
   });
 

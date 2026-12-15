@@ -264,6 +264,10 @@ class LyricsRepository {
       document: finalDoc,
       attemptedProviders: [target.displayName],
     );
+    // 曲送りで途中終了した結果は覚えない
+    if (cancelToken?.isCancelled == true) {
+      return outcome;
+    }
     final ttl = finalDoc.syncLevel != LyricsSyncLevel.none
         ? hitCacheTtl
         : (hadTransientFailure ? transientMissTtl : missCacheTtl);

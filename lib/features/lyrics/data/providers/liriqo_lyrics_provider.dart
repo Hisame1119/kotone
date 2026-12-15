@@ -150,8 +150,9 @@ class LiriqoLyricsProvider implements LyricsProvider {
     final tracks = json['tracks'];
     if (tracks is! List) return null;
 
-    Map<String, dynamic>? best;
-    var bestRank = 0;
+    // 同期の細かい順に並べ、変換できる最初のものを使う（壊れた候補は飛ばす）
+    final timedCandidates =
+        <({int rank, Map<String, dynamic> track, List<TimedLine> lines})>[];
     String? plainText;
     Map<String, dynamic>? plainTrack;
     for (final raw in tracks) {
@@ -163,9 +164,11 @@ class LiriqoLyricsProvider implements LyricsProvider {
               .toLowerCase()] ??
           0;
       final timed = track['timed'];
-      if (rank >= 2 && timed is List && timed.isNotEmpty && rank > bestRank) {
-        best = track;
-        bestRank = rank;
+      if (rank >= 2 && timed is List && timed.isNotEmpty) {
+        final lines = _timedLines(timed);
+        if (lines.isNotEmpty) {
+          timedCandidates.add((rank: rank, track: track, lines: lines));
+        }
       }
       final plain = track['plain'];
       if (plainText == null && plain is String && plain.trim().isNotEmpty) {
@@ -180,6 +183,11 @@ class LiriqoLyricsProvider implements LyricsProvider {
       return v is String ? v : null;
     }
 
+    // 同じ細かさなら応答の順（先に来たもの）を優先する
+    final bestCandidate = timedCandidates.isEmpty
+        ? null
+        : timedCandidates.reduce((a, b) => b.rank > a.rank ? b : a);
+    final best = bestCandidate?.track;
     final chosen = best ?? plainTrack;
     if (chosen == null) return null;
 
@@ -195,9 +203,8 @@ class LiriqoLyricsProvider implements LyricsProvider {
 
     final attribution = _attribution(chosen);
 
-    if (best != null) {
-      final lines = _timedLines(best['timed'] as List);
-      if (lines.isEmpty) return null;
+    if (bestCandidate != null) {
+      final lines = bestCandidate.lines;
       final duration = query.durationSeconds;
       final endMs = timedLinesEndMs(lines);
       if (duration != null &&
