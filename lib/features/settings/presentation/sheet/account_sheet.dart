@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -1408,6 +1409,35 @@ class AboutSettingsPage extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.45),
               ),
               onTap: () => unawaited(_openExternal(changelogUrl)),
+            ),
+          ],
+        ),
+        SettingsGroup(
+          header: '診断',
+          children: [
+            SettingsTile(
+              key: const Key('settings_copy_device_log_tile'),
+              title: '診断ログをコピー',
+              subtitle: '直近の再生・自動再生ログをクリップボードへコピーします',
+              trailing: Icon(
+                Icons.copy_rounded,
+                size: 18,
+                color: Colors.white.withValues(alpha: 0.45),
+              ),
+              onTap: () {
+                final text = DeviceLog.dump();
+                unawaited(
+                  Clipboard.setData(
+                    ClipboardData(text: text.isEmpty ? '(ログなし)' : text),
+                  ),
+                );
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  const SnackBar(
+                    content: Text('診断ログをコピーしました'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              },
             ),
           ],
         ),

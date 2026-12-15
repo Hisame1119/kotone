@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../../core/diagnostics/device_log.dart';
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
@@ -310,9 +311,16 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
       if (_disposed || generation != _loadGeneration) return;
+      final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
-        reportedMs: handler.player.duration?.inMilliseconds ?? 0,
+        reportedMs: reportedDurMs ?? 0,
+      );
+      DeviceLog.write(
+        'audio',
+        'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
+            'reconciled=$_durationMs playing=${handler.player.playing} '
+            'proc=${handler.player.processingState.name}',
       );
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -370,9 +378,16 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await handler.play();
       if (_disposed || generation != _loadGeneration) return;
+      final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
-        reportedMs: handler.player.duration?.inMilliseconds ?? 0,
+        reportedMs: reportedDurMs ?? 0,
+      );
+      DeviceLog.write(
+        'audio',
+        'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
+            'reconciled=$_durationMs playing=${handler.player.playing} '
+            'proc=${handler.player.processingState.name}',
       );
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -572,6 +587,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       ),
     );
 
+    // 曲終了（ProcessingState.completed）後も just_audio の player.playing は
+    // true のまま残る。playing == true のまま setAudioSource を呼ぶと iOS の
+    // AVPlayer が再生開始せず、直後の player.play() も空振りするため必ず先に
+    // 一時停止しておく。
+    if (player.playing) {
+      await player.pause();
+    }
+
     final source = buildNativeAudioSource(url, headers: headers);
     await player.setAudioSource(
       source,
@@ -593,7 +616,13 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       final session = await AudioSession.instance;
       await session.setActive(true);
     } catch (_) {}
-    await player.play();
+    // just_audio の player.play() は再生終了・一時停止まで Future が完了しないため、
+    // 呼び出し元（playTrack / skipToNext / togglePlayPause）を曲中ブロックしない。
+    unawaited(
+      player.play().catchError((Object _) {
+        // 再生エラーは errorStream 経由で通知される
+      }),
+    );
   }
 
   @override

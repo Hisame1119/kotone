@@ -1557,6 +1557,42 @@ void main() {
       );
     });
 
+    test('補間位置が曲長を超過して進み続けても（duration 未確定時）次の曲へ進む', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      // just_audio の playbackEvent.duration == null で位置が曲長を超えて
+      // 増え続けるケースを再現（stalled にならなくても超過で次曲へ進む）
+      mockBackend.simulatePosition(duration + 1600);
+      await _flushMicrotasks();
+
+      await waitTicks(60);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('メタデータ曲長より 2.5 秒手前で位置が止まっても次の曲へ進む', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      mockBackend.simulatePosition(duration - 2500);
+      await _flushMicrotasks();
+
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
     test('再生開始後に終わり際で buffering (loading) へ移って止まっても次の曲へ進む', () async {
       final controller = container.read(playerControllerProvider.notifier);
       controller.endWatchInterval = const Duration(milliseconds: 20);

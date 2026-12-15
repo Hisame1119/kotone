@@ -95,8 +95,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 見張りで終了とみなすまでの、終わり際で止まっている時間（秒）。
   static const int _endWatchStallSeconds = 2;
 
-  /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め誤差も含めて拾う。
-  static const int _endWatchMarginMs = 1500;
+  /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め・実音声長差も含めて拾う。
+  static const int _endWatchMarginMs = 3000;
+
+  /// just_audio の補間位置が曲長をこの時間（ms）以上超過したら、終了合図の
+  /// 取りこぼしとみなして次へ進める（duration 未報告時に位置が増え続ける対策）。
+  static const int _endWatchOverrunMs = 1500;
 
   /// テスト用: 見張りの間隔。
   @visibleForTesting
@@ -491,9 +495,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeFallbackUrl = fallbackStreamUrl;
     _lastStatePositionSyncMs = 0;
     ref.read(playerPositionNotifierProvider).value = 0;
-    if (state.isPlaying) {
-      unawaited(_backend.pause());
-    }
+    final wasPlaying = state.isPlaying;
 
     final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
     final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
@@ -519,6 +521,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       recentTracks: _mergedRecent(updatedRecent),
     );
     unawaited(_saveRecentTracks());
+    if (wasPlaying) {
+      await _backend.pause();
+      if (!ref.mounted || generation != _playbackGeneration) return;
+    }
 
     await Future.wait([
       _resolveAndStartAudio(
@@ -733,6 +739,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // シークを跨いだ区間を 1 区間として報告しないよう、ここで区切る。
     final wasListening = _historySegmentStartMs != null;
     _flushHistorySegment();
+    DeviceLog.write(
+      'player',
+      'seek target=$positionMs clamped=$clamped dur=${state.durationMs}',
+    );
     await _backend.seek(clamped);
     if (wasListening && state.isPlaying && _historySession != null) {
       _historySegmentStartMs = clamped;
@@ -1742,6 +1752,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final duration = state.durationMs;
     if (duration <= 0) return;
     final pos = _backend.currentPositionMs;
+    if (pos >= duration + _endWatchOverrunMs) {
+      DeviceLog.write(
+        'player',
+        'end overrun detected status=${state.status.name} pos=$pos dur=$duration',
+      );
+      _onTrackCompleted(source: 'watch-overrun');
+      return;
+    }
     final nearEnd = pos >= duration - _endWatchMarginMs;
     final stalled =
         _endWatchLastPositionMs >= 0 && pos - _endWatchLastPositionMs < 200;
