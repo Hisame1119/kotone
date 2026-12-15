@@ -1063,7 +1063,6 @@ class _LibraryGridCard extends ConsumerStatefulWidget {
 
 class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
   final GlobalKey _artworkKey = GlobalKey();
-  late final Object _heroTag = Object();
 
   Rect? _measureArtworkRect() {
     final renderBox =
@@ -1111,7 +1110,6 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
                 browseId: track.browseId!,
                 artworkUrl: track.artworkUrl,
                 subtitle: subtitle,
-                heroTag: _heroTag,
                 itemType: track.itemType,
               ),
             );
@@ -1146,12 +1144,7 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
           children: [
             Stack(
               children: [
-                KeyedSubtree(
-                  key: _artworkKey,
-                  child: track.isCollection
-                      ? Hero(tag: _heroTag, child: artwork)
-                      : artwork,
-                ),
+                KeyedSubtree(key: _artworkKey, child: artwork),
                 if (widget.isPinned)
                   Positioned(
                     top: 6,

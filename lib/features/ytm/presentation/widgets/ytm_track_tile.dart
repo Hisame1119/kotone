@@ -59,7 +59,6 @@ class YtmTrackTile extends ConsumerStatefulWidget {
 }
 
 class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
-  final Object _heroTag = Object();
   final GlobalKey _artworkKey = GlobalKey();
 
   Rect? _measureArtworkRect() {
@@ -124,12 +123,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
             Stack(
               alignment: Alignment.center,
               children: [
-                KeyedSubtree(
-                  key: _artworkKey,
-                  child: track.isCollection
-                      ? Hero(tag: _heroTag, child: artwork)
-                      : artwork,
-                ),
+                KeyedSubtree(key: _artworkKey, child: artwork),
                 Positioned.fill(
                   child: IgnorePointer(
                     child: AnimatedOpacity(
@@ -405,7 +399,6 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
           browseId: track.browseId!,
           artworkUrl: track.artworkUrl,
           subtitle: subtitleText,
-          heroTag: _heroTag,
           itemType: track.itemType,
         ),
       );

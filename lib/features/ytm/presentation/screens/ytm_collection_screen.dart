@@ -27,7 +27,6 @@ class YtmCollectionRouteArgs {
     this.browseParams,
     this.artworkUrl,
     this.subtitle,
-    this.heroTag,
   });
 
   final String title;
@@ -35,10 +34,9 @@ class YtmCollectionRouteArgs {
   final String? browseParams;
   final String? artworkUrl;
   final String? subtitle;
-  final Object? heroTag;
 }
 
-/// アルバム・プレイリストの収録曲一覧画面（Hero サムネイル飛行遷移対応）。
+/// アルバム・プレイリストの収録曲一覧画面。
 class YtmCollectionScreen extends ConsumerStatefulWidget {
   const YtmCollectionScreen({super.key, required this.args});
 
@@ -284,15 +282,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       children: [
                         KeyedSubtree(
                           key: _headerArtworkKey,
-                          child: widget.args.heroTag == null
-                              ? _buildFullBleedArtwork(headerArt, bgColor)
-                              : Hero(
-                                  tag: widget.args.heroTag!,
-                                  child: _buildFullBleedArtwork(
-                                    headerArt,
-                                    bgColor,
-                                  ),
-                                ),
+                          child: _buildFullBleedArtwork(headerArt, bgColor),
                         ),
                         DecoratedBox(
                           decoration: BoxDecoration(
