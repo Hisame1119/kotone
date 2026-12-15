@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
@@ -1743,6 +1745,41 @@ void main() {
       expect(find.byKey(const Key('artist_name')), findsNothing);
       expect(find.byKey(const Key('library_filter_downloads')), findsOneWidget);
       expect(find.byKey(const ValueKey('overlay_subroute_nav')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('同じ種類の画面（別のアーティスト）へ移っても、戻っても折りたたんだ形から始まる', (tester) async {
+      final client = await openPlayer(tester);
+      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_home')), findsOneWidget);
+
+      // 別のアーティスト画面へ（同じ /artist）
+      final pageContext = tester.element(find.byKey(const Key('artist_name')));
+      unawaited(
+        GoRouter.of(pageContext).push(
+          '/artist',
+          extra: const YtmArtistRouteArgs(
+            browseId: 'UCtestwave',
+            name: 'Testwave',
+          ),
+        ),
+      );
+      await _pumpFrames(tester, count: 14);
+      expect(client.artistCalls, ['UCguest', 'UCtestwave']);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_home')), findsNothing);
+
+      // 広げてから戻っても、折りたたんだ形から始まる
+      await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('nav_tab_home')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('nav_tab_home')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

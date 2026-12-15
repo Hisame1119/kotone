@@ -21,10 +21,15 @@ class PlayerOverlayHost extends ConsumerStatefulWidget {
   const PlayerOverlayHost({
     super.key,
     required this.location,
+    this.routeExtra,
     required this.child,
   });
 
   final String location;
+
+  /// 今の画面に渡された引数（`GoRouterState.extra`）。同じ種類の画面へ移ったとき
+  /// （別のアーティスト画面へ、など）を見分けるのに使う。
+  final Object? routeExtra;
   final Widget child;
 
   @override
@@ -56,8 +61,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   @override
   void didUpdateWidget(covariant PlayerOverlayHost oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.location != widget.location &&
-        showsSubRouteNav(widget.location)) {
+    final movedToAnotherPage =
+        oldWidget.location != widget.location ||
+        !identical(oldWidget.routeExtra, widget.routeExtra);
+    if (movedToAnotherPage && showsSubRouteNav(widget.location)) {
       _subNavCollapsed = true;
       _subNavScrollTracker.resetAccumulation();
     }

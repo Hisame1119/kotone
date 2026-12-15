@@ -42,7 +42,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           // ナビ・ミニプレイヤー・全画面プレイヤーを含む全体を中央寄せする
           return _CenteredPortraitHost(
             child: SheetBackdropScaler(
-              child: PlayerOverlayHost(location: state.uri.path, child: child),
+              child: PlayerOverlayHost(
+                location: state.uri.path,
+                routeExtra: state.extra,
+                child: child,
+              ),
             ),
           );
         },
