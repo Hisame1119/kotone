@@ -49,7 +49,13 @@ enum LyricsSyncLevel {
 /// 歌詞の取得元プロバイダ種別。
 enum LyricsProviderType {
   unison(displayName: 'Unison'),
-  betterLyricsCompat(displayName: 'Better Lyrics'),
+
+  /// LyricsPlus 共用サーバー（`lyricsplus.prjktla.my.id`）。保存済みの設定・キャッシュとの
+  /// 互換のため、識別子は旧称（Better Lyrics 互換）のまま。
+  betterLyricsCompat(displayName: 'LyricsPlus'),
+  amll(displayName: 'AMLL TTML Database'),
+  buaaa(displayName: 'BuaaaBot'),
+  liriqo(displayName: 'LiriQo'),
   lrchub(displayName: 'LRCHub'),
   netease(displayName: 'NetEase Cloud Music'),
   kugou(displayName: 'KuGou'),

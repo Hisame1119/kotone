@@ -4097,9 +4097,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (providerType != null && !found) {
       messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            '${lyricsProviderLabel(providerType)} にはこの曲の歌詞が見つかりませんでした',
-          ),
+          content: Text('${providerType.displayName} にはこの曲の歌詞が見つかりませんでした'),
         ),
       );
     }
@@ -5995,7 +5993,7 @@ class _LyricsSourceChip extends StatelessWidget {
       size: height * 0.44,
       color: Colors.white70,
     );
-    final labelText = lyricsProviderLabel(doc.source);
+    final labelText = doc.source.displayName;
     final chip = AnimatedContainer(
       key: const Key('lyrics_source_chip'),
       duration: AppMotion.fast,
@@ -6105,7 +6103,7 @@ class _LyricsSourceChip extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    lyricsProviderLabel(provider),
+                    provider.displayName,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13.5,

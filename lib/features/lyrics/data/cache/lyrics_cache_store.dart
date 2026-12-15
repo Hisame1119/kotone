@@ -7,10 +7,17 @@ import '../providers/lyrics_repository.dart';
 
 /// 永続キャッシュから読み出された歌詞レコード。
 class LyricsCachedRecord {
-  const LyricsCachedRecord({required this.outcome, required this.expiresAt});
+  const LyricsCachedRecord({
+    required this.outcome,
+    required this.expiresAt,
+    this.providerSetVersion = 1,
+  });
 
   final LyricsFetchOutcome outcome;
   final DateTime expiresAt;
+
+  /// 保存したときのプロバイダ構成の版（記録が無い古い保存は 1）。
+  final int providerSetVersion;
 }
 
 /// Unison 帰属情報を含めて歌詞ドキュメントを端末内へ永続キャッシュ（LRU）するストア。
@@ -24,6 +31,10 @@ class LyricsCacheStore {
   static const String _indexKey = 'lyrics_doc_cache_index_v2';
   static const String _legacyDocPrefix = 'lyrics_doc_cache_v1::';
   static const String _legacyIndexKey = 'lyrics_doc_cache_index_v1';
+
+  /// プロバイダ構成の版。プロバイダを追加したら上げる
+  /// （2: AMLL / BuaaaBot / LiriQo を追加）。
+  static const int currentProviderSetVersion = 2;
 
   final Future<SharedPreferences> _prefsFuture;
   final int maxEntries;
@@ -75,6 +86,7 @@ class LyricsCacheStore {
           fromCache: true,
         ),
         expiresAt: expiresAt,
+        providerSetVersion: (map['providerSetVersion'] as num?)?.toInt() ?? 1,
       );
     } catch (_) {
       return null;
@@ -94,6 +106,7 @@ class LyricsCacheStore {
       final prefs = await _prefsFuture;
       final payload = jsonEncode({
         'expiresAt': expiresAt.toUtc().toIso8601String(),
+        'providerSetVersion': currentProviderSetVersion,
         'attemptedProviders': outcome.attemptedProviders,
         'document': outcome.document.toJson(),
       });
