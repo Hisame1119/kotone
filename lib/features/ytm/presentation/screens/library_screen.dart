@@ -1,43 +1,73 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
-import '../../../lyrics/presentation/audio/local_demo_loader.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../data/ytm_playlist_api.dart';
+import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
-import '../../data/ytm_playlist_api.dart';
-import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
-import '../widgets/ytm_shelf_section.dart';
+import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_track_tile.dart';
 
+/// ライブラリのフィルタタグ（未選択 = null で全体表示）。
 enum _LibraryFilter {
-  all(label: 'すべて', keyName: 'all'),
-  downloads(label: 'ダウンロード', keyName: 'downloads'),
-  playlists(label: 'プレイリスト', keyName: 'playlists'),
-  liked(label: 'いいね', keyName: 'liked'),
-  recent(label: '履歴', keyName: 'recent');
+  downloads(label: 'ダウンロード', keyName: 'downloads', browseId: null),
+  playlists(
+    label: 'プレイリスト',
+    keyName: 'playlists',
+    browseId: 'FEmusic_liked_playlists',
+  ),
+  songs(label: '曲', keyName: 'songs', browseId: 'FEmusic_liked_videos'),
+  albums(label: 'アルバム', keyName: 'albums', browseId: 'FEmusic_liked_albums'),
+  artists(
+    label: 'アーティスト',
+    keyName: 'artists',
+    browseId: 'FEmusic_library_corpus_track_artists',
+  ),
+  profiles(
+    label: 'プロフィール',
+    keyName: 'profiles',
+    browseId: 'FEmusic_library_corpus_artists',
+  );
 
-  const _LibraryFilter({required this.label, required this.keyName});
+  const _LibraryFilter({
+    required this.label,
+    required this.keyName,
+    required this.browseId,
+  });
 
   final String label;
   final String keyName;
+  final String? browseId;
 }
 
-/// いいね済み楽曲・再生履歴・検証用プレイグラウンド導線を提供するライブラリ画面。
+/// サーバー側ソート選択肢が無い場合のローカルソート。
+enum _LocalLibrarySort {
+  recent(label: '最近のアクティビティ'),
+  titleAsc(label: 'A〜Z'),
+  titleDesc(label: 'Z〜A');
+
+  const _LocalLibrarySort({required this.label});
+
+  final String label;
+}
+
+/// ライブラリ画面（タグ切替・ソート・ピン止め・履歴／プレイリスト作成ヘッダー）。
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
@@ -46,37 +76,115 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
-  _LibraryFilter _filter = _LibraryFilter.all;
+  _LibraryFilter? _filter;
   bool _isGridView = false;
-  bool _loadingLocalDemo = false;
+  _LocalLibrarySort _localSort = _LocalLibrarySort.recent;
 
-  Future<void> _launchLocalDemo() async {
-    if (_loadingLocalDemo) return;
-    setState(() => _loadingLocalDemo = true);
-    try {
-      final demo = await loadBundledLocalDemo();
+  YtmLibraryPage? _remotePage;
+  String? _selectedServerSortLabel;
+  bool _loadingRemotePage = false;
+  int _remoteGeneration = 0;
+  CancelToken? _remoteCancelToken;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (demo == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('バンドル済みローカルデモ（web/local_demo/）は現在利用できません'),
-          ),
+      if (ref.read(authControllerProvider).isSignedIn) {
+        unawaited(_fetchRemoteLibraryPage());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _remoteCancelToken?.cancel('disposed');
+    super.dispose();
+  }
+
+  Future<void> _fetchRemoteLibraryPage({
+    String? continuation,
+    String? selectedSortLabel,
+  }) async {
+    final auth = ref.read(authControllerProvider);
+    if (!auth.isSignedIn) {
+      setState(() {
+        _remotePage = null;
+        _selectedServerSortLabel = null;
+        _loadingRemotePage = false;
+      });
+      return;
+    }
+    final filter = _filter;
+    if (filter == _LibraryFilter.downloads) return;
+
+    _remoteCancelToken?.cancel('reload');
+    final token = CancelToken();
+    _remoteCancelToken = token;
+    final gen = ++_remoteGeneration;
+    setState(() => _loadingRemotePage = true);
+
+    try {
+      final page = await ref
+          .read(ytmInnerTubeClientProvider)
+          .fetchLibraryPage(
+            browseId: filter?.browseId ?? 'FEmusic_library_landing',
+            continuation: continuation,
+            cancelToken: token,
+          );
+      if (!mounted || token.isCancelled || gen != _remoteGeneration) return;
+      if (page.items.isNotEmpty) {
+        unawaited(
+          ref
+              .read(ytmQuickAccessPinsProvider.notifier)
+              .syncFromRemoteItems(page.items),
         );
-        return;
       }
-      await ref.read(playerControllerProvider.notifier).playLocalDemo(demo);
-      if (mounted) {
-        ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
+      final prevOptions = _remotePage?.sortOptions ?? const [];
+      final effectiveOptions = page.sortOptions.isNotEmpty
+          ? page.sortOptions
+          : (continuation != null
+                ? prevOptions
+                : const <YtmLibrarySortOption>[]);
+      String? resolvedLabel = selectedSortLabel ?? _selectedServerSortLabel;
+      if (continuation == null && selectedSortLabel == null) {
+        final serverSelected = effectiveOptions
+            .where((o) => o.isSelected)
+            .firstOrNull;
+        resolvedLabel =
+            serverSelected?.label ?? effectiveOptions.firstOrNull?.label;
       }
+      setState(() {
+        _remotePage = YtmLibraryPage(
+          items: page.items,
+          shelves: page.shelves,
+          sortOptions: effectiveOptions,
+        );
+        _selectedServerSortLabel = resolvedLabel;
+        _loadingRemotePage = false;
+      });
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('ローカルデモ読み込みエラー: $e')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _loadingLocalDemo = false);
-      }
+      if (!mounted || token.isCancelled || gen != _remoteGeneration) return;
+      DeviceLog.write(
+        'library',
+        'fetchLibraryPage failed kind=${e.runtimeType}',
+      );
+      setState(() => _loadingRemotePage = false);
+    }
+  }
+
+  void _onFilterTapped(_LibraryFilter tapped) {
+    final next = _filter == tapped ? null : tapped;
+    setState(() {
+      _filter = next;
+      _remotePage = null;
+      _selectedServerSortLabel = null;
+      _localSort = _LocalLibrarySort.recent;
+    });
+    if (next != _LibraryFilter.downloads &&
+        ref.read(authControllerProvider).isSignedIn) {
+      unawaited(_fetchRemoteLibraryPage());
     }
   }
 
@@ -91,13 +199,114 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
   }
 
+  Future<void> _onCreatePlaylistPressed() async {
+    final created = await createYtmPlaylist(context, ref);
+    if (created == null || !mounted) return;
+    unawaited(
+      showYtmBrowseSheet(
+        context,
+        title: created.title,
+        browseId: ytmPlaylistBrowseId(created.id),
+        itemType: YtmItemType.playlist,
+      ),
+    );
+  }
+
+  void _openHistoryScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const _LibraryHistoryScreen()),
+    );
+  }
+
+  Future<void> _togglePin(YtmTrack item) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final wasPinned = ref
+        .read(ytmQuickAccessPinsProvider.notifier)
+        .isPinned(item);
+    final nowPinned = await ref
+        .read(ytmQuickAccessPinsProvider.notifier)
+        .togglePin(item);
+    if (!mounted) return;
+    if (nowPinned == wasPinned) {
+      messenger?.showSnackBar(const SnackBar(content: Text('ピン止めの同期に失敗しました')));
+      return;
+    }
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          nowPinned
+              ? '「${item.title}」をピン止めしました'
+              : '「${item.title}」のピン止めを解除しました',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  List<YtmTrack> _applySortAndPins(
+    List<YtmTrack> source,
+    Set<String> pinnedKeys, {
+    required bool applyLocalSort,
+  }) {
+    final items = List<YtmTrack>.from(source);
+    if (applyLocalSort) {
+      switch (_localSort) {
+        case _LocalLibrarySort.recent:
+          break;
+        case _LocalLibrarySort.titleAsc:
+          items.sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+          );
+        case _LocalLibrarySort.titleDesc:
+          items.sort(
+            (a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()),
+          );
+      }
+    }
+    if (pinnedKeys.isEmpty) return items;
+    final pinned = <YtmTrack>[];
+    final rest = <YtmTrack>[];
+    for (final item in items) {
+      if (pinnedKeys.contains(quickAccessTrackKey(item))) {
+        pinned.add(item);
+      } else {
+        rest.add(item);
+      }
+    }
+    return [...pinned, ...rest];
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      authControllerProvider.select(
+        (s) => (s.isSignedIn, s.feedCacheScope, s.feedRevision),
+      ),
+      (prev, next) {
+        if (prev != null && prev != next) {
+          unawaited(_fetchRemoteLibraryPage());
+        }
+      },
+    );
+    ref.listen(ytmAccountLibraryProvider, (prev, next) {
+      if (prev != null &&
+          prev != next &&
+          next is AsyncData &&
+          !next.isLoading &&
+          _filter != _LibraryFilter.downloads) {
+        unawaited(_fetchRemoteLibraryPage());
+      }
+    });
+
     final playerState = ref.watch(playerControllerProvider);
     final authState = ref.watch(authControllerProvider);
     final downloadsState = ref.watch(downloadControllerProvider);
     final accountLibraryAsync = ref.watch(ytmAccountLibraryProvider);
-    final accountLikedAsync = ref.watch(ytmAccountLikedSongsProvider);
+    final pinnedTracks =
+        ref.watch(ytmQuickAccessPinsProvider).asData?.value ??
+        const <YtmTrack>[];
+    final pinnedKeys = {for (final p in pinnedTracks) quickAccessTrackKey(p)};
+
     final hasTrack = playerState.hasMiniPlayerContent;
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
@@ -106,11 +315,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
 
-    final likedTracks = _resolveLikedTracks(
-      likedIds: playerState.likedVideoIds,
-      recentTracks: playerState.recentTracks,
-      queueTracks: playerState.queue,
-    );
     final downloadedTracks = downloadsState.downloadedTracks;
     final activeDownloads = downloadsState.activeTasks.values
         .where(
@@ -120,14 +324,29 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         )
         .toList(growable: false);
 
-    final showDownloads =
-        _filter == _LibraryFilter.all || _filter == _LibraryFilter.downloads;
-    final showPlaylists =
-        _filter == _LibraryFilter.all || _filter == _LibraryFilter.playlists;
-    final showLiked =
-        _filter == _LibraryFilter.all || _filter == _LibraryFilter.liked;
-    final showRecent =
-        _filter == _LibraryFilter.all || _filter == _LibraryFilter.recent;
+    final fallbackAccountItems = [
+      for (final shelf
+          in accountLibraryAsync.asData?.value ?? const <YtmShelf>[])
+        ...shelf.items,
+    ];
+    final remoteItems = _remotePage != null
+        ? _remotePage!.items
+        : (_filter == null ? fallbackAccountItems : const <YtmTrack>[]);
+    final serverSortOptions = _filter == _LibraryFilter.downloads
+        ? const <YtmLibrarySortOption>[]
+        : (_remotePage?.sortOptions ?? const <YtmLibrarySortOption>[]);
+
+    final isDownloadsOnly = _filter == _LibraryFilter.downloads;
+    final sortedDownloads = _applySortAndPins(
+      downloadedTracks,
+      pinnedKeys,
+      applyLocalSort: true,
+    );
+    final sortedRemoteItems = _applySortAndPins(
+      remoteItems,
+      pinnedKeys,
+      applyLocalSort: serverSortOptions.isEmpty,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -141,7 +360,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             letterSpacing: -0.3,
           ),
         ),
-        actions: const [AccountSettingsButton()],
+        actions: [
+          if (canEditYtmPlaylists(ref))
+            IconButton(
+              key: const Key('library_new_playlist_btn'),
+              tooltip: '新しいプレイリスト',
+              onPressed: _onCreatePlaylistPressed,
+              icon: const Icon(Icons.add_rounded),
+            ),
+          IconButton(
+            key: const Key('library_history_btn'),
+            tooltip: '履歴',
+            onPressed: _openHistoryScreen,
+            icon: const Icon(Icons.history_rounded),
+          ),
+          const AccountSettingsButton(),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {
@@ -151,7 +385,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (authState.isSignedIn) {
             await Future.wait([
               ref.read(ytmAccountLibraryProvider.notifier).refresh(),
-              ref.read(ytmAccountLikedSongsProvider.notifier).refresh(),
+              _fetchRemoteLibraryPage(),
             ]);
           }
           await history;
@@ -160,276 +394,81 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.only(bottom: bottomInset),
           children: [
-            _buildFilterAndViewToolbar(),
+            _buildFilterChipsRow(),
+            _buildSortAndViewRow(context, serverSortOptions),
             SmoothContentSwitcher(
               duration: AppMotion.fast,
               alignment: Alignment.topCenter,
               child: Column(
-                key: ValueKey<String>('${_filter.name}_$_isGridView'),
+                key: ValueKey<String>(
+                  '${_filter?.name ?? 'unselected'}_${_isGridView}_${_localSort.name}_${_selectedServerSortLabel ?? ''}',
+                ),
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (showDownloads &&
-                      (_filter == _LibraryFilter.downloads ||
-                          downloadedTracks.isNotEmpty ||
-                          activeDownloads.isNotEmpty)) ...[
-                    _buildSectionHeader(
+                  if (isDownloadsOnly) ...[
+                    _buildDownloadsContent(
                       context,
-                      title: 'ダウンロード済み',
-                      trailing: downloadedTracks.isNotEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.only(right: 12),
-                              child: Text(
-                                '${downloadedTracks.length}曲 • ${downloadsState.formattedTotalSize}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.white60,
-                                ),
-                              ),
-                            )
-                          : null,
+                      downloadsState: downloadsState,
+                      downloadedTracks: sortedDownloads,
+                      activeDownloads: activeDownloads,
+                      pinnedKeys: pinnedKeys,
+                      showHeader: true,
                     ),
-                    if (activeDownloads.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  'ダウンロード中: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: Colors.white70,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '${(activeDownloads.first.progress * 100).round()}%',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                  ] else ...[
+                    if (_filter == null &&
+                        (sortedDownloads.isNotEmpty ||
+                            activeDownloads.isNotEmpty))
+                      _buildDownloadsContent(
+                        context,
+                        downloadsState: downloadsState,
+                        downloadedTracks: sortedDownloads,
+                        activeDownloads: activeDownloads,
+                        pinnedKeys: pinnedKeys,
+                        showHeader: true,
                       ),
-                    if (downloadedTracks.isEmpty && activeDownloads.isEmpty)
+                    if (!authState.isSignedIn)
                       _buildEmptyNotice(
                         context,
-                        '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます',
+                        'Google アカウントにログインすると、YouTube Music のライブラリが表示されます',
                       )
-                    else if (downloadedTracks.isNotEmpty) ...[
-                      _buildPlayShufflePills(downloadedTracks),
-                      if (_isGridView)
-                        _LibraryArtworkGrid(
-                          tracks: downloadedTracks,
-                          queueContext: downloadedTracks,
-                        )
-                      else
-                        for (final track in downloadedTracks)
-                          YtmTrackTile(
-                            track: track,
-                            queueContext: downloadedTracks,
-                          ),
-                    ],
-                  ],
-                  if (showPlaylists && canEditYtmPlaylists(ref))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: OutlinedButton.icon(
-                          key: const Key('library_new_playlist_btn'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                          ),
-                          onPressed: () async {
-                            final created = await createYtmPlaylist(
-                              context,
-                              ref,
-                            );
-                            if (created == null || !context.mounted) return;
-                            unawaited(
-                              showYtmBrowseSheet(
-                                context,
-                                title: created.title,
-                                browseId: ytmPlaylistBrowseId(created.id),
-                                itemType: YtmItemType.playlist,
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.add_rounded),
-                          label: const Text('新しいプレイリスト'),
-                        ),
-                      ),
-                    ),
-                  if (authState.isSignedIn && showPlaylists)
-                    SmoothContentSwitcher(
-                      alignment: Alignment.topCenter,
-                      child: accountLibraryAsync.when(
-                        loading: () => const Padding(
-                          key: ValueKey('library_account_loading'),
-                          padding: EdgeInsets.symmetric(vertical: 18),
-                          child: Center(child: CircularProgressIndicator()),
-                        ),
-                        error: (_, _) => const SizedBox.shrink(
-                          key: ValueKey('library_account_error'),
-                        ),
-                        data: (shelves) => Column(
-                          key: ValueKey<String>(
-                            'library_account_data_${shelves.length}_$_isGridView',
-                          ),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (final shelf in shelves)
-                              _isGridView
-                                  ? _buildGridSection(
-                                      context,
-                                      title: shelf.title,
-                                      tracks: shelf.items,
-                                      browseId: shelf.browseId,
-                                      browseParams: shelf.browseParams,
-                                    )
-                                  : YtmShelfSection(shelf: shelf),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (authState.isSignedIn && showLiked)
-                    accountLikedAsync.when(
-                      loading: () => const SizedBox.shrink(),
-                      error: (_, _) => const SizedBox.shrink(),
-                      data: (songs) {
-                        if (songs.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildSectionHeader(
-                              context,
-                              title: 'YouTube Music の高評価した曲',
-                              trailing: IconButton(
-                                tooltip: '高評価した曲をすべてダウンロード',
-                                onPressed: () async {
-                                  final messenger = ScaffoldMessenger.maybeOf(
-                                    context,
-                                  );
-                                  final added = await ref
-                                      .read(downloadControllerProvider.notifier)
-                                      .downloadTracks(songs);
-                                  if (added > 0) {
-                                    messenger?.showSnackBar(
-                                      SnackBar(
-                                        content: Text('$added 曲のダウンロードを開始しました'),
-                                      ),
-                                    );
-                                  }
-                                },
-                                icon: const Icon(
-                                  Icons.download_rounded,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                            _buildPlayShufflePills(songs),
-                            if (_isGridView)
-                              _LibraryArtworkGrid(
-                                tracks: songs.take(20).toList(growable: false),
-                                queueContext: songs,
-                              )
-                            else
-                              for (final song in songs.take(20))
-                                YtmTrackTile(track: song, queueContext: songs),
-                          ],
-                        );
-                      },
-                    ),
-                  if (showPlaylists) _buildToolsCard(context),
-                  if (showLiked) ...[
-                    _buildSectionHeader(
-                      context,
-                      title: 'いいねした曲',
-                      trailing: likedTracks.isNotEmpty
-                          ? IconButton(
-                              tooltip: 'いいねした曲をすべてダウンロード',
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.maybeOf(
-                                  context,
-                                );
-                                final added = await ref
-                                    .read(downloadControllerProvider.notifier)
-                                    .downloadTracks(likedTracks);
-                                if (added > 0) {
-                                  messenger?.showSnackBar(
-                                    SnackBar(
-                                      content: Text('$added 曲のダウンロードを開始しました'),
-                                    ),
-                                  );
-                                }
-                              },
-                              icon: const Icon(
-                                Icons.download_rounded,
-                                size: 20,
-                              ),
-                            )
-                          : null,
-                    ),
-                    if (likedTracks.isEmpty)
-                      _buildEmptyNotice(context, '再生画面のハートボタンから楽曲をいいねに追加できます')
-                    else ...[
-                      _buildPlayShufflePills(likedTracks),
-                      if (_isGridView)
-                        _LibraryArtworkGrid(
-                          tracks: likedTracks,
-                          queueContext: likedTracks,
-                        )
-                      else
-                        for (final track in likedTracks)
-                          YtmTrackTile(track: track, queueContext: likedTracks),
-                    ],
-                  ],
-                  if (showRecent) ...[
-                    _buildSectionHeader(context, title: '最近再生した曲'),
-                    if (playerState.recentTracks.isEmpty)
+                    else if ((_loadingRemotePage ||
+                            (_filter == null &&
+                                accountLibraryAsync.isLoading)) &&
+                        sortedRemoteItems.isEmpty)
+                      const Padding(
+                        key: ValueKey('library_account_loading'),
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (sortedRemoteItems.isEmpty)
                       _buildEmptyNotice(
                         context,
-                        'まだ再生履歴がありません。曲を再生するとここに記録されます',
+                        _filter == null
+                            ? 'ライブラリに表示できる項目がありません'
+                            : '${_filter!.label}に表示できる項目がありません',
                       )
                     else if (_isGridView)
                       _LibraryArtworkGrid(
-                        tracks: playerState.recentTracks,
-                        queueContext: playerState.recentTracks,
+                        tracks: sortedRemoteItems,
+                        queueContext: [
+                          for (final t in sortedRemoteItems)
+                            if (t.isPlayable) t,
+                        ],
+                        pinnedKeys: pinnedKeys,
+                        onLongPressPin: _togglePin,
                       )
                     else
-                      for (final track in playerState.recentTracks)
-                        YtmTrackTile(
-                          track: track,
-                          queueContext: playerState.recentTracks,
+                      for (final item in sortedRemoteItems)
+                        _LibraryItemRow(
+                          item: item,
+                          queueContext: [
+                            for (final t in sortedRemoteItems)
+                              if (t.isPlayable) t,
+                          ],
+                          isPinned: pinnedKeys.contains(
+                            quickAccessTrackKey(item),
+                          ),
+                          onTogglePin: _togglePin,
                         ),
                   ],
                 ],
@@ -441,87 +480,171 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  Widget _buildFilterAndViewToolbar() {
+  Widget _buildFilterChipsRow() {
     final isLiquid = AppGlass.isLiquidGlass;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 10, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final f in _LibraryFilter.values) ...[
-                    TactileScaleTap(
-                      pressedScale: 0.94,
-                      child: AnimatedContainer(
-                        duration: AppMotion.fast,
-                        curve: AppMotion.standard,
-                        decoration: BoxDecoration(
-                          color: _filter == f
-                              ? (isLiquid
-                                    ? Colors.white.withValues(alpha: 0.90)
-                                    : Colors.white)
-                              : Colors.white.withValues(
-                                  alpha: isLiquid ? 0.14 : 0.10,
-                                ),
-                          gradient: (_filter != f && isLiquid)
-                              ? LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.white.withValues(alpha: 0.22),
-                                    Colors.white.withValues(alpha: 0.08),
-                                  ],
-                                )
-                              : null,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: _filter == f
-                                ? Colors.white
-                                : Colors.white.withValues(
-                                    alpha: isLiquid ? 0.28 : 0.14,
-                                  ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final f in _LibraryFilter.values) ...[
+              TactileScaleTap(
+                pressedScale: 0.94,
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  decoration: BoxDecoration(
+                    color: _filter == f
+                        ? (isLiquid
+                              ? Colors.white.withValues(alpha: 0.90)
+                              : Colors.white)
+                        : Colors.white.withValues(
+                            alpha: isLiquid ? 0.14 : 0.10,
                           ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: Key('library_filter_${f.keyName}'),
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: () => setState(() => _filter = f),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 7,
-                              ),
-                              child: AnimatedDefaultTextStyle(
-                                duration: AppMotion.fast,
-                                curve: AppMotion.standard,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: _filter == f
-                                      ? FontWeight.w700
-                                      : FontWeight.w600,
-                                  color: _filter == f
-                                      ? Colors.black
-                                      : Colors.white.withValues(alpha: 0.90),
-                                ),
-                                child: Text(f.label),
-                              ),
+                    gradient: (_filter != f && isLiquid)
+                        ? LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.white.withValues(alpha: 0.22),
+                              Colors.white.withValues(alpha: 0.08),
+                            ],
+                          )
+                        : null,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: _filter == f
+                          ? Colors.white
+                          : Colors.white.withValues(
+                              alpha: isLiquid ? 0.28 : 0.14,
                             ),
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: Key('library_filter_${f.keyName}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => _onFilterTapped(f),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        child: AnimatedDefaultTextStyle(
+                          duration: AppMotion.fast,
+                          curve: AppMotion.standard,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: _filter == f
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: _filter == f
+                                ? Colors.black
+                                : Colors.white.withValues(alpha: 0.90),
                           ),
+                          child: Text(f.label),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                  ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSortAndViewRow(
+    BuildContext context,
+    List<YtmLibrarySortOption> serverSortOptions,
+  ) {
+    final useServerSort = serverSortOptions.isNotEmpty;
+    final currentLabel = useServerSort
+        ? (_selectedServerSortLabel ?? serverSortOptions.first.label)
+        : _localSort.label;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 10, 4),
+      child: Row(
+        children: [
+          PopupMenuButton<Object>(
+            key: const Key('library_sort_dropdown'),
+            tooltip: '並び替え',
+            onSelected: (selected) {
+              if (selected is YtmLibrarySortOption) {
+                if (selected.continuationToken != null) {
+                  unawaited(
+                    _fetchRemoteLibraryPage(
+                      continuation: selected.continuationToken,
+                      selectedSortLabel: selected.label,
+                    ),
+                  );
+                } else {
+                  setState(() => _selectedServerSortLabel = selected.label);
+                }
+              } else if (selected is _LocalLibrarySort) {
+                setState(() => _localSort = selected);
+              }
+            },
+            itemBuilder: (menuContext) {
+              if (useServerSort) {
+                return [
+                  for (final opt in serverSortOptions)
+                    PopupMenuItem<Object>(
+                      value: opt,
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(opt.label)),
+                          if (opt.label == currentLabel)
+                            const Icon(Icons.check_rounded, size: 18),
+                        ],
+                      ),
+                    ),
+                ];
+              }
+              return [
+                for (final opt in _LocalLibrarySort.values)
+                  PopupMenuItem<Object>(
+                    value: opt,
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(opt.label)),
+                        if (opt == _localSort)
+                          const Icon(Icons.check_rounded, size: 18),
+                      ],
+                    ),
+                  ),
+              ];
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    currentLabel,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 20,
+                    color: Colors.white.withValues(alpha: 0.85),
+                  ),
                 ],
               ),
             ),
           ),
+          const Spacer(),
           IconButton(
             key: const Key('library_view_mode_toggle'),
             tooltip: _isGridView ? 'リスト表示に切替' : 'グリッド表示に切替',
@@ -551,6 +674,102 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDownloadsContent(
+    BuildContext context, {
+    required DownloadsState downloadsState,
+    required List<YtmTrack> downloadedTracks,
+    required List<DownloadProgress> activeDownloads,
+    required Set<String> pinnedKeys,
+    bool showHeader = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showHeader)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'ダウンロード済み',
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (downloadedTracks.isNotEmpty)
+                  Text(
+                    '${downloadedTracks.length}曲 • ${downloadsState.formattedTotalSize}',
+                    style: const TextStyle(fontSize: 12, color: Colors.white60),
+                  ),
+              ],
+            ),
+          ),
+        if (activeDownloads.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'ダウンロード中: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${(activeDownloads.first.progress * 100).round()}%',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (downloadedTracks.isEmpty && activeDownloads.isEmpty)
+          _buildEmptyNotice(context, '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます')
+        else if (downloadedTracks.isNotEmpty) ...[
+          _buildPlayShufflePills(downloadedTracks),
+          if (_isGridView)
+            _LibraryArtworkGrid(
+              tracks: downloadedTracks,
+              queueContext: downloadedTracks,
+              pinnedKeys: pinnedKeys,
+              onLongPressPin: _togglePin,
+            )
+          else
+            for (final track in downloadedTracks)
+              _LibraryItemRow(
+                item: track,
+                queueContext: downloadedTracks,
+                isPinned: pinnedKeys.contains(quickAccessTrackKey(track)),
+                onTogglePin: _togglePin,
+              ),
+        ],
+      ],
     );
   }
 
@@ -611,130 +830,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  Widget _buildGridSection(
-    BuildContext context, {
-    required String title,
-    required List<YtmTrack> tracks,
-    String? browseId,
-    String? browseParams,
-  }) {
-    if (tracks.isEmpty) return const SizedBox.shrink();
-    final playable = [
-      for (final t in tracks)
-        if (t.isPlayable) t,
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildSectionHeader(
-          context,
-          title: title,
-          trailing: (browseId != null && browseId.isNotEmpty)
-              ? IconButton(
-                  tooltip: 'すべて表示',
-                  onPressed: () => unawaited(
-                    showYtmBrowseSheet(
-                      context,
-                      title: title,
-                      browseId: browseId,
-                      browseParams: browseParams,
-                    ),
-                  ),
-                  icon: const Icon(Icons.chevron_right_rounded),
-                )
-              : null,
-        ),
-        _LibraryArtworkGrid(tracks: tracks, queueContext: playable),
-      ],
-    );
-  }
-
-  Widget _buildToolsCard(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'ローカル検証・歌詞ツール',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700, color: Colors.white),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF2D55),
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: _loadingLocalDemo ? null : _launchLocalDemo,
-                  icon: _loadingLocalDemo
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.audiotrack_rounded, size: 18),
-                  label: const Text('ローカルデモをプレイヤーで再生'),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.09),
-                    foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.16),
-                    ),
-                  ),
-                  onPressed: () => context.push('/playground'),
-                  icon: const Icon(Icons.lyrics_outlined, size: 18),
-                  label: const Text('歌詞プレイグラウンド'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSectionHeader(
-    BuildContext context, {
-    required String title,
-    Widget? trailing,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-          ),
-          ?trailing,
-        ],
-      ),
-    );
-  }
-
   Widget _buildEmptyNotice(BuildContext context, String message) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Text(
         message,
         style: Theme.of(context).textTheme.bodySmall
@@ -742,28 +840,139 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
   }
+}
 
-  List<YtmTrack> _resolveLikedTracks({
-    required Set<String> likedIds,
-    required List<YtmTrack> recentTracks,
-    required List<YtmTrack> queueTracks,
-  }) {
-    if (likedIds.isEmpty) return const [];
-    final byId = <String, YtmTrack>{};
-    for (final t in [...recentTracks, ...queueTracks]) {
-      if (likedIds.contains(t.videoId)) {
-        byId.putIfAbsent(t.videoId, () => t);
-      }
-    }
-    return byId.values.toList(growable: false);
+/// ライブラリ一覧の 1 行（ピン止め中バッジ・長押し／コレクション用ピン止めボタン付き）。
+class _LibraryItemRow extends StatelessWidget {
+  const _LibraryItemRow({
+    required this.item,
+    required this.queueContext,
+    required this.isPinned,
+    required this.onTogglePin,
+  });
+
+  final YtmTrack item;
+  final List<YtmTrack> queueContext;
+  final bool isPinned;
+  final ValueChanged<YtmTrack> onTogglePin;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: () => onTogglePin(item),
+      child: Stack(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: YtmTrackTile(track: item, queueContext: queueContext),
+              ),
+              if (item.isCollection)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: IconButton(
+                    tooltip: isPinned ? 'ピン止めを解除' : 'ピン止め',
+                    onPressed: () => onTogglePin(item),
+                    icon: Icon(
+                      isPinned
+                          ? Icons.push_pin_rounded
+                          : Icons.push_pin_outlined,
+                      size: 19,
+                      color: isPinned
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.48),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (isPinned)
+            Positioned(
+              left: 12,
+              top: 4,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.push_pin_rounded,
+                    size: 11,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// ヘッダーの履歴アイコンから開く再生履歴画面。
+class _LibraryHistoryScreen extends ConsumerWidget {
+  const _LibraryHistoryScreen();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final playerState = ref.watch(playerControllerProvider);
+    final recentTracks = playerState.recentTracks;
+    final bottomInset =
+        PlayerArtworkLayout.floatingBottomInset(
+          isMainTabRoute: false,
+          hasTrack: playerState.hasMiniPlayerContent,
+        ) +
+        MediaQuery.paddingOf(context).bottom;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('履歴')),
+      body: RefreshIndicator(
+        onRefresh: () => ref
+            .read(playerControllerProvider.notifier)
+            .refreshPlaybackHistory(),
+        child: recentTracks.isEmpty
+            ? ListView(
+                key: const Key('library_history_list'),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(16, 24, 16, bottomInset),
+                children: [
+                  Text(
+                    'まだ再生履歴がありません。曲を再生するとここに記録されます',
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: Colors.white.withValues(alpha: 0.6)),
+                  ),
+                ],
+              )
+            : ListView.builder(
+                key: const Key('library_history_list'),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.only(bottom: bottomInset),
+                itemCount: recentTracks.length,
+                itemBuilder: (context, index) => YtmTrackTile(
+                  track: recentTracks[index],
+                  queueContext: recentTracks,
+                ),
+              ),
+      ),
+    );
   }
 }
 
 class _LibraryArtworkGrid extends StatelessWidget {
-  const _LibraryArtworkGrid({required this.tracks, required this.queueContext});
+  const _LibraryArtworkGrid({
+    required this.tracks,
+    required this.queueContext,
+    required this.pinnedKeys,
+    required this.onLongPressPin,
+  });
 
   final List<YtmTrack> tracks;
   final List<YtmTrack> queueContext;
+  final Set<String> pinnedKeys;
+  final ValueChanged<YtmTrack> onLongPressPin;
 
   @override
   Widget build(BuildContext context) {
@@ -792,10 +1001,13 @@ class _LibraryArtworkGrid extends StatelessWidget {
             ),
             itemCount: tracks.length,
             itemBuilder: (context, index) {
+              final track = tracks[index];
               return _LibraryGridCard(
-                track: tracks[index],
+                track: track,
                 queueContext: queueContext,
                 artworkSize: math.max(80.0, tileWidth),
+                isPinned: pinnedKeys.contains(quickAccessTrackKey(track)),
+                onLongPress: () => onLongPressPin(track),
               );
             },
           ),
@@ -810,55 +1022,61 @@ class _LibraryGridCard extends ConsumerStatefulWidget {
     required this.track,
     required this.queueContext,
     required this.artworkSize,
+    required this.isPinned,
+    required this.onLongPress,
   });
 
   final YtmTrack track;
   final List<YtmTrack> queueContext;
   final double artworkSize;
+  final bool isPinned;
+  final VoidCallback onLongPress;
 
   @override
   ConsumerState<_LibraryGridCard> createState() => _LibraryGridCardState();
 }
 
 class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
-  final Object _heroTag = Object();
   final GlobalKey _artworkKey = GlobalKey();
+  late final Object _heroTag = Object();
 
-  Rect? _measureRect() {
-    final box = _artworkKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
+  Rect? _measureArtworkRect() {
+    final renderBox =
+        _artworkKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null || !renderBox.hasSize) return null;
+    final topLeft = renderBox.localToGlobal(Offset.zero);
+    return topLeft & renderBox.size;
   }
 
   @override
   Widget build(BuildContext context) {
     final track = widget.track;
-    final currentVideoId = ref.watch(
-      playerControllerProvider.select((s) => s.currentTrack?.videoId),
-    );
-    final offlineArt = ref.watch(
+    final subtitle = track.artist.isNotEmpty
+        ? track.artist
+        : (track.subtitle ?? '');
+    final offlineArtUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => s.offlineArtworkUrlFor(track.videoId),
       ),
     );
-    final isCurrent = track.isPlayable && currentVideoId == track.videoId;
-    final subtitle = track.artist.isNotEmpty
-        ? track.artist
-        : (track.subtitle?.trim() ?? '');
-
     final artwork = YtmArtwork(
-      artworkUrl: offlineArt ?? track.artworkUrl,
+      artworkUrl: offlineArtUrl ?? track.artworkUrl,
       size: widget.artworkSize,
-      borderRadius: BorderRadius.circular(12),
-      fallbackIcon: track.isCollection
-          ? Icons.album_rounded
-          : Icons.music_note_rounded,
+      borderRadius: BorderRadius.circular(
+        track.isArtist ? widget.artworkSize / 2 : 10,
+      ),
+      fallbackIcon: track.isArtist
+          ? Icons.person_rounded
+          : (track.isCollection
+                ? Icons.album_rounded
+                : Icons.music_note_rounded),
     );
 
     return TactileScaleTap(
       pressedScale: 0.96,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
+        onLongPress: widget.onLongPress,
         onTap: () {
           if (track.isCollection && track.browseId != null) {
             unawaited(
@@ -869,25 +1087,34 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
                 artworkUrl: track.artworkUrl,
                 subtitle: subtitle,
                 heroTag: _heroTag,
+                itemType: track.itemType,
               ),
             );
             return;
           }
-          if (track.isPlayable) {
-            final rect = _measureRect();
-            unawaited(
-              ref
-                  .read(playerControllerProvider.notifier)
-                  .playTrack(track, queue: widget.queueContext),
-            );
+          if (!track.isPlayable) return;
+          final effectiveQueue = widget.queueContext.isNotEmpty
+              ? widget.queueContext
+              : [track];
+          final startIndex = effectiveQueue.indexWhere(
+            (t) => t.videoId == track.videoId,
+          );
+          unawaited(
             ref
-                .read(playerOverlayControllerProvider)
-                .expand(
-                  fromArtworkRect: rect,
-                  fromRadius: 12.0,
-                  showLyrics: false,
-                );
-          }
+                .read(playerControllerProvider.notifier)
+                .playQueue(
+                  effectiveQueue,
+                  initialIndex: startIndex >= 0 ? startIndex : 0,
+                ),
+          );
+          final sourceRect = _measureArtworkRect();
+          ref
+              .read(playerOverlayControllerProvider)
+              .expand(
+                fromArtworkRect: sourceRect,
+                fromRadius: 10.0,
+                showLyrics: false,
+              );
         },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -900,28 +1127,23 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
                       ? Hero(tag: _heroTag, child: artwork)
                       : artwork,
                 ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: isCurrent ? 1.0 : 0.0,
-                      duration: AppMotion.fast,
-                      curve: AppMotion.standard,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.48),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.graphic_eq_rounded,
-                            color: Color(0xFFFF2D55),
-                            size: 30,
-                          ),
-                        ),
+                if (widget.isPinned)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.push_pin_rounded,
+                        size: 13,
+                        color: Colors.white,
                       ),
                     ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 6),
@@ -929,21 +1151,16 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
               track.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-                color: isCurrent ? const Color(0xFFFF4D6D) : Colors.white,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontWeight: FontWeight.w700, color: Colors.white),
             ),
             if (subtitle.isNotEmpty)
               Text(
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: Colors.white.withValues(alpha: 0.62),
-                ),
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
               ),
           ],
         ),

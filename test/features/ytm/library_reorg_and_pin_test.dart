@@ -1,0 +1,612 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+
+class _StubAdapter implements HttpClientAdapter {
+  _StubAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    requests.add(options);
+    return _handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody _jsonResponse(Map<String, dynamic> body, {int status = 200}) {
+  return ResponseBody.fromString(
+    jsonEncode(body),
+    status,
+    headers: {
+      Headers.contentTypeHeader: ['application/json; charset=utf-8'],
+    },
+  );
+}
+
+final _validCreds = YtmAuthCredentials(
+  rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+  sapisid: 'test_sapisid',
+  savedAt: DateTime.utc(2026, 12, 16),
+);
+
+Map<String, dynamic> _libraryJsonResponse({bool pinned = true}) {
+  return {
+    'contents': {
+      'singleColumnBrowseResultsRenderer': {
+        'tabs': [
+          {
+            'tabRenderer': {
+              'content': {
+                'sectionListRenderer': {
+                  'header': {
+                    'musicSideAlignedItemRenderer': {
+                      'startItems': [
+                        {
+                          'sortFilterButtonRenderer': {
+                            'menu': {
+                              'musicMultiSelectMenuRenderer': {
+                                'options': [
+                                  {
+                                    'musicMultiSelectMenuItemRenderer': {
+                                      'title': {
+                                        'runs': [
+                                          {'text': '最近のアクティビティ'},
+                                        ],
+                                      },
+                                      'selected': true,
+                                      'selectedCommand': {
+                                        'commandExecutorCommand': {
+                                          'commands': [
+                                            {
+                                              'browseSectionListReloadEndpoint':
+                                                  {
+                                                    'continuation': {
+                                                      'reloadContinuationData':
+                                                          {
+                                                            'continuation':
+                                                                'CONT_RECENT',
+                                                          },
+                                                    },
+                                                  },
+                                            },
+                                          ],
+                                        },
+                                      },
+                                    },
+                                  },
+                                  {
+                                    'musicMultiSelectMenuItemRenderer': {
+                                      'title': {
+                                        'runs': [
+                                          {'text': '最近追加した順'},
+                                        ],
+                                      },
+                                      'selected': false,
+                                      'selectedCommand': {
+                                        'browseSectionListReloadEndpoint': {
+                                          'continuation': {
+                                            'reloadContinuationData': {
+                                              'continuation': 'CONT_ADDED',
+                                            },
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                  'contents': [
+                    {
+                      'gridRenderer': {
+                        'items': [
+                          {
+                            'musicTwoRowItemRenderer': {
+                              'title': {
+                                'runs': [
+                                  {'text': 'Liked Music'},
+                                ],
+                              },
+                              'subtitle': {
+                                'runs': [
+                                  {'text': '自動プレイリスト'},
+                                ],
+                              },
+                              'navigationEndpoint': {
+                                'browseEndpoint': {
+                                  'browseId': 'VLLM',
+                                  'browseEndpointContextSupportedConfigs': {
+                                    'browseEndpointContextMusicConfig': {
+                                      'pageType': 'MUSIC_PAGE_TYPE_PLAYLIST',
+                                    },
+                                  },
+                                },
+                              },
+                              'menu': {
+                                'menuRenderer': {
+                                  'items': [
+                                    {
+                                      'toggleMenuServiceItemRenderer': {
+                                        'defaultIcon': {
+                                          'iconType': pinned
+                                              ? 'KEEP_OFF'
+                                              : 'KEEP',
+                                        },
+                                        'toggledIcon': {
+                                          'iconType': pinned
+                                              ? 'KEEP'
+                                              : 'KEEP_OFF',
+                                        },
+                                        'defaultServiceEndpoint': {
+                                          'feedbackEndpoint': {
+                                            'feedbackToken': pinned
+                                                ? 'TOK_UNPIN'
+                                                : 'TOK_PIN',
+                                          },
+                                        },
+                                        'toggledServiceEndpoint': {
+                                          'feedbackEndpoint': {
+                                            'feedbackToken': pinned
+                                                ? 'TOK_PIN'
+                                                : 'TOK_UNPIN',
+                                          },
+                                        },
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+class _TestAuthController extends AuthController {
+  _TestAuthController(this._initial);
+  final YtmAuthState _initial;
+
+  @override
+  YtmAuthState build() => _initial;
+}
+
+class _TestPlayerController extends PlayerController {
+  _TestPlayerController({this.recent = const []});
+  final List<YtmTrack> recent;
+  final List<List<YtmTrack>> playedQueues = [];
+
+  @override
+  PlayerQueueState build() => PlayerQueueState(recentTracks: recent);
+
+  @override
+  Future<void> playQueue(
+    List<YtmTrack> tracks, {
+    int initialIndex = 0,
+    bool autoPlay = true,
+  }) async {
+    playedQueues.add(tracks);
+  }
+
+  @override
+  Future<void> refreshPlaybackHistory({bool force = false}) async {}
+}
+
+class _TestDownloadController extends DownloadController {
+  @override
+  DownloadsState build() => const DownloadsState();
+}
+
+class _FakeLibraryClient implements YtmApiClient {
+  final List<({String browseId, String? continuation})> libraryPageCalls = [];
+  final List<String> feedbackCalls = [];
+  bool feedbackResult = true;
+  YtmLibraryPage Function(String browseId, String? continuation)?
+  onFetchLibraryPage;
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async {
+    libraryPageCalls.add((browseId: browseId, continuation: continuation));
+    if (onFetchLibraryPage != null) {
+      return onFetchLibraryPage!(browseId, continuation);
+    }
+    return const YtmLibraryPage(
+      items: [
+        YtmTrack(
+          videoId: '',
+          title: 'Zeta Playlist',
+          artist: '',
+          browseId: 'VLPL_Z',
+          itemType: YtmItemType.playlist,
+          pinFeedbackToken: 'PIN_Z',
+          unpinFeedbackToken: 'UNPIN_Z',
+        ),
+        YtmTrack(
+          videoId: '',
+          title: 'Alpha Playlist',
+          artist: '',
+          browseId: 'VLPL_A',
+          itemType: YtmItemType.playlist,
+          isPinned: true,
+          pinFeedbackToken: 'PIN_A',
+          unpinFeedbackToken: 'UNPIN_A',
+        ),
+      ],
+      sortOptions: [
+        YtmLibrarySortOption(
+          label: '最近のアクティビティ',
+          continuationToken: 'CONT_RECENT',
+          isSelected: true,
+        ),
+        YtmLibrarySortOption(label: '最近追加した順', continuationToken: 'CONT_ADDED'),
+      ],
+    );
+  }
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async {
+    feedbackCalls.add(feedbackToken);
+    return feedbackResult;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('parseLibraryPage とピン留めトークン抽出', () {
+    test('ソート選択肢と KEEP / KEEP_OFF ピン状態・トークンを抽出できる', () {
+      final pagePinned = YtmInnerTubeParser.parseLibraryPage(
+        _libraryJsonResponse(pinned: true),
+      );
+      expect(pagePinned.sortOptions, hasLength(2));
+      expect(pagePinned.sortOptions[0].label, '最近のアクティビティ');
+      expect(pagePinned.sortOptions[0].continuationToken, 'CONT_RECENT');
+      expect(pagePinned.sortOptions[0].isSelected, isTrue);
+      expect(pagePinned.sortOptions[1].label, '最近追加した順');
+      expect(pagePinned.sortOptions[1].continuationToken, 'CONT_ADDED');
+
+      expect(pagePinned.items, hasLength(1));
+      final item = pagePinned.items.single;
+      expect(item.title, 'Liked Music');
+      expect(item.isPinned, isTrue);
+      expect(item.pinFeedbackToken, 'TOK_PIN');
+      expect(item.unpinFeedbackToken, 'TOK_UNPIN');
+
+      final pageUnpinned = YtmInnerTubeParser.parseLibraryPage(
+        _libraryJsonResponse(pinned: false),
+      );
+      final unpinnedItem = pageUnpinned.items.single;
+      expect(unpinnedItem.isPinned, isFalse);
+      expect(unpinnedItem.pinFeedbackToken, 'TOK_PIN');
+      expect(unpinnedItem.unpinFeedbackToken, 'TOK_UNPIN');
+    });
+  });
+
+  group('YtmInnerTubeClient.sendFeedback / fetchLibraryPage', () {
+    test('未ログイン時は sendFeedback を送らず YtmAuthRequiredException を投げる', () async {
+      final adapter = _StubAdapter((_) async => _jsonResponse({}));
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = YtmInnerTubeClient(
+        dio: dio,
+        isWeb: false,
+        credentialsProvider: () => null,
+      );
+
+      await expectLater(
+        client.sendFeedback('TOK_PIN'),
+        throwsA(isA<YtmAuthRequiredException>()),
+      );
+      expect(adapter.requests, isEmpty);
+    });
+
+    test('sendFeedback は feedbackTokens を送り isProcessed で成否を判定する', () async {
+      var call = 0;
+      final adapter = _StubAdapter((options) async {
+        call++;
+        if (call == 1) {
+          return _jsonResponse({
+            'feedbackResponses': [
+              {'isProcessed': true},
+            ],
+          });
+        }
+        return _jsonResponse({'feedbackResponses': []});
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = YtmInnerTubeClient(
+        dio: dio,
+        isWeb: false,
+        credentialsProvider: () => _validCreds,
+      );
+
+      expect(await client.sendFeedback('TOK_PIN'), isTrue);
+      expect(await client.sendFeedback('TOK_PIN'), isFalse);
+      expect(adapter.requests, hasLength(2));
+      expect(adapter.requests[0].path, contains('youtubei/v1/feedback'));
+      expect((adapter.requests[0].data as Map)['feedbackTokens'], ['TOK_PIN']);
+    });
+  });
+
+  group('YtmQuickAccessPinsNotifier YTM 同期', () {
+    test('サーバーのピン状態を同期し、togglePin 失敗時はロールバックする', () async {
+      final fakeClient = _FakeLibraryClient();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+          authControllerProvider.overrideWith(
+            () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(ytmQuickAccessPinsProvider.future);
+
+      const pinnedItem = YtmTrack(
+        videoId: '',
+        title: 'Pinned Album',
+        artist: '',
+        browseId: 'MPREb_1',
+        itemType: YtmItemType.album,
+        isPinned: true,
+        pinFeedbackToken: 'PIN_1',
+        unpinFeedbackToken: 'UNPIN_1',
+      );
+      await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .syncFromRemoteItems([pinnedItem]);
+
+      expect(
+        container.read(ytmQuickAccessPinsProvider).asData?.value,
+        hasLength(1),
+      );
+
+      // 失敗時はロールバックしてピン止め状態を維持する
+      fakeClient.feedbackResult = false;
+      final afterFail = await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .togglePin(pinnedItem);
+      expect(afterFail, isTrue);
+      expect(fakeClient.feedbackCalls, ['UNPIN_1']);
+      expect(
+        container.read(ytmQuickAccessPinsProvider).asData?.value,
+        hasLength(1),
+      );
+
+      // 成功時は解除される
+      fakeClient.feedbackResult = true;
+      final afterOk = await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .togglePin(pinnedItem);
+      expect(afterOk, isFalse);
+      expect(fakeClient.feedbackCalls, ['UNPIN_1', 'UNPIN_1']);
+      expect(container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
+    });
+  });
+
+  group('LibraryScreen 再構成', () {
+    testWidgets('タグ並び・未選択トグル・ソートドロップダウン・ヘッダー履歴遷移・不要セクション削除を確認', (tester) async {
+      final fakeClient = _FakeLibraryClient();
+      final container = ProviderScope(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+          authControllerProvider.overrideWith(
+            () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          ),
+          playerControllerProvider.overrideWith(
+            () => _TestPlayerController(
+              recent: const [
+                YtmTrack(
+                  videoId: 'v_hist',
+                  title: 'History Track',
+                  artist: 'Artist H',
+                ),
+              ],
+            ),
+          ),
+          downloadControllerProvider.overrideWith(_TestDownloadController.new),
+          playerOverlayControllerProvider.overrideWithValue(
+            PlayerOverlayController(),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: const LibraryScreen(),
+        ),
+      );
+
+      await tester.pumpWidget(container);
+      await tester.pumpAndSettle();
+
+      // 不要セクションが削除されている
+      expect(find.text('すべて'), findsNothing);
+      expect(find.text('コレクション'), findsNothing);
+      expect(find.text('ローカル検証・歌詞ツール'), findsNothing);
+      expect(find.text('YouTube Music の高評価した曲'), findsNothing);
+      expect(find.text('いいねした曲'), findsNothing);
+      expect(find.text('最近再生した曲'), findsNothing);
+
+      // 6 つのタグが指定順で存在する
+      const expectedKeys = [
+        'library_filter_downloads',
+        'library_filter_playlists',
+        'library_filter_songs',
+        'library_filter_albums',
+        'library_filter_artists',
+        'library_filter_profiles',
+      ];
+      double? prevX;
+      for (final k in expectedKeys) {
+        final finder = find.byKey(Key(k));
+        expect(finder, findsOneWidget);
+        final x = tester.getTopLeft(finder).dx;
+        if (prevX != null) expect(x, greaterThan(prevX));
+        prevX = x;
+      }
+
+      // プレイリストタグ選択→再タップで未選択へ戻る
+      await tester.tap(find.byKey(const Key('library_filter_playlists')));
+      await tester.pumpAndSettle();
+      expect(
+        fakeClient.libraryPageCalls.last.browseId,
+        'FEmusic_liked_playlists',
+      );
+
+      await tester.tap(find.byKey(const Key('library_filter_playlists')));
+      await tester.pumpAndSettle();
+      expect(
+        fakeClient.libraryPageCalls.last.browseId,
+        'FEmusic_library_landing',
+      );
+
+      // ソートドロップダウンでサーバーソート選択
+      await tester.tap(find.byKey(const Key('library_sort_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('最近追加した順'));
+      await tester.pumpAndSettle();
+      expect(fakeClient.libraryPageCalls.last.continuation, 'CONT_ADDED');
+
+      // ヘッダーの履歴アイコンから履歴画面へ移動
+      await tester.tap(find.byKey(const Key('library_history_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('library_history_list')), findsOneWidget);
+      expect(find.text('History Track'), findsOneWidget);
+    });
+  });
+
+  group('HomeScreen 3×3 クイックアクセス（26 枠補充＋サイコロタイル）', () {
+    testWidgets('20 件の棚でも他棚から 26 件まで補充され、3 ページ目右下にサイコロタイルが表示される', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final speedDialItems = [
+        for (var i = 1; i <= 20; i++)
+          YtmTrack(videoId: 'v$i', title: 'Track $i', artist: 'Artist $i'),
+      ];
+      final extraItems = [
+        for (var i = 21; i <= 30; i++)
+          YtmTrack(videoId: 'v$i', title: 'Track $i', artist: 'Artist $i'),
+      ];
+      final player = _TestPlayerController();
+      final fakeClient = _FakeHomeSpeedDialClient(
+        shelves: [
+          YtmShelf(title: 'もう一度聴く', items: speedDialItems),
+          YtmShelf(title: 'あなたへのおすすめ', items: extraItems),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+            authControllerProvider.overrideWith(
+              () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+            ),
+            playerControllerProvider.overrideWith(() => player),
+            downloadControllerProvider.overrideWith(
+              _TestDownloadController.new,
+            ),
+            playerOverlayControllerProvider.overrideWithValue(
+              PlayerOverlayController(),
+            ),
+          ],
+          child: MaterialApp(theme: ThemeData.dark(), home: const HomeScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Page 1 -> Page 2 -> Page 3 へスワイプ
+      final pager = find.descendant(
+        of: find.byKey(const Key('home_speed_dial_section')),
+        matching: find.byType(PageView),
+      );
+      expect(pager, findsOneWidget);
+
+      await tester.drag(pager, const Offset(-350, 0));
+      await tester.pumpAndSettle();
+      await tester.drag(pager, const Offset(-350, 0));
+      await tester.pumpAndSettle();
+
+      // 3 ページ目は Track 19..26（8 枚）＋サイコロタイル（1 枚）＝ 9 枚満杯
+      expect(find.text('Track 19'), findsOneWidget);
+      expect(find.text('Track 26'), findsOneWidget);
+      expect(find.byKey(const Key('home_speed_dial_dice')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('home_speed_dial_dice')));
+      await tester.pumpAndSettle();
+      expect(player.playedQueues, hasLength(1));
+      expect(player.playedQueues.single, hasLength(26));
+    });
+  });
+}
+
+class _FakeHomeSpeedDialClient extends _FakeLibraryClient {
+  _FakeHomeSpeedDialClient({required this.shelves});
+  final List<YtmShelf> shelves;
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => shelves;
+}

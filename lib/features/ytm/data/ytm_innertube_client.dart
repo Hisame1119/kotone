@@ -162,6 +162,16 @@ abstract interface class YtmApiClient {
 
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken});
 
+  /// ライブラリ画面（既定・各フィルタタブ・ソート reload continuation）を取得する。
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  });
+
+  /// YouTube Music の feedbackEndpoint（ピン留め／解除など）を送信する（ログイン時のみ）。
+  Future<bool> sendFeedback(String feedbackToken, {CancelToken? cancelToken});
+
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken});
 
   /// ログイン中のアカウントの YouTube Music 再生履歴（新しい順、最初の
@@ -1627,6 +1637,57 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
       cancelToken: cancelToken,
     );
     return YtmInnerTubeParser.parseBrowseShelves(json);
+  }
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async {
+    final cont = continuation?.trim();
+    final body = (cont != null && cont.isNotEmpty)
+        ? <String, dynamic>{'continuation': cont}
+        : <String, dynamic>{'browseId': browseId};
+    final json = await _postWebRemix(
+      'browse',
+      body: body,
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseLibraryPage(json);
+  }
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async {
+    final creds = _credentialsProvider?.call();
+    if (creds == null || !creds.isValid) {
+      throw const YtmAuthRequiredException('feedback');
+    }
+    final tok = feedbackToken.trim();
+    if (tok.isEmpty) return false;
+    final json = await _postWebRemix(
+      'feedback',
+      body: {
+        'feedbackTokens': [tok],
+      },
+      cancelToken: cancelToken,
+    );
+    if (json['error'] != null) {
+      DeviceLog.write('ytm', 'feedback failed api_error');
+      return false;
+    }
+    final responses = json['feedbackResponses'];
+    if (responses is List) {
+      for (final raw in responses) {
+        if (raw is Map && raw['isProcessed'] == true) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   @override

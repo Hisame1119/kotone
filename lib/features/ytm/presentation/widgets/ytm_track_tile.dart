@@ -447,8 +447,21 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
           unawaited(dl.downloadTrack(track));
         }
       case _TrackMenuAction.toggleQuickPin:
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final wasPinned = ref
+            .read(ytmQuickAccessPinsProvider.notifier)
+            .isPinned(track);
         unawaited(
-          ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track),
+          ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track).then((
+            nowPinned,
+          ) {
+            if (!mounted) return;
+            if (nowPinned == wasPinned) {
+              messenger?.showSnackBar(
+                const SnackBar(content: Text('ピン止めの同期に失敗しました')),
+              );
+            }
+          }),
         );
       case _TrackMenuAction.goToArtist:
         unawaited(goToTrackArtist(context, ref, track));

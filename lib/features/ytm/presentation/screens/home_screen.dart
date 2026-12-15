@@ -525,12 +525,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<YtmShelf> shelves,
   ) {
     final speedDialIndex = _findSpeedDialShelfIndex(shelves);
-    final fallbackQuickItems = speedDialIndex >= 0
+    final baseSpeedDialItems = speedDialIndex >= 0
         ? shelves[speedDialIndex].items
         : const <YtmTrack>[];
+    final shouldTopUpToThreePages =
+        baseSpeedDialItems.length + pinnedTracks.length >= 9;
+    final fallbackQuickItems = <YtmTrack>[
+      ...baseSpeedDialItems,
+      if (shouldTopUpToThreePages) ...[
+        ...recentTracks,
+        for (var i = 0; i < shelves.length; i++)
+          if (i != speedDialIndex) ...shelves[i].items,
+      ],
+    ];
     final quickAccessItems = mergeQuickAccessTracks(
       pinned: pinnedTracks,
       fallbackItems: fallbackQuickItems,
+      maxItems: 26,
     );
 
     if (quickAccessItems.isEmpty && recentTracks.isEmpty && shelves.isEmpty) {
@@ -660,9 +671,18 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
             // 列数は最低 3 列を保ち、幅が広いときだけ増やす（行数は 3 のまま）
             final columns = AppLayout.quickPickColumns(constraints.maxWidth);
             final itemsPerPage = columns * 3;
-            final pages = <List<YtmTrack>>[
-              for (var i = 0; i < items.length; i += itemsPerPage)
-                items.sublist(i, math.min(i + itemsPerPage, items.length)),
+            final showDice = playableItems.isNotEmpty;
+            final maxTrackSlots = showDice
+                ? itemsPerPage * 3 - 1
+                : itemsPerPage * 3;
+            final visibleTracks = items.length > maxTrackSlots
+                ? items.sublist(0, maxTrackSlots)
+                : items;
+            // null スロットは最終ページ右下のサイコロ（ランダム再生）タイル
+            final slots = <YtmTrack?>[...visibleTracks, if (showDice) null];
+            final pages = <List<YtmTrack?>>[
+              for (var i = 0; i < slots.length; i += itemsPerPage)
+                slots.sublist(i, math.min(i + itemsPerPage, slots.length)),
             ];
             final maxItemsInPage = pages.fold<int>(
               0,
@@ -717,6 +737,11 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                               itemCount: pageItems.length,
                               itemBuilder: (context, idx) {
                                 final track = pageItems[idx];
+                                if (track == null) {
+                                  return _SpeedDialDiceTile(
+                                    playableItems: playableItems,
+                                  );
+                                }
                                 return _SpeedDialTile(
                                   item: track,
                                   queueContext: playableItems,
@@ -916,9 +941,11 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           messenger?.showSnackBar(
                             SnackBar(
                               content: Text(
-                                nowPinned
-                                    ? '「${item.title}」をクイックアクセスにピン止めしました'
-                                    : '「${item.title}」のピン止めを解除しました',
+                                nowPinned == currentPinned
+                                    ? 'ピン止めの同期に失敗しました'
+                                    : (nowPinned
+                                          ? '「${item.title}」をクイックアクセスにピン止めしました'
+                                          : '「${item.title}」のピン止めを解除しました'),
                               ),
                             ),
                           );
@@ -1191,4 +1218,80 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
       ),
     );
   }
+}
+
+/// 3×3 クイックアクセス最終枠（右下）のサイコロ（ランダム再生）タイル。
+class _SpeedDialDiceTile extends ConsumerWidget {
+  const _SpeedDialDiceTile({required this.playableItems});
+
+  final List<YtmTrack> playableItems;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return TactileScaleTap(
+      pressedScale: 0.94,
+      child: Tooltip(
+        message: 'ランダム再生',
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const Key('home_speed_dial_dice'),
+              onTap: () {
+                if (playableItems.isEmpty) return;
+                final shuffled = List<YtmTrack>.from(playableItems)..shuffle();
+                unawaited(
+                  ref
+                      .read(playerControllerProvider.notifier)
+                      .playQueue(shuffled),
+                );
+                ref
+                    .read(playerOverlayControllerProvider)
+                    .expand(showLyrics: false);
+              },
+              child: DecoratedBox(
+                decoration: const BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment(0.75, -0.75),
+                    radius: 1.35,
+                    colors: [
+                      Color(0xFF2B1822),
+                      Color(0xFF14131E),
+                      Color(0xFF0A0A10),
+                    ],
+                  ),
+                ),
+                child: CustomPaint(
+                  painter: _DiceThreeDotsPainter(),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DiceThreeDotsPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFD6D5EC)
+      ..isAntiAlias = true;
+    final side = math.min(size.width, size.height);
+    final radius = side * 0.105;
+    for (final factor in const [0.26, 0.50, 0.74]) {
+      canvas.drawCircle(
+        Offset(size.width * factor, size.height * factor),
+        radius,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

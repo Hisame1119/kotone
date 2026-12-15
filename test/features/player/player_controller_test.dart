@@ -192,6 +192,19 @@ class _FakeYtmApiClient implements YtmApiClient {
       const [];
 
   @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async => const YtmLibraryPage();
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async => false;
+
+  @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
       const [];
 

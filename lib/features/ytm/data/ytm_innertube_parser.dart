@@ -94,6 +94,94 @@ class YtmInnerTubeParser {
     return shelves;
   }
 
+  /// ライブラリ画面（`FEmusic_library_landing`・各フィルタタブ・ソート reload continuation）
+  /// の項目一覧・シェルフ・ソート選択肢を抽出する。
+  static YtmLibraryPage parseLibraryPage(Map<String, dynamic> json) {
+    final shelves = parseBrowseShelves(json);
+    final items = <YtmTrack>[for (final shelf in shelves) ...shelf.items];
+
+    // continuation 応答が gridContinuation / musicShelfContinuation だった場合の補完
+    if (items.isEmpty) {
+      final cont = _asMap(json['continuationContents']);
+      final gridCont = _asMap(cont?['gridContinuation']);
+      if (gridCont != null) {
+        items.addAll(_parseShelfItems(gridCont['items']));
+      }
+      final shelfCont = _asMap(cont?['musicShelfContinuation']);
+      if (shelfCont != null) {
+        items.addAll(_parseShelfItems(shelfCont['contents']));
+      }
+    }
+
+    final sortOptions = _extractLibrarySortOptions(json);
+    return YtmLibraryPage(
+      items: items,
+      shelves: shelves,
+      sortOptions: sortOptions,
+    );
+  }
+
+  static List<YtmLibrarySortOption> _extractLibrarySortOptions(
+    Map<String, dynamic> json,
+  ) {
+    final menuItems = <Map<String, dynamic>>[];
+    _collectMapsByKey(json, 'musicMultiSelectMenuItemRenderer', menuItems);
+    if (menuItems.isEmpty) return const [];
+
+    final options = <YtmLibrarySortOption>[];
+    final seenLabels = <String>{};
+    for (final item in menuItems) {
+      final label = _extractText(item['title'])?.trim() ?? '';
+      if (label.isEmpty || !seenLabels.add(label)) continue;
+
+      String? continuationToken;
+      final selectedCmd = _asMap(item['selectedCommand']);
+      final directReload = _asMap(
+        selectedCmd?['browseSectionListReloadEndpoint'],
+      );
+      if (directReload != null) {
+        continuationToken = _asString(
+          _asMap(
+            _asMap(directReload['continuation'])?['reloadContinuationData'],
+          )?['continuation'],
+        )?.trim();
+      }
+      if (continuationToken == null || continuationToken.isEmpty) {
+        final commands = _asList(
+          _asMap(selectedCmd?['commandExecutorCommand'])?['commands'],
+        );
+        for (final rawCmd in commands) {
+          final reload = _asMap(
+            _asMap(rawCmd)?['browseSectionListReloadEndpoint'],
+          );
+          final tok = _asString(
+            _asMap(
+              _asMap(reload?['continuation'])?['reloadContinuationData'],
+            )?['continuation'],
+          )?.trim();
+          if (tok != null && tok.isNotEmpty) {
+            continuationToken = tok;
+            break;
+          }
+        }
+      }
+
+      final iconType = _asString(_asMap(item['icon'])?['iconType']);
+      final isSelected = item['selected'] == true || iconType == 'CHECK';
+      options.add(
+        YtmLibrarySortOption(
+          label: label,
+          continuationToken:
+              (continuationToken != null && continuationToken.isNotEmpty)
+              ? continuationToken
+              : null,
+          isSelected: isSelected,
+        ),
+      );
+    }
+    return options;
+  }
+
   /// `edit_playlist` の応答から、追加した行の setVideoId を取り出す。
   static String? extractAddedSetVideoId(Map<String, dynamic> json) {
     for (final raw in _asList(json['playlistEditResults'])) {
@@ -1370,6 +1458,7 @@ class YtmInnerTubeParser {
     final setVideoId = _asString(
       _asMap(item['playlistItemData'])?['playlistSetVideoId'],
     );
+    final pinMeta = _extractPinMeta(item['menu']);
 
     return YtmTrack(
       videoId: videoId,
@@ -1388,6 +1477,9 @@ class YtmInnerTubeParser {
       albumBrowseId: refs.albumBrowseId,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
       setVideoId: setVideoId,
+      isPinned: pinMeta.isPinned,
+      pinFeedbackToken: pinMeta.pinToken,
+      unpinFeedbackToken: pinMeta.unpinToken,
     );
   }
 
@@ -1440,6 +1532,7 @@ class YtmInnerTubeParser {
       item['thumbnailRenderer'] ?? item['thumbnail'],
     );
     final refs = _collectRunRefs([item['subtitle']]);
+    final pinMeta = _extractPinMeta(item['menu']);
 
     return YtmTrack(
       videoId: videoId,
@@ -1459,7 +1552,49 @@ class YtmInnerTubeParser {
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
+      isPinned: pinMeta.isPinned,
+      pinFeedbackToken: pinMeta.pinToken,
+      unpinFeedbackToken: pinMeta.unpinToken,
     );
+  }
+
+  /// メニュー内の `KEEP` / `KEEP_OFF` トグルから YTM 同期ピン留め状態とトークンを抽出する。
+  static ({bool isPinned, String? pinToken, String? unpinToken})
+  _extractPinMeta(dynamic menuObj) {
+    final items = _asList(_asMap(_asMap(menuObj)?['menuRenderer'])?['items']);
+    for (final raw in items) {
+      final toggle = _asMap(_asMap(raw)?['toggleMenuServiceItemRenderer']);
+      if (toggle == null) continue;
+      final defaultIcon = _asString(_asMap(toggle['defaultIcon'])?['iconType']);
+      final toggledIcon = _asString(_asMap(toggle['toggledIcon'])?['iconType']);
+      if (defaultIcon != 'KEEP' &&
+          defaultIcon != 'KEEP_OFF' &&
+          toggledIcon != 'KEEP' &&
+          toggledIcon != 'KEEP_OFF') {
+        continue;
+      }
+      final defaultTok = _asString(
+        _asMap(
+          _asMap(toggle['defaultServiceEndpoint'])?['feedbackEndpoint'],
+        )?['feedbackToken'],
+      )?.trim();
+      final toggledTok = _asString(
+        _asMap(
+          _asMap(toggle['toggledServiceEndpoint'])?['feedbackEndpoint'],
+        )?['feedbackToken'],
+      )?.trim();
+      final isPinned = defaultIcon == 'KEEP_OFF';
+      final pinToken = isPinned ? toggledTok : defaultTok;
+      final unpinToken = isPinned ? defaultTok : toggledTok;
+      return (
+        isPinned: isPinned,
+        pinToken: (pinToken != null && pinToken.isNotEmpty) ? pinToken : null,
+        unpinToken: (unpinToken != null && unpinToken.isNotEmpty)
+            ? unpinToken
+            : null,
+      );
+    }
+    return (isPinned: false, pinToken: null, unpinToken: null);
   }
 
   static YtmTrack? _parsePlaylistPanelVideo(Map<String, dynamic> panel) {

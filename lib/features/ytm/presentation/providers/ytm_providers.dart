@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/dio_provider.dart';
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_feed_cache_store.dart';
@@ -219,6 +220,15 @@ class YtmHomeShelvesNotifier extends _CachedFeedNotifier<YtmShelf> {
   Future<List<YtmShelf>> fetchRemote(YtmApiClient client) => client.fetchHome();
 
   @override
+  void onRemoteFetched(List<YtmShelf> items) {
+    unawaited(
+      ref.read(ytmQuickAccessPinsProvider.notifier).syncFromRemoteItems([
+        for (final s in items) ...s.items,
+      ]),
+    );
+  }
+
+  @override
   Future<List<YtmShelf>?> loadFromCache(
     YtmFeedCacheStore store,
     String scope,
@@ -264,6 +274,15 @@ class YtmAccountLibraryNotifier extends _CachedFeedNotifier<YtmShelf> {
   @override
   Future<List<YtmShelf>> fetchRemote(YtmApiClient client) =>
       client.fetchLibrary();
+
+  @override
+  void onRemoteFetched(List<YtmShelf> items) {
+    unawaited(
+      ref.read(ytmQuickAccessPinsProvider.notifier).syncFromRemoteItems([
+        for (final s in items) ...s.items,
+      ]),
+    );
+  }
 
   @override
   Future<List<YtmShelf>?> loadFromCache(
@@ -337,14 +356,19 @@ final ytmAccountLikedSongsProvider =
     );
 
 class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
+  final Map<String, ({String? pinToken, String? unpinToken})> _tokenCache = {};
+  int _generation = 0;
+
   @override
   Future<List<YtmTrack>> build() async {
+    _generation++;
     final authReady = ref.watch(
       authControllerProvider.select((s) => !s.isLoading),
     );
     final scope = ref.watch(
       authControllerProvider.select((s) => s.feedCacheScope),
     );
+    _tokenCache.clear();
     if (!authReady) {
       return Completer<List<YtmTrack>>().future;
     }
@@ -355,6 +379,68 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final current = state.asData?.value ?? const <YtmTrack>[];
     final key = quickAccessTrackKey(track);
     return current.any((t) => quickAccessTrackKey(t) == key);
+  }
+
+  /// ホーム・ライブラリの応答に含まれるサーバー側のピン留め状態とトークンを同期する。
+  Future<void> syncFromRemoteItems(Iterable<YtmTrack> remoteItems) async {
+    final auth = ref.read(authControllerProvider);
+    if (!auth.isSignedIn) return;
+
+    final serverPinned = <YtmTrack>[];
+    final serverPinnedKeys = <String>{};
+    final serverUnpinnedKeys = <String>{};
+
+    for (final item in remoteItems) {
+      final key = quickAccessTrackKey(item);
+      if (item.hasPinFeedbackTokens) {
+        _tokenCache[key] = (
+          pinToken: item.pinFeedbackToken,
+          unpinToken: item.unpinFeedbackToken,
+        );
+      }
+      if (item.isPinned) {
+        if (serverPinnedKeys.add(key)) {
+          serverPinned.add(item);
+        }
+      } else if (item.hasPinFeedbackTokens) {
+        serverUnpinnedKeys.add(key);
+      }
+    }
+
+    if (serverPinned.isEmpty && serverUnpinnedKeys.isEmpty) return;
+
+    final gen = _generation;
+    final scope = auth.feedCacheScope;
+    final store = ref.read(ytmQuickAccessStoreProvider);
+    final current = List<YtmTrack>.from(
+      state.asData?.value ?? await store.loadPins(scope),
+    );
+    if (!ref.mounted ||
+        gen != _generation ||
+        ref.read(authControllerProvider).feedCacheScope != scope) {
+      return;
+    }
+
+    final merged = <YtmTrack>[];
+    final seen = <String>{};
+    for (final item in serverPinned) {
+      final key = quickAccessTrackKey(item);
+      if (seen.add(key)) {
+        merged.add(item);
+        if (merged.length >= YtmQuickAccessStore.maxPinnedItems) break;
+      }
+    }
+    for (final item in current) {
+      if (merged.length >= YtmQuickAccessStore.maxPinnedItems) break;
+      final key = quickAccessTrackKey(item);
+      if (serverUnpinnedKeys.contains(key)) continue;
+      if (seen.add(key)) {
+        merged.add(item);
+      }
+    }
+
+    state = AsyncData(List<YtmTrack>.unmodifiable(merged));
+    await store.savePins(scope, merged);
   }
 
   /// 削除したプレイリストなど、[browseId] のピンを外す（無ければ何もしない）。
@@ -373,32 +459,101 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
   }
 
   /// ピン止め状態を切り替え、上限 9 枠を超えた場合は最も古いピンを押し出して保存する。
+  /// ログイン中で対象に YTM 同期用の feedbackToken があればサーバーへも同期する。
   Future<bool> togglePin(YtmTrack track) async {
-    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final gen = _generation;
+    final auth = ref.read(authControllerProvider);
+    final scope = auth.feedCacheScope;
     final store = ref.read(ytmQuickAccessStoreProvider);
-    final current = List<YtmTrack>.from(
+    final previous = List<YtmTrack>.from(
       state.asData?.value ?? await store.loadPins(scope),
     );
-    if (!ref.mounted) return false;
+    if (!ref.mounted ||
+        gen != _generation ||
+        ref.read(authControllerProvider).feedCacheScope != scope) {
+      return false;
+    }
 
+    final current = List<YtmTrack>.from(previous);
     final targetKey = quickAccessTrackKey(track);
     final existingIdx = current.indexWhere(
       (t) => quickAccessTrackKey(t) == targetKey,
     );
-    late final bool nowPinned;
+    final wasPinned = existingIdx >= 0;
+    final nowPinned = !wasPinned;
+
+    final cachedTokens = _tokenCache[targetKey];
+    final pinToken = track.pinFeedbackToken ?? cachedTokens?.pinToken;
+    final unpinToken = track.unpinFeedbackToken ?? cachedTokens?.unpinToken;
+    if (pinToken != null || unpinToken != null) {
+      _tokenCache[targetKey] = (pinToken: pinToken, unpinToken: unpinToken);
+    }
+
     if (existingIdx >= 0) {
       current.removeAt(existingIdx);
-      nowPinned = false;
     } else {
       if (current.length >= YtmQuickAccessStore.maxPinnedItems) {
         current.removeAt(0);
       }
-      current.add(track);
-      nowPinned = true;
+      current.add(
+        track.copyWith(
+          isPinned: true,
+          pinFeedbackToken: pinToken,
+          unpinFeedbackToken: unpinToken,
+        ),
+      );
     }
 
     state = AsyncData(List<YtmTrack>.unmodifiable(current));
     await store.savePins(scope, current);
+
+    final feedbackToken = nowPinned ? pinToken : unpinToken;
+    if (auth.isSignedIn && feedbackToken != null && feedbackToken.isNotEmpty) {
+      Future<void> rollbackSingleItem() async {
+        if (!ref.mounted ||
+            gen != _generation ||
+            ref.read(authControllerProvider).feedCacheScope != scope) {
+          return;
+        }
+        final latest = List<YtmTrack>.from(
+          state.asData?.value ?? const <YtmTrack>[],
+        );
+        if (wasPinned) {
+          if (!latest.any((t) => quickAccessTrackKey(t) == targetKey)) {
+            if (latest.length >= YtmQuickAccessStore.maxPinnedItems) {
+              latest.removeAt(0);
+            }
+            latest.add(
+              track.copyWith(
+                isPinned: true,
+                pinFeedbackToken: pinToken,
+                unpinFeedbackToken: unpinToken,
+              ),
+            );
+          }
+        } else {
+          latest.removeWhere((t) => quickAccessTrackKey(t) == targetKey);
+        }
+        state = AsyncData(List<YtmTrack>.unmodifiable(latest));
+        await store.savePins(scope, latest);
+      }
+
+      try {
+        final ok = await ref
+            .read(ytmInnerTubeClientProvider)
+            .sendFeedback(feedbackToken);
+        if (!ok) {
+          DeviceLog.write('pin', 'sync rejected nowPinned=$nowPinned');
+          await rollbackSingleItem();
+          return wasPinned;
+        }
+      } catch (e) {
+        DeviceLog.write('pin', 'sync failed kind=${e.runtimeType}');
+        await rollbackSingleItem();
+        return wasPinned;
+      }
+    }
+
     return nowPinned;
   }
 }

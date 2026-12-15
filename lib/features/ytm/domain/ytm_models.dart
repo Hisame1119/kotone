@@ -106,6 +106,9 @@ class YtmTrack {
     this.albumBrowseId,
     this.itemCount,
     this.setVideoId,
+    this.isPinned = false,
+    this.pinFeedbackToken,
+    this.unpinFeedbackToken,
   });
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
@@ -154,6 +157,20 @@ class YtmTrack {
 
   /// プレイリスト内の行 ID（並べ替え・削除用）。一時的な値なので保存しない。
   final String? setVideoId;
+
+  /// YouTube Music サーバー上のピン留め状態（Speed Dial / Listen Again）。一時的な値。
+  final bool isPinned;
+
+  /// YouTube Music サーバー上でピン留めするための feedbackToken。一時的な値。
+  final String? pinFeedbackToken;
+
+  /// YouTube Music サーバー上でピン留め解除するための feedbackToken。一時的な値。
+  final String? unpinFeedbackToken;
+
+  /// サーバー同期ピン留め用のトークンを持つか。
+  bool get hasPinFeedbackTokens =>
+      (pinFeedbackToken?.isNotEmpty ?? false) ||
+      (unpinFeedbackToken?.isNotEmpty ?? false);
 
   /// 項目の種類。解析時に分からなかった場合は browseId から推定する。
   YtmItemType get itemType =>
@@ -227,6 +244,9 @@ class YtmTrack {
     String? albumBrowseId,
     String? itemCount,
     String? setVideoId,
+    bool? isPinned,
+    String? pinFeedbackToken,
+    String? unpinFeedbackToken,
   }) {
     return YtmTrack(
       itemType: itemType ?? _itemType,
@@ -234,6 +254,9 @@ class YtmTrack {
       albumBrowseId: albumBrowseId ?? this.albumBrowseId,
       itemCount: itemCount ?? this.itemCount,
       setVideoId: setVideoId ?? this.setVideoId,
+      isPinned: isPinned ?? this.isPinned,
+      pinFeedbackToken: pinFeedbackToken ?? this.pinFeedbackToken,
+      unpinFeedbackToken: unpinFeedbackToken ?? this.unpinFeedbackToken,
       videoId: videoId ?? this.videoId,
       title: title ?? this.title,
       artist: artist ?? this.artist,
@@ -503,6 +526,43 @@ class YtmWatchTarget {
 
   bool get isValid =>
       (videoId?.isNotEmpty ?? false) || (playlistId?.isNotEmpty ?? false);
+}
+
+/// ライブラリのソート選択肢（公式の continuation 付きの並び替え）。
+class YtmLibrarySortOption {
+  const YtmLibrarySortOption({
+    required this.label,
+    this.continuationToken,
+    this.isSelected = false,
+  });
+
+  final String label;
+  final String? continuationToken;
+  final bool isSelected;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YtmLibrarySortOption &&
+          label == other.label &&
+          continuationToken == other.continuationToken &&
+          isSelected == other.isSelected;
+
+  @override
+  int get hashCode => Object.hash(label, continuationToken, isSelected);
+}
+
+/// ライブラリ画面（FEmusic_library_landing / 各フィルタタブ）の取得結果。
+class YtmLibraryPage {
+  const YtmLibraryPage({
+    this.items = const [],
+    this.shelves = const [],
+    this.sortOptions = const [],
+  });
+
+  final List<YtmTrack> items;
+  final List<YtmShelf> shelves;
+  final List<YtmLibrarySortOption> sortOptions;
 }
 
 /// アーティストのチャンネル登録情報。
