@@ -45,6 +45,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   Future<YtmWatchNextResult> fetchWatchNext(
     String videoId, {
     String? playlistId,
+    String? params,
     CancelToken? cancelToken,
   }) async => const YtmWatchNextResult(queue: []);
 
@@ -102,6 +103,26 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   @override
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
       const [];
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) =>
+      watchBrowseTracks(browseId, params: params, cancelToken: cancelToken).map(
+        (items) => YtmCollectionPage(
+          header: const YtmCollectionHeader(),
+          items: items,
+          isComplete: false,
+        ),
+      );
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const YtmArtistPage(name: 'Test Artist');
 
   @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({

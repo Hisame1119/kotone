@@ -29,6 +29,9 @@ class _FakeYtmApiClient implements YtmApiClient {
   final List<({String cpn, double start, double end})> watchTimeCalls = [];
   final List<bool> allowPremiumCalls = [];
 
+  /// watch-next のキューを差し替える（ID の補完の確認用）。
+  List<YtmTrack>? watchNextQueue;
+
   /// 公式再生履歴の返り値（null は未ログイン相当）。
   List<YtmTrack>? playbackHistory;
   Object? playbackHistoryError;
@@ -73,6 +76,7 @@ class _FakeYtmApiClient implements YtmApiClient {
   Future<YtmWatchNextResult> fetchWatchNext(
     String videoId, {
     String? playlistId,
+    String? params,
     CancelToken? cancelToken,
   }) async {
     final completer = delayedWatchNextCompleter;
@@ -80,7 +84,7 @@ class _FakeYtmApiClient implements YtmApiClient {
       return completer.future;
     }
     return YtmWatchNextResult(
-      queue: [trackA, trackB],
+      queue: watchNextQueue ?? [trackA, trackB],
       lyricsBrowseId: 'MPLYt_$videoId',
       relatedBrowseId: 'MPTRt_$videoId',
     );
@@ -166,6 +170,26 @@ class _FakeYtmApiClient implements YtmApiClient {
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
       const [];
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) =>
+      watchBrowseTracks(browseId, params: params, cancelToken: cancelToken).map(
+        (items) => YtmCollectionPage(
+          header: const YtmCollectionHeader(),
+          items: items,
+          isComplete: false,
+        ),
+      );
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const YtmArtistPage(name: 'Test Artist');
 
   @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({
@@ -972,6 +996,44 @@ void main() {
       );
     },
   );
+
+  group('再生中の曲のアーティスト・アルバムの補完', () {
+    const refsA = YtmTrack(
+      videoId: 'track_a',
+      title: 'Horizon One',
+      artist: 'Artist Alpha',
+      album: 'Album A',
+      artists: [YtmArtistRef(name: 'Artist Alpha', browseId: 'UCalpha')],
+      albumBrowseId: 'MPREb_a',
+    );
+
+    test('watch-next の自分の項目から ID とアルバム名を補い、端末の履歴にも残す', () async {
+      fakeApi.watchNextQueue = [refsA, fakeApi.trackB];
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA);
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.artists.single.browseId, 'UCalpha');
+      expect(state.currentTrack?.albumBrowseId, 'MPREb_a');
+      expect(state.currentTrack?.album, 'Album A');
+      expect(state.localRecentTracks.first.albumBrowseId, 'MPREb_a');
+    });
+
+    test('watch-next が届く前に別の曲を再生したら補わない', () async {
+      final delayed = Completer<YtmWatchNextResult>();
+      fakeApi.delayedWatchNextCompleter = delayed;
+      final controller = container.read(playerControllerProvider.notifier);
+      unawaited(controller.playTrack(fakeApi.trackA));
+      await _flushMicrotasks();
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      delayed.complete(const YtmWatchNextResult(queue: [refsA]));
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_b');
+      expect(state.queue.any((t) => t.albumBrowseId != null), isFalse);
+    });
+  });
 
   group('公式再生履歴との統合', () {
     late _TestAuth auth;

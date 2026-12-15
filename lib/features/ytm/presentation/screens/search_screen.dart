@@ -200,6 +200,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       YtmSearchFilter.songs => Icons.music_note_rounded,
       YtmSearchFilter.videos => Icons.smart_display_outlined,
       YtmSearchFilter.albums => Icons.album_outlined,
+      YtmSearchFilter.artists => Icons.person_outline_rounded,
       YtmSearchFilter.playlists => Icons.playlist_play_rounded,
     };
   }

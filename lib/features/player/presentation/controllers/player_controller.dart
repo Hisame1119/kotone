@@ -1210,6 +1210,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         cancelToken: cancelToken,
       );
       if (!ref.mounted || generation != _playbackGeneration) return;
+      _enrichCurrentTrackRefs(watchNext.queue, track.videoId);
 
       if (!preserveExplicitQueue && watchNext.queue.isNotEmpty) {
         final activeTrack = state.currentTrack;
@@ -1455,6 +1456,47 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return [track, ...filtered];
     }
     return filtered;
+  }
+
+  /// 再生中の曲にアーティスト・アルバムの ID が無ければ、watch-next の
+  /// 結果（同じ曲の項目）から補う（移動の入口で使う）。
+  void _enrichCurrentTrackRefs(List<YtmTrack> watchQueue, String videoId) {
+    final current = state.currentTrack;
+    if (current == null || current.videoId != videoId) return;
+    final needsArtists = !current.artists.any((a) => a.hasPage);
+    final needsAlbum =
+        current.albumBrowseId == null || (current.album?.isEmpty ?? true);
+    if (!needsArtists && !needsAlbum) return;
+    final source = watchQueue.where((t) => t.videoId == videoId).firstOrNull;
+    if (source == null) return;
+    final enriched = current.copyWith(
+      artists: needsArtists && source.artists.isNotEmpty
+          ? source.artists
+          : null,
+      albumBrowseId: current.albumBrowseId == null
+          ? source.albumBrowseId
+          : null,
+      album: (current.album?.isEmpty ?? true) && source.albumBrowseId != null
+          ? source.album
+          : null,
+    );
+    if (enriched == current) return;
+    final queue = [...state.queue];
+    queue[state.currentIndex] = enriched;
+    // 端末の履歴にも残し、次回起動後の移動で補完の通信を省く。
+    final local = state.localRecentTracks;
+    final recentIndex = local.indexWhere((t) => t.videoId == videoId);
+    if (recentIndex >= 0) {
+      final updatedLocal = [...local]..[recentIndex] = enriched;
+      state = state.copyWith(
+        queue: queue,
+        localRecentTracks: updatedLocal,
+        recentTracks: _mergedRecent(updatedLocal),
+      );
+      unawaited(_saveRecentTracks());
+    } else {
+      state = state.copyWith(queue: queue);
+    }
   }
 
   /// 端末内の履歴の先頭に [track] を加え、再生時刻を記録する。

@@ -11,6 +11,8 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
+import '../widgets/ytm_browse_sheet.dart';
+import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
 /// `/browse` コレクション詳細画面のルート引数。
@@ -48,9 +50,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   final GlobalKey _headerArtworkKey = GlobalKey();
   bool _showAppBarTitle = false;
   List<YtmTrack> _tracks = const [];
+  YtmCollectionHeader _header = const YtmCollectionHeader();
+  bool _isComplete = false;
   bool _isLoading = true;
   String? _errorMessage;
-  StreamSubscription<List<YtmTrack>>? _tracksSub;
+  StreamSubscription<YtmCollectionPage>? _tracksSub;
   CancelToken? _tracksCancelToken;
   int _loadGeneration = 0;
 
@@ -105,16 +109,18 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     // 末尾へ足す。先頭ページの失敗だけをエラー表示にする。
     _tracksSub = ref
         .read(ytmInnerTubeClientProvider)
-        .watchBrowseTracks(
+        .watchBrowseCollection(
           widget.args.browseId,
           params: widget.args.browseParams,
           cancelToken: cancelToken,
         )
         .listen(
-          (tracks) {
+          (page) {
             if (!mounted) return;
             setState(() {
-              _tracks = tracks;
+              _tracks = page.items;
+              _header = page.header;
+              _isComplete = page.isComplete;
               _isLoading = false;
             });
           },
@@ -128,8 +134,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             });
           },
           onDone: () {
-            if (!mounted || !_isLoading) return;
-            setState(() => _isLoading = false);
+            if (!mounted) return;
+            setState(() {
+              _isLoading = false;
+              _isComplete = true;
+            });
           },
         );
   }
@@ -171,6 +180,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     );
     final allDownloaded = dlSummary.allDownloaded;
     final anyDownloading = dlSummary.anyDownloading;
+    final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
     final headerArt =
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
@@ -197,10 +207,15 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
               child: Column(
                 children: [
-                  _buildHeaderArtwork(headerArt),
-                  const SizedBox(height: 16),
+                  // カードの一覧（アーティストの「すべて表示」など）は見出しの画像を出さない
+                  if (!isCardGrid) ...[
+                    _buildHeaderArtwork(headerArt),
+                    const SizedBox(height: 16),
+                  ],
                   Text(
-                    widget.args.title,
+                    _header.title?.isNotEmpty ?? false
+                        ? _header.title!
+                        : widget.args.title,
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -209,19 +224,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       color: Colors.white,
                     ),
                   ),
-                  if (widget.args.subtitle != null &&
-                      widget.args.subtitle!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      widget.args.subtitle!,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Colors.white.withValues(alpha: 0.68),
-                      ),
-                    ),
-                  ],
+                  ..._buildHeaderMeta(context),
                   AnimatedSize(
                     duration: AppMotion.medium,
                     curve: AppMotion.standard,
@@ -435,6 +438,26 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       ),
               ),
             )
+          else if (playable.isEmpty && _tracks.any((t) => t.isCollection))
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, bottomInset),
+              sliver: SliverToBoxAdapter(
+                child: Wrap(
+                  key: const Key('collection_card_grid'),
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 12,
+                  children: [
+                    for (final item in _tracks)
+                      YtmShelfCard(
+                        item: item,
+                        queueContext: const [],
+                        openPlayerOnPlay: true,
+                      ),
+                  ],
+                ),
+              ),
+            )
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
@@ -453,6 +476,94 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         ],
       ),
     );
+  }
+
+  /// 見出しの副題・アーティスト（押すとアーティスト画面）・曲数と時間。
+  List<Widget> _buildHeaderMeta(BuildContext context) {
+    final muted = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(color: Colors.white.withValues(alpha: 0.68));
+    final artists = [
+      for (final a in _header.artists)
+        if (a.hasPage) a,
+    ];
+    final subtitle = artists.isEmpty
+        ? (widget.args.subtitle?.trim().isNotEmpty ?? false
+              ? widget.args.subtitle!.trim()
+              : _header.subtitle)
+        : _header.subtitle;
+    final count = _itemCountLabel();
+    return [
+      if (artists.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            for (var i = 0; i < artists.length; i++) ...[
+              if (i > 0) Text('、', style: muted),
+              InkWell(
+                key: Key('collection_header_artist_$i'),
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => unawaited(
+                  showYtmArtist(
+                    context,
+                    browseId: artists[i].browseId!,
+                    name: artists[i].name,
+                  ),
+                ),
+                child: Text(
+                  artists[i].name,
+                  style: muted?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ],
+      if (subtitle != null && subtitle.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: muted,
+        ),
+      ],
+      if (count != null) ...[
+        const SizedBox(height: 4),
+        Text(
+          count,
+          key: const Key('collection_item_count'),
+          textAlign: TextAlign.center,
+          style: muted?.copyWith(fontSize: 13),
+        ),
+      ],
+    ];
+  }
+
+  /// 「N 曲 ・ X 分」。公式の値があればそれを使い、無ければ数えて出す。
+  String? _itemCountLabel() {
+    final official = _header.secondSubtitle;
+    if (official != null && official.isNotEmpty) return official;
+    final playable = [
+      for (final t in _tracks)
+        if (t.isPlayable) t,
+    ];
+    if (playable.isEmpty) return null;
+    final totalSeconds = playable.fold<int>(
+      0,
+      (sum, t) => sum + (t.durationSeconds ?? 0),
+    );
+    final countText = '${playable.length}${_isComplete ? '' : '+'} 曲';
+    if (totalSeconds <= 0) return countText;
+    final totalMinutes = (totalSeconds + 30) ~/ 60;
+    final hours = totalMinutes ~/ 60;
+    final minutes = totalMinutes % 60;
+    final timeText = hours > 0 ? '$hours 時間 $minutes 分' : '$minutes 分';
+    return '$countText ・ $timeText';
   }
 
   Widget _buildHeaderArtwork(String? artworkUrl) {
