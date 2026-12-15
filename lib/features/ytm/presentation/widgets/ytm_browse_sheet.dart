@@ -7,7 +7,7 @@ import '../../domain/ytm_models.dart';
 import '../screens/ytm_artist_screen.dart';
 import '../screens/ytm_collection_screen.dart';
 
-/// アルバム・プレイリスト詳細画面（Hero サムネイル遷移対応）へ移動する。
+/// アルバム・プレイリスト詳細画面へ移動する。
 /// アーティストはアーティスト画面へ振り分ける（全ての入口がここを通る）。
 Future<void> showYtmBrowseSheet(
   BuildContext context, {
@@ -16,7 +16,6 @@ Future<void> showYtmBrowseSheet(
   String? browseParams,
   String? artworkUrl,
   String? subtitle,
-  Object? heroTag,
   YtmItemType? itemType,
 }) async {
   final isArtist =
@@ -43,7 +42,6 @@ Future<void> showYtmBrowseSheet(
       browseParams: browseParams,
       artworkUrl: artworkUrl,
       subtitle: subtitle,
-      heroTag: heroTag ?? Object(),
     ),
   );
 }

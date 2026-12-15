@@ -152,7 +152,6 @@ class YtmShelfCard extends ConsumerStatefulWidget {
 }
 
 class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
-  final Object _heroTag = Object();
   final GlobalKey _artworkKey = GlobalKey();
 
   Rect? _measureArtworkRect() {
@@ -197,7 +196,6 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                   browseId: item.browseId!,
                   artworkUrl: item.artworkUrl,
                   subtitle: sub,
-                  heroTag: _heroTag,
                   itemType: item.itemType,
                 ),
               );
@@ -230,12 +228,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
               children: [
                 Stack(
                   children: [
-                    KeyedSubtree(
-                      key: _artworkKey,
-                      child: item.isCollection
-                          ? Hero(tag: _heroTag, child: artwork)
-                          : artwork,
-                    ),
+                    KeyedSubtree(key: _artworkKey, child: artwork),
                     Positioned.fill(
                       child: IgnorePointer(
                         child: AnimatedOpacity(

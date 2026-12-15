@@ -806,7 +806,6 @@ class _SpeedDialTile extends ConsumerStatefulWidget {
 }
 
 class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
-  final Object _heroTag = Object();
   final GlobalKey _artworkKey = GlobalKey();
 
   Rect? _measureRect() {
@@ -1092,7 +1091,6 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                       browseId: item.browseId!,
                       artworkUrl: item.artworkUrl,
                       subtitle: item.artist,
-                      heroTag: _heroTag,
                     ),
                   );
                   return;
@@ -1133,7 +1131,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      item.isCollection ? Hero(tag: _heroTag, child: art) : art,
+                      art,
                       Positioned.fill(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
