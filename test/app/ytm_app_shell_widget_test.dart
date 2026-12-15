@@ -2700,7 +2700,11 @@ void main() {
       await _pumpFrames(tester, count: 6);
       await tester.tap(find.byKey(const Key('library_filter_downloads')));
       await _pumpFrames(tester, count: 6);
-      expect(find.text('ダウンロード済み'), findsOneWidget);
+      // 他のライブラリの画面とそろえ、見出し「ダウンロード済み」と
+      // 一覧の上の再生・シャッフルのボタンは出さない
+      expect(find.text('ダウンロード済み'), findsNothing);
+      expect(find.byTooltip('すべて再生'), findsNothing);
+      expect(find.byTooltip('シャッフル再生'), findsNothing);
       expect(find.text('Neon Album'), findsWidgets);
       await tester.tap(find.text('Neon Album').first);
       await _pumpFrames(tester, count: 8);

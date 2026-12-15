@@ -438,7 +438,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       downloadedTracks: sortedDownloads,
                       activeDownloads: activeDownloads,
                       pinnedKeys: pinnedKeys,
-                      showHeader: true,
                     ),
                   ] else ...[
                     if (!authState.isSignedIn)
@@ -698,31 +697,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     required List<YtmTrack> downloadedTracks,
     required List<DownloadProgress> activeDownloads,
     required Set<String> pinnedKeys,
-    bool showHeader = false,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (showHeader)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'ダウンロード済み',
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                if (downloadedTracks.isNotEmpty)
-                  Text(
-                    '${downloadedTracks.length}曲 • ${downloadsState.formattedTotalSize}',
-                    style: const TextStyle(fontSize: 12, color: Colors.white60),
-                  ),
-              ],
-            ),
-          ),
         if (!downloadsState.smartSettings.enabled &&
             !downloadsState.smartSettings.bannerDismissed)
           _buildSmartDownloadCard(context, downloadsState),
@@ -772,8 +750,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             downloadsState.collections.isEmpty)
           _buildEmptyNotice(context, '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます')
         else ...[
-          if (downloadedTracks.isNotEmpty)
-            _buildPlayShufflePills(downloadedTracks),
           ...() {
             final groups = _groupDownloadedCollections(
               downloadedTracks,
