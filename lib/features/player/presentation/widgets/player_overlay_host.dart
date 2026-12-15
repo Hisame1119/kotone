@@ -1,9 +1,12 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/floating_glass_nav_bar.dart';
+import '../../../../app/nav_bar_scroll_tracker.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
@@ -35,6 +38,41 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   late final AnimationController _miniAppearController;
   late final Animation<double> _miniAppearCurve;
   late final PlayerOverlayController _overlayController;
+
+  static const List<String> _tabPaths = ['/home', '/search', '/library'];
+
+  /// プレイリスト・アーティスト画面で出す下部タブバーが折りたたまれているか。
+  /// 画面に入るたびに折りたたんだ状態から始める。
+  bool _subNavCollapsed = true;
+  final NavBarScrollTracker _subNavScrollTracker = NavBarScrollTracker();
+
+  /// サブ画面のタブバーで選択中として表示するタブ（最後にいたタブ画面）。
+  int _lastMainTabIndex = 0;
+
+  /// 下部タブバーを（折りたたんだ形で）出すサブ画面か。
+  static bool showsSubRouteNav(String location) =>
+      location == '/browse' || location == '/artist';
+
+  @override
+  void didUpdateWidget(covariant PlayerOverlayHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.location != widget.location &&
+        showsSubRouteNav(widget.location)) {
+      _subNavCollapsed = true;
+      _subNavScrollTracker.resetAccumulation();
+    }
+  }
+
+  void _setSubNavCollapsed(bool collapsed) {
+    if (!mounted || _subNavCollapsed == collapsed) return;
+    setState(() => _subNavCollapsed = collapsed);
+  }
+
+  void _selectTabFromSubRoute(int index) {
+    if (index < 0 || index >= _tabPaths.length) return;
+    // サブ画面を閉じて、そのタブの最初の画面へ移る
+    GoRouter.of(context).go(_tabPaths[index]);
+  }
 
   @override
   void initState() {
@@ -111,8 +149,16 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         widget.location == '/home' ||
         widget.location == '/search' ||
         widget.location == '/library';
-    final navCollapsed =
-        isMainTabRoute && ref.watch(appNavBarCollapsedProvider);
+    final tabIndex = _tabPaths.indexOf(widget.location);
+    if (tabIndex >= 0) _lastMainTabIndex = tabIndex;
+    final showsSubNav = showsSubRouteNav(widget.location);
+    // 下部タブバーがある画面（タブ画面、または折りたたみ式で出すサブ画面）
+    final hasNav = isMainTabRoute || showsSubNav;
+    final tabNavCollapsed = ref.watch(appNavBarCollapsedProvider);
+    final navCollapsed = isMainTabRoute
+        ? tabNavCollapsed
+        : (showsSubNav && _subNavCollapsed);
+    final lowPowerMode = settings.lowPowerMode;
 
     if (currentTrack == null && _expandController.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -146,13 +192,13 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final miniAppearSlideY = (1.0 - appearVal) * 24.0;
             final miniBottom = PlayerArtworkLayout.computeMiniBottom(
               safePadding: safePadding,
-              isMainTabRoute: isMainTabRoute && !navCollapsed,
+              isMainTabRoute: hasNav && !navCollapsed,
             );
 
             final miniArtRect = PlayerArtworkLayout.computeMiniArtworkRect(
               viewportSize: viewportSize,
               safePadding: safePadding,
-              isMainTabRoute: isMainTabRoute,
+              isMainTabRoute: hasNav,
               navCollapsed: navCollapsed,
             );
             final windowSize = MediaQuery.sizeOf(context);
@@ -255,10 +301,61 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       child: Transform.scale(
                         scale: 1.0 - (0.035 * curved),
                         alignment: Alignment.center,
-                        child: child!,
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: (notification) {
+                            if (showsSubRouteNav(widget.location)) {
+                              _subNavScrollTracker.handle(
+                                notification,
+                                expand: () => _setSubNavCollapsed(false),
+                                collapse: () => _setSubNavCollapsed(true),
+                              );
+                            }
+                            return false;
+                          },
+                          child: child!,
+                        ),
                       ),
                     ),
                   ),
+                  if (showsSubNav) ...[
+                    AnimatedPositioned(
+                      key: const ValueKey('overlay_subroute_nav_scrim'),
+                      duration: AppMotion.page,
+                      curve: AppMotion.standard,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height:
+                          safePadding.bottom +
+                          ((hasMini && !navCollapsed) ? 168.0 : 88.0),
+                      child: IgnorePointer(
+                        child: Opacity(
+                          opacity: (1.0 - progress).clamp(0.0, 1.0),
+                          child: const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Color(0x00000000),
+                                  Color(0xBD030306),
+                                  Color(0xF0030306),
+                                ],
+                                stops: [0.0, 0.55, 1.0],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    _buildSubRouteNav(
+                      safePadding: safePadding,
+                      progress: progress,
+                      hasMini: hasMini,
+                      navCollapsed: navCollapsed,
+                      lowPowerMode: lowPowerMode,
+                    ),
+                  ],
                   if (hasMini && progress < 1.0)
                     AnimatedPositioned(
                       duration: AppMotion.page,
@@ -274,7 +371,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         child: AnimatedOpacity(
                           duration: AppMotion.medium,
                           curve: AppMotion.standard,
-                          opacity: !isMainTabRoute ? miniAlpha : 0.0,
+                          opacity: !hasNav ? miniAlpha : 0.0,
                           child: const DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
@@ -413,6 +510,61 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
           child: widget.child,
         );
       },
+    );
+  }
+
+  /// サブ画面の下部タブバー。タブ画面と同じく、全画面プレイヤーを開くと
+  /// 下へ沈みながら消える。
+  Widget _buildSubRouteNav({
+    required EdgeInsets safePadding,
+    required double progress,
+    required bool hasMini,
+    required bool navCollapsed,
+    required bool lowPowerMode,
+  }) {
+    final dismiss = (1.0 - progress).clamp(0.0, 1.0);
+    final double slideY;
+    final double opacity;
+    if (!hasMini) {
+      slideY = 0.0;
+      opacity = 1.0;
+    } else if (dismiss <= 0.25) {
+      final k = dismiss / 0.25;
+      slideY = lerpDouble(60.0, 50.0, k)!;
+      opacity = lerpDouble(0.0, 0.2, k)!;
+    } else {
+      final k = (dismiss - 0.25) / 0.75;
+      slideY = lerpDouble(50.0, 0.0, k)!;
+      final opK = ((dismiss - 0.25) / 0.45).clamp(0.0, 1.0);
+      opacity = lerpDouble(0.2, 1.0, opK)!;
+    }
+    return Positioned(
+      key: const ValueKey('overlay_subroute_nav'),
+      left: 0,
+      right: 0,
+      bottom: safePadding.bottom + PlayerArtworkLayout.floatingNavBottomMargin,
+      child: (hasMini && dismiss <= 0.01)
+          ? const SizedBox.shrink()
+          : IgnorePointer(
+              ignoring: hasMini && progress > 0.15,
+              child: Opacity(
+                opacity: opacity,
+                child: Transform.translate(
+                  offset: Offset(0, slideY),
+                  child: FloatingGlassNavBar(
+                    selectedIndex: _lastMainTabIndex,
+                    lowPowerMode: lowPowerMode,
+                    enableBlur: opacity >= 0.99,
+                    collapsed: navCollapsed,
+                    onSelectTab: _selectTabFromSubRoute,
+                    onExpand: () {
+                      _subNavScrollTracker.resetAccumulation();
+                      _setSubNavCollapsed(false);
+                    },
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }
