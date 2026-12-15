@@ -72,5 +72,49 @@ import WebKit
         result(FlutterMethodNotImplemented)
       }
     }
+
+    let appIconChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/app_icon",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    appIconChannel.setMethodCallHandler { call, result in
+      DispatchQueue.main.async {
+        switch call.method {
+        case "isSupported":
+          result(UIApplication.shared.supportsAlternateIcons)
+        case "getCurrentIcon":
+          result(UIApplication.shared.alternateIconName)
+        case "setIcon":
+          guard UIApplication.shared.supportsAlternateIcons else {
+            result(
+              FlutterError(
+                code: "UNSUPPORTED",
+                message: "Alternate app icons are not supported on this device.",
+                details: nil
+              )
+            )
+            return
+          }
+          let args = call.arguments as? [String: Any]
+          let rawName = args?["iconName"] as? String
+          let iconName = (rawName?.isEmpty ?? true) ? nil : rawName
+          UIApplication.shared.setAlternateIconName(iconName) { error in
+            if let error = error {
+              result(
+                FlutterError(
+                  code: "SET_ICON_FAILED",
+                  message: error.localizedDescription,
+                  details: nil
+                )
+              )
+            } else {
+              result(nil)
+            }
+          }
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+    }
   }
 }
