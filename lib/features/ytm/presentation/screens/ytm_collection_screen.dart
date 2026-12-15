@@ -381,6 +381,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           artworkUrl: artworkUrl,
           tracks: playable,
         );
+    if (!mounted) return;
     if (added > 0) {
       messenger?.showSnackBar(
         SnackBar(content: Text('$added 曲のダウンロードを開始しました')),
@@ -444,7 +445,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final allDownloaded = dlSummary.allDownloaded;
     final anyDownloading = dlSummary.anyDownloading;
     final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
+    // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
+    final recordId = widget.args.downloadedCollectionId;
     final headerArt =
+        (recordId == null
+            ? null
+            : dlState?.offlineCollectionImageUrlFor(recordId)) ??
         _offlineArtworkUrl ??
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;

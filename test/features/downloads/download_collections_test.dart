@@ -20,6 +20,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _Api implements YtmApiClient {
   List<YtmTrack> likedSongs = const [];
   Completer<void>? likedGate;
+  Completer<void>? libraryGate;
 
   @override
   Future<YtmStreamInfo?> resolveAudioStream(
@@ -48,8 +49,11 @@ class _Api implements YtmApiClient {
   }
 
   @override
-  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
-      const [];
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
+    final gate = libraryGate;
+    if (gate != null) await gate.future;
+    return const [];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -342,6 +346,29 @@ void main() {
       expect(s.isDownloading('l2'), isFalse);
       c.dispose();
     }
+  });
+
+  test('smart refresh does not re-add a track deleted after it was '
+      'chosen', () async {
+    final api = _Api()..likedSongs = [_t('k1'), _t('k2')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(150);
+    expect(_state(c).collections['smart:liked']?.trackIds, ['k1', 'k2']);
+
+    // 高評価の曲を選んだ後（ライブラリの取得中）に k1 を削除する
+    api.libraryGate = Completer<void>();
+    final refresh = _dl(c).refreshSmartDownloads();
+    await _settle();
+    await _dl(c).deleteDownload('k1');
+    api.libraryGate!.complete();
+    await refresh;
+    await _settle();
+    final s = _state(c);
+    expect(s.collections['smart:liked']?.trackIds, ['k2']);
+    expect(s.isDownloaded('k1') || s.isDownloading('k1'), isFalse);
   });
 
   test('a delete issued before startup loading finishes is not undone by '

@@ -478,6 +478,10 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: card, matching: find.text('プレイリスト • Me • 2曲')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('long press opens the same menu in list and grid and never '

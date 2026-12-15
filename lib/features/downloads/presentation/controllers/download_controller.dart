@@ -778,10 +778,22 @@ class DownloadController extends Notifier<DownloadsState> {
           state.collections,
         );
         final applied = <String>[];
+        final enqueueIds = {for (final t in toEnqueue) t.videoId};
         for (final rec in builtRecords.values) {
           final existing = nextCollections[rec.id];
           if (existing != null && !existing.isSmart) continue;
+          // 取得中に削除された曲（保存済みでも保存中でもなく、これから保存
+          // するものでもない曲）は入れ直さない
+          final current = [
+            for (final t in rec.tracks)
+              if (state.isDownloaded(t.videoId) ||
+                  state.isDownloading(t.videoId) ||
+                  enqueueIds.contains(t.videoId))
+                t,
+          ];
+          if (current.isEmpty) continue;
           nextCollections[rec.id] = rec.copyWith(
+            tracks: current,
             revision: (existing?.revision ?? 0) + 1,
           );
           _bumpImageJob(rec.id);
@@ -1046,20 +1058,9 @@ class DownloadController extends Notifier<DownloadsState> {
     if (state.activeTasks.containsKey(videoId)) {
       final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks)
         ..remove(videoId);
-      final prevCollectionCount = state.collections.length;
-      final nextCollections = _pruneEmptyCollections(
-        state.collections,
-        items: state.items,
-        activeTasks: nextTasks,
-      );
-      state = state.copyWith(
-        activeTasks: nextTasks,
-        collections: nextCollections,
-      );
-      if (nextCollections.length != prevCollectionCount) {
-        _schedulePersistCollections();
-        unawaited(_cleanupUnusedImages());
-      }
+      state = state.copyWith(activeTasks: nextTasks);
+      // 記録の整理は記録の順番待ちの中で行う
+      _schedulePruneCollections();
     }
     _schedulePersistPendingQueue();
   }
@@ -1566,7 +1567,16 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
-  void _pruneCollectionsAfterTaskFailure() {
+  void _pruneCollectionsAfterTaskFailure() => _schedulePruneCollections();
+
+  /// 保存済み・保存中の曲が無くなった（自動で消す対象の）記録の整理を、
+  /// 記録の順番待ちに入れる（キャンセル・失敗の通知からも記録を直接変えない）。
+  void _schedulePruneCollections() {
+    if (!ref.mounted) return;
+    unawaited(_withRecordLock(() async => _pruneCollectionsNow()));
+  }
+
+  void _pruneCollectionsNow() {
     if (!ref.mounted || state.collections.isEmpty) return;
     final prevCount = state.collections.length;
     final nextCollections = _pruneEmptyCollections(

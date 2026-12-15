@@ -496,7 +496,9 @@ Future<void> showYtmTrackMenu(
         ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track).then((
           nowPinned,
         ) {
-          if (nowPinned == wasPinned) {
+          if (nowPinned == wasPinned &&
+              context.mounted &&
+              (messenger?.mounted ?? false)) {
             messenger?.showSnackBar(
               const SnackBar(content: Text('ピン止めの同期に失敗しました')),
             );

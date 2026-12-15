@@ -1921,13 +1921,20 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
     _requirePlaylistAuth(saved ? 'library_save' : 'library_remove');
     final id = bareYtmPlaylistId(playlistId.trim());
     if (id.isEmpty) throw YtmPlaylistException('library_save');
-    await _postWebRemix(
+    final json = await _postWebRemix(
       saved ? 'like/like' : 'like/removelike',
       body: {
         'target': {'playlistId': id},
       },
       cancelToken: cancelToken,
     );
+    // HTTP 200 でも処理に失敗した応答（error・成功以外の status）は失敗とする
+    final status = json['status'];
+    if (json['error'] != null ||
+        (status != null && status != 'STATUS_SUCCEEDED')) {
+      DeviceLog.write('playlist', 'library save failed status');
+      throw YtmPlaylistException(saved ? 'library_save' : 'library_remove');
+    }
   }
 
   @override

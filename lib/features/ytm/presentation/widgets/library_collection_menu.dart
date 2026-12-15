@@ -284,12 +284,8 @@ List<PopupMenuEntry<_CollectionMenuAction>> _buildItems(
   ];
 }
 
-void _toast(ScaffoldMessengerState? messenger, String text) {
-  messenger?.hideCurrentSnackBar();
-  messenger?.showSnackBar(
-    SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
-  );
-}
+/// 案内を出す（null なら今の案内を消す）。画面が閉じた後は何もしない。
+typedef _Notify = void Function(String? text);
 
 /// まとまりの全曲を、続きを最後まで読んで返す。失敗したら null。
 /// 打ち切りがあった（続きの取得に失敗・上限）ときは `isTruncated` が true。
@@ -333,17 +329,17 @@ List<YtmTrack> _savedTracksOf(
 /// シャッフル再生・次に再生・キューに入れる・ダウンロードで使う曲を集める。
 Future<List<YtmTrack>?> _resolveTracks(
   ProviderContainer container,
-  ScaffoldMessengerState? messenger,
+  _Notify notify,
   LibraryCollectionTarget target, {
   required bool forDownload,
 }) async {
   if (target.fromDownloads && !forDownload) {
     return _savedTracksOf(container.read(downloadControllerProvider), target);
   }
-  _toast(messenger, '読み込み中…');
+  notify('読み込み中…');
   final page = await loadFullYtmCollection(container, target.browseId);
   if (page == null) {
-    _toast(messenger, '曲を読み込めませんでした');
+    notify('曲を読み込めませんでした');
     return null;
   }
   final playable = [
@@ -352,12 +348,12 @@ Future<List<YtmTrack>?> _resolveTracks(
   ];
   if (page.isTruncated) {
     if (forDownload) {
-      _toast(messenger, 'すべての曲を読み込めなかったため保存できません');
+      notify('すべての曲を読み込めなかったため保存できません');
       return null;
     }
-    _toast(messenger, '一部の曲だけを使いました');
+    notify('一部の曲だけを使いました');
   } else {
-    messenger?.hideCurrentSnackBar();
+    notify(null);
   }
   return playable;
 }
@@ -371,19 +367,29 @@ Future<void> _runAction(
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final container = ProviderScope.containerOf(context, listen: false);
+  void notify(String? text) {
+    // await の後で画面が閉じていたら、古い画面には出さない
+    if (!context.mounted || messenger == null || !messenger.mounted) return;
+    messenger.hideCurrentSnackBar();
+    if (text == null) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+    );
+  }
+
   switch (action) {
     case _CollectionMenuAction.shuffle:
     case _CollectionMenuAction.playNext:
     case _CollectionMenuAction.addToQueue:
       final tracks = await _resolveTracks(
         container,
-        messenger,
+        notify,
         target,
         forDownload: false,
       );
       if (tracks == null) return;
       if (tracks.isEmpty) {
-        _toast(messenger, '再生できる曲がありません');
+        notify('再生できる曲がありません');
         return;
       }
       final player = container.read(playerControllerProvider.notifier);
@@ -394,21 +400,21 @@ Future<void> _runAction(
             .expand(showLyrics: false);
       } else if (action == _CollectionMenuAction.playNext) {
         player.enqueueNextAll(tracks);
-        _toast(messenger, '${tracks.length} 曲を次に再生します');
+        notify('${tracks.length} 曲を次に再生します');
       } else {
         player.addAllToQueue(tracks);
-        _toast(messenger, '${tracks.length} 曲をキューに追加しました');
+        notify('${tracks.length} 曲をキューに追加しました');
       }
     case _CollectionMenuAction.download:
       final tracks = await _resolveTracks(
         container,
-        messenger,
+        notify,
         target,
         forDownload: true,
       );
       if (tracks == null) return;
       if (tracks.isEmpty) {
-        _toast(messenger, '保存できる曲がありません');
+        notify('保存できる曲がありません');
         return;
       }
       final added = await container
@@ -421,7 +427,7 @@ Future<void> _runAction(
             subtitle: target.subtitle,
             artworkUrl: target.artworkUrl,
           );
-      _toast(messenger, added > 0 ? '$added 曲のダウンロードを開始しました' : 'すべての曲を保存済みです');
+      notify(added > 0 ? '$added 曲のダウンロードを開始しました' : 'すべての曲を保存済みです');
     case _CollectionMenuAction.deleteDownload:
       if (!context.mounted) return;
       final ok = await _confirmDeleteDownload(context, target);
@@ -440,12 +446,12 @@ Future<void> _runAction(
       } else {
         await dl.deleteCollection(target.browseId);
       }
-      _toast(messenger, '「${target.title}」のダウンロードを削除しました');
+      notify('「${target.title}」のダウンロードを削除しました');
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
       await _setInLibrary(
         container,
-        messenger,
+        notify,
         target,
         saved: action == _CollectionMenuAction.saveToLibrary,
       );
@@ -455,11 +461,10 @@ Future<void> _runAction(
       final wasPinned = notifier.isPinned(target.pinItem);
       final nowPinned = await notifier.togglePin(target.pinItem);
       if (nowPinned == wasPinned) {
-        _toast(messenger, 'ピン止めの同期に失敗しました');
+        notify('ピン止めの同期に失敗しました');
         return;
       }
-      _toast(
-        messenger,
+      notify(
         nowPinned
             ? '「${target.title}」をピン止めしました'
             : '「${target.title}」のピン止めを解除しました',
@@ -482,7 +487,7 @@ Future<void> _runAction(
     case _CollectionMenuAction.artistMix:
       await _playArtist(
         container,
-        messenger,
+        notify,
         target,
         mix: action == _CollectionMenuAction.artistMix,
       );
@@ -494,7 +499,7 @@ Future<void> _runAction(
         );
       } catch (e) {
         DeviceLog.write('library', 'share failed kind=${e.runtimeType}');
-        _toast(messenger, '共有できませんでした');
+        notify('共有できませんでした');
       }
   }
 }
@@ -533,7 +538,7 @@ Future<bool?> _confirmDeleteDownload(
 /// ライブラリに保存・削除する。アルバムは見出しの `audioPlaylistId` を使う。
 Future<void> _setInLibrary(
   ProviderContainer container,
-  ScaffoldMessengerState? messenger,
+  _Notify notify,
   LibraryCollectionTarget target, {
   required bool saved,
 }) async {
@@ -555,22 +560,21 @@ Future<void> _setInLibrary(
     }
     await api.setCollectionSavedToLibrary(playlistId, saved: saved);
     unawaited(container.read(ytmAccountLibraryProvider.notifier).refresh());
-    _toast(
-      messenger,
+    notify(
       saved
           ? '「${target.title}」をライブラリに保存しました'
           : '「${target.title}」をライブラリから削除しました',
     );
   } catch (e) {
     DeviceLog.write('library', 'library save failed kind=${e.runtimeType}');
-    _toast(messenger, 'ライブラリを変更できませんでした');
+    notify('ライブラリを変更できませんでした');
   }
 }
 
 /// アーティストの「シャッフル」・「Mix（ラジオ）」の再生先を再生する。
 Future<void> _playArtist(
   ProviderContainer container,
-  ScaffoldMessengerState? messenger,
+  _Notify notify,
   LibraryCollectionTarget target, {
   required bool mix,
 }) async {
@@ -580,7 +584,7 @@ Future<void> _playArtist(
         .fetchArtist(target.browseId);
     final watch = mix ? page.radio : page.shuffle;
     if (watch == null) {
-      _toast(messenger, '再生できる曲が見つかりませんでした');
+      notify('再生できる曲が見つかりませんでした');
       return;
     }
     final result = await container
@@ -595,7 +599,7 @@ Future<void> _playArtist(
         if (t.isPlayable) t,
     ];
     if (queue.isEmpty) {
-      _toast(messenger, '再生できる曲が見つかりませんでした');
+      notify('再生できる曲が見つかりませんでした');
       return;
     }
     unawaited(
@@ -604,7 +608,7 @@ Future<void> _playArtist(
     container.read(playerOverlayControllerProvider).expand(showLyrics: false);
   } catch (e) {
     DeviceLog.write('library', 'artist play failed kind=${e.runtimeType}');
-    _toast(messenger, '再生を開始できませんでした');
+    notify('再生を開始できませんでした');
   }
 }
 

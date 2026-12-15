@@ -1616,9 +1616,11 @@ class _DownloadedCollectionGrid extends StatelessWidget {
             itemBuilder: (context, index) {
               final group = groups[index];
               final artworkSize = math.max(80.0, tileWidth);
+              final typeLabel = _downloadedGroupTypeLabel(group);
+              // 行と同じ「種類 • アーティスト • 曲数」
               final subtitle = group.artist.isNotEmpty
-                  ? '${group.artist} • ${group.displayCount}曲'
-                  : '${_downloadedGroupTypeLabel(group)} • ${group.displayCount}曲';
+                  ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
+                  : '$typeLabel • ${group.displayCount}曲';
               return LibraryGridCard(
                 key: ValueKey('downloaded_grid_${group.key}'),
                 artwork: _DownloadedCollectionArtwork(
