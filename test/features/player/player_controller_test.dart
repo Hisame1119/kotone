@@ -1527,6 +1527,153 @@ void main() {
       expect(state.resumeFromOtherDevice, isFalse);
     });
   });
+
+  group('iOS 終わり際停止の見張り', () {
+    Future<void> waitTicks([int ms = 120]) async {
+      await Future<void>.delayed(Duration(milliseconds: ms));
+      await _flushMicrotasks();
+    }
+
+    test('再生中のまま終わり際で位置が止まると合図がなくても次の曲へ進む', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      expect(duration, greaterThan(1500));
+
+      // 終わり際へシークすると duration - 500ms までに収まり、そのまま進まなければ次へ進む
+      await controller.seekToMs(duration);
+      expect(
+        container.read(playerControllerProvider).positionMs,
+        duration - 500,
+      );
+
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('再生開始後に終わり際で buffering (loading) へ移って止まっても次の曲へ進む', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      // iOS just_audio の enterBuffering("stalling") を再現:
+      // 再生中 -> 終わり際 (-0:00) -> loading (buffering) で位置が止まる
+      mockBackend.simulatePosition(duration - 300);
+      mockBackend.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await _flushMicrotasks();
+
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('一時停止中および一時停止中のシーク読込では終わり際でも進まない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      await controller.togglePlayPause(); // paused
+      await _flushMicrotasks();
+      await controller.seekToMs(duration);
+      mockBackend.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await _flushMicrotasks();
+
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
+    test('曲の途中で位置が止まっても見張りで次へ進まない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      await controller.seekToMs(60000);
+      mockBackend.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await _flushMicrotasks();
+
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
+    test('完了イベントと見張りが重なっても二重に曲送りしない', () async {
+      const trackC = YtmTrack(
+        videoId: 'track_c',
+        title: 'Track C',
+        artist: 'Artist C',
+        durationSeconds: 180,
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      mockBackend.simulatePosition(duration - 200);
+      mockBackend.simulateCompleted();
+      await waitTicks();
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('見張りによる終了後、末尾停止からの再生再開と 1 曲リピートが機能する', () async {
+      await container.read(autoplayProvider.notifier).setEnabled(false);
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playTrack(
+        fakeApi.trackA,
+        queue: [fakeApi.trackA],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+
+      final duration = container.read(playerControllerProvider).durationMs;
+      await controller.seekToMs(duration);
+      await waitTicks();
+
+      // 自動再生オフの末尾なので見張りにより一時停止される
+      expect(container.read(playerControllerProvider).isPlaying, isFalse);
+
+      // 再生ボタンで先頭 (0ms) から再生し直せる
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).positionMs, 0);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+
+      // 1 曲リピート時は見張りで先頭へ戻って再生を続ける
+      controller.cycleRepeatMode(); // all
+      controller.cycleRepeatMode(); // one
+      await controller.seekToMs(duration);
+      await waitTicks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+      expect(container.read(playerControllerProvider).positionMs, 0);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    });
+  });
 }
 
 class _SpyLyricsTranslationService extends LyricsTranslationService {
