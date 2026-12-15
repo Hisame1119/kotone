@@ -164,11 +164,18 @@ class NativeAudioBackend implements AudioBackend {
         reportedMs: dur.inMilliseconds,
       );
       final processing = handler.player.processingState;
-      final status = processing == ProcessingState.ready
-          ? (handler.player.playing
-                ? PlayerPlaybackStatus.playing
-                : PlayerPlaybackStatus.paused)
-          : PlayerPlaybackStatus.loading;
+      // 再生終了・停止中に曲の長さが通知し直されても、状態を「読み込み中」に
+      // 書き換えない（終了後の自動再生の判定を狂わせないため）。
+      final status = switch (processing) {
+        ProcessingState.ready =>
+          handler.player.playing
+              ? PlayerPlaybackStatus.playing
+              : PlayerPlaybackStatus.paused,
+        ProcessingState.completed => PlayerPlaybackStatus.completed,
+        ProcessingState.idle => PlayerPlaybackStatus.idle,
+        ProcessingState.loading ||
+        ProcessingState.buffering => PlayerPlaybackStatus.loading,
+      };
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(status: status, durationMs: _durationMs),

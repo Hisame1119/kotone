@@ -115,6 +115,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 復帰時に公式履歴を取り直すまでの最短間隔（前回の試行から）。
   static const Duration _remoteHistoryResumeInterval = Duration(seconds: 30);
 
+  /// 利用者が再生・頭出しを操作した回数（曲の終了後に自動再生へ移るのを
+  /// 待つ間に、同じ曲を最初から再生し直したかの判定に使う）。
+  int _userPlaybackActionSerial = 0;
+
   /// 自動再生の曲を取った種（キュー末尾の videoId）。
   String? _autoplaySeedId;
 
@@ -651,6 +655,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 再生・一時停止を切り替える（ストリーム期限切れ時は自動再解決）。
   Future<void> togglePlayPause() async {
+    _userPlaybackActionSerial++;
     if (state.isPlaying) {
       _awaitingInitialPlayback = false;
       await _backend.pause();
@@ -679,6 +684,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> seekToMs(int positionMs) async {
+    _userPlaybackActionSerial++;
     final clamped = state.durationMs > 0
         ? positionMs.clamp(0, state.durationMs)
         : (positionMs < 0 ? 0 : positionMs);
@@ -730,13 +736,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // キューの最後: 自動再生がオンなら関連曲へ続ける（取得中なら待つ）。
     if (state.currentIndex >= state.queue.length - 1 && _autoplayEligible()) {
       final generation = _playbackGeneration;
+      final userActionMark = _userPlaybackActionSerial;
       if (state.autoplayTracks.isEmpty) {
         _syncAutoplay(force: true);
         await _autoplayInFlight;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
-      // 待つ間に同じ曲を最初から再生し直していたら移らない。
-      if (fromCompletion && state.status != PlayerPlaybackStatus.completed) {
+      // 待つ間に同じ曲を最初から再生し直していたら移らない。プレイヤーの
+      // 状態は終了後も曲の長さの通知などで変わるため、利用者の操作で見る。
+      if (fromCompletion && userActionMark != _userPlaybackActionSerial) {
         return;
       }
       if (state.autoplayTracks.isNotEmpty && _autoplayEligible()) {

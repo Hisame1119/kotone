@@ -143,6 +143,14 @@ class MockAudioBackend implements AudioBackend {
     _completedController.add(null);
   }
 
+  /// テスト用: 状態だけを通知する（終了イベントは出さない）。曲の長さの
+  /// 通知し直しなどで状態が変わる場合の再現用。
+  void simulateStateOnly(PlayerPlaybackStatus status) {
+    if (_disposed) return;
+    _status = status;
+    _emitState();
+  }
+
   /// テスト用: 現在位置を進める。
   void simulatePosition(int positionMs) {
     if (_disposed) return;
