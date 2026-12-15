@@ -9,17 +9,20 @@ const int maxMergedRecentTracks = 50;
 /// 端末内の再生履歴と YouTube Music の公式履歴をまとめる。
 ///
 /// - [remote] が null（未ログイン・未取得・取得不可）なら端末内の履歴だけ。
-/// - 起点は「公式履歴に含まれる端末内の曲のうち、端末内の再生時刻が
-///   一番新しいもの」。それより後にこの端末で再生した曲は未反映分として
-///   先頭に重ねる（他の端末で同じ曲を後から再生していても順序が崩れない）。
-/// - 直近 [pendingWindow] 以内の端末内の再生も、公式で古い位置にあっても
-///   先頭に重ねる（公式への反映遅れの吸収）。
+/// - 公式履歴を取り始めた時刻 [remoteFetchedAtMs] より後にこの端末で再生した
+///   曲は、取得した履歴にまだ入っていないので先頭に重ねる。
+/// - それより前の再生で公式履歴にある曲は、公式の並びに任せる（他の端末で
+///   後から再生した曲より上に来ないように）。
+/// - それより前の再生で公式履歴に無い曲は、直近 [pendingWindow] 以内なら
+///   反映待ちとして先頭に重ね、それより古ければ表示しない（別の ID で
+///   公式に載った曲が先頭に居座らないように）。
 /// - 先頭に重ねる曲は再生時刻の新しい順。重複は先に出た方を残す。
 List<YtmTrack> mergeRecentTracks({
   required List<YtmTrack> local,
   required Map<String, int> playedAtMs,
   required List<YtmTrack>? remote,
   required int nowMs,
+  int? remoteFetchedAtMs,
   Duration pendingWindow = recentHistoryPendingWindow,
   int limit = maxMergedRecentTracks,
 }) {
@@ -27,20 +30,16 @@ List<YtmTrack> mergeRecentTracks({
     return local.take(limit).toList(growable: false);
   }
   final remoteIds = {for (final t in remote) t.videoId};
-  int? anchorMs;
-  for (final t in local) {
-    if (!remoteIds.contains(t.videoId)) continue;
-    final at = playedAtMs[t.videoId] ?? 0;
-    if (anchorMs == null || at > anchorMs) anchorMs = at;
-  }
   final windowStart = nowMs - pendingWindow.inMilliseconds;
   final pending = <({YtmTrack track, int at, int order})>[];
   for (var i = 0; i < local.length; i++) {
     final track = local[i];
     final at = playedAtMs[track.videoId] ?? 0;
-    final afterAnchor = anchorMs != null && at > anchorMs;
-    final recent = at > 0 && at >= windowStart;
-    if (afterAnchor || recent) {
+    if (at <= 0) continue;
+    final afterFetch = remoteFetchedAtMs != null && at > remoteFetchedAtMs;
+    final awaitingReflection =
+        !remoteIds.contains(track.videoId) && at >= windowStart;
+    if (afterFetch || awaitingReflection) {
       pending.add((track: track, at: at, order: i));
     }
   }

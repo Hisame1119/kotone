@@ -100,6 +100,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 取得済みの公式再生履歴（未ログイン・未取得なら null）。
   List<YtmTrack>? _remoteHistory;
 
+  /// [_remoteHistory] を取り始めた時刻（ms）。これより後の端末内の再生は
+  /// 取得した履歴にまだ入っていない。
+  int? _remoteHistoryFetchedAtMs;
+
   /// 公式履歴の取得世代（認証の切り替えで進め、古い結果を捨てる）。
   int _remoteHistoryGeneration = 0;
   CancelToken? _remoteHistoryToken;
@@ -1471,6 +1475,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     local: local,
     playedAtMs: _recentPlayedAtMs,
     remote: _remoteHistory,
+    remoteFetchedAtMs: _remoteHistoryFetchedAtMs,
     nowMs: clock().millisecondsSinceEpoch,
   );
 
@@ -1517,6 +1522,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _remoteHistoryInFlight = null;
     if (_remoteHistory != null) {
       _remoteHistory = null;
+      _remoteHistoryFetchedAtMs = null;
       _applyMergedRecent();
     }
   }
@@ -1547,12 +1553,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final generation = _remoteHistoryGeneration;
     final token = CancelToken();
     _remoteHistoryToken = token;
-    _lastRemoteHistoryAttempt = clock();
+    final startedAt = clock();
+    _lastRemoteHistoryAttempt = startedAt;
     final stopwatch = Stopwatch()..start();
     try {
       final result = await _api.fetchPlaybackHistory(cancelToken: token);
       if (!ref.mounted || generation != _remoteHistoryGeneration) return;
       _remoteHistory = result;
+      _remoteHistoryFetchedAtMs = result == null
+          ? null
+          : startedAt.millisecondsSinceEpoch;
       _applyMergedRecent();
       if (result != null) {
         DeviceLog.write(
