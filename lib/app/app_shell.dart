@@ -39,6 +39,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   double _verticalScrollAccum = 0.0;
   int _dragTopOverscrollCount = 0;
   bool _inDragTopOverscroll = false;
+  DateTime? _dragTopOverscrollEnteredAt;
+  double _dragTopOverscrollPeakUpwardDy = 0.0;
 
   @override
   void initState() {
@@ -156,21 +158,31 @@ class _AppShellState extends ConsumerState<AppShell> {
                       notification.dragDetails != null) {
                     _dragTopOverscrollCount = 0;
                     _inDragTopOverscroll = false;
+                    _dragTopOverscrollEnteredAt = null;
+                    _dragTopOverscrollPeakUpwardDy = 0.0;
                   } else if (notification is OverscrollNotification) {
                     if (notification.overscroll < -2.0) {
                       if (notification.dragDetails == null) {
                         // 慣性で上端にぶつかったときに展開
                         _verticalScrollAccum = 0.0;
                         ref.read(appNavBarCollapsedProvider.notifier).expand();
-                      } else if (!_inDragTopOverscroll) {
-                        // 指を離さないまま 2 回目のオーバースクロールで必ず展開
-                        _inDragTopOverscroll = true;
-                        _dragTopOverscrollCount++;
-                        if (_dragTopOverscrollCount >= 2) {
-                          _verticalScrollAccum = 0.0;
-                          ref
-                              .read(appNavBarCollapsedProvider.notifier)
-                              .expand();
+                      } else {
+                        if (notification.overscroll <
+                            _dragTopOverscrollPeakUpwardDy) {
+                          _dragTopOverscrollPeakUpwardDy =
+                              notification.overscroll;
+                        }
+                        if (!_inDragTopOverscroll) {
+                          // 指を離さないまま 2 回目のオーバースクロールで必ず展開
+                          _inDragTopOverscroll = true;
+                          _dragTopOverscrollEnteredAt = DateTime.now();
+                          _dragTopOverscrollCount++;
+                          if (_dragTopOverscrollCount >= 2) {
+                            _verticalScrollAccum = 0.0;
+                            ref
+                                .read(appNavBarCollapsedProvider.notifier)
+                                .expand();
+                          }
                         }
                       }
                     }
@@ -178,16 +190,39 @@ class _AppShellState extends ConsumerState<AppShell> {
                     final pixels = notification.metrics.pixels;
                     final dy = notification.scrollDelta ?? 0.0;
                     if (notification.dragDetails == null) {
-                      // 慣性（フリック後）で上端のバウンス領域へ突入した瞬間に展開
-                      // （丁寧に離した後の跳ね戻り dy > 0 では展開しない）
+                      // 1) 勢いよくオーバースクロールして短めで離した直後（1回目でも展開）
+                      if (_inDragTopOverscroll &&
+                          _dragTopOverscrollEnteredAt != null) {
+                        final dwellMs = DateTime.now()
+                            .difference(_dragTopOverscrollEnteredAt!)
+                            .inMilliseconds;
+                        final briskRelease =
+                            dwellMs <= 260 &&
+                            _dragTopOverscrollPeakUpwardDy <= -8.0;
+                        _inDragTopOverscroll = false;
+                        _dragTopOverscrollEnteredAt = null;
+                        _dragTopOverscrollPeakUpwardDy = 0.0;
+                        if (briskRelease) {
+                          _verticalScrollAccum = 0.0;
+                          ref
+                              .read(appNavBarCollapsedProvider.notifier)
+                              .expand();
+                        }
+                      }
+                      // 2) 慣性（フリック後）で上端のバウンス領域へ突入した瞬間に展開
+                      // （丁寧に戻して長めに離した後の跳ね戻り dy > 0 では展開しない）
                       if (pixels < -4.0 && dy < 0) {
                         _verticalScrollAccum = 0.0;
                         ref.read(appNavBarCollapsedProvider.notifier).expand();
                       }
                     } else {
-                      if (pixels < -6.0) {
+                      if (pixels < -4.0) {
+                        if (dy < _dragTopOverscrollPeakUpwardDy) {
+                          _dragTopOverscrollPeakUpwardDy = dy;
+                        }
                         if (!_inDragTopOverscroll) {
                           _inDragTopOverscroll = true;
+                          _dragTopOverscrollEnteredAt = DateTime.now();
                           _dragTopOverscrollCount++;
                           if (_dragTopOverscrollCount >= 2) {
                             _verticalScrollAccum = 0.0;
@@ -199,6 +234,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                       } else if (pixels >= 0.0) {
                         if (pixels > 4.0 || dy > 0) {
                           _inDragTopOverscroll = false;
+                          _dragTopOverscrollEnteredAt = null;
+                          _dragTopOverscrollPeakUpwardDy = 0.0;
                         }
                         if (dy > 0) {
                           _verticalScrollAccum += dy;
@@ -214,9 +251,21 @@ class _AppShellState extends ConsumerState<AppShell> {
                       }
                     }
                   } else if (notification is ScrollEndNotification) {
+                    if (_inDragTopOverscroll &&
+                        _dragTopOverscrollEnteredAt != null) {
+                      final dwellMs = DateTime.now()
+                          .difference(_dragTopOverscrollEnteredAt!)
+                          .inMilliseconds;
+                      if (dwellMs <= 260 &&
+                          _dragTopOverscrollPeakUpwardDy <= -8.0) {
+                        ref.read(appNavBarCollapsedProvider.notifier).expand();
+                      }
+                    }
                     _verticalScrollAccum = 0.0;
                     _dragTopOverscrollCount = 0;
                     _inDragTopOverscroll = false;
+                    _dragTopOverscrollEnteredAt = null;
+                    _dragTopOverscrollPeakUpwardDy = 0.0;
                   }
                 }
                 return false;
