@@ -1551,7 +1551,7 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
     }
   }
 
-  Future<void> _editPlaylist(
+  Future<Map<String, dynamic>> _editPlaylist(
     String operation,
     String playlistId,
     List<Map<String, dynamic>> actions, {
@@ -1568,6 +1568,7 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
       throw YtmPlaylistException(operation);
     }
     DeviceLog.write('playlist', '$operation ok');
+    return json;
   }
 
   @override
@@ -1615,20 +1616,48 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
   }
 
   @override
-  Future<void> addToPlaylist(
+  Future<String?> addToPlaylist(
     String playlistId,
     String videoId, {
     bool allowDuplicate = false,
     CancelToken? cancelToken,
-  }) => _editPlaylist('add', playlistId, [
-    {
-      'action': 'ACTION_ADD_VIDEO',
-      'addedVideoId': videoId,
-      // 公式は重複を判定しないため、重複は追加前に中身を読んで確認する。
-      // 承知で入れる時は重複処理の指定を送らない（SKIP は「重複を入れない」）。
-      if (!allowDuplicate) 'dedupeOption': 'DEDUPE_OPTION_CHECK',
-    },
-  ], cancelToken: cancelToken);
+  }) async => YtmInnerTubeParser.extractAddedSetVideoId(
+    await _editPlaylist('add', playlistId, [
+      {
+        'action': 'ACTION_ADD_VIDEO',
+        'addedVideoId': videoId,
+        // 公式は重複を判定しないため、重複は追加前に中身を読んで確認する。
+        // 承知で入れる時は重複処理の指定を送らない（SKIP は「重複を入れない」）。
+        if (!allowDuplicate) 'dedupeOption': 'DEDUPE_OPTION_CHECK',
+      },
+    ], cancelToken: cancelToken),
+  );
+
+  @override
+  Future<YtmPlaylistSuggestions> fetchPlaylistSuggestions(
+    String playlistId, {
+    String? reloadToken,
+    CancelToken? cancelToken,
+  }) async {
+    _requirePlaylistAuth('suggestions');
+    var token = reloadToken;
+    if (token == null) {
+      // おすすめは、プレイリストの応答の 2 列目のセクション一覧の続きにある。
+      final page = await _postWebRemix(
+        'browse',
+        body: {'browseId': ytmPlaylistBrowseId(playlistId)},
+        cancelToken: cancelToken,
+      );
+      token = YtmInnerTubeParser.extractPlaylistSuggestionsToken(page);
+      if (token == null) return const YtmPlaylistSuggestions(tracks: []);
+    }
+    final json = await _postWebRemix(
+      'browse',
+      body: {'continuation': token},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parsePlaylistSuggestions(json);
+  }
 
   @override
   Future<void> removeFromPlaylist(
@@ -1636,7 +1665,7 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
     required String videoId,
     required String setVideoId,
     CancelToken? cancelToken,
-  }) => _editPlaylist('remove', playlistId, [
+  }) async => _editPlaylist('remove', playlistId, [
     {
       'action': 'ACTION_REMOVE_VIDEO',
       'removedVideoId': videoId,
@@ -1650,7 +1679,7 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
     required String setVideoId,
     String? beforeSetVideoId,
     CancelToken? cancelToken,
-  }) => _editPlaylist('move', playlistId, [
+  }) async => _editPlaylist('move', playlistId, [
     {
       'action': 'ACTION_MOVE_VIDEO_BEFORE',
       'setVideoId': setVideoId,
@@ -1681,7 +1710,12 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
         },
     ];
     if (actions.isEmpty) return Future.value();
-    return _editPlaylist('edit', playlistId, actions, cancelToken: cancelToken);
+    return _editPlaylist(
+      'edit',
+      playlistId,
+      actions,
+      cancelToken: cancelToken,
+    ).then((_) {});
   }
 
   @override

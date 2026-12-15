@@ -94,7 +94,67 @@ class YtmInnerTubeParser {
     return shelves;
   }
 
-  /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
+  /// `edit_playlist` の応答から、追加した行の setVideoId を取り出す。
+  static String? extractAddedSetVideoId(Map<String, dynamic> json) {
+    for (final raw in _asList(json['playlistEditResults'])) {
+      final data = _asMap(_asMap(raw)?['playlistEditVideoAddedResultData']);
+      final id = _asString(data?['setVideoId']);
+      if (id != null && id.isNotEmpty) return id;
+    }
+    return null;
+  }
+
+  /// 自分のプレイリストの応答から、おすすめの棚への続きを取り出す
+  /// （2 列目のセクション一覧の続き）。
+  static String? extractPlaylistSuggestionsToken(Map<String, dynamic> json) {
+    final sectionList = _asMap(
+      _asMap(
+        _asMap(
+          _asMap(json['contents'])?['twoColumnBrowseResultsRenderer'],
+        )?['secondaryContents'],
+      )?['sectionListRenderer'],
+    );
+    for (final cont in _asList(sectionList?['continuations'])) {
+      final c = _asMap(cont);
+      final token = _asString(
+        _asMap(c?['nextContinuationData'])?['continuation'] ??
+            _asMap(c?['reloadContinuationData'])?['continuation'],
+      );
+      if (token != null && token.isNotEmpty) return token;
+    }
+    return null;
+  }
+
+  /// おすすめの続きの応答から、曲と「更新」用の続きを取り出す。
+  static YtmPlaylistSuggestions parsePlaylistSuggestions(
+    Map<String, dynamic> json,
+  ) {
+    final cc = _asMap(json['continuationContents']);
+    Map<String, dynamic>? shelf = _asMap(cc?['musicShelfContinuation']);
+    if (shelf == null) {
+      for (final item in _asList(
+        _asMap(cc?['sectionListContinuation'])?['contents'],
+      )) {
+        shelf ??= _asMap(_asMap(item)?['musicShelfRenderer']);
+      }
+    }
+    if (shelf == null) return const YtmPlaylistSuggestions(tracks: []);
+    String? reload;
+    for (final cont in _asList(shelf['continuations'])) {
+      reload ??= _asString(
+        _asMap(_asMap(cont)?['reloadContinuationData'])?['continuation'],
+      );
+    }
+    final seen = <String>{};
+    return YtmPlaylistSuggestions(
+      tracks: [
+        for (final t in _parseShelfItems(shelf['contents']))
+          if (t.isPlayable && seen.add(t.videoId)) t,
+      ],
+      reloadToken: reload,
+    );
+  }
+
   /// `playlist/get_add_to_playlist` から自分のプレイリストの一覧を取り出す。
   static List<YtmPlaylistOption> parseAddToPlaylistOptions(
     Map<String, dynamic> json,
@@ -239,6 +299,7 @@ class YtmInnerTubeParser {
     ];
   }
 
+  /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
   static List<YtmTrack> parseBrowseTracks(Map<String, dynamic> json) {
     String? headerAlbumTitle;
     String? headerArtist;
@@ -284,6 +345,10 @@ class YtmInnerTubeParser {
 
     final tracks = <YtmTrack>[];
     final sections = _extractSectionContents(json);
+    // プレイリストの曲の棚がある時は、ほかの曲の棚（おすすめなど）を混ぜない。
+    final hasPlaylistShelf = sections.any(
+      (sec) => _asMap(sec)?['musicPlaylistShelfRenderer'] != null,
+    );
     for (final section in sections) {
       final map = _asMap(section);
       if (map == null) continue;
@@ -294,7 +359,7 @@ class YtmInnerTubeParser {
         continue;
       }
       final shelf =
-          _asMap(map['musicShelfRenderer']) ??
+          (hasPlaylistShelf ? null : _asMap(map['musicShelfRenderer'])) ??
           _asMap(map['musicPlaylistShelfRenderer']);
       if (shelf == null) continue;
 

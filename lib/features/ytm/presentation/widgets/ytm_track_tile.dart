@@ -226,6 +226,8 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
               widget.trailingWidget!
             else if (track.isPlayable)
               PopupMenuButton<_TrackMenuAction>(
+                // ミニプレイヤー・ナビの下に隠れないよう最前面に出す。
+                useRootNavigator: true,
                 icon: Icon(
                   Icons.more_vert_rounded,
                   color: Colors.white.withValues(alpha: 0.68),
@@ -253,6 +255,18 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ],
                     ),
                   ),
+                  if (canEditPlaylists)
+                    const PopupMenuItem(
+                      key: Key('track_menu_add_to_playlist'),
+                      value: _TrackMenuAction.addToPlaylist,
+                      child: Row(
+                        children: [
+                          Icon(Icons.playlist_add_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('プレイリストに追加'),
+                        ],
+                      ),
+                    ),
                   PopupMenuItem(
                     value: _TrackMenuAction.toggleLike,
                     child: Row(
@@ -320,18 +334,6 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       ],
                     ),
                   ),
-                  if (canEditPlaylists)
-                    const PopupMenuItem(
-                      key: Key('track_menu_add_to_playlist'),
-                      value: _TrackMenuAction.addToPlaylist,
-                      child: Row(
-                        children: [
-                          Icon(Icons.playlist_add_rounded, size: 20),
-                          SizedBox(width: 10),
-                          Text('プレイリストに追加'),
-                        ],
-                      ),
-                    ),
                   if (widget.onRemoveFromPlaylist != null)
                     const PopupMenuItem(
                       key: Key('track_menu_remove_from_playlist'),

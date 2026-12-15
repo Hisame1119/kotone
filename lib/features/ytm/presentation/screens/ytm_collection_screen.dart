@@ -65,6 +65,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   /// 曲を削除した後は公式の見出しの曲数が古いので、数えて出す。
   bool _locallyModified = false;
+
+  /// 自分のプレイリストへのおすすめ（本家の Suggestions）。
+  List<YtmTrack> _suggestions = const [];
+  String? _suggestionReload;
+  bool _loadingSuggestions = false;
+  bool _suggestionsRequested = false;
   bool _isLoading = true;
   String? _errorMessage;
   StreamSubscription<YtmCollectionPage>? _tracksSub;
@@ -140,7 +146,14 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               _isComplete = page.isComplete;
               _isTruncated = page.isTruncated;
               _isLoading = false;
+              // 取り直した一覧に入った曲はおすすめから外す。
+              final inPlaylist = {for (final t in page.items) t.videoId};
+              _suggestions = [
+                for (final t in _suggestions)
+                  if (!inPlaylist.contains(t.videoId)) t,
+              ];
             });
+            if (page.isComplete) _maybeLoadSuggestions();
           },
           onError: (Object e) {
             if (!mounted || cancelToken.isCancelled) return;
@@ -157,6 +170,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               _isLoading = false;
               _isComplete = true;
             });
+            _maybeLoadSuggestions();
           },
         );
   }
@@ -423,7 +437,10 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             ),
           ),
           const SliverToBoxAdapter(child: Divider(height: 1)),
-          if (_isLoading || _errorMessage != null || _tracks.isEmpty)
+          // 取り直す間は今の一覧を残す。空の自分のプレイリストはおすすめを出す。
+          if ((_isLoading && _tracks.isEmpty) ||
+              _errorMessage != null ||
+              (_tracks.isEmpty && !_isEditablePlaylist))
             SliverFillRemaining(
               hasScrollBody: false,
               child: SmoothContentSwitcher(
@@ -511,7 +528,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             )
           else
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                6,
+                0,
+                _isEditablePlaylist ? 0 : bottomInset,
+              ),
               sliver: SliverList.builder(
                 itemCount: _tracks.length,
                 itemBuilder: (context, index) {
@@ -534,9 +556,202 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 },
               ),
             ),
+          if (_isEditablePlaylist &&
+              !_editMode &&
+              !(_isLoading && _tracks.isEmpty) &&
+              _errorMessage == null)
+            SliverPadding(
+              padding: EdgeInsets.only(bottom: bottomInset),
+              sliver: SliverToBoxAdapter(child: _buildSuggestions(context)),
+            ),
         ],
       ),
     );
+  }
+
+  Widget _buildSuggestions(BuildContext context) {
+    final canAdd = _canModify;
+    return Column(
+      key: const Key('playlist_suggestions'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 18, 8, 4),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'おすすめ',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('playlist_suggestions_refresh'),
+                tooltip: '別のおすすめ',
+                onPressed: _loadingSuggestions || _suggestionReload == null
+                    ? null
+                    : () => unawaited(_loadSuggestions(refresh: true)),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
+          ),
+        ),
+        if (_loadingSuggestions)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (_suggestions.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: Text(
+              'おすすめはありません',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
+            ),
+          )
+        else
+          for (var i = 0; i < _suggestions.length; i++)
+            YtmTrackTile(
+              key: ValueKey<String>('suggestion_${_suggestions[i].videoId}'),
+              track: _suggestions[i],
+              queueContext: _suggestions,
+              trailingWidget: IconButton(
+                key: Key('suggestion_add_$i'),
+                tooltip: 'プレイリストに追加',
+                onPressed: canAdd
+                    ? () => unawaited(_addSuggestion(_suggestions[i]))
+                    : null,
+                icon: const Icon(Icons.playlist_add_rounded),
+              ),
+            ),
+      ],
+    );
+  }
+
+  /// 操作の処理の中での、自分のプレイリストかどうか（依存を登録しない）。
+  bool get _isEditableNow =>
+      canEditYtmPlaylistsNow(ref) &&
+      (_header.isEditable ||
+          (_header.title == null &&
+              ref.read(ytmCreatedPlaylistsProvider).contains(_playlistId)));
+
+  void _maybeLoadSuggestions() {
+    if (_suggestionsRequested || !mounted || !_isEditableNow) return;
+    _suggestionsRequested = true;
+    unawaited(_loadSuggestions());
+  }
+
+  Future<void> _loadSuggestions({bool refresh = false}) async {
+    final api = ref.read(ytmPlaylistApiProvider);
+    if (api == null) return;
+    setState(() => _loadingSuggestions = true);
+    try {
+      final result = await api.fetchPlaylistSuggestions(
+        _playlistId,
+        reloadToken: refresh ? _suggestionReload : null,
+      );
+      if (!mounted) return;
+      final inPlaylist = {for (final t in _tracks) t.videoId};
+      setState(() {
+        _suggestions = [
+          for (final t in result.tracks)
+            if (!inPlaylist.contains(t.videoId)) t,
+        ];
+        _suggestionReload = result.reloadToken ?? _suggestionReload;
+      });
+    } catch (e) {
+      DeviceLog.write('playlist', 'suggestions failed kind=${e.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _loadingSuggestions = false);
+    }
+  }
+
+  /// 重複の判定に使う曲（読み終えて打ち切っていない時だけ。それ以外は null で
+  /// プレイリストの中身を読み直す）。
+  Set<String>? _knownVideoIds() => _isComplete && !_isTruncated
+      ? {for (final t in _tracks) t.videoId}
+      : null;
+
+  Future<void> _addSuggestion(YtmTrack track) async {
+    final api = ref.read(ytmPlaylistApiProvider);
+    if (api == null || !_canModifyNow) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final index = _suggestions.indexOf(track);
+    setState(() {
+      _mutating = true;
+      _suggestions = [..._suggestions]..remove(track);
+    });
+    var needsReload = false;
+    final outcome = await addTrackToYtmPlaylist(
+      context,
+      container: container,
+      api: api,
+      playlistId: _playlistId,
+      playlistTitle: _header.title ?? widget.args.title,
+      track: track,
+      knownVideoIds: _knownVideoIds(),
+      showSuccessToast: false,
+      onAdded: (setVideoId) {
+        if (!mounted) return;
+        if (setVideoId == null) {
+          needsReload = true;
+          return;
+        }
+        setState(() {
+          _tracks = [..._tracks, track.copyWith(setVideoId: setVideoId)];
+          _locallyModified = true;
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _mutating = false;
+      if (outcome != YtmPlaylistAddOutcome.added) {
+        // 追加しなかった・失敗した時は、おすすめの元の位置へ戻す。
+        final list = [..._suggestions];
+        list.insert(index.clamp(0, list.length), track);
+        _suggestions = list;
+      }
+    });
+    if (needsReload) unawaited(_load());
+  }
+
+  /// 「曲を追加」: 検索して、このプレイリストへ続けて追加する。
+  Future<void> _openAddSongSheet() async {
+    final api = ref.read(ytmPlaylistApiProvider);
+    if (api == null || !_canModifyNow) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final known = _knownVideoIds();
+    var added = 0;
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => _AddSongSheet(
+        onAdd: (sheetCtx, track) async {
+          final outcome = await addTrackToYtmPlaylist(
+            sheetCtx,
+            container: container,
+            api: api,
+            playlistId: _playlistId,
+            playlistTitle: _header.title ?? widget.args.title,
+            track: track,
+            knownVideoIds: known,
+            onAdded: (_) {
+              added++;
+              known?.add(track.videoId);
+            },
+          );
+          return outcome == YtmPlaylistAddOutcome.added;
+        },
+      ),
+    );
+    if (added > 0 && mounted) unawaited(_load());
   }
 
   /// 自分のプレイリスト（編集できる見出し）で、ログイン中か。
@@ -577,6 +792,14 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           TextButton.icon(
+            key: const Key('collection_add_song'),
+            onPressed: _canModify && !_editMode
+                ? () => unawaited(_openAddSongSheet())
+                : null,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('曲を追加'),
+          ),
+          TextButton.icon(
             key: const Key('collection_edit_toggle'),
             onPressed: _editMode || reorderable
                 ? () => setState(() => _editMode = !_editMode)
@@ -586,6 +809,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           ),
           PopupMenuButton<String>(
             key: const Key('collection_playlist_menu'),
+            useRootNavigator: true,
             tooltip: 'プレイリストのメニュー',
             enabled: !_mutating,
             onSelected: (value) => unawaited(_onPlaylistMenu(value)),
@@ -813,6 +1037,153 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     return KeyedSubtree(
       key: _headerArtworkKey,
       child: heroTag == null ? art : Hero(tag: heroTag, child: art),
+    );
+  }
+}
+
+/// 「曲を追加」の検索シート。結果の＋でプレイリストへ続けて追加する。
+class _AddSongSheet extends ConsumerStatefulWidget {
+  const _AddSongSheet({required this.onAdd});
+
+  /// 追加できたら true。
+  final Future<bool> Function(BuildContext context, YtmTrack track) onAdd;
+
+  @override
+  ConsumerState<_AddSongSheet> createState() => _AddSongSheetState();
+}
+
+class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
+  final TextEditingController _query = TextEditingController();
+  List<YtmTrack> _results = const [];
+  final Set<String> _added = {};
+  bool _searching = false;
+  bool _adding = false;
+  int _searchGeneration = 0;
+
+  /// シートの中の ScaffoldMessenger に届く context（通知をシートに出す）。
+  BuildContext? _innerContext;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final q = _query.text.trim();
+    if (q.isEmpty) return;
+    final generation = ++_searchGeneration;
+    setState(() => _searching = true);
+    try {
+      final results = await ref
+          .read(ytmInnerTubeClientProvider)
+          .search(q, filter: YtmSearchFilter.songs);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() {
+        _results = [
+          for (final t in results)
+            if (t.isPlayable) t,
+        ];
+      });
+    } catch (e) {
+      DeviceLog.write('playlist', 'add search failed kind=${e.runtimeType}');
+    } finally {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _searching = false);
+      }
+    }
+  }
+
+  Future<void> _add(YtmTrack track) async {
+    if (_adding) return;
+    setState(() => _adding = true);
+    var ok = false;
+    try {
+      ok = await widget.onAdd(_innerContext ?? context, track);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _adding = false;
+          if (ok) _added.add(track.videoId);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height * 0.85;
+    // シートの中の通知がシートの下に隠れないよう、シート自身に出す。
+    return SizedBox(
+      height: height,
+      child: ScaffoldMessenger(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Builder(
+            builder: (inner) {
+              _innerContext = inner;
+              return _buildBody(inner, height);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, double height) {
+    return SafeArea(
+      child: SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                key: const Key('add_song_search_field'),
+                controller: _query,
+                autofocus: true,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: '曲を検索して追加',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: IconButton(
+                    key: const Key('add_song_search_btn'),
+                    tooltip: '検索',
+                    onPressed: () => unawaited(_search()),
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                  ),
+                ),
+                onSubmitted: (_) => unawaited(_search()),
+              ),
+            ),
+            Expanded(
+              child: _searching
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.builder(
+                      itemCount: _results.length,
+                      itemBuilder: (context, i) {
+                        final track = _results[i];
+                        final done = _added.contains(track.videoId);
+                        return YtmTrackTile(
+                          track: track,
+                          queueContext: _results,
+                          trailingWidget: IconButton(
+                            key: Key('add_song_result_$i'),
+                            tooltip: done ? '追加済み' : 'プレイリストに追加',
+                            onPressed: _adding ? null : () => _add(track),
+                            icon: Icon(
+                              done
+                                  ? Icons.check_rounded
+                                  : Icons.playlist_add_rounded,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

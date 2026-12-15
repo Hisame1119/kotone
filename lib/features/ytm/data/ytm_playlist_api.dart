@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import '../domain/ytm_models.dart';
+
 /// プレイリストの公開設定。
 enum YtmPlaylistPrivacy {
   private('PRIVATE', '非公開'),
@@ -26,6 +28,14 @@ class YtmPlaylistOption {
   /// `VL` を付けない ID。
   final String playlistId;
   final String title;
+}
+
+/// プレイリストのおすすめの曲と、別のおすすめへ入れ替える続き。
+class YtmPlaylistSuggestions {
+  const YtmPlaylistSuggestions({required this.tracks, this.reloadToken});
+
+  final List<YtmTrack> tracks;
+  final String? reloadToken;
 }
 
 /// プレイリストの操作に失敗した（公式が成功を返さなかった）。
@@ -57,7 +67,8 @@ abstract interface class YtmPlaylistApi {
   });
 
   /// [allowDuplicate] は、すでに入っている曲を承知で追加する時に true。
-  Future<void> addToPlaylist(
+  /// 追加した行の setVideoId を返す（応答に無ければ null）。
+  Future<String?> addToPlaylist(
     String playlistId,
     String videoId, {
     bool allowDuplicate = false,
@@ -88,6 +99,13 @@ abstract interface class YtmPlaylistApi {
   });
 
   Future<void> deletePlaylist(String playlistId, {CancelToken? cancelToken});
+
+  /// 自分のプレイリストへのおすすめの曲（[reloadToken] で別のおすすめへ）。
+  Future<YtmPlaylistSuggestions> fetchPlaylistSuggestions(
+    String playlistId, {
+    String? reloadToken,
+    CancelToken? cancelToken,
+  });
 }
 
 /// `VL` を外した playlistId（編集・削除の API はこちらを受け取る）。
