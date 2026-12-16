@@ -740,8 +740,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   isPinned:
                       group.pinKey != null && pinnedKeys.contains(group.pinKey),
                   onTap: () => _openDownloadedGroup(group),
-                  onMenu: (anchor, at) =>
-                      _openDownloadedGroupMenu(anchor, group, at),
+                  onMenu: (anchor) => _openDownloadedGroupMenu(anchor, group),
                 ),
             ];
           }(),
@@ -1049,7 +1048,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _openDownloadedGroupMenu(
     BuildContext anchor,
     _DownloadedCollectionGroup group,
-    Offset? at,
   ) {
     final isAuto =
         group.isSmart || group.recordId == null || group.browseId == null;
@@ -1073,7 +1071,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         anchor,
         ref,
         target,
-        position: libraryMenuPositionFor(anchor, at: at),
+        shareOrigin: _globalRectOf(anchor),
       ),
     );
   }
@@ -1135,12 +1133,11 @@ class _LibraryItemRow extends ConsumerWidget {
             itemType: item.itemType,
           ),
         ),
-        onMenu: (anchor, at) => unawaited(
+        onMenu: (anchor) => unawaited(
           showLibraryCollectionMenu(
             anchor,
             ref,
             LibraryCollectionTarget.fromLibraryItem(item),
-            position: libraryMenuPositionFor(anchor, at: at),
             shareOrigin: _globalRectOf(anchor),
           ),
         ),
@@ -1148,11 +1145,7 @@ class _LibraryItemRow extends ConsumerWidget {
     }
     return Stack(
       children: [
-        YtmTrackTile(
-          track: item,
-          queueContext: queueContext,
-          openMenuOnLongPress: true,
-        ),
+        YtmTrackTile(track: item, queueContext: queueContext),
         if (isPinned)
           const Positioned(left: 12, top: 4, child: LibraryPinBadge(size: 11)),
       ],
@@ -1290,21 +1283,19 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
     return topLeft & renderBox.size;
   }
 
-  void _openMenu(BuildContext anchor, Offset? at) {
+  void _openMenu(BuildContext anchor) {
     final track = widget.track;
-    final position = libraryMenuPositionFor(anchor, at: at);
     if (track.isCollection) {
       unawaited(
         showLibraryCollectionMenu(
           anchor,
           ref,
           LibraryCollectionTarget.fromLibraryItem(track),
-          position: position,
           shareOrigin: _globalRectOf(anchor),
         ),
       );
     } else if (track.isPlayable) {
-      unawaited(showYtmTrackMenu(anchor, ref, track, position: position));
+      unawaited(showYtmTrackMenu(anchor, ref, track));
     }
   }
 
@@ -1544,7 +1535,7 @@ class _DownloadedCollectionRow extends StatelessWidget {
   final _DownloadedCollectionGroup group;
   final bool isPinned;
   final VoidCallback onTap;
-  final void Function(BuildContext anchor, Offset? at) onMenu;
+  final void Function(BuildContext anchor) onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -1580,11 +1571,7 @@ class _DownloadedCollectionGrid extends StatelessWidget {
   final List<_DownloadedCollectionGroup> groups;
   final Set<String> pinnedKeys;
   final ValueChanged<_DownloadedCollectionGroup> onOpenGroup;
-  final void Function(
-    BuildContext anchor,
-    _DownloadedCollectionGroup group,
-    Offset? at,
-  )
+  final void Function(BuildContext anchor, _DownloadedCollectionGroup group)
   onMenu;
 
   @override
@@ -1634,7 +1621,7 @@ class _DownloadedCollectionGrid extends StatelessWidget {
                 isPinned:
                     group.pinKey != null && pinnedKeys.contains(group.pinKey),
                 onTap: () => onOpenGroup(group),
-                onLongPressAt: (anchor, at) => onMenu(anchor, group, at),
+                onLongPressAt: (anchor) => onMenu(anchor, group),
               );
             },
           ),

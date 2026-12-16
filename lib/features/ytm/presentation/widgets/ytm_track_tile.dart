@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -11,7 +14,9 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
+import 'library_collection_menu.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_navigation.dart';
 
@@ -25,6 +30,8 @@ enum _TrackMenuAction {
   goToAlbum,
   addToPlaylist,
   removeFromPlaylist,
+  startMix,
+  share,
 }
 
 /// YouTube Music の楽曲・コレクション 1 行表示タイル（サムネイル飛行遷移対応）。
@@ -42,7 +49,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
     ),
     this.onRemoveFromPlaylist,
     this.dimmed = false,
-    this.openMenuOnLongPress = false,
+    this.openMenuOnLongPress = true,
   });
 
   final YtmTrack track;
@@ -58,7 +65,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
   /// まだ保存していない曲を灰色（不透明度 40%）で出す。
   final bool dimmed;
 
-  /// 長押しで 3 点メニューと同じメニューを開く（ライブラリの一覧）。
+  /// 長押しでメニューを開く（曲は 3 点メニューと同じ、まとまりはまとまりのメニュー）。
   final bool openMenuOnLongPress;
 
   @override
@@ -67,7 +74,6 @@ class YtmTrackTile extends ConsumerStatefulWidget {
 
 class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
   final GlobalKey _artworkKey = GlobalKey();
-  Offset? _lastPressPosition;
 
   Rect? _measureArtworkRect() {
     final box = _artworkKey.currentContext?.findRenderObject() as RenderBox?;
@@ -109,16 +115,16 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
 
     return InkWell(
       onTap: widget.onTap ?? () => _handleDefaultTap(context, subtitleText),
-      onTapDown: widget.openMenuOnLongPress
-          ? (details) => _lastPressPosition = details.globalPosition
-          : null,
-      onLongPress: widget.openMenuOnLongPress && track.isPlayable
+      onLongPress:
+          widget.openMenuOnLongPress &&
+              (track.isPlayable ||
+                  (track.isCollection &&
+                      (track.browseId?.trim().isNotEmpty ?? false)))
           ? () => unawaited(
-              showYtmTrackMenu(
+              showYtmItemMenu(
                 context,
                 ref,
                 track,
-                position: ytmMenuPositionFor(context, at: _lastPressPosition),
                 onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
               ),
             )
@@ -243,7 +249,6 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                         buttonContext,
                         ref,
                         track,
-                        position: ytmMenuPositionFor(buttonContext),
                         onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
                       ),
                     ),
@@ -292,40 +297,12 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
   }
 }
 
-/// 3 点メニュー・長押しで出すメニューの位置（[anchorContext] の部品に合わせる）。
-RelativeRect ytmMenuPositionFor(BuildContext anchorContext, {Offset? at}) {
-  final box = anchorContext.findRenderObject() as RenderBox?;
-  final overlay =
-      Navigator.of(
-            anchorContext,
-            rootNavigator: true,
-          ).overlay?.context.findRenderObject()
-          as RenderBox?;
-  if (box == null || overlay == null || !box.hasSize) {
-    return RelativeRect.fill;
-  }
-  if (at != null) {
-    final point = overlay.globalToLocal(at);
-    return RelativeRect.fromRect(
-      point & const Size(1, 1),
-      Offset.zero & overlay.size,
-    );
-  }
-  return RelativeRect.fromRect(
-    Rect.fromPoints(
-      box.localToGlobal(Offset.zero, ancestor: overlay),
-      box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-    ),
-    Offset.zero & overlay.size,
-  );
-}
-
 /// 曲の 3 点メニュー（長押しでも同じメニューを開く）。
+/// ホームの長押しと同じ形のシートで出す。
 Future<void> showYtmTrackMenu(
   BuildContext context,
   WidgetRef ref,
   YtmTrack track, {
-  required RelativeRect position,
   VoidCallback? onRemoveFromPlaylist,
 }) async {
   if (!track.isPlayable) return;
@@ -341,131 +318,101 @@ Future<void> showYtmTrackMenu(
   final isDownloaded = dlState.isDownloaded(track.videoId);
   final isDownloading = dlState.isDownloading(track.videoId);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final action = await showMenu<_TrackMenuAction>(
-    context: context,
-    // ミニプレイヤー・ナビの下に隠れないよう最前面に出す。
-    useRootNavigator: true,
-    position: position,
-    items: [
-      const PopupMenuItem(
-        value: _TrackMenuAction.playNext,
-        child: Row(
-          children: [
-            Icon(Icons.playlist_play_rounded, size: 20),
-            SizedBox(width: 10),
-            Text('次に再生'),
-          ],
-        ),
+  const accent = Color(0xFFFF4D6D);
+  final box = context.findRenderObject() as RenderBox?;
+  final shareOrigin = box != null && box.hasSize
+      ? box.localToGlobal(Offset.zero) & box.size
+      : null;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final action = await showYtmMenuSheet<_TrackMenuAction>(
+    context,
+    title: track.title,
+    subtitle: ytmTrackSubtitle(track),
+    artworkUrl:
+        dlState.offlineTrackImageUrlFor(track.videoId) ?? track.artworkUrl,
+    headerActions: [
+      YtmMenuSheetAction(
+        key: const Key('track_menu_like'),
+        value: _TrackMenuAction.toggleLike,
+        icon: isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        iconColor: isLiked ? accent : null,
+        label: isLiked ? 'いいね解除' : 'いいね',
       ),
-      const PopupMenuItem(
-        value: _TrackMenuAction.addToQueue,
-        child: Row(
-          children: [
-            Icon(Icons.queue_music_rounded, size: 20),
-            SizedBox(width: 10),
-            Text('キューに追加'),
-          ],
-        ),
+    ],
+    quickActions: [
+      const YtmMenuSheetAction(
+        key: Key('track_menu_play_next'),
+        value: _TrackMenuAction.playNext,
+        icon: Icons.playlist_play_rounded,
+        label: '次に再生',
       ),
       if (canEditPlaylists)
-        const PopupMenuItem(
+        const YtmMenuSheetAction(
           key: Key('track_menu_add_to_playlist'),
           value: _TrackMenuAction.addToPlaylist,
-          child: Row(
-            children: [
-              Icon(Icons.playlist_add_rounded, size: 20),
-              SizedBox(width: 10),
-              Text('プレイリストに追加'),
-            ],
-          ),
+          icon: Icons.playlist_add_rounded,
+          label: 'プレイリストに追加',
         ),
-      PopupMenuItem(
-        value: _TrackMenuAction.toggleLike,
-        child: Row(
-          children: [
-            Icon(
-              isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              size: 20,
-              color: isLiked ? const Color(0xFFFF4D6D) : null,
-            ),
-            const SizedBox(width: 10),
-            Text(isLiked ? 'いいね解除' : 'いいね'),
-          ],
+      if (!kIsWeb)
+        const YtmMenuSheetAction(
+          key: Key('track_menu_share'),
+          value: _TrackMenuAction.share,
+          icon: Icons.share_rounded,
+          label: '共有',
         ),
+    ],
+    actions: [
+      const YtmMenuSheetAction(
+        key: Key('track_menu_start_mix'),
+        value: _TrackMenuAction.startMix,
+        icon: Icons.radio_rounded,
+        label: 'ミックスを再生',
       ),
-      PopupMenuItem(
+      const YtmMenuSheetAction(
+        value: _TrackMenuAction.addToQueue,
+        icon: Icons.queue_music_rounded,
+        label: 'キューに追加',
+      ),
+      YtmMenuSheetAction(
         value: _TrackMenuAction.toggleDownload,
-        child: Row(
-          children: [
-            Icon(
-              isDownloaded
-                  ? Icons.delete_outline_rounded
-                  : isDownloading
-                  ? Icons.cancel_outlined
-                  : Icons.download_rounded,
-              size: 20,
-              color: isDownloaded ? const Color(0xFFFF4D6D) : null,
-            ),
-            const SizedBox(width: 10),
-            Text(
-              isDownloaded
-                  ? 'ダウンロードを削除'
-                  : isDownloading
-                  ? 'ダウンロードをキャンセル'
-                  : 'ダウンロード',
-            ),
-          ],
-        ),
+        icon: isDownloaded
+            ? Icons.delete_outline_rounded
+            : isDownloading
+            ? Icons.cancel_outlined
+            : Icons.download_rounded,
+        iconColor: isDownloaded ? accent : null,
+        label: isDownloaded
+            ? 'ダウンロードを削除'
+            : isDownloading
+            ? 'ダウンロードをキャンセル'
+            : 'ダウンロード',
       ),
-      PopupMenuItem(
-        value: _TrackMenuAction.toggleQuickPin,
-        child: Row(
-          children: [
-            Icon(
-              isQuickPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-              size: 20,
-              color: isQuickPinned ? const Color(0xFFFF4D6D) : null,
-            ),
-            const SizedBox(width: 10),
-            Text(isQuickPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め'),
-          ],
-        ),
-      ),
-      const PopupMenuItem(
-        key: Key('track_menu_go_artist'),
-        value: _TrackMenuAction.goToArtist,
-        child: Row(
-          children: [
-            Icon(Icons.person_rounded, size: 20),
-            SizedBox(width: 10),
-            Text('アーティストに移動'),
-          ],
-        ),
-      ),
-      if (onRemoveFromPlaylist != null)
-        const PopupMenuItem(
-          key: Key('track_menu_remove_from_playlist'),
-          value: _TrackMenuAction.removeFromPlaylist,
-          child: Row(
-            children: [
-              Icon(Icons.playlist_remove_rounded, size: 20),
-              SizedBox(width: 10),
-              Text('プレイリストから削除'),
-            ],
-          ),
-        ),
       // 動画にはアルバムが無い（ID がある時だけ出す）
       if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
-        const PopupMenuItem(
+        const YtmMenuSheetAction(
           key: Key('track_menu_go_album'),
           value: _TrackMenuAction.goToAlbum,
-          child: Row(
-            children: [
-              Icon(Icons.album_rounded, size: 20),
-              SizedBox(width: 10),
-              Text('アルバムに移動'),
-            ],
-          ),
+          icon: Icons.album_rounded,
+          label: 'アルバムに移動',
+        ),
+      const YtmMenuSheetAction(
+        key: Key('track_menu_go_artist'),
+        value: _TrackMenuAction.goToArtist,
+        icon: Icons.person_rounded,
+        label: 'アーティストに移動',
+      ),
+      YtmMenuSheetAction(
+        value: _TrackMenuAction.toggleQuickPin,
+        icon: isQuickPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+        iconColor: isQuickPinned ? accent : null,
+        label: isQuickPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
+      ),
+      if (onRemoveFromPlaylist != null)
+        const YtmMenuSheetAction(
+          key: Key('track_menu_remove_from_playlist'),
+          value: _TrackMenuAction.removeFromPlaylist,
+          icon: Icons.playlist_remove_rounded,
+          label: 'プレイリストから削除',
         ),
     ],
   );
@@ -513,6 +460,50 @@ Future<void> showYtmTrackMenu(
       unawaited(showAddToPlaylistSheet(context, ref, track));
     case _TrackMenuAction.removeFromPlaylist:
       onRemoveFromPlaylist?.call();
+    case _TrackMenuAction.share:
+      unawaited(
+        container.read(ytmShareProvider)(
+          ytmTrackShareUrl(track.videoId),
+          origin: shareOrigin,
+        ),
+      );
+    case _TrackMenuAction.startMix:
+      unawaited(_startTrackMix(container, messenger, track));
+  }
+}
+
+/// 曲の共有用 URL。
+String ytmTrackShareUrl(String videoId) =>
+    'https://music.youtube.com/watch?v=$videoId';
+
+/// その曲から始まるミックス（ラジオ）を再生する。
+Future<void> _startTrackMix(
+  ProviderContainer container,
+  ScaffoldMessengerState? messenger,
+  YtmTrack track,
+) async {
+  void notify(String text) {
+    if (messenger?.mounted ?? false) {
+      messenger!.showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  try {
+    final result = await container
+        .read(ytmInnerTubeClientProvider)
+        .fetchWatchNext(track.videoId, playlistId: 'RDAMVM${track.videoId}');
+    final rest = [
+      for (final t in result.queue)
+        if (t.isPlayable && t.videoId != track.videoId) t,
+    ];
+    final queue = [track, ...rest];
+    unawaited(
+      container.read(playerControllerProvider.notifier).playQueue(queue),
+    );
+    container.read(playerOverlayControllerProvider).expand(showLyrics: false);
+  } catch (e) {
+    DeviceLog.write('track_menu', 'mix failed kind=${e.runtimeType}');
+    notify('ミックスを開始できませんでした');
   }
 }
 

@@ -7,6 +7,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
+import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
 import 'ytm_track_tile.dart';
@@ -187,6 +188,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
       child: SizedBox(
         width: 142,
         child: InkWell(
+          onLongPress: () => unawaited(showYtmItemMenu(context, ref, item)),
           onTap: () {
             if (item.isCollection && item.browseId != null) {
               unawaited(

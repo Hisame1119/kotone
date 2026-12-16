@@ -26,7 +26,7 @@ class LibraryCollectionRow extends StatefulWidget {
 
   /// メニューを開く。[anchor] はメニューを出す位置の基準の部品、[at] は
   /// 長押しした位置（3 点のボタンでは null）。
-  final void Function(BuildContext anchor, Offset? at) onMenu;
+  final void Function(BuildContext anchor) onMenu;
 
   /// 副題の先頭の印（保存済みの ✓、スマートダウンロードの ✨）。
   final IconData? leadingMark;
@@ -37,8 +37,6 @@ class LibraryCollectionRow extends StatefulWidget {
 }
 
 class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
-  Offset? _pressPosition;
-
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -46,8 +44,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
       children: [
         InkWell(
           onTap: widget.onTap,
-          onTapDown: (details) => _pressPosition = details.globalPosition,
-          onLongPress: () => widget.onMenu(context, _pressPosition),
+          onLongPress: () => widget.onMenu(context),
           borderRadius: BorderRadius.circular(10),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -107,7 +104,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                       Icons.more_vert_rounded,
                       color: Colors.white.withValues(alpha: 0.68),
                     ),
-                    onPressed: () => widget.onMenu(buttonContext, null),
+                    onPressed: () => widget.onMenu(buttonContext),
                   ),
                 ),
               ],
@@ -162,7 +159,7 @@ class LibraryGridCard extends StatefulWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final void Function(BuildContext anchor, Offset? at) onLongPressAt;
+  final void Function(BuildContext anchor) onLongPressAt;
   final IconData? leadingMark;
   final bool isPinned;
 
@@ -174,8 +171,6 @@ class LibraryGridCard extends StatefulWidget {
 }
 
 class _LibraryGridCardState extends State<LibraryGridCard> {
-  Offset? _pressPosition;
-
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
@@ -185,8 +180,7 @@ class _LibraryGridCardState extends State<LibraryGridCard> {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: widget.onTap,
-        onTapDown: (details) => _pressPosition = details.globalPosition,
-        onLongPress: () => widget.onLongPressAt(context, _pressPosition),
+        onLongPress: () => widget.onLongPressAt(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

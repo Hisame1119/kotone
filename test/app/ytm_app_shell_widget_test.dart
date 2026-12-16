@@ -1961,6 +1961,10 @@ void main() {
       expect(find.byKey(const Key('collection_edit_toggle')), findsOneWidget);
       await tester.tap(find.byTooltip('メニュー').first);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -1977,6 +1981,10 @@ void main() {
       api.failRemove = true;
       await tester.tap(find.byTooltip('メニュー').first);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -2120,6 +2128,10 @@ void main() {
       await _pumpFrames(tester, count: 4);
       await tester.tap(menus.at(2));
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -2240,6 +2252,8 @@ void main() {
       expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
       await tester.tap(find.byTooltip('メニュー').last);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(find.byKey(const Key('track_menu_go_album')));
+      await _pumpFrames(tester, count: 2);
       await tester.tap(find.byKey(const Key('track_menu_go_album')));
       await _pumpFrames(tester, count: 6);
     });

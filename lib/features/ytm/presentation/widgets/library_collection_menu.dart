@@ -16,6 +16,7 @@ import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
+import 'ytm_menu_sheet.dart';
 import 'ytm_track_tile.dart';
 
 /// ライブラリの 3 点メニューを出すまとまりの種類。
@@ -145,40 +146,111 @@ final ytmShareProvider = Provider<YtmShareFunction>((ref) {
 String ytmArtistShareUrl(String browseId) =>
     'https://music.youtube.com/channel/$browseId';
 
+/// まとまりの共有用 URL（プレイリストは `playlist?list=`、ほかは browse）。
+String ytmCollectionShareUrl(LibraryCollectionTarget target) {
+  final id = target.browseId;
+  if (target.kind == LibraryCollectionKind.artist) {
+    return ytmArtistShareUrl(id);
+  }
+  if (id.startsWith('VL')) {
+    return 'https://music.youtube.com/playlist?list=${id.substring(2)}';
+  }
+  return 'https://music.youtube.com/browse/$id';
+}
+
+/// シートの上に大きなボタンで出す項目。
+const _quickActions = {
+  _CollectionMenuAction.shuffle,
+  _CollectionMenuAction.playNext,
+  _CollectionMenuAction.share,
+  _CollectionMenuAction.artistShuffle,
+  _CollectionMenuAction.artistMix,
+};
+
 /// ライブラリ・「ダウンロード」タブのまとまりの 3 点メニューを開く
-/// （長押しでも同じメニュー）。
+/// （長押しでも同じメニュー）。ホームの長押しと同じ形のシートで出す。
 Future<void> showLibraryCollectionMenu(
   BuildContext context,
   WidgetRef ref,
   LibraryCollectionTarget target, {
-  required RelativeRect position,
   Rect? shareOrigin,
 }) async {
   final items = _buildItems(ref, target);
   if (items.isEmpty) return;
-  final action = await showMenu<_CollectionMenuAction>(
-    context: context,
-    useRootNavigator: true,
-    position: position,
-    items: items,
+  final recordId = target.downloadedCollectionId ?? target.browseId;
+  final offlineArt = recordId.isEmpty
+      ? null
+      : ref
+            .read(downloadControllerProvider)
+            .offlineCollectionImageUrlFor(recordId);
+  final isArtist = target.kind == LibraryCollectionKind.artist;
+  final action = await showYtmMenuSheet<_CollectionMenuAction>(
+    context,
+    title: target.title,
+    subtitle: target.subtitle,
+    artworkUrl: offlineArt ?? target.artworkUrl,
+    fallbackIcon: isArtist
+        ? Icons.person_rounded
+        : target.kind == LibraryCollectionKind.playlist
+        ? Icons.queue_music_rounded
+        : Icons.album_rounded,
+    artworkShape: isArtist ? BoxShape.circle : BoxShape.rectangle,
+    quickActions: [
+      for (final i in items)
+        if (_quickActions.contains(i.value)) i,
+    ],
+    actions: [
+      for (final i in items)
+        if (!_quickActions.contains(i.value)) i,
+    ],
   );
   if (action == null || !context.mounted) return;
   await _runAction(context, ref, target, action, shareOrigin: shareOrigin);
 }
 
-PopupMenuItem<_CollectionMenuAction> _item(
+/// 曲・まとまりの項目を長押ししたときのメニュー（曲は曲のメニュー、
+/// アルバム・プレイリスト・アーティストはまとまりのメニュー）。
+Future<void> showYtmItemMenu(
+  BuildContext context,
+  WidgetRef ref,
+  YtmTrack item, {
+  VoidCallback? onRemoveFromPlaylist,
+}) async {
+  if (item.isPlayable) {
+    await showYtmTrackMenu(
+      context,
+      ref,
+      item,
+      onRemoveFromPlaylist: onRemoveFromPlaylist,
+    );
+    return;
+  }
+  final browseId = item.browseId?.trim() ?? '';
+  if (!item.isCollection || browseId.isEmpty) return;
+  final box = context.findRenderObject() as RenderBox?;
+  final origin = box != null && box.hasSize
+      ? box.localToGlobal(Offset.zero) & box.size
+      : null;
+  await showLibraryCollectionMenu(
+    context,
+    ref,
+    LibraryCollectionTarget.fromLibraryItem(item, inLibrary: false),
+    shareOrigin: origin,
+  );
+}
+
+YtmMenuSheetAction<_CollectionMenuAction> _item(
   _CollectionMenuAction value,
   IconData icon,
   String label, {
   bool enabled = true,
 }) {
-  return PopupMenuItem(
+  return YtmMenuSheetAction(
     key: Key('collection_menu_${value.name}'),
     value: value,
+    icon: icon,
+    label: label,
     enabled: enabled,
-    child: Row(
-      children: [Icon(icon, size: 20), const SizedBox(width: 10), Text(label)],
-    ),
   );
 }
 
@@ -198,7 +270,7 @@ bool _isInAccountLibrary(WidgetRef ref, LibraryCollectionTarget target) {
   );
 }
 
-List<PopupMenuEntry<_CollectionMenuAction>> _buildItems(
+List<YtmMenuSheetAction<_CollectionMenuAction>> _buildItems(
   WidgetRef ref,
   LibraryCollectionTarget target,
 ) {
@@ -209,7 +281,7 @@ List<PopupMenuEntry<_CollectionMenuAction>> _buildItems(
         Icons.shuffle_rounded,
         'シャッフル',
       ),
-      _item(_CollectionMenuAction.artistMix, Icons.radio_rounded, 'Mix 再生'),
+      _item(_CollectionMenuAction.artistMix, Icons.radio_rounded, 'ミックスを再生'),
       if (!kIsWeb)
         _item(_CollectionMenuAction.share, Icons.share_rounded, '共有'),
     ];
@@ -245,6 +317,8 @@ List<PopupMenuEntry<_CollectionMenuAction>> _buildItems(
       ref.read(ytmQuickAccessPinsProvider.notifier).isPinned(target.pinItem);
   return [
     ...common,
+    if (!kIsWeb && hasBrowseId)
+      _item(_CollectionMenuAction.share, Icons.share_rounded, '共有'),
     if (!kIsWeb)
       _showsDeleteDownload(dl, target)
           ? _item(
@@ -494,7 +568,7 @@ Future<void> _runAction(
     case _CollectionMenuAction.share:
       try {
         await container.read(ytmShareProvider)(
-          ytmArtistShareUrl(target.browseId),
+          ytmCollectionShareUrl(target),
           origin: shareOrigin,
         );
       } catch (e) {
@@ -611,7 +685,3 @@ Future<void> _playArtist(
     notify('再生を開始できませんでした');
   }
 }
-
-/// メニューの位置（[ytmMenuPositionFor] の別名。ライブラリの行から使う）。
-RelativeRect libraryMenuPositionFor(BuildContext context, {Offset? at}) =>
-    ytmMenuPositionFor(context, at: at);
