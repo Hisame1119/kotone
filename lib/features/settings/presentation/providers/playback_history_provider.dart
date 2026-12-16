@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 再生を YouTube Music の再生履歴（Recap の集計元）へ記録するかの設定。
 /// 初期値はオン。
 class PlaybackHistoryNotifier extends Notifier<bool> {
-  static const String _key = 'record_playback_history_v1';
+  static const String prefKey = 'record_playback_history_v1';
 
   bool _userChanged = false;
   final Completer<void> _loaded = Completer<void>();
@@ -28,17 +28,24 @@ class PlaybackHistoryNotifier extends Notifier<bool> {
     return true;
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefs({bool forceOverwrite = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!ref.mounted || _userChanged) return;
-      final saved = prefs.getBool(_key);
-      if (saved != null) state = saved;
+      if (!ref.mounted) return;
+      if (!forceOverwrite && _userChanged) return;
+      final saved = prefs.getBool(prefKey);
+      if (saved != null) {
+        state = saved;
+      } else if (forceOverwrite) {
+        state = true;
+      }
     } catch (_) {
     } finally {
       _markLoaded();
     }
   }
+
+  Future<void> reloadFromPrefs() => _loadPrefs(forceOverwrite: true);
 
   Future<void> setEnabled(bool enabled) async {
     _userChanged = true;
@@ -46,7 +53,7 @@ class PlaybackHistoryNotifier extends Notifier<bool> {
     state = enabled;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_key, enabled);
+      await prefs.setBool(prefKey, enabled);
     } catch (_) {}
   }
 }

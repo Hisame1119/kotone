@@ -56,6 +56,9 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   void setVolume(double volume) {}
 
   @override
+  void setPlaybackRate(double rate) {}
+
+  @override
   void dispose() {}
 }
 

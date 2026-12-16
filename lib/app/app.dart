@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
 import '../features/update/presentation/widgets/update_check_host.dart';
 import 'frame_timing_overlay.dart';
 import 'orientation_policy_host.dart';
@@ -74,8 +75,10 @@ class YtmLyricsApp extends ConsumerWidget {
       routerConfig: router,
       builder: (context, child) {
         return OrientationPolicyHost(
-          child: UpdateCheckHost(
-            child: Stack(children: [?child, const FrameTimingOverlay()]),
+          child: KeepScreenOnHost(
+            child: UpdateCheckHost(
+              child: Stack(children: [?child, const FrameTimingOverlay()]),
+            ),
           ),
         );
       },

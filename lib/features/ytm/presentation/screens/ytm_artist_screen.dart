@@ -9,6 +9,7 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/artist_highlights_provider.dart';
@@ -292,7 +293,10 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
             )
           else ...[
             if (_highlights.isNotEmpty) _buildHighlightsStrip(context),
-            for (final shelf in page.shelves)
+            for (final shelf in filterExplicitShelves(
+              page.shelves,
+              hideExplicit: ref.watch(hideExplicitProvider),
+            ))
               YtmShelfSection(
                 shelf: shelf,
                 layout: shelf.isTrackList

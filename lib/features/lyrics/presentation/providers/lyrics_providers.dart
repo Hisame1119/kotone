@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show FontWeight;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -105,12 +106,61 @@ List<LyricsProviderType> mergeLyricsProviderOrder(
   return List.unmodifiable(result);
 }
 
+/// 歌詞の字の太さプリセット（PC 版と共通の 7 段階）。
+enum LyricsFontWeightOption {
+  themeDefault('themeDefault', 'テーマの既定', null, null),
+  light('light', '細', FontWeight.w300, FontWeight.w300),
+  regular('regular', '標準', FontWeight.w400, FontWeight.w300),
+  medium('medium', '中', FontWeight.w500, FontWeight.w400),
+  semiBold('semiBold', '中太', FontWeight.w600, FontWeight.w500),
+  bold('bold', '太字', FontWeight.w700, FontWeight.w600),
+  extraBold('extraBold', '極太', FontWeight.w800, FontWeight.w700);
+
+  const LyricsFontWeightOption(
+    this.storageValue,
+    this.label,
+    this.mainWeight,
+    this.backgroundWeight,
+  );
+
+  final String storageValue;
+  final String label;
+  final FontWeight? mainWeight;
+  final FontWeight? backgroundWeight;
+
+  static LyricsFontWeightOption fromStorage(String? raw) {
+    if (raw == null || raw.isEmpty) return LyricsFontWeightOption.themeDefault;
+    for (final option in values) {
+      if (option.storageValue == raw) return option;
+    }
+    return LyricsFontWeightOption.themeDefault;
+  }
+
+  static LyricsFontWeightOption? tryParse(String? raw) {
+    if (raw == null) return null;
+    for (final option in values) {
+      if (option.storageValue == raw) return option;
+    }
+    return null;
+  }
+}
+
 class LyricsSettingsState {
+  static const double minFontScale = 0.70;
+  static const double maxFontScale = 1.50;
+  static const double minSubtextScale = 0.70;
+  static const double maxSubtextScale = 1.50;
+  static const int minGlobalOffsetMs = -5000;
+  static const int maxGlobalOffsetMs = 5000;
+  static const int minEffectiveOffsetMs = -15000;
+  static const int maxEffectiveOffsetMs = 15000;
+
   const LyricsSettingsState({
     this.showTranslation = true,
     this.showTransliteration = true,
     this.lowPowerMode = false,
     this.offsetMs = 0,
+    this.globalOffsetMs = 0,
     this.activeTrackKey = '',
     this.targetLanguage = TranslationTargetLanguage.ja,
     this.autoTransliterate = true,
@@ -119,12 +169,22 @@ class LyricsSettingsState {
     this.prefsLoaded = false,
     this.providerOrder = kDefaultLyricsProviderOrder,
     this.disabledProviders = const {},
+    this.fontScale = 1.0,
+    this.fontWeight = LyricsFontWeightOption.themeDefault,
+    this.subtextScale = 1.0,
+    this.romanOnly = false,
   });
 
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+
+  /// 曲別のタイミング調整（ms、-10000〜+10000）。
   final int offsetMs;
+
+  /// 全体のタイミング調整（ms、-5000〜+5000）。
+  final int globalOffsetMs;
+
   final String activeTrackKey;
   final TranslationTargetLanguage targetLanguage;
   final bool autoTransliterate;
@@ -141,6 +201,27 @@ class LyricsSettingsState {
 
   /// 自動取得から除外する歌詞プロバイダ集合。
   final Set<LyricsProviderType> disabledProviders;
+
+  /// 歌詞の文字サイズ倍率（0.70〜1.50）。
+  final double fontScale;
+
+  /// 歌詞の字の太さ。
+  final LyricsFontWeightOption fontWeight;
+
+  /// 対訳・ローマ字の文字サイズ倍率（0.70〜1.50）。
+  final double subtextScale;
+
+  /// ローマ字歌詞のみ表示（[showTransliteration] が OFF の間は原文表示）。
+  final bool romanOnly;
+
+  /// 全体オフセットと曲別オフセットを合算した実効オフセット（ms）。
+  int get effectiveOffsetMs => (globalOffsetMs + offsetMs).clamp(
+    minEffectiveOffsetMs,
+    maxEffectiveOffsetMs,
+  );
+
+  /// 描画に適用されるローマ字のみ表示フラグ。
+  bool get effectiveRomanOnly => showTransliteration && romanOnly;
 
   /// 自動取得で試行する有効なプロバイダ一覧（設定順）。
   List<LyricsProviderType> get enabledProviders => [
@@ -162,6 +243,7 @@ class LyricsSettingsState {
     bool? showTransliteration,
     bool? lowPowerMode,
     int? offsetMs,
+    int? globalOffsetMs,
     String? activeTrackKey,
     TranslationTargetLanguage? targetLanguage,
     bool? autoTransliterate,
@@ -170,12 +252,17 @@ class LyricsSettingsState {
     bool? prefsLoaded,
     List<LyricsProviderType>? providerOrder,
     Set<LyricsProviderType>? disabledProviders,
+    double? fontScale,
+    LyricsFontWeightOption? fontWeight,
+    double? subtextScale,
+    bool? romanOnly,
   }) {
     return LyricsSettingsState(
       showTranslation: showTranslation ?? this.showTranslation,
       showTransliteration: showTransliteration ?? this.showTransliteration,
       lowPowerMode: lowPowerMode ?? this.lowPowerMode,
       offsetMs: offsetMs ?? this.offsetMs,
+      globalOffsetMs: globalOffsetMs ?? this.globalOffsetMs,
       activeTrackKey: activeTrackKey ?? this.activeTrackKey,
       targetLanguage: targetLanguage ?? this.targetLanguage,
       autoTransliterate: autoTransliterate ?? this.autoTransliterate,
@@ -187,6 +274,10 @@ class LyricsSettingsState {
       prefsLoaded: prefsLoaded ?? this.prefsLoaded,
       providerOrder: providerOrder ?? this.providerOrder,
       disabledProviders: disabledProviders ?? this.disabledProviders,
+      fontScale: fontScale ?? this.fontScale,
+      fontWeight: fontWeight ?? this.fontWeight,
+      subtextScale: subtextScale ?? this.subtextScale,
+      romanOnly: romanOnly ?? this.romanOnly,
     );
   }
 
@@ -199,6 +290,7 @@ class LyricsSettingsState {
           showTransliteration == other.showTransliteration &&
           lowPowerMode == other.lowPowerMode &&
           offsetMs == other.offsetMs &&
+          globalOffsetMs == other.globalOffsetMs &&
           activeTrackKey == other.activeTrackKey &&
           targetLanguage == other.targetLanguage &&
           autoTransliterate == other.autoTransliterate &&
@@ -206,7 +298,11 @@ class LyricsSettingsState {
           landscapeLayout == other.landscapeLayout &&
           prefsLoaded == other.prefsLoaded &&
           listEquals(providerOrder, other.providerOrder) &&
-          setEquals(disabledProviders, other.disabledProviders);
+          setEquals(disabledProviders, other.disabledProviders) &&
+          fontScale == other.fontScale &&
+          fontWeight == other.fontWeight &&
+          subtextScale == other.subtextScale &&
+          romanOnly == other.romanOnly;
 
   @override
   int get hashCode => Object.hash(
@@ -214,6 +310,7 @@ class LyricsSettingsState {
     showTransliteration,
     lowPowerMode,
     offsetMs,
+    globalOffsetMs,
     activeTrackKey,
     targetLanguage,
     autoTransliterate,
@@ -222,27 +319,61 @@ class LyricsSettingsState {
     prefsLoaded,
     Object.hashAll(providerOrder),
     Object.hashAllUnordered(disabledProviders),
+    fontScale,
+    fontWeight,
+    subtextScale,
+    romanOnly,
   );
 }
 
 class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
-  static const String _showTranslationKey = 'lyrics_pref_show_translation_v1';
-  static const String _showTranslitKey = 'lyrics_pref_show_translit_v1';
-  static const String _lowPowerKey = 'lyrics_pref_low_power_v1';
-  static const String _targetLangKey = 'lyrics_pref_target_lang_v1';
-  static const String _autoTranslitKey = 'lyrics_pref_auto_translit_v1';
-  static const String _perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
-  static const String _landscapeLayoutKey = 'lyrics_pref_landscape_layout_v1';
-  static const String _providerOrderKey = 'lyrics_pref_provider_order_v1';
-  static const String _disabledProvidersKey =
+  static const String showTranslationKey = 'lyrics_pref_show_translation_v1';
+  static const String showTranslitKey = 'lyrics_pref_show_translit_v1';
+  static const String lowPowerKey = 'lyrics_pref_low_power_v1';
+  static const String targetLangKey = 'lyrics_pref_target_lang_v1';
+  static const String autoTranslitKey = 'lyrics_pref_auto_translit_v1';
+  static const String perfOverlayKey = 'lyrics_pref_perf_overlay_v1';
+  static const String landscapeLayoutKey = 'lyrics_pref_landscape_layout_v1';
+  static const String providerOrderKey = 'lyrics_pref_provider_order_v1';
+  static const String disabledProvidersKey =
       'lyrics_pref_disabled_providers_v1';
+  static const String fontScaleKey = 'lyrics_pref_font_scale_v1';
+  static const String fontWeightKey = 'lyrics_pref_font_weight_v1';
+  static const String subtextScaleKey = 'lyrics_pref_subtext_scale_v1';
+  static const String romanOnlyKey = 'lyrics_pref_roman_only_v1';
+  static const String globalOffsetMsKey = 'lyrics_pref_global_offset_ms_v1';
 
   bool _mutatedProviderPrefs = false;
+  bool _mutatedDisplayPrefs = false;
 
   @override
   LyricsSettingsState build() {
     unawaited(_loadPrefs());
     return LyricsSettingsState(providerOrder: defaultLyricsProviderOrder());
+  }
+
+  double _readClampedDouble(
+    SharedPreferences prefs,
+    String key,
+    double fallback,
+    double min,
+    double max,
+  ) {
+    final value = prefs.getDouble(key);
+    if (value == null || value.isNaN || value.isInfinite) return fallback;
+    return value.clamp(min, max).toDouble();
+  }
+
+  int _readClampedInt(
+    SharedPreferences prefs,
+    String key,
+    int fallback,
+    int min,
+    int max,
+  ) {
+    final value = prefs.getInt(key);
+    if (value == null) return fallback;
+    return value.clamp(min, max);
   }
 
   List<LyricsProviderType> _decodeOrder(String? raw) {
@@ -284,34 +415,81 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     }
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefs({bool forceOverwrite = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
+      final savedFontScale = _readClampedDouble(
+        prefs,
+        fontScaleKey,
+        1.0,
+        LyricsSettingsState.minFontScale,
+        LyricsSettingsState.maxFontScale,
+      );
+      final savedSubtextScale = _readClampedDouble(
+        prefs,
+        subtextScaleKey,
+        1.0,
+        LyricsSettingsState.minSubtextScale,
+        LyricsSettingsState.maxSubtextScale,
+      );
+      final savedFontWeight = LyricsFontWeightOption.fromStorage(
+        prefs.getString(fontWeightKey),
+      );
+      final savedRomanOnly = prefs.getBool(romanOnlyKey) ?? false;
+      final savedGlobalOffset = _readClampedInt(
+        prefs,
+        globalOffsetMsKey,
+        0,
+        LyricsSettingsState.minGlobalOffsetMs,
+        LyricsSettingsState.maxGlobalOffsetMs,
+      );
       state = state.copyWith(
-        showTranslation:
-            prefs.getBool(_showTranslationKey) ?? state.showTranslation,
-        showTransliteration:
-            prefs.getBool(_showTranslitKey) ?? state.showTransliteration,
-        lowPowerMode: prefs.getBool(_lowPowerKey) ?? state.lowPowerMode,
-        targetLanguage: prefs.getString(_targetLangKey) != null
-            ? TranslationTargetLanguage.fromCode(
-                prefs.getString(_targetLangKey),
-              )
-            : state.targetLanguage,
-        autoTransliterate:
-            prefs.getBool(_autoTranslitKey) ?? state.autoTransliterate,
-        showPerformanceOverlay:
-            prefs.getBool(_perfOverlayKey) ?? state.showPerformanceOverlay,
-        // 読み込み前に切り替えられていたら、その値を優先する
-        landscapeLayout:
-            state.landscapeLayout ?? prefs.getBool(_landscapeLayoutKey),
-        providerOrder: _mutatedProviderPrefs
+        showTranslation: forceOverwrite
+            ? (prefs.getBool(showTranslationKey) ?? true)
+            : (prefs.getBool(showTranslationKey) ?? state.showTranslation),
+        showTransliteration: forceOverwrite
+            ? (prefs.getBool(showTranslitKey) ?? true)
+            : (prefs.getBool(showTranslitKey) ?? state.showTransliteration),
+        lowPowerMode: forceOverwrite
+            ? (prefs.getBool(lowPowerKey) ?? false)
+            : (prefs.getBool(lowPowerKey) ?? state.lowPowerMode),
+        targetLanguage: prefs.getString(targetLangKey) != null
+            ? TranslationTargetLanguage.fromCode(prefs.getString(targetLangKey))
+            : (forceOverwrite
+                  ? TranslationTargetLanguage.ja
+                  : state.targetLanguage),
+        autoTransliterate: forceOverwrite
+            ? (prefs.getBool(autoTranslitKey) ?? true)
+            : (prefs.getBool(autoTranslitKey) ?? state.autoTransliterate),
+        showPerformanceOverlay: forceOverwrite
+            ? (prefs.getBool(perfOverlayKey) ?? false)
+            : (prefs.getBool(perfOverlayKey) ?? state.showPerformanceOverlay),
+        // 読み込み前に切り替えられていたら、その値を優先する（強制再読込時は prefs を正とする）
+        landscapeLayout: forceOverwrite
+            ? prefs.getBool(landscapeLayoutKey)
+            : (state.landscapeLayout ?? prefs.getBool(landscapeLayoutKey)),
+        providerOrder: (!forceOverwrite && _mutatedProviderPrefs)
             ? state.providerOrder
-            : _decodeOrder(prefs.getString(_providerOrderKey)),
-        disabledProviders: _mutatedProviderPrefs
+            : _decodeOrder(prefs.getString(providerOrderKey)),
+        disabledProviders: (!forceOverwrite && _mutatedProviderPrefs)
             ? state.disabledProviders
-            : _decodeDisabled(prefs.getString(_disabledProvidersKey)),
+            : _decodeDisabled(prefs.getString(disabledProvidersKey)),
+        fontScale: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.fontScale
+            : savedFontScale,
+        fontWeight: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.fontWeight
+            : savedFontWeight,
+        subtextScale: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.subtextScale
+            : savedSubtextScale,
+        romanOnly: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.romanOnly
+            : savedRomanOnly,
+        globalOffsetMs: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.globalOffsetMs
+            : savedGlobalOffset,
         prefsLoaded: true,
       );
     } catch (_) {
@@ -321,6 +499,9 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     }
   }
 
+  /// 設定インポート後などに SharedPreferences から全設定を再読み込みする。
+  Future<void> reloadFromPrefs() => _loadPrefs(forceOverwrite: true);
+
   Future<void> _saveProviderPrefs(
     List<LyricsProviderType> order,
     Set<LyricsProviderType> disabled,
@@ -328,11 +509,11 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
-        _providerOrderKey,
+        providerOrderKey,
         jsonEncode([for (final p in order) p.name]),
       );
       await prefs.setString(
-        _disabledProvidersKey,
+        disabledProvidersKey,
         jsonEncode([for (final p in disabled) p.name]),
       );
     } catch (_) {}
@@ -413,19 +594,19 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   void toggleTranslation() {
     final next = !state.showTranslation;
     state = state.copyWith(showTranslation: next);
-    unawaited(_saveBool(_showTranslationKey, next));
+    unawaited(_saveBool(showTranslationKey, next));
   }
 
   void toggleTransliteration() {
     final next = !state.showTransliteration;
     state = state.copyWith(showTransliteration: next);
-    unawaited(_saveBool(_showTranslitKey, next));
+    unawaited(_saveBool(showTranslitKey, next));
   }
 
   void toggleLowPowerMode() {
     final next = !state.lowPowerMode;
     state = state.copyWith(lowPowerMode: next);
-    unawaited(_saveBool(_lowPowerKey, next));
+    unawaited(_saveBool(lowPowerKey, next));
   }
 
   Future<void> setTargetLanguage(TranslationTargetLanguage language) async {
@@ -433,27 +614,92 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     state = state.copyWith(targetLanguage: language);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_targetLangKey, language.code);
+      await prefs.setString(targetLangKey, language.code);
     } catch (_) {}
   }
 
   void toggleAutoTransliterate() {
     final next = !state.autoTransliterate;
     state = state.copyWith(autoTransliterate: next);
-    unawaited(_saveBool(_autoTranslitKey, next));
+    unawaited(_saveBool(autoTranslitKey, next));
   }
 
   void togglePerformanceOverlay() {
     final next = !state.showPerformanceOverlay;
     state = state.copyWith(showPerformanceOverlay: next);
-    unawaited(_saveBool(_perfOverlayKey, next));
+    unawaited(_saveBool(perfOverlayKey, next));
   }
 
   void setLandscapeLayout(bool value) {
     if (state.landscapeLayout == value) return;
     state = state.copyWith(landscapeLayout: value);
-    unawaited(_saveBool(_landscapeLayoutKey, value));
+    unawaited(_saveBool(landscapeLayoutKey, value));
   }
+
+  Future<void> setFontScale(double scale) async {
+    if (scale.isNaN || scale.isInfinite) return;
+    final clamped = ((scale * 20).round() / 20.0)
+        .clamp(
+          LyricsSettingsState.minFontScale,
+          LyricsSettingsState.maxFontScale,
+        )
+        .toDouble();
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(fontScale: clamped);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(fontScaleKey, clamped);
+    } catch (_) {}
+  }
+
+  Future<void> setFontWeight(LyricsFontWeightOption weight) async {
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(fontWeight: weight);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(fontWeightKey, weight.storageValue);
+    } catch (_) {}
+  }
+
+  Future<void> setSubtextScale(double scale) async {
+    if (scale.isNaN || scale.isInfinite) return;
+    final clamped = ((scale * 20).round() / 20.0)
+        .clamp(
+          LyricsSettingsState.minSubtextScale,
+          LyricsSettingsState.maxSubtextScale,
+        )
+        .toDouble();
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(subtextScale: clamped);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(subtextScaleKey, clamped);
+    } catch (_) {}
+  }
+
+  Future<void> setRomanOnly(bool value) async {
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(romanOnly: value);
+    await _saveBool(romanOnlyKey, value);
+  }
+
+  Future<void> setGlobalOffsetMs(int offsetMs) async {
+    final clamped = offsetMs.clamp(
+      LyricsSettingsState.minGlobalOffsetMs,
+      LyricsSettingsState.maxGlobalOffsetMs,
+    );
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(globalOffsetMs: clamped);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(globalOffsetMsKey, clamped);
+    } catch (_) {}
+  }
+
+  Future<void> adjustGlobalOffsetMs(int deltaMs) =>
+      setGlobalOffsetMs(state.globalOffsetMs + deltaMs);
+
+  Future<void> resetGlobalOffsetMs() => setGlobalOffsetMs(0);
 
   Future<void> loadOffsetForTrack(String trackKey) async {
     final normalized = trackKey.trim();

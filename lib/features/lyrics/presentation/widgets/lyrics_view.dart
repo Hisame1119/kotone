@@ -23,6 +23,11 @@ class LyricsView extends StatefulWidget {
     this.showTranslation = true,
     this.showTransliteration = true,
     this.lowPowerMode = false,
+    this.fontScale = 1.0,
+    this.mainFontWeight,
+    this.bgFontWeight,
+    this.subtextScale = 1.0,
+    this.romanOnly = false,
     this.controlsBottomInset = 24.0,
     this.onSeekToMs,
     this.onRetryFetch,
@@ -47,6 +52,11 @@ class LyricsView extends StatefulWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+  final double fontScale;
+  final FontWeight? mainFontWeight;
+  final FontWeight? bgFontWeight;
+  final double subtextScale;
+  final bool romanOnly;
   final double controlsBottomInset;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
@@ -131,8 +141,14 @@ class _LyricsViewState extends State<LyricsView> {
 
     if (oldWidget.showTranslation != widget.showTranslation ||
         oldWidget.showTransliteration != widget.showTransliteration ||
-        oldWidget.lowPowerMode != widget.lowPowerMode) {
+        oldWidget.lowPowerMode != widget.lowPowerMode ||
+        (oldWidget.fontScale - widget.fontScale).abs() > 0.001 ||
+        oldWidget.mainFontWeight != widget.mainFontWeight ||
+        oldWidget.bgFontWeight != widget.bgFontWeight ||
+        (oldWidget.subtextScale - widget.subtextScale).abs() > 0.001 ||
+        oldWidget.romanOnly != widget.romanOnly) {
       _clearLayoutCaches();
+      _measuredHeights.clear();
     }
 
     _recomputeSyncState(scrollIfNeeded: oldWidget.offsetMs != widget.offsetMs);
@@ -373,7 +389,7 @@ class _LyricsViewState extends State<LyricsView> {
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 500;
         final horizontalPad = isWide ? 28.0 : 18.0;
-        final fontSize = isWide ? 35.0 : 27.0;
+        final fontSize = (isWide ? 35.0 : 27.0) * widget.fontScale;
         final verticalTilePad = isWide ? 15.0 : 12.0;
         final contentWidth = (constraints.maxWidth - horizontalPad * 2).clamp(
           160.0,
@@ -652,6 +668,10 @@ class _LyricsViewState extends State<LyricsView> {
           showTransliteration: showTransliteration,
           baseAlpha: baseAlpha,
           enableGlow: enableGlow,
+          mainFontWeightOverride: widget.mainFontWeight,
+          bgFontWeightOverride: widget.bgFontWeight,
+          subtextScale: widget.subtextScale,
+          romanOnly: widget.romanOnly,
         )) {
       return existing;
     }
@@ -666,6 +686,10 @@ class _LyricsViewState extends State<LyricsView> {
       showTransliteration: showTransliteration,
       baseAlpha: baseAlpha,
       enableGlow: enableGlow,
+      mainFontWeightOverride: widget.mainFontWeight,
+      bgFontWeightOverride: widget.bgFontWeight,
+      subtextScale: widget.subtextScale,
+      romanOnly: widget.romanOnly,
     );
     _layoutCaches[lineIndex] = created;
     return created;
@@ -688,6 +712,12 @@ class _LyricsViewState extends State<LyricsView> {
           return _buildAttributionFooter(doc);
         }
         final line = doc.lines[index];
+        final translit = line.transliteration?.trim() ?? '';
+        final useRomanAsMain =
+            widget.showTransliteration &&
+            widget.romanOnly &&
+            translit.isNotEmpty;
+        final mainText = useRomanAsMain ? translit : line.text;
         final translation = line.translation?.trim() ?? '';
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -695,20 +725,34 @@ class _LyricsViewState extends State<LyricsView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                line.text,
+                mainText,
                 style: TextStyle(
-                  fontSize: 22,
+                  fontSize: 22 * widget.fontScale,
                   height: 1.42,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: widget.mainFontWeight ?? FontWeight.w600,
                   color: Colors.white.withValues(alpha: 0.88),
                 ),
               ),
+              if (widget.showTransliteration &&
+                  !useRomanAsMain &&
+                  translit.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  translit,
+                  style: TextStyle(
+                    fontSize: 13.5 * widget.subtextScale,
+                    height: 1.34,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white.withValues(alpha: 0.68),
+                  ),
+                ),
+              ],
               if (widget.showTranslation && translation.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
                   translation,
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 14.5 * widget.subtextScale,
                     height: 1.38,
                     fontWeight: FontWeight.w500,
                     color: Colors.white.withValues(alpha: 0.62),

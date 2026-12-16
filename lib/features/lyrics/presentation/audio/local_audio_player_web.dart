@@ -547,6 +547,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   }
 
   @override
+  void setPlaybackRate(double rate) {
+    if (_disposed || rate.isNaN || rate.isInfinite) return;
+    final clamped = rate.clamp(0.5, 2.0).toDouble();
+    _audio.playbackRate = clamped;
+    _audio.preservesPitch = true;
+  }
+
+  @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;

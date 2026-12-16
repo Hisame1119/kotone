@@ -30,7 +30,9 @@ import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
+import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
+import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -1021,6 +1023,21 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
+                      if (settings.globalOffsetMs != 0) ...[
+                        const SizedBox(height: 4),
+                        Center(
+                          child: Text(
+                            '全体 ${settings.globalOffsetMs >= 0 ? '+' : ''}${settings.globalOffsetMs} ms ＋ '
+                            'この曲 ${settings.offsetMs >= 0 ? '+' : ''}${settings.offsetMs} ms ＝ '
+                            '合計 ${settings.effectiveOffsetMs >= 0 ? '+' : ''}${settings.effectiveOffsetMs} ms',
+                            key: const Key('lyrics_offset_total_summary'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.white.withValues(alpha: 0.68),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
@@ -3985,10 +4002,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               child: LyricsView(
                 document: doc,
                 positionMsListenable: positionNotifier,
-                offsetMs: settings.offsetMs,
+                offsetMs: settings.effectiveOffsetMs,
                 showTranslation: settings.showTranslation,
                 showTransliteration: settings.showTransliteration,
                 lowPowerMode: settings.lowPowerMode,
+                fontScale: settings.fontScale,
+                mainFontWeight: settings.fontWeight.mainWeight,
+                bgFontWeight: settings.fontWeight.backgroundWeight,
+                subtextScale: settings.subtextScale,
+                romanOnly: settings.effectiveRomanOnly,
                 controlsBottomInset: controlsBottomInset,
                 onSeekToMs: (ms) {
                   // 操作UIが消えている間の歌詞タップは、まず操作UIを出すだけ。
@@ -4400,6 +4422,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Widget _buildBottomActionBar(PlayerOverlayController overlay) {
+    final speed = ref.watch(playbackSpeedProvider);
+    final hasCustomSpeed =
+        (speed - PlaybackSpeedNotifier.defaultSpeed).abs() > 0.001;
     return AnimatedBuilder(
       animation: _drawerController,
       builder: (context, _) {
@@ -4433,6 +4458,46 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               tooltip: '関連',
               active: isRelatedOpen,
               onPressed: () => _requestDrawer(1),
+            ),
+            Tooltip(
+              message: '再生速度（${formatPlaybackSpeed(speed)}）',
+              child: SizedBox(
+                height: 36,
+                child: InkResponse(
+                  key: const Key('player_speed_btn'),
+                  onTap: () => unawaited(showPlaybackSpeedSheet(context)),
+                  radius: 22,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: hasCustomSpeed
+                          ? Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                formatPlaybackSpeed(speed),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            )
+                          : Icon(
+                              Icons.speed_rounded,
+                              size: 24,
+                              color: Colors.white.withValues(alpha: 0.62),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ],
         );

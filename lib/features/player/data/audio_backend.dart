@@ -38,6 +38,8 @@ abstract class AudioBackend {
 
   Future<void> setVolume(double volume);
 
+  Future<void> setSpeed(double speed);
+
   Future<void> stop();
 
   Future<void> dispose();

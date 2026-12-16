@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -178,6 +179,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!enabled) _dropHistorySession();
     });
     ref.listen(autoplayProvider, (_, _) => _scheduleAutoplaySync());
+    ref.listen(hideExplicitProvider, (_, hide) {
+      if (hide && state.autoplayTracks.any((t) => t.isExplicit)) {
+        state = state.copyWith(
+          autoplayTracks: [
+            for (final t in state.autoplayTracks)
+              if (!t.isExplicit) t,
+          ],
+        );
+      }
+    });
     // キュー・再生位置・リピート・シャッフルが変わったら自動再生を見直す。
     listenSelf((prev, next) {
       if (prev == null ||
@@ -650,6 +661,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 「次に再生」として現在位置の直後に楽曲を挿入する。
   void enqueueNext(YtmTrack track) {
     if (!track.isPlayable) return;
+    if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
       return;
@@ -663,6 +675,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// キュー末尾に楽曲を追加する。
   void addToQueue(YtmTrack track) {
     if (!track.isPlayable) return;
+    if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
       return;
@@ -673,9 +686,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 「次に再生」として複数曲を、順番どおり現在位置の直後に挿入する。
   /// キューが空なら先頭から再生する。
   void enqueueNextAll(List<YtmTrack> tracks) {
+    final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable) t,
+        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {
@@ -690,9 +704,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// キュー末尾に複数曲を順番どおり追加する。キューが空なら先頭から再生する。
   void addAllToQueue(List<YtmTrack> tracks) {
+    final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable) t,
+        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {
@@ -843,6 +858,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (nextIndex == null) {
       _awaitingInitialPlayback = false;
       await _backend.pause();
+      if (ref.mounted &&
+          ref.read(hideExplicitProvider) &&
+          state.queue.any((t) => t.isExplicit)) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.paused,
+          errorMessage: '露骨な表現を含む曲をスキップしました',
+        );
+      }
       return;
     }
 
@@ -957,9 +980,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
         for (final t in state.queue) t.videoId,
         for (final t in state.autoplayTracks) t.videoId,
       };
+      final hideExplicit = ref.read(hideExplicitProvider);
       final added = [
         for (final t in result.queue)
-          if (t.isPlayable && exclude.add(t.videoId)) t,
+          if (t.isPlayable &&
+              (!hideExplicit || !t.isExplicit) &&
+              exclude.add(t.videoId))
+            t,
       ];
       state = state.copyWith(
         autoplayTracks: [
@@ -1871,12 +1898,23 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final len = state.queue.length;
     if (len == 0) return null;
 
-    final next = state.currentIndex + 1;
-    if (next < len) {
-      return next;
+    final hideExplicit = ref.read(hideExplicitProvider);
+    final allowWrap =
+        state.repeatMode == PlayerRepeatMode.all || !fromCompletion;
+
+    for (var i = state.currentIndex + 1; i < len; i++) {
+      if (!hideExplicit || !state.queue[i].isExplicit) {
+        return i;
+      }
     }
-    if (state.repeatMode == PlayerRepeatMode.all || !fromCompletion) {
-      return 0;
+    if (allowWrap) {
+      final upper = hideExplicit ? state.currentIndex : len;
+      for (var i = 0; i < upper && i < len; i++) {
+        if (!hideExplicit || !state.queue[i].isExplicit) {
+          return i;
+        }
+      }
+      if (!hideExplicit) return 0;
     }
     return null;
   }

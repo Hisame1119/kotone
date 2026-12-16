@@ -36,7 +36,7 @@ enum AppIconColor {
   final String label;
 }
 
-/// アプリアイコンの 1 バリエーション（4 デザイン × 7 色 = 28 種）。
+/// アプリアイコンの 1 バリエーション（5 デザイン × 7 色 = 35 種）。
 class AppIconVariant {
   const AppIconVariant({required this.style, required this.color});
 
@@ -177,7 +177,7 @@ final appIconServiceProvider = Provider<AppIconService>(
 );
 
 class AppIconNotifier extends Notifier<AppIconState> {
-  static const String _prefKey = 'app_icon_variant_v1';
+  static const String prefKey = 'app_icon_variant_v1';
   bool _hasUserSelected = false;
 
   @override
@@ -199,7 +199,7 @@ class AppIconNotifier extends Notifier<AppIconState> {
     } else {
       try {
         final prefs = await SharedPreferences.getInstance();
-        resolved = AppIconVariant.fromNativeName(prefs.getString(_prefKey));
+        resolved = AppIconVariant.fromNativeName(prefs.getString(prefKey));
       } catch (_) {}
       if (!ref.mounted) return;
     }
@@ -208,6 +208,37 @@ class AppIconNotifier extends Notifier<AppIconState> {
       isSupported: supported,
       currentVariant: _hasUserSelected ? state.currentVariant : resolved,
     );
+  }
+
+  /// 保存済み設定から現在のアイコン状態を再読み込みする（設定インポート後など）。
+  Future<void> reloadFromPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final resolved = AppIconVariant.fromNativeName(prefs.getString(prefKey));
+      if (!ref.mounted) return;
+      _hasUserSelected = true;
+      state = state.copyWith(currentVariant: resolved, clearError: true);
+    } catch (_) {}
+  }
+
+  /// 設定インポート時にアプリアイコンを反映する。
+  ///
+  /// 端末が動的アイコン切替に対応している場合はネイティブへ適用し、
+  /// 失敗時は [previousVariant] に相当する保存値との乖離を防ぐため false を返す。
+  Future<bool> applyImportedVariant(AppIconVariant variant) async {
+    final service = ref.read(appIconServiceProvider);
+    final supported = state.isSupported || await service.isSupported();
+    if (!ref.mounted) return false;
+    if (!supported) {
+      _hasUserSelected = true;
+      state = state.copyWith(
+        isSupported: false,
+        currentVariant: variant,
+        clearError: true,
+      );
+      return true;
+    }
+    return selectVariant(variant);
   }
 
   Future<bool> selectVariant(AppIconVariant variant) async {
@@ -249,9 +280,9 @@ class AppIconNotifier extends Notifier<AppIconState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (variant.isDefault) {
-        await prefs.remove(_prefKey);
+        await prefs.remove(prefKey);
       } else {
-        await prefs.setString(_prefKey, variant.id);
+        await prefs.setString(prefKey, variant.id);
       }
     } catch (_) {}
   }

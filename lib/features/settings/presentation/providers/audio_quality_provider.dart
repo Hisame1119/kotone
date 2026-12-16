@@ -14,7 +14,7 @@ enum AudioQuality {
 
 /// 音質設定の永続化プロバイダ。初期値は高音質。
 class AudioQualityNotifier extends Notifier<AudioQuality> {
-  static const String _key = 'audio_quality_v1';
+  static const String prefKey = 'audio_quality_v1';
 
   /// ユーザーが明示的に切り替えたか。初期読み込みが後から
   /// 上書きしないようにする。
@@ -52,15 +52,17 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
     return AudioQuality.high;
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefs({bool forceOverwrite = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
-      if (_userChanged) return;
-      final saved = prefs.getString(_key);
+      if (!forceOverwrite && _userChanged) return;
+      final saved = prefs.getString(prefKey);
       if (saved == AudioQuality.normal.name) {
         state = AudioQuality.normal;
       } else if (saved == AudioQuality.high.name) {
+        state = AudioQuality.high;
+      } else if (forceOverwrite) {
         state = AudioQuality.high;
       }
     } catch (_) {
@@ -70,6 +72,8 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
     }
   }
 
+  Future<void> reloadFromPrefs() => _loadPrefs(forceOverwrite: true);
+
   Future<void> setQuality(AudioQuality quality) async {
     _userChanged = true;
     // ユーザー切替は読み込み完了を待たずに実効値として扱う。
@@ -77,7 +81,7 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
     state = quality;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_key, quality.name);
+      await prefs.setString(prefKey, quality.name);
     } catch (_) {}
   }
 }

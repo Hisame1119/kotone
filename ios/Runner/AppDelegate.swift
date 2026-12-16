@@ -11,6 +11,16 @@ import WebKit
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
+  override func applicationDidEnterBackground(_ application: UIApplication) {
+    application.isIdleTimerDisabled = false
+    super.applicationDidEnterBackground(application)
+  }
+
+  override func applicationWillTerminate(_ application: UIApplication) {
+    application.isIdleTimerDisabled = false
+    super.applicationWillTerminate(application)
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
@@ -67,6 +77,23 @@ import WebKit
             let header = merged.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
             result(header)
           }
+        }
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    let keepScreenOnChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/keep_screen_on",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    keepScreenOnChannel.setMethodCallHandler { call, result in
+      if call.method == "setEnabled" {
+        let args = call.arguments as? [String: Any]
+        let enabled = args?["enabled"] as? Bool ?? false
+        DispatchQueue.main.async {
+          UIApplication.shared.isIdleTimerDisabled = enabled
+          result(nil)
         }
       } else {
         result(FlutterMethodNotImplemented)

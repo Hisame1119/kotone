@@ -20,6 +20,10 @@ class LyricsLineLayoutCache {
     required this.showTransliteration,
     required this.baseAlpha,
     required this.enableGlow,
+    this.mainFontWeightOverride,
+    this.bgFontWeightOverride,
+    this.subtextScale = 1.0,
+    this.romanOnly = false,
   }) {
     _build();
   }
@@ -32,6 +36,22 @@ class LyricsLineLayoutCache {
   final bool showTransliteration;
   final double baseAlpha;
   final bool enableGlow;
+  final FontWeight? mainFontWeightOverride;
+  final FontWeight? bgFontWeightOverride;
+  final double subtextScale;
+  final bool romanOnly;
+
+  /// このキャッシュで実際にメイン位置へ描画されているテキスト（テスト検証用）。
+  late final String displayedMainText;
+
+  /// このキャッシュで実際にメイン位置へ適用された字の太さ（テスト検証用）。
+  late final FontWeight effectiveMainWeight;
+
+  /// 対訳の実効フォントサイズ（対訳が無い場合は 0）。
+  double effectiveTranslationFontSize = 0;
+
+  /// ローマ字ピルの実効フォントサイズ（ピルが無い場合は 0）。
+  double get effectiveTranslitFontSize => _translitFontSize;
 
   static const double translitPillPaddingX = 12.0;
   static const double translitPillPaddingY = 4.5;
@@ -68,10 +88,25 @@ class LyricsLineLayoutCache {
     effectiveMainFontSize = line.isBackgroundVocal
         ? (fontSize * 0.74)
         : fontSize;
-    final mainWeight = line.isBackgroundVocal
+    final defaultMainWeight = line.isBackgroundVocal
         ? FontWeight.w600
         : FontWeight.w700;
+    final mainWeight = line.isBackgroundVocal
+        ? (bgFontWeightOverride ?? defaultMainWeight)
+        : (mainFontWeightOverride ?? defaultMainWeight);
+    effectiveMainWeight = mainWeight;
+    final bgVocalWeight = bgFontWeightOverride ?? FontWeight.w600;
     final letterSpacing = line.isBackgroundVocal ? -0.15 : -0.35;
+
+    final translitText = line.transliteration?.trim() ?? '';
+    final useRomanAsMain =
+        showTransliteration && romanOnly && translitText.isNotEmpty;
+    displayedMainText = useRomanAsMain ? translitText : line.text;
+    final mainSpans = useRomanAsMain
+        ? (line.hasTransliterationTiming
+              ? line.transliterationSpans
+              : const <LyricsSpan>[])
+        : line.spans;
 
     final dimStyle = TextStyle(
       fontSize: effectiveMainFontSize,
@@ -106,27 +141,27 @@ class LyricsLineLayoutCache {
     );
 
     _mainDimPainter = TextPainter(
-      text: TextSpan(text: line.text, style: dimStyle),
+      text: TextSpan(text: displayedMainText, style: dimStyle),
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
     )..layout(maxWidth: maxWidth);
 
     _mainLitPainter = TextPainter(
-      text: TextSpan(text: line.text, style: litStyle),
+      text: TextSpan(text: displayedMainText, style: litStyle),
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
     )..layout(maxWidth: maxWidth);
 
     _mainGlowPainter = TextPainter(
-      text: TextSpan(text: line.text, style: glowStyle),
+      text: TextSpan(text: displayedMainText, style: glowStyle),
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
     )..layout(maxWidth: maxWidth);
 
     _mainTrackLayout = _buildTimedTrackLayout(
       _mainDimPainter,
-      line.text,
-      line.spans,
+      displayedMainText,
+      mainSpans,
       dimStyle: dimStyle,
       litStyle: litStyle,
       glowStyle: glowStyle,
@@ -143,7 +178,7 @@ class LyricsLineLayoutCache {
       final bgDimStyle = TextStyle(
         fontSize: _bgFontSize,
         height: 1.30,
-        fontWeight: FontWeight.w600,
+        fontWeight: bgVocalWeight,
         letterSpacing: -0.15,
         color: Colors.white.withValues(
           alpha: (baseAlpha * 0.88).clamp(0.18, 0.78),
@@ -152,14 +187,14 @@ class LyricsLineLayoutCache {
       final bgLitStyle = TextStyle(
         fontSize: _bgFontSize,
         height: 1.30,
-        fontWeight: FontWeight.w600,
+        fontWeight: bgVocalWeight,
         letterSpacing: -0.15,
         color: Colors.white.withValues(alpha: 0.90),
       );
       final bgGlowStyle = TextStyle(
         fontSize: _bgFontSize,
         height: 1.30,
-        fontWeight: FontWeight.w600,
+        fontWeight: bgVocalWeight,
         letterSpacing: -0.15,
         color: Colors.white.withValues(alpha: 0.96),
         shadows: enableGlow
@@ -201,11 +236,11 @@ class LyricsLineLayoutCache {
       cursorY += _bgDimPainter!.height;
     }
 
-    final translitText = line.transliteration?.trim() ?? '';
-    if (showTransliteration && translitText.isNotEmpty) {
+    if (showTransliteration && !useRomanAsMain && translitText.isNotEmpty) {
       cursorY += 10;
       _translitTopOffset = cursorY;
-      _translitFontSize = (fontSize * 0.43).clamp(13.0, 16.5);
+      _translitFontSize = ((fontSize * 0.43).clamp(13.0, 16.5) * subtextScale)
+          .clamp(9.0, 28.0);
       final translitMaxWidth = math.max(
         40.0,
         maxWidth - translitPillPaddingX * 2,
@@ -282,7 +317,9 @@ class LyricsLineLayoutCache {
     if (showTranslation && translationText.isNotEmpty) {
       cursorY += 8;
       _translationTopOffset = cursorY;
-      final translationSize = (fontSize * 0.47).clamp(13.5, 18.5);
+      final translationSize =
+          ((fontSize * 0.47).clamp(13.5, 18.5) * subtextScale).clamp(9.5, 30.0);
+      effectiveTranslationFontSize = translationSize;
       _translationDimPainter = TextPainter(
         text: TextSpan(
           text: translationText,
@@ -476,6 +513,10 @@ class LyricsLineLayoutCache {
     required bool showTransliteration,
     required double baseAlpha,
     required bool enableGlow,
+    FontWeight? mainFontWeightOverride,
+    FontWeight? bgFontWeightOverride,
+    double subtextScale = 1.0,
+    bool romanOnly = false,
   }) {
     return this.line == line &&
         (this.maxWidth - maxWidth).abs() < 0.5 &&
@@ -484,7 +525,11 @@ class LyricsLineLayoutCache {
         this.showTranslation == showTranslation &&
         this.showTransliteration == showTransliteration &&
         (this.baseAlpha - baseAlpha).abs() < 0.01 &&
-        this.enableGlow == enableGlow;
+        this.enableGlow == enableGlow &&
+        this.mainFontWeightOverride == mainFontWeightOverride &&
+        this.bgFontWeightOverride == bgFontWeightOverride &&
+        (this.subtextScale - subtextScale).abs() < 0.005 &&
+        this.romanOnly == romanOnly;
   }
 
   void _disposeSpanList(List<_CachedSpanBoxes> list) {

@@ -71,6 +71,7 @@ class NativeAudioBackend implements AudioBackend {
   int _expectedDurationMs = 0;
   int _durationMs = 0;
   int _positionMs = 0;
+  double _playbackSpeed = 1.0;
   int _loadGeneration = 0;
   String? _fallbackUrl;
   YtmTrack? _fallbackTrack;
@@ -311,6 +312,8 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
       if (_disposed || generation != _loadGeneration) return;
+      await _applySpeedIfNeeded(handler);
+      if (_disposed || generation != _loadGeneration) return;
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -378,6 +381,8 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await handler.play();
       if (_disposed || generation != _loadGeneration) return;
+      await _applySpeedIfNeeded(handler);
+      if (_disposed || generation != _loadGeneration) return;
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -422,6 +427,8 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     final handler = await _ensureHandler();
     await handler.play();
+    if (_disposed) return;
+    await _applySpeedIfNeeded(handler);
   }
 
   @override
@@ -449,6 +456,22 @@ class NativeAudioBackend implements AudioBackend {
     final handler = _handler;
     if (handler != null) {
       await handler.setUserVolume(volume);
+    }
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    if (_disposed || speed.isNaN || speed.isInfinite) return;
+    _playbackSpeed = speed.clamp(0.5, 2.0).toDouble();
+    final handler = _handler;
+    if (handler != null) {
+      await handler.player.setSpeed(_playbackSpeed);
+    }
+  }
+
+  Future<void> _applySpeedIfNeeded(_YtmAudioServiceHandler handler) async {
+    if ((handler.player.speed - _playbackSpeed).abs() > 0.001) {
+      await handler.player.setSpeed(_playbackSpeed);
     }
   }
 
