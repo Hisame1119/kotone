@@ -1,7 +1,6 @@
 /target
 
 installer/Output/
-.claude/
 
 server/target/
 server/smoke/target/
