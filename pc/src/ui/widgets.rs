@@ -2975,27 +2975,37 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
     remote_shown_with(ui, url, rect, radius, tint, |_| uv)
 }
 
+/// Alpha curve for remote thumbnails fading in after loading: brisk 80 ms with a 0.15 base so images appear immediately without harsh popping.
+fn thumbnail_fade_alpha(elapsed_secs: f64, fade_secs: f64, anim_off: bool) -> f32 {
+    if anim_off || fade_secs <= 0.0 || elapsed_secs >= fade_secs {
+        return 1.0;
+    }
+    let t = (elapsed_secs / fade_secs).clamp(0.0, 1.0) as f32;
+    0.15 + 0.85 * theme::ease_out(t)
+}
+
 fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
-    let fade = 0.22 / f64::from(theme::anim_speed());
+    let anim_off = theme::anim_off();
+    let fade = 0.08 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
     let id = egui::Id::unique(("img-fade", url));
     match egui::Image::new(url).load_for_size(ctx, rect.size()) {
         Ok(egui::load::TexturePoll::Ready { texture }) => {
             // Fade only what was seen loading; Some(None) = waiting, Some(Some(t)) = fading since t.
-            let a = match ctx.data(|d| d.get_temp::<Option<f64>>(id)) {
-                Some(Some(t0)) if now - t0 < fade => ((now - t0) / fade) as f32,
+            let alpha = match ctx.data(|d| d.get_temp::<Option<f64>>(id)) {
+                Some(Some(t0)) if now - t0 < fade => thumbnail_fade_alpha(now - t0, fade, anim_off),
                 Some(None) => {
                     ctx.data_mut(|d| d.insert_temp(id, Some(now)));
-                    0.0
+                    thumbnail_fade_alpha(0.0, fade, anim_off)
                 }
                 _ => 1.0,
             };
-            if a < 1.0 {
+            if alpha < 1.0 {
                 ctx.request_repaint();
             }
             let uv = uv_for(texture.size);
-            let tint = tint.gamma_multiply(theme::ease_out(a));
+            let tint = tint.gamma_multiply(alpha);
             if crate::preset::active().app.squircle && radius >= 6.0 {
                 paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
             } else {
@@ -3005,7 +3015,7 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
             shimmer_band(ui, rect, radius, now);
-            ctx.request_repaint_after(std::time::Duration::from_millis(66));
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
         // A failed image keeps its plain placeholder.
         Err(_) => return false,
@@ -4292,5 +4302,17 @@ mod artist_column_tests {
         for x in xs {
             assert_eq!(click_at(x, false), (false, true), "at {x}");
         }
+    }
+
+    #[test]
+    fn thumbnail_fade_alpha_starts_visible_and_finishes_in_80ms() {
+        let a0 = super::thumbnail_fade_alpha(0.0, 0.08, false);
+        let amid = super::thumbnail_fade_alpha(0.04, 0.08, false);
+        let a1 = super::thumbnail_fade_alpha(0.08, 0.08, false);
+        assert!((a0 - 0.15).abs() < 1e-5, "a0={a0}");
+        assert!(amid > a0 && amid < 1.0, "amid={amid}");
+        assert!((a1 - 1.0).abs() < 1e-5, "a1={a1}");
+        assert_eq!(super::thumbnail_fade_alpha(0.0, 0.08, true), 1.0);
+        assert_eq!(super::thumbnail_fade_alpha(0.0, 0.0, false), 1.0);
     }
 }

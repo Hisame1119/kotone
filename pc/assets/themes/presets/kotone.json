@@ -54,6 +54,8 @@
     "artist_px": 14.5,
     "title_max_px": 460,
     "integrated_controls": true,
+    "integrated_idle_secs": 3.0,
+    "cursor_swipe": true,
     "header_autohide": true
   },
   "chrome": {
@@ -61,8 +63,8 @@
     "bar_layout": "song_middle",
     "bar_height": 70,
     "bar_radius": 16,
-    "bar_margin": [24, 14],
-    "bar_max_px": 1440,
+    "bar_margin": [32, 14],
+    "bar_max_px": 880,
     "bar_color": "#141418",
     "bar_border_alpha": 0.14,
     "bar_shadow": [6, 28, 0.48],
@@ -79,7 +81,8 @@
     "volume_on_hover": true,
     "volume_hover_inline": true,
     "hide_dislike": true,
-    "hide_bar_in_np": true
+    "hide_bar_in_np": true,
+    "bar_disable_swipe": true
   },
   "app": {
     "font": "Inter",
@@ -108,6 +111,10 @@
     "header_gradient": [0.5, 0],
     "np_open_secs": 0.58,
     "glass": { "bar": [24, 1, 1], "top_bar": [8, 1, 1], "menu": [28, 1, 1], "search_drop": [28, 1, 1], "toast": [28, 1, 1], "dialog": [28, 1, 1] },
-    "ui_fade_secs": 0.4
+    "ui_fade_secs": 0.4,
+    "settings_in_topbar": true,
+    "sidebar_under_bar": true,
+    "account_menu": true,
+    "responsive_mobile": true
   }
 }

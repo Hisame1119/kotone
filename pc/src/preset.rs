@@ -1036,6 +1036,10 @@ pub struct NowPlayingStyle {
     pub fullscreen_title_card: Option<TitleCard>,
     /// Integrated two-column player layout: full transport, seek, volume and tab toggles under the cover, lyrics toolbar over the right pane.
     pub integrated_controls: bool,
+    /// Seconds of inactivity while playing before the integrated player fades controls out (0 = disabled).
+    pub integrated_idle_secs: f32,
+    /// Enable mouse left-drag swipe-down to close and horizontal artwork drag to skip tracks.
+    pub cursor_swipe: bool,
 }
 
 impl NowPlayingStyle {
@@ -1108,7 +1112,7 @@ pub struct TitleCard {
 
 impl Default for NowPlayingStyle {
     fn default() -> Self {
-        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: false, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None, integrated_controls: false }
+        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: false, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None, integrated_controls: false, integrated_idle_secs: 0.0, cursor_swipe: false }
     }
 }
 
@@ -1266,6 +1270,8 @@ pub struct Chrome {
     pub volume_hover_inline: bool,
     /// Tuck the bottom player bar away while now playing is open.
     pub hide_bar_in_np: bool,
+    /// Disable drag/swipe gestures on the bottom player bar (click-only transition).
+    pub bar_disable_swipe: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Deserialize)]
@@ -1365,6 +1371,7 @@ impl Default for Chrome {
             hide_dislike: false,
             volume_hover_inline: false,
             hide_bar_in_np: false,
+            bar_disable_swipe: false,
         }
     }
 }
@@ -1538,6 +1545,14 @@ pub struct AppStyle {
     pub top_songs_cols: u32,
     /// The theme's own icons, by name: home, explore, library, previous, next, up_next, lyrics, song, video.
     pub icons: std::collections::HashMap<String, VectorIcon>,
+    /// Move Settings out of the left sidebar into the top-right bar next to the account icon.
+    pub settings_in_topbar: bool,
+    /// Extend the left sidebar to the window's bottom edge and overlay the floating player bar above it.
+    pub sidebar_under_bar: bool,
+    /// Turn the top-right account icon into a dropdown menu and slim down the signed-out sidebar prompt.
+    pub account_menu: bool,
+    /// Enable staged responsive layout down to 360pt mobile width (icon rail -> bottom nav + compact player).
+    pub responsive_mobile: bool,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -2023,6 +2038,10 @@ impl Default for AppStyle {
             queue_look: QueueLook::default(),
             top_songs_cols: 1,
             icons: Default::default(),
+            settings_in_topbar: false,
+            sidebar_under_bar: false,
+            account_menu: false,
+            responsive_mobile: false,
         }
     }
 }
@@ -2476,6 +2495,7 @@ pub fn sanitize(p: &mut Preset) -> usize {
     n.fullscreen_text_px.iter_mut().flatten().for_each(|px| fix.range(px, 1.0, 400.0, 16.0));
     fix.range(&mut n.no_lyrics.rem, 0.1, 40.0, d.now_playing.no_lyrics.rem);
     fix.range(&mut n.cover_play_px, 1.0, 1000.0, d.now_playing.cover_play_px);
+    fix.range(&mut n.integrated_idle_secs, 0.0, 60.0, d.now_playing.integrated_idle_secs);
 
     let c = &mut p.chrome;
     fix.range(&mut c.bar_title_px, 1.0, 400.0, d.chrome.bar_title_px);
@@ -2842,5 +2862,52 @@ mod tests {
         assert!(dir.join("test-load-broken.json").is_file());
         assert!(remove(&dir, "test-load-good"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn kotone_ui_fields_round_trip_and_other_presets_keep_defaults() {
+        let kotone = get("kotone");
+        assert_eq!(kotone.chrome.bar_max_px, Some(880.0));
+        assert_eq!(kotone.chrome.bar_margin, [32.0, 14.0]);
+        assert!(kotone.chrome.bar_disable_swipe);
+        assert!((kotone.now_playing.integrated_idle_secs - 3.0).abs() < 1e-6);
+        assert!(kotone.now_playing.cursor_swipe);
+        assert!(kotone.app.settings_in_topbar);
+        assert!(kotone.app.sidebar_under_bar);
+        assert!(kotone.app.account_menu);
+        assert!(kotone.app.responsive_mobile);
+
+        for p in all() {
+            if p.id == "kotone" {
+                continue;
+            }
+            assert!(!p.chrome.bar_disable_swipe, "{} should keep bar_disable_swipe=false", p.id);
+            assert_eq!(p.now_playing.integrated_idle_secs, 0.0, "{} should keep integrated_idle_secs=0.0", p.id);
+            assert!(!p.now_playing.cursor_swipe, "{} should keep cursor_swipe=false", p.id);
+            assert!(!p.app.settings_in_topbar, "{} should keep settings_in_topbar=false", p.id);
+            assert!(!p.app.sidebar_under_bar, "{} should keep sidebar_under_bar=false", p.id);
+            assert!(!p.app.account_menu, "{} should keep account_menu=false", p.id);
+            assert!(!p.app.responsive_mobile, "{} should keep responsive_mobile=false", p.id);
+        }
+
+        let custom = parse(r#"{
+            "id": "test-rt",
+            "name": "RT",
+            "chrome": { "bar_disable_swipe": true },
+            "now_playing": { "integrated_idle_secs": 4.5, "cursor_swipe": true },
+            "app": {
+                "settings_in_topbar": true,
+                "sidebar_under_bar": true,
+                "account_menu": true,
+                "responsive_mobile": true
+            }
+        }"#).expect("valid custom preset JSON");
+        assert!(custom.chrome.bar_disable_swipe);
+        assert!((custom.now_playing.integrated_idle_secs - 4.5).abs() < 1e-6);
+        assert!(custom.now_playing.cursor_swipe);
+        assert!(custom.app.settings_in_topbar);
+        assert!(custom.app.sidebar_under_bar);
+        assert!(custom.app.account_menu);
+        assert!(custom.app.responsive_mobile);
     }
 }

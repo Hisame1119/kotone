@@ -86,6 +86,12 @@ use crossbeam_channel::unbounded;
 /// Window size on first launch, and the smallest it may be (points).
 pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
 pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
+/// Minimum window size for themes with `responsive_mobile` enabled (allows narrow tiling & mobile layout).
+pub const COMPACT_MIN_SIZE: [f32; 2] = [360.0, 480.0];
+
+pub fn effective_min_size(responsive_mobile: bool) -> [f32; 2] {
+    if responsive_mobile { COMPACT_MIN_SIZE } else { MIN_SIZE }
+}
 
 fn main() -> eframe::Result {
     // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
@@ -162,7 +168,7 @@ fn main() -> eframe::Result {
         .with_title("Kotone")
         .with_app_id("kotone")
         .with_inner_size(DEFAULT_SIZE)
-        .with_min_inner_size(MIN_SIZE)
+        .with_min_inner_size(ui::initial_min_size(&data_dir()))
         // Windows, and Linux where the desktop draws none: the app draws its own title
         // bar (see `ui::titlebar`).
         .with_decorations(!ui::custom_titlebar())

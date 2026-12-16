@@ -175,7 +175,25 @@ pub fn set_classic(ctx: &egui::Context, on: bool) {
 }
 
 fn classic(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-classic")).unwrap_or(false))
+    ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-classic")).unwrap_or(true))
+}
+
+/// Compact responsive width (360..640pt): classic window buttons shrink to a 32pt strip so
+/// `top_bar` can sit directly underneath across the full window width.
+pub fn set_compact(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("titlebar-compact"), on));
+}
+
+fn compact(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-compact")).unwrap_or(false))
+}
+
+pub fn classic_compact(ctx: &egui::Context) -> bool {
+    custom() && shown(ctx) && classic(ctx) && compact(ctx)
+}
+
+fn classic_height(ctx: &egui::Context) -> f32 {
+    if compact(ctx) { 32.0 } else { HEIGHT }
 }
 
 fn maximized(ctx: &egui::Context) -> bool {
@@ -295,11 +313,11 @@ pub fn notch_shown(ctx: &egui::Context) -> bool {
     custom() && shown(ctx) && !classic(ctx)
 }
 
-/// The classic window buttons' corner, the title bar's full height.
+/// The classic window buttons' corner, the title bar's full height (32pt in Compact mode).
 fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     (custom() && shown(ctx)).then(|| {
         let screen = ctx.content_rect();
-        Rect::from_min_size(pos2(screen.right() - 3.0 * CLASSIC_BUTTON_W, screen.top()), vec2(3.0 * CLASSIC_BUTTON_W, HEIGHT))
+        Rect::from_min_size(pos2(screen.right() - 3.0 * CLASSIC_BUTTON_W, screen.top()), vec2(3.0 * CLASSIC_BUTTON_W, classic_height(ctx)))
     })
 }
 
@@ -381,7 +399,9 @@ pub fn top_margin(normal: i8, row: f32) -> i8 {
 
 /// How much of `row` (a strip along the top) the window buttons cover from its right.
 fn overlap(ctx: &egui::Context, row: Rect) -> f32 {
-    buttons_rect(ctx).map_or(0.0, |b| (row.right() - b.left()).max(0.0))
+    buttons_rect(ctx).map_or(0.0, |b| {
+        if row.top() < b.bottom() && row.bottom() > b.top() { (row.right() - b.left()).max(0.0) } else { 0.0 }
+    })
 }
 
 /// The space to leave at the right of a row along the top: `normal`, or beside the
@@ -631,9 +651,10 @@ pub fn window_buttons(ctx: &egui::Context) {
 fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
+    let ch = classic_height(ctx);
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
-            let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
+            let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, ch));
             // Close reaches the window's right edge, so the pointer thrown into the corner
             // while maximized still clicks it.
             let hit = if kind == Kind::Close { r.with_max_x(ctx.content_rect().right()) } else { r };
@@ -876,7 +897,7 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
         (Some("menu"), _) => Strip::SystemMenu,
         (_, Some("0")) => Strip::Nothing,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
-        _ if windhawk && fix != Some("off") => Strip::Caption,
+        _ if windhawk && fix != Some("off") => Strip::SystemMenu,
         _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
         _ => Strip::Nothing,
     }
@@ -1583,10 +1604,11 @@ mod tests {
     }
 
     /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.
+    /// Stripping `SystemMenu` keeps `WS_CAPTION` intact for tiling window managers (`komorebi` etc.).
     #[test]
     fn windhawk_drops_the_caption_and_the_fix_can_be_tried_anywhere() {
         use super::{Strip, strip};
-        assert_eq!(strip(None, None, true, None), Strip::Caption);
+        assert_eq!(strip(None, None, true, None), Strip::SystemMenu);
         assert_eq!(strip(None, None, true, Some("off")), Strip::Nothing);
         assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Caption);
         assert_eq!(strip(None, Some("0"), true, None), Strip::Nothing);
@@ -1735,5 +1757,24 @@ mod tap_tests {
         let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
         assert!(!started_drag);
         assert!(!under_dragged);
+    }
+
+    #[test]
+    fn right_gap_ignores_rows_below_compact_classic_buttons() {
+        let ctx = egui::Context::default();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 780.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |_ui| {
+            super::set_classic(&ctx, true);
+            super::set_compact(&ctx, true);
+            // A row at y = 36..70 sits below the 32pt classic button strip, so it should not reserve 138pt.
+            let below = Rect::from_min_size(pos2(14.0, 36.0), vec2(332.0, 34.0));
+            assert_eq!(super::right_gap(&ctx, below, 14.0), 14.0);
+            // A row inside y = 0..32 still reserves space for the classic buttons when custom titlebar is active.
+            let inline = Rect::from_min_size(pos2(14.0, 4.0), vec2(332.0, 28.0));
+            if super::custom() {
+                assert!(super::right_gap(&ctx, inline, 14.0) > 100.0);
+            }
+        });
+        out.textures_delta.clear();
     }
 }

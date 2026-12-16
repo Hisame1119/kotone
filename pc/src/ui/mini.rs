@@ -447,8 +447,8 @@ fn centered(area: Rect, size: Vec2, frame: Vec2, scale: f32, zoom: f32) -> Place
 }
 
 /// Below the full window's minimum size (points), with a little slack for rounding.
-fn too_small(size: Vec2) -> bool {
-    size.x < crate::MIN_SIZE[0] - 1.0 || size.y < crate::MIN_SIZE[1] - 1.0
+fn too_small(size: Vec2, min: [f32; 2]) -> bool {
+    size.x < min[0] - 1.0 || size.y < min[1] - 1.0
 }
 
 /// The frame around the window's inside (points).
@@ -621,6 +621,8 @@ pub struct Mini {
     cloaked: bool,
     /// The scale the size limits were last sent at: winit keeps them in pixels.
     limits_scale: Option<f32>,
+    /// Minimum full-window size (points) for the active theme (`COMPACT_MIN_SIZE` or `MIN_SIZE`).
+    min_size: [f32; 2],
     screens: Screens,
     /// The full window's normal place after coming back maximized, until it's restored down.
     restored_max: Option<Place>,
@@ -715,6 +717,7 @@ impl Mini {
             shown_at: f64::NEG_INFINITY,
             cloaked: false,
             limits_scale: None,
+            min_size: crate::MIN_SIZE,
             screens: SYSTEM,
             restored_max: None,
             shape: None,
@@ -733,6 +736,19 @@ impl Mini {
             small: None,
             repaired: None,
         }
+    }
+
+    /// Update the active theme's full-window minimum size and apply it to the viewport when in full mode.
+    pub fn set_min_size(&mut self, ctx: &egui::Context, min: [f32; 2]) {
+        self.min_size = min;
+        if !self.on && self.switch.is_none() {
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(min)));
+        }
+    }
+
+    /// Set the initial full-window minimum size before the first frame runs.
+    pub fn set_initial_min_size(&mut self, min: [f32; 2]) {
+        self.min_size = min;
     }
 
     pub(super) fn cover_changed(&mut self) {
@@ -1297,10 +1313,10 @@ impl Mini {
     /// own, when a window maximized from the strip is restored down) is never kept: the
     /// default size, fitted to the monitor and centered on it, instead.
     fn full_place(&self, p: Place, frame: Vec2) -> Place {
-        if !too_small(p.size()) {
+        if !too_small(p.size(), self.min_size) {
             return p;
         }
-        let min = Vec2::from(crate::MIN_SIZE);
+        let min = Vec2::from(self.min_size);
         // Test runs stay off-screen, where they are.
         match (self.screens.work_area)().filter(|_| std::env::var_os("YTM_BACKGROUND").is_none()) {
             Some(area) => {
@@ -1321,7 +1337,7 @@ impl Mini {
             }
             return;
         }
-        if self.repaired.is_none() && !too_small(ctx.content_rect().size()) {
+        if self.repaired.is_none() && !too_small(ctx.content_rect().size(), self.min_size) {
             return;
         }
         self.repaired = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
@@ -1333,7 +1349,7 @@ impl Mini {
     /// size to hold a moment: at launch, a saved one too small is already being reset.
     fn grow_full(&mut self, ctx: &egui::Context, now: f64) {
         let size = ctx.content_rect().size();
-        if !too_small(size) {
+        if !too_small(size, self.min_size) {
             self.small = None;
             return;
         }
@@ -1354,7 +1370,7 @@ impl Mini {
             }
         }
         self.small = Some((size, now, true));
-        let target = size.max(Vec2::from(crate::MIN_SIZE));
+        let target = size.max(Vec2::from(self.min_size));
         log::info!("full window {size:?} is below the minimum size; growing to {target:?}");
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(target));
         // Test runs stay off-screen, where they are.
@@ -1476,7 +1492,7 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(self.min_size)));
         }
         self.limits_scale = Some(ctx.pixels_per_point());
     }
@@ -3218,6 +3234,10 @@ mod tests {
         assert_eq!(m.full_window(), Some(ok.eframe_window(true)));
         m.restored_max = Some(strip);
         assert_eq!(m.full_window(), Some(strip.eframe_window(true)));
+        // With responsive compact min size enabled, narrow tiled widths (>= 360) are kept intact.
+        m.min_size = crate::COMPACT_MIN_SIZE;
+        let narrow = Place { w: 420.0, h: 780.0, ..ok };
+        assert_eq!(m.full_place(narrow, Vec2::ZERO), narrow);
     }
 
     #[test]

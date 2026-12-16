@@ -47,7 +47,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
-        ui.set_max_width((ui.available_width() - 20.0).max(0.0));
+        let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
+        ui.set_max_width((ui.available_width() - right_pad).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
         // Choosing a match for a transferred song follows onto every page but the
         // transfer's own, so hunting the right version never looks like it lost the pick.
@@ -2102,24 +2103,60 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// Tabs shown in the Library horizontal tab bar: Downloads promoted ahead of Uploads, History moved to the header icon.
+pub(super) fn library_tabs(show_podcasts: bool) -> Vec<LibTab> {
+    let mut tabs = vec![
+        LibTab::Playlists,
+        LibTab::Saved,
+        LibTab::Songs,
+        LibTab::Albums,
+        LibTab::Artists,
+        LibTab::Downloads,
+    ];
+    if show_podcasts {
+        tabs.push(LibTab::Podcasts);
+    }
+    tabs.push(LibTab::Uploads);
+    tabs
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
-    page_title(ui, tr!("nav-library"));
-    ui.add_space(12.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let podcasts = app.show_podcasts;
-        for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
-            if chip(ui, t.label(), tab == t).clicked() {
-                // Tabs swap in place (no history entry); the current one refreshes.
-                if tab == t {
+    ui.horizontal(|ui| {
+        page_title(ui, tr!("nav-library"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let active = tab == LibTab::History;
+            let resp = widgets::icon_button(ui, icon::HISTORY, 19.0, tr!("nav-history"), active)
+                .on_hover_text(tr!("nav-history"));
+            if resp.clicked() {
+                if active {
                     app.refresh();
                 } else {
-                    app.page = Page::Library(t);
+                    app.page = Page::Library(LibTab::History);
                     app.page_loaded();
                 }
             }
-        }
+        });
     });
+    ui.add_space(12.0);
+    egui::ScrollArea::horizontal()
+        .id_salt("library-tabs")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                for t in library_tabs(app.show_podcasts) {
+                    if chip(ui, t.label(), tab == t).clicked() {
+                        // Tabs swap in place (no history entry); the current one refreshes.
+                        if tab == t {
+                            app.refresh();
+                        } else {
+                            app.page = Page::Library(t);
+                            app.page_loaded();
+                        }
+                    }
+                }
+            });
+        });
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
@@ -2134,14 +2171,20 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
     let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
+        let avail = ui.available_width();
+        let (gap_x, card_w) = if avail < 440.0 {
+            (12.0, ((avail - 12.0) / 2.0).clamp(130.0, CARD))
+        } else {
+            (20.0, CARD)
+        };
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+            ui.spacing_mut().item_spacing = vec2(gap_x, 18.0);
             for (k, &i) in order.iter().enumerate() {
                 let pin = side.map(|(pinned, hidden)| {
                     let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
                     widgets::Side { pinned: has(pinned), hidden: has(hidden) }
                 });
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], card_w, false, pin, acts));
             }
         });
     };
@@ -6564,5 +6607,16 @@ mod pinned_device_tests {
         assert_eq!(ids(Some(&(Destination::Local(Some("b".into())), "USB Headset".into()))), ["a", "c"]);
         // A pin on something that isn't a listed card hides nothing.
         assert_eq!(ids(Some(&(Destination::Local(None), String::new()))), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn library_tabs_promotes_downloads_and_excludes_history() {
+        use super::super::LibTab;
+        let without = super::library_tabs(false);
+        assert_eq!(without, vec![LibTab::Playlists, LibTab::Saved, LibTab::Songs, LibTab::Albums, LibTab::Artists, LibTab::Downloads, LibTab::Uploads]);
+        assert!(!without.contains(&LibTab::History));
+        let with = super::library_tabs(true);
+        assert_eq!(with, vec![LibTab::Playlists, LibTab::Saved, LibTab::Songs, LibTab::Albums, LibTab::Artists, LibTab::Downloads, LibTab::Podcasts, LibTab::Uploads]);
+        assert!(!with.contains(&LibTab::History));
     }
 }
