@@ -852,6 +852,8 @@ pub struct CoverStyle {
     pub disc_slide_secs: f32,
     /// Dims this much while the pointer is over it, on top of the theme's brightness.
     pub hover_dim: f32,
+    /// Opening and closing now playing flies the thumbnail between the player bar and the cover.
+    pub hero_transition: bool,
 }
 
 /// `@media (fullscreen)` rules on the cover.
@@ -936,6 +938,7 @@ impl Default for CoverStyle {
             padding: [0.0, 0.0],
             disc_slide_secs: 0.0,
             hover_dim: 0.28,
+            hero_transition: false,
         }
     }
 }
@@ -1031,6 +1034,8 @@ pub struct NowPlayingStyle {
     pub fullscreen_text_px: Option<[f32; 2]>,
     /// `title_card` in full screen, in place of the usual.
     pub fullscreen_title_card: Option<TitleCard>,
+    /// Integrated two-column player layout: full transport, seek, volume and tab toggles under the cover, lyrics toolbar over the right pane.
+    pub integrated_controls: bool,
 }
 
 impl NowPlayingStyle {
@@ -1103,7 +1108,7 @@ pub struct TitleCard {
 
 impl Default for NowPlayingStyle {
     fn default() -> Self {
-        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: false, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None }
+        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: false, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None, integrated_controls: false }
     }
 }
 
@@ -1255,6 +1260,12 @@ pub struct Chrome {
     pub marquee_secs: Option<f32>,
     /// The transport moved along the bar, as a fraction of its width.
     pub transport_shift_frac: f32,
+    /// Hide the thumbs-down (dislike) button on the player bar.
+    pub hide_dislike: bool,
+    /// With `volume_on_hover`, expand the volume slider horizontally inline instead of as a popup above.
+    pub volume_hover_inline: bool,
+    /// Tuck the bottom player bar away while now playing is open.
+    pub hide_bar_in_np: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Default, Deserialize)]
@@ -1351,6 +1362,9 @@ impl Default for Chrome {
             progress_thumb_pill: None,
             marquee_secs: None,
             transport_shift_frac: 0.0,
+            hide_dislike: false,
+            volume_hover_inline: false,
+            hide_bar_in_np: false,
         }
     }
 }

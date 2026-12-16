@@ -24,9 +24,26 @@ pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
 }
 
+/// Target rect, corner radius, and texture pixel size recorded by Now playing's cover
+/// so `cover.hero_transition` can fly the thumbnail smoothly between the bar and Now playing.
+fn set_hero_target(ctx: &egui::Context, rect: Rect, radius: f32, px: u32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-art-hero-rect"), (rect, radius, px)));
+}
+
+fn hero_target(ctx: &egui::Context) -> Option<(Rect, f32, u32)> {
+    ctx.data(|d| d.get_temp::<(Rect, f32, u32)>(egui::Id::unique("np-art-hero-rect")))
+}
+
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
-    let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
+    let look = app.look();
+    let open = app.np_open && app.current().is_some();
+    let linear = ctx.animate_bool_with_time(egui::Id::unique("np-open"), open, look.app.np_open_secs * theme::speed());
+    let t = if look.cover.hero_transition {
+        theme::ease_in_out(linear)
+    } else {
+        theme::anim_bool_timed(ctx, "np-open", open, look.app.np_open_secs).min(1.0)
+    };
     if t <= 0.001 {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         app.drop_cover_clip(now);
@@ -38,16 +55,21 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let screen = ctx.content_rect();
-    // One sheet the size of the window, coming up from its bottom edge. The player bar
-    // stays over it (on its own layer, above this one), so it slides up behind the bar,
-    // and around a floating bar it shows the whole way.
-    let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
-    // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
-    let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
-    let look = app.look();
+    let hide_bar = look.chrome.hide_bar_in_np;
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
+    let hero_enabled = look.cover.hero_transition && video_only.is_none() && app.shown_video().is_none();
+    let hero_active = hero_enabled && t < 0.999;
+    // With hero transition the sheet blooms in place (fading over the page) so the thumbnail
+    // flies straight to its settled destination; otherwise it slides up from the bottom edge.
+    let sheet = if hero_enabled { screen } else { screen.translate(vec2(0.0, screen.height() * (1.0 - t))) };
+    let sheet_alpha = if hero_enabled { theme::ease_out((t * 1.5).min(1.0)) } else { 1.0 };
+    let content_fade = if hero_enabled { ((t - 0.18) / 0.82).clamp(0.0, 1.0) } else { 1.0 };
+    let content_rise = if hero_enabled { 22.0 * (1.0 - t) } else { 0.0 };
+    // Its content, where it sits once the sheet is up: full height when fullscreen or when the
+    // player bar tucks away, otherwise above the bar.
+    let content_h = if app.fullscreen || hide_bar { screen.height() } else { screen.height() - app.bar_height() };
+    let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     egui::Area::new(layer().id)
         .order(layer().order)
         .fixed_pos(sheet.min)
@@ -59,7 +81,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             ui.set_clip_rect(shown.intersect(ui.clip_rect()));
             // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
             // Once it's all the way up that's above the window.
-            if !app.fullscreen && t < 1.0 {
+            if !app.fullscreen && !hero_enabled && t < 1.0 {
                 let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 28.0), pos2(sheet.right(), sheet.top()));
                 super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
             }
@@ -85,18 +107,62 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
+            let integrated = look.now_playing.integrated_controls && app.shown_video().is_none() && rect.width() >= 760.0 && !portrait_layout(ui.ctx(), rect);
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
-            let behind = behind_panel(app, ui.ctx(), area, now);
-            backdrop(app, ui, sheet, shown, now, behind);
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-            body(app, &mut child, now);
+            let area = if integrated { rect } else { rect.shrink2(vec2(pad_x, pad_y)) };
+            let behind = if integrated { None } else { behind_panel(app, ui.ctx(), area, now) };
+            backdrop(app, ui, sheet, shown, now, behind, sheet_alpha);
+            if integrated {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                integrated_body(app, &mut child, now, hero_active, content_fade, content_rise);
+            } else {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                if content_fade < 1.0 {
+                    child.multiply_opacity(content_fade);
+                }
+                body(app, &mut child, now, hero_active);
+            }
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
             if t >= 1.0 {
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
+    // Shared-element hero thumbnail flying between the mini player bar and Now playing.
+    if hero_active
+        && let Some(track) = app.current().cloned()
+        && let Some((to_rect, to_r, to_px)) = hero_target(ctx)
+    {
+        let (from_rect, from_r) = super::shell::bar_art_rect(ctx).unwrap_or_else(|| {
+            let small = Rect::from_center_size(to_rect.center(), to_rect.size() * 0.45);
+            (small, to_r * 0.5)
+        });
+        let cur = Rect::from_min_max(from_rect.min.lerp(to_rect.min, t), from_rect.max.lerp(to_rect.max, t));
+        let radius = egui::lerp(from_r..=to_r, t);
+        let hero_layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("np-hero-cover"));
+        ctx.set_sublayer(layer(), hero_layer);
+        egui::Area::new(hero_layer.id)
+            .order(hero_layer.order)
+            .fixed_pos(screen.min)
+            .interactable(false)
+            .show(ctx, |ui| {
+                ui.set_clip_rect(screen);
+                let cs = &app.look().cover;
+                let shadow_a = (cs.shadow * t).clamp(0.0, 1.0);
+                if shadow_a > 0.01 {
+                    if cs.shadow_offset != 0.0 {
+                        widgets::soft_shadow_placed(ui, cur.translate(vec2(0.0, cs.shadow_offset * t)), radius.min(255.0), cs.shadow_blur, shadow_a);
+                    } else {
+                        widgets::soft_shadow(ui, cur, radius.min(255.0), cs.shadow_blur, shadow_a);
+                    }
+                }
+                // Solid dark base + already-cached bar thumbnail underneath so the flying cover
+                // never fades in transparently over the page even if high-res is still loading.
+                ui.painter().rect_filled(cur, radius, Color32::from_gray(18));
+                widgets::paint_cover_px(ui, cur, &track.thumbs, radius, 1.0, 64);
+                widgets::paint_cover_px(ui, cur, &track.thumbs, radius, 1.0, to_px);
+            });
+    }
 }
 
 /// A full-bleed cover behind the lyrics-only layout (reCover): it's there for the panel.
@@ -121,7 +187,7 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
 }
 
 /// Now playing's background laid out over `rect`, drawn only inside `clip`.
-fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>) {
+fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind: Option<BehindPanel>, sheet_alpha: f32) {
     use crate::preset::BgMode;
     let look = app.look();
     let b = &look.background;
@@ -130,7 +196,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
     // One colour: no cover, no gradient, no scrim. The visualizer still draws below.
     if app.flat_bg {
-        painter.rect_filled(rect, 0.0, super::shell::base_color(app));
+        painter.rect_filled(rect, 0.0, super::shell::base_color(app).gamma_multiply(sheet_alpha));
     }
     let themed = !app.flat_bg;
     // A video has the background.
@@ -151,19 +217,19 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         let rotate = if layer.rotate_secs > 0.0 { (t / layer.rotate_secs as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
         // Turning, it needs room for its corners.
         let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
-        bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
+        bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: sheet_alpha });
         if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.playing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
     if themed && b.mode == BgMode::CoverFullbleed {
-        painter.rect_filled(rect, 0.0, look.solid());
+        painter.rect_filled(rect, 0.0, look.solid().gamma_multiply(sheet_alpha));
     } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
         let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         let level = if app.reactive_bg && app.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
         // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
         // layer shows through instead of black, so only `auto_dim` darkens it.
-        let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
+        let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim * sheet_alpha) } else { ((b.np_dim * auto_dim).min(1.0) * readable, sheet_alpha) };
         bg.paint(
             &painter,
             rect,
@@ -181,11 +247,11 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             },
         );
     } else if themed && b.mode == BgMode::Solid {
-        painter.rect_filled(rect, 0.0, crate::preset::colour(&look.app.np_solid).unwrap_or(look.solid()));
+        painter.rect_filled(rect, 0.0, crate::preset::colour(&look.app.np_solid).unwrap_or(look.solid()).gamma_multiply(sheet_alpha));
     } else if themed {
-        painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
+        painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25).gamma_multiply(sheet_alpha));
     }
-    let shows = behind.map_or(1.0, |p| p.vis);
+    let shows = behind.map_or(1.0, |p| p.vis) * sheet_alpha;
     if themed && b.fullbleed(app.fullscreen) {
         // The cover itself fills the screen behind a scrim. With the lyrics-only
         // layout on a wide window it fills the height on the left instead and
@@ -218,12 +284,12 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             }
         }
     }
-    let k = b.scrim / 0.3;
+    let k = (b.scrim / 0.3) * sheet_alpha;
     if themed && let Some([from, to]) = b.scrim_gradient {
         if b.scrim_across {
-            super::shell::hgradient(&painter, rect, theme::shade(from), theme::shade(to));
+            super::shell::hgradient(&painter, rect, theme::shade(from * sheet_alpha), theme::shade(to * sheet_alpha));
         } else {
-            super::shell::vgradient(&painter, rect, theme::shade(from), theme::shade(to));
+            super::shell::vgradient(&painter, rect, theme::shade(from * sheet_alpha), theme::shade(to * sheet_alpha));
         }
     } else if themed && k > 0.0 {
         super::shell::vgradient(&painter, rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
@@ -310,7 +376,603 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
     ui.painter().add(mesh);
 }
 
-fn body(app: &mut App, ui: &mut Ui, now: f64) {
+/// Pure layout geometry for the integrated left player pane, keeping natural, balanced spacing
+/// between the cover, title/artist, mode switches, seek bar, transport and volume at any window size.
+#[derive(Clone, Copy, Debug)]
+struct IntegratedLeftLayout {
+    cover: Rect,
+    controls_w: f32,
+    title_y: f32,
+    artist_y: f32,
+    tabs_cy: f32,
+    seek_cy: f32,
+    time_y: f32,
+    transport_cy: f32,
+    volume_cy: f32,
+    bottom_y: f32,
+}
+
+fn integrated_left_layout(body: Rect, max_cover: f32, title_h: f32, artist_h: f32) -> IntegratedLeftLayout {
+    const GAP_ART_TITLE: f32 = 22.0;
+    const GAP_TITLE_ARTIST: f32 = 5.0;
+    const GAP_ARTIST_TABS: f32 = 14.0;
+    const TABS_H: f32 = 34.0;
+    const GAP_TABS_SEEK: f32 = 16.0;
+    const SEEK_H: f32 = 18.0;
+    const TIME_H: f32 = 16.0;
+    const GAP_TIME_TRANSPORT: f32 = 10.0;
+    const TRANSPORT_H: f32 = 56.0;
+    const GAP_TRANSPORT_VOL: f32 = 14.0;
+    const VOL_H: f32 = 24.0;
+
+    let below_art = GAP_ART_TITLE
+        + title_h
+        + GAP_TITLE_ARTIST
+        + artist_h
+        + GAP_ARTIST_TABS
+        + TABS_H
+        + GAP_TABS_SEEK
+        + SEEK_H
+        + TIME_H
+        + GAP_TIME_TRANSPORT
+        + TRANSPORT_H
+        + GAP_TRANSPORT_VOL
+        + VOL_H;
+    let max_w = (body.width() - 40.0).min(max_cover).max(140.0);
+    let max_h = (body.height() - below_art - 16.0).max(140.0);
+    let side = max_w.min(max_h).clamp(140.0, max_cover.max(140.0));
+    let controls_w = side.max(300.0).min((body.width() - 32.0).max(200.0));
+
+    let total_h = side + below_art;
+    let y0 = (body.center().y - total_h / 2.0).max(body.top() + 4.0);
+    let cover = Rect::from_center_size(pos2(body.center().x, y0 + side / 2.0), Vec2::splat(side));
+    let title_y = cover.bottom() + GAP_ART_TITLE;
+    let artist_y = title_y + title_h + GAP_TITLE_ARTIST;
+    let tabs_cy = artist_y + artist_h + GAP_ARTIST_TABS + TABS_H / 2.0;
+    let seek_cy = tabs_cy + TABS_H / 2.0 + GAP_TABS_SEEK + SEEK_H / 2.0;
+    let time_y = seek_cy + SEEK_H / 2.0 + 2.0;
+    let transport_cy = time_y + TIME_H + GAP_TIME_TRANSPORT + TRANSPORT_H / 2.0;
+    let volume_cy = transport_cy + TRANSPORT_H / 2.0 + GAP_TRANSPORT_VOL + VOL_H / 2.0;
+    let bottom_y = volume_cy + VOL_H / 2.0;
+
+    IntegratedLeftLayout { cover, controls_w, title_y, artist_y, tabs_cy, seek_cy, time_y, transport_cy, volume_cy, bottom_y }
+}
+
+/// Two-column integrated Now Playing layout: left column with cover + full player controls
+/// (title, heart, mode switches, seek bar, transport, volume), subtle vertical divider, and
+/// right column with lyrics source pill, translation/romanization/options/refresh controls, and
+/// synced lyrics / Up next / Related / Comments.
+fn integrated_body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool, content_fade: f32, content_rise: f32) {
+    let Some(track) = app.current().cloned() else { return };
+    let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
+    let look = app.look();
+    let area = ui.max_rect();
+    let accent = app.accent_color();
+    let notch = super::titlebar::notch_shown(ui.ctx());
+
+    // Keep the top-right notch clean (⋯ menu + fullscreen toggle) alongside Windows window buttons.
+    if notch && app.np_open && !ui.is_sizing_pass() {
+        use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
+        let (fs_glyph, fs_name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+        if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x * 2.0 + 4.0) {
+            options_menu(app, &mut n, &heard, true, true);
+            n.add_space(4.0);
+            if notch_button(&mut n, fs_glyph, 15.0, fs_name, false).clicked() {
+                let fs = !app.fullscreen;
+                app.set_fullscreen(ui.ctx(), fs);
+            }
+        }
+    }
+
+    let top_pad = if notch { 40.0 } else if app.fullscreen { 18.0 } else { 14.0 };
+    let left_w = (area.width() * 0.44).clamp(360.0, 620.0).min(area.width() * 0.48);
+    let divider_x = area.left() + left_w;
+    let left_pane = Rect::from_min_max(area.min, pos2(divider_x, area.bottom()));
+    let right_pane = Rect::from_min_max(pos2(divider_x + 1.0, area.top()), area.max);
+
+    // Subtle full-height vertical divider between player pane and lyrics pane.
+    ui.painter().vline(divider_x, area.y_range(), egui::Stroke::new(1.0, Color32::from_white_alpha((24.0 * content_fade) as u8)));
+
+    // ------------------------------------------------------------------ Left Pane
+    let top_row_h = 34.0;
+    let left_top = Rect::from_min_size(pos2(left_pane.left() + 18.0, left_pane.top() + top_pad), vec2(left_pane.width() - 36.0, top_row_h));
+    {
+        let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-left-top")).max_rect(left_top.translate(vec2(0.0, content_rise * 0.5))));
+        if content_fade < 1.0 {
+            tui.multiply_opacity(content_fade);
+        }
+        // Left: close arrow (clearing macOS traffic lights when present).
+        let mac_gap = super::titlebar::left_gap(tui.ctx(), tui.max_rect(), 0.0);
+        let close_r = Rect::from_center_size(pos2(left_top.left() + mac_gap + 17.0, left_top.center().y), Vec2::splat(34.0));
+        let mut close_ui = tui.new_child(egui::UiBuilder::new().max_rect(close_r));
+        if icon_button(&mut close_ui, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+            app.np_open = false;
+            if app.fullscreen {
+                app.set_fullscreen(ui.ctx(), false);
+            }
+        }
+        // Center: subtle drag-down pill handle.
+        let pill_r = Rect::from_center_size(left_top.center(), vec2(36.0, 4.0));
+        let pill_hit = Rect::from_center_size(left_top.center(), vec2(56.0, 22.0));
+        let pill_resp = named(tui.interact(pill_hit, tui.scope_id().with("np-handle"), Sense::click()), crate::tr!("ui-close-now-playing")).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let ph = theme::anim_bool(tui.ctx(), pill_resp.id.with("h"), pill_resp.hovered(), 0.14);
+        tui.painter().rect_filled(pill_r, 2.0, Color32::from_white_alpha(((0.22 + 0.25 * ph) * 255.0) as u8));
+        if pill_resp.clicked() {
+            app.np_open = false;
+            if app.fullscreen {
+                app.set_fullscreen(ui.ctx(), false);
+            }
+        }
+        // Right of left pane: Download, Audio/Speed/Pitch/Reverb sliders, and (when no notch) Fullscreen + ⋯ menu.
+        let mut rx = left_top.right();
+        let step = 38.0;
+        if !notch {
+            let opt_r = Rect::from_center_size(pos2(rx - 17.0, left_top.center().y), Vec2::splat(34.0));
+            let mut opt_ui = tui.new_child(egui::UiBuilder::new().max_rect(opt_r));
+            options_menu(app, &mut opt_ui, &heard, true, false);
+            rx -= step;
+            let (fg, fname) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+            let fs_r = Rect::from_center_size(pos2(rx - 17.0, left_top.center().y), Vec2::splat(34.0));
+            let mut fs_ui = tui.new_child(egui::UiBuilder::new().max_rect(fs_r));
+            if icon_button(&mut fs_ui, fg, 18.0, fname, false).clicked() {
+                let fs = !app.fullscreen;
+                app.set_fullscreen(ui.ctx(), fs);
+            }
+            rx -= step;
+        }
+        // Audio / speed / pitch / reverb sliders (matching the sliders icon in the reference layout).
+        let eq_r = Rect::from_center_size(pos2(rx - 17.0, left_top.center().y), Vec2::splat(34.0));
+        super::shell::tempo_button(app, &mut tui, eq_r, 17.0, 0.9, accent, left_top.bottom() + 2.0);
+        rx -= step;
+        // Download / show downloaded file button.
+        let dl_r = Rect::from_center_size(pos2(rx - 17.0, left_top.center().y), Vec2::splat(34.0));
+        let downloaded = crate::downloads::file_for(&heard);
+        let dl_glyph = if downloaded.is_some() { icon::CHECK } else { icon::DOWNLOAD };
+        let dl_label = if downloaded.is_some() { crate::tr!("widget-show-in-folder") } else { crate::tr!("settings-download") };
+        let mut dl_ui = tui.new_child(egui::UiBuilder::new().max_rect(dl_r));
+        if icon_button(&mut dl_ui, dl_glyph, 17.0, dl_label, downloaded.is_some()).clicked() {
+            match downloaded {
+                Some(path) => crate::downloads::show_file(&path),
+                None => app.actions.push(Action::Download(heard.clone())),
+            }
+        }
+    }
+
+    let left_body = Rect::from_min_max(pos2(left_pane.left() + 18.0, left_top.bottom() + 6.0), pos2(left_pane.right() - 18.0, left_pane.bottom() - 18.0));
+    let title_px = look.now_playing.title_px.clamp(18.0, 26.0);
+    let artist_px = look.now_playing.artist_px.clamp(13.0, 17.0);
+    let title_font = theme::bold(title_px);
+    let artist_font = theme::regular(artist_px);
+    let est_controls_w = (left_body.width() - 32.0).clamp(240.0, 400.0);
+    let title_g = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (est_controls_w - 76.0).max(120.0), 2);
+    let lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_g.size().y, artist_px * 1.4);
+
+    // Re-layout title to match final controls_w cleanly.
+    let title_max_w = (lay.controls_w - 76.0).max(120.0);
+    let title_g = widgets::galley_wrapped(ui, &track.title, title_font, Color32::WHITE, title_max_w, 2);
+
+    // Artwork slot: fixed at rest position so hero animation lands on the exact target pixel.
+    let art = lay.cover;
+    let side = art.width();
+    let cs = &look.cover;
+    let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(0.0, side / 2.0);
+    let cr = egui::CornerRadius::same(radius.min(255.0) as u8);
+    let px = (side * ui.ctx().pixels_per_point()) as u32;
+    set_hero_target(ui.ctx(), art, radius, px);
+
+    if !hero_active {
+        if cs.shadow > 0.0 {
+            if cs.shadow_offset != 0.0 {
+                widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, cs.shadow_offset)), radius.min(255.0), cs.shadow_blur, cs.shadow.min(1.0));
+            } else {
+                widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur, cs.shadow.min(1.0));
+            }
+        }
+        widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+        if let Some((tex, shown)) = cover_clip(app, ui.ctx(), &track, px, now) {
+            egui::Image::from_texture(&tex).corner_radius(cr).tint(Color32::WHITE.gamma_multiply(shown)).paint_at(ui, art);
+        }
+        if let Some([from, to]) = cs.overlay_gradient {
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), from, to);
+        }
+        let cover_resp = named(ui.interact(art, ui.scope_id().with(("int-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let ch = theme::anim_bool(ui.ctx(), ("int-cover-h", &track.id), cover_resp.hovered(), 0.16);
+        if ch > 0.0 {
+            ui.painter().rect_filled(art, cr, theme::shade(cs.hover_dim * ch));
+            ui.painter().circle_filled(art.center(), 30.0, theme::shade(0.55 * ch));
+            widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 28.0, theme::with_alpha(Color32::WHITE, ch));
+        }
+        if cover_resp.clicked() {
+            app.actions.push(Action::TogglePlay);
+        }
+        if cover_resp.hovered() {
+            app.volume_wheel.pointed(art, None);
+        }
+    }
+
+    // Controls below artwork (gently rising and fading during Hero transition).
+    {
+        let ctl_rect = Rect::from_min_max(pos2(left_body.left(), lay.title_y - 4.0), pos2(left_body.right(), lay.bottom_y + 16.0)).translate(vec2(0.0, content_rise));
+        let mut cui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-controls")).max_rect(ctl_rect));
+        if content_fade < 1.0 {
+            cui.multiply_opacity(content_fade);
+        }
+        let dy = content_rise;
+        let cx = left_body.center().x;
+        let left_x = cx - lay.controls_w / 2.0;
+        let right_x = cx + lay.controls_w / 2.0;
+
+        // 1. Centered title + Heart button on the right.
+        let title_pos = pos2(cx - title_g.size().x / 2.0, lay.title_y + dy);
+        cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
+
+        let liked = app.heard_liked();
+        let heart_center = pos2(right_x - 16.0, lay.title_y + dy + title_g.size().y / 2.0);
+        let lr = Rect::from_center_size(heart_center, Vec2::splat(36.0));
+        let lresp = cui.interact(lr, cui.scope_id().with(("int-like", &heard.id, app.generation)), Sense::click());
+        let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+        let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let gesture = super::ratings::like_gesture(&cui, &lresp, (), liked, None);
+        let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+        let lh = theme::anim_bool(cui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+        let pop = theme::anim_bool(cui.ctx(), ("int-liked", &heard.id), liked, 0.3);
+        cui.painter().circle_filled(heart_center, 18.0, theme::glass(0.10 * lh));
+        let h_size = 20.0 * (1.0 + 0.08 * lh) * (1.0 + 0.22 * (pop * std::f32::consts::PI).sin());
+        let idle = theme::lerp_color(Color32::from_white_alpha(200), Color32::WHITE, lh);
+        let outline = theme::lerp_color(idle, theme::RED, pop);
+        super::ratings::unlike_heart(&cui, heart_center, h_size, pop, outline, theme::RED, gesture.progress);
+        if gesture.hint {
+            super::ratings::unlike_hint(&cui, &lresp);
+        }
+        if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+            app.actions.push(action);
+        }
+
+        // 2. Centered Artist • Album subtitle (clickable).
+        let artist_line = track.artist_line();
+        let subtitle = match track.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
+            Some(album) if !artist_line.is_empty() => format!("{artist_line} • {}", album.name),
+            Some(album) => album.name.clone(),
+            None => artist_line.clone(),
+        };
+        let sub_color = Color32::from_white_alpha(178);
+        let sub_g = widgets::galley(&cui, &subtitle, artist_font.clone(), sub_color, lay.controls_w);
+        let sub_x = cx - sub_g.size().x / 2.0;
+        let sub_y = lay.artist_y + dy;
+        if let Some(album) = track.album.as_ref().filter(|a| !a.name.trim().is_empty() && !artist_line.is_empty()) {
+            let art_g = widgets::galley(&cui, &artist_line, artist_font.clone(), sub_color, lay.controls_w);
+            let sep_g = widgets::galley(&cui, " • ", artist_font.clone(), sub_color, 40.0);
+            let room_album = (lay.controls_w - art_g.size().x - sep_g.size().x).max(0.0);
+            if room_album >= 40.0 {
+                let alb_g = widgets::galley(&cui, &album.name, artist_font.clone(), sub_color, room_album);
+                let total_w = art_g.size().x + sep_g.size().x + alb_g.size().x;
+                let start_x = cx - total_w / 2.0;
+                widgets::linked_text(&cui, pos2(start_x, sub_y), &artist_line, &track.artists, artist_font.clone(), sub_color, art_g.size().x + 2.0, &mut app.actions);
+                cui.painter().galley(pos2(start_x + art_g.size().x, sub_y), sep_g.clone(), sub_color);
+                let ax = start_x + art_g.size().x + sep_g.size().x;
+                let (ar, _) = widgets::text_at_elided(&cui, pos2(ax, sub_y), &album.name, artist_font, sub_color, room_album);
+                if let Some(id) = &album.id {
+                    let resp = named(cui.interact(ar, cui.scope_id().with("int-album"), Sense::click()), &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if resp.hovered() {
+                        cui.painter().hline(ar.x_range(), ar.bottom(), egui::Stroke::new(1.0, sub_color));
+                    }
+                    if resp.clicked() {
+                        app.actions.push(Action::Open(crate::model::Target::Album(id.clone())));
+                    }
+                }
+            } else {
+                widgets::linked_text(&cui, pos2(sub_x, sub_y), &artist_line, &track.artists, artist_font, sub_color, lay.controls_w, &mut app.actions);
+            }
+        } else {
+            widgets::linked_text(&cui, pos2(sub_x, sub_y), &artist_line, &track.artists, artist_font, sub_color, lay.controls_w, &mut app.actions);
+        }
+
+        // 3. Mode switch buttons (Lyrics / Up Next / Related, plus Comments if enabled).
+        let active_tab = if app.np_tab == NpTab::Art { NpTab::Lyrics } else { app.np_tab };
+        let mut modes: Vec<(NpTab, char, &str)> = vec![
+            (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
+            (NpTab::UpNext, icon::LIST_MUSIC, crate::tr!("ui-up-next")),
+            (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
+        ];
+        if app.show_comments {
+            modes.push((NpTab::Comments, icon::USERS, crate::tr!("player-comments")));
+        }
+        let mode_step = 56.0;
+        let start_mx = cx - ((modes.len() as f32 - 1.0) * mode_step) / 2.0;
+        for (i, (tab, glyph, label)) in modes.into_iter().enumerate() {
+            let c = pos2(start_mx + i as f32 * mode_step, lay.tabs_cy + dy);
+            let r = Rect::from_center_size(c, vec2(40.0, 34.0));
+            let on = active_tab == tab;
+            let resp = named(cui.interact(r, cui.scope_id().with(("int-mode", i)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(cui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+            let fill_a = if on { 0.18 + 0.06 * h } else { 0.08 * h };
+            if fill_a > 0.005 {
+                cui.painter().rect_filled(r, 10.0, Color32::from_white_alpha((fill_a * 255.0) as u8));
+            }
+            widgets::focus_ring(&cui, &resp, r, 10.0);
+            let fg = if on { Color32::WHITE } else { Color32::from_white_alpha(((0.58 + 0.34 * h) * 255.0) as u8) };
+            widgets::icon_at(&cui, c, glyph, 18.0, fg);
+            if resp.clicked() {
+                app.np_tab = tab;
+            }
+        }
+
+        // 4. Seek bar + timestamps directly underneath.
+        let times = song_times(app, &track);
+        let seek_hit = Rect::from_center_size(pos2(cx, lay.seek_cy + dy), vec2(lay.controls_w, 18.0));
+        let seek_id = cui.scope_id().with("np-int-seek");
+        seek_line(app, &mut cui, seek_hit, seek_id, times, Color32::WHITE);
+        if times.1 > 0.0 {
+            let font = theme::regular(11.5);
+            let dim = Color32::from_white_alpha(165);
+            widgets::time_at(&cui, pos2(left_x, lay.time_y + dy), egui::Align2::LEFT_TOP, &super::fmt_time(times.0 as u32), font.clone(), dim);
+            let end_text = super::fmt_end(times.0, times.1, app.time_left);
+            let end_g = widgets::time_galley(&cui, &end_text, font, dim);
+            let end_pos = pos2(right_x - end_g.size().x, lay.time_y + dy);
+            let end_hit = Rect::from_min_size(pos2(right_x - 46.0, lay.time_y + dy - 2.0), vec2(46.0, end_g.size().y + 4.0));
+            widgets::time_toggle(&cui, end_hit, end_pos, end_g, [dim, Color32::WHITE], &mut app.time_left);
+        }
+
+        // 5. Transport row: Shuffle | Prev | Big White Circular Play/Pause | Next | Repeat.
+        let tcy = lay.transport_cy + dy;
+        let dx_outer = (lay.controls_w * 0.44).clamp(112.0, 176.0);
+        let dx_inner = (lay.controls_w * 0.22).clamp(58.0, 92.0);
+        let (rep_glyph, rep_on) = match app.queue.repeat {
+            super::Repeat::Off => (icon::REPEAT, false),
+            super::Repeat::All => (icon::REPEAT, true),
+            super::Repeat::One => (icon::REPEAT_1, true),
+        };
+        let t_btn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str, label: &str, active: bool| -> bool {
+            let c = pos2(x, tcy);
+            let r = Rect::from_center_size(c, Vec2::splat(sz + 20.0));
+            let resp = named(ui.interact(r, ui.scope_id().with(("int-ctl", key)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+            if h > 0.0 {
+                ui.painter().circle_filled(c, (sz + 18.0) / 2.0, Color32::from_white_alpha((0.12 * h * 255.0) as u8));
+            }
+            widgets::focus_ring(ui, &resp, r, (sz + 18.0) / 2.0);
+            let press = if resp.is_pointer_button_down_on() { 0.92 } else { 1.0 + 0.08 * h };
+            let color = if active { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) };
+            widgets::icon_at(ui, c, glyph, sz * press, color);
+            resp.clicked()
+        };
+        if t_btn(&mut cui, cx - dx_outer, icon::SHUFFLE, 19.0, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+            app.toggle_shuffle();
+        }
+        if app.queue.shuffled() {
+            cui.painter().circle_filled(pos2(cx - dx_outer, tcy + 18.0), 2.2, accent);
+        }
+        if t_btn(&mut cui, cx - dx_inner, icon::SKIP_BACK, 24.0, "prev", crate::tr!("ui-previous"), true) {
+            app.prev();
+        }
+        // Center big circular white Play/Pause button.
+        let play_c = pos2(cx, tcy);
+        let play_r = Rect::from_center_size(play_c, Vec2::splat(56.0));
+        let playing = app.playing();
+        let presp = named(cui.interact(play_r, cui.scope_id().with("int-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let ph = theme::anim_bool(cui.ctx(), presp.id.with("h"), presp.hovered(), 0.14);
+        let pscale = if presp.is_pointer_button_down_on() { 0.93 } else { 1.0 + 0.06 * ph };
+        cui.painter().circle_filled(play_c, 27.0 * pscale, Color32::WHITE);
+        let glyph_c = Color32::from_gray(16);
+        let morph = theme::anim_bool(cui.ctx(), "int-play-morph", playing || app.buffering, 0.18);
+        if app.buffering {
+            let a = now as f32 * 6.0;
+            cui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
+                (0..20).map(|i| {
+                    let ang = a + i as f32 * 0.22;
+                    play_c + vec2(ang.cos(), ang.sin()) * 10.0
+                }).collect(),
+                egui::epaint::PathStroke::new(2.5, glyph_c),
+            )));
+            cui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        } else if morph > 0.5 {
+            widgets::pause_bars(&cui, play_c, 9.5 * (2.0 * morph - 1.0).max(0.4), glyph_c);
+        } else {
+            widgets::play_triangle(&cui, play_c, 10.5 * (1.0 - 2.0 * morph).max(0.4), glyph_c);
+        }
+        if presp.clicked() {
+            app.toggle();
+        }
+        if t_btn(&mut cui, cx + dx_inner, icon::SKIP_FORWARD, 24.0, "next", crate::tr!("ui-next"), true) {
+            app.next();
+        }
+        if t_btn(&mut cui, cx + dx_outer, rep_glyph, 19.0, "repeat", crate::tr!("ui-repeat"), rep_on) {
+            app.queue.repeat = app.queue.repeat.next();
+        }
+        if rep_on {
+            cui.painter().circle_filled(pos2(cx + dx_outer, tcy + 18.0), 2.2, accent);
+        }
+
+        // 6. Volume row: low speaker — horizontal slider — high speaker.
+        let vcy = lay.volume_cy + dy;
+        let vol = app.audio.volume();
+        let low_r = Rect::from_center_size(pos2(left_x + 12.0, vcy), Vec2::splat(26.0));
+        let high_r = Rect::from_center_size(pos2(right_x - 12.0, vcy), Vec2::splat(26.0));
+        let low_resp = named(cui.interact(low_r, cui.scope_id().with("int-vol-low"), Sense::click()), if vol > 0.0 { crate::tr!("ui-mute") } else { crate::tr!("ui-unmute") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+        widgets::icon_at(&cui, low_r.center(), if vol == 0.0 { icon::VOLUME_X } else { icon::VOLUME_1 }, 15.0, if low_resp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(165) });
+        if low_resp.clicked() {
+            super::mini::toggle_mute(app, &cui);
+        }
+        let slider_r = Rect::from_min_max(pos2(low_r.right() + 8.0, vcy - 10.0), pos2(high_r.left() - 8.0, vcy + 10.0));
+        super::shell::volume_slider(app, &mut cui, slider_r, "int-vol");
+        let high_resp = named(cui.interact(high_r, cui.scope_id().with("int-vol-high"), Sense::click()), crate::tr!("ui-volume")).on_hover_cursor(egui::CursorIcon::PointingHand);
+        widgets::icon_at(&cui, high_r.center(), icon::VOLUME_2, 15.0, if high_resp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(165) });
+        if high_resp.clicked() {
+            app.audio.set_volume((vol + 0.1).clamp(0.0, 1.0));
+        }
+    }
+
+    // ------------------------------------------------------------------ Right Pane
+    let right_inner = Rect::from_min_max(pos2(right_pane.left() + 24.0, right_pane.top() + top_pad), pos2(right_pane.right() - 24.0, right_pane.bottom() - 16.0));
+    let toolbar_r = Rect::from_min_size(right_inner.min, vec2(right_inner.width(), top_row_h)).translate(vec2(0.0, content_rise * 0.5));
+    let panel_r = Rect::from_min_max(pos2(right_inner.left(), right_inner.top() + top_row_h + 14.0), right_inner.max).translate(vec2(0.0, content_rise));
+
+    let active_tab = if app.np_tab == NpTab::Art { NpTab::Lyrics } else { app.np_tab };
+    {
+        let mut rtb = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-right-toolbar")).max_rect(toolbar_r));
+        if content_fade < 1.0 {
+            rtb.multiply_opacity(content_fade);
+        }
+        integrated_right_toolbar(app, &mut rtb, toolbar_r, active_tab, accent);
+    }
+
+    // Animated panel crossfade (Lyrics / Up Next / Related / Comments).
+    for (tab, key) in [(NpTab::Lyrics, "np-int-tab-lyrics"), (NpTab::UpNext, "np-int-tab-upnext"), (NpTab::Related, "np-int-tab-related"), (NpTab::Comments, "np-int-tab-comments")] {
+        let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), active_tab == tab, 0.35 * theme::speed());
+        if w > 0.0 && w < 1.0 {
+            ui.ctx().request_repaint();
+        }
+        let vis = if active_tab == tab { theme::ease_out((w - 0.25) / 0.75) } else { ((w - 0.35) / 0.65).clamp(0.0, 1.0) };
+        if vis <= 0.001 {
+            continue;
+        }
+        let rise = if active_tab == tab { 14.0 * (1.0 - vis) } else { 0.0 };
+        let r = panel_r.translate(vec2(0.0, rise));
+        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
+        rui.multiply_opacity(content_fade * vis);
+        match tab {
+            NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, false),
+            NpTab::Related => super::related::panel(app, &mut rui, now),
+            NpTab::Comments => super::comments::panel(app, &mut rui),
+            _ => super::shell::queue_list(app, &mut rui, "np"),
+        }
+    }
+}
+
+/// Top toolbar of the right pane in integrated Now Playing mode:
+/// - On Lyrics: provider pill (click to switch lyrics source) + 4 circular controls (Translate, Romanization, Timing/Options, Search/Refresh).
+/// - On Up Next / Related / Comments: clean translucent section header pill.
+fn integrated_right_toolbar(app: &mut App, ui: &mut Ui, rect: Rect, active_tab: NpTab, accent: Color32) {
+    if active_tab != NpTab::Lyrics {
+        let heading = match active_tab {
+            NpTab::UpNext => crate::tr!("ui-up-next"),
+            NpTab::Related => crate::tr!("player-related"),
+            NpTab::Comments => crate::tr!("player-comments"),
+            _ => crate::tr!("settings-lyrics"),
+        };
+        ui.painter().rect_filled(rect, rect.height() / 2.0, Color32::from_white_alpha(18));
+        ui.painter().rect_stroke(rect, rect.height() / 2.0, egui::Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, heading, theme::semibold(13.5), Color32::from_white_alpha(230));
+        return;
+    }
+
+    // 4 circular buttons on the right, 34px each with 8px gap.
+    const BTN: f32 = 34.0;
+    const GAP: f32 = 8.0;
+    let cy = rect.center().y;
+    let mut rx = rect.right();
+
+    let circle_btn = |ui: &mut Ui, right_x: &mut f32, key: &str, tip: &str, active: bool| -> (Rect, egui::Response, f32) {
+        let r = Rect::from_center_size(pos2(*right_x - BTN / 2.0, cy), Vec2::splat(BTN));
+        *right_x -= BTN + GAP;
+        let resp = named(ui.interact(r, ui.scope_id().with(("int-lyr-btn", key)), Sense::click()), tip).on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+        let fill = if active {
+            theme::with_alpha(accent, 0.28 + 0.10 * h)
+        } else {
+            Color32::from_white_alpha(((0.08 + 0.08 * h) * 255.0) as u8)
+        };
+        let stroke = if active {
+            theme::with_alpha(accent, 0.55)
+        } else {
+            Color32::from_white_alpha(22)
+        };
+        ui.painter().circle_filled(r.center(), BTN / 2.0, fill);
+        ui.painter().circle_stroke(r.center(), BTN / 2.0, egui::Stroke::new(1.0, stroke));
+        widgets::focus_ring(ui, &resp, r, BTN / 2.0);
+        (r, resp, h)
+    };
+
+    // 4. Refresh / Manual lyrics search button.
+    let (r_ref, ref_resp, ref_h) = circle_btn(ui, &mut rx, "refresh", crate::tr!("player-search-lyrics"), false);
+    super::vector::lucide(ui, super::vector::REFRESH_CW, r_ref.center(), 15.0, Color32::from_white_alpha(((0.78 + 0.22 * ref_h) * 255.0) as u8));
+    if ref_resp.clicked() {
+        app.open_manual_lyrics_dialog();
+    }
+
+    // 3. Lyrics timing & options button (opens lyric_options popup).
+    let (r_opt, opt_resp, opt_h) = circle_btn(ui, &mut rx, "timing", crate::tr!("player-timing"), false);
+    super::vector::lucide(ui, super::vector::SLIDERS_HORIZONTAL, r_opt.center(), 15.0, Color32::from_white_alpha(((0.78 + 0.22 * opt_h) * 255.0) as u8));
+    widgets::menu_popup(&opt_resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        lyric_options(app, ui);
+    });
+
+    // 2. Romanization toggle ("ABC" pill badge).
+    let (r_rom, rom_resp, rom_h) = circle_btn(ui, &mut rx, "roman", crate::tr!("settings-romanization"), app.show_roman);
+    let rom_fg = if app.show_roman { Color32::WHITE } else { Color32::from_white_alpha(((0.75 + 0.25 * rom_h) * 255.0) as u8) };
+    ui.painter().text(r_rom.center(), egui::Align2::CENTER_CENTER, "ABC", theme::bold(9.5), rom_fg);
+    if rom_resp.clicked() {
+        app.show_roman = !app.show_roman;
+    }
+
+    // 1. Translation toggle (Languages icon).
+    let lang_name = crate::i18n::lyrics_name(&app.lyric_prefs.target);
+    let trans_tip = crate::tr!("player-translation-language", language = lang_name.as_ref());
+    let (r_tr, tr_resp, tr_h) = circle_btn(ui, &mut rx, "trans", &trans_tip, app.show_trans);
+    let tr_fg = if app.show_trans { Color32::WHITE } else { Color32::from_white_alpha(((0.75 + 0.25 * tr_h) * 255.0) as u8) };
+    super::vector::lucide(ui, super::vector::LANGUAGES, r_tr.center(), 16.0, tr_fg);
+    if tr_resp.clicked() {
+        app.show_trans = !app.show_trans;
+    }
+
+    // Left: Lyrics provider pill spanning the remaining width.
+    let pill_r = Rect::from_min_max(rect.min, pos2((rx - 4.0).max(rect.left() + 80.0), rect.bottom()));
+    let (provider_label, provider_sync) = app.lyrics.as_ref().and_then(|(id, set)| {
+        let p = app.lyric_prefs.choose(id, set).or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten())?;
+        Some((p.name().to_owned(), Some(p.sync())))
+    }).unwrap_or_else(|| {
+        let lbl = if app.lyrics.is_none() { crate::tr!("player-loading-lyrics") } else { crate::tr!("player-no-lyrics") };
+        (lbl.to_owned(), None)
+    });
+    let pill_resp = named(ui.interact(pill_r, ui.scope_id().with("int-lyr-source-pill"), Sense::click()), crate::tr!("player-lyrics-source")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ph = theme::anim_bool(ui.ctx(), pill_resp.id.with("h"), pill_resp.hovered(), 0.14);
+    ui.painter().rect_filled(pill_r, pill_r.height() / 2.0, Color32::from_white_alpha(((0.08 + 0.06 * ph) * 255.0) as u8));
+    ui.painter().rect_stroke(pill_r, pill_r.height() / 2.0, egui::Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+    widgets::focus_ring(ui, &pill_resp, pill_r, pill_r.height() / 2.0);
+    let g = widgets::galley(ui, &provider_label, theme::semibold(13.0), Color32::from_white_alpha(232), (pill_r.width() - 36.0).max(40.0));
+    let dot_space = if provider_sync.is_some() { 14.0 } else { 0.0 };
+    let content_w = g.size().x + dot_space;
+    let start_x = pill_r.center().x - content_w / 2.0;
+    if let Some(sync) = provider_sync {
+        ui.painter().circle_filled(pos2(start_x + 4.0, pill_r.center().y), 3.5, sync_color(sync));
+    }
+    ui.painter().galley(pos2(start_x + dot_space, pill_r.center().y - g.size().y / 2.0), g, Color32::from_white_alpha(232));
+
+    // Clicking the provider pill opens the lyrics source picker menu.
+    widgets::menu_popup(&pill_resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::BOTTOM_START).show(|ui| {
+        widgets::menu_body(ui, 300.0);
+        let mut pick = None;
+        if let Some((id, set)) = app.lyrics.as_ref() {
+            let id = id.clone();
+            let available = app.lyric_prefs.available(set);
+            let shown = app.lyric_prefs.choose(&id, set).or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten());
+            if !available.is_empty() {
+                menu_caption(ui, crate::tr!("player-lyrics-source"));
+                for p in &available {
+                    if source_row(ui, p.name(), p.sync(), Some(*p) == shown) {
+                        pick = Some((id.clone(), *p));
+                        ui.close();
+                    }
+                }
+                menu_divider(ui);
+            }
+        }
+        if let Some((id, p)) = pick
+            && let Some((_, set)) = app.lyrics.as_ref()
+        {
+            app.lyric_prefs.pick(&id, set, p);
+            crate::downloads::lyrics_picked(&id);
+            app.lyric_view.reset();
+        }
+        if widgets::menu_action(ui, Some(icon::SEARCH), crate::tr!("player-search-lyrics")) {
+            app.open_manual_lyrics_dialog();
+        }
+    });
+}
+
+fn body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool) {
     let Some(track) = app.current().cloned() else { return };
     let look = app.look();
     let area = ui.max_rect();
@@ -339,7 +1001,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
     }
-    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
+    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now, hero_active);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
     // it, unless this play already chose a side. A music video keeps its own: it's the only
@@ -679,7 +1341,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
 
 /// What's under the header: the video, or the cover and the panel beside it.
 #[allow(clippy::too_many_arguments)]
-fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
+fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64, hero_active: bool) {
     use crate::preset::{Layout, Side};
     let look = app.look();
     let cs = &look.cover;
@@ -742,7 +1404,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, hero_active);
         }
         if art_vis < 0.999 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
@@ -760,7 +1422,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, hero_active);
         } else {
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
@@ -776,7 +1438,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_alone.min.lerp(col_panel.min, glide), col_alone.max.lerp(col_panel.max, glide));
         let side_now = egui::lerp(side_alone..=side_panel, glide);
         let px = (side_alone.max(side_panel) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)));
+        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)), hero_active);
         // The card goes with the cover: in the corner while it's on its own (which leaves the
         // card room), by it once stacked. It fades between the two rather than moving, or it
         // would cross the panel coming in.
@@ -799,7 +1461,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
         // One image size for the whole glide, the bigger of its two ends.
         let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, None);
+        cover_column(app, ui, col, track, no_lyrics, now, px, None, hero_active);
         card_at = col;
         if cover_side == Side::Right {
             Rect::from_min_max(content.min, pos2(col_panel.left() - 28.0, content.bottom()))
@@ -1284,7 +1946,7 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
 /// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
 /// the stacked portrait layout.
 #[allow(clippy::too_many_arguments)]
-fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>) {
+fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>, hero_active: bool) {
     use crate::preset::Shape;
     let look = app.look();
     let cs = &look.cover;
@@ -1327,10 +1989,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
     let round = cs.shape != Shape::Rounded && !fs.plain_shape;
     let radius = if round { side / 2.0 } else { fs.radius.or(fs.radius_pct.map(|p| p * side)).unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * side)).clamp(0.0, (side / 2.0).max(0.0)) };
+    set_hero_target(ui.ctx(), art, radius, px);
     let top_only = cs.top_only || fs.top_only;
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
-    if shadow_a > 0.0 {
+    if !hero_active && shadow_a > 0.0 {
         // Corner radii stop at 255: a bigger disc's rounded-rectangle shadow shows as a square.
         // A theme with an offset has said where it goes; with none, the usual drop.
         if round && art.width() / 2.0 > 255.0 {
@@ -1341,15 +2004,19 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur, shadow_a.min(1.0));
         }
     }
-    for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten() {
-        widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a);
+    if !hero_active {
+        for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten() {
+            widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a);
+        }
     }
     if cs.opacity < 1.0 {
         ui.multiply_opacity(cs.opacity);
     }
     let brightness = fs.brightness.unwrap_or(cs.brightness);
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
-    if round {
+    if hero_active {
+        // The flying hero layer draws the cover smoothly between the bar and this slot.
+    } else if round {
         if cs.shape == Shape::Record && (app.playing() || cs.spin_when_paused) {
             // Real time since the last frame: egui's smoothed estimate makes uneven frames step.
             let last_id = egui::Id::unique("record-last-frame");
@@ -2899,5 +3566,26 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+
+    #[test]
+    fn integrated_left_layout_keeps_natural_spacing_without_overlap() {
+        use egui::{Rect, pos2, vec2};
+        for (w, h) in [(560.0, 960.0), (480.0, 640.0), (360.0, 560.0)] {
+            let body = Rect::from_min_size(pos2(18.0, 80.0), vec2(w, h));
+            let lay = super::integrated_left_layout(body, 380.0, 48.0, 20.0);
+            // Natural gap between cover and title (no huge awkward void).
+            let gap = lay.title_y - lay.cover.bottom();
+            assert!((gap - 22.0).abs() < 0.01, "gap={gap} for {w}x{h}");
+            // All elements strictly ordered top-to-bottom and inside body.
+            assert!(lay.cover.top() >= body.top());
+            assert!(lay.title_y < lay.artist_y);
+            assert!(lay.artist_y < lay.tabs_cy);
+            assert!(lay.tabs_cy < lay.seek_cy);
+            assert!(lay.seek_cy < lay.time_y);
+            assert!(lay.time_y < lay.transport_cy);
+            assert!(lay.transport_cy < lay.volume_cy);
+            assert!(lay.bottom_y <= body.bottom() + 2.0, "overflow at {w}x{h}: {} > {}", lay.bottom_y, body.bottom());
+        }
     }
 }

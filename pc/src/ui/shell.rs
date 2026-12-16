@@ -1856,6 +1856,20 @@ pub fn floating_rect(look: &crate::preset::Preset, slot: Rect) -> Rect {
     }
 }
 
+/// Where the player bar's thumbnail sits at rest (un-slid) and its corner radius,
+/// used by `cover.hero_transition` when opening/closing Now playing.
+pub(super) fn bar_art_rect(ctx: &egui::Context) -> Option<(Rect, f32)> {
+    ctx.data(|d| d.get_temp::<(Rect, f32)>(egui::Id::unique("bar-art-hero-rect")))
+}
+
+/// How far the player bar is currently translated downward while tucking away for Now playing.
+pub(super) fn set_bar_transition(ctx: &egui::Context, slide_y: f32, hero_hide_thumb: bool) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique("bar-slide-y"), slide_y);
+        d.insert_temp(egui::Id::unique("bar-hero-hide-thumb"), hero_hide_thumb);
+    });
+}
+
 /// The floating bar, over the page. `slot`: its panel.
 pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let look = app.look();
@@ -1900,7 +1914,7 @@ fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = S
 
 /// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
 /// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
-fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
+pub(super) fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
     let name = crate::tr!("settings-playback-speed");
@@ -2369,7 +2383,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Where the song starts: at the left, or just right of the left-hand transport, the
     // middle of what's left then being about the bar's.
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
-    let show_dislike = app.rating_settings.player_button;
+    let show_dislike = app.rating_settings.player_button && !chrome.hide_dislike;
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
     let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
@@ -2459,6 +2473,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if let Some(t) = &track {
         let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
         let thumb_r = chrome.thumb_radius.unwrap_or(theme::thumb_radius() + 1.0);
+        // Save the resting thumbnail rect (undoing any bar slide-down) for hero transitions.
+        let slide_y = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("bar-slide-y"))).unwrap_or(0.0);
+        let hero_hide_thumb = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("bar-hero-hide-thumb"))).unwrap_or(false);
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::unique("bar-art-hero-rect"), (art.translate(vec2(0.0, -slide_y)), thumb_r));
+        });
         // Under the song, sized once the title and its buttons have been placed.
         let block_slot = chrome.track_block.map(|_| ui.painter().add(egui::Shape::Noop));
         let x = song_x;
@@ -2496,7 +2516,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let ar = named(ar, if np_open { crate::tr!("ui-close-now-playing") } else { crate::tr!("ui-open-now-playing") }).on_hover_cursor(egui::CursorIcon::PointingHand);
         menu_on.push(ar.clone());
         let ah = theme::anim_bool(ui.ctx(), ar.id.with("h"), ar.hovered(), 0.15);
-        if let Some(secs) = chrome.thumb_disc_secs {
+        if hero_hide_thumb {
+            // While the hero cover is flying between the bar and Now playing, hide the slot's
+            // own artwork so there is no duplicate thumbnail.
+        } else if let Some(secs) = chrome.thumb_disc_secs {
             if let Some([blur, a]) = chrome.thumb_glow {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same((art.width() / 2.0) as u8)));
@@ -2514,7 +2537,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             }
             paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
         }
-        if ah > 0.0 {
+        if look.cover.hero_transition {
+            // Keep Now playing's high-res cover warm so hero flight is sharp and opaque from frame 0.
+            let warm_px = (look.cover.max_px.unwrap_or(380.0) * ui.ctx().pixels_per_point()) as u32;
+            widgets::preload_cover(ui.ctx(), &t.thumbs, warm_px);
+        }
+        if !hero_hide_thumb && ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));
             icon_at(ui, art.center(), if np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 22.0, theme::with_alpha(Color32::WHITE, ah));
         }
@@ -2880,7 +2908,39 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
     icon_at(ui, vi.center(), vglyph, 18.0, if mresp.hovered() { theme::text() } else { theme::text_dim() });
-    if compact_vol {
+    let mut inline_vol_shift = 0.0f32;
+    let mut inline_vol_open = 0.0f32;
+    if compact_vol && chrome.volume_hover_inline {
+        const INLINE_W: f32 = 92.0;
+        let pop_id = ui.scope_id().with("vol-inline");
+        let full_slider = Rect::from_min_max(pos2(vi.left() - 6.0 - INLINE_W, cy - 10.0), pos2(vi.left() - 6.0, cy + 10.0));
+        let was_open = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
+        let was_drag = ui.data(|d| d.get_temp::<bool>(pop_id.with("drag"))).unwrap_or(false);
+        let keep = ui.ctx().pointer_hover_pos().is_some_and(|p| full_slider.union(vi).expand(6.0).contains(p))
+            || (was_drag && ui.input(|i| i.pointer.any_down()));
+        let open = mresp.hovered() || (was_open && keep);
+        ui.data_mut(|d| d.insert_temp(pop_id, open));
+        let a = theme::anim_bool(ui.ctx(), pop_id.with("a"), open, 0.16);
+        inline_vol_open = a;
+        inline_vol_shift = (INLINE_W + 10.0) * a;
+        let mut dragging_now = false;
+        if a > 0.01 {
+            let cur_w = INLINE_W * a;
+            let clip = Rect::from_min_max(pos2(vi.left() - 6.0 - cur_w - 6.0, cy - 16.0), pos2(vi.left() - 2.0, cy + 16.0));
+            let slid = full_slider.translate(vec2(INLINE_W * (1.0 - a), 0.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(slid));
+            child.set_clip_rect(clip.intersect(ui.clip_rect()));
+            child.multiply_opacity(a);
+            let sresp = volume_slider(app, &mut child, slid, "vol-inline-s");
+            dragging_now = sresp.dragged();
+        }
+        ui.data_mut(|d| d.insert_temp(pop_id.with("drag"), dragging_now));
+        // Scrolling over the icon still sets the volume.
+        let scroll = if mresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
+        if scroll != 0.0 {
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
+        }
+    } else if compact_vol {
         let pop_id = ui.scope_id().with("vol-pop");
         let pop = Rect::from_center_size(pos2(vi.center().x, full.top() - 30.0), vec2(140.0, 40.0));
         // Stays open across the gap between icon and popup, and while dragging.
@@ -2909,10 +2969,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if let Some(g) = time_g.filter(|_| show_time) {
         let gap = if compact_vol { 4.0 } else { 10.0 };
-        let right = vi.left() - gap;
-        let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
-        let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        let free_right = if song_middle { row.right() - right_buttons(fold) - song_end } else { fits(song_end, fold).2 };
+        let time_fits_expanded = free_right >= 140.0 + time_w;
+        let time_alpha = if time_fits_expanded { 1.0 } else { (1.0 - inline_vol_open).clamp(0.0, 1.0) };
+        if time_alpha > 0.02 {
+            let right = vi.left() - gap - if time_fits_expanded { inline_vol_shift } else { 0.0 };
+            let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
+            let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
+            let tc = [theme::with_alpha(time_c[0], time_alpha), theme::with_alpha(time_c[1], time_alpha)];
+            widgets::time_toggle(ui, hit, at, g, tc, &mut app.time_left);
+        }
     }
 }
 
@@ -2948,7 +3014,7 @@ pub(super) fn normalization_note(app: &App) -> Option<String> {
 
 /// The volume track: click or drag to set, scroll over it to nudge. Pointed at, the
 /// volume shows above the knob.
-pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str) {
+pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str) -> egui::Response {
     let vol = app.audio.volume();
     let vresp = ui.interact(slider, ui.scope_id().with(salt), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
@@ -2979,6 +3045,7 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
         let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with((salt, "pct")));
         ui.ctx().layer_painter(layer).text(at, Align2::CENTER_BOTTOM, format!("{}%", (now * 100.0).round()), theme::semibold(12.0), theme::with_alpha(theme::text(), vh));
     }
+    vresp
 }
 
 // ------------------------------------------------------------------ queue drawer

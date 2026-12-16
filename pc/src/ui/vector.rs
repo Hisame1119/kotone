@@ -383,6 +383,12 @@ pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
 /// told apart from the equalizer's upright sliders.
 pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4";
 
+/// Lucide's languages (ISC): lyrics translation toggle.
+pub const LANGUAGES: &str = "m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1m14 20-5-10-5 10m2-4h6";
+
+/// Lucide's refresh-cw (ISC): reload / re-search lyrics.
+pub const REFRESH_CW: &str = "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5";
+
 /// Lucide's wifi-off (ISC): over a page that can't load while offline.
 pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20";
 

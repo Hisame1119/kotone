@@ -2685,7 +2685,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(wait);
             }
         } else if np_transition {
-            pace::repaint_after(ctx, Duration::from_millis(33));
+            pace::repaint_after(ctx, Duration::from_millis(16));
         } else if playing && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self) {
             // Browsing with nothing moving but the progress line and the time: the line
             // moves a few pixels a second, about one a frame at 10 fps.
@@ -2856,15 +2856,20 @@ impl eframe::App for App {
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
+        let hide_bar = look.chrome.hide_bar_in_np;
+        let bar_slide = if hide_bar && np > 0.001 { (self.bar_height() + 20.0) * np } else { 0.0 };
+        let bar_fade = if hide_bar && np > 0.001 { (1.0 - np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
+        let hero_hide_thumb = look.cover.hero_transition && np > 0.001 && np < 0.999 && self.shown_video().is_none();
+        shell::set_bar_transition(&ctx, bar_slide, hero_hide_thumb);
         // While now playing is up or on its way, it's one sheet over the whole window, the
-        // part under the player bar included. The bar then goes on a layer of its own, kept
-        // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        // part under the player bar included. Unless the theme hides the bar in now playing,
+        // the bar goes on a layer of its own kept just above it.
+        let over_np = (!self.fullscreen && !hide_bar && np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
+        if !self.fullscreen && !(hide_bar && np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -2904,7 +2909,12 @@ impl eframe::App for App {
                             bar_layer_state(&ctx, layer, r);
                             shell::player_bar(self, &mut bar, now)
                         }
-                        None => shell::player_bar(self, ui, now),
+                        None => {
+                            let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide));
+                            let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                            bar.multiply_opacity(bar_fade);
+                            shell::player_bar(self, &mut bar, now)
+                        }
                     }
                 });
             theme::set_mode(&ctx, pages);
@@ -3032,18 +3042,22 @@ impl eframe::App for App {
             }
         }
         if let Some(r) = floating_slot {
-            let mut builder = egui::UiBuilder::new().max_rect(r);
+            let shifted = r.translate(egui::vec2(0.0, bar_slide));
+            let mut builder = egui::UiBuilder::new().max_rect(shifted);
             if let Some(layer) = over_np {
                 builder = builder.layer_id(layer);
-                bar_layer_state(&ctx, layer, shell::floating_rect(self.look(), r));
+                bar_layer_state(&ctx, layer, shell::floating_rect(self.look(), shifted));
             }
             let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);
+            if bar_fade < 1.0 {
+                bar.multiply_opacity(bar_fade);
+            }
             let pages = theme::set_mode(&ctx, bar_light);
             if bar_light != light {
                 bar.style_mut().visuals = ctx.global_style().visuals.clone();
             }
-            shell::floating_bar(self, &mut bar, r, now);
+            shell::floating_bar(self, &mut bar, shifted, now);
             theme::set_mode(&ctx, pages);
         }
         // Settings, over the pages; the player bar below it stays in reach. Now playing

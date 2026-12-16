@@ -41,25 +41,19 @@
   },
   "cover": {
     "radius": 20,
-    "shadow": 0.25,
-    "shadow_blur": 12,
-    "shadow_offset": 4,
-    "max_px": 400,
-    "fullscreen": {
-      "corner_layout": true
-    },
-    "open_scale": 0.2,
-    "open_secs": 0.75,
-    "open_slide": 0.6,
-    "open_fade": true,
-    "overlay_gradient": [0.5, 0]
+    "shadow": 0.32,
+    "shadow_blur": 24,
+    "shadow_offset": 8,
+    "max_px": 380,
+    "hero_transition": true,
+    "overlay_gradient": [0.2, 0]
   },
   "now_playing": {
-    "title_align": "left",
-    "title_px": 25,
-    "artist_px": 20,
-    "title_max_px": 500,
-    "fullscreen_panel_frac": 0.4,
+    "title_align": "center",
+    "title_px": 22,
+    "artist_px": 14.5,
+    "title_max_px": 460,
+    "integrated_controls": true,
     "header_autohide": true
   },
   "chrome": {
@@ -82,7 +76,10 @@
     "progress_color": "accent",
     "progress_radius": 3,
     "progress_thumb": true,
-    "volume_on_hover": true
+    "volume_on_hover": true,
+    "volume_hover_inline": true,
+    "hide_dislike": true,
+    "hide_bar_in_np": true
   },
   "app": {
     "font": "Inter",
@@ -109,7 +106,7 @@
     "search_look": { "accent_icon": true, "drop_radius": 12 },
     "header_image_alpha": 0.8,
     "header_gradient": [0.5, 0],
-    "np_open_secs": 0.65,
+    "np_open_secs": 0.58,
     "glass": { "bar": [24, 1, 1], "top_bar": [8, 1, 1], "menu": [28, 1, 1], "search_drop": [28, 1, 1], "toast": [28, 1, 1], "dialog": [28, 1, 1] },
     "ui_fade_secs": 0.4
   }
