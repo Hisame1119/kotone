@@ -19,6 +19,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 /// 必要な関数だけを実装した偽の API（それ以外は呼ばれない）。
 class _Api implements YtmApiClient {
   List<YtmTrack> likedSongs = const [];
+  List<YtmShelf> libraryShelves = const [];
+  Map<String, List<YtmTrack>> browseTracks = const {};
   Completer<void>? likedGate;
   Completer<void>? libraryGate;
 
@@ -52,8 +54,15 @@ class _Api implements YtmApiClient {
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
     final gate = libraryGate;
     if (gate != null) await gate.future;
-    return const [];
+    return libraryShelves;
   }
+
+  @override
+  Future<List<YtmTrack>> fetchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async => browseTracks[browseId] ?? const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -346,6 +355,76 @@ void main() {
       expect(s.isDownloading('l2'), isFalse);
       c.dispose();
     }
+  });
+
+  test('smart downloads do not add the library liked-music playlist again '
+      'next to the liked songs group', () async {
+    const likedMusic = YtmTrack(
+      videoId: '',
+      title: '高く評価した音楽',
+      artist: '',
+      browseId: 'VLLM',
+      itemType: YtmItemType.playlist,
+    );
+    const other = YtmTrack(
+      videoId: '',
+      title: 'Other',
+      artist: 'Me',
+      browseId: 'VLPL_OTHER',
+      itemType: YtmItemType.playlist,
+    );
+    final api = _Api()
+      ..likedSongs = [_t('k1'), _t('k2')]
+      ..libraryShelves = const [
+        YtmShelf(title: 'Library', items: [likedMusic, other]),
+      ]
+      ..browseTracks = {
+        'VLLM': [_t('k1'), _t('k2')],
+        'VLPL_OTHER': [_t('o1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections['smart:liked']?.trackIds, ['k1', 'k2']);
+    expect(s.collections.containsKey('VLLM'), isFalse);
+    expect(s.collections['VLPL_OTHER']?.trackIds, ['o1']);
+  });
+
+  test('a liked-music smart group made by an older version is removed on '
+      'the next smart refresh', () async {
+    final old = DownloadedCollectionRecord.withTracks(
+      id: 'VLLM',
+      title: '高く評価した音楽',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('k1')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    SharedPreferences.setMockInitialValues({
+      'download_collections_v1': jsonEncode([old.toJson()]),
+    });
+    final store = InMemoryOfflineMediaStore();
+    await store.saveTrack(
+      record: DownloadedTrackRecord(
+        track: _t('k1'),
+        mimeType: 'audio/mp4',
+        audioSizeBytes: 3,
+        downloadedAt: DateTime.utc(2026),
+      ),
+      audioBytes: Uint8List.fromList([1, 2, 3]),
+    );
+    final api = _Api()..likedSongs = [_t('k1')];
+    final c = _container(store, api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    expect(_state(c).collections.containsKey('VLLM'), isTrue);
+    await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(150);
+    expect(_state(c).collections.containsKey('VLLM'), isFalse);
+    expect(_state(c).collections['smart:liked']?.trackIds, ['k1']);
   });
 
   test('smart refresh does not re-add a track deleted after it was '

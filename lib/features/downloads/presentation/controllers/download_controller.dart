@@ -740,9 +740,12 @@ class DownloadController extends Notifier<DownloadsState> {
           for (final shelf in shelves) {
             for (final item in shelf.items) {
               final bid = item.browseId?.trim() ?? '';
+              // 本家の「高く評価した音楽」（LM）は 2. の「高評価した曲」と
+              // 同じ中身なので、まとまりを重ねて作らない。
               if (!item.isCollection ||
                   bid.isEmpty ||
                   item.isArtist ||
+                  _isLikedMusicPlaylist(bid) ||
                   !seenBrowseIds.add(bid)) {
                 continue;
               }
@@ -781,6 +784,11 @@ class DownloadController extends Notifier<DownloadsState> {
         if (!stillValid()) return null;
         final nextCollections = Map<String, DownloadedCollectionRecord>.from(
           state.collections,
+        );
+        // 以前の版が作った「高く評価した音楽」の重複のまとまりを片付ける
+        // （曲は「高評価した曲」と同じなので記録だけを消す）。
+        nextCollections.removeWhere(
+          (id, rec) => rec.isSmart && _isLikedMusicPlaylist(id),
         );
         final applied = <String>[];
         final enqueueIds = {for (final t in toEnqueue) t.videoId};
@@ -845,6 +853,10 @@ class DownloadController extends Notifier<DownloadsState> {
       }
     }
   }
+
+  /// 本家の「高く評価した音楽」（高評価した曲と同じ中身）のプレイリストか。
+  static bool _isLikedMusicPlaylist(String browseId) =>
+      browseId == 'LM' || browseId == 'VLLM';
 
   /// 単曲をオフライン保存キューに追加する（1 曲だけで保存した曲として記録する）。
   Future<void> downloadTrack(YtmTrack track) async {
