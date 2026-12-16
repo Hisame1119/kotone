@@ -57,15 +57,35 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       // 判定すると記録が進むため、表示先（ナビゲータ）が用意できている
       // ときだけ判定する。用意できていなければ次回起動へ持ち越す。
       final reportContext = _navigatorContext();
-      final showReport =
-          reportContext != null &&
-          await checker.consumeUpdateReport(currentBuildNumber: currentBuild);
-      if (showReport) {
+      final previousBuild = reportContext == null
+          ? null
+          : await checker.consumeUpdateReportPreviousBuild(
+              currentBuildNumber: currentBuild,
+            );
+      // 取得した changelog は、このあとの新版通知でも使い回す。
+      ChangelogFeed? changelog;
+      var changelogFetched = false;
+      final languageCode =
+          WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      if (previousBuild != null) {
+        // 取れなければ（オフラインなど）更新内容なしで報告だけ出す。
+        changelog = await checker.fetchChangelog();
+        changelogFetched = true;
+        final installedNotes = selectReleaseNotesSinceUpdate(
+          previousBuildNumber: previousBuild,
+          currentBuildNumber: currentBuild,
+          languageCode: languageCode,
+          changelog: changelog,
+        );
         final context = _navigatorContext();
         if (context != null && context.mounted) {
           final viewChangelog = await showDialog<bool>(
             context: context,
-            builder: (context) => _UpdatedDialog(version: info.version),
+            builder: (context) => _UpdatedDialog(
+              version: info.version,
+              releaseNotes: installedNotes,
+              isJapanese: languageCode.toLowerCase() == 'ja',
+            ),
           );
           if (viewChangelog == true) {
             // ブラウザ起動に失敗しても新版通知の確認は続ける。
@@ -81,11 +101,11 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
 
       final latest = await checker.check(currentBuildNumber: currentBuild);
       if (latest == null) return;
-      final changelog = await checker.fetchChangelog();
+      if (!changelogFetched || changelog == null) {
+        changelog = await checker.fetchChangelog();
+      }
       final context = _navigatorContext();
       if (context == null || !context.mounted) return;
-      final languageCode =
-          WidgetsBinding.instance.platformDispatcher.locale.languageCode;
       final releaseNotes = selectReleaseNotesForUpdate(
         latest: latest,
         currentBuildNumber: currentBuild,
@@ -135,18 +155,35 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
 }
 
 class _UpdatedDialog extends StatelessWidget {
-  const _UpdatedDialog({required this.version});
+  const _UpdatedDialog({
+    required this.version,
+    required this.releaseNotes,
+    required this.isJapanese,
+  });
 
   final String version;
+  final List<UpdateNotesEntry> releaseNotes;
+  final bool isJapanese;
 
   @override
   Widget build(BuildContext context) {
+    final notes = releaseNotes;
     return AlertDialog(
       backgroundColor: const Color(0xFF17171F),
       title: const Text('アップデートしました'),
-      content: Text(
-        'バージョン $version (beta) にアップデートしました。',
-        style: const TextStyle(fontSize: 13, color: Colors.white70),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'バージョン $version (beta) にアップデートしました。',
+            style: const TextStyle(fontSize: 13, color: Colors.white70),
+          ),
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _ReleaseNotesList(notes: notes, isJapanese: isJapanese),
+          ],
+        ],
       ),
       actions: [
         TextButton(
@@ -155,9 +192,39 @@ class _UpdatedDialog extends StatelessWidget {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('更新内容を見る'),
+          child: const Text('詳細'),
         ),
       ],
+    );
+  }
+}
+
+/// 版ごとの更新内容の一覧（高さを抑えてスクロールする）。
+class _ReleaseNotesList extends StatelessWidget {
+  const _ReleaseNotesList({required this.notes, required this.isJapanese});
+
+  final List<UpdateNotesEntry> notes;
+  final bool isJapanese;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 280),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < notes.length; i++) ...[
+              if (i > 0) const SizedBox(height: 12),
+              _ReleaseNotesVersionSection(
+                entry: notes[i],
+                isJapanese: isJapanese,
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -199,24 +266,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           ),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 10),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 280),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var i = 0; i < notes.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 12),
-                      _ReleaseNotesVersionSection(
-                        entry: notes[i],
-                        isJapanese: widget.isJapanese,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+            _ReleaseNotesList(notes: notes, isJapanese: widget.isJapanese),
           ] else if (latest.commitTitle.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(

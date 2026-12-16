@@ -173,12 +173,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
     expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
-    expect(find.text('更新内容を見る'), findsOneWidget);
+    expect(find.text('詳細'), findsOneWidget);
     expect(find.text('新しいバージョンがあります'), findsNothing);
 
     await tester.tap(find.text('閉じる'));
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsOneWidget);
+  });
+
+  testWidgets('更新報告に、前回から今回までの版の更新内容を新しい順に載せる', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 36});
+    ChangelogVersionEntry entry(String version, int build, String item) =>
+        ChangelogVersionEntry(
+          version: version,
+          buildNumber: build,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(newItems: [item]),
+            en: LocalizedReleaseNotes(newItems: ['en $item']),
+          ),
+        );
+    final feed = ChangelogFeed(
+      format: 2,
+      versions: [
+        entry('0.1.39', 39, 'まだ入っていない版'),
+        entry('0.1.38', 38, '今回の版の変更'),
+        entry('0.1.37', 37, '間の版の変更'),
+        entry('0.1.36', 36, '前回の版の変更'),
+      ],
+    );
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) async => null,
+        changelogFetcher: () async => feed,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(find.text('今回の版の変更'), findsOneWidget);
+    expect(find.text('間の版の変更'), findsOneWidget);
+    expect(find.text('前回の版の変更'), findsNothing);
+    expect(find.text('まだ入っていない版'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('バージョン 0.1.38')).dy,
+      lessThan(tester.getTopLeft(find.text('バージョン 0.1.37')).dy),
+    );
+    expect(find.text('詳細'), findsOneWidget);
+    expect(find.text('更新内容を見る'), findsNothing);
   });
 
   testWidgets('オフラインでも更新報告だけは表示される', (tester) async {

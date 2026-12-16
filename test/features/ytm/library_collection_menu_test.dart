@@ -27,6 +27,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_menu.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_row.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_shelf_section.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 
 final _creds = YtmAuthCredentials(
@@ -319,6 +321,25 @@ Future<_Harness> _pump(
     routes: [
       GoRoute(path: '/', builder: (_, _) => const LibraryScreen()),
       GoRoute(
+        path: '/tiles',
+        builder: (_, _) => Scaffold(
+          body: ListView(
+            children: [
+              YtmTrackTile(track: _t('S1')),
+              const YtmTrackTile(track: _albumItem),
+              const SizedBox(
+                height: 220,
+                child: YtmShelfCard(
+                  item: _playlistItem,
+                  queueContext: [],
+                  openPlayerOnPlay: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      GoRoute(
         path: '/browse',
         builder: (_, state) =>
             YtmCollectionScreen(args: state.extra! as YtmCollectionRouteArgs),
@@ -367,7 +388,7 @@ List<String> _menuItems() => [
       in find
           .byWidgetPredicate(
             (w) =>
-                w is PopupMenuItem &&
+                (w is ListTile || w is InkWell) &&
                 (w.key is ValueKey<String>) &&
                 (w.key! as ValueKey<String>).value.startsWith(
                   'collection_menu_',
@@ -381,6 +402,8 @@ List<String> _menuItems() => [
 ];
 
 Future<void> _tapMenu(WidgetTester tester, String name) async {
+  await tester.ensureVisible(find.byKey(Key('collection_menu_$name')));
+  await tester.pump();
   await tester.tap(find.byKey(Key('collection_menu_$name')));
   await _settle(tester);
 }
@@ -492,6 +515,17 @@ void main() {
     await tester.longPress(find.text('My List'));
     await _settle(tester);
     expect(_menuItems(), contains('pin'));
+    // 小さな窓ではなく、ホームの長押しと同じ形の下からのシートで、
+    // 見出しに対象の名前が出る
+    expect(find.byType(PopupMenuItem), findsNothing);
+    expect(find.byType(YtmMenuSheetFrame), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(YtmMenuSheetFrame),
+        matching: find.text('My List'),
+      ),
+      findsOneWidget,
+    );
     expect(h.container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
     await tester.tapAt(const Offset(5, 5));
     await _settle(tester);
@@ -517,29 +551,78 @@ void main() {
     expect(find.byType(LibraryPinBadge), findsOneWidget);
   });
 
+  testWidgets('long press outside the library opens the sheet for songs, '
+      'collection rows and shelf cards', (tester) async {
+    final h = await _pump(tester, initialLocation: '/tiles');
+
+    // 曲の行: 曲のメニュー（見出しにいいねと閉じる、上に大きなボタン）
+    await tester.longPress(find.text('Song S1'));
+    await _settle(tester);
+    expect(find.byType(YtmMenuSheetFrame), findsOneWidget);
+    expect(find.byKey(const Key('track_menu_go_artist')), findsOneWidget);
+    expect(find.byKey(const Key('track_menu_like')), findsOneWidget);
+    expect(find.byKey(const Key('track_menu_play_next')), findsOneWidget);
+    expect(find.byKey(const Key('track_menu_share')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('menu_sheet_close')));
+    await _settle(tester);
+    expect(find.byType(YtmMenuSheetFrame), findsNothing);
+
+    // 共有は曲の URL
+    await tester.longPress(find.text('Song S1'));
+    await _settle(tester);
+    await tester.tap(find.byKey(const Key('track_menu_share')));
+    await _settle(tester);
+    expect(h.shared.last, 'https://music.youtube.com/watch?v=S1');
+
+    // ミックスはその曲から始まるラジオを、その曲を先頭に再生する
+    await tester.longPress(find.text('Song S1'));
+    await _settle(tester);
+    await tester.tap(find.byKey(const Key('track_menu_start_mix')));
+    await _settle(tester);
+    expect(h.client.watchNextCalls.last.playlistId, 'RDAMVMS1');
+    expect(h.player.played.last, ['S1', 'w1', 'w2']);
+
+    // アルバムの行: まとまりのメニュー
+    await tester.longPress(find.text('Big Album'));
+    await _settle(tester);
+    expect(find.byType(YtmMenuSheetFrame), findsOneWidget);
+    expect(_menuItems(), containsAll(['shuffle', 'download', 'pin']));
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    // 棚のカード: まとまりのメニュー
+    await tester.longPress(find.text('My List'));
+    await _settle(tester);
+    expect(find.byType(YtmMenuSheetFrame), findsOneWidget);
+    expect(_menuItems(), containsAll(['shuffle', 'edit']));
+  });
+
   testWidgets('menu items follow the kind, download, library and pin state, '
       'and sign-in', (tester) async {
     final h = await _pump(tester);
 
     await _filter(tester, 'playlists');
     await _openMenuOf(tester, 'My List');
+    // 上の大きなボタン（シャッフル・次に再生・共有）、その下に一覧
     expect(_menuItems(), [
       'shuffle',
       'playNext',
+      'share',
       'addToQueue',
       'download',
       'removeFromLibrary',
       'pin',
       'edit',
     ]);
-    await tester.tapAt(const Offset(5, 5));
-    await _settle(tester);
+    await _tapMenu(tester, 'share');
+    expect(h.shared.last, 'https://music.youtube.com/playlist?list=PL_MY');
 
     await _filter(tester, 'albums');
     await _openMenuOf(tester, 'Big Album');
     expect(_menuItems(), [
       'shuffle',
       'playNext',
+      'share',
       'addToQueue',
       'download',
       'removeFromLibrary',
@@ -564,6 +647,7 @@ void main() {
     expect(_menuItems(), [
       'shuffle',
       'playNext',
+      'share',
       'addToQueue',
       'deleteDownload',
       'saveToLibrary',

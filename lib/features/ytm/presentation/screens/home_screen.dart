@@ -18,6 +18,7 @@ import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
+import '../widgets/ytm_menu_sheet.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
@@ -820,6 +821,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     bool isPinned,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // シートの項目は、シートを閉じた後・このタイルが破棄された後でも
+    // 動くよう、先に取った container で操作する。
+    final container = ProviderScope.containerOf(context, listen: false);
     await showSpringBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -847,214 +851,147 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   (t) => quickAccessTrackKey(t) == quickAccessTrackKey(item),
                 ) ??
                 isPinned;
-            final controller = ref.read(playerControllerProvider.notifier);
+            final controller = container.read(
+              playerControllerProvider.notifier,
+            );
 
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-              child: FrostedGlassSurface(
-                borderRadius: BorderRadius.circular(24),
-                blurSigma: 26,
-                tintColor: AppGlass.isLiquidGlass
-                    ? null
-                    : const Color(0xFF171720).withValues(alpha: 0.94),
-                child: SafeArea(
-                  top: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 10),
-                      Container(
-                        width: 38,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.30),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                        child: Row(
-                          children: [
-                            YtmArtwork(
-                              artworkUrl:
-                                  dlStatus.offlineArt ?? item.artworkUrl,
-                              size: 50,
-                              borderRadius: BorderRadius.circular(10),
-                              fallbackIcon: item.isCollection
-                                  ? Icons.album_rounded
-                                  : Icons.music_note_rounded,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    item.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item.artist.isNotEmpty
-                                        ? item.artist
-                                        : (item.subtitle ?? 'YouTube Music'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: Colors.white.withValues(
-                                        alpha: 0.66,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Divider(height: 1, color: Colors.white12),
-                      ListTile(
-                        key: const Key('quick_access_pin_action'),
-                        leading: Icon(
-                          currentPinned
-                              ? Icons.push_pin_rounded
-                              : Icons.push_pin_outlined,
-                          color: currentPinned
-                              ? const Color(0xFFFF4D6D)
-                              : Colors.white,
-                        ),
-                        title: Text(
-                          currentPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        onTap: () async {
-                          Navigator.of(sheetContext).pop();
-                          final nowPinned = await ref
-                              .read(ytmQuickAccessPinsProvider.notifier)
-                              .togglePin(item);
-                          messenger?.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                nowPinned == currentPinned
-                                    ? 'ピン止めの同期に失敗しました'
-                                    : (nowPinned
-                                          ? '「${item.title}」をクイックアクセスにピン止めしました'
-                                          : '「${item.title}」のピン止めを解除しました'),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      if (item.isPlayable) ...[
-                        ListTile(
-                          leading: const Icon(Icons.play_arrow_rounded),
-                          title: const Text('今すぐ再生'),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(
-                              controller.playTrack(
-                                item,
-                                queue: widget.queueContext,
-                              ),
-                            );
-                            ref
-                                .read(playerOverlayControllerProvider)
-                                .expand(showLyrics: false);
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.playlist_play_rounded),
-                          title: const Text('次に再生'),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            controller.enqueueNext(item);
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.queue_music_rounded),
-                          title: const Text('キューに追加'),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            controller.addToQueue(item);
-                          },
-                        ),
-                        ListTile(
-                          leading: Icon(
-                            isLiked
-                                ? Icons.favorite_rounded
-                                : Icons.favorite_border_rounded,
-                            color: isLiked ? const Color(0xFFFF4D6D) : null,
-                          ),
-                          title: Text(isLiked ? 'いいね解除' : 'いいね'),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(controller.toggleLike(item));
-                          },
-                        ),
-                        ListTile(
-                          leading: Icon(
-                            isDownloaded
-                                ? Icons.delete_outline_rounded
-                                : isDownloading
-                                ? Icons.cancel_outlined
-                                : Icons.download_rounded,
-                            color: isDownloaded
-                                ? const Color(0xFFFF4D6D)
-                                : null,
-                          ),
-                          title: Text(
-                            isDownloaded
-                                ? 'ダウンロードを削除'
-                                : isDownloading
-                                ? 'ダウンロードをキャンセル'
-                                : 'オフライン保存（ダウンロード）',
-                          ),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            final dl = ref.read(
-                              downloadControllerProvider.notifier,
-                            );
-                            if (isDownloaded) {
-                              unawaited(dl.deleteDownload(item.videoId));
-                            } else if (isDownloading) {
-                              dl.cancelDownload(item.videoId);
-                            } else {
-                              unawaited(dl.downloadTrack(item));
-                            }
-                          },
-                        ),
-                      ] else if (item.isCollection &&
-                          item.browseId != null) ...[
-                        ListTile(
-                          leading: const Icon(Icons.open_in_new_rounded),
-                          title: const Text('開く'),
-                          onTap: () {
-                            Navigator.of(sheetContext).pop();
-                            unawaited(
-                              showYtmBrowseSheet(
-                                context,
-                                title: item.title,
-                                browseId: item.browseId!,
-                                artworkUrl: item.artworkUrl,
-                                subtitle: item.artist,
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                    ],
+            return YtmMenuSheetFrame(
+              title: item.title,
+              subtitle: item.artist.isNotEmpty
+                  ? item.artist
+                  : (item.subtitle ?? 'YouTube Music'),
+              artworkUrl: dlStatus.offlineArt ?? item.artworkUrl,
+              fallbackIcon: item.isCollection
+                  ? Icons.album_rounded
+                  : Icons.music_note_rounded,
+              children: [
+                ListTile(
+                  key: const Key('quick_access_pin_action'),
+                  leading: Icon(
+                    currentPinned
+                        ? Icons.push_pin_rounded
+                        : Icons.push_pin_outlined,
+                    color: currentPinned
+                        ? const Color(0xFFFF4D6D)
+                        : Colors.white,
                   ),
+                  title: Text(
+                    currentPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () async {
+                    Navigator.of(sheetContext).pop();
+                    final nowPinned = await container
+                        .read(ytmQuickAccessPinsProvider.notifier)
+                        .togglePin(item);
+                    messenger?.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          nowPinned == currentPinned
+                              ? 'ピン止めの同期に失敗しました'
+                              : (nowPinned
+                                    ? '「${item.title}」をクイックアクセスにピン止めしました'
+                                    : '「${item.title}」のピン止めを解除しました'),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
+                if (item.isPlayable) ...[
+                  ListTile(
+                    leading: const Icon(Icons.play_arrow_rounded),
+                    title: const Text('今すぐ再生'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      unawaited(
+                        controller.playTrack(item, queue: widget.queueContext),
+                      );
+                      container
+                          .read(playerOverlayControllerProvider)
+                          .expand(showLyrics: false);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.playlist_play_rounded),
+                    title: const Text('次に再生'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      controller.enqueueNext(item);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.queue_music_rounded),
+                    title: const Text('キューに追加'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      controller.addToQueue(item);
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      isLiked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: isLiked ? const Color(0xFFFF4D6D) : null,
+                    ),
+                    title: Text(isLiked ? 'いいね解除' : 'いいね'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      unawaited(controller.toggleLike(item));
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      isDownloaded
+                          ? Icons.delete_outline_rounded
+                          : isDownloading
+                          ? Icons.cancel_outlined
+                          : Icons.download_rounded,
+                      color: isDownloaded ? const Color(0xFFFF4D6D) : null,
+                    ),
+                    title: Text(
+                      isDownloaded
+                          ? 'ダウンロードを削除'
+                          : isDownloading
+                          ? 'ダウンロードをキャンセル'
+                          : 'オフライン保存（ダウンロード）',
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      final dl = container.read(
+                        downloadControllerProvider.notifier,
+                      );
+                      if (isDownloaded) {
+                        unawaited(dl.deleteDownload(item.videoId));
+                      } else if (isDownloading) {
+                        dl.cancelDownload(item.videoId);
+                      } else {
+                        unawaited(dl.downloadTrack(item));
+                      }
+                    },
+                  ),
+                ] else if (item.isCollection && item.browseId != null) ...[
+                  ListTile(
+                    leading: const Icon(Icons.open_in_new_rounded),
+                    title: const Text('開く'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      // シートの context は閉じると使えないので、
+                      // タイルが残っているときだけその context で開く。
+                      if (!this.context.mounted) return;
+                      unawaited(
+                        showYtmBrowseSheet(
+                          this.context,
+                          title: item.title,
+                          browseId: item.browseId!,
+                          artworkUrl: item.artworkUrl,
+                          subtitle: item.artist,
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
             );
           },
         );

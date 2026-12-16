@@ -43,6 +43,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
@@ -578,6 +580,27 @@ void main() {
       await _exerciseFullNavigationFlow(tester);
     },
   );
+
+  testWidgets('the tab bar stays in place while the keyboard is shown', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+    await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    await _pumpFrames(tester);
+    final nav = find.byKey(const Key('floating_glass_nav_bar'));
+    final before = tester.getRect(nav);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await _pumpFrames(tester, count: 6);
+    expect(tester.getRect(nav), before);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('navigates full flow at mobile 390x844 without overflow', (
     tester,
@@ -1961,6 +1984,10 @@ void main() {
       expect(find.byKey(const Key('collection_edit_toggle')), findsOneWidget);
       await tester.tap(find.byTooltip('メニュー').first);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -1977,6 +2004,10 @@ void main() {
       api.failRemove = true;
       await tester.tap(find.byTooltip('メニュー').first);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -2062,6 +2093,11 @@ void main() {
       await gesture2.up();
       await _pumpFrames(tester, count: 10);
       expect(api.calls.last, 'move:S1:S2');
+
+      // 編集中は行を長押ししてもメニューを開かない（並べ替えと競合させない）
+      await tester.longPress(find.byType(YtmTrackTile).first);
+      await _pumpFrames(tester, count: 6);
+      expect(find.byType(YtmMenuSheetFrame), findsNothing);
     });
 
     Future<({_FakePlaylistApi api, _OwnPlaylistYtmClient client})> openOwn(
@@ -2120,6 +2156,10 @@ void main() {
       await _pumpFrames(tester, count: 4);
       await tester.tap(menus.at(2));
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(
+        find.byKey(const Key('track_menu_remove_from_playlist')),
+      );
+      await _pumpFrames(tester, count: 2);
       await tester.tap(
         find.byKey(const Key('track_menu_remove_from_playlist')),
       );
@@ -2240,6 +2280,8 @@ void main() {
       expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
       await tester.tap(find.byTooltip('メニュー').last);
       await _pumpFrames(tester, count: 6);
+      await tester.ensureVisible(find.byKey(const Key('track_menu_go_album')));
+      await _pumpFrames(tester, count: 2);
       await tester.tap(find.byKey(const Key('track_menu_go_album')));
       await _pumpFrames(tester, count: 6);
     });

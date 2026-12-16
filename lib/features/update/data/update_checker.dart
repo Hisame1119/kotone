@@ -230,6 +230,18 @@ class UpdateChecker {
   /// 終了しても再表示しない。初回インストール（記録なし）と
   /// ダウングレード時は false で、現在値へ同期するだけ。
   Future<bool> consumeUpdateReport({required int currentBuildNumber}) async {
+    final previous = await consumeUpdateReportPreviousBuild(
+      currentBuildNumber: currentBuildNumber,
+    );
+    return previous != null;
+  }
+
+  /// [consumeUpdateReport] と同じ判定・記録をし、更新報告を出すときは
+  /// 前回起動時のビルド番号（出さないときは null）を返す。
+  /// 前回から今回までの版の更新内容を選ぶのに使う。
+  Future<int?> consumeUpdateReportPreviousBuild({
+    required int currentBuildNumber,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final common = _readBuild(prefs, lastSeenBuildKey);
@@ -246,9 +258,11 @@ class UpdateChecker {
       if (lastSeen != currentBuildNumber || common != currentBuildNumber) {
         await prefs.setInt(lastSeenBuildKey, currentBuildNumber);
       }
-      return lastSeen != null && currentBuildNumber > lastSeen;
+      return lastSeen != null && currentBuildNumber > lastSeen
+          ? lastSeen
+          : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
