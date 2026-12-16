@@ -7,6 +7,7 @@ import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
 import '../features/player/presentation/widgets/player_overlay_host.dart';
+import '../features/settings/presentation/providers/general_settings_provider.dart';
 import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
@@ -24,10 +25,11 @@ final rootNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>((ref) {
 final appRouterProvider = Provider<GoRouter>((ref) {
   final rootNavigatorKey = ref.watch(rootNavigatorKeyProvider);
   final shellNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'shellNav');
+  final initialLocation = ref.read(initialStartupTabProvider).routePath;
 
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,
-    initialLocation: '/home',
+    initialLocation: initialLocation,
     observers: [_KeyboardDismissNavigatorObserver()],
     routes: [
       ShellRoute(

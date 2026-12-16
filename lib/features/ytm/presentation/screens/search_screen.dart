@@ -8,6 +8,7 @@ import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
@@ -800,7 +801,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         ),
       );
     }
-    if (_results.isEmpty) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
+    final visibleResults = filterExplicitTracks(
+      _results,
+      hideExplicit: hideExplicit,
+    );
+    if (visibleResults.isEmpty) {
       return const Center(
         key: ValueKey('search_empty'),
         child: Text('検索結果が見つかりませんでした'),
@@ -808,22 +814,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     final playableResults = [
-      for (final r in _results)
+      for (final r in visibleResults)
         if (r.isPlayable) r,
     ];
     return ListView.builder(
       key: ValueKey<String>(
-        'search_results_${_filter.name}_${_results.length}',
+        'search_results_${_filter.name}_${visibleResults.length}',
       ),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset),
-      itemCount: _results.length,
+      itemCount: visibleResults.length,
       itemBuilder: (context, index) {
         return StaggeredFadeSlide(
           index: index.clamp(0, 6),
           beginOffset: const Offset(0, 0.04),
           child: YtmTrackTile(
-            track: _results[index],
+            track: visibleResults[index],
             queueContext: playableResults,
           ),
         );

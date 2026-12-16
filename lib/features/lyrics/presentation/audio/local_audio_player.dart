@@ -46,6 +46,7 @@ abstract interface class LocalAudioPlayer {
   void seekToMs(int ms);
   void setLooping(bool looping);
   void setVolume(double volume);
+  void setPlaybackRate(double rate);
   void dispose();
 }
 

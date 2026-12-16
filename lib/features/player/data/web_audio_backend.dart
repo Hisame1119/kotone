@@ -161,6 +161,12 @@ class WebAudioBackend implements AudioBackend {
   }
 
   @override
+  Future<void> setSpeed(double speed) async {
+    if (_disposed || speed.isNaN || speed.isInfinite) return;
+    _player.setPlaybackRate(speed.clamp(0.5, 2.0).toDouble());
+  }
+
+  @override
   Future<void> stop() async {
     if (_disposed) return;
     _stopPositionTicker();

@@ -3206,7 +3206,17 @@ void main() {
       await _pumpFrames(tester, count: 10);
       await tester.tap(find.byKey(const Key('settings_category_unison')));
       await _pumpFrames(tester, count: 10);
-      await tester.tap(find.byKey(const Key('settings_unison_import_btn')));
+      final unisonImportBtn = find.byKey(
+        const Key('settings_unison_import_btn'),
+      );
+      await tester.drag(
+        find.byKey(const Key('settings_unison_page')),
+        const Offset(0, -450),
+      );
+      await _pumpFrames(tester, count: 10);
+      await tester.ensureVisible(unisonImportBtn);
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(unisonImportBtn);
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('unison_import_sheet')), findsOneWidget);
       // 入力欄を選んでキーボードが出ると、入力中の行が見える位置までスクロールする

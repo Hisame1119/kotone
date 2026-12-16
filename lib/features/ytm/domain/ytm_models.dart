@@ -109,6 +109,7 @@ class YtmTrack {
     this.isPinned = false,
     this.pinFeedbackToken,
     this.unpinFeedbackToken,
+    this.isExplicit = false,
   });
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
@@ -132,6 +133,7 @@ class YtmTrack {
       browseId: json['browseId'] as String?,
       playlistId: json['playlistId'] as String?,
       subtitle: json['subtitle'] as String?,
+      isExplicit: json['isExplicit'] == true,
     );
   }
 
@@ -166,6 +168,9 @@ class YtmTrack {
 
   /// YouTube Music サーバー上でピン留め解除するための feedbackToken。一時的な値。
   final String? unpinFeedbackToken;
+
+  /// YouTube Music の Explicit（E マーク）バッジが付いているか。
+  final bool isExplicit;
 
   /// サーバー同期ピン留め用のトークンを持つか。
   bool get hasPinFeedbackTokens =>
@@ -226,6 +231,7 @@ class YtmTrack {
       if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
       if (albumBrowseId != null) 'albumBrowseId': albumBrowseId,
       if (itemCount != null) 'itemCount': itemCount,
+      if (isExplicit) 'isExplicit': true,
     };
   }
 
@@ -247,6 +253,7 @@ class YtmTrack {
     bool? isPinned,
     String? pinFeedbackToken,
     String? unpinFeedbackToken,
+    bool? isExplicit,
   }) {
     return YtmTrack(
       itemType: itemType ?? _itemType,
@@ -257,6 +264,7 @@ class YtmTrack {
       isPinned: isPinned ?? this.isPinned,
       pinFeedbackToken: pinFeedbackToken ?? this.pinFeedbackToken,
       unpinFeedbackToken: unpinFeedbackToken ?? this.unpinFeedbackToken,
+      isExplicit: isExplicit ?? this.isExplicit,
       videoId: videoId ?? this.videoId,
       title: title ?? this.title,
       artist: artist ?? this.artist,
@@ -286,6 +294,7 @@ class YtmTrack {
           _itemType == other._itemType &&
           albumBrowseId == other.albumBrowseId &&
           itemCount == other.itemCount &&
+          isExplicit == other.isExplicit &&
           _artistListEquals(artists, other.artists);
 
   @override
@@ -302,8 +311,44 @@ class YtmTrack {
     _itemType,
     albumBrowseId,
     itemCount,
+    isExplicit,
     Object.hashAll(artists),
   );
+}
+
+/// Explicit 非表示設定が有効な場合に、再生可能な Explicit 曲を除外する。
+List<YtmTrack> filterExplicitTracks(
+  List<YtmTrack> tracks, {
+  required bool hideExplicit,
+}) {
+  if (!hideExplicit) return tracks;
+  return [
+    for (final t in tracks)
+      if (!(t.isExplicit && t.isPlayable)) t,
+  ];
+}
+
+/// Explicit 非表示設定が有効な場合に、棚内の再生可能な Explicit 曲を除外する。
+List<YtmShelf> filterExplicitShelves(
+  List<YtmShelf> shelves, {
+  required bool hideExplicit,
+}) {
+  if (!hideExplicit) return shelves;
+  final result = <YtmShelf>[];
+  for (final shelf in shelves) {
+    final items = filterExplicitTracks(shelf.items, hideExplicit: true);
+    if (items.isEmpty) continue;
+    result.add(
+      YtmShelf(
+        title: shelf.title,
+        items: items,
+        browseId: shelf.browseId,
+        browseParams: shelf.browseParams,
+        isTrackList: shelf.isTrackList,
+      ),
+    );
+  }
+  return result;
 }
 
 /// アルバム・プレイリスト画面の見出し。

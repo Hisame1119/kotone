@@ -17,6 +17,7 @@ class MockAudioBackend implements AudioBackend {
   int _positionMs = 0;
   int _durationMs = 0;
   double _volume = 0.85;
+  double _speed = 1.0;
   String? _lastLoadedUrl;
   String? _lastFallbackUrl;
   Map<String, String> _lastHeaders = const {};
@@ -32,6 +33,7 @@ class MockAudioBackend implements AudioBackend {
   String? get lastFallbackUrl => _lastFallbackUrl;
   Map<String, String> get lastHeaders => _lastHeaders;
   double get volume => _volume;
+  double get speed => _speed;
   PlayerPlaybackStatus get status => _status;
 
   @override
@@ -103,6 +105,22 @@ class MockAudioBackend implements AudioBackend {
   @override
   Future<void> setVolume(double volume) async {
     _volume = volume.clamp(0.0, 1.0);
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    if (speed.isNaN || speed.isInfinite) return;
+    _speed = speed.clamp(0.5, 2.0).toDouble();
+  }
+
+  /// テスト用: 実時間 [elapsedRealMs] 経過時の再生位置を現在速度で進める。
+  void simulateAdvanceByRealMs(int elapsedRealMs) {
+    if (_disposed || _status != PlayerPlaybackStatus.playing) return;
+    final delta = (elapsedRealMs * _speed).round();
+    final next = _durationMs > 0
+        ? (_positionMs + delta).clamp(0, _durationMs)
+        : (_positionMs + delta);
+    simulatePosition(next);
   }
 
   @override

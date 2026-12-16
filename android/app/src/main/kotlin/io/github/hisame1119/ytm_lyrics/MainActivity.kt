@@ -2,6 +2,7 @@ package io.github.hisame1119.ytm_lyrics
 
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.view.WindowManager
 import android.webkit.CookieManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -56,6 +57,25 @@ class MainActivity : AudioServiceActivity() {
     ).setMethodCallHandler { call, result ->
       if (call.method == "getYouTubeCookies") {
         result.success(readYouTubeCookies())
+      } else {
+        result.notImplemented()
+      }
+    }
+
+    MethodChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/keep_screen_on",
+    ).setMethodCallHandler { call, result ->
+      if (call.method == "setEnabled") {
+        val enabled = call.argument<Boolean>("enabled") ?: false
+        runOnUiThread {
+          if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+          }
+          result.success(null)
+        }
       } else {
         result.notImplemented()
       }

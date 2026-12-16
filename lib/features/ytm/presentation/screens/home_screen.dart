@@ -12,6 +12,8 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
+import '../../../settings/presentation/widgets/app_icon_badge.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -161,14 +163,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset(
-                'assets/branding/app_icon.png',
-                width: 28,
-                height: 28,
-                semanticLabel: 'Kotone',
-              ),
+            const AppIconBadge(
+              key: Key('home_brand_app_icon'),
+              size: 28,
+              borderRadius: 8,
+              semanticLabel: 'Kotone',
             ),
             const SizedBox(width: 10),
             const Flexible(
@@ -526,29 +525,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<YtmTrack> recentTracks,
     List<YtmTrack> pinnedTracks,
     Set<String> pinnedKeys,
-    List<YtmShelf> shelves,
+    List<YtmShelf> rawShelves,
   ) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
+    final shelves = filterExplicitShelves(
+      rawShelves,
+      hideExplicit: hideExplicit,
+    );
+    final visibleRecent = filterExplicitTracks(
+      recentTracks,
+      hideExplicit: hideExplicit,
+    );
+    final visiblePinned = filterExplicitTracks(
+      pinnedTracks,
+      hideExplicit: hideExplicit,
+    );
     final speedDialIndex = _findSpeedDialShelfIndex(shelves);
     final baseSpeedDialItems = speedDialIndex >= 0
         ? shelves[speedDialIndex].items
         : const <YtmTrack>[];
     final shouldTopUpToThreePages =
-        baseSpeedDialItems.length + pinnedTracks.length >= 9;
+        baseSpeedDialItems.length + visiblePinned.length >= 9;
     final fallbackQuickItems = <YtmTrack>[
       ...baseSpeedDialItems,
       if (shouldTopUpToThreePages) ...[
-        ...recentTracks,
+        ...visibleRecent,
         for (var i = 0; i < shelves.length; i++)
           if (i != speedDialIndex) ...shelves[i].items,
       ],
     ];
     final quickAccessItems = mergeQuickAccessTracks(
-      pinned: pinnedTracks,
+      pinned: visiblePinned,
       fallbackItems: fallbackQuickItems,
       maxItems: 26,
     );
 
-    if (quickAccessItems.isEmpty && recentTracks.isEmpty && shelves.isEmpty) {
+    if (quickAccessItems.isEmpty && visibleRecent.isEmpty && shelves.isEmpty) {
       return const Padding(
         key: ValueKey('home_empty'),
         padding: EdgeInsets.only(top: 100),
@@ -570,13 +582,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               pinnedKeys: pinnedKeys,
             ),
           ),
-        if (recentTracks.isNotEmpty)
+        if (visibleRecent.isNotEmpty)
           StaggeredFadeSlide(
             index: staggerOffset++,
             child: YtmShelfSection(
               shelf: YtmShelf(
                 title: '最近再生した曲',
-                items: recentTracks.take(10).toList(growable: false),
+                items: visibleRecent.take(10).toList(growable: false),
               ),
             ),
           ),

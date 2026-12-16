@@ -10,6 +10,7 @@ import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
@@ -411,17 +412,22 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
     final isDownloadedView = widget.args.isDownloadedView;
+    final hideExplicit = !isDownloadedView && ref.watch(hideExplicitProvider);
     // 保存したまとまりでは、未保存の曲を灰色にし、再生のボタンは保存済みの
-    // 曲だけを使う
+    // 曲だけを使う。ダウンロード済み一覧は Explicit フィルタの対象外。
     final dlState = isDownloadedView
         ? ref.watch(downloadControllerProvider)
         : null;
-    final listedTracks = dlState != null && _isSavedOnlyView
+    final baseTracks = dlState != null && _isSavedOnlyView
         ? [
             for (final t in _tracks)
               if (dlState.isDownloaded(t.videoId)) t,
           ]
         : _tracks;
+    final listedTracks = filterExplicitTracks(
+      baseTracks,
+      hideExplicit: hideExplicit,
+    );
     final allPlayable = [
       for (final t in listedTracks)
         if (t.isPlayable) t,

@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// キューを再生し終えた時に関連曲を続けて再生する（自動再生）かの設定。
 /// 初期値はオン（公式と同じ）。
 class AutoplayNotifier extends Notifier<bool> {
-  static const String _key = 'autoplay_enabled_v1';
+  static const String prefKey = 'autoplay_enabled_v1';
 
   bool _userChanged = false;
   final Completer<void> _loaded = Completer<void>();
@@ -27,17 +27,24 @@ class AutoplayNotifier extends Notifier<bool> {
     return true;
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefs({bool forceOverwrite = false}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (!ref.mounted || _userChanged) return;
-      final saved = prefs.getBool(_key);
-      if (saved != null) state = saved;
+      if (!ref.mounted) return;
+      if (!forceOverwrite && _userChanged) return;
+      final saved = prefs.getBool(prefKey);
+      if (saved != null) {
+        state = saved;
+      } else if (forceOverwrite) {
+        state = true;
+      }
     } catch (_) {
     } finally {
       _markLoaded();
     }
   }
+
+  Future<void> reloadFromPrefs() => _loadPrefs(forceOverwrite: true);
 
   Future<void> setEnabled(bool enabled) async {
     _userChanged = true;
@@ -45,7 +52,7 @@ class AutoplayNotifier extends Notifier<bool> {
     state = enabled;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_key, enabled);
+      await prefs.setBool(prefKey, enabled);
     } catch (_) {}
   }
 }

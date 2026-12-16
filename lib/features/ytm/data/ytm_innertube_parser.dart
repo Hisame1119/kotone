@@ -849,6 +849,7 @@ class YtmInnerTubeParser {
       itemType: _itemTypeOfWatch(watch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      isExplicit: _hasExplicitBadge(card),
     );
   }
 
@@ -1509,6 +1510,7 @@ class YtmInnerTubeParser {
       isPinned: pinMeta.isPinned,
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
+      isExplicit: _hasExplicitBadge(item),
     );
   }
 
@@ -1584,7 +1586,22 @@ class YtmInnerTubeParser {
       isPinned: pinMeta.isPinned,
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
+      isExplicit: _hasExplicitBadge(item),
     );
+  }
+
+  /// `badges` / `subtitleBadges` 等に含まれる `MUSIC_EXPLICIT_BADGE` を検出する。
+  static bool _hasExplicitBadge(Map<String, dynamic> obj) {
+    for (final key in const ['badges', 'subtitleBadges', 'titleBadges']) {
+      for (final raw in _asList(obj[key])) {
+        final badge = _asMap(_asMap(raw)?['musicInlineBadgeRenderer']);
+        final iconType = _asString(_asMap(badge?['icon'])?['iconType']);
+        if (iconType == 'MUSIC_EXPLICIT_BADGE') {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /// メニュー内の `KEEP` / `KEEP_OFF` トグルから YTM 同期ピン留め状態とトークンを抽出する。
@@ -1672,6 +1689,7 @@ class YtmInnerTubeParser {
       ),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      isExplicit: _hasExplicitBadge(panel),
     );
   }
 
