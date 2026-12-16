@@ -1,8 +1,11 @@
-# ytm-lyrics-ios
+# Kotone (`ytm-lyrics-ios`)
 
-YouTube Music 公式 iOS アプリの歌詞体験を刷新するために設計された、個人開発・OSS 志向の YouTube Music iOS クライアント（Flutter / Impeller + Metal）。
+YouTube Music の歌詞体験を刷新するために設計された、個人開発・OSS 志向の YouTube Music クライアント。
+- **モバイル版（iOS `.ipa` / Android `.apk`）**: Flutter / Impeller + Metal（MIT License）
+- **PC 版（Windows `.zip` / `-setup.exe`、[`pc/`](pc/)）**: Rust + egui / rodio / wry（[`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) ベース、**GNU GPL v3.0**）
+- **Web 版**: 0.2.0 以降、公開を廃止しました。
 
-[`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) の設計思想と **Better Lyrics / Unison** の高品位な同期歌詞体験に着想を得て、iOS の省電力制約と滑らかな 60/120fps 描画に合わせてゼロからクリーン設計・実装します。
+モバイル版（`lib/` 等）は [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) の設計思想と **Better Lyrics / Unison** の高品位な同期歌詞体験に着想を得てゼロからクリーン設計・実装しています。PC 版（`pc/`）は `grapedjuice/ytm-rs` をフォークして Kotone PC 向けに調整した独立バイナリであり、`pc/` 配下に **GNU GPL v3.0**（[`pc/LICENSE`](pc/LICENSE) / [`pc/NOTICE`](pc/NOTICE)）が適用されます。
 
 ---
 
@@ -85,12 +88,13 @@ flutter doctor
 > - `flutter test` および `flutter run -d chrome` は Flutter SDK の導入のみで即利用できます。
 > - `flutter run -d windows`（CORS 制約なしで Unison / LRCLIB / InnerTube の実 API を検証可能）を利用する場合は、Visual Studio 2022（または Build Tools）の「C++ によるデスクトップ開発」ワークロードが別途必要です。
 
-### 3. テスト・実行（Phase 1 雛形作成後）
+### 3. テスト・実行
 ```powershell
 flutter pub get
 flutter analyze
 flutter test
-flutter run -d windows   # または flutter run -d chrome
+flutter run -d windows
+flutter build windows --release
 ```
 
 ---
@@ -105,7 +109,9 @@ flutter run -d windows   # または flutter run -d chrome
 ## クレジット & ライセンス方針
 
 ### ライセンス方針
-- 本プロジェクトのソースコードは **MIT License**（[LICENSE](LICENSE)）の下で公開されており、すべての歌詞機能を無償で提供します。
+- **モバイル版（iOS / Android、`lib/` 等）**: **MIT License**（[LICENSE](LICENSE)）の下で公開されており、`pc/` とはコードを共有・リンクしない独立したコンポーネントです。
+- **PC 版（Windows、[`pc/`](pc/)）**: [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) をベースとした派生ソフトウェアであり、**GNU General Public License v3.0 (GPL-3.0-only)**（[`pc/LICENSE`](pc/LICENSE)・[`pc/NOTICE`](pc/NOTICE)）の下で公開されます。
+- すべての歌詞機能を無償で提供します。
 - **Unison Community License に関する注意**:
   - 本アプリが第一優先プロバイダとして利用する [Unison](https://unison.betterlyrics.org/) API のデータには **Unison Community License** が適用されます。
   - 利用は個人（個人利用・非営利プロジェクト）、非営利団体、教育・公共機関、およびソースコードを OSI 承認ライセンスで公開し歌詞を無料提供するオープンソースプロジェクトに限られます。**企業・営利団体による商用利用（無料アプリを含む）は禁止されています。**

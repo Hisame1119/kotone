@@ -1,8 +1,8 @@
 # ytm-lyrics-ios 技術仕様書 (SPEC)
 
 - 作成日: 2026-12-05
-- ステータス: 初期設計（Draft v0.1）
-- 対象プラットフォーム: iOS 16.0+（開発・検証用に Windows / Web デバッグ実行にも対応）
+- ステータス: 現行仕様（v0.2.0）
+- 対象プラットフォーム: iOS 16.0+（IPA / Flutter）、Android（APK / Flutter）、Windows PC（[`pc/`](../pc/)、Rust + egui/rodio/wry、`grapedjuice/ytm-rs` ベースの独立 GPL-3.0 バイナリ）。Web 版の公開は廃止。
 
 ---
 
@@ -22,7 +22,8 @@
 ## 2. ライセンスおよび Unison Community License 遵守事項
 
 ### 2.1 本プロジェクトの OSS ライセンス方針
-- 本プロジェクトは **MIT License**（OSI 承認ライセンス、[LICENSE](../LICENSE) 参照）を採用し、全ソースコードを公開する。
+- モバイル版（iOS / Android、`lib/` 等）は **MIT License**（OSI 承認ライセンス、[LICENSE](../LICENSE) 参照）を採用し、全ソースコードを公開する。
+- Windows PC 版（[`pc/`](../pc/)）は [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) に基づく独立バイナリであり、**GNU GPL v3.0**（[`pc/LICENSE`](../pc/LICENSE)・[`pc/NOTICE`](../pc/NOTICE)）の下で公開する（モバイル版とはコード共有・リンクを行わない）。
 - Unison から取得した歌詞データを含め、アプリの全歌詞機能はすべてのユーザーに **無償** で提供する。
 
 ### 2.2 Unison Community License 遵守事項
