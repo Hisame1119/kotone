@@ -308,6 +308,40 @@ List<UpdateNotesEntry> selectReleaseNotesForUpdate({
   return List.unmodifiable(result);
 }
 
+/// 更新後の報告に表示するリリースノート一覧を組み立てる。
+///
+/// [changelog] のうち `previousBuildNumber < buildNumber <= currentBuildNumber`
+/// の版（前回起動時の次から、いま入っている版まで）を新しい順で返す。
+/// 対象言語の項目が空の版は除く。該当が無ければ空リスト。
+List<UpdateNotesEntry> selectReleaseNotesSinceUpdate({
+  required int previousBuildNumber,
+  required int currentBuildNumber,
+  required String languageCode,
+  ChangelogFeed? changelog,
+}) {
+  if (changelog == null) return const [];
+  final installed =
+      changelog.versions
+          .where(
+            (entry) =>
+                entry.buildNumber > previousBuildNumber &&
+                entry.buildNumber <= currentBuildNumber,
+          )
+          .toList()
+        ..sort((a, b) => b.buildNumber.compareTo(a.buildNumber));
+  return List.unmodifiable([
+    for (final entry in installed)
+      if (entry.notes.forLanguageCode(languageCode) case final localized?
+          when localized.isNotEmpty)
+        UpdateNotesEntry(
+          version: entry.version,
+          buildNumber: entry.buildNumber,
+          legacySummary: entry.legacySummary,
+          notes: localized,
+        ),
+  ]);
+}
+
 /// アップデートポップアップを出すべきかどうか。
 ///
 /// 最新ビルドが自ビルドより新しく、かつ閉じたことを記憶したビルドより
