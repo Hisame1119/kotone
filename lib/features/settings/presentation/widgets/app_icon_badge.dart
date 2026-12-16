@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../providers/app_icon_provider.dart';
 
 /// 選択中のアプリアイコンをアプリ内（ホームタイトル横・設定・About 等）に
@@ -42,7 +43,7 @@ class AppIconBadge extends ConsumerWidget {
         semanticLabel: semanticLabel,
         errorBuilder: (context, error, stackTrace) {
           if (assetPath == fallbackAssetPath) {
-            return _fallbackGlyph();
+            return _fallbackGlyph(context);
           }
           return Image.asset(
             fallbackAssetPath,
@@ -50,23 +51,24 @@ class AppIconBadge extends ConsumerWidget {
             height: size,
             fit: BoxFit.cover,
             semanticLabel: semanticLabel,
-            errorBuilder: (_, _, _) => _fallbackGlyph(),
+            errorBuilder: (context, _, _) => _fallbackGlyph(context),
           );
         },
       ),
     );
   }
 
-  Widget _fallbackGlyph() {
+  Widget _fallbackGlyph(BuildContext context) {
+    final surface = context.kotoneTheme;
     return Container(
       width: size,
       height: size,
-      color: Colors.white.withValues(alpha: 0.10),
+      color: surface.fill(0.10),
       alignment: Alignment.center,
       child: Icon(
         Icons.music_note_rounded,
         size: size * 0.56,
-        color: Colors.white70,
+        color: surface.fg(0.70),
       ),
     );
   }

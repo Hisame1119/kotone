@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../data/web_server_auth_client.dart';
 import '../../domain/auth_models.dart';
@@ -171,35 +172,42 @@ class _YtmManualCookieLoginBodyState
   }
 
   Widget _buildPcLoginSection(BuildContext context) {
+    final surface = context.kotoneTheme;
     final running = _serverStatus.pcLoginRunning;
     final status = _serverStatus.pcLoginStatus;
     final msg = _serverStatus.pcLoginMessage;
 
-    Color accentColor = Colors.white70;
+    Color accentColor = surface.fg(0.70);
     if (status == 'completed' || _serverStatus.signedIn) {
-      accentColor = const Color(0xFF4ADE80);
+      accentColor = surface.isDark
+          ? const Color(0xFF4ADE80)
+          : const Color(0xFF15803D);
     } else if (status == 'running') {
-      accentColor = const Color(0xFF60A5FA);
+      accentColor = surface.isDark
+          ? const Color(0xFF60A5FA)
+          : const Color(0xFF1D4ED8);
     } else if (status == 'error' || status == 'cancelled') {
-      accentColor = const Color(0xFFF87171);
+      accentColor = surface.isDark
+          ? const Color(0xFFF87171)
+          : const Color(0xFFDC2626);
     }
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
+        color: surface.fill(0.06),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        border: Border.all(color: surface.hairline(0.12)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.desktop_windows_rounded,
                 size: 20,
-                color: Colors.white,
+                color: surface.foreground,
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -207,7 +215,7 @@ class _YtmManualCookieLoginBodyState
                   'PC ブラウザで Google ログイン（かんたん連携）',
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: surface.foreground,
                   ),
                 ),
               ),
@@ -216,10 +224,8 @@ class _YtmManualCookieLoginBodyState
           const SizedBox(height: 8),
           Text(
             'PC 上に公式の Google ログイン画面を開き、ログイン完了後に認証を自動連携します（iPhone / PC 両方で同期されます）。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Colors.white.withValues(alpha: 0.78),
-              height: 1.45,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: surface.fg(0.78), height: 1.45),
           ),
           if (_serverStatus.signedIn) ...[
             const SizedBox(height: 12),
@@ -234,19 +240,21 @@ class _YtmManualCookieLoginBodyState
               ),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.check_circle_rounded,
                     size: 18,
-                    color: Color(0xFF4ADE80),
+                    color: surface.isDark
+                        ? const Color(0xFF4ADE80)
+                        : const Color(0xFF15803D),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       '連携済み: ${_serverStatus.accountName?.isNotEmpty == true ? _serverStatus.accountName! : 'YouTube Music'}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: Colors.white,
+                        color: surface.foreground,
                       ),
                     ),
                   ),
@@ -335,31 +343,35 @@ class _YtmManualCookieLoginBodyState
     BuildContext context,
     YtmAuthCredentials? parsed,
   ) {
+    final surface = context.kotoneTheme;
+    final okColor = surface.isDark
+        ? const Color(0xFF4ADE80)
+        : const Color(0xFF15803D);
     return [
       Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.05),
+          color: surface.fill(0.05),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+          border: Border.all(color: surface.hairline(0.10)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'Cookie を使ったログイン手順',
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700, color: Colors.white),
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: surface.foreground,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               '1. ブラウザで https://music.youtube.com にログインします。\n'
               '2. 開発者ツールの Network タブで任意のリクエスト（例: browse）を開き、Cookie ヘッダ値全体をコピーします。\n'
               '3. 下の欄へ貼り付けて「連携する」を押します（SAPISID と認証 Cookie が安全に保存されます）。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Colors.white.withValues(alpha: 0.78),
-                height: 1.5,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: surface.fg(0.78), height: 1.5),
             ),
           ],
         ),
@@ -393,20 +405,15 @@ class _YtmManualCookieLoginBodyState
                 ? Icons.check_circle_rounded
                 : Icons.info_outline_rounded,
             size: 16,
-            color: parsed != null
-                ? const Color(0xFF4ADE80)
-                : Colors.white.withValues(alpha: 0.56),
+            color: parsed != null ? okColor : surface.fg(0.56),
           ),
           const SizedBox(width: 6),
           Text(
             parsed != null
                 ? 'SAPISID を検出しました'
                 : 'SAPISID / __Secure-3PAPISID を待機中',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: parsed != null
-                  ? const Color(0xFF4ADE80)
-                  : Colors.white.withValues(alpha: 0.6),
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: parsed != null ? okColor : surface.fg(0.60)),
           ),
         ],
       ),
@@ -447,10 +454,10 @@ class _YtmManualCookieLoginBodyState
             _buildPcLoginSection(context),
             const SizedBox(height: 16),
             Material(
-              color: const Color(0xFF14141B),
+              color: context.kotoneTheme.cardBg,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                side: BorderSide(color: context.kotoneTheme.hairline(0.10)),
               ),
               clipBehavior: Clip.antiAlias,
               child: Theme(

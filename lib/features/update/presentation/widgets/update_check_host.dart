@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/router.dart';
 import '../../data/update_checker.dart';
 import '../../domain/update_models.dart';
@@ -168,8 +169,11 @@ class _UpdatedDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final notes = releaseNotes;
+    final surface = context.kotoneTheme;
     return AlertDialog(
-      backgroundColor: const Color(0xFF17171F),
+      backgroundColor: surface.isDark
+          ? const Color(0xFF17171F)
+          : surface.cardBg,
       title: const Text('アップデートしました'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -177,7 +181,7 @@ class _UpdatedDialog extends StatelessWidget {
         children: [
           Text(
             'バージョン $version (beta) にアップデートしました。',
-            style: const TextStyle(fontSize: 13, color: Colors.white70),
+            style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
           ),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -253,8 +257,11 @@ class _UpdateDialogState extends State<_UpdateDialog> {
   Widget build(BuildContext context) {
     final latest = widget.latest;
     final notes = widget.releaseNotes;
+    final surface = context.kotoneTheme;
     return AlertDialog(
-      backgroundColor: const Color(0xFF17171F),
+      backgroundColor: surface.isDark
+          ? const Color(0xFF17171F)
+          : surface.cardBg,
       title: const Text('新しいバージョンがあります'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -262,7 +269,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         children: [
           Text(
             'バージョン ${latest.version} (beta) が公開されています。',
-            style: const TextStyle(fontSize: 13, color: Colors.white70),
+            style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
           ),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -271,7 +278,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
             const SizedBox(height: 8),
             Text(
               latest.commitTitle,
-              style: const TextStyle(fontSize: 12, color: Colors.white54),
+              style: TextStyle(fontSize: 12, color: surface.fg(0.54)),
             ),
           ],
           const SizedBox(height: 12),
@@ -289,10 +296,10 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Flexible(
+                Flexible(
                   child: Text(
                     'このバージョンでは二度と表示しない',
-                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                    style: TextStyle(fontSize: 12, color: surface.fg(0.70)),
                   ),
                 ),
               ],
@@ -348,26 +355,27 @@ class _ReleaseNotesVersionSection extends StatelessWidget {
         (label: isJapanese ? '修正' : 'Fixed', items: entry.notes.fixedItems),
     ];
 
+    final surface = context.kotoneTheme;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           headerText,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 12.5,
             fontWeight: FontWeight.w700,
-            color: Colors.white,
+            color: surface.foreground,
           ),
         ),
         for (final group in groups) ...[
           const SizedBox(height: 6),
           Text(
             group.label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
-              color: Colors.white70,
+              color: surface.fg(0.70),
             ),
           ),
           const SizedBox(height: 3),
@@ -377,9 +385,9 @@ class _ReleaseNotesVersionSection extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     '• ',
-                    style: TextStyle(fontSize: 12, color: Colors.white60),
+                    style: TextStyle(fontSize: 12, color: surface.fg(0.60)),
                   ),
                   Expanded(child: _InlineCodeText(text: item)),
                 ],
@@ -397,28 +405,28 @@ class _InlineCodeText extends StatelessWidget {
 
   final String text;
 
-  static const TextStyle _baseStyle = TextStyle(
-    fontSize: 12,
-    height: 1.35,
-    color: Colors.white60,
-  );
-  static const TextStyle _codeStyle = TextStyle(
-    fontSize: 11.5,
-    height: 1.35,
-    fontFamily: 'monospace',
-    color: Colors.white70,
-  );
-
   @override
   Widget build(BuildContext context) {
-    final spans = _buildSpans(text);
+    final surface = context.kotoneTheme;
+    final baseStyle = TextStyle(
+      fontSize: 12,
+      height: 1.35,
+      color: surface.fg(0.60),
+    );
+    final codeStyle = TextStyle(
+      fontSize: 11.5,
+      height: 1.35,
+      fontFamily: 'monospace',
+      color: surface.fg(0.75),
+    );
+    final spans = _buildSpans(text, codeStyle);
     if (spans.length == 1 && spans.first.style == null) {
-      return Text(text, style: _baseStyle);
+      return Text(text, style: baseStyle);
     }
-    return Text.rich(TextSpan(style: _baseStyle, children: spans));
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 
-  static List<TextSpan> _buildSpans(String input) {
+  static List<TextSpan> _buildSpans(String input, TextStyle codeStyle) {
     final spans = <TextSpan>[];
     var cursor = 0;
     while (cursor < input.length) {
@@ -437,7 +445,7 @@ class _InlineCodeText extends StatelessWidget {
       }
       final code = input.substring(start + 1, end);
       if (code.isNotEmpty) {
-        spans.add(TextSpan(text: code, style: _codeStyle));
+        spans.add(TextSpan(text: code, style: codeStyle));
       } else {
         spans.add(const TextSpan(text: '``'));
       }

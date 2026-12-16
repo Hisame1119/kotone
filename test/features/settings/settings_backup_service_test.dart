@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/data/settings_backup_service.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/audio_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/general_settings_provider.dart';
@@ -45,6 +46,8 @@ void main() {
       LyricsSettingsNotifier.globalOffsetMsKey: -150,
       StartupTabNotifier.prefKey: 'library',
       HideExplicitNotifier.prefKey: true,
+      AppThemeModeNotifier.prefKey: 'light',
+      AppAccentColorNotifier.prefKey: 'ocean',
       // 除外対象・秘密情報系キー
       'update_channel_v1': 'early',
       'ytm_player_volume_v1': 0.5,
@@ -79,6 +82,9 @@ void main() {
     expect(settings[LyricsSettingsNotifier.globalOffsetMsKey], -150);
     expect(settings[StartupTabNotifier.prefKey], 'library');
     expect(settings[HideExplicitNotifier.prefKey], isTrue);
+    expect(settings[AppThemeModeNotifier.prefKey], 'light');
+    expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
+    expect(SettingsBackupService.allowedKeys.length, 24);
   });
 
   test(
@@ -109,6 +115,8 @@ void main() {
           KeepScreenOnNotifier.prefKey: true,
           StartupTabNotifier.prefKey: 'search',
           HideExplicitNotifier.prefKey: true,
+          AppThemeModeNotifier.prefKey: 'light',
+          AppAccentColorNotifier.prefKey: 'violet',
           'future_unknown_key_v99': 'ignored',
         },
       });
@@ -119,7 +127,7 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 14);
+      expect(result.appliedCount, 16);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
@@ -129,6 +137,11 @@ void main() {
       expect(container.read(keepScreenOnProvider), isTrue);
       expect(container.read(startupTabProvider), StartupTab.search);
       expect(container.read(hideExplicitProvider), isTrue);
+      expect(container.read(appThemeModeProvider), AppThemeModeOption.light);
+      expect(
+        container.read(appAccentColorProvider),
+        AppAccentColorOption.violet,
+      );
       expect(
         container.read(appIconProvider).currentVariant.id,
         'kotone_ytm_emerald',
@@ -221,6 +234,27 @@ void main() {
           'settings': {
             LyricsSettingsNotifier.providerOrderKey: ['unison', 'unison'],
           },
+        }),
+      ),
+      throwsA(isA<SettingsBackupException>()),
+    );
+    // 無効なテーマモード・アクセントカラー
+    expect(
+      () => SettingsBackupService.parseAndValidate(
+        jsonEncode({
+          'app': SettingsBackupService.appId,
+          'version': 1,
+          'settings': {AppThemeModeNotifier.prefKey: 'sepia'},
+        }),
+      ),
+      throwsA(isA<SettingsBackupException>()),
+    );
+    expect(
+      () => SettingsBackupService.parseAndValidate(
+        jsonEncode({
+          'app': SettingsBackupService.appId,
+          'version': 1,
+          'settings': {AppAccentColorNotifier.prefKey: 'rainbow'},
         }),
       ),
       throwsA(isA<SettingsBackupException>()),

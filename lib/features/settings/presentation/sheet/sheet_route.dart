@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 
 /// アカウントシートの開き具合（0〜1）。後ろのアプリ画面の縮小・暗転に使う。
@@ -235,6 +236,7 @@ class _SheetFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
+    final surface = context.kotoneTheme;
     // 重ねるほど少しずつ下げ、下のシートの上端が覗くようにする
     final topGap = media.padding.top + 10.0 + 12.0 * (route.depth - 1);
     return Stack(
@@ -270,7 +272,9 @@ class _SheetFrame extends StatelessWidget {
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.45),
+                            color: Colors.black.withValues(
+                              alpha: surface.isDark ? 0.45 : 0.16,
+                            ),
                             blurRadius: 28,
                             offset: const Offset(0, -4),
                           ),
@@ -285,7 +289,7 @@ class _SheetFrame extends StatelessWidget {
                           removeTop: true,
                           child: ScaffoldMessenger(
                             child: Scaffold(
-                              backgroundColor: kSheetBackgroundColor,
+                              backgroundColor: surface.sheetBg,
                               resizeToAvoidBottomInset: false,
                               body: child,
                             ),
@@ -353,7 +357,7 @@ class SheetGrabber extends StatelessWidget {
           width: 36,
           height: 4,
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.24),
+            color: context.kotoneTheme.dragHandle,
             borderRadius: BorderRadius.circular(999),
           ),
         ),
@@ -492,6 +496,7 @@ class SheetHeaderBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     return SizedBox(
       height: 52,
       child: Stack(
@@ -503,10 +508,10 @@ class SheetHeaderBar extends StatelessWidget {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16.5,
                 fontWeight: FontWeight.w800,
-                color: Colors.white,
+                color: surface.foreground,
               ),
             ),
           ),
@@ -540,13 +545,14 @@ class SheetCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     return TactileScaleTap(
       pressedScale: 0.90,
       child: Container(
         width: 34,
         height: 34,
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.12),
+          color: surface.fill(0.12),
           shape: BoxShape.circle,
         ),
         child: IconButton(
@@ -555,7 +561,7 @@ class SheetCircleButton extends StatelessWidget {
           constraints: const BoxConstraints.tightFor(width: 34, height: 34),
           tooltip: tooltip,
           onPressed: onPressed,
-          icon: Icon(icon, size: 19, color: Colors.white),
+          icon: Icon(icon, size: 19, color: surface.foreground),
         ),
       ),
     );
@@ -577,6 +583,7 @@ class SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
@@ -585,7 +592,7 @@ class SettingsGroup extends StatelessWidget {
             height: 1,
             thickness: 0.6,
             indent: 16,
-            color: Colors.white.withValues(alpha: 0.08),
+            color: surface.hairline(0.08),
           ),
         );
       }
@@ -604,13 +611,18 @@ class SettingsGroup extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: Colors.white.withValues(alpha: 0.55),
+                  color: surface.fg(0.55),
                 ),
               ),
             ),
           Material(
-            color: const Color(0xFF1C1C26),
-            borderRadius: BorderRadius.circular(14),
+            color: surface.isDark ? const Color(0xFF1C1C26) : surface.cardBg,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: surface.isDark
+                  ? BorderSide.none
+                  : BorderSide(color: surface.hairline(0.08), width: 0.8),
+            ),
             clipBehavior: Clip.antiAlias,
             child: Column(children: rows),
           ),
@@ -622,7 +634,7 @@ class SettingsGroup extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 11.5,
                   height: 1.4,
-                  color: Colors.white.withValues(alpha: 0.50),
+                  color: surface.fg(0.50),
                 ),
               ),
             ),
@@ -663,11 +675,12 @@ class SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     final titleColor = destructive
-        ? const Color(0xFFFF5A6E)
+        ? (surface.isDark ? const Color(0xFFFF5A6E) : const Color(0xFFD32F2F))
         : accent
-        ? const Color(0xFFFF4D6D)
-        : Colors.white;
+        ? surface.accent
+        : surface.foreground;
     return InkWell(
       onTap: onTap,
       child: ConstrainedBox(
@@ -677,7 +690,7 @@ class SettingsTile extends StatelessWidget {
           child: Row(
             children: [
               if (leadingIcon != null) ...[
-                Icon(leadingIcon, size: 20, color: Colors.white70),
+                Icon(leadingIcon, size: 20, color: surface.fg(0.70)),
                 const SizedBox(width: 12),
               ],
               Expanded(
@@ -700,7 +713,7 @@ class SettingsTile extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.35,
-                          color: Colors.white.withValues(alpha: 0.58),
+                          color: surface.fg(0.58),
                         ),
                       ),
                     ],
@@ -712,10 +725,7 @@ class SettingsTile extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 8),
                   child: Text(
                     trailingText!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Colors.white.withValues(alpha: 0.55),
-                    ),
+                    style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
                   ),
                 ),
               ?trailing,
@@ -725,7 +735,7 @@ class SettingsTile extends StatelessWidget {
                   child: Icon(
                     Icons.chevron_right_rounded,
                     size: 22,
-                    color: Colors.white.withValues(alpha: 0.38),
+                    color: surface.fg(0.38),
                   ),
                 ),
             ],
@@ -754,21 +764,23 @@ class SettingsSwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onChanged != null;
+    final surface = context.kotoneTheme;
     return Opacity(
       opacity: enabled ? 1.0 : 0.45,
       child: SwitchListTile(
         title: Text(
           title,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: surface.foreground,
+          ),
         ),
         subtitle: subtitle == null
             ? null
             : Text(
                 subtitle!,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.white.withValues(alpha: 0.58),
-                ),
+                style: TextStyle(fontSize: 12, color: surface.fg(0.58)),
               ),
         value: value,
         onChanged: onChanged,

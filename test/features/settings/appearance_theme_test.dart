@@ -1,0 +1,391 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:ytm_lyrics_ios/app/floating_glass_nav_bar.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
+
+double _contrastRatio(Color a, Color b) {
+  final l1 = a.computeLuminance();
+  final l2 = b.computeLuminance();
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+class _EmptyShelvesNotifier extends YtmHomeShelvesNotifier {
+  @override
+  Future<List<YtmShelf>> build() async => const [
+    YtmShelf(
+      title: 'もう一度聴く',
+      items: [YtmTrack(videoId: 'v0', title: 'スピード曲', artist: '歌手0')],
+    ),
+    YtmShelf(
+      title: 'テスト棚',
+      items: [YtmTrack(videoId: 'v1', title: 'テスト曲', artist: 'テストアーティスト')],
+    ),
+  ];
+}
+
+class _EmptyExploreNotifier extends YtmExploreShelvesNotifier {
+  @override
+  Future<List<YtmShelf>> build() async => const [];
+}
+
+class _EmptyPinsNotifier extends YtmQuickAccessPinsNotifier {
+  @override
+  Future<List<YtmTrack>> build() async => const [];
+}
+
+class _StaticPlayerController extends PlayerController {
+  _StaticPlayerController(this._track);
+
+  final YtmTrack _track;
+
+  @override
+  PlayerQueueState build() {
+    return PlayerQueueState(
+      queue: [_track],
+      currentIndex: 0,
+      durationMs: 180000,
+    );
+  }
+}
+
+void main() {
+  test('テーマモード・アクセントカラーの既定値・切替・永続化・不正値フォールバックが正しく動く', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    // 既定はダーク・ローズ
+    expect(container.read(appThemeModeProvider), AppThemeModeOption.dark);
+    expect(container.read(appAccentColorProvider), AppAccentColorOption.rose);
+
+    // 3 モード・7 色の保存と再読込
+    await container
+        .read(appThemeModeProvider.notifier)
+        .setThemeMode(AppThemeModeOption.light);
+    await container
+        .read(appAccentColorProvider.notifier)
+        .setAccentColor(AppAccentColorOption.emerald);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(AppThemeModeNotifier.prefKey), 'light');
+    expect(prefs.getString(AppAccentColorNotifier.prefKey), 'emerald');
+
+    final container2 = ProviderContainer();
+    addTearDown(container2.dispose);
+    container2.read(appThemeModeProvider);
+    container2.read(appAccentColorProvider);
+    await Future<void>.delayed(Duration.zero);
+    await container2.read(appThemeModeProvider.notifier).reloadFromPrefs();
+    await container2.read(appAccentColorProvider.notifier).reloadFromPrefs();
+    expect(container2.read(appThemeModeProvider), AppThemeModeOption.light);
+    expect(
+      container2.read(appAccentColorProvider),
+      AppAccentColorOption.emerald,
+    );
+
+    // 不正値は既定へフォールバック
+    expect(AppThemeModeOption.fromStorage('unknown'), AppThemeModeOption.dark);
+    expect(
+      AppAccentColorOption.fromStorage('unknown'),
+      AppAccentColorOption.rose,
+    );
+  });
+
+  test('ライト・ダーク両テーマおよび全 7 色アクセントが十分な輝度コントラストを満たす', () {
+    for (final accent in AppAccentColorOption.values) {
+      final light = KotoneSurfaceTheme.light(accent);
+      final dark = KotoneSurfaceTheme.dark(accent);
+
+      // ライト背景は明るく、前景は暗い（コントラスト比 >= 10:1）
+      expect(light.scaffoldBg.computeLuminance(), greaterThan(0.85));
+      expect(light.foreground.computeLuminance(), lessThan(0.05));
+      expect(
+        _contrastRatio(light.foreground, light.scaffoldBg),
+        greaterThan(10),
+      );
+      expect(_contrastRatio(light.foreground, light.cardBg), greaterThan(10));
+
+      // ダーク背景は暗く、前景は明るい（コントラスト比 >= 10:1）
+      expect(dark.scaffoldBg.computeLuminance(), lessThan(0.05));
+      expect(dark.foreground.computeLuminance(), greaterThan(0.90));
+      expect(_contrastRatio(dark.foreground, dark.scaffoldBg), greaterThan(10));
+
+      // アクセントカラーも各背景に対して明確な視認性がある
+      expect(
+        _contrastRatio(light.accent, light.cardBg),
+        greaterThanOrEqualTo(3.5),
+        reason: 'light accent contrast failed for ${accent.storageKey}',
+      );
+      expect(
+        _contrastRatio(dark.accent, dark.cardBg),
+        greaterThanOrEqualTo(3.5),
+        reason: 'dark accent contrast failed for ${accent.storageKey}',
+      );
+      expect(
+        _contrastRatio(light.onAccent, light.accent),
+        greaterThanOrEqualTo(3.5),
+        reason: 'light onAccent contrast failed for ${accent.storageKey}',
+      );
+      expect(
+        _contrastRatio(dark.onAccent, dark.accent),
+        greaterThanOrEqualTo(3.5),
+        reason: 'dark onAccent contrast failed for ${accent.storageKey}',
+      );
+    }
+  });
+
+  testWidgets('外観と表示画面からテーマモード・7 色アクセントを即時切替できる', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    late BuildContext capturedContext;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: Consumer(
+          builder: (context, ref, _) {
+            final mode = ref.watch(appThemeModeProvider);
+            final accent = ref.watch(appAccentColorProvider);
+            return MaterialApp(
+              themeMode: mode.themeMode,
+              theme: buildYtmLightTheme(accent: accent),
+              darkTheme: buildYtmDarkTheme(accent: accent),
+              home: Builder(
+                builder: (inner) {
+                  capturedContext = inner;
+                  return const Scaffold(body: DisplaySettingsPage());
+                },
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(Theme.of(capturedContext).brightness, Brightness.dark);
+    expect(
+      capturedContext.kotoneTheme.accent,
+      AppAccentColorOption.rose.darkAccent,
+    );
+
+    // ライトモードへ切替
+    await tester.tap(find.byKey(const Key('settings_theme_mode_light')));
+    await tester.pumpAndSettle();
+    expect(Theme.of(capturedContext).brightness, Brightness.light);
+    expect(
+      capturedContext.kotoneTheme.scaffoldBg.computeLuminance(),
+      greaterThan(0.85),
+    );
+
+    // アクセントカラーをオーシャンへ切替
+    await tester.tap(find.byKey(const Key('settings_accent_color_ocean')));
+    await tester.pumpAndSettle();
+    expect(
+      capturedContext.kotoneTheme.accent,
+      AppAccentColorOption.ocean.lightAccent,
+    );
+    expect(find.text('オーシャン'), findsOneWidget);
+
+    // 7 色すべてのスウォッチが存在する
+    for (final option in AppAccentColorOption.values) {
+      expect(
+        find.byKey(Key('settings_accent_color_${option.storageKey}')),
+        findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets('ライトモードのホーム画面で wordmark がダークティントされ、主要画面とミニプレイヤーが白文字同化しない', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = MockAudioBackend();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          audioBackendProvider.overrideWithValue(backend),
+          ytmHomeShelvesProvider.overrideWith(_EmptyShelvesNotifier.new),
+          ytmExploreShelvesProvider.overrideWith(_EmptyExploreNotifier.new),
+          ytmQuickAccessPinsProvider.overrideWith(_EmptyPinsNotifier.new),
+        ],
+        child: MaterialApp(
+          themeMode: ThemeMode.light,
+          theme: buildYtmLightTheme(accent: AppAccentColorOption.ocean),
+          darkTheme: buildYtmDarkTheme(accent: AppAccentColorOption.ocean),
+          home: const HomeScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // wordmark はライトモードで暗色ティントされる
+    final wordmark = tester.widget<Image>(
+      find.byKey(const Key('home_brand_wordmark')),
+    );
+    expect(wordmark.color, isNotNull);
+    expect(wordmark.color!.computeLuminance(), lessThan(0.05));
+    expect(wordmark.colorBlendMode, BlendMode.srcIn);
+
+    // 棚見出しテキストは白ではなく暗色前景色
+    final shelfTitle = tester.widget<Text>(find.text('テスト棚'));
+    expect(shelfTitle.style?.color, isNotNull);
+    expect(shelfTitle.style!.color!.computeLuminance(), lessThan(0.05));
+  });
+
+  testWidgets('ライトモードの検索画面・ライブラリ画面・ナビバー・ミニプレイヤーが白文字同化しない', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = MockAudioBackend();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('scope_search'),
+        overrides: [
+          audioBackendProvider.overrideWithValue(backend),
+          ytmExploreShelvesProvider.overrideWith(_EmptyExploreNotifier.new),
+          ytmQuickAccessPinsProvider.overrideWith(_EmptyPinsNotifier.new),
+        ],
+        child: MaterialApp(
+          themeMode: ThemeMode.light,
+          theme: buildYtmLightTheme(accent: AppAccentColorOption.violet),
+          home: Scaffold(
+            body: Column(
+              children: [
+                const Expanded(child: SearchScreen()),
+                FloatingGlassNavBar(
+                  selectedIndex: 1,
+                  lowPowerMode: true,
+                  onSelectTab: (_) {},
+                  onExpand: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final catHeading = tester.widget<Text>(find.text('カテゴリから探す'));
+    expect(catHeading.style!.color!.computeLuminance(), lessThan(0.05));
+
+    // ライブラリ画面
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('scope_library'),
+        overrides: [
+          audioBackendProvider.overrideWithValue(backend),
+          ytmQuickAccessPinsProvider.overrideWith(_EmptyPinsNotifier.new),
+        ],
+        child: MaterialApp(
+          themeMode: ThemeMode.light,
+          theme: buildYtmLightTheme(accent: AppAccentColorOption.emerald),
+          home: const LibraryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('ライブラリ'), findsOneWidget);
+
+    // ミニプレイヤー単体でもライトモードの前景色が暗色になる
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('scope_mini'),
+        overrides: [
+          audioBackendProvider.overrideWithValue(backend),
+          playerControllerProvider.overrideWith(
+            () => _StaticPlayerController(
+              const YtmTrack(
+                videoId: 'v_mini',
+                title: 'ミニ曲タイトル',
+                artist: 'ミニ歌手',
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          themeMode: ThemeMode.light,
+          theme: buildYtmLightTheme(accent: AppAccentColorOption.rose),
+          home: const Scaffold(body: Center(child: MiniPlayer())),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    final miniTitle = tester.widget<Text>(find.text('ミニ曲タイトル'));
+    expect(miniTitle.style!.color!.computeLuminance(), lessThan(0.05));
+  });
+
+  testWidgets('アプリがライトモードでも FullScreenPlayerScreen は暗色 Theme を維持する', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final backend = MockAudioBackend();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          audioBackendProvider.overrideWithValue(backend),
+          playerControllerProvider.overrideWith(
+            () => _StaticPlayerController(
+              const YtmTrack(
+                videoId: 'v_dark',
+                title: '暗色維持曲',
+                artist: 'テスト歌手',
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          themeMode: ThemeMode.light,
+          theme: buildYtmLightTheme(accent: AppAccentColorOption.ocean),
+          darkTheme: buildYtmDarkTheme(accent: AppAccentColorOption.ocean),
+          home: const FullScreenPlayerScreen(overlayProgress: 1.0),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // FullScreenPlayerScreen 内部の Theme は暗色固定
+    final titleElement = tester.element(find.text('暗色維持曲').first);
+    expect(Theme.of(titleElement).brightness, Brightness.dark);
+    expect(
+      titleElement.kotoneTheme.scaffoldBg.computeLuminance(),
+      lessThan(0.05),
+    );
+
+    // ステータスバーの SystemUiOverlayStyle も light アイコン（暗背景用）
+    final regions = tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+        )
+        .toList();
+    expect(
+      regions.any(
+        (r) =>
+            r.value.statusBarIconBrightness == Brightness.light ||
+            r.value.statusBarBrightness == Brightness.dark,
+      ),
+      isTrue,
+    );
+  });
+}

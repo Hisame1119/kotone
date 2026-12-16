@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:material_ui/material_ui.dart';
 
 import '../features/player/presentation/providers/player_overlay_provider.dart';
+import 'app_theme.dart';
 import 'ui_glass.dart';
 import 'ui_motion.dart';
 
@@ -32,8 +33,6 @@ class FloatingGlassNavBar extends StatelessWidget {
   final ValueChanged<int> onSelectTab;
   final VoidCallback onExpand;
 
-  static const Color _accentColor = Color(0xFFFF2D55);
-
   IconData _selectedIconFor(int index) {
     switch (index) {
       case 1:
@@ -58,6 +57,8 @@ class FloatingGlassNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final accentColor = surface.accent;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -115,7 +116,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                         child: Icon(
                                           _selectedIconFor(selectedIndex),
                                           size: 24,
-                                          color: _accentColor,
+                                          color: accentColor,
                                         ),
                                       ),
                                     ),
@@ -158,10 +159,8 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                     )
                                                   : DecoratedBox(
                                                       decoration: BoxDecoration(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                              alpha: 0.14,
-                                                            ),
+                                                        color: surface
+                                                            .pillSelectedBg,
                                                         borderRadius:
                                                             BorderRadius.circular(
                                                               999,
@@ -184,7 +183,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                 selectionFactor:
                                                     (1.0 - (page - 0).abs())
                                                         .clamp(0.0, 1.0),
-                                                accentColor: _accentColor,
+                                                accentColor: accentColor,
                                                 onTap: () => onSelectTab(0),
                                               ),
                                               _NavPillTabItem(
@@ -199,7 +198,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                 selectionFactor:
                                                     (1.0 - (page - 1).abs())
                                                         .clamp(0.0, 1.0),
-                                                accentColor: _accentColor,
+                                                accentColor: accentColor,
                                                 onTap: () => onSelectTab(1),
                                               ),
                                               _NavPillTabItem(
@@ -215,7 +214,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                 selectionFactor:
                                                     (1.0 - (page - 2).abs())
                                                         .clamp(0.0, 1.0),
-                                                accentColor: _accentColor,
+                                                accentColor: accentColor,
                                                 onTap: () => onSelectTab(2),
                                               ),
                                             ],
@@ -262,11 +261,8 @@ class _NavPillTabItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fgColor = Color.lerp(
-      Colors.white.withValues(alpha: 0.72),
-      accentColor,
-      selectionFactor,
-    )!;
+    final surface = context.kotoneTheme;
+    final fgColor = Color.lerp(surface.fg(0.72), accentColor, selectionFactor)!;
     final showSelectedIcon = selectionFactor >= 0.5;
 
     return Expanded(

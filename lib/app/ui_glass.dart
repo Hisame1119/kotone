@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_theme.dart';
 import 'ui_motion.dart';
 
 /// iOS（IPA）ビルドでのみ Liquid Glass を有効化するデザインフラグ。
@@ -55,6 +56,7 @@ class FrostedGlassSurface extends StatelessWidget {
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final effectiveEnableBlur = enableBlur && !lowPowerMode && !isAndroidNative;
 
+    final surface = context.kotoneTheme;
     final Color effectiveTint;
     if (tintColor != null) {
       effectiveTint =
@@ -62,11 +64,13 @@ class FrostedGlassSurface extends StatelessWidget {
           ? tintColor!.withValues(alpha: 0.90)
           : tintColor!;
     } else {
-      effectiveTint = const Color(0xFF16161E)
-          .withValues(alpha: effectiveEnableBlur ? 0.72 : 0.92);
+      final alpha = surface.isDark
+          ? (effectiveEnableBlur ? 0.72 : 0.92)
+          : (effectiveEnableBlur ? 0.80 : 0.95);
+      effectiveTint = surface.glassTintBase.withValues(alpha: alpha);
     }
 
-    final effectiveBorder = borderColor ?? Colors.white.withValues(alpha: 0.14);
+    final effectiveBorder = borderColor ?? surface.glassBorder;
     final BoxBorder? surfaceBorder = effectiveBorder.a > 0.005
         ? Border.all(color: effectiveBorder, width: 0.8)
         : null;
@@ -108,9 +112,9 @@ class FrostedGlassSurface extends StatelessWidget {
             boxShadow ??
             [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.40),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
+                color: surface.shadowColor,
+                blurRadius: surface.isDark ? 24 : 20,
+                offset: Offset(0, surface.isDark ? 10 : 6),
               ),
             ],
       ),
@@ -148,17 +152,23 @@ class FrostedGlassSurface extends StatelessWidget {
   }
 
   Widget _buildLiquidGlass(BuildContext context) {
+    final surface = context.kotoneTheme;
     final sigma = math.max(blurSigma, 28.0);
     final baseTint =
-        tintColor ?? const Color(0xFF14151E).withValues(alpha: 0.42);
+        tintColor ??
+        surface.liquidGlassTintBase.withValues(
+          alpha: surface.isDark ? 0.42 : 0.72,
+        );
     final sheenScale = tintColor == null
         ? 1.0
         : (tintColor!.a / 0.25).clamp(0.0, 1.0);
+    final sheenColor = surface.isDark ? Colors.white : Colors.white;
 
     final liquidSurface = CustomPaint(
       foregroundPainter: _LiquidGlassRimPainter(
         borderRadius: borderRadius,
         highlightStrength: (borderColor == null ? 1.0 : 0.78) * sheenScale,
+        isDark: surface.isDark,
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -170,9 +180,15 @@ class FrostedGlassSurface extends StatelessWidget {
                   end: Alignment.bottomRight,
                   stops: const [0.0, 0.42, 1.0],
                   colors: [
-                    Colors.white.withValues(alpha: 0.22 * sheenScale),
-                    Colors.white.withValues(alpha: 0.04 * sheenScale),
-                    Colors.white.withValues(alpha: 0.12 * sheenScale),
+                    sheenColor.withValues(
+                      alpha: (surface.isDark ? 0.22 : 0.45) * sheenScale,
+                    ),
+                    sheenColor.withValues(
+                      alpha: (surface.isDark ? 0.04 : 0.12) * sheenScale,
+                    ),
+                    sheenColor.withValues(
+                      alpha: (surface.isDark ? 0.12 : 0.28) * sheenScale,
+                    ),
                   ],
                 )
               : null,
@@ -193,9 +209,11 @@ class FrostedGlassSurface extends StatelessWidget {
             boxShadow ??
             [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.34),
-                blurRadius: 28,
-                offset: const Offset(0, 12),
+                color: Colors.black.withValues(
+                  alpha: surface.isDark ? 0.34 : 0.12,
+                ),
+                blurRadius: surface.isDark ? 28 : 22,
+                offset: Offset(0, surface.isDark ? 12 : 8),
               ),
             ],
       ),
@@ -227,12 +245,13 @@ class LiquidGlassPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     if (!AppGlass.isLiquidGlass) {
       return DecoratedBox(
         decoration: BoxDecoration(
           color:
               tintColor ??
-              Colors.white.withValues(alpha: selected ? 0.18 : 0.10),
+              (selected ? surface.pillSelectedBg : surface.pillUnselectedBg),
           borderRadius: borderRadius,
           border: borderColor == null
               ? null
@@ -246,27 +265,38 @@ class LiquidGlassPill extends StatelessWidget {
       foregroundPainter: _LiquidGlassRimPainter(
         borderRadius: borderRadius,
         highlightStrength: selected ? 1.0 : 0.72,
+        isDark: surface.isDark,
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: borderRadius,
           color:
               tintColor ??
-              Colors.white.withValues(alpha: selected ? 0.22 : 0.10),
+              (surface.isDark
+                  ? Colors.white.withValues(alpha: selected ? 0.22 : 0.10)
+                  : Colors.black.withValues(alpha: selected ? 0.08 : 0.04)),
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [
-              Colors.white.withValues(alpha: selected ? 0.26 : 0.16),
-              Colors.white.withValues(alpha: selected ? 0.07 : 0.03),
-              Colors.white.withValues(alpha: selected ? 0.12 : 0.06),
-            ],
+            colors: surface.isDark
+                ? [
+                    Colors.white.withValues(alpha: selected ? 0.26 : 0.16),
+                    Colors.white.withValues(alpha: selected ? 0.07 : 0.03),
+                    Colors.white.withValues(alpha: selected ? 0.12 : 0.06),
+                  ]
+                : [
+                    Colors.white.withValues(alpha: selected ? 0.55 : 0.35),
+                    Colors.white.withValues(alpha: selected ? 0.18 : 0.10),
+                    Colors.black.withValues(alpha: selected ? 0.05 : 0.02),
+                  ],
             stops: const [0.0, 0.52, 1.0],
           ),
           boxShadow: selected
               ? [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.22),
+                    color: Colors.black.withValues(
+                      alpha: surface.isDark ? 0.22 : 0.08,
+                    ),
                     blurRadius: 12,
                     offset: const Offset(0, 4),
                   ),
@@ -283,10 +313,12 @@ class _LiquidGlassRimPainter extends CustomPainter {
   const _LiquidGlassRimPainter({
     required this.borderRadius,
     this.highlightStrength = 1.0,
+    this.isDark = true,
   });
 
   final BorderRadius borderRadius;
   final double highlightStrength;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -294,6 +326,7 @@ class _LiquidGlassRimPainter extends CustomPainter {
     final outerRect = Offset.zero & size;
     final rrect = borderRadius.toRRect(outerRect);
 
+    final rimColor = isDark ? Colors.white : Colors.black;
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1
@@ -301,25 +334,34 @@ class _LiquidGlassRimPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         stops: const [0.0, 0.45, 1.0],
-        colors: [
-          Colors.white.withValues(alpha: 0.56 * highlightStrength),
-          Colors.white.withValues(alpha: 0.14 * highlightStrength),
-          Colors.white.withValues(alpha: 0.28 * highlightStrength),
-        ],
+        colors: isDark
+            ? [
+                rimColor.withValues(alpha: 0.56 * highlightStrength),
+                rimColor.withValues(alpha: 0.14 * highlightStrength),
+                rimColor.withValues(alpha: 0.28 * highlightStrength),
+              ]
+            : [
+                Colors.white.withValues(alpha: 0.75 * highlightStrength),
+                rimColor.withValues(alpha: 0.10 * highlightStrength),
+                rimColor.withValues(alpha: 0.16 * highlightStrength),
+              ],
       ).createShader(outerRect);
     canvas.drawRRect(rrect.deflate(0.55), rimPaint);
 
     final innerPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.6
-      ..color = Colors.white.withValues(alpha: 0.08 * highlightStrength);
+      ..color = rimColor.withValues(
+        alpha: (isDark ? 0.08 : 0.05) * highlightStrength,
+      );
     canvas.drawRRect(rrect.deflate(1.3), innerPaint);
   }
 
   @override
   bool shouldRepaint(covariant _LiquidGlassRimPainter oldDelegate) {
     return oldDelegate.borderRadius != borderRadius ||
-        oldDelegate.highlightStrength != highlightStrength;
+        oldDelegate.highlightStrength != highlightStrength ||
+        oldDelegate.isDark != isDark;
   }
 }
 
@@ -350,7 +392,7 @@ Future<T?> showLiquidGlassSheet<T>({
                       width: 36,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.28),
+                        color: sheetContext.kotoneTheme.dragHandle,
                         borderRadius: BorderRadius.circular(999),
                       ),
                     ),

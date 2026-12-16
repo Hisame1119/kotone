@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -55,7 +56,7 @@ class YtmShelfSection extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: Colors.white,
+                    color: context.kotoneTheme.foreground,
                   ),
                 ),
               ),
@@ -169,6 +170,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
     );
     final isCurrent = item.isPlayable && currentVideoId == item.videoId;
     final sub = ytmCardSubtitle(item);
+    final surface = context.kotoneTheme;
     // アーティストは丸いアイコンで出す（公式と同じ）。
     final radius = BorderRadius.circular(item.isArtist ? 67 : 12);
 
@@ -242,10 +244,10 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                               color: Colors.black.withValues(alpha: 0.52),
                               borderRadius: radius,
                             ),
-                            child: const Center(
+                            child: Center(
                               child: Icon(
                                 Icons.graphic_eq_rounded,
-                                color: Color(0xFFFF0033),
+                                color: surface.accent,
                                 size: 32,
                               ),
                             ),
@@ -267,8 +269,8 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                                 ? FontWeight.w700
                                 : FontWeight.w600,
                             color: isCurrent
-                                ? const Color(0xFFFF4D6D)
-                                : Colors.white,
+                                ? surface.accent
+                                : surface.foreground,
                           ),
                   child: Text(
                     item.title,
@@ -283,7 +285,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: Colors.white.withValues(alpha: 0.62)),
+                        ?.copyWith(color: surface.fg(0.62)),
                   ),
                 ],
               ],

@@ -13,6 +13,7 @@ import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
+import 'app_theme.dart';
 import 'floating_glass_nav_bar.dart';
 import 'nav_bar_scroll_tracker.dart';
 import 'ui_motion.dart';
@@ -136,6 +137,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
+    final surface = context.kotoneTheme;
 
     return Scaffold(
       // キーボードが出てもタブの位置は変えない（タブをキーボードの上に
@@ -194,18 +196,18 @@ class _AppShellState extends ConsumerState<AppShell> {
             height:
                 safePadding.bottom +
                 ((hasTrack && !navCollapsed) ? 168.0 : 88.0),
-            child: const IgnorePointer(
+            child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Color(0x00000000),
-                      Color(0xBD030306),
-                      Color(0xF0030306),
+                      surface.scaffoldBg.withValues(alpha: 0.0),
+                      surface.navGradientMid,
+                      surface.navGradientEnd,
                     ],
-                    stops: [0.0, 0.55, 1.0],
+                    stops: const [0.0, 0.55, 1.0],
                   ),
                 ),
               ),

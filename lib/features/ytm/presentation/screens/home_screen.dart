@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -157,6 +158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
 
+    final surface = context.kotoneTheme;
+
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -170,11 +173,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               semanticLabel: 'Kotone',
             ),
             const SizedBox(width: 10),
-            const Flexible(
+            Flexible(
               child: Image(
-                key: Key('home_brand_wordmark'),
-                image: AssetImage('assets/branding/wordmark.png'),
+                key: const Key('home_brand_wordmark'),
+                image: const AssetImage('assets/branding/wordmark.png'),
                 height: 24,
+                color: surface.isLight ? surface.foreground : null,
+                colorBlendMode: surface.isLight ? BlendMode.srcIn : null,
                 semanticLabel: 'Kotone',
               ),
             ),
@@ -257,10 +262,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         itemCount: _moodOptions.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
+          final surface = context.kotoneTheme;
           final label = _moodOptions[index];
           final selected =
               (label == 'すべて' && _selectedMood == null) ||
               _selectedMood == label;
+          final selectedBg = surface.isDark
+              ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
+              : surface.foreground;
+          final selectedFg = surface.isDark ? Colors.black : Colors.white;
           return TactileScaleTap(
             pressedScale: 0.94,
             child: AnimatedContainer(
@@ -268,11 +278,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               curve: AppMotion.standard,
               decoration: BoxDecoration(
                 color: selected
-                    ? (isLiquid
-                          ? Colors.white.withValues(alpha: 0.90)
-                          : Colors.white)
-                    : Colors.white.withValues(alpha: isLiquid ? 0.14 : 0.10),
-                gradient: (!selected && isLiquid)
+                    ? selectedBg
+                    : surface.fill(isLiquid ? 0.14 : 0.10),
+                gradient: (!selected && isLiquid && surface.isDark)
                     ? LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
@@ -285,8 +293,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
                   color: selected
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: isLiquid ? 0.28 : 0.14),
+                      ? selectedBg
+                      : surface.hairline(isLiquid ? 0.28 : 0.14),
                 ),
               ),
               clipBehavior: Clip.antiAlias,
@@ -310,9 +318,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           fontWeight: selected
                               ? FontWeight.w700
                               : FontWeight.w600,
-                          color: selected
-                              ? Colors.black
-                              : Colors.white.withValues(alpha: 0.92),
+                          color: selected ? selectedFg : surface.fg(0.92),
                         ),
                         child: Text(label),
                       ),
@@ -477,7 +483,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               Icon(
                 Icons.cloud_off_rounded,
                 size: 44,
-                color: Colors.white.withValues(alpha: 0.6),
+                color: context.kotoneTheme.fg(0.60),
               ),
               const SizedBox(height: 12),
               Text(
@@ -491,7 +497,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: Colors.white.withValues(alpha: 0.56)),
+                    ?.copyWith(color: context.kotoneTheme.fg(0.56)),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 16),
@@ -655,7 +661,7 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: context.kotoneTheme.foreground,
                     ),
                   ),
                 ),
@@ -784,8 +790,8 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                               height: 6,
                               decoration: BoxDecoration(
                                 color: i == currentPage
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.28),
+                                    ? context.kotoneTheme.foreground
+                                    : context.kotoneTheme.fg(0.28),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                             ),
@@ -884,8 +890,8 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                         ? Icons.push_pin_rounded
                         : Icons.push_pin_outlined,
                     color: currentPinned
-                        ? const Color(0xFFFF4D6D)
-                        : Colors.white,
+                        ? context.kotoneTheme.accent
+                        : context.kotoneTheme.foreground,
                   ),
                   title: Text(
                     currentPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
@@ -944,7 +950,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                       isLiked
                           ? Icons.favorite_rounded
                           : Icons.favorite_border_rounded,
-                      color: isLiked ? const Color(0xFFFF4D6D) : null,
+                      color: isLiked ? context.kotoneTheme.accent : null,
                     ),
                     title: Text(isLiked ? 'いいね解除' : 'いいね'),
                     onTap: () {
@@ -959,7 +965,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           : isDownloading
                           ? Icons.cancel_outlined
                           : Icons.download_rounded,
-                      color: isDownloaded ? const Color(0xFFFF4D6D) : null,
+                      color: isDownloaded ? context.kotoneTheme.accent : null,
                     ),
                     title: Text(
                       isDownloaded
@@ -1029,7 +1035,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: Material(
-            color: const Color(0xFF171720),
+            color: context.kotoneTheme.artworkPlaceholderBg,
             child: InkWell(
               onTap: () {
                 if (item.isCollection && item.browseId != null) {
@@ -1201,19 +1207,29 @@ class _SpeedDialDiceTile extends ConsumerWidget {
                     .expand(showLyrics: false);
               },
               child: DecoratedBox(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: Alignment(0.75, -0.75),
+                    center: const Alignment(0.75, -0.75),
                     radius: 1.35,
-                    colors: [
-                      Color(0xFF2B1822),
-                      Color(0xFF14131E),
-                      Color(0xFF0A0A10),
-                    ],
+                    colors: context.kotoneTheme.isDark
+                        ? const [
+                            Color(0xFF2B1822),
+                            Color(0xFF14131E),
+                            Color(0xFF0A0A10),
+                          ]
+                        : [
+                            context.kotoneTheme.accent.withValues(alpha: 0.16),
+                            context.kotoneTheme.elevatedBg,
+                            context.kotoneTheme.cardBg,
+                          ],
                   ),
                 ),
                 child: CustomPaint(
-                  painter: _DiceThreeDotsPainter(),
+                  painter: _DiceThreeDotsPainter(
+                    dotColor: context.kotoneTheme.isDark
+                        ? const Color(0xFFD6D5EC)
+                        : context.kotoneTheme.fg(0.76),
+                  ),
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -1226,10 +1242,14 @@ class _SpeedDialDiceTile extends ConsumerWidget {
 }
 
 class _DiceThreeDotsPainter extends CustomPainter {
+  const _DiceThreeDotsPainter({required this.dotColor});
+
+  final Color dotColor;
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFFD6D5EC)
+      ..color = dotColor
       ..isAntiAlias = true;
     final side = math.min(size.width, size.height);
     final radius = side * 0.105;
@@ -1243,5 +1263,6 @@ class _DiceThreeDotsPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _DiceThreeDotsPainter oldDelegate) =>
+      oldDelegate.dotColor != dotColor;
 }

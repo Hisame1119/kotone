@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/floating_glass_nav_bar.dart';
 import '../../../../app/nav_bar_scroll_tracker.dart';
 import '../../../../app/ui_motion.dart';
@@ -166,6 +167,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         ? tabNavCollapsed
         : (showsSubNav && _subNavCollapsed);
     final lowPowerMode = settings.lowPowerMode;
+    final surface = context.kotoneTheme;
 
     if (currentTrack == null && _expandController.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -338,17 +340,17 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       child: IgnorePointer(
                         child: Opacity(
                           opacity: (1.0 - progress).clamp(0.0, 1.0),
-                          child: const DecoratedBox(
+                          child: DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Color(0x00000000),
-                                  Color(0xBD030306),
-                                  Color(0xF0030306),
+                                  surface.scaffoldBg.withValues(alpha: 0.0),
+                                  surface.navGradientMid,
+                                  surface.navGradientEnd,
                                 ],
-                                stops: [0.0, 0.55, 1.0],
+                                stops: const [0.0, 0.55, 1.0],
                               ),
                             ),
                           ),
@@ -379,17 +381,17 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                           duration: AppMotion.medium,
                           curve: AppMotion.standard,
                           opacity: !hasNav ? miniAlpha : 0.0,
-                          child: const DecoratedBox(
+                          child: DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
                                 colors: [
-                                  Color(0x00000000),
-                                  Color(0xBD030306),
-                                  Color(0xF0030306),
+                                  surface.scaffoldBg.withValues(alpha: 0.0),
+                                  surface.navGradientMid,
+                                  surface.navGradientEnd,
                                 ],
-                                stops: [0.0, 0.55, 1.0],
+                                stops: const [0.0, 0.55, 1.0],
                               ),
                             ),
                           ),

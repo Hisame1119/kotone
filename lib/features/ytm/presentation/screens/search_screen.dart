@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -229,6 +230,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final exploreAsync = ref.watch(ytmExploreShelvesProvider);
     final showBack =
         _isSearchFocused || _hasSearched || _queryController.text.isNotEmpty;
+    final surface = context.kotoneTheme;
 
     return Scaffold(
       appBar: AppBar(
@@ -290,9 +292,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 height: 42,
                 decoration: BoxDecoration(
                   color: AppGlass.isLiquidGlass
-                      ? Colors.white.withValues(alpha: 0.13)
-                      : const Color(0xFF1A1A22),
-                  gradient: AppGlass.isLiquidGlass
+                      ? surface.fill(0.13)
+                      : (surface.isDark
+                            ? const Color(0xFF1A1A22)
+                            : surface.elevatedBg),
+                  gradient: AppGlass.isLiquidGlass && surface.isDark
                       ? LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
@@ -304,10 +308,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       : null,
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(
-                    color: Colors.white.withValues(
-                      alpha: AppGlass.isLiquidGlass
+                    color: surface.hairline(
+                      AppGlass.isLiquidGlass
                           ? (_isSearchFocused ? 0.48 : 0.28)
-                          : (_isSearchFocused ? 0.28 : 0.10),
+                          : (_isSearchFocused ? 0.28 : 0.12),
                     ),
                   ),
                 ),
@@ -317,7 +321,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     Icon(
                       Icons.search_rounded,
                       size: 20,
-                      color: Colors.white.withValues(alpha: 0.65),
+                      color: surface.fg(0.65),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -325,8 +329,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         controller: _queryController,
                         focusNode: _searchFocusNode,
                         textInputAction: TextInputAction.search,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: surface.foreground,
                           fontSize: 14.5,
                         ),
                         decoration: InputDecoration(
@@ -336,7 +340,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           ),
                           hintText: 'アーティスト、曲、アルバムを検索',
                           hintStyle: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.48),
+                            color: surface.fg(0.48),
                             fontSize: 14,
                           ),
                           border: InputBorder.none,
@@ -446,6 +450,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         itemCount: YtmSearchFilter.values.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
+          final surface = context.kotoneTheme;
           final f = YtmSearchFilter.values[index];
           final selected = f == _filter;
           return Semantics(
@@ -461,13 +466,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   curve: AppMotion.standard,
                   decoration: BoxDecoration(
                     color: selected
-                        ? const Color(0xFFFF0033).withValues(alpha: 0.24)
-                        : Colors.white.withValues(alpha: 0.08),
+                        ? surface.accent.withValues(
+                            alpha: surface.isDark ? 0.24 : 0.16,
+                          )
+                        : surface.fill(0.08),
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: selected
-                          ? const Color(0xFFFF4D6D).withValues(alpha: 0.6)
-                          : Colors.white.withValues(alpha: 0.12),
+                          ? surface.accent.withValues(alpha: 0.60)
+                          : surface.hairline(0.12),
                     ),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -491,7 +498,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         child: Icon(
                           _filterIcon(f),
                           size: 18,
-                          color: selected ? Colors.white : Colors.white70,
+                          color: selected
+                              ? (surface.isDark
+                                    ? surface.foreground
+                                    : surface.accent)
+                              : surface.fg(0.70),
                         ),
                       ),
                     ),
@@ -525,10 +536,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
               child: Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.history_rounded,
                     size: 18,
-                    color: Colors.white70,
+                    color: context.kotoneTheme.fg(0.70),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -569,7 +580,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   unawaited(_executeSearch(term));
                 },
               ),
-            const Divider(height: 16, color: Colors.white12),
+            Divider(height: 16, color: context.kotoneTheme.hairline(0.12)),
           ],
           _buildCategoryGridSection(context),
           SmoothContentSwitcher(
@@ -588,7 +599,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     Icon(
                       Icons.explore_off_rounded,
                       size: 40,
-                      color: Colors.white.withValues(alpha: 0.6),
+                      color: context.kotoneTheme.fg(0.60),
                     ),
                     const SizedBox(height: 10),
                     Text(
@@ -642,7 +653,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   'カテゴリから探す',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: context.kotoneTheme.foreground,
                   ),
                 ),
               ),

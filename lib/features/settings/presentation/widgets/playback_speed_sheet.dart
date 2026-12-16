@@ -3,15 +3,17 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../providers/playback_speed_provider.dart';
 
 /// 再生速度（0.5x〜2.0x、セッション限り）を変更する共通ボトムシートを開く。
 Future<void> showPlaybackSpeedSheet(BuildContext context) {
+  final surface = context.kotoneTheme;
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: const Color(0xFF14141D),
+    backgroundColor: surface.isDark ? const Color(0xFF14141D) : surface.sheetBg,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
     ),
@@ -26,6 +28,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final speed = ref.watch(playbackSpeedProvider);
     final notifier = ref.read(playbackSpeedProvider.notifier);
+    final surface = context.kotoneTheme;
 
     return SafeArea(
       top: false,
@@ -42,7 +45,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.28),
+                  color: surface.dragHandle,
                   borderRadius: BorderRadius.circular(999),
                 ),
               ),
@@ -57,10 +60,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
             Text(
               'アプリを起動するたびに 1.0x に戻ります',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.white.withValues(alpha: 0.58),
-              ),
+              style: TextStyle(fontSize: 12, color: surface.fg(0.58)),
             ),
             const SizedBox(height: 14),
             Center(
