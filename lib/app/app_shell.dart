@@ -138,6 +138,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
 
     return Scaffold(
+      // キーボードが出てもタブの位置は変えない（タブをキーボードの上に
+      // 乗せない）。各画面の中身は自分の Scaffold でキーボードを避ける。
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           Positioned.fill(

@@ -579,6 +579,27 @@ void main() {
     },
   );
 
+  testWidgets('the tab bar stays in place while the keyboard is shown', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+    await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    await _pumpFrames(tester);
+    final nav = find.byKey(const Key('floating_glass_nav_bar'));
+    final before = tester.getRect(nav);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await _pumpFrames(tester, count: 6);
+    expect(tester.getRect(nav), before);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('navigates full flow at mobile 390x844 without overflow', (
     tester,
   ) async {
