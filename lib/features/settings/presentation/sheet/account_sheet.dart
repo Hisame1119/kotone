@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/domain/auth_models.dart';
@@ -28,6 +29,7 @@ import '../../../update/presentation/widgets/version_line.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../data/settings_backup_service.dart';
 import '../providers/app_icon_provider.dart';
+import '../providers/appearance_provider.dart';
 import '../providers/audio_quality_provider.dart';
 import '../providers/autoplay_provider.dart';
 import '../providers/general_settings_provider.dart';
@@ -144,7 +146,7 @@ class _SheetPage extends StatelessWidget {
     final bottomPad = MediaQuery.paddingOf(context).bottom;
     return ColoredBox(
       key: pageKey,
-      color: kSheetBackgroundColor,
+      color: context.kotoneTheme.sheetBg,
       child: Column(
         children: [
           SheetDragRegion(
@@ -220,7 +222,7 @@ class AccountPage extends ConsumerWidget {
               trailing: Icon(
                 Icons.open_in_new_rounded,
                 size: 18,
-                color: Colors.white.withValues(alpha: 0.45),
+                color: context.kotoneTheme.fg(0.45),
               ),
               onTap: () => unawaited(_openExternal(changelogUrl)),
             ),
@@ -275,11 +277,17 @@ class _AccountCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
     final creds = authState.credentials;
+    final surface = context.kotoneTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Material(
-        color: const Color(0xFF1C1C26),
-        borderRadius: BorderRadius.circular(14),
+        color: surface.isDark ? const Color(0xFF1C1C26) : surface.cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: surface.isDark
+              ? BorderSide.none
+              : BorderSide(color: surface.hairline(0.08), width: 0.8),
+        ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -320,8 +328,8 @@ class _AccountCard extends ConsumerWidget {
                                 if (creds?.accountHandle?.isNotEmpty == true)
                                   Text(
                                     creds!.accountHandle!,
-                                    style: const TextStyle(
-                                      color: Colors.white60,
+                                    style: TextStyle(
+                                      color: surface.fg(0.60),
                                       fontSize: 12.5,
                                     ),
                                   ),
@@ -337,12 +345,14 @@ class _AccountCard extends ConsumerWidget {
                                           .withValues(alpha: 0.16),
                                       borderRadius: BorderRadius.circular(999),
                                     ),
-                                    child: const Text(
+                                    child: Text(
                                       'PC サーバ連携中',
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w700,
-                                        color: Color(0xFF4ADE80),
+                                        color: surface.isDark
+                                            ? const Color(0xFF4ADE80)
+                                            : const Color(0xFF15803D),
                                       ),
                                     ),
                                   ),
@@ -352,9 +362,12 @@ class _AccountCard extends ConsumerWidget {
                         ],
                       )
                     else ...[
-                      const Text(
+                      Text(
                         'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
-                        style: TextStyle(fontSize: 12.5, color: Colors.white70),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: surface.fg(0.70),
+                        ),
                       ),
                       const SizedBox(height: 12),
                       Wrap(
@@ -458,9 +471,9 @@ class _CookieSignInSheetState extends State<_CookieSignInSheet> {
         ),
       ],
       children: [
-        const Text(
+        Text(
           'YouTube Music のリクエストに含まれる Cookie 文字列（SAPISID または __Secure-3PAPISID を含む値）を貼り付けてください。端末内のみに保存されます。',
-          style: TextStyle(fontSize: 12.5, color: Colors.white70),
+          style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -680,10 +693,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                       Text(
                         '${(settings.fontScale * 100).round()}%',
                         key: const Key('settings_lyrics_font_scale_value'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white70,
+                          color: context.kotoneTheme.fg(0.70),
                         ),
                       ),
                       if ((settings.fontScale - 1.0).abs() > 0.001)
@@ -761,10 +774,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                       Text(
                         '${(settings.subtextScale * 100).round()}%',
                         key: const Key('settings_lyrics_subtext_scale_value'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white70,
+                          color: context.kotoneTheme.fg(0.70),
                         ),
                       ),
                       if ((settings.subtextScale - 1.0).abs() > 0.001)
@@ -816,10 +829,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                       Text(
                         '${settings.globalOffsetMs >= 0 ? '+' : ''}${settings.globalOffsetMs} ms',
                         key: const Key('settings_lyrics_global_offset_value'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white70,
+                          color: context.kotoneTheme.fg(0.70),
                         ),
                       ),
                     ],
@@ -931,8 +944,11 @@ class LyricsProviderOrderPage extends ConsumerWidget {
               physics: const NeverScrollableScrollPhysics(),
               buildDefaultDragHandles: false,
               proxyDecorator: (child, index, animation) {
+                final surface = context.kotoneTheme;
                 return Material(
-                  color: const Color(0xFF262634),
+                  color: surface.isDark
+                      ? const Color(0xFF262634)
+                      : surface.elevatedBg,
                   elevation: 6,
                   borderRadius: BorderRadius.circular(12),
                   child: child,
@@ -946,6 +962,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
               itemBuilder: (context, index) {
                 final type = order[index];
                 final enabled = settings.isProviderEnabled(type);
+                final surface = context.kotoneTheme;
                 return Column(
                   key: ValueKey<LyricsProviderType>(type),
                   mainAxisSize: MainAxisSize.min,
@@ -955,7 +972,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                         height: 1,
                         thickness: 0.5,
                         indent: 48,
-                        color: Colors.white.withValues(alpha: 0.08),
+                        color: surface.hairline(0.08),
                       ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -974,7 +991,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                               child: Icon(
                                 Icons.drag_handle_rounded,
                                 size: 20,
-                                color: Colors.white.withValues(alpha: 0.50),
+                                color: surface.fg(0.50),
                               ),
                             ),
                           ),
@@ -987,8 +1004,8 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: enabled
-                                    ? Colors.white70
-                                    : Colors.white30,
+                                    ? surface.fg(0.70)
+                                    : surface.fg(0.30),
                               ),
                             ),
                           ),
@@ -1003,8 +1020,8 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w600,
                                     color: enabled
-                                        ? Colors.white
-                                        : Colors.white38,
+                                        ? surface.foreground
+                                        : surface.fg(0.38),
                                   ),
                                 ),
                                 const SizedBox(height: 1),
@@ -1015,8 +1032,8 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: enabled
-                                        ? Colors.white54
-                                        : Colors.white24,
+                                        ? surface.fg(0.54)
+                                        : surface.fg(0.24),
                                   ),
                                 ),
                               ],
@@ -1209,14 +1226,103 @@ class DisplaySettingsPage extends ConsumerWidget {
     MediaQuery.sizeOf(context);
     final deviceDefault = AppLayout.deviceDefaultLandscape();
     final appIconState = ref.watch(appIconProvider);
+    final themeModeOption = ref.watch(appThemeModeProvider);
+    final accentOption = ref.watch(appAccentColorProvider);
+    final surface = context.kotoneTheme;
     return _SheetPage(
       pageKey: const Key('settings_display_page'),
       title: '外観と表示',
       children: [
-        if (!kIsWeb)
-          SettingsGroup(
-            header: '外観',
-            children: [
+        SettingsGroup(
+          header: '外観',
+          footer: '全画面プレイヤーと歌詞画面は視認性のためダーク表示を維持します。',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'テーマ',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    key: const Key('settings_theme_mode_chips'),
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final option in AppThemeModeOption.values)
+                        ChoiceChip(
+                          key: Key('settings_theme_mode_${option.storageKey}'),
+                          label: Text(option.label),
+                          selected: themeModeOption == option,
+                          onSelected: (selected) {
+                            if (!selected) return;
+                            unawaited(
+                              ref
+                                  .read(appThemeModeProvider.notifier)
+                                  .setThemeMode(option),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'アクセントカラー',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        accentOption.label,
+                        key: const Key('settings_accent_color_label'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: surface.fg(0.62),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    key: const Key('settings_accent_color_swatches'),
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final option in AppAccentColorOption.values)
+                        _AccentColorSwatch(
+                          key: Key(
+                            'settings_accent_color_${option.storageKey}',
+                          ),
+                          option: option,
+                          selected: accentOption == option,
+                          onTap: () => unawaited(
+                            ref
+                                .read(appAccentColorProvider.notifier)
+                                .setAccentColor(option),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (!kIsWeb)
               SettingsTile(
                 key: const Key('settings_app_icon_tile'),
                 title: 'アプリアイコン',
@@ -1231,8 +1337,8 @@ class DisplaySettingsPage extends ConsumerWidget {
                 onTap: () =>
                     _pushSheetPage(context, (_) => const AppIconSettingsPage()),
               ),
-            ],
-          ),
+          ],
+        ),
         SettingsGroup(
           children: [
             SettingsSwitchTile(
@@ -1375,6 +1481,7 @@ class _AppIconOptionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     final accentColor = Theme.of(context).colorScheme.primary;
     return SizedBox(
       width: 68,
@@ -1395,9 +1502,7 @@ class _AppIconOptionTile extends StatelessWidget {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: selected
-                            ? accentColor
-                            : Colors.white.withValues(alpha: 0.14),
+                        color: selected ? accentColor : surface.hairline(0.14),
                         width: selected ? 2.2 : 1.0,
                       ),
                     ),
@@ -1411,10 +1516,10 @@ class _AppIconOptionTile extends StatelessWidget {
                         errorBuilder: (_, _, _) => Container(
                           width: 56,
                           height: 56,
-                          color: Colors.white.withValues(alpha: 0.08),
-                          child: const Icon(
+                          color: surface.fill(0.08),
+                          child: Icon(
                             Icons.music_note_rounded,
-                            color: Colors.white54,
+                            color: surface.fg(0.54),
                           ),
                         ),
                       ),
@@ -1430,15 +1535,12 @@ class _AppIconOptionTile extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: accentColor,
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: const Color(0xFF16161C),
-                            width: 1.5,
-                          ),
+                          border: Border.all(color: surface.cardBg, width: 1.5),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.check_rounded,
                           size: 13,
-                          color: Colors.white,
+                          color: surface.onAccent,
                         ),
                       ),
                     ),
@@ -1453,12 +1555,58 @@ class _AppIconOptionTile extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? Colors.white
-                      : Colors.white.withValues(alpha: 0.72),
+                  color: selected ? surface.foreground : surface.fg(0.72),
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccentColorSwatch extends StatelessWidget {
+  const _AccentColorSwatch({
+    super.key,
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppAccentColorOption option;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final fillColor = option.resolveFor(surface.brightness);
+    final checkColor = option.onAccentFor(surface.brightness);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: option.label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: AnimatedContainer(
+            duration: AppMotion.fast,
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: fillColor,
+              border: Border.all(
+                color: selected ? surface.foreground : surface.hairline(0.22),
+                width: selected ? 2.4 : 1.0,
+              ),
+            ),
+            child: selected
+                ? Icon(Icons.check_rounded, size: 18, color: checkColor)
+                : null,
           ),
         ),
       ),
@@ -1796,7 +1944,7 @@ class UnisonSettingsPage extends ConsumerWidget {
                         : null,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                    color: context.kotoneTheme.foreground,
                   ),
                 ),
               ),
@@ -1864,9 +2012,12 @@ class UnisonSettingsPage extends ConsumerWidget {
             ),
           ],
           children: [
-            const Text(
+            Text(
               'ログイン情報・Unison 秘密鍵・ダウンロードやキャッシュは含まれません。',
-              style: TextStyle(fontSize: 12.5, color: Colors.white70),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: sheetContext.kotoneTheme.fg(0.70),
+              ),
             ),
             const SizedBox(height: 12),
             Container(
@@ -1874,17 +2025,21 @@ class UnisonSettingsPage extends ConsumerWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.35),
+                color: sheetContext.kotoneTheme.isDark
+                    ? Colors.black.withValues(alpha: 0.35)
+                    : sheetContext.kotoneTheme.elevatedBg,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(
+                  color: sheetContext.kotoneTheme.hairline(0.12),
+                ),
               ),
               child: SingleChildScrollView(
                 child: SelectableText(
                   exportedJson,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 11,
-                    color: Colors.white70,
+                    color: sheetContext.kotoneTheme.fg(0.78),
                   ),
                 ),
               ),
@@ -1967,9 +2122,14 @@ class UnisonSettingsPage extends ConsumerWidget {
             ),
           ],
           children: [
-            const Text(
+            Text(
               'BetterLyrics ブラウザ拡張と互換性のある JSON です。秘密鍵が含まれるため、第三者には共有しないでください。',
-              style: TextStyle(fontSize: 12.5, color: Color(0xFFFBBF24)),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: sheetContext.kotoneTheme.isDark
+                    ? const Color(0xFFFBBF24)
+                    : const Color(0xFFB45309),
+              ),
             ),
             const SizedBox(height: 12),
             Container(
@@ -1977,17 +2137,21 @@ class UnisonSettingsPage extends ConsumerWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.35),
+                color: sheetContext.kotoneTheme.isDark
+                    ? Colors.black.withValues(alpha: 0.35)
+                    : sheetContext.kotoneTheme.elevatedBg,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(
+                  color: sheetContext.kotoneTheme.hairline(0.12),
+                ),
               ),
               child: SingleChildScrollView(
                 child: SelectableText(
                   exportedJson,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 11,
-                    color: Colors.white70,
+                    color: sheetContext.kotoneTheme.fg(0.78),
                   ),
                 ),
               ),
@@ -2041,9 +2205,10 @@ class _UnisonKeyBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     final color = registered
-        ? const Color(0xFF4ADE80)
-        : const Color(0xFF93C5FD);
+        ? (surface.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+        : (surface.isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -2097,9 +2262,9 @@ class _SettingsBackupImportSheetState
         ),
       ],
       children: [
-        const Text(
+        Text(
           'Kotone モバイル設定からエクスポートした JSON（version: 1）を貼り付けてください。',
-          style: TextStyle(fontSize: 12.5, color: Colors.white70),
+          style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2149,9 +2314,9 @@ class _UnisonImportSheetState extends State<_UnisonImportSheet> {
         ),
       ],
       children: [
-        const Text(
+        Text(
           'BetterLyrics 拡張機能または別端末からエクスポートした Identity JSON（version: 1）を貼り付けてください。現在の端末 ID は上書きされます。',
-          style: TextStyle(fontSize: 12.5, color: Colors.white70),
+          style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -2222,7 +2387,7 @@ class AboutSettingsPage extends StatelessWidget {
               trailing: Icon(
                 Icons.open_in_new_rounded,
                 size: 18,
-                color: Colors.white.withValues(alpha: 0.45),
+                color: context.kotoneTheme.fg(0.45),
               ),
               onTap: () =>
                   unawaited(_openExternal('https://unison.betterlyrics.org/')),
@@ -2233,7 +2398,7 @@ class AboutSettingsPage extends StatelessWidget {
               trailing: Icon(
                 Icons.open_in_new_rounded,
                 size: 18,
-                color: Colors.white.withValues(alpha: 0.45),
+                color: context.kotoneTheme.fg(0.45),
               ),
               onTap: () => unawaited(_openExternal(changelogUrl)),
             ),
@@ -2249,7 +2414,7 @@ class AboutSettingsPage extends StatelessWidget {
               trailing: Icon(
                 Icons.copy_rounded,
                 size: 18,
-                color: Colors.white.withValues(alpha: 0.45),
+                color: context.kotoneTheme.fg(0.45),
               ),
               onTap: () {
                 final text = DeviceLog.dump();
@@ -2467,7 +2632,10 @@ class _UpdateChannelSettingsState
                   Text(
                     _message!,
                     key: const Key('update_credential_message'),
-                    style: const TextStyle(fontSize: 12, color: Colors.white60),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.kotoneTheme.fg(0.60),
+                    ),
                   ),
                 ],
               ],
@@ -2518,7 +2686,10 @@ Future<bool> _confirm(
       children: [
         Text(
           message,
-          style: const TextStyle(fontSize: 13.5, color: Colors.white70),
+          style: TextStyle(
+            fontSize: 13.5,
+            color: sheetContext.kotoneTheme.fg(0.72),
+          ),
         ),
       ],
     ),

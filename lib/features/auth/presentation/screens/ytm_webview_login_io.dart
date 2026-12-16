@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../domain/auth_models.dart';
 import '../providers/auth_providers.dart';
@@ -266,20 +267,22 @@ class _NativeYtmWebViewLoginPageState
                         duration: AppMotion.fast,
                         curve: AppMotion.standard,
                         opacity: _completingLogin ? 1.0 : 0.0,
-                        child: const ColoredBox(
-                          color: Color(0xEB07070B),
+                        child: ColoredBox(
+                          color: context.kotoneTheme.scaffoldBg.withValues(
+                            alpha: 0.92,
+                          ),
                           child: Center(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                CircularProgressIndicator(),
-                                SizedBox(height: 16),
+                                const CircularProgressIndicator(),
+                                const SizedBox(height: 16),
                                 Text(
                                   'YouTube Music と連携しています...',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,
-                                    color: Colors.white,
+                                    color: context.kotoneTheme.foreground,
                                   ),
                                 ),
                               ],

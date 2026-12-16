@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -71,6 +72,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final overlay = ref.read(playerOverlayControllerProvider);
+    final surface = context.kotoneTheme;
 
     void playCandidate({required bool expand}) {
       // 先に再生を始めてキューを入れる（曲が無いと全画面はすぐ閉じるため）。
@@ -209,11 +211,11 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                   track.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13.5,
                                     height: 1.2,
                                     fontWeight: FontWeight.w600,
-                                    color: Colors.white,
+                                    color: surface.foreground,
                                   ),
                                 ),
                                 const SizedBox(height: 2),
@@ -226,9 +228,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w600,
-                                            color: Colors.white.withValues(
-                                              alpha: 0.82,
-                                            ),
+                                            color: surface.fg(0.82),
                                           ),
                                         ),
                                       TextSpan(
@@ -246,7 +246,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     height: 1.2,
-                                    color: Colors.white.withValues(alpha: 0.66),
+                                    color: surface.fg(0.66),
                                   ),
                                 ),
                               ],
@@ -298,7 +298,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                         isPlaying && !isCandidate,
                                       ),
                                       size: 26,
-                                      color: Colors.white,
+                                      color: surface.foreground,
                                     ),
                             ),
                           ),
@@ -315,10 +315,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                               padding: EdgeInsets.zero,
                               onPressed: () =>
                                   unawaited(controller.skipToNext()),
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.skip_next_rounded,
                                 size: 24,
-                                color: Colors.white,
+                                color: surface.foreground,
                               ),
                             ),
                           ),
@@ -342,11 +342,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                           return LinearProgressIndicator(
                             value: isLoading ? null : progress,
                             minHeight: 2.0,
-                            backgroundColor: Colors.white.withValues(
-                              alpha: 0.12,
-                            ),
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              Color(0xFFFF2D55),
+                            backgroundColor: surface.fill(0.12),
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              surface.accent,
                             ),
                           );
                         },

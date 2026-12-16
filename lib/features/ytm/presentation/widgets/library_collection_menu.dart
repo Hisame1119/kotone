@@ -600,6 +600,7 @@ Future<bool?> _confirmDeleteDownload(
           key: const Key('collection_delete_download_confirm'),
           style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFFFF2D55),
+            foregroundColor: Colors.white,
           ),
           onPressed: () => Navigator.of(dialogContext).pop(true),
           child: const Text('削除'),

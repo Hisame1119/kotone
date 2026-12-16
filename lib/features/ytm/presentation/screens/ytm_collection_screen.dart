@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -462,6 +463,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;
 
     final bgColor = Theme.of(context).scaffoldBackgroundColor;
+    final surface = context.kotoneTheme;
     final topPadding = MediaQuery.paddingOf(context).top;
     final displayTitle = _header.title?.isNotEmpty ?? false
         ? _header.title!
@@ -556,9 +558,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                               end: Alignment.bottomCenter,
                               stops: const [0.0, 0.45, 0.82, 1.0],
                               colors: [
-                                Colors.black.withValues(alpha: 0.36),
+                                surface.isDark
+                                    ? Colors.black.withValues(alpha: 0.36)
+                                    : bgColor.withValues(alpha: 0.50),
                                 Colors.transparent,
-                                bgColor.withValues(alpha: 0.72),
+                                bgColor.withValues(alpha: 0.78),
                                 bgColor,
                               ],
                             ),
@@ -576,7 +580,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                             style: Theme.of(context).textTheme.headlineSmall
                                 ?.copyWith(
                                   fontWeight: FontWeight.w800,
-                                  color: Colors.white,
+                                  color: surface.foreground,
                                   height: 1.15,
                                 ),
                           ),
@@ -594,7 +598,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: surface.foreground,
                       ),
                     ),
                   ),
@@ -633,9 +637,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                           'collection_download_all_btn',
                                         ),
                                         style: FilledButton.styleFrom(
-                                          backgroundColor: Colors.white
-                                              .withValues(alpha: 0.12),
-                                          foregroundColor: Colors.white,
+                                          backgroundColor: surface.fill(0.12),
+                                          foregroundColor: surface.foreground,
                                           padding: EdgeInsets.zero,
                                           shape: const CircleBorder(),
                                         ),
@@ -650,13 +653,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                 ),
                                               ),
                                         child: anyDownloading
-                                            ? const SizedBox(
+                                            ? SizedBox(
                                                 width: 18,
                                                 height: 18,
                                                 child:
                                                     CircularProgressIndicator(
                                                       strokeWidth: 2,
-                                                      color: Colors.white,
+                                                      color: surface.foreground,
                                                     ),
                                               )
                                             : Icon(
@@ -666,8 +669,14 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                     : Icons.download_rounded,
                                                 size: 21,
                                                 color: allDownloaded
-                                                    ? const Color(0xFF4ADE80)
-                                                    : Colors.white,
+                                                    ? (surface.isDark
+                                                          ? const Color(
+                                                              0xFF4ADE80,
+                                                            )
+                                                          : const Color(
+                                                              0xFF15803D,
+                                                            ))
+                                                    : surface.foreground,
                                               ),
                                       ),
                                     ),
@@ -689,13 +698,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                         ),
                                         style: FilledButton.styleFrom(
                                           backgroundColor: _editMode
-                                              ? Colors.white
-                                              : Colors.white.withValues(
-                                                  alpha: 0.12,
-                                                ),
+                                              ? surface.foreground
+                                              : surface.fill(0.12),
                                           foregroundColor: _editMode
-                                              ? Colors.black
-                                              : Colors.white,
+                                              ? surface.scaffoldBg
+                                              : surface.foreground,
                                           padding: EdgeInsets.zero,
                                           shape: const CircleBorder(),
                                         ),
@@ -723,10 +730,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                     onPressed: () =>
                                         _playAll(playable, shuffle: true),
                                     style: IconButton.styleFrom(
-                                      backgroundColor: Colors.white.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                      foregroundColor: Colors.white,
+                                      backgroundColor: surface.fill(0.12),
+                                      foregroundColor: surface.foreground,
                                       minimumSize: const Size(46, 46),
                                     ),
                                     icon: const Icon(
@@ -742,8 +747,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                     tooltip: 'すべて再生',
                                     onPressed: () => _playAll(playable),
                                     style: IconButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: Colors.black,
+                                      backgroundColor: surface.foreground,
+                                      foregroundColor: surface.scaffoldBg,
                                       minimumSize: const Size(54, 54),
                                     ),
                                     icon: const Icon(
@@ -770,7 +775,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        foregroundColor: Colors.white,
+                        foregroundColor: surface.foreground,
                       ),
                       onPressed: _canModify && !_editMode
                           ? () => unawaited(_openAddSongSheet())
@@ -781,12 +786,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                             width: 48,
                             height: 48,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.10),
+                              color: surface.fill(0.10),
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: const Icon(
+                            child: Icon(
                               Icons.add_rounded,
-                              color: Colors.white,
+                              color: surface.foreground,
                               size: 24,
                             ),
                           ),
@@ -796,7 +801,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                             style: Theme.of(context).textTheme.titleSmall
                                 ?.copyWith(
                                   fontWeight: FontWeight.w700,
-                                  color: Colors.white,
+                                  color: surface.foreground,
                                 ),
                           ),
                         ],
@@ -889,7 +894,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           child: Icon(
                             Icons.drag_handle_rounded,
                             key: Key('reorder_handle_$index'),
-                            color: Colors.white.withValues(alpha: 0.7),
+                            color: context.kotoneTheme.fg(0.70),
                           ),
                         ),
                       ),
@@ -955,13 +960,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           padding: const EdgeInsets.fromLTRB(20, 18, 8, 4),
           child: Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'おすすめ',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: Colors.white,
+                    color: context.kotoneTheme.foreground,
                   ),
                 ),
               ),
@@ -986,7 +991,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(
               'おすすめはありません',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
+              style: TextStyle(color: context.kotoneTheme.fg(0.60)),
             ),
           )
         else
@@ -1272,8 +1277,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   /// 見出しの副題・アーティスト（押すとアーティスト画面）・曲数と時間。
   List<Widget> _buildHeaderMeta(BuildContext context) {
+    final surface = context.kotoneTheme;
     final muted = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: Colors.white.withValues(alpha: 0.68));
+        ?.copyWith(color: surface.fg(0.68));
     final artists = [
       for (final a in _header.artists)
         if (a.hasPage) a,
@@ -1305,7 +1311,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 child: Text(
                   artists[i].name,
                   style: muted?.copyWith(
-                    color: Colors.white,
+                    color: surface.foreground,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -1361,13 +1367,14 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   }
 
   Widget _buildFullBleedArtwork(String? artworkUrl, Color bgColor) {
+    final surface = context.kotoneTheme;
     final imageProvider = resolveArtworkImageProvider(artworkUrl);
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.white.withValues(alpha: 0.08), bgColor],
+          colors: [surface.fill(0.08), bgColor],
         ),
       ),
       child: imageProvider != null
@@ -1375,16 +1382,20 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               image: imageProvider,
               fit: BoxFit.cover,
               alignment: const Alignment(0, -0.15),
-              errorBuilder: (_, _, _) => const Center(
+              errorBuilder: (_, _, _) => Center(
                 child: Icon(
                   Icons.album_rounded,
                   size: 72,
-                  color: Colors.white24,
+                  color: surface.fg(0.24),
                 ),
               ),
             )
-          : const Center(
-              child: Icon(Icons.album_rounded, size: 72, color: Colors.white24),
+          : Center(
+              child: Icon(
+                Icons.album_rounded,
+                size: 72,
+                color: surface.fg(0.24),
+              ),
             ),
     );
   }

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import 'ytm_artwork.dart';
@@ -41,6 +42,7 @@ class YtmMenuSheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.85;
     final subtitleText = subtitle?.trim() ?? '';
+    final surface = context.kotoneTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
       child: ConstrainedBox(
@@ -51,7 +53,8 @@ class YtmMenuSheetFrame extends StatelessWidget {
           blurSigma: 26,
           tintColor: AppGlass.isLiquidGlass
               ? null
-              : const Color(0xFF171720).withValues(alpha: 0.94),
+              : (surface.isDark ? const Color(0xFF171720) : surface.sheetBg)
+                    .withValues(alpha: 0.96),
           child: SafeArea(
             top: false,
             child: Column(
@@ -62,7 +65,7 @@ class YtmMenuSheetFrame extends StatelessWidget {
                   width: 38,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.30),
+                    color: surface.dragHandle,
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
@@ -88,10 +91,10 @@ class YtmMenuSheetFrame extends StatelessWidget {
                               title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                                color: surface.foreground,
                               ),
                             ),
                             if (subtitleText.isNotEmpty) ...[
@@ -102,7 +105,7 @@ class YtmMenuSheetFrame extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12.5,
-                                  color: Colors.white.withValues(alpha: 0.66),
+                                  color: surface.fg(0.66),
                                 ),
                               ),
                             ],
@@ -113,7 +116,7 @@ class YtmMenuSheetFrame extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Divider(height: 1, color: Colors.white12),
+                Divider(height: 1, color: surface.hairline(0.12)),
                 Flexible(
                   child: SingleChildScrollView(
                     child: Column(
@@ -239,7 +242,7 @@ class _QuickActionTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Material(
-            color: Colors.white.withValues(alpha: 0.10),
+            color: context.kotoneTheme.fill(0.10),
             borderRadius: BorderRadius.circular(14),
             clipBehavior: Clip.antiAlias,
             child: InkWell(

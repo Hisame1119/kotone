@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../translation/domain/translation_models.dart';
 import '../presentation/providers/app_icon_provider.dart';
+import '../presentation/providers/appearance_provider.dart';
 import '../presentation/providers/audio_quality_provider.dart';
 import '../presentation/providers/autoplay_provider.dart';
 import '../presentation/providers/general_settings_provider.dart';
@@ -61,7 +63,7 @@ class SettingsBackupService {
   static const int maxImportChars = 65536;
   static const String libraryGridViewKey = 'library_grid_view_v1';
 
-  /// Phase 1 のエクスポート / インポート許可キー（完全列挙）。
+  /// Phase 1〜2 のエクスポート / インポート許可キー（完全列挙）。
   static const Set<String> allowedKeys = {
     AutoplayNotifier.prefKey,
     AudioQualityNotifier.prefKey,
@@ -85,6 +87,8 @@ class SettingsBackupService {
     KeepScreenOnNotifier.prefKey,
     StartupTabNotifier.prefKey,
     HideExplicitNotifier.prefKey,
+    AppThemeModeNotifier.prefKey,
+    AppAccentColorNotifier.prefKey,
   };
 
   static final Set<String> _validIconIds = {
@@ -186,6 +190,12 @@ class SettingsBackupService {
       store.getString(StartupTabNotifier.prefKey),
     ).storageValue;
     putBool(HideExplicitNotifier.prefKey, false);
+    settings[AppThemeModeNotifier.prefKey] = AppThemeModeOption.fromStorage(
+      store.getString(AppThemeModeNotifier.prefKey),
+    ).storageKey;
+    settings[AppAccentColorNotifier.prefKey] = AppAccentColorOption.fromStorage(
+      store.getString(AppAccentColorNotifier.prefKey),
+    ).storageKey;
 
     final payload = <String, Object?>{
       'app': appId,
@@ -388,6 +398,18 @@ class SettingsBackupService {
         }
         return value;
 
+      case AppThemeModeNotifier.prefKey:
+        if (value is! String || AppThemeModeOption.tryParse(value) == null) {
+          throw SettingsBackupException('$key のテーマモードが不正です');
+        }
+        return value;
+
+      case AppAccentColorNotifier.prefKey:
+        if (value is! String || AppAccentColorOption.tryParse(value) == null) {
+          throw SettingsBackupException('$key のアクセントカラーが不正です');
+        }
+        return value;
+
       default:
         throw SettingsBackupException('未対応のキーです: $key');
     }
@@ -417,6 +439,7 @@ class SettingsBackupService {
     SharedPreferences? prefs,
     WidgetRef? ref,
     ProviderContainer? container,
+    @visibleForTesting
     Future<void> Function(String key, Object? value)? writeOverrideForTest,
   }) async {
     final store = prefs ?? await SharedPreferences.getInstance();
@@ -495,6 +518,8 @@ class SettingsBackupService {
           ref.read(keepScreenOnProvider.notifier).reloadFromPrefs(),
           ref.read(startupTabProvider.notifier).reloadFromPrefs(),
           ref.read(hideExplicitProvider.notifier).reloadFromPrefs(),
+          ref.read(appThemeModeProvider.notifier).reloadFromPrefs(),
+          ref.read(appAccentColorProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             ref.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);
@@ -507,6 +532,8 @@ class SettingsBackupService {
           container.read(keepScreenOnProvider.notifier).reloadFromPrefs(),
           container.read(startupTabProvider.notifier).reloadFromPrefs(),
           container.read(hideExplicitProvider.notifier).reloadFromPrefs(),
+          container.read(appThemeModeProvider.notifier).reloadFromPrefs(),
+          container.read(appAccentColorProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             container.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
 import 'ytm_artwork.dart';
@@ -26,6 +27,7 @@ class AccountSettingsButton extends ConsumerWidget {
     final initial = trimmedName.isNotEmpty
         ? String.fromCharCode(trimmedName.runes.first).toUpperCase()
         : '';
+    final surface = context.kotoneTheme;
 
     return IconButton(
       key: const Key('account_avatar_button'),
@@ -38,10 +40,7 @@ class AccountSettingsButton extends ConsumerWidget {
             DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.24),
-                  width: 1,
-                ),
+                border: Border.all(color: surface.hairline(0.24), width: 1),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(1),
@@ -90,7 +89,7 @@ class AccountSettingsButton extends ConsumerWidget {
             Icon(
               Icons.account_circle_outlined,
               size: 26,
-              color: Colors.white.withValues(alpha: 0.88),
+              color: surface.fg(0.88),
             ),
           if (account.signedIn)
             Positioned(
@@ -102,10 +101,7 @@ class AccountSettingsButton extends ConsumerWidget {
                 decoration: BoxDecoration(
                   color: const Color(0xFF4ADE80),
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: const Color(0xFF0A0A0F),
-                    width: 1.5,
-                  ),
+                  border: Border.all(color: surface.scaffoldBg, width: 1.5),
                 ),
               ),
             ),

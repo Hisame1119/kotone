@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_innertube_parser.dart';
 import 'artwork_image_provider.dart';
@@ -164,23 +165,30 @@ class _ArtworkPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Colors.white.withValues(alpha: 0.14),
-            const Color(0xFFFF0033).withValues(alpha: 0.18),
-            Colors.white.withValues(alpha: 0.05),
-          ],
+          colors: surface.isDark
+              ? [
+                  Colors.white.withValues(alpha: 0.14),
+                  surface.accent.withValues(alpha: 0.18),
+                  Colors.white.withValues(alpha: 0.05),
+                ]
+              : [
+                  surface.artworkPlaceholderBg,
+                  surface.accent.withValues(alpha: 0.14),
+                  surface.elevatedBg,
+                ],
         ),
       ),
       child: Center(
         child: Icon(
           icon,
           size: (size * 0.44).clamp(16.0, 48.0),
-          color: Colors.white.withValues(alpha: 0.72),
+          color: surface.fg(0.62),
         ),
       ),
     );

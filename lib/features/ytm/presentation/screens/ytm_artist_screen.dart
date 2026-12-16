@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -311,7 +312,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                   maxLines: 8,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: Colors.white.withValues(alpha: 0.7)),
+                      ?.copyWith(color: context.kotoneTheme.fg(0.70)),
                 ),
               ),
           ],
@@ -329,6 +330,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     final topPadding = MediaQuery.paddingOf(context).top;
     final heroHeight = 260.0 + topPadding;
     final bgColor = Theme.of(context).scaffoldBackgroundColor;
+    final surface = context.kotoneTheme;
     final imageProvider = resolveArtworkImageProvider(artwork);
 
     return Column(
@@ -345,7 +347,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [Colors.white.withValues(alpha: 0.08), bgColor],
+                    colors: [surface.fill(0.08), bgColor],
                   ),
                 ),
                 child: imageProvider != null
@@ -353,19 +355,19 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                         image: imageProvider,
                         fit: BoxFit.cover,
                         alignment: const Alignment(0, -0.25),
-                        errorBuilder: (_, _, _) => const Center(
+                        errorBuilder: (_, _, _) => Center(
                           child: Icon(
                             Icons.person_rounded,
                             size: 72,
-                            color: Colors.white24,
+                            color: surface.fg(0.24),
                           ),
                         ),
                       )
-                    : const Center(
+                    : Center(
                         child: Icon(
                           Icons.person_rounded,
                           size: 72,
-                          color: Colors.white24,
+                          color: surface.fg(0.24),
                         ),
                       ),
               ),
@@ -376,7 +378,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                     end: Alignment.bottomCenter,
                     stops: const [0.0, 0.45, 1.0],
                     colors: [
-                      Colors.black.withValues(alpha: 0.35),
+                      surface.isDark
+                          ? Colors.black.withValues(alpha: 0.35)
+                          : bgColor.withValues(alpha: 0.50),
                       Colors.transparent,
                       bgColor,
                     ],
@@ -399,7 +403,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                       style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(
                             fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                            color: surface.foreground,
                             height: 1.15,
                           ),
                     ),
@@ -411,9 +415,8 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                         key: const Key('artist_monthly_audience'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Colors.white.withValues(alpha: 0.72),
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: surface.fg(0.72)),
                       ),
                     ],
                   ],
@@ -446,8 +449,8 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                         ? null
                         : () => _playTarget(radio),
                     style: IconButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: 0.12),
-                      foregroundColor: Colors.white,
+                      backgroundColor: surface.fill(0.12),
+                      foregroundColor: surface.foreground,
                       minimumSize: const Size(44, 44),
                     ),
                     icon: const Icon(Icons.podcasts_rounded, size: 22),
@@ -461,12 +464,12 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                         ? null
                         : () => _playTarget(shuffle),
                     style: IconButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black,
-                      disabledBackgroundColor: Colors.white.withValues(
-                        alpha: 0.4,
+                      backgroundColor: surface.foreground,
+                      foregroundColor: surface.scaffoldBg,
+                      disabledBackgroundColor: surface.fg(0.40),
+                      disabledForegroundColor: surface.scaffoldBg.withValues(
+                        alpha: 0.7,
                       ),
-                      disabledForegroundColor: Colors.black54,
                       minimumSize: const Size(52, 52),
                     ),
                     icon: const Icon(Icons.play_arrow_rounded, size: 30),
@@ -487,14 +490,15 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     final count = sub.subscriberCountText;
     final text = (count != null && count.isNotEmpty) ? '$label  $count' : label;
 
+    final surface = context.kotoneTheme;
     final disabled = _subscribing || _isLoading;
     if (sub.subscribed) {
       return OutlinedButton(
         key: const Key('artist_subscribe_btn'),
         onPressed: disabled ? null : () => _onSubscribePressed(artistName),
         style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.white,
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.45)),
+          foregroundColor: surface.foreground,
+          side: BorderSide(color: surface.fg(0.45)),
           shape: const StadiumBorder(),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
           minimumSize: const Size(0, 40),
@@ -512,10 +516,10 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
       key: const Key('artist_subscribe_btn'),
       onPressed: disabled ? null : () => _onSubscribePressed(artistName),
       style: FilledButton.styleFrom(
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
-        disabledBackgroundColor: Colors.white.withValues(alpha: 0.5),
-        disabledForegroundColor: Colors.black54,
+        backgroundColor: surface.foreground,
+        foregroundColor: surface.scaffoldBg,
+        disabledBackgroundColor: surface.fg(0.50),
+        disabledForegroundColor: surface.scaffoldBg.withValues(alpha: 0.7),
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         minimumSize: const Size(0, 40),
@@ -558,8 +562,13 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
               width: _highlights.length == 1 ? 320 : 280,
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: context.kotoneTheme.isDark
+                    ? context.kotoneTheme.fill(0.08)
+                    : context.kotoneTheme.cardBg,
                 borderRadius: BorderRadius.circular(12),
+                border: context.kotoneTheme.isDark
+                    ? null
+                    : Border.all(color: context.kotoneTheme.hairline(0.08)),
               ),
               child: Row(
                 children: [
@@ -582,7 +591,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
                                 fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                                color: context.kotoneTheme.foreground,
                               ),
                         ),
                         if (item.subtitle != null &&
@@ -593,9 +602,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.65),
-                                ),
+                                ?.copyWith(color: context.kotoneTheme.fg(0.65)),
                           ),
                         ],
                       ],
@@ -604,7 +611,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                   const SizedBox(width: 4),
                   Icon(
                     Icons.chevron_right_rounded,
-                    color: Colors.white.withValues(alpha: 0.65),
+                    color: context.kotoneTheme.fg(0.65),
                   ),
                 ],
               ),

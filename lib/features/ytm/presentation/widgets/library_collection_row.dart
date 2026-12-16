@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 
 /// ライブラリ・「ダウンロード」タブのまとまり（アルバム・プレイリスト・
@@ -40,6 +41,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final surface = context.kotoneTheme;
     return Stack(
       children: [
         InkWell(
@@ -64,7 +66,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                         style: (textTheme.bodyLarge ?? const TextStyle())
                             .copyWith(
                               fontWeight: FontWeight.w500,
-                              color: Colors.white,
+                              color: surface.foreground,
                             ),
                       ),
                       if (widget.subtitle.isNotEmpty ||
@@ -76,7 +78,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                               Icon(
                                 widget.leadingMark,
                                 size: 13,
-                                color: Colors.white.withValues(alpha: 0.65),
+                                color: surface.fg(0.65),
                               ),
                               const SizedBox(width: 4),
                             ],
@@ -86,7 +88,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.bodySmall?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.65),
+                                  color: surface.fg(0.65),
                                 ),
                               ),
                             ),
@@ -102,7 +104,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                     tooltip: 'メニュー',
                     icon: Icon(
                       Icons.more_vert_rounded,
-                      color: Colors.white.withValues(alpha: 0.68),
+                      color: surface.fg(0.68),
                     ),
                     onPressed: () => widget.onMenu(buttonContext),
                   ),
@@ -174,7 +176,8 @@ class _LibraryGridCardState extends State<LibraryGridCard> {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final subtitleColor = Colors.white.withValues(alpha: 0.62);
+    final surface = context.kotoneTheme;
+    final subtitleColor = surface.fg(0.62);
     return TactileScaleTap(
       pressedScale: 0.96,
       child: InkWell(
@@ -198,7 +201,7 @@ class _LibraryGridCardState extends State<LibraryGridCard> {
               overflow: TextOverflow.ellipsis,
               style: textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w700,
-                color: Colors.white,
+                color: surface.foreground,
               ),
             ),
             if (widget.subtitle.isNotEmpty || widget.leadingMark != null)

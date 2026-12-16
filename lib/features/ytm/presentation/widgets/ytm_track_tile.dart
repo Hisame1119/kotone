@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -104,6 +105,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     );
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
     final subtitleText = ytmTrackSubtitle(track);
+    final surface = context.kotoneTheme;
 
     final artwork = YtmArtwork(
       artworkUrl: offlineArtUrl ?? track.artworkUrl,
@@ -151,9 +153,9 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                             color: Colors.black.withValues(alpha: 0.56),
                             borderRadius: BorderRadius.circular(8),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.graphic_eq_rounded,
-                            color: Color(0xFFFF0033),
+                            color: surface.accent,
                             size: 24,
                           ),
                         ),
@@ -179,8 +181,8 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                                     ? FontWeight.w700
                                     : FontWeight.w500,
                                 color: isPlaying
-                                    ? const Color(0xFFFF4D6D)
-                                    : Colors.white,
+                                    ? surface.accent
+                                    : surface.foreground,
                               ),
                       child: Text(
                         track.title,
@@ -195,10 +197,12 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       Row(
                         children: [
                           if (isDownloaded) ...[
-                            const Icon(
+                            Icon(
                               Icons.download_done_rounded,
                               size: 13,
-                              color: Color(0xFF4ADE80),
+                              color: surface.isDark
+                                  ? const Color(0xFF4ADE80)
+                                  : const Color(0xFF15803D),
                             ),
                             const SizedBox(width: 4),
                           ] else if (isDownloading) ...[
@@ -221,11 +225,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.65,
-                                      ),
-                                    ),
+                                    ?.copyWith(color: surface.fg(0.65)),
                               ),
                             ),
                         ],
@@ -241,7 +241,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                   builder: (buttonContext) => IconButton(
                     icon: Icon(
                       Icons.more_vert_rounded,
-                      color: Colors.white.withValues(alpha: 0.68),
+                      color: surface.fg(0.68),
                     ),
                     tooltip: 'メニュー',
                     onPressed: () => unawaited(
@@ -255,10 +255,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                   ),
                 )
               else if (track.isCollection)
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Colors.white.withValues(alpha: 0.54),
-                ),
+                Icon(Icons.chevron_right_rounded, color: surface.fg(0.54)),
             ],
           ),
         ),
@@ -318,7 +315,7 @@ Future<void> showYtmTrackMenu(
   final isDownloaded = dlState.isDownloaded(track.videoId);
   final isDownloading = dlState.isDownloading(track.videoId);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  const accent = Color(0xFFFF4D6D);
+  final accent = context.kotoneTheme.accent;
   final box = context.findRenderObject() as RenderBox?;
   final shareOrigin = box != null && box.hasSize
       ? box.localToGlobal(Offset.zero) & box.size

@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
@@ -29,6 +30,7 @@ import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
+import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
@@ -1269,6 +1271,22 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final playerState = ref.watch(playerControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
+    final accentOption = ref.watch(appAccentColorProvider);
+    final darkTheme = buildYtmDarkTheme(accent: accentOption);
+    final darkSurface = KotoneSurfaceTheme.dark(accentOption);
+
+    final parentOverlayStyle = context.kotoneTheme.systemUiOverlayStyle;
+
+    Widget wrapDark(Widget child) {
+      // overlayProgress の変化でウィジェットツリーの階層が変わらないよう、
+      // 常に同じ AnnotatedRegion -> Theme 構造を保ち value のみ切り替える。
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: widget.overlayProgress >= 0.5
+            ? darkSurface.systemUiOverlayStyle
+            : parentOverlayStyle,
+        child: Theme(data: darkTheme, child: child),
+      );
+    }
 
     _syncTickerState(playerState.isPlaying);
 
@@ -1287,148 +1305,131 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     if (track == null) {
-      return Scaffold(
-        backgroundColor: const Color(0xFF07070B),
-        appBar: AppBar(
-          leading: IconButton(
-            tooltip: '閉じる',
-            onPressed: overlay.collapse,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded),
+      return wrapDark(
+        Scaffold(
+          backgroundColor: const Color(0xFF07070B),
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: '閉じる',
+              onPressed: overlay.collapse,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded),
+            ),
           ),
+          body: const Center(child: Text('再生中の楽曲はありません')),
         ),
-        body: const Center(child: Text('再生中の楽曲はありません')),
       );
     }
 
-    return AnimatedBuilder(
-      animation: overlay,
-      builder: (context, _) {
-        final showLyrics = overlay.showLyrics;
-        final safePadding = MediaQuery.paddingOf(context);
-        final dismiss = (1.0 - widget.overlayProgress).clamp(0.0, 1.0);
-        final overlayFade = (1.0 - (dismiss / 0.45)).clamp(0.0, 1.0);
+    return wrapDark(
+      AnimatedBuilder(
+        animation: overlay,
+        builder: (context, _) {
+          final showLyrics = overlay.showLyrics;
+          final safePadding = MediaQuery.paddingOf(context);
+          final dismiss = (1.0 - widget.overlayProgress).clamp(0.0, 1.0);
+          final overlayFade = (1.0 - (dismiss / 0.45)).clamp(0.0, 1.0);
 
-        return Scaffold(
-          backgroundColor: Colors.transparent,
-          body: LayoutBuilder(
-            builder: (context, constraints) {
-              final viewportSize = Size(
-                constraints.maxWidth,
-                constraints.maxHeight,
-              );
-              final windowSize = MediaQuery.sizeOf(context);
-              final targetLayout = AppLayoutClass.resolve(
-                viewportSize,
-                settings,
-                AppLayout.canLockOrientation(windowSize: windowSize),
-              );
-              _displayedLayout ??= targetLayout;
-              if (targetLayout == _displayedLayout) {
-                _pendingLayout = null;
-              } else if (_pendingLayout != targetLayout) {
-                _pendingLayout = targetLayout;
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) unawaited(_runLayoutTransition(targetLayout));
-                });
-              }
-              final isWide = _displayedLayout!.isWide;
-              _isWideViewport = isWide;
-              if (_pendingLayout == null) {
-                _displayedViewportSize = viewportSize;
-              }
-              // 切替中は旧レイアウトを旧サイズで描き、新しい画面にクリップする
-              // （新サイズで旧レイアウトを描くと部品がはみ出すため）
-              final effectiveViewportSize =
-                  _displayedViewportSize ?? viewportSize;
-              final hinge = AppLayout.verticalHinge(
-                MediaQuery.displayFeaturesOf(context),
-                viewportSize,
-              );
-              final drawerTravel = math.max(
-                effectiveViewportSize.height - safePadding.top - 64.0,
-                240.0,
-              );
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: LayoutBuilder(
+              builder: (context, constraints) {
+                final viewportSize = Size(
+                  constraints.maxWidth,
+                  constraints.maxHeight,
+                );
+                final windowSize = MediaQuery.sizeOf(context);
+                final targetLayout = AppLayoutClass.resolve(
+                  viewportSize,
+                  settings,
+                  AppLayout.canLockOrientation(windowSize: windowSize),
+                );
+                _displayedLayout ??= targetLayout;
+                if (targetLayout == _displayedLayout) {
+                  _pendingLayout = null;
+                } else if (_pendingLayout != targetLayout) {
+                  _pendingLayout = targetLayout;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) unawaited(_runLayoutTransition(targetLayout));
+                  });
+                }
+                final isWide = _displayedLayout!.isWide;
+                _isWideViewport = isWide;
+                if (_pendingLayout == null) {
+                  _displayedViewportSize = viewportSize;
+                }
+                // 切替中は旧レイアウトを旧サイズで描き、新しい画面にクリップする
+                // （新サイズで旧レイアウトを描くと部品がはみ出すため）
+                final effectiveViewportSize =
+                    _displayedViewportSize ?? viewportSize;
+                final hinge = AppLayout.verticalHinge(
+                  MediaQuery.displayFeaturesOf(context),
+                  viewportSize,
+                );
+                final drawerTravel = math.max(
+                  effectiveViewportSize.height - safePadding.top - 64.0,
+                  240.0,
+                );
 
-              return SizedBox.expand(
-                child: AnimatedBuilder(
-                  animation: _layoutFadeController,
-                  builder: (context, background) {
-                    final layoutFade = _layoutFadeController.value.clamp(
-                      0.0,
-                      1.0,
-                    );
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        background!,
-                        Positioned.fill(
-                          child: ClipRect(
-                            child: OverflowBox(
-                              alignment: Alignment.topCenter,
-                              minWidth: effectiveViewportSize.width,
-                              maxWidth: effectiveViewportSize.width,
-                              minHeight: effectiveViewportSize.height,
-                              maxHeight: effectiveViewportSize.height,
-                              child: SizedBox.fromSize(
-                                size: effectiveViewportSize,
-                                child: isWide
-                                    ? AnimatedBuilder(
-                                        animation: _drawerController,
-                                        builder: (context, safeChild) {
-                                          final drawerProgress =
-                                              _drawerController.value.clamp(
-                                                0.0,
-                                                1.0,
-                                              );
-                                          final chromeOpacity =
-                                              overlayFade *
-                                              layoutFade *
-                                              (1.0 - (drawerProgress / 0.30))
-                                                  .clamp(0.0, 1.0);
-                                          return ExcludeSemantics(
-                                            excluding:
-                                                drawerProgress >= 0.99 ||
-                                                overlayFade <= 0.05,
-                                            child: IgnorePointer(
-                                              ignoring:
-                                                  drawerProgress > 0.05 ||
+                return SizedBox.expand(
+                  child: AnimatedBuilder(
+                    animation: _layoutFadeController,
+                    builder: (context, background) {
+                      final layoutFade = _layoutFadeController.value.clamp(
+                        0.0,
+                        1.0,
+                      );
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          background!,
+                          Positioned.fill(
+                            child: ClipRect(
+                              child: OverflowBox(
+                                alignment: Alignment.topCenter,
+                                minWidth: effectiveViewportSize.width,
+                                maxWidth: effectiveViewportSize.width,
+                                minHeight: effectiveViewportSize.height,
+                                maxHeight: effectiveViewportSize.height,
+                                child: SizedBox.fromSize(
+                                  size: effectiveViewportSize,
+                                  child: isWide
+                                      ? AnimatedBuilder(
+                                          animation: _drawerController,
+                                          builder: (context, safeChild) {
+                                            final drawerProgress =
+                                                _drawerController.value.clamp(
+                                                  0.0,
+                                                  1.0,
+                                                );
+                                            final chromeOpacity =
+                                                overlayFade *
+                                                layoutFade *
+                                                (1.0 - (drawerProgress / 0.30))
+                                                    .clamp(0.0, 1.0);
+                                            return ExcludeSemantics(
+                                              excluding:
+                                                  drawerProgress >= 0.99 ||
                                                   overlayFade <= 0.05,
-                                              child: Opacity(
-                                                opacity: chromeOpacity,
-                                                child: Transform.scale(
-                                                  scale:
-                                                      1.0 -
-                                                      (0.04 * drawerProgress),
-                                                  alignment: Alignment.center,
-                                                  child: safeChild,
+                                              child: IgnorePointer(
+                                                ignoring:
+                                                    drawerProgress > 0.05 ||
+                                                    overlayFade <= 0.05,
+                                                child: Opacity(
+                                                  opacity: chromeOpacity,
+                                                  child: Transform.scale(
+                                                    scale:
+                                                        1.0 -
+                                                        (0.04 * drawerProgress),
+                                                    alignment: Alignment.center,
+                                                    child: safeChild,
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          );
-                                        },
-                                        child: SafeArea(
-                                          bottom: false,
-                                          child: _buildWidePlayerBody(
-                                            context,
-                                            viewportSize: effectiveViewportSize,
-                                            safePadding: safePadding,
-                                            drawerTravel: drawerTravel,
-                                            playerState: playerState,
-                                            settings: settings,
-                                            overlay: overlay,
-                                            track: track,
-                                            showLyrics: showLyrics,
-                                            hinge: hinge,
-                                          ),
-                                        ),
-                                      )
-                                    : ExcludeSemantics(
-                                        excluding: overlayFade <= 0.05,
-                                        child: IgnorePointer(
-                                          ignoring: overlayFade <= 0.05,
-                                          child: Opacity(
-                                            opacity: overlayFade * layoutFade,
-                                            child: _buildMobilePlayerBody(
+                                            );
+                                          },
+                                          child: SafeArea(
+                                            bottom: false,
+                                            child: _buildWidePlayerBody(
                                               context,
                                               viewportSize:
                                                   effectiveViewportSize,
@@ -1438,91 +1439,113 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                               settings: settings,
                                               overlay: overlay,
                                               track: track,
+                                              showLyrics: showLyrics,
+                                              hinge: hinge,
+                                            ),
+                                          ),
+                                        )
+                                      : ExcludeSemantics(
+                                          excluding: overlayFade <= 0.05,
+                                          child: IgnorePointer(
+                                            ignoring: overlayFade <= 0.05,
+                                            child: Opacity(
+                                              opacity: overlayFade * layoutFade,
+                                              child: _buildMobilePlayerBody(
+                                                context,
+                                                viewportSize:
+                                                    effectiveViewportSize,
+                                                safePadding: safePadding,
+                                                drawerTravel: drawerTravel,
+                                                playerState: playerState,
+                                                settings: settings,
+                                                overlay: overlay,
+                                                track: track,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (isWide)
-                          Positioned.fill(
-                            child: Opacity(
-                              opacity: overlayFade * layoutFade,
-                              child: _buildQueueRelatedOverlay(
-                                context,
-                                viewportSize: effectiveViewportSize,
-                                safePadding: safePadding,
-                                drawerTravel: drawerTravel,
-                                isWide: true,
-                                overlay: overlay,
-                                playerState: playerState,
-                                settings: settings,
-                                track: track,
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                  child: Positioned.fill(
-                    child: AnimatedBuilder(
-                      animation: _drawerController,
-                      builder: (context, _) {
-                        final drawerFull = _drawerController.value >= 0.95;
-                        return Opacity(
-                          opacity: overlayFade,
-                          child: ColoredBox(
-                            color: const Color(0xFF07070B),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Positioned.fill(
-                                  child: AmbientBackgroundWidget(
-                                    palette: _fallbackPalette,
-                                    artworkProvider:
-                                        resolveArtworkImageProvider(
-                                          ref.watch(
-                                                downloadControllerProvider
-                                                    .select(
-                                                      (s) => s
-                                                          .offlineArtworkUrlFor(
-                                                            track.videoId,
-                                                          ),
-                                                    ),
-                                              ) ??
-                                              track.artworkUrl,
-                                        ),
-                                    lowPowerMode: settings.lowPowerMode,
-                                    paused:
-                                        widget.hideActiveArtwork ||
-                                        drawerFull ||
-                                        overlayFade <= 0.01,
-                                  ),
                                 ),
-                                Positioned.fill(
-                                  child: AnimatedContainer(
-                                    duration: AppMotion.page,
-                                    curve: AppMotion.standard,
-                                    color: Colors.black.withValues(
-                                      alpha: showLyrics ? 0.30 : 0.22,
+                              ),
+                            ),
+                          ),
+                          if (isWide)
+                            Positioned.fill(
+                              child: Opacity(
+                                opacity: overlayFade * layoutFade,
+                                child: _buildQueueRelatedOverlay(
+                                  context,
+                                  viewportSize: effectiveViewportSize,
+                                  safePadding: safePadding,
+                                  drawerTravel: drawerTravel,
+                                  isWide: true,
+                                  overlay: overlay,
+                                  playerState: playerState,
+                                  settings: settings,
+                                  track: track,
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                    child: Positioned.fill(
+                      child: AnimatedBuilder(
+                        animation: _drawerController,
+                        builder: (context, _) {
+                          final drawerFull = _drawerController.value >= 0.95;
+                          return Opacity(
+                            opacity: overlayFade,
+                            child: ColoredBox(
+                              color: const Color(0xFF07070B),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Positioned.fill(
+                                    child: AmbientBackgroundWidget(
+                                      palette: _fallbackPalette,
+                                      artworkProvider:
+                                          resolveArtworkImageProvider(
+                                            ref.watch(
+                                                  downloadControllerProvider
+                                                      .select(
+                                                        (s) => s
+                                                            .offlineArtworkUrlFor(
+                                                              track.videoId,
+                                                            ),
+                                                      ),
+                                                ) ??
+                                                track.artworkUrl,
+                                          ),
+                                      lowPowerMode: settings.lowPowerMode,
+                                      paused:
+                                          widget.hideActiveArtwork ||
+                                          drawerFull ||
+                                          overlayFade <= 0.01,
                                     ),
                                   ),
-                                ),
-                              ],
+                                  Positioned.fill(
+                                    child: AnimatedContainer(
+                                      duration: AppMotion.page,
+                                      curve: AppMotion.standard,
+                                      color: Colors.black.withValues(
+                                        alpha: showLyrics ? 0.30 : 0.22,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
-          ),
-        );
-      },
+                );
+              },
+            ),
+          );
+        },
+      ),
     );
   }
 

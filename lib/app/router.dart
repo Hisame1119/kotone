@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,8 @@ import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'app_layout.dart';
 import 'app_shell.dart';
+import 'app_theme.dart';
+import '../features/settings/presentation/providers/appearance_provider.dart';
 
 /// ルートナビゲータのキー。アップデートポップアップなど、
 /// 画面遷移に依らず最前面へ出す表示で使う。
@@ -168,7 +171,7 @@ class _SettingsSheetLauncherState
 
   @override
   Widget build(BuildContext context) =>
-      const ColoredBox(color: Color(0xFF030306));
+      ColoredBox(color: context.kotoneTheme.scaffoldBg);
 }
 
 class _KeyboardDismissNavigatorObserver extends NavigatorObserver {
@@ -195,14 +198,23 @@ class _KeyboardDismissNavigatorObserver extends NavigatorObserver {
   }
 }
 
-class _PlaygroundRouteScreen extends StatelessWidget {
+class _PlaygroundRouteScreen extends ConsumerWidget {
   const _PlaygroundRouteScreen();
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('歌詞プレイグラウンド')),
-      body: const LyricsPlaygroundScreen(),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accent = ref.watch(appAccentColorProvider);
+    final darkTheme = buildYtmDarkTheme(accent: accent);
+    final darkSurface = KotoneSurfaceTheme.dark(accent);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: darkSurface.systemUiOverlayStyle,
+      child: Theme(
+        data: darkTheme,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('歌詞プレイグラウンド')),
+          body: const LyricsPlaygroundScreen(),
+        ),
+      ),
     );
   }
 }
@@ -243,7 +255,7 @@ class _CenteredPortraitHostState extends ConsumerState<_CenteredPortraitHost> {
       });
     }
     return ColoredBox(
-      color: const Color(0xFF030306),
+      color: context.kotoneTheme.scaffoldBg,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: targetWidth),
         duration: animate ? const Duration(milliseconds: 240) : Duration.zero,

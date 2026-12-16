@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 
@@ -464,6 +465,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Widget _buildFilterChipsRow() {
     final isLiquid = AppGlass.isLiquidGlass;
+    final surface = context.kotoneTheme;
+    final selectedBg = surface.isDark
+        ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
+        : surface.foreground;
+    final selectedFg = surface.isDark ? Colors.black : Colors.white;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: SingleChildScrollView(
@@ -478,13 +484,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   curve: AppMotion.standard,
                   decoration: BoxDecoration(
                     color: _filter == f
-                        ? (isLiquid
-                              ? Colors.white.withValues(alpha: 0.90)
-                              : Colors.white)
-                        : Colors.white.withValues(
-                            alpha: isLiquid ? 0.14 : 0.10,
-                          ),
-                    gradient: (_filter != f && isLiquid)
+                        ? selectedBg
+                        : surface.fill(isLiquid ? 0.14 : 0.10),
+                    gradient: (_filter != f && isLiquid && surface.isDark)
                         ? LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
@@ -497,10 +499,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(
                       color: _filter == f
-                          ? Colors.white
-                          : Colors.white.withValues(
-                              alpha: isLiquid ? 0.28 : 0.14,
-                            ),
+                          ? selectedBg
+                          : surface.hairline(isLiquid ? 0.28 : 0.14),
                     ),
                   ),
                   clipBehavior: Clip.antiAlias,
@@ -523,9 +523,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             fontWeight: _filter == f
                                 ? FontWeight.w700
                                 : FontWeight.w600,
-                            color: _filter == f
-                                ? Colors.black
-                                : Colors.white.withValues(alpha: 0.90),
+                            color: _filter == f ? selectedFg : surface.fg(0.90),
                           ),
                           child: Text(f.label),
                         ),
@@ -613,14 +611,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     currentLabel,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.w700,
-                      color: Colors.white,
+                      color: context.kotoneTheme.foreground,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 20,
-                    color: Colors.white.withValues(alpha: 0.85),
+                    color: context.kotoneTheme.fg(0.85),
                   ),
                 ],
               ),
@@ -650,7 +648,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               child: Icon(
                 _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
                 key: ValueKey<bool>(_isGridView),
-                color: Colors.white.withValues(alpha: 0.88),
+                color: context.kotoneTheme.fg(0.88),
               ),
             ),
           ),
@@ -678,9 +676,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.06),
+                color: context.kotoneTheme.fill(0.06),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
               ),
               child: Row(
                 children: [
@@ -695,18 +693,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       'ダウンロード中: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
-                        color: Colors.white70,
+                        color: context.kotoneTheme.fg(0.70),
                       ),
                     ),
                   ),
                   Text(
                     '${(activeDownloads.first.progress * 100).round()}%',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: Colors.white70,
+                      color: context.kotoneTheme.fg(0.70),
                     ),
                   ),
                 ],
@@ -754,28 +752,31 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     DownloadsState downloadsState,
   ) {
     final approxMb = (_smartDraftMaxTracks * 3.0).round();
+    final surface = context.kotoneTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
       child: Container(
         key: const Key('smart_downloads_setup_card'),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.06),
+          color: surface.isDark ? surface.fill(0.06) : surface.cardBg,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+          border: Border.all(color: surface.hairline(0.10)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'スマートダウンロード',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w800, color: Colors.white),
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: surface.foreground,
+              ),
             ),
             const SizedBox(height: 6),
             Text(
               '$_smartDraftMaxTracks 曲（約 $approxMb MB・音声のみ）',
-              style: const TextStyle(fontSize: 13, color: Colors.white70),
+              style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
             ),
             Slider(
               value: _smartDraftMaxTracks.toDouble(),
@@ -786,27 +787,27 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               onChanged: (v) =>
                   setState(() => _smartDraftMaxTracks = (v / 10).round() * 10),
             ),
-            const Text(
+            Text(
               'アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。曲数を選ぶだけであとは自動です。',
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.4,
-                color: Colors.white60,
+                color: surface.fg(0.60),
               ),
             ),
             const SizedBox(height: 10),
-            const Row(
+            Row(
               children: [
                 Icon(
                   Icons.auto_awesome_outlined,
                   size: 16,
-                  color: Colors.white70,
+                  color: surface.fg(0.70),
                 ),
-                SizedBox(width: 6),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     'スマートダウンロードにはこのアイコンが付きます',
-                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                    style: TextStyle(fontSize: 12, color: surface.fg(0.70)),
                   ),
                 ),
               ],
@@ -828,8 +829,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 FilledButton(
                   key: const Key('smart_downloads_enable_btn'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: Colors.black,
+                    backgroundColor: surface.foreground,
+                    foregroundColor: surface.scaffoldBg,
                   ),
                   onPressed: () => unawaited(
                     ref
@@ -1082,7 +1083,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       child: Text(
         message,
         style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(color: Colors.white.withValues(alpha: 0.58)),
+            ?.copyWith(color: context.kotoneTheme.fg(0.58)),
       ),
     );
   }
@@ -1183,7 +1184,7 @@ class _LibraryHistoryScreen extends ConsumerWidget {
                   Text(
                     'まだ再生履歴がありません。曲を再生するとここに記録されます',
                     style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: Colors.white.withValues(alpha: 0.6)),
+                        ?.copyWith(color: context.kotoneTheme.fg(0.60)),
                   ),
                 ],
               )
