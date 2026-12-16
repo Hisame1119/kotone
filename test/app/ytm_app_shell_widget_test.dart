@@ -43,6 +43,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
@@ -2091,6 +2093,11 @@ void main() {
       await gesture2.up();
       await _pumpFrames(tester, count: 10);
       expect(api.calls.last, 'move:S1:S2');
+
+      // 編集中は行を長押ししてもメニューを開かない（並べ替えと競合させない）
+      await tester.longPress(find.byType(YtmTrackTile).first);
+      await _pumpFrames(tester, count: 6);
+      expect(find.byType(YtmMenuSheetFrame), findsNothing);
     });
 
     Future<({_FakePlaylistApi api, _OwnPlaylistYtmClient client})> openOwn(

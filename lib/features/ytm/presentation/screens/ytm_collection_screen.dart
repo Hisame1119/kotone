@@ -874,6 +874,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                     child: YtmTrackTile(
                       track: track,
                       queueContext: playable,
+                      // 編集中は長押しでメニューを開かない（並べ替えと競合させない）。
+                      openMenuOnLongPress: false,
                       trailingWidget: ReorderableDragStartListener(
                         index: index,
                         child: Padding(

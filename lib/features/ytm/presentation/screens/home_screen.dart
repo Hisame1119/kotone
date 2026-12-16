@@ -821,6 +821,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     bool isPinned,
   ) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // シートの項目は、シートを閉じた後・このタイルが破棄された後でも
+    // 動くよう、先に取った container で操作する。
+    final container = ProviderScope.containerOf(context, listen: false);
     await showSpringBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
@@ -848,7 +851,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   (t) => quickAccessTrackKey(t) == quickAccessTrackKey(item),
                 ) ??
                 isPinned;
-            final controller = ref.read(playerControllerProvider.notifier);
+            final controller = container.read(
+              playerControllerProvider.notifier,
+            );
 
             return YtmMenuSheetFrame(
               title: item.title,
@@ -876,7 +881,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   ),
                   onTap: () async {
                     Navigator.of(sheetContext).pop();
-                    final nowPinned = await ref
+                    final nowPinned = await container
                         .read(ytmQuickAccessPinsProvider.notifier)
                         .togglePin(item);
                     messenger?.showSnackBar(
@@ -901,7 +906,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                       unawaited(
                         controller.playTrack(item, queue: widget.queueContext),
                       );
-                      ref
+                      container
                           .read(playerOverlayControllerProvider)
                           .expand(showLyrics: false);
                     },
@@ -953,7 +958,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                     ),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
-                      final dl = ref.read(downloadControllerProvider.notifier);
+                      final dl = container.read(
+                        downloadControllerProvider.notifier,
+                      );
                       if (isDownloaded) {
                         unawaited(dl.deleteDownload(item.videoId));
                       } else if (isDownloading) {
@@ -969,9 +976,12 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                     title: const Text('開く'),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
+                      // シートの context は閉じると使えないので、
+                      // タイルが残っているときだけその context で開く。
+                      if (!this.context.mounted) return;
                       unawaited(
                         showYtmBrowseSheet(
-                          context,
+                          this.context,
                           title: item.title,
                           browseId: item.browseId!,
                           artworkUrl: item.artworkUrl,
