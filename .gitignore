@@ -83,6 +83,8 @@ xcuserdata/
 *.key
 *.pem
 
-# Local development demo media (never commit)
+# Local development demo media & release artifacts (never commit)
 local_demo/
-web/local_demo/
+dist/
+pc/target/
+pc/installer/Output/

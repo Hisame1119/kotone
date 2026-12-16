@@ -1,0 +1,36 @@
+Kotone PC Edition
+=================
+
+Kotone PC Edition (located in `pc/`) is a modified distribution based on
+`grapedjuice/ytm-rs` (https://github.com/grapedjuice/ytm-rs).
+
+License
+-------
+This software is licensed under the GNU General Public License v3.0 (GPL-3.0-only).
+See `LICENSE` in this directory for the full text of the license.
+
+Upstream Attribution
+--------------------
+Original work: ytm-rs
+Repository: https://github.com/grapedjuice/ytm-rs
+Original License: GNU General Public License v3.0
+
+Summary of Modifications (GPL-3.0 Section 5(a) Notice)
+------------------------------------------------------
+Modified by Kotone (Hisame1119) on 2026-12-16:
+- Rebranded application identity, icons (including all 35 Kotone mobile icon variants
+  across 5 styles and 7 colors), sidebar wordmark, tray/SMTC metadata, installer
+  (`installer/kotone.iss`), and full Japanese/English UI localization to Kotone PC 0.2.0.
+- Added the `Kotone` default theme preset (`assets/themes/presets/kotone.json`) adapted
+  from `Dynamic Background` (`chengggit/YouTube-Music-Dynamic-Theme`).
+- Isolated runtime data directory (`kotone`), Windows Credential Manager service
+  (`kotone`), single-instance named pipe (`kotone-jam-*`), autostart entry (`kotone`),
+  and URL protocol registration (`kotone://`, while keeping `ytm-rs://` parsing compatibility)
+  so Kotone PC can coexist cleanly alongside an existing ytm-rs installation.
+- Pointed release/update checks to `Hisame1119/ytm-lyrics-ios` releases.
+- Added GPL-3.0 upstream attribution in the in-app Settings > About screen.
+
+Source Code Availability
+------------------------
+Full corresponding source code for Kotone PC Edition is published at:
+https://github.com/Hisame1119/ytm-lyrics-ios (under `pc/`).
