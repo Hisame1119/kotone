@@ -694,7 +694,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let resp = named(resp, crate::tr!("settings-home"));
         let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
         if resp.clicked() {
-            app.actions.push(Action::Go(Page::Home));
+            app.logo_clicked(ui.input(|i| i.time));
         }
     }
     ui.allocate_space(vec2(row_w, head.min_rect().height()));
@@ -1428,7 +1428,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
             ui.interact(back, ui.scope_id().with("band-back"), Sense::click_and_drag());
             // It runs up over the window's top, so it moves the window as the title bar would.
-            super::titlebar::drag_area_over_search(ui, back, "band-back");
+            let click = super::titlebar::drag_area_over_search(ui, back, "band-back");
+            app.header_clicked(click, ui.input(|i| i.time));
             // Down to where the page starts, so nothing at rest sits in the blur.
             let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
             // It's there once the page has moved under it, and fades out down its lower edge
@@ -1462,7 +1463,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click_and_drag());
-            super::titlebar::drag_area_over_search(ui, pill, "capsule-back");
+            let click = super::titlebar::drag_area_over_search(ui, pill, "capsule-back");
+            app.header_clicked(click, ui.input(|i| i.time));
             crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 }, 0.0);
         }
         ui.painter().rect_filled(pill, tb.capsule[1].min(127.0), fill);
@@ -1482,7 +1484,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
             let resp = named(ui.interact(text_r, ui.scope_id().with("bar-logo-home"), Sense::click()), crate::tr!("settings-home")).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
-                app.actions.push(Action::Go(Page::Home));
+                app.logo_clicked(ui.input(|i| i.time));
             }
             ui.add_space(10.0);
         };
@@ -1941,6 +1943,12 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         });
 }
 
+/// Whether the suggestions dropdown is showing: a header click then closes
+/// it rather than scrolling the page under it.
+pub(super) fn suggestions_open(app: &App) -> bool {
+    (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open
+}
+
 /// Whether the dropdown has anything to show.
 fn suggesting_any(app: &App) -> bool {
     !app.suggestions.1.is_empty() || !app.suggestions.2.is_empty() || link::parse(&app.search_text).is_some()
@@ -2234,7 +2242,7 @@ fn compact_top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let bresp = named(ui.interact(brand_r, ui.scope_id().with("cmp-brand-home"), Sense::click()), crate::tr!("settings-home"))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if bresp.clicked() {
-            app.actions.push(Action::Go(Page::Home));
+            app.logo_clicked(ui.input(|i| i.time));
         }
         (brand_r, (brand_r.right() - bar_r.left()).max(110.0))
     } else {

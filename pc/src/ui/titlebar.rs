@@ -460,39 +460,57 @@ pub fn sync(ctx: &egui::Context, full: bool) {
 }
 
 /// Move the window by `rect` where nothing else on it takes the pointer; double-click
-/// maximizes or restores it. Call it before what's drawn on that strip.
+/// maximizes or restores it. Call it before what's drawn on that strip. A plain click
+/// on the empty strip (press and release here, short of a drag) is returned with where
+/// it landed, for the main header's scroll-to-top; a double-click returns it too, on
+/// each click, before the maximize it also causes.
 ///
 /// It only senses clicks: egui gives a drag to whatever senses drags under a button
 /// that doesn't, so a press on Back that then moved would move the window. What moves
 /// it is a press that landed here (nothing clickable on top), noted on the press
 /// itself (egui forgets a press on something click-only once it moves too far for a
 /// click), and then dragged. Not focusable: Tab skips it.
-pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
-    drag_area_with(ui, rect, id, false);
+///
+/// Where the system draws the frame, the strip neither moves nor maximizes the
+/// window, but the click is still sensed and returned: the app's top row is still
+/// its header there. In full screen there is no strip at all.
+pub fn drag_area(ui: &Ui, rect: Rect, id: &str) -> Option<Pos2> {
+    drag_area_with(ui, rect, id, false)
 }
 
 /// [`drag_area`] for a strip the search box is drawn over: a press that began in the box
 /// stays the field's. Other strips over the window (Settings' scrim, the floating queue,
 /// now playing) keep moving the window even where the still-laid-out box is under them.
-pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) {
-    drag_area_with(ui, rect, id, true);
+pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) -> Option<Pos2> {
+    drag_area_with(ui, rect, id, true)
 }
 
-fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) {
+fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> Option<Pos2> {
     if !shown(ui.ctx()) {
-        return;
+        if own_row() {
+            // Full screen: the row is not the window's to move, nor a header to click.
+            return None;
+        }
+        let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
+        return resp.clicked().then(|| resp.interact_pointer_pos()).flatten();
     }
-    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search)) {
+    let resp = drag_strip_with(ui, rect, id, avoid_search);
+    let clicked = resp.clicked().then(|| resp.interact_pointer_pos()).flatten();
+    if toggles(ui, &resp) {
         let max = maximized(ui.ctx());
         // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
         match mac::double_click() {
-            mac::DoubleClick::Minimize => return ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
-            mac::DoubleClick::Nothing => return,
+            mac::DoubleClick::Minimize => {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+                return clicked;
+            }
+            mac::DoubleClick::Nothing => return clicked,
             mac::DoubleClick::Zoom => {}
         }
         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!max));
     }
+    clicked
 }
 
 /// Whether a click on the strip `resp` maximizes or restores the window: a finger's by
@@ -617,7 +635,7 @@ pub fn window_buttons(ctx: &egui::Context) {
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
             let Some(b) = b else { continue };
             paint_notch(ui.painter(), b, side, fill);
-            drag_area(ui, b, if side == Side::End { "notch-end" } else { "notch-start" });
+            let _ = drag_area(ui, b, if side == Side::End { "notch-end" } else { "notch-start" });
         }
         let items = items_w(t.end);
         if items > 0.0 {
@@ -1754,6 +1772,69 @@ mod tap_tests {
         let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
         assert!(!started_drag);
         assert!(!under_dragged);
+    }
+
+    /// The header strip's plain click, for scroll-to-top: an empty-area click
+    /// is returned, a drag that moves the window is not a click, a button on
+    /// top keeps its own click, and a double-click still maximizes.
+    #[test]
+    fn drag_area_returns_only_the_empty_click() {
+        let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
+        let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
+        let press = |t: f64, p: Pos2, pressed: bool| {
+            (t, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }])
+        };
+        let run = |frames: Vec<(f64, Vec<Event>)>, with_button: bool| {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, "", &[]);
+            let (mut clicks, mut started_drag, mut maximized, mut button_clicked) = (Vec::new(), false, false, false);
+            for (t, events) in frames {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    if let Some(pos) = super::drag_area(ui, strip_rect, "test") {
+                        clicks.push(pos);
+                    }
+                    if with_button {
+                        button_clicked |= ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK).clicked();
+                    }
+                });
+                out.textures_delta.clear();
+                if let Some(vp) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+                    started_drag |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                    maximized |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true)));
+                }
+            }
+            (clicks, started_drag, maximized, button_clicked)
+        };
+        let at = pos2(100.0, 20.0);
+
+        // A plain click on the empty strip.
+        let (clicks, started_drag, _, _) = run(vec![(0.0, vec![]), press(0.1, at, true), press(0.2, at, false)], false);
+        assert_eq!(clicks, vec![at]);
+        assert!(!started_drag);
+
+        // Past the drag threshold it moves the window instead, with no click.
+        let end = pos2(140.0, 20.0);
+        let (clicks, started_drag, _, _) = run(
+            vec![(0.0, vec![]), press(0.1, at, true), (0.2, vec![Event::PointerMoved(end)]), press(0.3, end, false)],
+            false,
+        );
+        assert!(clicks.is_empty());
+        assert_eq!(started_drag, super::own_row());
+
+        // A button drawn on top keeps the click.
+        let on_btn = pos2(220.0, 20.0);
+        let (clicks, _, _, button_clicked) = run(vec![(0.0, vec![]), press(0.1, on_btn, true), press(0.2, on_btn, false)], true);
+        assert!(clicks.is_empty());
+        assert!(button_clicked);
+
+        // A double-click clicks twice (the first already scrolls) and maximizes.
+        let (clicks, _, maximized, _) = run(
+            vec![(0.0, vec![]), press(0.1, at, true), press(0.18, at, false), press(0.28, at, true), press(0.36, at, false)],
+            false,
+        );
+        assert_eq!(clicks, vec![at, at]);
+        assert_eq!(maximized, super::own_row() && !cfg!(target_os = "macos"));
     }
 
     #[test]

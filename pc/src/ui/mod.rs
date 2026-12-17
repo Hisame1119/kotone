@@ -108,6 +108,67 @@ pub enum Page {
     Jam,
 }
 
+/// A header click's animated return to the top of the page it was clicked on
+/// (#17, the iOS status-bar tap's counterpart): the page (a search's Show all
+/// counts as its own, as its scroll position does), where it started from,
+/// and when. Another page's kept position is never touched: switching pages
+/// cancels it, as do the wheel and a drag on the page.
+#[derive(Clone, Debug)]
+struct ScrollToTop {
+    page: Page,
+    search_all: Option<crate::backend::SearchSection>,
+    from: f32,
+    start: f64,
+}
+
+/// How long the return takes, written seconds before the animation speed:
+/// a short hop is quick, a long one capped so it never drags.
+fn scroll_to_top_duration(from: f32) -> f64 {
+    (0.25 + f64::from(from.max(0.0)) / 4000.0).clamp(0.25, 0.6)
+}
+
+/// The offset `elapsed` into the return from `from`, and whether it has
+/// arrived. Already at the top, or animations Off (a zero duration), arrives
+/// at once.
+fn scroll_to_top_offset(from: f32, elapsed: f64, duration: f64) -> (f32, bool) {
+    if from <= 0.5 || duration <= 0.0 || elapsed >= duration {
+        return (0.0, true);
+    }
+    let t = (elapsed / duration).clamp(0.0, 1.0) as f32;
+    (from * (1.0 - crate::theme::ease_in_out(t)), false)
+}
+
+/// Whether a header click at `(x, y)` is on the main header's own empty
+/// area: right of the sidebar's header row, left of the queue's, and no
+/// lower than the top bar row itself (Compact's second row and the page's
+/// first row under it are not the header). `bounds` is last frame's
+/// `(sidebar right, queue left, row bottom)`, as the layout that drew them
+/// left it.
+fn header_click_in_range(x: f32, y: f32, bounds: (f32, f32, f32)) -> bool {
+    x >= bounds.0 && x < bounds.1 && y < bounds.2
+}
+
+/// What a logo click does: on Home it returns to the top instead of going
+/// Home again, unless something over the page makes the click that thing's
+/// to close first, or Settings / Now Playing is up, where going Home is the
+/// way out of it as before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum LogoClick {
+    ScrollToTop,
+    GoHome,
+    Ignore,
+}
+
+fn logo_click_action(is_home: bool, popup_open: bool, blocked: bool) -> LogoClick {
+    if popup_open {
+        LogoClick::Ignore
+    } else if is_home && !blocked {
+        LogoClick::ScrollToTop
+    } else {
+        LogoClick::GoHome
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub enum LibTab {
     Playlists,
@@ -1251,6 +1312,20 @@ pub struct App {
     library_grid_view: bool,
     /// Latest vertical scroll offset of the active page scroll area.
     page_scroll_y: f32,
+    /// A header click's animated return to the page's top, while it runs.
+    scroll_to_top: Option<ScrollToTop>,
+    /// Last frame's header click bounds `(sidebar right, queue left, row
+    /// bottom)`: a click outside them is on those headers, or below the
+    /// top bar row, not on the main page's header.
+    header_click_bounds: (f32, f32, f32),
+    /// This frame began with a popup, modal, sheet or the search suggestions
+    /// open, so a header or logo click closes that instead of scrolling.
+    /// Taken before anything draws, since the click itself closes it partway
+    /// through the frame.
+    header_popup_open: bool,
+    /// This frame began with anything over the main page (the above, Settings,
+    /// Now Playing, full screen): no header click scrolls.
+    header_blocked: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1723,6 +1798,10 @@ impl App {
             mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
             library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),
             page_scroll_y: 0.0,
+            scroll_to_top: None,
+            header_click_bounds: (0.0, f32::INFINITY, titlebar::HEIGHT),
+            header_popup_open: false,
+            header_blocked: false,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -2031,6 +2110,7 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
+        self.scroll_to_top = None;
         // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
@@ -2063,6 +2143,7 @@ impl App {
 
     /// In full screen, back leaves it, as Esc does.
     fn nav_back(&mut self, ctx: &egui::Context) {
+        self.scroll_to_top = None;
         if self.mobile_sheet.is_some() {
             self.mobile_sheet = None;
         } else if self.fullscreen {
@@ -2080,6 +2161,7 @@ impl App {
     }
 
     fn nav_forward(&mut self) {
+        self.scroll_to_top = None;
         if let Some(p) = self.forward.pop() {
             self.back.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
@@ -2259,8 +2341,79 @@ impl App {
         }
     }
 
+    /// Note, before the header or page draws, what is over the main page
+    /// this frame: a header click that closes a popup partway through the
+    /// frame must not also scroll, so the decision is the frame's starting
+    /// state, not the state when each strip is drawn. `eff_np` is Now
+    /// Playing's slide, so its opening and closing tails count as showing.
+    fn snapshot_header_blocked(&mut self, ctx: &egui::Context, eff_np: f32) {
+        let popup = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer()).is_some()
+            || np_gesture::modal_or_popup_open(ctx)
+            || shell::suggestions_open(self)
+            || self.mobile_sheet.is_some()
+            || self.dialog.is_some()
+            || !self.download_confirmations.is_empty()
+            || self.notes_dialog.is_some()
+            || self.palette.is_open();
+        self.header_popup_open = popup;
+        let settings_showing = crate::theme::anim_bool_linear(ctx, "settings-sheet", self.settings_open, 0.16) > 0.001;
+        self.header_blocked = popup || settings_showing || self.np_open || eff_np > 0.001 || self.fullscreen;
+    }
+
+    /// The main header's empty area was clicked at `pos`: back to the top of
+    /// the page shown, sub-routes included. The sidebar's and the queue's
+    /// header rows are not the page's, and nothing over the page lets it fire.
+    fn header_clicked(&mut self, pos: Option<egui::Pos2>, now: f64) {
+        if pos.is_some_and(|p| header_click_in_range(p.x, p.y, self.header_click_bounds)) {
+            self.request_scroll_to_top(now);
+        }
+    }
+
+    /// A logo was clicked, in any tier: Home's logo returns to the top, any
+    /// other page's goes Home as before.
+    fn logo_clicked(&mut self, now: f64) {
+        match logo_click_action(self.page == Page::Home, self.header_popup_open, self.header_blocked) {
+            LogoClick::ScrollToTop => self.request_scroll_to_top(now),
+            LogoClick::GoHome => self.actions.push(Action::Go(Page::Home)),
+            LogoClick::Ignore => {}
+        }
+    }
+
+    fn request_scroll_to_top(&mut self, now: f64) {
+        if self.header_blocked {
+            return;
+        }
+        self.scroll_to_top = Some(ScrollToTop {
+            page: self.page.clone(),
+            search_all: self.search_all_shown(),
+            from: self.page_scroll_y.max(0.0),
+            start: now,
+        });
+    }
+
+    /// One frame of the return, for the page being drawn: the offset to hold
+    /// it at, and whether that is the top arrived at. `cancel` is the wheel
+    /// or a drag taking the page back; another page than the one clicked on,
+    /// or anything opening over it, cancels likewise and leaves every kept
+    /// position as it was.
+    fn scroll_to_top_step(&mut self, now: f64, cancel: bool) -> Option<(f32, bool)> {
+        let run = self.scroll_to_top.as_ref()?;
+        if cancel || self.header_blocked || run.page != self.page || run.search_all != self.search_all_shown() {
+            self.scroll_to_top = None;
+            return None;
+        }
+        let duration = if crate::theme::anim_off() { 0.0 } else { crate::theme::secs(scroll_to_top_duration(run.from)) };
+        let (offset, arrived) = scroll_to_top_offset(run.from, now - run.start, duration);
+        if arrived {
+            self.scroll_to_top = None;
+        }
+        Some((offset, arrived))
+    }
+
     /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
     fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
+        self.scroll_to_top = None;
         self.search_all = match (&self.page, section) {
             (Page::Search(q), Some(section)) => {
                 // Like going to a page: what was ahead of it isn't any more.
@@ -3047,9 +3200,11 @@ impl eframe::App for App {
         for msg in self.unison.drain_toasts() {
             self.toast(msg);
         }
+        self.snapshot_header_blocked(&ctx, eff_np);
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
-            titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            let click = titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            self.header_clicked(click, now);
         }
         let mut floating_slot = None;
         let hide_bar = look.chrome.hide_bar_in_np;
@@ -3212,6 +3367,7 @@ impl eframe::App for App {
                 }
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
+            let mut queue_left = f32::INFINITY;
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
@@ -3219,11 +3375,12 @@ impl eframe::App for App {
                 let bottom_reserve = if compact { compact_bottom_h } else { self.bar_height() };
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_reserve).max(120.0)));
                 self.queue_float = Some(r);
+                queue_left = r.left();
                 egui::Area::new(queue_float_layer().id).order(queue_float_layer().order).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
-                    titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
+                    let _ = titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(14.0, 16.0))));
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
@@ -3237,11 +3394,18 @@ impl eframe::App for App {
                     .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
+                queue_left = panel.response.rect.left();
                 // Once it's all the way out: the left edge drags.
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
             }
+            // Where the main header's own empty area runs, for next frame's click:
+            // past the sidebar's header row, short of the queue's, and no lower
+            // than the top bar row (Compact's second row is not the header).
+            let row_bottom = f32::from(titlebar::top_margin(14, 42.0))
+                + if compact { 42.0 } else { look.app.search_look.height.max(42.0) };
+            self.header_click_bounds = (if compact { screen.left() } else { screen.left() + side_w }, queue_left, screen.top() + row_bottom);
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let content_left = if compact { 14 } else { 28 };
             let content_top = titlebar::top_margin(14, 42.0);
@@ -3284,7 +3448,8 @@ impl eframe::App for App {
                     }
                     if under_top {
                         // Dragging the window still works over what's scrolled up there.
-                        titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        let click = titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        self.header_clicked(click, now);
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
@@ -4549,5 +4714,49 @@ mod pin_tests {
         assert_eq!(T::of(623.0, Some(T::Medium)), T::Compact);
         assert_eq!(T::of(650.0, Some(T::Compact)), T::Compact);
         assert_eq!(T::of(656.0, Some(T::Compact)), T::Medium);
+    }
+
+    #[test]
+    fn scroll_to_top_eases_to_zero_and_arrives() {
+        // At the top already, and with animations Off, it is there at once.
+        assert_eq!(super::scroll_to_top_offset(0.0, 0.0, 0.4), (0.0, true));
+        assert_eq!(super::scroll_to_top_offset(1200.0, 0.0, 0.0), (0.0, true));
+        // It starts where the page was, moves monotonically, and lands on 0.
+        let (start, arrived) = super::scroll_to_top_offset(1200.0, 0.0, 0.4);
+        assert_eq!((start, arrived), (1200.0, false));
+        let (mid, arrived) = super::scroll_to_top_offset(1200.0, 0.2, 0.4);
+        assert!(!arrived && mid > 0.0 && mid < 1200.0);
+        assert_eq!(super::scroll_to_top_offset(1200.0, 0.4, 0.4), (0.0, true));
+        assert_eq!(super::scroll_to_top_offset(1200.0, 9.0, 0.4), (0.0, true));
+        // A longer return takes longer, capped.
+        assert!(super::scroll_to_top_duration(400.0) < super::scroll_to_top_duration(4000.0));
+        assert_eq!(super::scroll_to_top_duration(1_000_000.0), 0.6);
+        assert_eq!(super::scroll_to_top_duration(0.0), 0.25);
+    }
+
+    #[test]
+    fn header_click_excludes_the_sidebar_and_queue_headers() {
+        let bounds = (240.0, 900.0, 49.0);
+        assert!(!super::header_click_in_range(0.0, 20.0, bounds));
+        assert!(!super::header_click_in_range(239.0, 20.0, bounds));
+        assert!(super::header_click_in_range(240.0, 20.0, bounds));
+        assert!(super::header_click_in_range(899.0, 48.0, bounds));
+        assert!(!super::header_click_in_range(900.0, 20.0, bounds));
+        // Below the top bar row is Compact's second row, not the header.
+        assert!(!super::header_click_in_range(500.0, 49.0, bounds));
+        // Compact has neither beside it.
+        assert!(super::header_click_in_range(10.0, 20.0, (0.0, f32::INFINITY, 49.0)));
+    }
+
+    #[test]
+    fn logo_click_scrolls_only_on_an_uncovered_home() {
+        use super::LogoClick as L;
+        assert_eq!(super::logo_click_action(true, false, false), L::ScrollToTop);
+        assert_eq!(super::logo_click_action(false, false, false), L::GoHome);
+        // A popup takes the click to close, wherever the page is.
+        assert_eq!(super::logo_click_action(true, true, true), L::Ignore);
+        assert_eq!(super::logo_click_action(false, true, true), L::Ignore);
+        // Settings or Now Playing up: going Home is the way out, as before.
+        assert_eq!(super::logo_click_action(true, false, true), L::GoHome);
     }
 }

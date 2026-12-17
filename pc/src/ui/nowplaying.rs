@@ -539,13 +539,13 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     let left_strip = Rect::from_min_max(top.min, pos2(hr.left().max(top.left()), top.bottom()));
                     let right_strip = Rect::from_min_max(pos2(hr.right().min(top.right()), top.top()), top.max);
                     if left_strip.width() > 4.0 {
-                        super::titlebar::drag_area(ui, left_strip, "now-playing-l");
+                        let _ = super::titlebar::drag_area(ui, left_strip, "now-playing-l");
                     }
                     if right_strip.width() > 4.0 {
-                        super::titlebar::drag_area(ui, right_strip, "now-playing-r");
+                        let _ = super::titlebar::drag_area(ui, right_strip, "now-playing-r");
                     }
                 } else {
-                    super::titlebar::drag_area(ui, top, "now-playing");
+                    let _ = super::titlebar::drag_area(ui, top, "now-playing");
                 }
             } else {
                 let strip = ui.interact(top, egui::Id::unique("np-full-top"), Sense::CLICK);

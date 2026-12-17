@@ -526,6 +526,40 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
 
+    // A header click's return to the top (#17): held at its offset each frame
+    // until it arrives, unless the wheel or a drag on the page takes it back.
+    // The wheel is this frame's own event, not the smooth delta still settling
+    // from before the click, and a Compact drag or tab swipe already holding
+    // the offset cancels it too.
+    let mut scroll_top_arrived = false;
+    if app.scroll_to_top.is_some() {
+        let page_rect = ui.max_rect();
+        let body = Rect::from_min_max(
+            pos2(page_rect.left(), page_rect.top() + insets[0]),
+            pos2(page_rect.right(), (page_rect.bottom() - insets[1]).max(page_rect.top())),
+        );
+        let cancel = held_scroll_y.is_some()
+            || tab_locked
+            || ui.ctx().input(|i| {
+                let over_page = i.pointer.latest_pos().is_some_and(|p| body.contains(p));
+                let wheel = i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y != 0.0));
+                let drag = i.pointer.primary_down()
+                    && i.pointer.is_decidedly_dragging()
+                    && i.pointer.press_origin().is_some_and(|p| body.contains(p));
+                (wheel && over_page) || drag
+            });
+        if let Some((offset, arrived)) = app.scroll_to_top_step(now, cancel) {
+            area = area.vertical_scroll_offset(offset);
+            scroll_top_arrived = arrived;
+            if !arrived {
+                ui.ctx().request_repaint();
+            }
+            // The return owns the offset: a Compact coast left over from before
+            // the click would otherwise resume and fight it.
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+        }
+    }
+
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
@@ -564,6 +598,12 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
         let is_sub_route = active_root_tab.is_none();
         app.mobile_nav_tracker.update(scroll_y, wheel_dy_for_nav, upward_overscroll, page_changed, is_sub_route, active_root_tab);
+        // Arriving at the top by a header click expands the nav, as reaching
+        // it by scrolling up does; the tracker only hears the wheel, so the
+        // return says so itself, after it.
+        if scroll_top_arrived {
+            app.mobile_nav_tracker.expand();
+        }
     }
 
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
@@ -3998,7 +4038,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());
         let drag_h = if compact_full_height { super::titlebar::HEIGHT } else { top };
-        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_h)), "settings-scrim");
+        let _ = super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_h)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
