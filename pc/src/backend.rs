@@ -3032,21 +3032,35 @@ impl Backend {
             set
         });
         let set = match saved {
-            // Unison lyrics saved before they carried its credit don't wait for the fresh
-            // look, which can take long on a poor connection: they credit Unison alone
-            // until it names who submitted the same lyrics.
+            // Unison lyrics saved before voting (no credit, or a credit
+            // without the lyrics id) don't wait for the fresh look, which
+            // can take long on a poor connection: they show as they are,
+            // crediting Unison alone where they had no credit, until the
+            // fresh look names the same lyrics' id and submitter, which
+            // brings the vote back in this same play. If the look fails,
+            // the saved lyrics simply stay, without a vote; the fresh set
+            // is still saved for the next play when it does arrive.
             Some(mut saved) => {
-                let uncredited: Vec<_> = saved.sources.iter().filter(|l| l.provider.is_unison() && l.unison.is_none()).cloned().collect();
-                if !uncredited.is_empty() {
+                let stale: Vec<_> = saved
+                    .sources
+                    .iter()
+                    .filter(|l| l.provider.is_unison() && l.unison.as_ref().and_then(|c| c.lyrics_id).is_none())
+                    .cloned()
+                    .collect();
+                if !stale.is_empty() {
                     saved.credit_unison(&video_id);
                     let this = self.clone();
                     tokio::spawn(async move {
                         let Ok(fresh) = fresh.await else { return };
-                        let credits: Vec<_> = uncredited
+                        let credits: Vec<_> = stale
                             .iter()
                             .filter_map(|old| {
+                                // Only the same lyrics get the fresh credit:
+                                // a changed submission's id must not be
+                                // attached to the old lines on screen (the
+                                // saved set is updated for the next play).
                                 let new = fresh.get(old.provider).filter(|new| new.lines == old.lines)?;
-                                new.unison.clone().filter(|c| c.submitter.is_some()).map(|c| (old.provider, c))
+                                new.unison.clone().filter(|c| c.lyrics_id.is_some()).map(|c| (old.provider, c))
                             })
                             .collect();
                         if !credits.is_empty() {
@@ -4761,13 +4775,14 @@ pub fn art_url(t: &Track) -> Option<String> {
 }
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
-/// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
+/// the lyrics cache believes an answer, every Unison source votable (saved before voting,
+/// without a lyrics id, they are expired and looked up again), and NetEase's
 /// in while that source is on (it may just have been switched on). Lyrics saved while a
 /// source failed to answer are looked up again, to fill in what it missed.
 fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
     age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
         && !saved.incomplete
-        && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
+        && !saved.unison_vote_stale()
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
 }
 
@@ -4822,6 +4837,12 @@ mod saved_lyrics_tests {
         // Unison's lyrics without its credit wait for the fresh look to name the submitter.
         let unison = Provider::UnisonSynced;
         assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+        // A credit from before voting, without the lyrics id, is expired
+        // the same way, however fresh the save is...
+        let credit = |lyrics_id| UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id, score: None, vote_count: None, user_vote: None, confidence: None };
+        assert!(!saved_lyrics_current(&set(unison, Some(credit(None))), Some(DAY), false));
+        // ...and with the id it is current again.
+        assert!(saved_lyrics_current(&set(unison, Some(credit(Some(7)))), Some(DAY), false));
     }
 
     #[test]

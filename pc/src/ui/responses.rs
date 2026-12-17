@@ -596,7 +596,10 @@ impl App {
                     && *id == video_id
                 {
                     for (provider, credit) in credits {
-                        if let Some(l) = set.sources.iter_mut().find(|l| l.provider == provider && l.unison.as_ref().is_some_and(|c| c.submitter.is_none())) {
+                        // Only a source still missing its vote id takes the
+                        // recovered credit; one that already has it (or was
+                        // replaced meanwhile) is left alone.
+                        if let Some(l) = set.sources.iter_mut().find(|l| l.provider == provider && l.unison.as_ref().is_none_or(|c| c.lyrics_id.is_none())) {
                             l.unison = Some(credit);
                         }
                     }

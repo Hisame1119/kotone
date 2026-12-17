@@ -1400,15 +1400,33 @@ pub(super) fn desktop_np_left_width(area_w: f32) -> f32 {
     (area_w * 0.46875).clamp(min_left, max_left)
 }
 
-/// Currently displayed Unison credit (if the active track's chosen lyrics come from Unison).
-fn active_unison_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
+/// The lyrics on screen, by the one selection every surface shares: the
+/// listener's pick or first available source, else the custom lyrics.
+/// Header votes, the footer and the panel all read this, so the vote can
+/// never be for lyrics other than the ones shown.
+fn chosen_lyrics(app: &App) -> Option<&Lyrics> {
     let (id, set) = app.lyrics.as_ref()?;
-    let chosen = app
-        .lyric_prefs
+    app.lyric_prefs
         .choose(id, set)
         .and_then(|p| set.get(p))
-        .or_else(|| app.lyrics_custom.then(|| set.sources.first()).flatten())?;
+        .or_else(|| app.lyrics_custom.then(|| set.sources.first()).flatten())
+}
+
+/// The credit a vote would act on: only when the lyrics on screen are
+/// Unison's own. Custom lyrics are never a vote target, even when they were
+/// picked from Unison, and a non-Unison source carrying a stale credit
+/// field does not become one either.
+fn vote_credit(custom: bool, chosen: Option<&Lyrics>) -> Option<crate::lyrics::UnisonCredit> {
+    if custom {
+        return None;
+    }
+    let chosen = chosen.filter(|l| l.provider.is_unison())?;
     chosen.unison.clone()
+}
+
+/// Currently displayed Unison credit (if the active track's chosen lyrics come from Unison).
+fn active_unison_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
+    vote_credit(app.lyrics_custom, chosen_lyrics(app))
 }
 
 /// A Compact now-playing header icon (close chevron, `...`): white on the
@@ -1429,14 +1447,23 @@ fn compact_header_icon(ui: &mut Ui, rect: Rect, glyph: char, size: f32, name: &s
 /// Icon-only Unison upvote / downvote buttons placed to the right of `[⋯]` and `[Fullscreen]`.
 fn paint_unison_header_votes(app: &mut App, ui: &mut Ui, up_r: Rect, down_r: Rect, interactive: bool, credit: &crate::lyrics::UnisonCredit) {
     let Some(lyrics_id) = credit.lyrics_id else { return };
+    // A broken or unsavable identity: the icons stay, disabled, with the
+    // reason as their tip; no vote is attempted under a substitute identity.
+    let identity_error = app.unison.identity_error();
+    let interactive = interactive && identity_error.is_none();
     app.unison.sync_vote_snapshot_if_needed(lyrics_id, ui.ctx().clone());
     let st = app.unison.vote_state(lyrics_id, credit.user_vote, credit.score, credit.vote_count);
     let up_on = st.user_vote == Some(1);
     let down_on = st.user_vote == Some(-1);
-    let up_col = if up_on { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { Color32::from_white_alpha(195) };
-    let down_col = if down_on { Color32::from_rgb(0xF8, 0x71, 0x71) } else { Color32::from_white_alpha(195) };
+    let dim = if identity_error.is_some() { 90 } else { 195 };
+    let up_col = if up_on && identity_error.is_none() { Color32::from_rgb(0x4A, 0xDE, 0x80) } else { Color32::from_white_alpha(dim) };
+    let down_col = if down_on && identity_error.is_none() { Color32::from_rgb(0xF8, 0x71, 0x71) } else { Color32::from_white_alpha(dim) };
 
     if !interactive {
+        if let Some(e) = &identity_error {
+            let tip = format!("投票できません: {e}");
+            let _ = named(ui.interact(up_r.union(down_r), ui.scope_id().with(("unison-hdr-disabled", lyrics_id)), Sense::hover()), &tip).on_hover_text(tip);
+        }
         super::vector::lucide(ui, super::vector::THUMBS_UP, up_r.center(), 16.0, up_col);
         super::vector::lucide(ui, super::vector::THUMBS_DOWN, down_r.center(), 16.0, down_col);
         return;
@@ -1477,153 +1504,143 @@ fn paint_unison_header_votes(app: &mut App, ui: &mut Ui, up_r: Rect, down_r: Rec
     }
 }
 
-/// Kotone mobile-style Unison Attribution / Vote / Report / Lyrics Request footer card
-/// drawn at the bottom of the lyrics scroll view.
-fn unison_footer_card(app: &mut App, ui: &mut Ui, rect: Rect, track: Option<&crate::model::Track>, lyrics: Option<&Lyrics>) {
-    if rect.width() < 120.0 {
+/// The lyrics-end footer as it stands this frame, for the synced view's
+/// credits block and the plain/no-lyrics flow alike: attribution, licence,
+/// and vote/report chips for the displayed Unison lyrics or the request
+/// chip for lyrics Unison doesn't have. Custom lyrics get neither: they
+/// are not a vote target and not overwritten by a request.
+fn footer_snapshot(app: &mut App, ctx: &egui::Context, track: Option<&crate::model::Track>, lyrics: Option<&Lyrics>) -> karaoke::Footer {
+    let is_unison = lyrics.is_some_and(|l| l.provider.is_unison());
+    let credit = lyrics.and_then(|l| l.unison.as_ref());
+    let vote = if is_unison && !app.lyrics_custom {
+        credit.and_then(|c| {
+            c.lyrics_id.map(|lid| {
+                app.unison.sync_vote_snapshot_if_needed(lid, ctx.clone());
+                let st = app.unison.vote_state(lid, c.user_vote, c.score, c.vote_count);
+                karaoke::FooterVote { user_vote: st.user_vote, score: st.score, reported: st.reported, submitting: st.submitting }
+            })
+        })
+    } else {
+        None
+    };
+    let request = if !is_unison && !app.lyrics_custom {
+        track.filter(|t| !t.id.trim().is_empty()).map(|t| {
+            let rst = app.unison.request_state(&t.id);
+            let label = if rst.submitting {
+                "送信中...".to_owned()
+            } else if rst.is_requested() {
+                match rst.request_count {
+                    Some(n) => format!("Unison にリクエスト済み ({n}件)"),
+                    None => "Unison にリクエスト済み".to_owned(),
+                }
+            } else {
+                "Unison に同期歌詞をリクエスト".to_owned()
+            };
+            karaoke::FooterRequest { label, active: rst.is_requested(), disabled: rst.submitting || rst.is_requested() }
+        })
+    } else {
+        None
+    };
+    // The identity error belongs to the chips it blocks: with neither a
+    // vote nor a request chip (custom lyrics, a missing lyrics id, no
+    // track id) there is nothing to refuse, so no error row either.
+    let identity_error = if vote.is_some() || request.is_some() { app.unison.identity_error() } else { None };
+    karaoke::Footer {
+        provider: lyrics.map(|l| l.provider.name().to_owned()).unwrap_or_else(|| "Unison".to_owned()),
+        unison: is_unison,
+        confidence: credit.and_then(|c| c.confidence.clone()).filter(|c| !c.trim().is_empty()),
+        vote,
+        request,
+        identity_error,
+    }
+}
+
+/// Runs a footer chip click: the view only reports it. Voting toggles
+/// (the same direction again cancels); report opens the dialog; request
+/// sends the lyrics request. A broken identity is refused inside the
+/// client as well, so no path votes under a substitute.
+fn run_footer_action(app: &mut App, ctx: &egui::Context, track: Option<&crate::model::Track>, lyrics: Option<&Lyrics>, action: karaoke::FooterAction) {
+    use karaoke::FooterAction;
+    let credit = lyrics.filter(|l| l.provider.is_unison() && !app.lyrics_custom).and_then(|l| l.unison.as_ref());
+    match action {
+        FooterAction::VoteUp | FooterAction::VoteDown => {
+            if let Some(c) = credit
+                && let Some(lid) = c.lyrics_id
+            {
+                app.unison.toggle_vote(lid, if action == FooterAction::VoteUp { 1 } else { -1 }, c.user_vote, c.score, c.vote_count, ctx.clone());
+            }
+        }
+        FooterAction::Report => {
+            if let Some(lid) = credit.and_then(|c| c.lyrics_id) {
+                app.unison_report = Some((lid, crate::unison::ReportReason::BadSync, String::new()));
+            }
+        }
+        FooterAction::Request => {
+            if let Some(t) = track.filter(|t| !t.id.trim().is_empty()) {
+                let thumb = t.thumbs.last().map(|th| th.url.clone());
+                app.unison.request_lyrics(t.id.clone(), t.title.clone(), t.artist_line(), thumb, ctx.clone());
+            }
+        }
+    }
+}
+
+/// The same footer in flow layout, for plain lyrics (inside their scroll,
+/// no card frame) and the no-lyrics state (the request chip alone).
+fn unison_footer(app: &mut App, ui: &mut Ui, track: Option<&crate::model::Track>, lyrics: Option<&Lyrics>) {
+    let foot = footer_snapshot(app, ui.ctx(), track, lyrics);
+    let dim = |a: u8| Color32::from_white_alpha(a);
+    if let Some(c) = lyrics.and_then(|l| l.unison.as_ref()).filter(|_| foot.unison) {
+        unison_credit(ui, c);
+    } else if lyrics.is_some() {
+        ui.label(egui::RichText::new(format!("Lyrics provided by {}", foot.provider)).font(theme::regular(11.5)).color(dim(180)));
+    }
+    if let Some(conf) = &foot.confidence {
+        ui.label(egui::RichText::new(format!("confidence: {}", conf.trim())).font(theme::regular(10.5)).color(dim(160)));
+    }
+    if foot.unison && lyrics.is_some() {
+        ui.label(egui::RichText::new("Unison Community License（非営利・オープンソース向け無料提供）").font(theme::regular(10.5)).color(dim(138)));
+    }
+    if let Some(line) = foot.blocked_line() {
+        ui.label(egui::RichText::new(line).font(theme::regular(11.5)).color(dim(205)));
+    }
+    let chips = foot.chips();
+    if chips.is_empty() {
         return;
     }
-    let credit = lyrics.and_then(|l| l.unison.as_ref());
-    let provider_name = lyrics.map(|l| l.provider.name()).unwrap_or("Unison");
-    let song_url = credit.map(|c| c.song_url());
-    let submitter = credit.and_then(|c| c.submitter.as_ref());
-    let confidence = credit.and_then(|c| c.confidence.as_deref()).filter(|s| !s.trim().is_empty());
-    let unison_id = credit.and_then(|c| c.lyrics_id);
-    if let Some(lid) = unison_id {
-        app.unison.sync_vote_snapshot_if_needed(lid, ui.ctx().clone());
+    ui.add_space(8.0);
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        for chip in &chips {
+            let fg = if chip.active { chip.active_col } else { dim(215) };
+            let fg = if chip.disabled { fg.gamma_multiply(0.55) } else { fg };
+            let bg = if chip.active { chip.active_col.gamma_multiply(0.18) } else { dim(20) };
+            let bd = if chip.active { chip.active_col.gamma_multiply(0.50) } else { dim(40) };
+            let g = ui.painter().layout_no_wrap(chip.label.clone(), theme::semibold(11.5), fg);
+            let size = vec2(14.0 + 6.0 + g.size().x + 20.0, karaoke::FOOTER_CHIP_H);
+            let (r, resp) = ui.allocate_exact_size(size, if chip.disabled { Sense::hover() } else { Sense::click() });
+            let resp = named(resp, &chip.label);
+            let resp = if chip.disabled {
+                match foot.blocked_line() {
+                    Some(tip) => resp.on_hover_text(tip),
+                    None => resp,
+                }
+            } else {
+                resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+            };
+            let h = if chip.disabled { 0.0 } else { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14) };
+            ui.painter().rect_filled(r, 14.0, if h > 0.0 { bg.gamma_multiply(1.0 + 0.35 * h) } else { bg });
+            ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
+            super::vector::lucide(ui, chip.icon, pos2(r.left() + 16.0, r.center().y), 13.0, fg);
+            ui.painter().galley(pos2(r.left() + 27.0, r.center().y - g.size().y / 2.0), g, fg);
+            if !chip.disabled && resp.clicked() {
+                action = Some(chip.action);
+            }
+        }
+    });
+    if let Some(action) = action {
+        run_footer_action(app, ui.ctx(), track, lyrics, action);
     }
-    let vote_st = unison_id.map(|lid| {
-        let c = credit.unwrap();
-        app.unison.vote_state(lid, c.user_vote, c.score, c.vote_count)
-    });
-    let is_unison = lyrics.is_some_and(|l| l.provider.is_unison());
-    let can_request = !is_unison && track.is_some_and(|t| !t.id.trim().is_empty());
-    let req_st = track.map(|t| app.unison.request_state(&t.id));
-
-    let card_w = rect.width().min(540.0);
-    let card_rect = Rect::from_min_size(rect.min, vec2(card_w, 160.0));
-    let mut cui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("unison-footer-card")).max_rect(card_rect));
-    let bg_slot = cui.painter().add(egui::Shape::Noop);
-    let edge_slot = cui.painter().add(egui::Shape::Noop);
-
-    let inner_res = cui.scope(|ui| {
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.set_max_width((card_w - 28.0).max(80.0));
-                // Row 1: Lyrics provided by <Provider> [confidence]
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                    ui.label(egui::RichText::new("Lyrics provided by").font(theme::regular(12.0)).color(Color32::from_white_alpha(180)));
-                    if let Some(url) = &song_url {
-                        let resp = ui
-                            .add(egui::Label::new(egui::RichText::new(provider_name).font(theme::semibold(12.0)).color(Color32::from_rgb(0x93, 0xC5, 0xFD)).underline()).sense(Sense::click()))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if resp.clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    } else {
-                        ui.label(egui::RichText::new(provider_name).font(theme::semibold(12.0)).color(Color32::WHITE));
-                    }
-                    if let Some(conf) = confidence {
-                        egui::Frame::new()
-                            .fill(Color32::from_white_alpha(24))
-                            .corner_radius(99.0)
-                            .inner_margin(egui::Margin::symmetric(7, 2))
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new(format!("confidence: {}", conf.trim())).font(theme::regular(10.5)).color(Color32::from_white_alpha(200)));
-                            });
-                    }
-                });
-
-                // Row 2: Synced by <Submitter>
-                if let Some((name, key_id)) = submitter {
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
-                        ui.label(egui::RichText::new("Synced by").font(theme::regular(11.5)).color(Color32::from_white_alpha(162)));
-                        let resp = ui
-                            .add(egui::Label::new(egui::RichText::new(name).font(theme::semibold(11.5)).color(Color32::from_rgb(0xC4, 0xB5, 0xFD)).underline()).sense(Sense::click()))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if resp.clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::lyrics::UnisonCredit::submitter_url(key_id)));
-                        }
-                    });
-                }
-
-                // Row 3: License notice (when Unison)
-                if is_unison {
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new("Unison Community License（非営利・オープンソース向け無料提供）")
-                            .font(theme::regular(10.5))
-                            .color(Color32::from_white_alpha(138)),
-                    );
-                }
-
-                // Row 4: Vote / Report chips (Unison) OR Lyrics Request chip (non-Unison)
-                let chip_btn = |ui: &mut Ui, id_salt: &str, path: &'static str, label: &str, active: bool, active_col: Color32, disabled: bool| -> bool {
-                    let fg = if active { active_col } else { Color32::from_white_alpha(215) };
-                    let bg = if active { active_col.gamma_multiply(0.18) } else { Color32::from_white_alpha(20) };
-                    let bd = if active { active_col.gamma_multiply(0.50) } else { Color32::from_white_alpha(40) };
-                    let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(11.5), fg);
-                    let size = vec2(14.0 + 6.0 + g.size().x + 20.0, 28.0);
-                    let (r, resp) = ui.allocate_exact_size(size, if disabled { Sense::hover() } else { Sense::click() });
-                    let resp = if disabled { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) };
-                    let h = if disabled { 0.0 } else { theme::anim_bool(ui.ctx(), ui.scope_id().with((id_salt, "h")), resp.hovered(), 0.14) };
-                    ui.painter().rect_filled(r, 14.0, if h > 0.0 { bg.gamma_multiply(1.0 + 0.35 * h) } else { bg });
-                    ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
-                    super::vector::lucide(ui, path, pos2(r.left() + 16.0, r.center().y), 13.0, fg);
-                    ui.painter().galley(pos2(r.left() + 27.0, r.center().y - g.size().y / 2.0), g, fg);
-                    !disabled && resp.clicked()
-                };
-
-                if let (Some(lid), Some(st), Some(c)) = (unison_id, vote_st, credit) {
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                        let up_label = match st.score {
-                            Some(sc) => format!("高評価 ({sc})"),
-                            None => "高評価".to_owned(),
-                        };
-                        if chip_btn(ui, "unison-foot-up", super::vector::THUMBS_UP, &up_label, st.user_vote == Some(1), Color32::from_rgb(0x4A, 0xDE, 0x80), st.submitting) {
-                            app.unison.toggle_vote(lid, 1, c.user_vote, c.score, c.vote_count, ui.ctx().clone());
-                        }
-                        if chip_btn(ui, "unison-foot-down", super::vector::THUMBS_DOWN, "低評価", st.user_vote == Some(-1), Color32::from_rgb(0xF8, 0x71, 0x71), st.submitting) {
-                            app.unison.toggle_vote(lid, -1, c.user_vote, c.score, c.vote_count, ui.ctx().clone());
-                        }
-                        let rep_label = if st.reported { "報告済み" } else { "問題を報告" };
-                        if chip_btn(ui, "unison-foot-rep", super::vector::FLAG, rep_label, st.reported, Color32::from_rgb(0xFB, 0xBF, 0x24), st.reported) {
-                            app.unison_report = Some((lid, crate::unison::ReportReason::BadSync, String::new()));
-                        }
-                    });
-                } else if can_request
-                    && let (Some(t), Some(rst)) = (track, req_st)
-                {
-                    ui.add_space(8.0);
-                    let req_label = if rst.submitting {
-                        "送信中...".to_owned()
-                    } else if rst.is_requested() {
-                        match rst.request_count {
-                            Some(n) => format!("Unison にリクエスト済み ({n}件)"),
-                            None => "Unison にリクエスト済み".to_owned(),
-                        }
-                    } else {
-                        "Unison に同期歌詞をリクエスト".to_owned()
-                    };
-                    if chip_btn(ui, "unison-foot-req", super::vector::MESSAGE_PLUS, &req_label, rst.is_requested(), Color32::from_rgb(0x93, 0xC5, 0xFD), rst.submitting || rst.is_requested()) {
-                        let thumb = t.thumbs.last().map(|th| th.url.clone());
-                        app.unison.request_lyrics(t.id.clone(), t.title.clone(), t.artist_line(), thumb, ui.ctx().clone());
-                    }
-                }
-            })
-            .response
-            .rect
-    });
-
-    let actual = inner_res.inner;
-    cui.painter().set(bg_slot, egui::epaint::RectShape::filled(actual, 14.0, Color32::from_white_alpha(15)));
-    cui.painter().set(edge_slot, egui::epaint::RectShape::stroke(actual, 14.0, egui::Stroke::new(1.0, Color32::from_white_alpha(28)), egui::StrokeKind::Inside));
 }
 
 /// Modal dialog for reporting an issue with Unison lyrics (5 standard Unison reason codes + optional details).
@@ -3295,6 +3312,33 @@ fn compact_integrated_body(
 
 
 
+
+/// The classic header's always-shown right column, left to right
+/// `[⋯] -> [fullscreen] -> ([up] -> [down])`, ending at `end`: the options,
+/// fullscreen and vote rects. Apart from the hover extras, which slide out
+/// to its left, so the votes never come and go with the pointer. Each
+/// rect is the button's own; hover and focus stay inside it.
+fn classic_header_rects(end: f32, cy: f32, has_votes: bool) -> (Rect, Rect, Option<(Rect, Rect)>) {
+    let shift = if has_votes { 72.0 } else { 0.0 };
+    let opt = Rect::from_center_size(pos2(end - 55.0 - shift, cy), Vec2::splat(34.0));
+    let fs = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
+    let votes = has_votes.then(|| {
+        (
+            Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0)),
+            Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(32.0)),
+        )
+    });
+    (opt, fs, votes)
+}
+
+/// The classic notch's always-shown column width for the same four buttons
+/// (`[⋯] -> [fullscreen] -> [up] -> [down]`), so the notch grows to hold
+/// them clear of the title instead of overlapping it.
+fn classic_notch_column_w(has_votes: bool) -> f32 {
+    use super::titlebar::NOTCH_BUTTON;
+    if has_votes { NOTCH_BUTTON.x * 4.0 + 4.0 + 4.0 + 2.0 } else { NOTCH_BUTTON.x * 2.0 + 4.0 }
+}
+
 fn body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool) {
     let Some(track) = app.current().cloned() else { return };
     let look = app.look();
@@ -3373,27 +3417,40 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
-    hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
-        let menu_right = ui.cursor().right();
-        options_menu(app, ui, &heard, lyrics_menu, false);
-        // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
-        // screen slide out to its left, and stay while one of them has keyboard focus.
-        // Their full width and whether one has focus, from the last frame they showed.
-        let id = egui::Id::unique("np-header-extras-state");
-        let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
-        // Around the ⋯ button and where they'll show, a little below the header too.
-        let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
-        let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
-        if t <= 0.0 {
-            ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
-            return;
+    // The always-shown column: [⋯] -> [fullscreen] -> ([up] -> [down] for
+    // Unison), at the header's right in every tier and in full screen.
+    let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
+    let end = header.right() - super::titlebar::right_gap(ui.ctx(), header, 0.0);
+    let (opt_r, fs_r, vote_rs) = classic_header_rects(end, header.center().y, unison_credit_hdr.is_some());
+    {
+        let mut opt_ui = hui.new_child(egui::UiBuilder::new().max_rect(opt_r));
+        options_menu(app, &mut opt_ui, &heard, lyrics_menu, false);
+        let (g, name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+        let mut fs_ui = hui.new_child(egui::UiBuilder::new().max_rect(fs_r));
+        if icon_button(&mut fs_ui, g, 18.0, name, false).clicked() {
+            let fs = !app.fullscreen;
+            app.set_fullscreen(ui.ctx(), fs);
         }
-        ui.add_space(8.0);
-        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
+        if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
+            paint_unison_header_votes(app, &mut hui, up_r, down_r, true, uc);
+        }
+    }
+    // Lyrics, Up next and the rest slide out to the column's left when the
+    // pointer comes near, and stay while one of them has keyboard focus.
+    // Their full width and whether one has focus, from the last frame they showed.
+    let id = egui::Id::unique("np-header-extras-state");
+    let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
+    let near = Rect::from_min_max(pos2(opt_r.left() - full_w - 48.0, header.top()), pos2(end + 24.0, header.bottom() + 24.0));
+    let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
+    let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
+    if t > 0.0 {
+        let extras_r = Rect::from_min_max(pos2(opt_r.left() - 8.0 - full_w, header.top()), pos2(opt_r.left() - 8.0, header.bottom()));
+        let mut eui = hui.new_child(egui::UiBuilder::new().max_rect(extras_r).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let (w, focused) = header_extras(app, &mut eui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
-    });
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
+    }
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -3422,16 +3479,35 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // first and then it closes up. Nothing shows half cut off by its edge.
     let t = theme::anim_bool(ui.ctx(), "np-notch-extras", want || shown > 0.0, 0.16);
     let shown = theme::anim_bool(ui.ctx(), "np-notch-extras-shown", want && t >= 1.0, 0.12);
-    // The ⋯ button, a gap, and as much room as the notch has made for them.
+    // The always-shown column ([⋯] -> [fullscreen] -> ([up] -> [down] for
+    // Unison)), a gap, and as much room as the notch has made for the
+    // extras. The notch's width covers all four buttons, clear of the title.
     const GAP: f32 = 6.0;
+    let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
+    let column_w = classic_notch_column_w(unison_credit_hdr.is_some());
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
-    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
+    let Some(mut n) = notch_ui(ui, Side::End, column_w + shown_w) else { return };
     let slot = n.max_rect();
-    // Its actions (like, download, share…) are for what's heard: a song version standing
-    // in for the music video.
+    // Right to left in the notch, so allocate in reverse: down, up,
+    // fullscreen, then the ⋯ menu leftmost of the column. Its actions
+    // (like, download, share…) are for what's heard: a song version
+    // standing in for the music video.
+    if let Some(uc) = &unison_credit_hdr {
+        let (down_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+        n.add_space(2.0);
+        let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+        paint_unison_header_votes(app, &mut n, up_r, down_r, true, uc);
+        n.add_space(4.0);
+    }
+    let (g, name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+    if notch_button(&mut n, g, 15.0, name, false).clicked() {
+        let fs = !app.fullscreen;
+        app.set_fullscreen(ui.ctx(), fs);
+    }
+    n.add_space(4.0);
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
-    // Around the ⋯ button and all of them, out or not, and a little below the notch.
-    let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
+    // Around the column and all of them, out or not, and a little below the notch.
+    let near = Rect::from_min_max(pos2(slot.right() - column_w - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
         header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, switch_at)
@@ -3441,8 +3517,8 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
 }
 
-/// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
-/// to the left of the ⋯ menu, `alpha` seen: `compact` in the window buttons' notch.
+/// Lyrics, Up next (and Comments), sliding out `t` of their `full_w`
+/// to the left of the always-shown column, `alpha` seen: `compact` in the window buttons' notch.
 /// The quality pill is left out where it would touch the Song/Video switch at `switch_at`.
 /// Their full width now, and whether one has keyboard focus.
 #[allow(clippy::too_many_arguments)]
@@ -3461,14 +3537,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         ui.spacing_mut().item_spacing.x = 4.0;
     }
     let chip = |ui: &mut Ui, label: &str, on: bool| if compact { super::titlebar::notch_chip(ui, label, on) } else { widgets::default_chip(ui, label, on) };
-    let (g, name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
-    let fs_btn = if compact { super::titlebar::notch_button(ui, g, 15.0, name, false) } else { icon_button(ui, g, 18.0, name, false) };
-    if fs_btn.clicked() {
-        let fs = !app.fullscreen;
-        app.set_fullscreen(ui.ctx(), fs);
-    }
-    ui.add_space(if compact { 2.0 } else { 8.0 });
-    let mut focused = fs_btn.has_focus();
+    let mut focused = false;
     // Clicking the active chip again turns it off, leaving just the artwork. These look
     // the same in every theme.
     // Comments, rightmost of the three (right to left: drawn first), with Settings ›
@@ -4841,8 +4910,16 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     cui.multiply_opacity(shown);
     let ui = &mut cui;
-    let text_w = rect.width() - 56.0;
+    let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
+    let text_w = rect.width() - 56.0 - if unison_credit_hdr.is_some() { 90.0 } else { 0.0 };
     widgets::title_at(ui, pos2(rect.left() + 28.0, rect.top() + 22.0), &track.title, track.explicit, theme::bold(20.0), Color32::WHITE, text_w);
+    // Unison votes at the top right, with the rest of the controls.
+    if let Some(uc) = &unison_credit_hdr {
+        let cy = rect.top() + 36.0;
+        let up_r = Rect::from_center_size(pos2(rect.right() - 81.0, cy), Vec2::splat(32.0));
+        let down_r = Rect::from_center_size(pos2(rect.right() - 45.0, cy), Vec2::splat(32.0));
+        paint_unison_header_votes(app, ui, up_r, down_r, shown > 0.5, uc);
+    }
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(rect.left() + 28.0, rect.top() + 50.0), &line, &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
 
@@ -5254,9 +5331,7 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
             }
             ui.add_space(16.0);
             let track_cur = app.current().cloned();
-            let req_w = (rect.width() - 32.0).min(420.0);
-            let req_r = Rect::from_min_size(pos2(rect.center().x - req_w / 2.0, ui.cursor().top()), vec2(req_w, 120.0));
-            unison_footer_card(app, ui, req_r, track_cur.as_ref(), None);
+            unison_footer(app, ui, track_cur.as_ref(), None);
         });
     }
     app.lyrics = Some((id, set));
@@ -5339,6 +5414,9 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
+    // The footer lives in the lyrics' own credits block at their end.
+    let track_cur = app.current().cloned();
+    let footer = footer_snapshot(app, ui.ctx(), track_cur.as_ref(), Some(lyrics));
     let translate = app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref());
     let (roman, trans) = decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
@@ -5360,19 +5438,14 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
-    let frame = karaoke::Frame { lyrics, key, roman, trans, roman_only: app.roman_only, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false, copy_menu: true };
+    let frame = karaoke::Frame { lyrics, key, roman, trans, roman_only: app.roman_only, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false, copy_menu: true, footer: Some(footer) };
     // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.
     let mut view = std::mem::take(&mut app.lyric_view);
-    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0, copied: None, footer_top: rect.bottom() + 100.0 } } else { view.show(ui, frame) };
+    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0, copied: None, footer_action: None } } else { view.show(ui, frame) };
     app.lyric_view = view;
     copied_toast(app, out.copied);
-    // Kotone mobile-style Unison Attribution / Vote / Report / Request card below the last lyric line.
-    if out.footer_top < rect.bottom() - 8.0 && out.footer_top > rect.top() - 220.0 {
-        let track_cur = app.current().cloned();
-        let footer_r = Rect::from_min_max(pos2(rect.left() + 8.0, out.footer_top), pos2(rect.right() - 8.0, (out.footer_top + 190.0).max(rect.bottom())));
-        let mut fui = ui.new_child(egui::UiBuilder::new().max_rect(footer_r));
-        fui.set_clip_rect(rect.intersect(ui.clip_rect()));
-        unison_footer_card(app, &mut fui, footer_r, track_cur.as_ref(), Some(lyrics));
+    if let Some(action) = out.footer_action {
+        run_footer_action(app, ui.ctx(), track_cur.as_ref(), Some(lyrics), action);
     }
     if let Some(s) = out.seek {
         // The line's time on the player's clock: `t` above, the other way round.
@@ -5476,8 +5549,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyric
         }
         ui.add_space(16.0);
         let track_cur = app.current().cloned();
-        let foot_r = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 170.0));
-        unison_footer_card(app, ui, foot_r, track_cur.as_ref(), Some(lyrics));
+        unison_footer(app, ui, track_cur.as_ref(), Some(lyrics));
         ui.add_space(80.0);
     });
     copied_toast(app, copied);
@@ -5493,7 +5565,6 @@ fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
 
 /// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
 /// Unison" linked to the song there, and who submitted them linked to their page.
-#[allow(dead_code)]
 fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
     let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
     ui.horizontal_wrapped(|ui| {
@@ -5869,6 +5940,35 @@ mod tests {
         // No switch: always room.
         let (pill, _) = at(700.0);
         assert!(super::pill_fits(pill, None));
+    }
+
+    /// The vote follows the lyrics on screen: Unison's own only, never
+    /// custom lyrics, never a non-Unison source's stray credit.
+    #[test]
+    fn vote_credit_follows_the_displayed_lyrics() {
+        use crate::lyrics::{Lyrics, Provider, Sync, UnisonCredit};
+        let credit = UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id: Some(7), score: None, vote_count: None, user_vote: None, confidence: None };
+        let mk = |provider, unison| Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
+        let unison = mk(Provider::UnisonSynced, Some(credit.clone()));
+        assert_eq!(super::vote_credit(false, Some(&unison)).and_then(|c| c.lyrics_id), Some(7));
+        assert!(super::vote_credit(true, Some(&unison)).is_none(), "custom lyrics are not a vote target");
+        let other = mk(Provider::LrclibSynced, Some(credit));
+        assert!(super::vote_credit(false, Some(&other)).is_none(), "a non-Unison source does not vote");
+        assert!(super::vote_credit(false, None).is_none());
+    }
+
+    /// The classic header's always-shown column, left to right
+    /// [⋯] -> [fullscreen] -> [up] -> [down], each button its own rect;
+    /// the notch width covers all four.
+    #[test]
+    fn classic_header_column_order_and_notch_width() {
+        let (opt, fs, votes) = super::classic_header_rects(1000.0, 32.0, true);
+        let (up, down) = votes.unwrap();
+        assert!(opt.right() <= fs.left() && fs.right() <= up.left() && up.right() <= down.left());
+        assert_eq!(down.right(), 999.0);
+        let (opt, fs, votes) = super::classic_header_rects(1000.0, 32.0, false);
+        assert!(votes.is_none() && opt.right() <= fs.left() && fs.right() == 1000.0);
+        assert!(super::classic_notch_column_w(true) > super::classic_notch_column_w(false) + 50.0);
     }
 
     use super::{is_portrait, lyrics_panel_wanted, overwrite};

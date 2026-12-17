@@ -87,7 +87,8 @@ impl RequestUiState {
 }
 
 /// Stored ECDSA P-256 identity compatible with BetterLyrics extension JSON export.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Its `Debug` never shows the key material: identities must not reach a log.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredIdentity {
     pub key_id: String,
     pub x: String,
@@ -96,6 +97,19 @@ pub struct StoredIdentity {
     pub created_at: i64,
     #[serde(default)]
     pub registered: bool,
+}
+
+impl std::fmt::Debug for StoredIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredIdentity")
+            .field("key_id", &"[redacted]")
+            .field("x", &"[redacted]")
+            .field("y", &"[redacted]")
+            .field("d", &"[redacted]")
+            .field("created_at", &self.created_at)
+            .field("registered", &self.registered)
+            .finish()
+    }
 }
 
 impl StoredIdentity {
@@ -507,11 +521,130 @@ pub fn import_export_json(raw: &str) -> anyhow::Result<StoredIdentity> {
     })
 }
 
+
+/// Every check the mobile store runs on a loaded identity (`isValidIdentity`):
+/// key id shape, coordinate lengths, private key range, the public point on
+/// the curve and equal to `d * G`, and the key id hash. A stored identity
+/// that fails any of them is broken, never silently replaced.
+pub fn validate_identity(id: &StoredIdentity) -> anyhow::Result<()> {
+    if id.key_id.len() != 64 || !id.key_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        anyhow::bail!("keyId is not 64 lowercase hex");
+    }
+    let c = curve();
+    let xb = B64URL.decode(&id.x)?;
+    let yb = B64URL.decode(&id.y)?;
+    let db = B64URL.decode(&id.d)?;
+    if xb.len() != 32 || yb.len() != 32 || db.len() != 32 {
+        anyhow::bail!("invalid P-256 coordinate length");
+    }
+    let qx = BigUint::from_bytes_be(&xb);
+    let qy = BigUint::from_bytes_be(&yb);
+    let d_int = BigUint::from_bytes_be(&db);
+    if d_int < BigUint::from(1u32) || d_int >= c.n {
+        anyhow::bail!("private key out of range");
+    }
+    let lhs = mod_mul(&qy, &qy, &c.p);
+    let x3 = mod_mul(&mod_mul(&qx, &qx, &c.p), &qx, &c.p);
+    let rhs = mod_add(&mod_add(&x3, &mod_mul(&c.a, &qx, &c.p), &c.p), &c.b, &c.p);
+    if lhs != rhs {
+        anyhow::bail!("public key not on P-256 curve");
+    }
+    let g = Point::Affine(c.gx.clone(), c.gy.clone());
+    if point_mul(&d_int, &g) != Point::Affine(qx, qy) {
+        anyhow::bail!("public/private key mismatch");
+    }
+    if hash_public_key(&id.x, &id.y) != id.key_id {
+        anyhow::bail!("keyId hash mismatch");
+    }
+    Ok(())
+}
+
+/// The identity file in `data_dir`: `Ok(None)` when there is none yet (the
+/// first signed action creates it), `Err` with a user-facing reason when one
+/// is there but unreadable or broken. The file is left exactly as found.
+pub fn load_identity_file(data_dir: &std::path::Path) -> Result<Option<StoredIdentity>, String> {
+    let raw = match std::fs::read_to_string(data_dir.join(IDENTITY_FILE)) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("保存済みの Unison ID を読み込めませんでした: {e}")),
+    };
+    let id: StoredIdentity = serde_json::from_str(&raw).map_err(|_| "保存済みの Unison ID が破損しています（形式が不正です）".to_owned())?;
+    validate_identity(&id).map_err(|_| "保存済みの Unison ID が破損しています（整合性チェックに失敗しました）".to_owned())?;
+    Ok(Some(id))
+}
+
+/// The stored identity's key id alone, for attaching to a lyrics fetch
+/// (`X-Key-ID`) so the answer carries this listener's vote. Never creates an
+/// identity, and a broken file reads as none (the vote UI reports it).
+pub fn stored_key_id_in(data_dir: &std::path::Path) -> Option<String> {
+    load_identity_file(data_dir).ok().flatten().map(|id| id.key_id)
+}
+
+fn save_identity_to(data_dir: &std::path::Path, id: &StoredIdentity) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(id).map_err(|e| format!("Unison ID を保存できませんでした: {e}"))?;
+    crate::cache::write_atomic(&data_dir.join(IDENTITY_FILE), &bytes).map_err(|e| format!("Unison ID を保存できませんでした: {e}"))
+}
+
+/// The stored identity, creating and saving one on first use (the mobile
+/// `getOrCreateIdentity`). A broken file or a failed save is an error the
+/// caller surfaces; a fresh identity is never substituted for a broken one,
+/// and one that could not be saved is not kept in memory either, so a
+/// restart cannot silently become a different voter.
+pub fn load_or_create_identity(data_dir: &std::path::Path) -> Result<StoredIdentity, String> {
+    if let Some(id) = load_identity_file(data_dir)? {
+        return Ok(id);
+    }
+    let id = generate_identity();
+    save_identity_to(data_dir, &id)?;
+    Ok(id)
+}
+
+/// The server's error code, in either shape it has used: the mobile format
+/// (`{"code": "…", "error": "…"}`) and the nested one
+/// (`{"error": {"code": "…", "message": "…"}}`).
+fn error_code(v: &Value) -> Option<&str> {
+    v["code"].as_str().filter(|c| !c.is_empty()).or_else(|| v["error"]["code"].as_str().filter(|c| !c.is_empty()))
+}
+
+/// The server's error message, in either shape (see `error_code`): a string
+/// `error`, a nested `error.message`, `data.message`, or a top `message`.
+fn error_message(v: &Value) -> Option<&str> {
+    [v["error"].as_str(), v["error"]["message"].as_str(), v["data"]["message"].as_str(), v["message"].as_str()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|m| !m.is_empty())
+}
+
+/// Whether a refused signed request asks for the public key to be sent with
+/// it (the key is not registered server-side yet): resent once, with it.
+fn public_key_required(status: reqwest::StatusCode, v: &Value) -> bool {
+    status == reqwest::StatusCode::BAD_REQUEST && error_code(v) == Some("PUBLIC_KEY_REQUIRED")
+}
+
+/// A refused signed request's message for the listener, as the mobile
+/// `_localizeError`: rate limit and clock skew get their own words, the
+/// server's message otherwise, with the status kept for reports of it.
+fn signed_error(status: reqwest::StatusCode, v: &Value) -> String {
+    let msg = if status == reqwest::StatusCode::TOO_MANY_REQUESTS || error_code(v) == Some("RATE_LIMITED") {
+        "操作が集中しています。しばらく待ってから再試行してください"
+    } else if status == reqwest::StatusCode::UNAUTHORIZED && error_code(v) == Some("TIMESTAMP_EXPIRED") {
+        "端末の時刻ずれにより認証できませんでした"
+    } else {
+        error_message(v).unwrap_or("Unison リクエストに失敗しました")
+    };
+    format!("{msg} ({})", status.as_u16())
+}
+
 // ------------------------------------------------------------------ Shared UI/async client
 
 #[derive(Default)]
 struct SharedState {
     identity: Option<StoredIdentity>,
+    /// Why voting is unavailable: a broken identity file, or one that could
+    /// not be saved when first created. Shown in the footer; the vote icons
+    /// are disabled while it stands, and no new identity replaces it.
+    identity_error: Option<String>,
     votes: HashMap<i64, VoteUiState>,
     requests: HashMap<String, RequestUiState>,
     synced_ids: HashSet<i64>,
@@ -526,6 +659,11 @@ pub struct UnisonClient {
     http: reqwest::Client,
     rt: tokio::runtime::Handle,
     state: Arc<Mutex<SharedState>>,
+    /// Serializes identity creation (and import): generation, saving and
+    /// reflecting into `state` are one step, so concurrent first actions
+    /// cannot each create a voter and leave the file, the state and the
+    /// returned identities disagreeing.
+    identity_lock: Arc<Mutex<()>>,
 }
 
 impl UnisonClient {
@@ -536,12 +674,14 @@ impl UnisonClient {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let mut st = SharedState::default();
-        if let Ok(raw) = std::fs::read_to_string(data_dir.join(IDENTITY_FILE))
-            && let Ok(id) = serde_json::from_str::<StoredIdentity>(&raw)
-        {
-            st.identity = Some(id);
+        match load_identity_file(&data_dir) {
+            Ok(id) => st.identity = id,
+            Err(e) => {
+                log::warn!("unison identity: {e}");
+                st.identity_error = Some(e);
+            }
         }
-        Self { data_dir, http, rt, state: Arc::new(Mutex::new(st)) }
+        Self { data_dir, http, rt, state: Arc::new(Mutex::new(st)), identity_lock: Arc::new(Mutex::new(())) }
     }
 
     #[allow(dead_code)]
@@ -549,39 +689,64 @@ impl UnisonClient {
         self.state.lock().ok().and_then(|s| s.identity.as_ref().map(|i| i.key_id.clone()))
     }
 
-    pub fn ensure_identity(&self) -> StoredIdentity {
-        let mut st = self.state.lock().expect("unison lock");
-        if let Some(id) = &st.identity {
-            return id.clone();
+    /// Why voting is unavailable (a broken or unsavable identity), if it is.
+    pub fn identity_error(&self) -> Option<String> {
+        self.state.lock().ok().and_then(|s| s.identity_error.clone())
+    }
+
+    /// The identity a signed action goes out under, created and saved on the
+    /// first one. A broken file or a failed save is surfaced, never papered
+    /// over with a fresh identity (see `load_or_create_identity`).
+    pub fn ensure_identity(&self) -> Result<StoredIdentity, String> {
+        // Held across generation, saving and the state update: a second
+        // first action waits, then finds the identity the first one made.
+        let _serial = self.identity_lock.lock().expect("unison identity lock");
+        {
+            let st = self.state.lock().expect("unison lock");
+            if let Some(id) = &st.identity {
+                return Ok(id.clone());
+            }
+            if let Some(e) = &st.identity_error {
+                return Err(e.clone());
+            }
         }
-        let id = generate_identity();
-        let _ = self.save_identity_file(&id);
-        st.identity = Some(id.clone());
-        id
+        match load_or_create_identity(&self.data_dir) {
+            Ok(id) => {
+                let mut st = self.state.lock().expect("unison lock");
+                st.identity = Some(id.clone());
+                st.identity_error = None;
+                Ok(id)
+            }
+            Err(e) => {
+                log::warn!("unison identity: {e}");
+                let mut st = self.state.lock().expect("unison lock");
+                st.identity_error = Some(e.clone());
+                Err(e)
+            }
+        }
     }
 
     #[allow(dead_code)]
-    pub fn export_identity_json(&self) -> String {
-        self.ensure_identity().to_export_json()
+    pub fn export_identity_json(&self) -> Result<String, String> {
+        self.ensure_identity().map(|id| id.to_export_json())
     }
 
     #[allow(dead_code)]
     pub fn import_identity_json(&self, raw: &str) -> anyhow::Result<String> {
+        let _serial = self.identity_lock.lock().expect("unison identity lock");
         let id = import_export_json(raw)?;
-        self.save_identity_file(&id)?;
+        save_identity_to(&self.data_dir, &id).map_err(anyhow::Error::msg)?;
         let key_id = id.key_id.clone();
         let mut st = self.state.lock().expect("unison lock");
         st.identity = Some(id);
+        st.identity_error = None;
         st.synced_ids.clear();
         st.in_flight_sync.clear();
         Ok(key_id)
     }
 
-    fn save_identity_file(&self, id: &StoredIdentity) -> anyhow::Result<()> {
-        std::fs::create_dir_all(&self.data_dir)?;
-        let path = self.data_dir.join(IDENTITY_FILE);
-        std::fs::write(path, serde_json::to_string_pretty(id)?)?;
-        Ok(())
+    fn save_identity_file(&self, id: &StoredIdentity) -> Result<(), String> {
+        save_identity_to(&self.data_dir, id)
     }
 
     pub fn vote_state(&self, lyrics_id: i64, fallback_vote: Option<i8>, fallback_score: Option<i32>, fallback_count: Option<i32>) -> VoteUiState {
@@ -654,6 +819,11 @@ impl UnisonClient {
     /// Toggle upvote (`1`) or downvote (`-1`). Pressing the active vote removes it.
     pub fn toggle_vote(&self, lyrics_id: i64, vote: i8, fallback_vote: Option<i8>, fallback_score: Option<i32>, fallback_count: Option<i32>, ctx: egui::Context) {
         if vote != 1 && vote != -1 {
+            return;
+        }
+        if let Some(e) = self.identity_error() {
+            self.state.lock().expect("unison lock").toasts.push(format!("投票できません: {e}"));
+            ctx.request_repaint();
             return;
         }
         let (is_removing, prev_vote) = {
@@ -729,6 +899,11 @@ impl UnisonClient {
 
     /// Report an issue with Unison lyrics.
     pub fn report_lyrics(&self, lyrics_id: i64, reason: ReportReason, details: Option<String>, ctx: egui::Context) {
+        if let Some(e) = self.identity_error() {
+            self.state.lock().expect("unison lock").toasts.push(format!("報告できません: {e}"));
+            ctx.request_repaint();
+            return;
+        }
         let me = self.clone();
         self.rt.spawn(async move {
             let mut data = Map::new();
@@ -758,6 +933,11 @@ impl UnisonClient {
     pub fn request_lyrics(&self, video_id: String, song: String, artist: String, thumb_url: Option<String>, ctx: egui::Context) {
         let vid = video_id.trim().to_owned();
         if vid.is_empty() || song.trim().is_empty() || artist.trim().is_empty() {
+            return;
+        }
+        if let Some(e) = self.identity_error() {
+            self.state.lock().expect("unison lock").toasts.push(format!("リクエストできません: {e}"));
+            ctx.request_repaint();
             return;
         }
         {
@@ -814,7 +994,7 @@ impl UnisonClient {
     }
 
     async fn signed_request(&self, path: &str, method: reqwest::Method, data: Map<String, Value>) -> Result<Value, String> {
-        let mut id = self.ensure_identity();
+        let mut id = self.ensure_identity()?;
         let mut include_pub = !id.registered;
 
         for attempt in 0..2 {
@@ -834,29 +1014,42 @@ impl UnisonClient {
                 .map_err(|e| format!("通信エラー: {e}"))?;
             let status = resp.status();
             let val: Value = resp.json().await.unwrap_or(Value::Null);
-            let err_code = val["error"]["code"].as_str().or_else(|| val["code"].as_str()).unwrap_or("");
-            if status == reqwest::StatusCode::BAD_REQUEST && !include_pub && err_code == "PUBLIC_KEY_REQUIRED" && attempt == 0 {
+            if !include_pub && public_key_required(status, &val) && attempt == 0 {
+                // Not registered server-side after all: forget that it was,
+                // and resend once with the public key.
                 id.registered = false;
+                if let Err(e) = self.save_identity_file(&id) {
+                    log::warn!("unison identity: {e}");
+                }
                 include_pub = true;
                 continue;
             }
             if status.is_success() && val["success"].as_bool() != Some(false) {
                 if include_pub {
                     id.registered = true;
-                    let _ = self.save_identity_file(&id);
-                    if let Ok(mut st) = self.state.lock()
-                        && st.identity.as_ref().is_some_and(|cur| cur.key_id == id.key_id)
-                    {
-                        st.identity = Some(id);
+                    match self.save_identity_file(&id) {
+                        Ok(()) => {
+                            if let Ok(mut st) = self.state.lock()
+                                && st.identity.as_ref().is_some_and(|cur| cur.key_id == id.key_id)
+                            {
+                                st.identity = Some(id);
+                            }
+                        }
+                        Err(e) => {
+                            // The vote itself went through; only the
+                            // registered mark could not be kept, so the next
+                            // action sends the public key again. Say so
+                            // rather than swallowing it.
+                            log::warn!("unison identity: {e}");
+                            if let Ok(mut st) = self.state.lock() {
+                                st.toasts.push("Unison ID の登録状態を保存できませんでした".to_owned());
+                            }
+                        }
                     }
                 }
                 return Ok(val);
             }
-            let msg = val["error"]["message"]
-                .as_str()
-                .or_else(|| val["message"].as_str())
-                .unwrap_or("Unison リクエストに失敗しました");
-            return Err(format!("{msg} ({})", status.as_u16()));
+            return Err(signed_error(status, &val));
         }
         Err("Unison リクエストに失敗しました".to_owned())
     }
@@ -889,5 +1082,130 @@ mod tests {
         assert_eq!(imported.x, id.x);
         assert_eq!(imported.y, id.y);
         assert_eq!(imported.d, id.d);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kotone-unison-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn identity_is_created_once_and_reused_after_restart() {
+        let dir = temp_dir("create-once");
+        // Nothing stored yet: no key id is invented for a mere look.
+        assert_eq!(stored_key_id_in(&dir), None);
+        assert!(!dir.join(IDENTITY_FILE).exists());
+        // The first signed action creates and saves it...
+        let first = load_or_create_identity(&dir).unwrap();
+        assert!(dir.join(IDENTITY_FILE).is_file());
+        assert_eq!(stored_key_id_in(&dir).as_deref(), Some(first.key_id.as_str()));
+        // ...and a restart loads the same identity, not a new voter.
+        let again = load_or_create_identity(&dir).unwrap();
+        assert_eq!(again.key_id, first.key_id);
+        assert_eq!(again.d, first.d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_first_actions_create_one_identity() {
+        let dir = temp_dir("concurrent-create");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let client = UnisonClient::new(dir.clone(), rt.handle().clone());
+        // Every thread is a first signed action racing to create the identity.
+        let barrier = std::sync::Barrier::new(8);
+        let ids: Vec<StoredIdentity> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        client.ensure_identity().unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        // What each caller got, what the state holds and what the file holds
+        // are one and the same identity, not eight voters.
+        let first = &ids[0];
+        assert!(ids.iter().all(|id| id.key_id == first.key_id && id.d == first.d));
+        assert_eq!(client.stored_key_id().as_deref(), Some(first.key_id.as_str()));
+        assert_eq!(client.identity_error(), None);
+        let on_disk = load_identity_file(&dir).unwrap().expect("identity file");
+        assert_eq!(on_disk.key_id, first.key_id);
+        assert_eq!(on_disk.d, first.d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_identity_file_is_reported_and_never_replaced() {
+        let dir = temp_dir("broken");
+        let path = dir.join(IDENTITY_FILE);
+        for raw in ["not json", "{\"key_id\":\"x\"}"] {
+            std::fs::write(&path, raw).unwrap();
+            assert!(load_identity_file(&dir).is_err(), "{raw}");
+            assert!(load_or_create_identity(&dir).is_err(), "{raw}");
+            // Left exactly as found: no silent regeneration over it.
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+            assert_eq!(stored_key_id_in(&dir), None);
+        }
+        // A well-formed file whose key material was tampered with fails the
+        // full validation (here the private key no longer matches).
+        let id = generate_identity();
+        let mut tampered = id.clone();
+        tampered.d = generate_identity().d;
+        std::fs::write(&path, serde_json::to_string(&tampered).unwrap()).unwrap();
+        assert!(validate_identity(&tampered).is_err());
+        assert!(load_or_create_identity(&dir).is_err());
+        // And a key id that is not the public key's hash fails too.
+        let mut wrong_id = id.clone();
+        wrong_id.key_id = "0".repeat(64);
+        assert!(validate_identity(&wrong_id).is_err());
+        assert!(validate_identity(&id).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unsavable_identity_is_an_error_not_a_memory_only_one() {
+        // The data dir is a file: creating the identity inside it must fail
+        // loudly instead of keeping a voter that a restart would replace.
+        let dir = temp_dir("unsavable");
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        let err = load_or_create_identity(&file).unwrap_err();
+        assert!(err.contains("保存できませんでした"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identity_debug_never_shows_key_material() {
+        let id = generate_identity();
+        let shown = format!("{id:?}");
+        assert!(!shown.contains(&id.d) && !shown.contains(&id.x) && !shown.contains(&id.key_id), "{shown}");
+    }
+
+    #[test]
+    fn server_errors_parse_in_both_shapes() {
+        // The mobile format: top-level code, string error.
+        let mobile = json!({ "success": false, "code": "PUBLIC_KEY_REQUIRED", "error": "public key required" });
+        assert_eq!(error_code(&mobile), Some("PUBLIC_KEY_REQUIRED"));
+        assert_eq!(error_message(&mobile), Some("public key required"));
+        assert!(public_key_required(reqwest::StatusCode::BAD_REQUEST, &mobile));
+        // The nested format.
+        let nested = json!({ "success": false, "error": { "code": "PUBLIC_KEY_REQUIRED", "message": "send the key" } });
+        assert_eq!(error_code(&nested), Some("PUBLIC_KEY_REQUIRED"));
+        assert_eq!(error_message(&nested), Some("send the key"));
+        assert!(public_key_required(reqwest::StatusCode::BAD_REQUEST, &nested));
+        // data.message and top-level message, as the mobile parser reads.
+        assert_eq!(error_message(&json!({ "data": { "message": "from data" } })), Some("from data"));
+        assert_eq!(error_message(&json!({ "message": "from top" })), Some("from top"));
+        // Other refusals are not the resend signal, whatever the status.
+        assert!(!public_key_required(reqwest::StatusCode::BAD_REQUEST, &json!({ "code": "RATE_LIMITED" })));
+        assert!(!public_key_required(reqwest::StatusCode::UNAUTHORIZED, &mobile));
+        // Localized words for rate limit and clock skew; the server's else.
+        assert!(signed_error(reqwest::StatusCode::TOO_MANY_REQUESTS, &json!({})).contains("操作が集中"));
+        assert!(signed_error(reqwest::StatusCode::UNAUTHORIZED, &json!({ "code": "TIMESTAMP_EXPIRED" })).contains("時刻ずれ"));
+        assert_eq!(signed_error(reqwest::StatusCode::CONFLICT, &json!({ "error": "already reported" })), "already reported (409)");
     }
 }
