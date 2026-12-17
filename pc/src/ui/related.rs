@@ -149,6 +149,7 @@ mod tests {
             own: false,
             speed_dial: false,
             kind: ShelfKind::Cards(Vec::new()),
+            pin_observed: Vec::new(),
         }
     }
 

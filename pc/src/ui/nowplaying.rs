@@ -5611,72 +5611,119 @@ pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
 }
 
 fn lyric_options(app: &mut App, ui: &mut Ui) {
-    if let Some((id, set)) = app.lyrics.as_ref() {
-        let id = id.clone();
-        let available = app.lyric_prefs.available(set);
-        let shown = app
-            .lyric_prefs
-            .choose(&id, set)
-            .or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten());
-        if let Some(shown) = shown {
-            let n = available.len();
-            let mut pick = None;
-            // One row, the source shown on it; the others open beside the menu.
-            // With only one, the row says so in its tip, so the label stays short.
-            let tip = (n <= 1).then(|| crate::tr!("player-only-lyrics-source"));
-            submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
-                widgets::menu_body(ui, 300.0);
-                for p in &available {
-                    if source_row(ui, p.name(), p.sync(), *p == shown) {
-                        pick = Some(*p);
-                        ui.close();
+    use super::menu_model::{Ctx, Id, Kind, Surface, build};
+    let ctx = Ctx {
+        has_source: app.lyrics.as_ref().is_some_and(|(_, set)| !set.sources.is_empty()),
+        show_trans: app.show_trans,
+        show_roman: app.show_roman,
+        low_power: app.low_power_mode,
+        custom_lyrics: app.lyrics_custom,
+        refreshing: app.lyrics_refreshing,
+        ..Default::default()
+    };
+    for e in build(Kind::Lyrics, Surface::Desktop, &ctx) {
+        match e.id {
+            Id::LyricSource | Id::Translation | Id::Romanization | Id::Timing => {
+                if let Some((id, set)) = app.lyrics.as_ref() {
+                    let id = id.clone();
+                    let available = app.lyric_prefs.available(set);
+                    let shown = app
+                        .lyric_prefs
+                        .choose(&id, set)
+                        .or_else(|| app.lyrics_custom.then(|| set.sources.first().map(|l| l.provider)).flatten());
+                    if let Some(shown) = shown {
+                        match e.id {
+                            Id::LyricSource => {
+                                let n = available.len();
+                                let mut pick = None;
+                                // One row, the source shown on it; the others open beside the menu.
+                                // With only one, the row says so in its tip, so the label stays short.
+                                let tip = (n <= 1).then(|| crate::tr!("player-only-lyrics-source"));
+                                submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
+                                    widgets::menu_body(ui, 300.0);
+                                    for p in &available {
+                                        if source_row(ui, p.name(), p.sync(), *p == shown) {
+                                            pick = Some(*p);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                if let Some(p) = pick.filter(|p| *p != shown) {
+                                    app.lyric_prefs.pick(&id, set, p);
+                                    crate::downloads::lyrics_picked(&id);
+                                    log::info!("lyrics: showing {} ({}/{}) by choice", p.key(), available.iter().position(|x| *x == p).map_or(0, |i| i + 1), n);
+                                    app.lyric_view.reset();
+                                }
+                            }
+                            Id::Translation => {
+                                let name = crate::i18n::lyrics_name(&app.lyric_prefs.target);
+                                let tip = crate::tr!("player-translation-language", language = name.as_ref());
+                                switch_row(ui, &tip, &mut app.show_trans);
+                            }
+                            Id::Romanization => switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman),
+                            Id::Timing => {
+                                // This song's timing for the shown source: ‹ +0.0s ›
+                                let off = app.lyric_prefs.song_offset(&id, shown);
+                                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+                                ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
+                                let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                                sub.spacing_mut().item_spacing.x = 2.0;
+                                if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
+                                    app.lyric_prefs.set_song_offset(&id, shown, off + 0.1);
+                                }
+                                let label = format!("{off:+.1}s").replace("+0.0", "0.0");
+                                if mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked() {
+                                    app.lyric_prefs.set_song_offset(&id, shown, 0.0);
+                                }
+                                if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
+                                    app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
-            });
-            let name = crate::i18n::lyrics_name(&app.lyric_prefs.target);
-            let tip = crate::tr!("player-translation-language", language = name.as_ref());
-            switch_row(ui, &tip, &mut app.show_trans);
-            switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);
-            // This song's timing for the shown source: ‹ +0.0s ›
-            let off = app.lyric_prefs.song_offset(&id, shown);
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-            ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
-            let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            sub.spacing_mut().item_spacing.x = 2.0;
-            if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
-                app.lyric_prefs.set_song_offset(&id, shown, off + 0.1);
             }
-            let label = format!("{off:+.1}s").replace("+0.0", "0.0");
-            if mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked() {
-                app.lyric_prefs.set_song_offset(&id, shown, 0.0);
+            Id::RefreshLyrics => {
+                if e.enabled {
+                    if widgets::menu_action(ui, e.icon, e.label()) {
+                        app.actions.push(Action::RefreshLyrics);
+                    }
+                } else {
+                    widgets::menu_disabled(ui, e.icon, e.label());
+                }
             }
-            if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
-                app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
+            Id::LowPower => switch_row(ui, e.label(), &mut app.low_power_mode),
+            Id::LyricsSettings => {
+                if widgets::menu_action(ui, e.icon, e.label()) {
+                    app.settings_tab = super::pages::SettingsTab::Lyrics;
+                    app.np_open = false;
+                    app.actions.push(Action::Go(super::Page::Settings));
+                }
             }
-            if let Some(p) = pick.filter(|p| *p != shown) {
-                app.lyric_prefs.pick(&id, set, p);
-                crate::downloads::lyrics_picked(&id);
-                log::info!("lyrics: showing {} ({}/{}) by choice", p.key(), available.iter().position(|x| *x == p).map_or(0, |i| i + 1), n);
-                app.lyric_view.reset();
+            Id::SearchLyrics => {
+                if widgets::menu_action(ui, e.icon, e.label()) {
+                    app.open_manual_lyrics_dialog();
+                }
             }
+            Id::ResetLyrics => {
+                if widgets::menu_action(ui, None, crate::tr!("player-reset-lyrics"))
+                    && let Some(track) = app.playing_track().cloned()
+                {
+                    app.lyrics = None;
+                    app.lyrics_custom = false;
+                    app.lyrics_extras = None;
+                    app.extras_asked = None;
+                    app.lyrics_extras_gen += 1;
+                    app.lyric_view.reset();
+                    // Its answer is the song's lyrics: not asked for again meanwhile.
+                    app.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+                    let edit = app.lyric_edits.begin(&track.id);
+                    app.backend.request(crate::backend::Req::ClearCustomLyrics { track, edit });
+                }
+            }
+            _ => {}
         }
-    }
-    if widgets::menu_action(ui, Some(icon::SEARCH), crate::tr!("player-search-lyrics")) {
-        app.open_manual_lyrics_dialog();
-    }
-    if app.lyrics_custom && widgets::menu_action(ui, None, crate::tr!("player-reset-lyrics"))
-        && let Some(track) = app.playing_track().cloned()
-    {
-        app.lyrics = None;
-        app.lyrics_custom = false;
-        app.lyrics_extras = None;
-        app.extras_asked = None;
-        app.lyrics_extras_gen += 1;
-        app.lyric_view.reset();
-        // Its answer is the song's lyrics: not asked for again meanwhile.
-        app.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
-        let edit = app.lyric_edits.begin(&track.id);
-        app.backend.request(crate::backend::Req::ClearCustomLyrics { track, edit });
     }
 }
 

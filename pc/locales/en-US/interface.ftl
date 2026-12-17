@@ -127,3 +127,5 @@ ui-oldest-first = Oldest first
 ui-recent = Recent
 
 ui-preview-album-cover = Preview album cover
+ui-play-mix = Play mix
+ui-dice = Dice

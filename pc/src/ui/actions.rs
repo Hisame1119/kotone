@@ -370,6 +370,9 @@ impl App {
                 }
             }
             Action::Download(track) => {
+                if self.song_downloads.contains(&track.id) {
+                    return;
+                }
                 self.toast(crate::tr!("status-downloading", title = track.title.as_str()));
                 // The song version playing for a music video: that video plays the file too.
                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { self.current_id().map(str::to_owned) } else { None };
@@ -514,7 +517,19 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
-            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
+            Action::TogglePin(item, target) => self.toggle_pin(item, target),
+            Action::ArtistMix(id) => {
+                self.pending_artist_mix = Some(id.clone());
+                self.backend.request(Req::Artist(id));
+            }
+            Action::EditPlaylistTarget(id) => {
+                self.pending_edit_playlist = Some(id.clone());
+                self.apply(Action::Open(Target::Playlist(id)));
+            }
+            Action::CancelSongDownload(video_id) => {
+                self.backend.request(Req::CancelSongDownload { video_id });
+            }
+            Action::RefreshLyrics => self.refetch_lyrics(),
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));

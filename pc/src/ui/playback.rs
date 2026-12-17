@@ -918,7 +918,7 @@ impl App {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
                 let edit = self.lyric_edits.of(&track.id);
-                self.backend.request(Req::Lyrics { track, edit });
+                self.backend.request(Req::Lyrics { track, edit, refresh: false });
             }
             super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
             super::lyrics_ask::Due::Wait => {}
@@ -930,7 +930,20 @@ impl App {
     pub(super) fn ask_lyrics_now(&mut self, track: Track) {
         self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
         let edit = self.lyric_edits.of(&track.id);
-        self.backend.request(Req::Lyrics { track, edit });
+        self.backend.request(Req::Lyrics { track, edit, refresh: false });
+    }
+
+    /// Re-fetch the playing song's lyrics past the caches. What's shown
+    /// stays until a result lands; no result keeps it (see `on_resp`).
+    pub(super) fn refetch_lyrics(&mut self) {
+        if self.lyrics_refreshing {
+            return;
+        }
+        let Some(track) = self.playing_track().cloned().or_else(|| self.current().cloned()) else { return };
+        self.lyrics_refreshing = true;
+        self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        let edit = self.lyric_edits.of(&track.id);
+        self.backend.request(Req::Lyrics { track, edit, refresh: true });
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -1682,6 +1695,7 @@ mod tests {
             own,
             speed_dial,
             kind: ShelfKind::Cards(cards),
+            pin_observed: Vec::new(),
         };
         let mut shelves = vec![
             shelf("Listen again", true, true, vec![card("v1", true), card("v2", true)]),

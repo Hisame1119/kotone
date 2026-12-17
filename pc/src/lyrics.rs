@@ -543,6 +543,16 @@ pub struct Query<'a> {
     pub main_artist: &'a str,
 }
 
+/// A re-fetch that found nothing (every source failed, or nobody has the
+/// lyrics), or that only partly succeeded (a source failed to add to it),
+/// keeps the positive caches: the result is not written over them and the
+/// recent cache is not invalidated for it. What did arrive may still be
+/// shown (the caller decides); only the saved layers keep the complete
+/// set they held.
+fn refresh_keeps_existing(refresh: bool, set: &LyricsSet) -> bool {
+    refresh && (set.sources.is_empty() || set.incomplete)
+}
+
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
@@ -570,9 +580,27 @@ impl Client {
     /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
-        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
+        self.fetch_inner(q, youtube, false).await
+    }
+
+    /// Fetch again past both caches (the recent one and the disk one), for the
+    /// listener asking to re-fetch: a complete result replaces what's
+    /// cached, and no result (nobody has them, or every source failed) or
+    /// a partial one (a source failed) leaves the caches as they were, so
+    /// a complete set isn't lost to a lesser answer. The lyrics proxy's
+    /// own cache, if it has one, is not this app's to clear.
+    pub async fn fetch_refresh(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
+        self.fetch_inner(q, youtube, true).await
+    }
+
+    /// What the caches hold for a song, unless re-fetching: a re-fetch
+    /// bypasses the recent cache and the disk cache alike.
+    async fn cached_set(&self, q: &Query<'_>, refresh: bool, netease_on: bool) -> Option<LyricsSet> {
+        if refresh {
+            return None;
+        }
         if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
-            return Ok(l.clone());
+            return Some(l.clone());
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
@@ -581,12 +609,19 @@ impl Client {
         .await
         .ok()
         .flatten();
-        if let Some(set) = kept {
+        if let Some(set) = &kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            self.remember(q.video_id, netease_on, &set);
+            self.remember(q.video_id, netease_on, set);
+        }
+        kept
+    }
+
+    async fn fetch_inner(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>, refresh: bool) -> anyhow::Result<LyricsSet> {
+        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
+        if let Some(set) = self.cached_set(q, refresh, netease_on).await {
             return Ok(set);
         }
-        log::info!("lyrics cache: miss for {}", q.video_id);
+        log::info!("lyrics cache: {} for {}", if refresh { "re-fetch" } else { "miss" }, q.video_id);
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
@@ -648,6 +683,16 @@ impl Client {
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet { sources, incomplete: !all_ok };
+        if refresh_keeps_existing(refresh, &set) {
+            // No result, or a partial one: the positive caches stay as
+            // they were — the recent one is not invalidated and nothing
+            // is written over the disk cache.
+            return Ok(set);
+        }
+        if refresh {
+            // The complete fresh result stands in place of the recent one.
+            self.invalidate_recent(q.video_id);
+        }
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
@@ -3164,5 +3209,61 @@ Two");
 
         let pins = HashMap::from([("v1".to_owned(), Provider::LocalPlain)]);
         assert_eq!(choose(&order, &pins, "v1", &set), Some(Provider::LocalPlain));
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    fn set() -> LyricsSet {
+        LyricsSet {
+            sources: vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()],
+            incomplete: false,
+        }
+    }
+
+    fn query() -> Query<'static> {
+        Query { video_id: "song1", song: "Song", artist: "Artist", album: None, duration: Some(200), bare_song: "Song", main_artist: "Artist" }
+    }
+
+    #[tokio::test]
+    async fn a_refetch_bypasses_the_recent_and_disk_caches() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-refresh-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        let q = query();
+        // Both caches hold the song.
+        client.remember("song1", false, &set());
+        client.disk.store("song1", false, &set(), crate::unix_secs());
+        // An ordinary fetch is answered from them...
+        assert!(client.cached_set(&q, false, false).await.is_some());
+        // ...a re-fetch is not, whichever cache would have answered.
+        assert!(client.cached_set(&q, true, false).await.is_none());
+        client.invalidate_recent("song1");
+        assert!(client.cached_set(&q, false, false).await.is_some(), "the disk cache alone answers an ordinary fetch");
+        assert!(client.cached_set(&q, true, false).await.is_none(), "and the re-fetch bypasses it too");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_refetch_keeps_what_was_there() {
+        // Every source failed, or nobody has the lyrics: the empty result
+        // is not written over the positive caches or the display.
+        assert!(refresh_keeps_existing(true, &LyricsSet::default()));
+        assert!(refresh_keeps_existing(true, &LyricsSet { sources: vec![], incomplete: true }));
+        // A fresh result replaces; an ordinary empty fetch may be cached
+        // as "none" as before.
+        assert!(!refresh_keeps_existing(true, &set()));
+        assert!(!refresh_keeps_existing(false, &LyricsSet::default()));
+    }
+
+    #[test]
+    fn a_partial_refetch_keeps_the_saved_layers() {
+        // Some sources answered and one failed: what arrived may be
+        // shown, but the recent and disk caches keep the complete set.
+        let partial = LyricsSet { incomplete: true, ..set() };
+        assert!(refresh_keeps_existing(true, &partial));
+        // An ordinary partial fetch is not a re-fetch: nothing to keep.
+        assert!(!refresh_keeps_existing(false, &partial));
     }
 }

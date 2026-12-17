@@ -27,7 +27,9 @@ mod lists;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
+mod menu_model;
 mod mobile_sheet;
+mod pins;
 mod notes;
 mod np_gesture;
 mod presence;
@@ -316,8 +318,16 @@ pub enum Action {
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
     /// the account keeps it.
     HideInSidebar(String, bool),
-    /// Pin a Listen again card to the Speed dial (true), or unpin it.
-    SpeedDial(Target, bool),
+    /// Pin an item to Quick access, or unpin it: the item as a pin, and its target.
+    TogglePin(crate::quick_access::PinItem, Target),
+    /// Play an artist's own mix.
+    ArtistMix(String),
+    /// Open a playlist and edit it there, once it loads as the account's own.
+    EditPlaylistTarget(String),
+    /// Cancel one song's own download, by video id.
+    CancelSongDownload(String),
+    /// Re-fetch the playing song's lyrics past the caches.
+    RefreshLyrics,
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
@@ -735,6 +745,44 @@ pub struct App {
     channels: Option<crate::backend::Channels>,
     /// When they were last asked for (`ui.input` time).
     channels_asked: Option<f64>,
+    /// Quick-access pins: the settled account scope (`None` while signed in
+    /// and unsettled), its pins, and the load/save queues storage is fed
+    /// through each frame (see `pins`).
+    pin_scope: Option<String>,
+    /// The account epoch `pin_scope` was settled in, kept as its pair: a
+    /// pin send carries both, so it can never be re-paired with the epoch
+    /// current when it happens to be sent (see `Req::SpeedDial`). `None`
+    /// while the scope is unsettled and for the signed-out scope, which
+    /// never sends.
+    pin_scope_epoch: Option<u64>,
+    pins: crate::quick_access::PinStore,
+    pin_loaded_scope: Option<String>,
+    pin_load_queue: Option<String>,
+    pin_save_queue: Vec<(String, String)>,
+    /// Keys a pin operation changed, with the home/library issue number
+    /// current when it was made: an answer issued before the operation
+    /// must not undo it, one issued after may confirm it.
+    pin_op_seq: std::collections::HashMap<String, u64>,
+    /// Keys an observation already merged for, with that answer's issue
+    /// number: an older answer arriving later must not undo it.
+    pin_merged_seq: std::collections::HashMap<String, u64>,
+    /// Feedback sends on their way and the states asked for against
+    /// them, identified by account scope and kept across scope switches
+    /// (see `pins::PinSendGate`): an answer enforces its desired state
+    /// only against its own scope's store, so the last operation wins
+    /// there and no other scope's pins are touched.
+    pin_sends: pins::PinSendGate,
+    /// Observations held until the scope's pins load, each with its
+    /// fetch's issue number.
+    pin_observed_waiting: Vec<(Vec<crate::quick_access::Observed>, u64)>,
+    /// The bounded channels retry settling the scope (see `pins`).
+    pin_channels: pins::ChannelsRetry,
+    /// An artist whose mix is to play once its page answers.
+    pending_artist_mix: Option<String>,
+    /// A playlist to edit once its page loads as the account's own.
+    pending_edit_playlist: Option<String>,
+    /// Songs whose own download is running, by video id.
+    song_downloads: HashSet<String>,
     /// The channel being switched to, named for the toast once it's done.
     switching_to: Option<String>,
     /// Last launch's playlists, shown in the sidebar until the library arrives.
@@ -1052,6 +1100,10 @@ pub struct App {
     show_roman: bool,
     roman_only: bool,
     show_trans: bool,
+    /// Low power mode: simple background, light animation (the mobile app's).
+    low_power_mode: bool,
+    /// A lyrics re-fetch is on its way.
+    lyrics_refreshing: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.
     quick_lyric_scroll: bool,
     /// Synced lyrics animate at the screen's refresh rate rather than 60 fps.
@@ -1538,6 +1590,24 @@ impl App {
             account_avatar: None,
             channels: None,
             channels_asked: None,
+            pin_scope: (!logged_in).then(|| crate::quick_access::SIGNED_OUT_SCOPE.to_owned()),
+            pin_scope_epoch: None,
+            pins: Default::default(),
+            pin_loaded_scope: None,
+            pin_load_queue: (!logged_in).then(|| crate::quick_access::SIGNED_OUT_SCOPE.to_owned()),
+            pin_save_queue: Vec::new(),
+            pin_op_seq: std::collections::HashMap::new(),
+            pin_merged_seq: std::collections::HashMap::new(),
+            pin_sends: Default::default(),
+            pin_observed_waiting: Vec::new(),
+            pin_channels: if logged_in {
+                pins::ChannelsRetry::starting(0.0)
+            } else {
+                Default::default()
+            },
+            pending_artist_mix: None,
+            pending_edit_playlist: None,
+            song_downloads: HashSet::new(),
             switching_to: None,
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
@@ -1786,6 +1856,8 @@ impl App {
             roman_only: get("roman_only").is_some_and(|v| v == "1"),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
+            low_power_mode: get("low_power_mode").is_some_and(|v| v == "1"),
+            lyrics_refreshing: false,
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
@@ -2529,7 +2601,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
-        theme::set_anim_speed(ctx, self.anim_speed);
+        // Low power mode: light animation (off) over the listener's speed.
+        theme::set_anim_speed(ctx, if self.low_power_mode { theme::ANIM_OFF } else { self.anim_speed });
         theme::set_rubber_band(ctx, self.rubber_band);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         self.mini.release_hidden(ctx.cumulative_pass_nr());
@@ -2576,6 +2649,15 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.pin_channels_tick(now);
+        if let Some(storage) = frame.storage_mut() {
+            self.pin_storage_tick(storage);
+        }
+        // What the stateless menus read of the pins and the song downloads.
+        ctx.data_mut(|d| {
+            d.insert_temp(pins::PinMenuState::id(), Arc::new(self.pin_menu_state()));
+            d.insert_temp(egui::Id::unique("song-downloads"), Arc::new(self.song_downloads.clone()));
+        });
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -3604,6 +3686,7 @@ impl App {
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));
+        storage.set_string("low_power_mode", b(self.low_power_mode));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
         // Background test runs mustn't change the listener's sources or per-song picks.

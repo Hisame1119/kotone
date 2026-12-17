@@ -85,3 +85,7 @@ player-most-replayed = 最も再生された部分
 player-most-replayed-at = 最も再生された部分 · { $time }
 player-search-lyrics = 歌詞を検索…
 player-reset-lyrics = 自動取得の歌詞に戻す
+player-refresh-lyrics = 歌詞の再取得
+player-low-power = 省電力モード（簡易背景・軽量アニメーション）
+player-lyrics-settings = 歌詞設定
+player-translation = 対訳

@@ -896,6 +896,47 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let mut more_picks = None;
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
+    // Tile candidates after Listen again: Quick picks first, then the other
+    // home shelves in order (see `pin_tiles`).
+    let track_card = |t: &Track| Card {
+        title: t.title.clone(),
+        subtitle: t.artist_line(),
+        thumbs: t.thumbs.clone(),
+        target: Target::Song(t.clone()),
+        round: false,
+        links: Vec::new(),
+        album: t.album.as_ref().and_then(|a| a.id.clone()),
+    };
+    let mut tile_candidates: Vec<Card> = Vec::new();
+    if compact {
+        let shelf_cards = |s: &crate::model::Shelf, out: &mut Vec<Card>| match &s.kind {
+            ShelfKind::Cards(cards) => out.extend(cards.iter().cloned()),
+            ShelfKind::Songs { tracks, .. } => out.extend(tracks.iter().map(&track_card)),
+        };
+        if let Some(qi) = picks {
+            shelf_cards(&h.shelves[qi], &mut tile_candidates);
+        }
+        for (i, s) in h.shelves.iter().enumerate() {
+            if !s.speed_dial && Some(i) != picks {
+                shelf_cards(s, &mut tile_candidates);
+            }
+        }
+    }
+    let pinned_keys: HashSet<String> = if app.pin_scope_ready() {
+        app.pins.pins.iter().map(|p| p.key.clone()).collect()
+    } else {
+        HashSet::new()
+    };
+    // Pins with no Listen again shelf to sit in still show, at the top.
+    if let Some(layout) = compact_layout
+        && !app.home_mood
+        && !pinned_keys.is_empty()
+        && !h.shelves.iter().any(|s| s.speed_dial && !app.hidden_home.contains(&s.title))
+    {
+        let tiles = app.pin_tiles(&[], &tile_candidates);
+        let playing = app.playing_id().map(str::to_owned);
+        compact_speed_dial_3x3(ui, &mut app.actions, "home-tiles", crate::tr!("nav-listen-again"), None, None, &tiles, &pinned_keys, playing.as_deref(), layout, None);
+    }
     // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
     let mut hide_title = None;
@@ -915,7 +956,10 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
                     if let Some(layout) = compact_layout {
-                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &cards, layout, Some(&mut hide));
+                        let listen: Vec<Card> = cards.iter().map(|c| (*c).clone()).collect();
+                        let tiles = app.pin_tiles(&listen, &tile_candidates);
+                        let playing = app.playing_id().map(str::to_owned);
+                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &tiles, &pinned_keys, playing.as_deref(), layout, Some(&mut hide));
                     } else {
                         speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                     }
@@ -996,7 +1040,9 @@ fn compact_speed_dial_3x3(
     title: &str,
     strap: Option<&str>,
     thumb: Option<&str>,
-    cards: &[&Card],
+    cards: &[Card],
+    pinned_keys: &HashSet<String>,
+    playing_id: Option<&str>,
     layout: CompactHomeLayout,
     hide: Option<&mut bool>,
 ) {
@@ -1008,10 +1054,12 @@ fn compact_speed_dial_3x3(
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let item_count = cards.len().min(26);
-    let total_slots = item_count + 1; // +1 for shuffle tile at the end
+    // The dice tile follows the songs, when there is a song to pick.
+    let has_dice = cards[..item_count].iter().any(|c| matches!(c.target, Target::Song(_)));
+    let total_slots = item_count + usize::from(has_dice);
     let CompactHomeLayout { avail_w, columns, tile, grid_w, shelf_side: _ } = layout;
     let gap = COMPACT_TILE_GAP;
-    let pages = compact_speed_dial_pages(item_count, columns);
+    let pages = if has_dice { compact_speed_dial_pages(item_count, columns) } else { total_slots.div_ceil(columns.max(1) * 3).max(1) };
     let page_id = egui::Id::unique(("compact-sd-page", id));
     let drag_id = egui::Id::unique(("compact-sd-drag", id));
     let stored_page = ui.ctx().data(|d| d.get_temp::<usize>(page_id).unwrap_or(0));
@@ -1106,7 +1154,7 @@ fn compact_speed_dial_3x3(
                 pos2(px + col as f32 * (tile + gap), box_r.top() + row as f32 * (tile + gap)),
                 Vec2::splat(tile),
             );
-            let is_shuffle = idx == item_count;
+            let is_shuffle = has_dice && idx == item_count;
             let resp = grid_ui
                 .interact(r, grid_ui.scope_id().with(("sd-tile", id, idx)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1114,24 +1162,17 @@ fn compact_speed_dial_3x3(
                 grid_ui.painter().rect_filled(r, COMPACT_TILE_RADIUS, theme::glass(0.14));
                 grid_ui.painter().rect_stroke(r, COMPACT_TILE_RADIUS, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
                 widgets::icon_at(&grid_ui, pos2(r.center().x, r.center().y - 8.0), icon::SHUFFLE, 24.0, theme::text());
-                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-shuffle"), theme::semibold(11.5), theme::text(), (tile - 12.0).max(24.0));
+                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-dice"), theme::semibold(11.5), theme::text(), (tile - 12.0).max(24.0));
                 grid_ui.painter().galley(pos2(r.center().x - lbl.size().x * 0.5, r.center().y + 12.0), lbl, theme::text());
                 if resp.clicked() && drag_x.abs() < 8.0 {
-                    let tracks: Vec<Track> = cards
-                        .iter()
-                        .filter_map(|c| match &c.target {
-                            Target::Song(t) => Some(t.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if !tracks.is_empty() {
-                        acts.push(Action::Shuffle(tracks));
-                    } else if let Some(first) = cards.first() {
-                        acts.push(Action::Open(first.target.clone()));
+                    // One of the shown songs, not the one playing, at once.
+                    let roll = (grid_ui.ctx().input(|i| i.time) * 1000.0) as usize + grid_ui.ctx().cumulative_pass_nr() as usize;
+                    if let Some(track) = crate::quick_access::dice_pick(&cards[..item_count], playing_id, roll) {
+                        acts.push(Action::Play(vec![track.clone()], 0));
                     }
                 }
             } else {
-                let c = cards[idx];
+                let c = &cards[idx];
                 widgets::paint_cover_fill_rounded(&grid_ui, r, &c.thumbs, COMPACT_TILE_RADIUS, 1.0, 0.0);
                 // The same rounded outline as the cover, so no square black
                 // corners are left outside the tile's bottom corners.
@@ -1139,10 +1180,29 @@ fn compact_speed_dial_3x3(
                 super::shell::picture_wash(grid_ui.painter(), r, egui::CornerRadius::same(COMPACT_TILE_RADIUS as u8), COMPACT_TILE_RADIUS, scrim_ys, 0.0, scrim_alpha);
                 let title_g = widgets::galley(&grid_ui, &c.title, theme::semibold(11.5), Color32::WHITE, (tile - 14.0).max(24.0));
                 grid_ui.painter().galley(pos2(r.left() + 7.0, r.bottom() - title_g.size().y - 6.0), title_g, Color32::WHITE);
-                if resp.clicked() && drag_x.abs() < 8.0 {
+                // The pin badge, top-left, and the vertical … top-right: both
+                // inside the tile's rounded corners, each hit only in its own
+                // rect. The … opens the tile menu, as a right-click does.
+                if pinned_keys.contains(&crate::quick_access::card_key(c)) {
+                    let badge = pos2(r.left() + 15.0, r.top() + 15.0);
+                    grid_ui.painter().circle_filled(badge, 11.0, theme::shade(0.62));
+                    widgets::icon_at(&grid_ui, badge, icon::PIN, 12.0, Color32::WHITE);
+                }
+                let more_r = Rect::from_center_size(pos2(r.right() - 15.0, r.top() + 15.0), Vec2::splat(30.0));
+                let more = grid_ui
+                    .interact(more_r, grid_ui.scope_id().with(("sd-tile-more", id, idx)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                grid_ui.painter().circle_filled(more_r.center(), 11.0, theme::shade(0.45));
+                widgets::icon_at(&grid_ui, more_r.center(), icon::ELLIPSIS_VERTICAL, 14.0, Color32::WHITE);
+                let pointer = grid_ui.ctx().input(|i| i.pointer.interact_pos());
+                // The tile's own response carries the click; the … rect
+                // decides which menu it opens.
+                if (more.clicked() || (resp.clicked() && pointer.is_some_and(|p| more_r.contains(p)))) && drag_x.abs() < 8.0 {
+                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::MobileSheet::Tile { card: c.clone() });
+                } else if resp.clicked() && drag_x.abs() < 8.0 && !pointer.is_some_and(|p| more_r.contains(p)) {
                     acts.push(Action::Open(c.target.clone()));
                 } else if resp.secondary_clicked() {
-                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::from_card(c));
+                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::MobileSheet::Tile { card: c.clone() });
                 }
             }
         }
@@ -3795,8 +3855,10 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     // Asked again now and then while Settings shows: a failed ask, or a channel made since.
     let now = ui.input(|i| i.time);
     if app.logged_in && app.channels_asked.is_none_or(|at| now - at > 60.0) {
-        app.channels_asked = Some(now);
-        app.backend.request(crate::backend::Req::Channels);
+        // Through the pin scope's gate: never a second ask in flight.
+        // Automatic, not a manual refresh: it must not reset the pin
+        // scope's bounded retry however often Settings shows.
+        app.request_channels_auto(now);
     }
     settings_section(ui, tr!("settings-account"), None, None, |ui| {
         if app.logged_in {
@@ -3860,7 +3922,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
 }
 
 fn channel_picker(app: &mut App, ui: &mut Ui) {
-    let Some(crate::backend::Channels { list, current, epoch }) = &app.channels else { return };
+    let Some(crate::backend::Channels { list, current, epoch, .. }) = &app.channels else { return };
     // A brand channel often has the account's name: the handle, or "No channel" (as
     // YouTube's switcher says), tells them apart.
     let label = |c: &crate::ytm::Channel| match (&c.handle, c.has_channel) {

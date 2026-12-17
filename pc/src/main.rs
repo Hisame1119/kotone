@@ -59,6 +59,7 @@ mod open;
 mod opus;
 mod playlist_export;
 mod preset;
+mod quick_access;
 mod recognize;
 mod remote;
 mod shader;

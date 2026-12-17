@@ -1290,64 +1290,129 @@ pub struct Side {
     pub hidden: bool,
 }
 
-/// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
+/// Whether a song's own download is running, as the app publishes it.
+pub fn song_download_running(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("song-downloads"))).is_some_and(|s| s.contains(id))
+}
+
+pub(super) fn download_state(ctx: &egui::Context, t: &Track) -> super::menu_model::DownloadState {
+    use super::menu_model::DownloadState;
+    if song_download_running(ctx, &t.id) {
+        DownloadState::Running
+    } else if crate::downloads::path(&t.id).is_some() {
+        DownloadState::Downloaded
+    } else if crate::downloads::file_for(t).is_some() {
+        DownloadState::FolderOnly
+    } else {
+        DownloadState::None
+    }
+}
+
+pub(super) fn pin_state_of(ctx: &egui::Context, key: &str) -> super::menu_model::PinState {
+    let state = super::pins::PinMenuState::get(ctx);
+    if !state.scope_ready {
+        super::menu_model::PinState::Disabled
+    } else if state.pinned_keys.contains(key) {
+        super::menu_model::PinState::Pinned
+    } else {
+        super::menu_model::PinState::Unpinned
+    }
+}
+
+/// One desktop menu entry, drawn as the existing menu draws its rows.
+/// Returns whether it was picked.
+pub(super) fn menu_entry(ui: &mut Ui, e: &super::menu_model::Entry) -> bool {
+    if e.divider_before {
+        menu_divider(ui);
+    }
+    if e.enabled {
+        menu_action(ui, e.icon, e.label())
+    } else {
+        menu_disabled(ui, e.icon, e.label());
+        false
+    }
+}
+
+/// A card's menu, from the shared menu model. `pin`: the playlist's place in
+/// the sidebar, where pinning or hiding it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
+    use super::menu_model::{Ctx, Id, Kind, Surface, build};
     match &c.target {
         Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
-            if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
-                acts.push(Action::PlayCollection(t.clone(), false));
-            }
-            if menu_action(ui, Some(icon::SHUFFLE), crate::tr!("ui-shuffle-play")) {
-                acts.push(Action::PlayCollection(t.clone(), true));
-            }
-            if matches!(t, Target::Album(_) | Target::Playlist(_)) {
-                if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-                    acts.push(Action::QueueCollection(t.clone(), true));
+            let state = super::pins::PinMenuState::get(ui.ctx());
+            let (kind, id) = match t {
+                Target::Album(id) => (Kind::Collection { is_album: true }, Some(id.clone())),
+                Target::Playlist(id) => (Kind::Collection { is_album: false }, Some(id.clone())),
+                Target::Artist(id) => (Kind::Artist, Some(id.clone())),
+                Target::Song(_) => unreachable!(),
+            };
+            let saved = match t {
+                Target::Album(id) => super::saved::album(id).filter(|_| !crate::ytm::uploaded(id)),
+                Target::Playlist(id) => state.logged_in.then(|| state.library_ids.contains(id)),
+                _ => None,
+            };
+            let ctx = Ctx {
+                saved,
+                logged_in: state.logged_in,
+                editable: matches!(t, Target::Playlist(_)),
+                pin: pin_state_of(ui.ctx(), &crate::quick_access::card_key(c)),
+                sidebar: pin.map(|s| (s.pinned, s.hidden)),
+                share: super::actions::shareable(t),
+                run_running: id.as_deref().is_some_and(|id| {
+                    ui.ctx()
+                        .data(|d| d.get_temp::<std::sync::Arc<Vec<(String, f32)>>>(egui::Id::unique("download-progress")))
+                        .is_some_and(|runs| runs.iter().any(|(k, _)| k == id))
+                }),
+                has_list_folder: id.as_deref().is_some_and(crate::downloads::has_list_folder),
+                ..Default::default()
+            };
+            for e in build(kind, Surface::Desktop, &ctx) {
+                if !menu_entry(ui, &e) {
+                    continue;
                 }
-                if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                    acts.push(Action::QueueCollection(t.clone(), false));
-                }
-            }
-            if menu_action(ui, None, crate::tr!("settings-open")) {
-                acts.push(Action::Open(t.clone()));
-            }
-            if let Target::Album(id) = t
-                && let Some(saved) = super::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
-                && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
-            {
-                acts.push(Action::SaveToLibrary(t.clone(), !saved));
-            }
-            // Only an item whose Listen again card, signed in, carried the pin toggle.
-            if pin.is_none()
-                && let Some(pinned) = crate::ytm::speed_dial(t)
-                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
-            {
-                acts.push(Action::SpeedDial(t.clone(), !pinned));
-            }
-            if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
-                acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
-            }
-            // Its songs aren't known here: shown when they went in its own folder.
-            if let Target::Album(id) | Target::Playlist(id) = t
-                && crate::downloads::has_list_folder(id)
-                && menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder"))
-            {
-                crate::downloads::show_list(id, &[]);
-            }
-            if let (Some(Side { pinned, hidden }), Target::Playlist(id)) = (pin, t) {
-                if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
-                    acts.push(Action::Pin(id.clone(), !pinned));
-                }
-                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
-                    acts.push(Action::HideInSidebar(id.clone(), !hidden));
-                }
-            }
-            if super::actions::shareable(t) {
-                menu_divider(ui);
-                if menu_action(ui, None, crate::tr!("ui-copy-link")) {
-                    acts.push(Action::Share(t.clone()));
+                match e.id {
+                    Id::Play => acts.push(Action::PlayCollection(t.clone(), false)),
+                    Id::Shuffle => acts.push(Action::PlayCollection(t.clone(), true)),
+                    Id::Mix => {
+                        if let Target::Artist(id) = t {
+                            acts.push(Action::ArtistMix(id.clone()));
+                        }
+                    }
+                    Id::PlayNext => acts.push(Action::QueueCollection(t.clone(), true)),
+                    Id::AddQueue => acts.push(Action::QueueCollection(t.clone(), false)),
+                    Id::Open => acts.push(Action::Open(t.clone())),
+                    Id::SaveLibrary => acts.push(Action::SaveToLibrary(t.clone(), !saved.unwrap_or(false))),
+                    Id::Pin => acts.push(Action::TogglePin(super::pins::pin_item_of_card(c), t.clone())),
+                    Id::Download => acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None)),
+                    Id::CancelRun => {
+                        if let Some(id) = &id {
+                            acts.push(Action::CancelDownload(id.clone()));
+                        }
+                    }
+                    Id::ShowInFolder => {
+                        if let Some(id) = &id {
+                            crate::downloads::show_list(id, &[]);
+                        }
+                    }
+                    Id::Edit => {
+                        if let Target::Playlist(id) = t {
+                            acts.push(Action::EditPlaylistTarget(id.clone()));
+                        }
+                    }
+                    Id::SidebarPin => {
+                        if let (Some(side), Target::Playlist(id)) = (pin, t) {
+                            acts.push(Action::Pin(id.clone(), !side.pinned));
+                        }
+                    }
+                    Id::SidebarHide => {
+                        if let (Some(side), Target::Playlist(id)) = (pin, t) {
+                            acts.push(Action::HideInSidebar(id.clone(), !side.hidden));
+                        }
+                    }
+                    Id::CopyLink => acts.push(Action::Share(t.clone())),
+                    _ => {}
                 }
             }
         }
@@ -1505,7 +1570,7 @@ pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
 /// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
 pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::{MenuConfig, SubMenu};
-    let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    let (response, _) = menu_row_at(ui, glyph, label, true, None, true, true);
     let id = SubMenu::id_from_widget_id(response.id);
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
@@ -1529,12 +1594,18 @@ fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
 
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
-    menu_row_at(ui, glyph, label, arrow, unlike, false).1
+    menu_row_at(ui, glyph, label, arrow, unlike, false, true).1
+}
+
+/// A menu row that is shown but cannot be picked (a pin while the account
+/// scope is unsettled): dimmed, and a click does nothing.
+pub fn menu_disabled(ui: &mut Ui, glyph: Option<char>, label: &str) {
+    menu_row_at(ui, glyph, label, true, None, false, false);
 }
 
 /// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
 /// that's open, has a chevron at its end, and isn't picked itself.
-fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
+fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool, enabled: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
     // The label after its icon (or before it, on the right), with room at the end, and as
@@ -1545,9 +1616,10 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
-    let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), if enabled { Sense::click() } else { Sense::hover() });
+    let response = named(response, label);
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    let lit = enabled && (response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id))));
     if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
@@ -1575,12 +1647,12 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
-    ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, if enabled { theme::text() } else { theme::text_dim() });
     if opens {
         icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
         return (response, false);
     }
-    let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
+    let activate = enabled && gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
     (response, activate)
 }
@@ -1606,64 +1678,105 @@ pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remov
     song_actions(ui, t, album, liked, remove, queued, acts);
 }
 
-/// The song menu's items, for menus that add their own (now playing's options).
+/// The song menu's items, for menus that add their own (now playing's
+/// options), from the shared menu model.
 pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
-        acts.push(Action::Like(t.clone(), !liked));
-    }
-    if menu_action(ui, Some(icon::THUMBS_DOWN), crate::tr!("ui-dislike-song")) {
-        acts.push(Action::Dislike(t.clone()));
-    }
-    let hidden = song_hidden(ui.ctx(), &t.id);
-    if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
-        acts.push(Action::Hide(t.id.clone(), !hidden));
-    }
-    if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
-        acts.push(Action::AddToPlaylist(vec![t.clone()]));
-    }
-    if let Some(remove) = remove
-        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
-    {
-        acts.push(match remove {
-            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
-        });
-    }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
-    if let Some(saved) = super::saved::song(&t.id)
-        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
-    {
-        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
-    }
-    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
-    // entry follows the item wherever it is listed, as Save to library does.
-    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
-        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
-    {
-        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
-    }
-    if menu_action(ui, None, crate::tr!("ui-copy-link")) {
-        acts.push(Action::Share(Target::Song(t.clone())));
-    }
-    match crate::downloads::file_for(t) {
-        Some(path) => {
-            if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
-                crate::downloads::show_file(&path);
-            }
-            // A music video's row finds its song version's file, which is kept under the song's id.
-            if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
-                acts.push(Action::DeleteDownload(t.clone()));
-            }
+    song_entries(ui, t, album, liked, remove, queued, acts, false);
+}
+
+/// [`song_actions`]' rest past its first part: play next, queue, radio, and
+/// to the album and artist, for now playing's options.
+pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
+    song_entries(ui, t, album, false, None, queued, acts, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>, rest_only: bool) {
+    use super::menu_model::{Ctx, Id, Kind, Surface, build};
+    let ctx = Ctx {
+        liked,
+        download: download_state(ui.ctx(), t),
+        album: go_to_album(t, album).is_some(),
+        artist: t.first_artist_id().is_some(),
+        remove_playlist: remove.is_some(),
+        queued: queued.is_some(),
+        saved: super::saved::song(&t.id),
+        pin: pin_state_of(ui.ctx(), &format!("v:{}", t.id)),
+        hidden: song_hidden(ui.ctx(), &t.id),
+        upload: crate::ytm::upload_entity(&t.id).is_some(),
+        song_info: crate::jam::is_video_id(&t.id),
+        ..Default::default()
+    };
+    let entries = build(Kind::Song, Surface::Desktop, &ctx);
+    let rest_from = entries.iter().position(|e| e.id == Id::PlayNext).unwrap_or(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        if rest_only && i < rest_from {
+            continue;
         }
-        None => {
-            if menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
-                acts.push(Action::Download(t.clone()));
+        // The like row keeps its hold-to-unlike gesture.
+        let picked = if e.id == Id::Like {
+            menu_row(ui, e.icon, e.label(), true, liked.then_some(t))
+        } else if rest_only && i == rest_from {
+            // No leading divider: the options menu puts its own above.
+            let mut e = *e;
+            e.divider_before = false;
+            menu_entry(ui, &e)
+        } else {
+            menu_entry(ui, e)
+        };
+        if !picked {
+            continue;
+        }
+        match e.id {
+            Id::Like => acts.push(Action::Like(t.clone(), !liked)),
+            Id::Dislike => acts.push(Action::Dislike(t.clone())),
+            Id::Hide => acts.push(Action::Hide(t.id.clone(), !ctx.hidden)),
+            Id::AddPlaylist => acts.push(Action::AddToPlaylist(vec![t.clone()])),
+            Id::RemovePlaylist => {
+                if let Some(remove) = remove {
+                    acts.push(match remove {
+                        PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
+                        PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
+                    });
+                }
             }
+            Id::SaveLibrary => acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !ctx.saved.unwrap_or(false))),
+            Id::Pin => acts.push(Action::TogglePin(super::pins::pin_item_of_track(t), Target::Song(t.clone()))),
+            Id::CopyLink => acts.push(Action::Share(Target::Song(t.clone()))),
+            Id::Download => acts.push(Action::Download(t.clone())),
+            Id::CancelDownload => acts.push(Action::CancelSongDownload(t.id.clone())),
+            Id::ShowInFolder => {
+                if let Some(path) = crate::downloads::file_for(t) {
+                    crate::downloads::show_file(&path);
+                }
+            }
+            Id::DeleteDownload => acts.push(Action::DeleteDownload(t.clone())),
+            Id::PlayNext => acts.push(match queued {
+                Some(i) => Action::QueueNext(i),
+                None => Action::PlayNext(t.clone()),
+            }),
+            Id::AddQueue => acts.push(Action::Enqueue(t.clone())),
+            Id::RemoveQueue => {
+                if let Some(i) = queued {
+                    acts.push(Action::QueueRemove(i));
+                }
+            }
+            Id::Radio => acts.push(Action::Radio(t.clone())),
+            Id::GoAlbum => {
+                if let Some(id) = go_to_album(t, album) {
+                    acts.push(Action::Open(Target::Album(id)));
+                }
+            }
+            Id::GoArtist => {
+                if let Some(id) = t.first_artist_id() {
+                    acts.push(Action::Open(Target::Artist(id.to_owned())));
+                }
+            }
+            Id::SongInfo => acts.push(Action::SongInfo(t.clone())),
+            Id::DeleteUpload => acts.push(Action::DeleteUpload(t.clone())),
+            _ => {}
         }
     }
-    menu_divider(ui);
-    song_actions_rest(ui, t, album, queued, acts);
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1719,15 +1832,21 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
-        match crate::downloads::file_for(t) {
-            Some(path) => {
-                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
-                    crate::downloads::show_file(&path);
-                }
+        if song_download_running(ui.ctx(), &t.id) {
+            if icon(ui, icon::X, crate::tr!("widget-cancel-download")) {
+                acts.push(Action::CancelSongDownload(t.id.clone()));
             }
-            None => {
-                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
-                    acts.push(Action::Download(t.clone()));
+        } else {
+            match crate::downloads::file_for(t) {
+                Some(path) => {
+                    if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
+                        crate::downloads::show_file(&path);
+                    }
+                }
+                None => {
+                    if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
+                        acts.push(Action::Download(t.clone()));
+                    }
                 }
             }
         }
@@ -1738,55 +1857,6 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
 /// Neither, and the menu has no Go to album.
 pub(super) fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
     t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
-}
-
-/// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
-/// the album and artist. A song `queued` at that place in the queue moves up or comes
-/// out instead of going in again.
-pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-        acts.push(match queued {
-            Some(i) => Action::QueueNext(i),
-            None => Action::PlayNext(t.clone()),
-        });
-    }
-    match queued {
-        Some(i) => {
-            if menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-queue")) {
-                acts.push(Action::QueueRemove(i));
-            }
-        }
-        None => {
-            if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                acts.push(Action::Enqueue(t.clone()));
-            }
-        }
-    }
-    if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
-        acts.push(Action::Radio(t.clone()));
-    }
-    let album = go_to_album(t, album);
-    if album.is_some() || t.first_artist_id().is_some() {
-        menu_divider(ui);
-    }
-    if let Some(id) = album
-        && menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
-    {
-        acts.push(Action::Open(Target::Album(id)));
-    }
-    if let Some(id) = t.first_artist_id()
-        && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
-            acts.push(Action::Open(Target::Artist(id.to_owned())));
-        }
-    if crate::jam::is_video_id(&t.id) && menu_action(ui, Some(icon::MUSIC), crate::tr!("ui-song-info")) {
-        acts.push(Action::SongInfo(t.clone()));
-    }
-    if crate::ytm::upload_entity(&t.id).is_some() {
-        menu_divider(ui);
-        if menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-delete-upload")) {
-            acts.push(Action::DeleteUpload(t.clone()));
-        }
-    }
 }
 
 /// Soft drop shadow under a rounded rect (e.g. artwork).

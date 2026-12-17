@@ -264,8 +264,12 @@ impl App {
                     h.loading_more = None;
                 }
             }
-            Resp::Home(page) => self.on_home(page),
+            Resp::Home(page) => {
+                self.pin_observe_shelves(&page.shelves, page.pin_fetch_seq);
+                self.on_home(page);
+            }
             Resp::HomeMore(page) => {
+                self.pin_observe_shelves(&page.shelves, page.pin_fetch_seq);
                 if let Some(h) = &mut self.home {
                     h.shelves.extend(page.shelves);
                     h.continuation = page.continuation;
@@ -343,16 +347,9 @@ impl App {
                     self.suggest_due = Some(now);
                 }
             }
-            Resp::SpeedDialChanged { pinned } => {
-                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
-                // The shelf is YouTube Music's to fill: ask for it again so a pinned item
-                // shows where it now belongs, and one unpinned that isn't played anymore goes.
-                if self.page == Page::Home && !self.home_mood {
-                    self.request_home(None);
-                } else {
-                    // Picked up by the next visit to Home.
-                    self.home_stale = true;
-                }
+            Resp::SpeedDialChanged { target, key, pinned, synced, error, refused, scope } => {
+                log::debug!("pin answer for {}: pinned={pinned} synced={synced}", crate::quick_access::dedup_key(&target, ""));
+                self.on_pin_sent(scope, key, pinned, synced, error, refused);
             }
             Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
@@ -368,7 +365,20 @@ impl App {
                 let id = c.id.clone();
                 let rows = |app: &Self| app.opened(&id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
                 let before = rows(&*self);
+                let edit_waiting = self.pending_edit_playlist.as_deref() == Some(id.as_str());
+                let (owned, is_album, title, description, thumbs) = (c.owned, c.is_album, c.title.clone(), c.description.clone(), c.thumbs.clone());
                 self.collection_in(load, c, more);
+                if edit_waiting {
+                    self.pending_edit_playlist = None;
+                    if owned && !is_album {
+                        self.picked_cover = Default::default();
+                        self.dialog = Some(super::Dialog::EditPlaylist {
+                            id: id.clone(), title, description: description.unwrap_or_default(), privacy: None, thumbs, cover: None,
+                        });
+                    } else {
+                        self.toast(crate::tr!("status-playlist-not-owned"));
+                    }
+                }
                 // A sort waiting for its order, from this load (an older one isn't kept).
                 let sorted = self.lists.get(&id).filter(|o| o.load == load).zip(self.sorting.get_mut(&id)).is_some_and(|(o, w)| w.arrived(&o.c.sorts, now));
                 if sorted {
@@ -382,6 +392,13 @@ impl App {
                 self.collection_more(id, load, tracks, set_ids, more, failed);
             }
             Resp::Artist(mut a) => {
+                if self.pending_artist_mix.as_deref() == Some(a.id.as_str()) {
+                    self.pending_artist_mix = None;
+                    match (a.mix.clone(), a.top.first().cloned()) {
+                        (Some(mix), Some(first)) => self.start_radio(first, Some(mix)),
+                        _ => self.toast(crate::tr!("status-artist-mix-unavailable")),
+                    }
+                }
                 // A slow answer for an artist left meanwhile doesn't replace the one on screen.
                 if matches!(&self.page, Page::Artist(id) if *id != a.id) {
                     return;
@@ -428,6 +445,11 @@ impl App {
                     Target::Album(id) => Some(id.as_str()),
                     _ => None,
                 }));
+                // Only what this answer's own menus said, from the parts
+                // that loaded: the lists kept showing for a failed part,
+                // and playlists made or kept here, are not observations.
+                let observed = std::mem::take(&mut l.pin_observed);
+                self.pin_observe_cards(&observed, l.pin_fetch_seq);
                 self.library = Some(l);
                 for id in edited {
                     self.sync_card_count(&id);
@@ -456,7 +478,8 @@ impl App {
                     None => self.toast(msg),
                 }
             }
-            Resp::Downloaded { title, path } => {
+            Resp::Downloaded { video_id, title, path } => {
+                self.song_downloads.remove(&video_id);
                 log::info!("downloaded to {}", path.display());
                 self.toast(crate::tr!("status-downloaded", title = title.as_str()));
                 self.all_downloaded.clear();
@@ -479,6 +502,20 @@ impl App {
                     self.drop_download_row(id);
                 }
             }
+            Resp::SongDownload { video_id, state } => {
+                match state {
+                    crate::backend::SongDownloadState::Running => {
+                        self.song_downloads.insert(video_id);
+                    }
+                    crate::backend::SongDownloadState::Cancelled => {
+                        self.song_downloads.remove(&video_id);
+                        self.toast(crate::tr!("status-download-cancelled"));
+                    }
+                    crate::backend::SongDownloadState::Failed => {
+                        self.song_downloads.remove(&video_id);
+                    }
+                }
+            }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => {
@@ -494,8 +531,21 @@ impl App {
                     _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
-            Resp::Lyrics { video_id, lyrics, custom, edit } => {
+            Resp::Lyrics { video_id, lyrics, custom, edit, refresh, refresh_found } => {
                 self.lyrics_ask.got(&video_id);
+                if refresh {
+                    self.lyrics_refreshing = false;
+                    if !refresh_found {
+                        // No result: what's shown and cached stays as it was.
+                        if self.playing_id() == Some(video_id.as_str()) {
+                            self.toast(crate::tr!("status-lyrics-refresh-empty"));
+                        }
+                        return;
+                    }
+                    if self.playing_id() == Some(video_id.as_str()) {
+                        self.toast(crate::tr!("status-lyrics-refreshed"));
+                    }
+                }
                 // A look already on its way when custom lyrics were saved or reset comes
                 // back from before: it must not replace what the user picked or reset.
                 if self.playing_id() == Some(video_id.as_str()) && self.lyric_edits.current(&video_id, edit) {
@@ -971,7 +1021,13 @@ impl App {
                 self.account_name = name.or(self.account_name.take());
                 self.account_avatar = photo.or(self.account_avatar.take());
             }
-            Resp::Channels(c) => self.channels = Some(c),
+            Resp::ChannelsFailed { ask, epoch } => self.pin_channels_failed(ask, epoch, now),
+            Resp::Channels(c) => {
+                let (ask, epoch) = (c.ask, c.epoch);
+                self.channels = Some(c);
+                self.pin_scope_from_channels();
+                self.pin_channels_answered(ask, epoch, now);
+            }
             Resp::SwitchedChannel { page_id, epoch, error } => {
                 let name = self.switching_to.take().unwrap_or_else(|| crate::tr!("status-another-channel").to_owned());
                 match error {
@@ -983,6 +1039,16 @@ impl App {
                         let asked = self.channels_asked;
                         self.on_resp(Resp::LoggedIn(true), now);
                         (self.channels, self.channels_asked) = (channels, asked);
+                        // The same sign-in's channels, another one in use: its
+                        // scope settles from the list in hand. An unsettled
+                        // one clears the previous channel's pins at once and
+                        // is asked for again within the bound.
+                        self.pin_scope_from_channels();
+                        if self.pin_scope.is_none() {
+                            self.pin_channels_start(now);
+                        } else {
+                            self.pin_channels_stop();
+                        }
                         self.toast(crate::tr!("status-switched-channel", name = name.as_str()));
                     }
                 }
@@ -1000,6 +1066,7 @@ impl App {
                 let wait = self.online_wait;
                 self.refresh();
                 self.online_wait = wait;
+                self.pin_send_pending();
             }
             Resp::Reachable(_) => {}
             Resp::Offline => self.on_offline(None),
@@ -1311,6 +1378,15 @@ impl App {
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;
+        // Pins belong to the account and channel: the last one's leave the
+        // screen now, and the new one's load once its scope settles (signed
+        // out, the fixed signed-out scope at once). No migration either way.
+        self.set_pin_scope((!v).then(|| crate::quick_access::SIGNED_OUT_SCOPE.to_owned()), None);
+        if v {
+            self.pin_channels_start(now);
+        } else {
+            self.pin_channels_stop();
+        }
         // Recent searches belong to the account.
         self.suggestions = Default::default();
         self.suggest_sel = None;
@@ -1366,6 +1442,7 @@ impl App {
             self.request_library();
             self.request_liked(false);
             self.backend.request(Req::Account);
+            self.pin_channels_tick(now);
         }
         self.toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
     }
@@ -1521,7 +1598,7 @@ mod home_videos_tests {
     use crate::ytm::HomePage;
 
     fn page(videos: bool) -> HomePage {
-        HomePage { chips: vec![], shelves: vec![], continuation: None, videos }
+        HomePage { chips: vec![], shelves: vec![], continuation: None, videos, pin_fetch_seq: 0 }
     }
 
     #[test]
