@@ -3,6 +3,24 @@ import '../../ytm/domain/ytm_models.dart';
 /// ダウンロード処理の状態。
 enum DownloadTaskStatus { queued, downloading, completed, failed }
 
+/// 音声タスクの局面（進捗ラベル表示用）。
+enum DownloadPhase { normal, artwork, saving }
+
+/// 歌詞ダウンロード（別枠）の状態。
+enum LyricsTaskStatus { queued, downloading, failed }
+
+/// 歌詞だけのダウンロード枠のタスク。進捗率は持たない。
+class LyricsDownloadTask {
+  const LyricsDownloadTask({required this.track, required this.status});
+
+  final YtmTrack track;
+  final LyricsTaskStatus status;
+
+  LyricsDownloadTask copyWith({LyricsTaskStatus? status}) {
+    return LyricsDownloadTask(track: track, status: status ?? this.status);
+  }
+}
+
 /// オフライン保存済みの楽曲メタデータ。
 class DownloadedTrackRecord {
   const DownloadedTrackRecord({
@@ -47,6 +65,22 @@ class DownloadedTrackRecord {
 
   int get totalSizeBytes => audioSizeBytes + artworkSizeBytes;
 
+  DownloadedTrackRecord copyWith({
+    bool? hasLyrics,
+    int? artworkSizeBytes,
+    String? artworkMimeType,
+  }) {
+    return DownloadedTrackRecord(
+      track: track,
+      mimeType: mimeType,
+      audioSizeBytes: audioSizeBytes,
+      artworkSizeBytes: artworkSizeBytes ?? this.artworkSizeBytes,
+      artworkMimeType: artworkMimeType ?? this.artworkMimeType,
+      hasLyrics: hasLyrics ?? this.hasLyrics,
+      downloadedAt: downloadedAt,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'track': track.toJson(),
@@ -67,24 +101,28 @@ class DownloadProgress {
     required this.status,
     this.progress = 0.0,
     this.errorMessage,
+    this.phase = DownloadPhase.normal,
   });
 
   final YtmTrack track;
   final DownloadTaskStatus status;
   final double progress;
   final String? errorMessage;
+  final DownloadPhase phase;
 
   DownloadProgress copyWith({
     DownloadTaskStatus? status,
     double? progress,
     String? errorMessage,
     bool clearError = false,
+    DownloadPhase? phase,
   }) {
     return DownloadProgress(
       track: track,
       status: status ?? this.status,
       progress: progress ?? this.progress,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      phase: phase ?? this.phase,
     );
   }
 }
@@ -307,6 +345,7 @@ class DownloadsState {
   const DownloadsState({
     this.items = const {},
     this.activeTasks = const {},
+    this.lyricsTasks = const {},
     this.offlineArtworkUrls = const {},
     this.offlineImageUrls = const {},
     this.collections = const {},
@@ -319,6 +358,7 @@ class DownloadsState {
 
   final Map<String, DownloadedTrackRecord> items;
   final Map<String, DownloadProgress> activeTasks;
+  final Map<String, LyricsDownloadTask> lyricsTasks;
   final Map<String, String> offlineArtworkUrls;
 
   /// 取っておいた画像（キー → 表示用 URL）。キーは [collectionImageKey] /
@@ -383,6 +423,7 @@ class DownloadsState {
   DownloadsState copyWith({
     Map<String, DownloadedTrackRecord>? items,
     Map<String, DownloadProgress>? activeTasks,
+    Map<String, LyricsDownloadTask>? lyricsTasks,
     Map<String, String>? offlineArtworkUrls,
     Map<String, String>? offlineImageUrls,
     Map<String, DownloadedCollectionRecord>? collections,
@@ -395,6 +436,7 @@ class DownloadsState {
     return DownloadsState(
       items: items ?? this.items,
       activeTasks: activeTasks ?? this.activeTasks,
+      lyricsTasks: lyricsTasks ?? this.lyricsTasks,
       offlineArtworkUrls: offlineArtworkUrls ?? this.offlineArtworkUrls,
       offlineImageUrls: offlineImageUrls ?? this.offlineImageUrls,
       collections: collections ?? this.collections,

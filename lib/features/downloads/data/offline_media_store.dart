@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../lyrics/data/providers/lyrics_repository.dart';
@@ -28,6 +29,9 @@ abstract class OfflineMediaStore {
   /// オフライン保存済みの同期歌詞を返す。
   Future<LyricsFetchOutcome?> readLyrics(String videoId);
 
+  /// 保存済みの曲へ歌詞だけを後から保存する。対象が無ければ何もせず false。
+  Future<bool> saveLyrics(String videoId, LyricsFetchOutcome outcome);
+
   Future<void> deleteTrack(String videoId);
 
   /// まとまりの画像・曲のサムネイルを [key] で保存する（Web では何もしない）。
@@ -45,6 +49,46 @@ abstract class OfflineMediaStore {
   Future<void> clearAll();
 
   Future<void> dispose();
+}
+
+/// Web 保存のエンベロープ（記録＋歌詞）を組み立てる。
+///
+/// [lyricsOutcome] が無いときは既存エンベロープの歌詞を保持し、
+/// ジャケットを渡さないときは既存のジャケット情報を保持する
+/// （null 上書きで消さない）。
+String buildTrackEnvelope({
+  required DownloadedTrackRecord record,
+  LyricsFetchOutcome? lyricsOutcome,
+  Map<String, dynamic>? existingEnvelope,
+  required bool hasArtworkBytes,
+}) {
+  final existingRecordRaw = existingEnvelope?['record'];
+  final existingRecord = existingRecordRaw is Map
+      ? DownloadedTrackRecord.fromJson(
+          Map<String, dynamic>.from(existingRecordRaw),
+        )
+      : null;
+  final keepLyrics =
+      lyricsOutcome == null && existingEnvelope?['lyrics'] != null;
+  final keepArtwork =
+      !hasArtworkBytes &&
+      existingRecord != null &&
+      existingRecord.artworkSizeBytes > 0;
+  final effectiveRecord = record.copyWith(
+    hasLyrics: record.hasLyrics || lyricsOutcome != null || keepLyrics,
+    artworkSizeBytes: keepArtwork ? existingRecord.artworkSizeBytes : null,
+    artworkMimeType: keepArtwork ? existingRecord.artworkMimeType : null,
+  );
+  return jsonEncode({
+    'record': effectiveRecord.toJson(),
+    if (lyricsOutcome != null)
+      'lyrics': {
+        'attemptedProviders': lyricsOutcome.attemptedProviders,
+        'document': lyricsOutcome.document.toJson(),
+      }
+    else if (keepLyrics)
+      'lyrics': existingEnvelope!['lyrics'],
+  });
 }
 
 /// 実行プラットフォームに適した [OfflineMediaStore] を生成する。
@@ -83,7 +127,19 @@ class InMemoryOfflineMediaStore implements OfflineMediaStore {
     LyricsFetchOutcome? lyricsOutcome,
   }) async {
     final id = record.videoId;
-    _records[id] = record;
+    final prev = _records[id];
+    final keepArtwork =
+        (artworkBytes == null || artworkBytes.isEmpty) &&
+        prev != null &&
+        prev.artworkSizeBytes > 0;
+    _records[id] = record.copyWith(
+      hasLyrics:
+          record.hasLyrics ||
+          lyricsOutcome != null ||
+          (prev?.hasLyrics ?? false),
+      artworkSizeBytes: keepArtwork ? prev.artworkSizeBytes : null,
+      artworkMimeType: keepArtwork ? prev.artworkMimeType : null,
+    );
     _audio[id] = Uint8List.fromList(audioBytes);
     if (artworkBytes != null && artworkBytes.isNotEmpty) {
       _artwork[id] = Uint8List.fromList(artworkBytes);
@@ -108,6 +164,15 @@ class InMemoryOfflineMediaStore implements OfflineMediaStore {
   @override
   Future<LyricsFetchOutcome?> readLyrics(String videoId) async {
     return _lyrics[videoId];
+  }
+
+  @override
+  Future<bool> saveLyrics(String videoId, LyricsFetchOutcome outcome) async {
+    final prev = _records[videoId];
+    if (prev == null) return false;
+    _lyrics[videoId] = outcome;
+    _records[videoId] = prev.copyWith(hasLyrics: true);
+    return true;
   }
 
   @override

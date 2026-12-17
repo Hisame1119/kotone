@@ -15,6 +15,10 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   IoOfflineMediaStore({@visibleForTesting this.baseDirectoryOverride});
 
   final Directory? baseDirectoryOverride;
+
+  /// テスト用: 次の index 保存を失敗させる（失敗時復旧の検証）。
+  @visibleForTesting
+  bool debugFailNextIndexSave = false;
   Directory? _rootDir;
   Map<String, DownloadedTrackRecord>? _cachedIndex;
   Future<Map<String, DownloadedTrackRecord>>? _loadIndexFuture;
@@ -160,6 +164,10 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   }
 
   Future<void> _saveIndex(Map<String, DownloadedTrackRecord> index) async {
+    if (debugFailNextIndexSave) {
+      debugFailNextIndexSave = false;
+      throw StateError('simulated index save failure');
+    }
     final root = await _ensureRootDir();
     final target = _indexFile(root);
     final tmp = File('${target.path}.tmp');
@@ -192,34 +200,108 @@ class IoOfflineMediaStore implements OfflineMediaStore {
       final index = await _loadIndex();
 
       final prev = index[record.videoId];
-      if (prev != null) {
-        await _deleteFilesForRecord(root, prev);
+      // 歌詞・ジャケットを渡さない保存では既存のものを保持する
+      // （null 上書きで消さない。明示的に消すのは deleteTrack / clearAll）。
+      final keepLyrics = lyricsOutcome == null && (prev?.hasLyrics ?? false);
+      final keepArtwork =
+          (artworkBytes == null || artworkBytes.isEmpty) &&
+          prev != null &&
+          prev.artworkSizeBytes > 0;
+      final effectiveRecord = record.copyWith(
+        hasLyrics: record.hasLyrics || lyricsOutcome != null || keepLyrics,
+        artworkSizeBytes: keepArtwork ? prev.artworkSizeBytes : null,
+        artworkMimeType: keepArtwork ? prev.artworkMimeType : null,
+      );
+
+      final audioTarget = _audioFile(root, effectiveRecord);
+      final artworkTarget = _artworkFile(root, effectiveRecord);
+      final lyricsTarget = _lyricsFile(root, record.videoId);
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      // 新しい内容はまず一時ファイルへ書き、既存ファイルには触らない。
+      // 失敗しても保持すべき既存の音声・歌詞・ジャケットを消さないため。
+      final staged = <({File tmp, File target})>[];
+      // 置き換え・削除対象の既存ファイルは退避し、失敗時に戻す。
+      final backups = <({File original, File backup})>[];
+      final placed = <File>[];
+
+      Future<void> deleteQuietly(File file) async {
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
       }
 
       try {
-        final audioFile = _audioFile(root, record);
-        await audioFile.writeAsBytes(audioBytes, flush: true);
+        final audioTmp = File('${audioTarget.path}.tmp-$stamp');
+        await audioTmp.writeAsBytes(audioBytes, flush: true);
+        staged.add((tmp: audioTmp, target: audioTarget));
 
         if (artworkBytes != null && artworkBytes.isNotEmpty) {
-          final artFile = _artworkFile(root, record);
-          await artFile.writeAsBytes(artworkBytes, flush: true);
+          final artTmp = File('${artworkTarget.path}.tmp-$stamp');
+          await artTmp.writeAsBytes(artworkBytes, flush: true);
+          staged.add((tmp: artTmp, target: artworkTarget));
         }
 
         if (lyricsOutcome != null) {
-          final lyrFile = _lyricsFile(root, record.videoId);
+          final lyrTmp = File('${lyricsTarget.path}.tmp-$stamp');
           final payload = jsonEncode({
             'attemptedProviders': lyricsOutcome.attemptedProviders,
             'document': lyricsOutcome.document.toJson(),
           });
-          await lyrFile.writeAsString(payload, flush: true);
+          await lyrTmp.writeAsString(payload, flush: true);
+          staged.add((tmp: lyrTmp, target: lyricsTarget));
         }
 
-        index[record.videoId] = record;
+        // 退避対象: 置き換える対象ファイルと、保持しない旧ファイル。
+        // 保持する歌詞・ジャケットには触らない。
+        final replacePaths = <String>{
+          for (final entry in staged) entry.target.path,
+          if (prev != null) _audioFile(root, prev).path,
+          if (prev != null && !keepArtwork) _artworkFile(root, prev).path,
+          if (prev != null && !keepLyrics) _lyricsFile(root, prev.videoId).path,
+        };
+        for (final path in replacePaths) {
+          final original = File(path);
+          if (!await original.exists()) continue;
+          final backup = File('$path.bak-$stamp');
+          await deleteQuietly(backup);
+          await original.rename(backup.path);
+          backups.add((original: original, backup: backup));
+        }
+
+        for (final entry in staged) {
+          await entry.tmp.rename(entry.target.path);
+          placed.add(entry.target);
+        }
+
+        index[record.videoId] = effectiveRecord;
         await _saveIndex(index);
       } catch (_) {
-        await _deleteFilesForRecord(root, record);
-        index.remove(record.videoId);
+        // 新しく置いたファイルを消し、退避した既存ファイルを戻す。
+        // 保持対象（触っていない歌詞・ジャケット）はそのまま残る。
+        for (final file in placed) {
+          await deleteQuietly(file);
+        }
+        for (final entry in staged) {
+          await deleteQuietly(entry.tmp);
+        }
+        for (final entry in backups.reversed) {
+          await deleteQuietly(entry.original);
+          try {
+            if (await entry.backup.exists()) {
+              await entry.backup.rename(entry.original.path);
+            }
+          } catch (_) {}
+        }
+        if (prev == null) {
+          index.remove(record.videoId);
+        } else {
+          index[record.videoId] = prev;
+        }
         rethrow;
+      }
+      // 成功したら退避ファイルを片付ける
+      for (final entry in backups) {
+        await deleteQuietly(entry.backup);
       }
     });
   }
@@ -299,6 +381,46 @@ class IoOfflineMediaStore implements OfflineMediaStore {
         }
       } catch (_) {}
     }
+  }
+
+  @override
+  Future<bool> saveLyrics(String videoId, LyricsFetchOutcome outcome) {
+    return _serialized(() async {
+      final root = await _ensureRootDir();
+      final index = await _loadIndex();
+      final prev = index[videoId];
+      if (prev == null) return false;
+      final snapshot = Map<String, DownloadedTrackRecord>.from(index);
+      final lyrFile = _lyricsFile(root, videoId);
+      final hadLyricsFile = await lyrFile.exists();
+      final prevLyricsRaw = hadLyricsFile ? await lyrFile.readAsString() : null;
+      final tmp = File('${lyrFile.path}.tmp');
+      try {
+        final payload = jsonEncode({
+          'attemptedProviders': outcome.attemptedProviders,
+          'document': outcome.document.toJson(),
+        });
+        await tmp.writeAsString(payload, flush: true);
+        await tmp.rename(lyrFile.path);
+        index[videoId] = prev.copyWith(hasLyrics: true);
+        await _saveIndex(index);
+        return true;
+      } catch (_) {
+        // 歌詞ファイルとキャッシュ index を保存前の状態へ戻す
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+        try {
+          if (prevLyricsRaw != null) {
+            await lyrFile.writeAsString(prevLyricsRaw, flush: true);
+          } else if (await lyrFile.exists()) {
+            await lyrFile.delete();
+          }
+        } catch (_) {}
+        _cachedIndex = snapshot;
+        rethrow;
+      }
+    });
   }
 
   @override
