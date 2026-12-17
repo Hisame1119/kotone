@@ -513,6 +513,9 @@ type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
     backend: Backend,
+    pub(super) unison: crate::unison::UnisonClient,
+    /// Open Unison report dialog state: `(lyrics_id, selected_reason, optional_details)`.
+    pub(super) unison_report: Option<(i64, crate::unison::ReportReason, String)>,
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
@@ -911,6 +914,8 @@ pub struct App {
     glass_on: bool,
     /// The app's own title bar: the window buttons square along the top right, not in a notch.
     classic_titlebar: bool,
+    /// Keep the compact controls-only mini player visible at the bottom while Now playing is open.
+    pub(super) keep_mini_in_np: bool,
     reactive_bg: bool,
     /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
@@ -1213,39 +1218,46 @@ pub enum ResponsiveTier {
 }
 
 impl ResponsiveTier {
+    #[cfg(test)]
     pub fn of(width_pt: f32, prev: Option<Self>) -> Self {
+        Self::of_with_thresholds(width_pt, 640.0, 960.0, prev)
+    }
+
+    pub fn of_with_thresholds(width_pt: f32, compact_pt: f32, wide_pt: f32, prev: Option<Self>) -> Self {
+        const HYS: f32 = 16.0;
+        let wide_pt = wide_pt.max(compact_pt + HYS * 2.0 + 32.0);
         match prev {
             None => {
-                if width_pt < 640.0 {
+                if width_pt < compact_pt {
                     Self::Compact
-                } else if width_pt < 960.0 {
+                } else if width_pt < wide_pt {
                     Self::Medium
                 } else {
                     Self::Wide
                 }
             }
             Some(Self::Compact) => {
-                if width_pt >= 976.0 {
+                if width_pt >= wide_pt + HYS {
                     Self::Wide
-                } else if width_pt >= 656.0 {
+                } else if width_pt >= compact_pt + HYS {
                     Self::Medium
                 } else {
                     Self::Compact
                 }
             }
             Some(Self::Medium) => {
-                if width_pt < 624.0 {
+                if width_pt < compact_pt - HYS {
                     Self::Compact
-                } else if width_pt >= 976.0 {
+                } else if width_pt >= wide_pt + HYS {
                     Self::Wide
                 } else {
                     Self::Medium
                 }
             }
             Some(Self::Wide) => {
-                if width_pt < 624.0 {
+                if width_pt < compact_pt - HYS {
                     Self::Compact
-                } else if width_pt < 944.0 {
+                } else if width_pt < wide_pt - HYS {
                     Self::Medium
                 } else {
                     Self::Wide
@@ -1395,8 +1407,11 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
+        let unison = crate::unison::UnisonClient::new(backend.data_dir().to_path_buf(), backend.runtime_handle());
         let mut app = Self {
             backend,
+            unison,
+            unison_report: None,
             audio,
             ch,
             media,
@@ -1677,6 +1692,7 @@ impl App {
             flat_color: get("flat_color").as_deref().and_then(crate::preset::hex),
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: default_classic_titlebar(get("classic_titlebar").as_deref()),
+            keep_mini_in_np: get("keep_mini_in_np").is_some_and(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
             spectrum_running: false,
@@ -2845,9 +2861,15 @@ impl eframe::App for App {
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
+        let swipe_dismiss = if self.np_open && look.now_playing.cursor_swipe && self.shown_video().is_none() {
+            nowplaying::swipe_dismiss_progress(&ctx, screen.height())
+        } else {
+            0.0
+        };
+        let eff_np = (np * (1.0 - swipe_dismiss)).clamp(0.0, 1.0);
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
-        let covered = !self.fullscreen && np >= 1.0;
+        let covered = !self.fullscreen && eff_np >= 0.999;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         titlebar::sync(&ctx, layout == mini::Layout::Full);
@@ -2920,27 +2942,32 @@ impl eframe::App for App {
                 d.insert_temp(egui::Id::unique("kept-downloaded"), Arc::clone(&self.kept_downloaded_snapshot));
             });
         }
+        for msg in self.unison.drain_toasts() {
+            self.toast(msg);
+        }
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
         let hide_bar = look.chrome.hide_bar_in_np;
-        let bar_slide = if hide_bar && np > 0.001 { (self.bar_height() + 20.0) * np } else { 0.0 };
-        let bar_fade = if hide_bar && np > 0.001 { (1.0 - np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
-        let hero_hide_thumb = look.cover.hero_transition && np > 0.001 && np < 0.999 && self.shown_video().is_none();
+        let bar_slide = if hide_bar && eff_np > 0.001 { (self.bar_height() + 20.0) * eff_np } else { 0.0 };
+        let bar_fade = if hide_bar && eff_np > 0.001 { (1.0 - eff_np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
+        let hero_hide_thumb = look.cover.hero_transition && eff_np > 0.001 && eff_np < 0.999 && self.shown_video().is_none();
         shell::set_bar_transition(&ctx, bar_slide, hero_hide_thumb);
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. Unless the theme hides the bar in now playing,
         // the bar goes on a layer of its own kept just above it.
-        let over_np = (!self.fullscreen && !hide_bar && np > 0.001).then(|| {
+        let over_np = (!self.fullscreen && !hide_bar && eff_np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
         let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
         let tier = if app_style.responsive_mobile {
-            let next = ResponsiveTier::of(screen.width(), self.responsive_tier);
+            let compact_pt = shell::desktop_bar_compact_threshold(look, self.tempo_on);
+            let wide_pt = (compact_pt + 160.0).max(1080.0);
+            let next = ResponsiveTier::of_with_thresholds(screen.width(), compact_pt, wide_pt, self.responsive_tier);
             if next != ResponsiveTier::Medium {
                 self.medium_expand_override = false;
             }
@@ -2955,7 +2982,7 @@ impl eframe::App for App {
         titlebar::set_compact(&ctx, compact);
         let compact_bottom_h = if self.current().is_some() { 138.0 } else { 74.0 };
         let overlay_bar = floating && app_style.sidebar_under_bar && !compact;
-        if !self.fullscreen && !(hide_bar && np >= 0.999) && !compact {
+        if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && !compact {
             if overlay_bar {
                 // Skip `Panel::bottom("player")` so the left sidebar and page extend to
                 // `screen.bottom()` and the floating bar overlays both with frosted glass.
@@ -3152,12 +3179,12 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
-        if compact && !self.fullscreen && !(hide_bar && np >= 0.999) {
+        if compact && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);
-            let compact_slide = if hide_bar && np > 0.001 { (compact_bottom_h + 24.0) * np } else { 0.0 };
-            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, np <= 0.001, bar_light != light);
+            let compact_slide = if hide_bar && eff_np > 0.001 { (compact_bottom_h + 24.0) * eff_np } else { 0.0 };
+            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, eff_np <= 0.001, bar_light != light);
             if self.current().is_some() {
-                shell::compact_mini_bar(self, &ctx, screen, compact_slide, bar_fade, np <= 0.001, bar_light != light);
+                shell::compact_mini_bar(self, &ctx, screen, compact_slide, bar_fade, eff_np <= 0.001, bar_light != light);
             }
             theme::set_mode(&ctx, pages);
         }
@@ -3215,6 +3242,7 @@ impl eframe::App for App {
             }
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
+            nowplaying::unison_report_modal(self, &ctx);
         } else if self.cover_clip.is_some() || self.video.is_some() {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
             self.drop_cover_clip(now);
@@ -3507,6 +3535,7 @@ impl App {
         }
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
+        storage.set_string("keep_mini_in_np", b(self.keep_mini_in_np));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));

@@ -1569,6 +1569,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let busy = sorting || app.lists.loading(id) || app.lists.moving(id);
     // Kept in sync with a Spotify playlist: said by its title.
     let synced = if c.owned && !c.is_album { app.transfer.row_for_playlist(id, &app.backend.api()) } else { None };
+    let mobile_collection = app.responsive_tier() == super::ResponsiveTier::Compact;
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
@@ -1595,6 +1596,198 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let preview = is_album && !c.thumbs.is_empty();
+    if mobile_collection {
+        // Kotone mobile `ytm_collection_screen.dart` layout:
+        // Full-bleed hero artwork + smooth top/bottom vignette + centered title +
+        // centered metadata + circular Download / Save / More / Shuffle / Play row.
+        let avail_w = ui.available_width();
+        let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+        let hero_h = avail_w.clamp(220.0, 340.0);
+        let (hero_r, img_resp) = ui.allocate_exact_size(vec2(avail_w, hero_h), if editable || preview { Sense::click() } else { Sense::hover() });
+        let bg_solid = look.solid();
+        if !c.thumbs.is_empty() {
+            let hero_cr = 16.0;
+            widgets::paint_cover(ui, hero_r, &c.thumbs, hero_cr, 1.0);
+            widgets::download_veil(ui, hero_r, hero_cr, id);
+            let top_grad = Rect::from_min_max(hero_r.min, pos2(hero_r.right(), hero_r.top() + hero_h * 0.36));
+            let mid_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.45), pos2(hero_r.right(), hero_r.top() + hero_h * 0.84));
+            let bot_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.84), hero_r.max);
+            super::shell::smooth_vgradient(ui.painter(), top_grad, theme::shade(0.36), Color32::TRANSPARENT);
+            super::shell::smooth_vgradient(ui.painter(), mid_grad, Color32::TRANSPARENT, theme::with_alpha(bg_solid, 0.78));
+            super::shell::smooth_vgradient(ui.painter(), bot_grad, theme::with_alpha(bg_solid, 0.78), bg_solid);
+            if editable {
+                if img_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    acts.push(Action::EditPlaylist);
+                }
+            } else if preview && img_resp.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                acts.push(Action::PreviewAlbumCover(c.thumbs.clone()));
+            }
+        }
+        // Centered title overlaid near the bottom edge of the hero artwork.
+        let title_font = theme::bold(23.0);
+        let title_g = widgets::galley_wrapped(ui, &c.title, title_font, theme::text(), (avail_w - 32.0).max(120.0), 2);
+        let title_pos = pos2(hero_r.center().x - title_g.size().x / 2.0, hero_r.bottom() - title_g.size().y - 8.0);
+        ui.painter().galley(title_pos, title_g, theme::text());
+
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            // Centered clickable artists + kind + count/duration.
+            let byline = c.byline();
+            if !byline.is_empty() {
+                let by_font = theme::semibold(14.0);
+                let by_w = ui.painter().layout_no_wrap(byline.clone(), by_font.clone(), theme::text()).size().x.min(avail_w - 24.0);
+                let (r, _) = ui.allocate_exact_size(vec2(by_w.max(20.0), 20.0), Sense::hover());
+                widgets::linked_text(ui, r.min, &byline, &c.artists, by_font, theme::text(), r.width(), acts);
+            }
+            let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
+            let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
+            let meta_line = if total_seconds > 0 {
+                format!("{kind} • {} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))
+            } else {
+                format!("{kind} • {}", c.item_count(tracks.len() as u64))
+            };
+            ui.label(RichText::new(meta_line).font(theme::regular(12.5)).color(theme::text_dim()));
+            if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                ui.add_space(4.0);
+                let trimmed = d.trim();
+                let (body, credit) = widgets::split_credit(trimmed);
+                let g = widgets::galley_wrapped(ui, body, theme::regular(12.5), theme::text_dim(), (avail_w - 32.0).max(120.0), 2);
+                ui.label(g.clone());
+                if (widgets::is_elided(&g, body) || !credit.is_empty()) && more_link(ui, crate::tr!("player-more")) {
+                    acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
+                }
+            }
+        });
+
+        ui.add_space(14.0);
+        // Mobile circular action bar: left [Download] [Save] [More] ... right [Shuffle] [Big Play].
+        let row_h = 56.0;
+        let (bar_r, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
+        let cy = bar_r.center().y;
+        let circle_btn = |ui: &mut Ui, center: egui::Pos2, diam: f32, glyph: char, icon_sz: f32, bg: Color32, fg: Color32, label: &str, key: &str| -> egui::Response {
+            let r = Rect::from_center_size(center, Vec2::splat(diam));
+            let resp = widgets::named(ui.interact(r, ui.scope_id().with(("mob-col", key)), Sense::click()), label)
+                .on_hover_text(label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+            let press = if resp.is_pointer_button_down_on() { 0.92 } else { 1.0 + 0.04 * h };
+            ui.painter().circle_filled(center, (diam * 0.5) * press, bg);
+            widgets::icon_at(ui, center, glyph, icon_sz, fg);
+            resp
+        };
+
+        let mut lx = bar_r.left() + 25.0;
+        // Download circular button
+        if let Some((.., true)) = run {
+            circle_btn(ui, pos2(lx, cy), 46.0, icon::X, 19.0, theme::glass(0.12), theme::text_dim(), crate::tr!("ui-stopping"), "dl-stop");
+            lx += 56.0;
+        } else if let Some((done, total, _)) = run {
+            if circle_btn(ui, pos2(lx, cy), 46.0, icon::X, 19.0, theme::glass(0.16), theme::text(), &tr!("ui-download-progress", done = done, total = total), "dl-prog").clicked() {
+                acts.push(Action::CancelDownload(id.to_owned()));
+            }
+            lx += 56.0;
+        } else if downloaded {
+            let green = Color32::from_rgb(0x4A, 0xDE, 0x80);
+            circle_btn(ui, pos2(lx, cy), 46.0, icon::CHECK, 20.0, theme::glass(0.12), green, crate::tr!("ui-downloaded"), "dl-done");
+            lx += 56.0;
+        } else if !tracks.is_empty() {
+            if circle_btn(ui, pos2(lx, cy), 46.0, icon::DOWNLOAD, 20.0, theme::glass(0.12), theme::text(), crate::tr!("settings-download"), "dl").clicked() {
+                acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone())));
+            }
+            lx += 56.0;
+        }
+        // Save to library circular button (when applicable)
+        let auto = matches!(id, "LM" | "SE");
+        if app.logged_in && !auto {
+            let saved = app.library.as_ref().is_some_and(|l| {
+                let cards = if is_album { &l.albums } else { &l.playlists };
+                cards.iter().any(|card| card.target == target)
+            });
+            let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
+            if let Some(save_id) = save_id {
+                let lbl = if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") };
+                if circle_btn(ui, pos2(lx, cy), 46.0, if saved { icon::CHECK } else { icon::LIST_PLUS }, 19.0, theme::glass(0.12), theme::text(), lbl, "save").clicked() {
+                    acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
+                }
+                lx += 56.0;
+            }
+        }
+        // More ⋯ circular button with full popup menu
+        let own = app.logged_in && !auto && !is_album && c.owned;
+        let in_sidebar = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == target));
+        let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
+        let more_resp = circle_btn(ui, pos2(lx, cy), 46.0, icon::ELLIPSIS_VERTICAL, 19.0, theme::glass(0.12), theme::text(), crate::tr!("ui-more-options"), "more");
+        widgets::menu_popup(&more_resp).show(|ui| {
+            widgets::menu_body(ui, 196.0);
+            if !tracks.is_empty() {
+                if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
+                    acts.push(Action::QueueCollection(target.clone(), true));
+                }
+                if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
+                    acts.push(Action::QueueCollection(target.clone(), false));
+                }
+                if let Some(first) = tracks.first()
+                    && widgets::menu_action(ui, Some(icon::RADIO), crate::tr!("ui-radio"))
+                {
+                    acts.push(radio(first, &c.mix));
+                }
+            }
+            if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
+                acts.push(Action::Share(target.clone()));
+            }
+            if (crate::downloads::has_list_folder(id) || crate::downloads::any_listed(tracks))
+                && widgets::menu_action(ui, Some(icon::FOLDER_OPEN), tr!("widget-show-in-folder"))
+            {
+                crate::downloads::show_list(id, tracks);
+            }
+            if let Some(kept) = kept
+                && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
+            {
+                acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
+            }
+            if let Some(hidden) = hidden
+                && widgets::menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") })
+            {
+                acts.push(Action::HideInSidebar(id.to_owned(), !hidden));
+            }
+            if own {
+                if widgets::menu_action(ui, Some(icon::SETTINGS), crate::tr!("ui-edit")) { acts.push(Action::EditPlaylist); }
+                if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-delete")) { acts.push(Action::DeletePlaylist); }
+            }
+        });
+
+        // Right: Shuffle (46pt) + Big Play (54pt)
+        if !tracks.is_empty() {
+            let play_cx = bar_r.right() - 29.0;
+            let shuf_cx = play_cx - 60.0;
+            if circle_btn(ui, pos2(shuf_cx, cy), 46.0, icon::SHUFFLE, 20.0, theme::glass(0.12), theme::text(), crate::tr!("ui-shuffle"), "shuffle").clicked() {
+                acts.push(Action::Shuffle(tracks.clone()));
+            }
+            let active_playing = widgets::active_state(ui, &target) == Some(true);
+            if circle_btn(
+                ui,
+                pos2(play_cx, cy),
+                54.0,
+                if active_playing { icon::PAUSE } else { icon::PLAY },
+                24.0,
+                theme::text(),
+                theme::on_text(),
+                if active_playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") },
+                "play",
+            ).clicked()
+            {
+                if widgets::active_state(ui, &target).is_some() {
+                    acts.push(Action::TogglePlay);
+                } else {
+                    acts.push(Action::Play(tracks.clone(), 0));
+                }
+            }
+        }
+        ui.add_space(10.0);
+        let div_r = ui.allocate_exact_size(vec2(avail_w, 1.0), Sense::hover()).0;
+        ui.painter().hline(div_r.x_range(), div_r.center().y, egui::Stroke::new(1.0, theme::glass(0.10)));
+        ui.add_space(8.0);
+    } else {
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
@@ -1787,7 +1980,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         });
     });
-    ui.add_space(26.0);
+    }
+    ui.add_space(if mobile_collection { 8.0 } else { 26.0 });
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.
@@ -3939,6 +4133,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.classic_titlebar, tr!("settings-classic-title-bar"));
             });
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-keep-mini-in-np"), Some(tr!("settings-keep-mini-in-np-desc")), |ui| {
+            toggle(ui, &mut app.keep_mini_in_np, tr!("settings-keep-mini-in-np"));
+        });
         divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));

@@ -3982,6 +3982,10 @@ impl Backend {
         &self.data_dir
     }
 
+    pub fn runtime_handle(&self) -> tokio::runtime::Handle {
+        self.rt.handle().clone()
+    }
+
     /// What a prefetch is opened for: High quality, then the backup stream. Changed while
     /// one is under way, it's dropped (`set_high_quality`, `set_backup_stream`).
     fn stream_settings(&self) -> StreamSettings {

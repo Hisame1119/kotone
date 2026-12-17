@@ -263,6 +263,17 @@ pub struct UnisonCredit {
     pub video_id: String,
     /// `submitter.displayName` and `submitter.keyId`.
     pub submitter: Option<(String, String)>,
+    /// Unison numeric lyrics ID (`data.id`) used for voting and issue reporting.
+    #[serde(default)]
+    pub lyrics_id: Option<i64>,
+    #[serde(default)]
+    pub score: Option<i32>,
+    #[serde(default)]
+    pub vote_count: Option<i32>,
+    #[serde(default)]
+    pub user_vote: Option<i8>,
+    #[serde(default)]
+    pub confidence: Option<String>,
 }
 
 impl UnisonCredit {
@@ -334,7 +345,15 @@ impl LyricsSet {
     /// linked to `video_id`'s page there: who submitted them comes with the next fresh look.
     pub fn credit_unison(&mut self, video_id: &str) {
         for l in self.sources.iter_mut().filter(|l| l.provider.is_unison() && l.unison.is_none()) {
-            l.unison = Some(UnisonCredit { video_id: video_id.to_owned(), submitter: None });
+            l.unison = Some(UnisonCredit {
+                video_id: video_id.to_owned(),
+                submitter: None,
+                lyrics_id: None,
+                score: None,
+                vote_count: None,
+                user_vote: None,
+                confidence: None,
+            });
         }
     }
 }
@@ -1547,9 +1566,19 @@ fn from_unison(data: &Value, video_id: &str, dur_ms: i32) -> Vec<Lyrics> {
     };
     let s = |v: &Value| v.as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let sub = &data["submitter"];
+    let user_vote = data["userVote"].as_i64().and_then(|v| match v {
+        1 => Some(1i8),
+        -1 => Some(-1i8),
+        _ => None,
+    });
     let credit = UnisonCredit {
         video_id: s(&data["videoId"]).unwrap_or_else(|| video_id.to_owned()),
         submitter: s(&sub["displayName"]).zip(s(&sub["keyId"])),
+        lyrics_id: data["id"].as_i64(),
+        score: data["score"].as_i64().map(|v| v as i32),
+        vote_count: data["voteCount"].as_i64().map(|v| v as i32),
+        user_vote,
+        confidence: s(&data["confidence"]),
     };
     lyrics.into_iter().map(|l| Lyrics { unison: Some(credit.clone()), ..l }).collect()
 }
@@ -3013,10 +3042,10 @@ Two");
     #[test]
     fn unison_lyrics_saved_without_a_credit_credit_unison_alone() {
         let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
-        let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())) };
+        let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())), lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None };
         let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)], ..Default::default() };
         set.credit_unison("v");
-        assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None }));
+        assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None }));
         // One that has its credit keeps it, and other sources get none.
         assert_eq!((set.sources[1].unison.as_ref(), set.sources[2].unison.as_ref()), (Some(&had), None));
     }
@@ -3034,7 +3063,7 @@ Two");
         // No submitter or video id: Unison alone, linked to the song asked for.
         let bare = serde_json::json!({ "format": "plain", "lyrics": "la la" });
         let c = from_unison(&bare, "asked", 0)[0].unison.clone().unwrap();
-        assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None });
+        assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None, lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None });
     }
 
     #[test]

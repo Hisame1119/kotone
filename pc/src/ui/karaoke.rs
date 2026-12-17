@@ -1493,6 +1493,9 @@ pub struct Out {
     pub active_h: f32,
     /// Something was copied from a line's right-click menu.
     pub copied: Option<Copied>,
+    /// Screen-space Y position directly below the last laid-out lyric/credit block so
+    /// Now Playing can draw the interactive Unison voting/request card in the scroll flow.
+    pub footer_top: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2330,7 +2333,9 @@ impl View {
         self.word_scratch = word_scratch;
         self.active_scratch = active;
         self.menu_open = menu_open;
-        Out { seek, animating, user_scrolling: user, active_h, copied }
+        let content_end = layout.blocks.last().map_or(0.0, |b| b.top + b.height);
+        let footer_top = rect.top() + layout.pad_top + content_end - self.scroll_top + 16.0;
+        Out { seek, animating, user_scrolling: user, active_h, copied, footer_top }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -2395,7 +2400,7 @@ impl View {
         let content = y;
         let trailing = blocks.last().filter(|b| b.credits.is_some()).map_or(0.0, |b| b.height) + last_h / 2.0;
         let want = last_centre.map_or(view_h, |c| c + view_h * (1.0 - cfg.target_ratio));
-        let pad_bottom = (want - content).max(view_h - content).max(view_h * (1.0 - cfg.target_ratio) - trailing).max(0.0);
+        let pad_bottom = (want - content).max(view_h - content).max(view_h * (1.0 - cfg.target_ratio) - trailing).max(200.0);
         let richsync = lyrics.sync == Sync::Word;
         let same_song = self.layout.as_ref().is_some_and(|l| l.blocks.len() == blocks.len() && self.states.len() == blocks.len() && l.richsync == richsync && same_lines(l, &blocks));
         if same_song {

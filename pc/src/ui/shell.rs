@@ -1971,12 +1971,54 @@ fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
 
 // ------------------------------------------------------------------ player bar
 
+/// Baseline title width shown by PC 0.2.0's floating bar (`840 * 0.3 - 110`).
+/// When the desktop bar can no longer keep this title width (with time preserved),
+/// responsive mode switches to the mobile layout (`ResponsiveTier::Compact`).
+pub const BASELINE_TITLE_W: f32 = 142.0;
+
+/// Minimum window width (logical points) at which the desktop floating player bar can
+/// still keep [`BASELINE_TITLE_W`] beside the thumbnail (with elapsed/total time visible
+/// and without folding desktop controls). Below this width, Kotone switches to mobile mode.
+pub fn desktop_bar_compact_threshold(look: &crate::preset::Preset, tempo_on: bool) -> f32 {
+    let chrome = &look.chrome;
+    let [mx, _] = chrome.bar_margin;
+    let [pad_x, _] = chrome.bar_pad.unwrap_or([16.0, 6.0]);
+    let bar_scale = chrome.icon_scale.clamp(0.75, 1.5);
+    let spread = [chrome.transport_gap.clamp(0.7, 1.5), bar_scale * chrome.transport_scale.clamp(0.75, 1.5)];
+    let art_side = chrome.thumb_px.unwrap_or(chrome.bar_height - 26.0).clamp(28.0, 64.0);
+    let left_transport = 130.0 + chrome.transport_shift;
+    let cover_least = left_transport + transport_half(true, 0, spread) + 10.0 + art_side / 2.0;
+    let song_x = cover_least + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
+    let song_tail = if chrome.hide_dislike { 80.0 } else { 116.0 };
+    let speed_w = if tempo_on { 40.0 } else { 0.0 };
+    let right_w = bar_right_buttons(0) + speed_w + 40.0 + 76.0; // right btns + vol icon + time reserve
+    let needed_row = song_x + BASELINE_TITLE_W + song_tail + right_w;
+    (needed_row + pad_x * 2.0 + mx * 2.0).clamp(760.0, 1020.0)
+}
+
 /// Where the floating bar is in its panel, `slot`: narrower than it in some themes.
 pub fn floating_rect(look: &crate::preset::Preset, slot: Rect) -> Rect {
     match look.chrome.bar_max_px {
         Some(w) if slot.width() > w => Rect::from_center_size(slot.center(), vec2(w, slot.height())),
         _ => slot,
     }
+}
+
+/// Responsive floating bar rect: in `sidebar_under_bar` mode on wide screens with an
+/// expanded sidebar, aligns the floating bar's left edge with the sidebar's right edge
+/// (symmetrically centered, e.g. `1920 - 2*256 = 1408pt` at FHD) so the title has ample room.
+pub fn responsive_floating_rect(look: &crate::preset::Preset, slot: Rect, screen: Rect, sidebar_w: f32, rail: bool) -> Rect {
+    if !look.app.sidebar_under_bar {
+        return floating_rect(look, slot);
+    }
+    let max_cap = look.chrome.bar_max_px.unwrap_or(slot.width());
+    let desired_w = if !rail && sidebar_w > 0.0 && screen.width() >= sidebar_w * 2.0 + 880.0 {
+        (screen.width() - sidebar_w * 2.0).min(max_cap)
+    } else {
+        slot.width().min(max_cap)
+    };
+    let w = desired_w.min(slot.width()).max(200.0);
+    Rect::from_center_size(slot.center(), vec2(w, slot.height()))
 }
 
 /// Where the player bar's thumbnail sits at rest (un-slid) and its corner radius,
@@ -1996,7 +2038,14 @@ pub(super) fn set_bar_transition(ctx: &egui::Context, slide_y: f32, hero_hide_th
 /// The floating bar, over the page. `slot`: its panel.
 pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let look = app.look();
-    let r = floating_rect(look, slot);
+    let r = if look.app.sidebar_under_bar {
+        let screen = ui.ctx().content_rect();
+        let rail = is_rail(app);
+        let sw = sidebar_w(app, ui.ctx());
+        responsive_floating_rect(look, slot, screen, sw, rail)
+    } else {
+        floating_rect(look, slot)
+    };
     let radius = look.chrome.bar_radius.min(r.height() / 2.0);
     // Takes hover from the page under it while letting clicks reach `player_bar`'s `bar-np`.
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::hover());
@@ -2140,7 +2189,45 @@ pub fn compact_mini_bar(
             if sync_visuals {
                 ui.style_mut().visuals = ctx.global_style().visuals.clone();
             }
-            let bar_click = ui.interact(r, ui.scope_id().with("compact-bar-np"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let bar_drag_id = ui.scope_id().with("compact-bar-drag");
+            let bar_click = ui.interact(r, ui.scope_id().with("compact-bar-np"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            // Full swipe support on the mobile mini bar:
+            // - Swipe UP opens Now Playing
+            // - Swipe LEFT / RIGHT skips to Next / Previous track (matching mobile `mini_player.dart`)
+            let mut swipe_dx = ui.data(|d| d.get_temp::<f32>(bar_drag_id)).unwrap_or(0.0);
+            let mut swipe_dy = ui.data(|d| d.get_temp::<f32>(bar_drag_id.with("y"))).unwrap_or(0.0);
+            if bar_click.dragged_by(egui::PointerButton::Primary) {
+                let d = ui.input(|i| i.pointer.delta());
+                swipe_dx += d.x;
+                swipe_dy += d.y;
+                ui.data_mut(|data| {
+                    data.insert_temp(bar_drag_id, swipe_dx);
+                    data.insert_temp(bar_drag_id.with("y"), swipe_dy);
+                });
+            } else if bar_click.drag_stopped_by(egui::PointerButton::Primary) {
+                if swipe_dy <= -28.0 && swipe_dy.abs() > swipe_dx.abs() {
+                    app.actions.push(Action::OpenNowPlaying(true));
+                } else if swipe_dx <= -42.0 && swipe_dx.abs() > swipe_dy.abs() {
+                    app.next();
+                } else if swipe_dx >= 42.0 && swipe_dx.abs() > swipe_dy.abs() {
+                    app.prev();
+                }
+                swipe_dx = 0.0;
+                swipe_dy = 0.0;
+                ui.data_mut(|data| {
+                    data.insert_temp(bar_drag_id, 0.0f32);
+                    data.insert_temp(bar_drag_id.with("y"), 0.0f32);
+                });
+            } else if swipe_dx.abs() > 0.1 || swipe_dy.abs() > 0.1 {
+                swipe_dx = 0.0;
+                swipe_dy = 0.0;
+                ui.data_mut(|data| {
+                    data.insert_temp(bar_drag_id, 0.0f32);
+                    data.insert_temp(bar_drag_id.with("y"), 0.0f32);
+                });
+            }
+            let visual_dx = if swipe_dx.abs() > swipe_dy.abs() { swipe_dx.clamp(-64.0, 64.0) } else { 0.0 };
+            let visual_fade = (1.0 - (visual_dx.abs() / 120.0) * 0.65).clamp(0.35, 1.0);
             let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([4.0, 20.0, 0.44]);
             widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
             let flat = flat_bar_color(app);
@@ -2171,11 +2258,11 @@ pub fn compact_mini_bar(
             // Left 42x42 thumbnail (recorded for hero transition).
             let thumb_r = 8.0;
             let art_rest = Rect::from_center_size(pos2(rest_rect.left() + 8.0 + 21.0, rest_rect.center().y), Vec2::splat(42.0));
-            let art = art_rest.translate(vec2(0.0, slide_y));
+            let art = art_rest.translate(vec2(visual_dx, slide_y));
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique("bar-art-hero-rect"), (art_rest, thumb_r)));
             let hero_hide_thumb = ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("bar-hero-hide-thumb"))).unwrap_or(false);
             if !hero_hide_thumb {
-                paint_cover(ui, art, &track.thumbs, thumb_r, 1.0);
+                paint_cover(ui, art, &track.thumbs, thumb_r, visual_fade);
             }
 
             // Right: Play/Pause + Next buttons.
@@ -2206,21 +2293,306 @@ pub fn compact_mini_bar(
                 app.next();
             }
 
-            // Middle: Title + Artist.
-            let text_left = art.right() + 10.0;
+            // Middle: Title + Artist (slides & fades with horizontal swipe, clipped before buttons).
+            let text_left = art_rest.right() + 10.0;
             let text_w = (play_rect.left() - 8.0 - text_left).max(40.0);
-            let title_g = widgets::galley(ui, &track.title, theme::semibold(13.5), theme::text(), text_w);
+            let text_clip = Rect::from_min_max(pos2(text_left, r.top()), pos2(play_rect.left() - 6.0, r.bottom()));
+            let tp = ui.painter().with_clip_rect(text_clip);
+            let title_c = theme::text().gamma_multiply(visual_fade);
+            let dim_c = theme::text_dim().gamma_multiply(visual_fade);
+            let title_g = widgets::galley(ui, &track.title, theme::semibold(13.5), title_c, text_w);
             let artist_line = track.artist_line();
-            let sub_g = widgets::galley(ui, &artist_line, theme::regular(11.5), theme::text_dim(), text_w);
+            let sub_g = widgets::galley(ui, &artist_line, theme::regular(11.5), dim_c, text_w);
             let total_h = title_g.size().y + sub_g.size().y + 1.0;
             let ty = r.center().y - total_h / 2.0;
-            ui.painter().galley(pos2(text_left, ty), title_g, theme::text());
-            ui.painter().galley(pos2(text_left, ty + 17.0), sub_g, theme::text_dim());
+            tp.galley(pos2(text_left + visual_dx, ty), title_g, title_c);
+            tp.galley(pos2(text_left + visual_dx, ty + 17.0), sub_g, dim_c);
 
             if bar_click.clicked() && !play_resp.clicked() && !next_resp.clicked() {
                 app.actions.push(Action::OpenNowPlaying(!app.np_open));
             }
         });
+}
+
+/// Height reserved at the bottom of Now Playing when the controls-only mini bar is pinned
+/// (or always in responsive mode so the volume bar keeps stable clearance for it).
+pub const NP_MINI_BAR_CLEARANCE: f32 = 76.0;
+
+/// Controls-only floating mini player (no thumbnail, no title/artist) shown at the bottom of
+/// Now Playing: pinned when `app.keep_mini_in_np` is enabled, or smoothly revealed when the
+/// pointer approaches the bottom edge of the window.
+/// Returns `(reveal_0_to_1, current_bar_rect)` so Now Playing can exclude it from swipes/idle.
+pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, open_t: f32) -> (f32, Rect) {
+    const BAR_H: f32 = 58.0;
+    const BOTTOM_MARGIN: f32 = 12.0;
+    const TRIGGER_H: f32 = 30.0;
+    let Some(track) = app.current().cloned() else {
+        return (0.0, Rect::NOTHING);
+    };
+    let bar_w = (screen.width() - 32.0).clamp(260.0, 760.0);
+    let rest_rect = Rect::from_min_size(
+        pos2(screen.center().x - bar_w / 2.0, screen.bottom() - BOTTOM_MARGIN - BAR_H),
+        vec2(bar_w, BAR_H),
+    );
+
+    let state_id = egui::Id::unique("np-hover-mini-state");
+    let drag_id = egui::Id::unique("np-hover-mini-drag");
+    let was_open = ctx.data(|d| d.get_temp::<bool>(state_id)).unwrap_or(false);
+    let was_drag = ctx.data(|d| d.get_temp::<bool>(drag_id)).unwrap_or(false);
+    let ptr = ctx.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.latest_pos()));
+    let down = ctx.input(|i| i.pointer.any_down());
+    let trigger_zone = Rect::from_min_max(pos2(screen.left(), screen.bottom() - TRIGGER_H), screen.max);
+    let keep_zone = rest_rect.expand2(vec2(18.0, 22.0));
+    let want_open = open_t >= 0.92
+        && (app.keep_mini_in_np
+            || ptr.is_some_and(|p| trigger_zone.contains(p) || (was_open && keep_zone.contains(p)))
+            || (was_drag && down)
+            || (was_open && egui::Popup::is_any_open(ctx)));
+    ctx.data_mut(|d| d.insert_temp(state_id, want_open));
+    let reveal = theme::anim_bool(ctx, state_id.with("a"), want_open, 0.20) * open_t;
+    if reveal <= 0.01 {
+        ctx.data_mut(|d| d.insert_temp(drag_id, false));
+        return (0.0, Rect::NOTHING);
+    }
+
+    let slide_y = (BAR_H + BOTTOM_MARGIN + 12.0) * (1.0 - reveal);
+    let r = rest_rect.translate(vec2(0.0, slide_y));
+    let look = app.look();
+    let radius = look.chrome.bar_radius.min(BAR_H * 0.5);
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("np-hover-mini-bar"));
+    ctx.set_sublayer(super::nowplaying::layer(), layer);
+
+    let mut dragging_now = false;
+    egui::Area::new(layer.id)
+        .order(layer.order)
+        .constrain(false)
+        .fixed_pos(r.min)
+        .interactable(reveal > 0.25)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(screen);
+            ui.multiply_opacity(reveal);
+            ui.allocate_rect(r, Sense::hover());
+
+            let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([6.0, 24.0, 0.46]);
+            widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa * reveal);
+            let flat = flat_bar_color(app);
+            let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light() && flat.is_none());
+            if let Some(g) = glass {
+                crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: reveal, fade: 0.0 });
+            }
+            let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
+            let fill = if glass.is_some() { bar_fill(flat, look, bar_alpha) } else { bar_fill(flat, look, (bar_alpha + 0.14).min(0.96)) };
+            ui.painter().rect_filled(r, radius, fill);
+            let edge = look.chrome.bar_border_alpha.unwrap_or(0.16);
+            ui.painter().rect_stroke(r, radius, egui::Stroke::new(1.0, Color32::from_white_alpha((edge * 255.0) as u8)), egui::StrokeKind::Inside);
+
+            // Top progress hairline (interactive seek + hover time tooltip).
+            let status = app.audio.status.clone();
+            let total = status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|d| d as f32)).unwrap_or(0.0);
+            let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+            let track_r = Rect::from_min_max(pos2(r.left() + radius.max(12.0), r.top() + 1.0), pos2(r.right() - radius.max(12.0), r.top() + 4.0));
+            let hit_r = Rect::from_min_max(pos2(track_r.left(), r.top() - 4.0), pos2(track_r.right(), r.top() + 12.0));
+            let seek_resp = ui.interact(hit_r, ui.scope_id().with("np-mini-seek"), Sense::click_and_drag());
+            let seek_resp = if total > 0.0 { seek_resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { seek_resp };
+            let sh = theme::anim_bool(ctx, seek_resp.id.with("h"), seek_resp.hovered() || seek_resp.dragged(), 0.12);
+            let bar_h = egui::lerp(2.5..=4.5, sh);
+            let line = Rect::from_min_size(pos2(track_r.left(), r.top() + 1.0), vec2(track_r.width(), bar_h));
+            ui.painter().rect_filled(line, bar_h * 0.5, Color32::from_white_alpha(46));
+            let accent = app.accent_color();
+            if total > 0.0 {
+                let frac = (pos / total).clamp(0.0, 1.0);
+                let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, bar_h));
+                ui.painter().rect_filled(filled, bar_h * 0.5, accent);
+                if sh > 0.05 {
+                    ui.painter().circle_filled(pos2(filled.right(), line.center().y), 4.5 * sh, accent);
+                }
+                if let Some(p) = seek_resp.interact_pointer_pos() {
+                    let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+                    if seek_resp.dragged_by(egui::PointerButton::Primary) {
+                        app.seek_drag = Some(t);
+                        dragging_now = true;
+                    }
+                    if seek_resp.drag_stopped_by(egui::PointerButton::Primary) || seek_resp.clicked() {
+                        app.seek_drag = None;
+                        app.actions.push(Action::Seek(t));
+                    }
+                }
+                if let Some(p) = seek_resp.hover_pos() {
+                    let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+                    let tip = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(11.5), Color32::WHITE);
+                    let bg = widgets::keep_in_window(ui, Rect::from_center_size(pos2(p.x, r.top() - 16.0), tip.size() + vec2(10.0, 6.0)));
+                    let over = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("np-mini-tip")));
+                    over.rect_filled(bg, 6.0, theme::shade(0.8));
+                    over.galley(bg.min + vec2(5.0, 3.0), tip, Color32::WHITE);
+                }
+            }
+
+            let row = Rect::from_min_max(pos2(r.left() + 14.0, r.top() + 5.0), pos2(r.right() - 14.0, r.bottom() - 2.0));
+            let cy = row.center().y;
+            let wide_enough = row.width() >= 420.0;
+            let show_time = total > 0.0 && row.width() >= 540.0;
+            let show_vol = row.width() >= 470.0;
+            let show_mini_btn = row.width() >= 510.0;
+            let compact_mode = app.responsive_tier() == super::ResponsiveTier::Compact;
+
+            // Left: Transport (Shuffle / Prev / Play-Pause / Next / Repeat)
+            let mut lx = row.left();
+            let left_btn = |ui: &mut Ui, lx: &mut f32, glyph: char, sz: f32, name: &str, active: bool| -> bool {
+                let br = Rect::from_center_size(pos2(*lx + 17.0, cy), Vec2::splat(34.0));
+                *lx += 36.0;
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
+                let resp = icon_button(&mut child, glyph, sz, name, active);
+                if active {
+                    ui.painter().circle_filled(pos2(br.center().x, br.bottom() - 1.0), 2.0, accent);
+                }
+                resp.clicked()
+            };
+            if wide_enough && left_btn(ui, &mut lx, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+                app.toggle_shuffle();
+            }
+            if left_btn(ui, &mut lx, icon::SKIP_BACK, 19.0, crate::tr!("ui-previous"), false) {
+                app.prev();
+            }
+            let play_c = pos2(lx + 20.0, cy);
+            lx += 42.0;
+            let play_r = Rect::from_center_size(play_c, Vec2::splat(38.0));
+            let playing = app.playing();
+            let presp = named(ui.interact(play_r, ui.scope_id().with("np-mini-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") })
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let ph = theme::anim_bool(ctx, presp.id.with("h"), presp.hovered(), 0.14);
+            ui.painter().circle_filled(play_c, 18.0 * (1.0 + 0.06 * ph), Color32::WHITE);
+            let gc = Color32::from_gray(16);
+            if app.buffering {
+                let a = now as f32 * 6.0;
+                ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
+                    (0..16).map(|i| { let ang = a + i as f32 * 0.25; play_c + vec2(ang.cos(), ang.sin()) * 7.5 }).collect(),
+                    egui::epaint::PathStroke::new(2.0, gc),
+                )));
+                ctx.request_repaint_after(std::time::Duration::from_millis(33));
+            } else if playing {
+                widgets::pause_bars(ui, play_c, 7.0, gc);
+            } else {
+                widgets::play_triangle(ui, play_c, 7.5, gc);
+            }
+            if presp.clicked() {
+                app.toggle();
+            }
+            if left_btn(ui, &mut lx, icon::SKIP_FORWARD, 19.0, crate::tr!("ui-next"), false) {
+                app.next();
+            }
+            let (rep_glyph, rep_on) = match app.queue.repeat {
+                Repeat::Off => (icon::REPEAT, false),
+                Repeat::All => (icon::REPEAT, true),
+                Repeat::One => (icon::REPEAT_1, true),
+            };
+            if wide_enough && left_btn(ui, &mut lx, rep_glyph, 16.0, crate::tr!("ui-repeat"), rep_on) {
+                app.queue.repeat = app.queue.repeat.next();
+            }
+
+            // Right-to-left: Close, Mini, Tool toggles (Lyrics/Queue/Related[/Comments]), Volume, Time
+            let mut rx = row.right();
+            let mut right_btn = |ui: &mut Ui, glyph: char, sz: f32, name: &str, active: bool| -> egui::Response {
+                let br = Rect::from_center_size(pos2(rx - 17.0, cy), Vec2::splat(34.0));
+                rx -= 36.0;
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
+                let resp = icon_button(&mut child, glyph, sz, name, active);
+                if active {
+                    ui.painter().circle_filled(pos2(br.center().x, br.bottom() - 1.0), 2.0, accent);
+                }
+                resp
+            };
+            if right_btn(ui, icon::CHEVRON_DOWN, 18.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+                app.np_open = false;
+                if app.fullscreen {
+                    app.set_fullscreen(ctx, false);
+                }
+            }
+            if show_mini_btn && right_btn(ui, icon::PICTURE_IN_PICTURE, 16.5, crate::tr!("ui-mini-shortcut"), false).clicked() {
+                app.actions.push(Action::Mini(true));
+            }
+            let cur_tab = if compact_mode { app.compact_np_tab } else { app.np_tab };
+            let toggle_tab = |app: &mut App, tab: NpTab| {
+                if compact_mode {
+                    app.compact_np_tab = if app.compact_np_tab == tab { NpTab::Art } else { tab };
+                } else {
+                    app.np_tab = if app.np_tab == tab { NpTab::Art } else { tab };
+                }
+            };
+            if app.show_comments && row.width() >= 560.0 && right_btn(ui, icon::USERS, 16.5, crate::tr!("player-comments"), cur_tab == NpTab::Comments).clicked() {
+                toggle_tab(app, NpTab::Comments);
+            }
+            if right_btn(ui, icon::SPARKLES, 16.5, crate::tr!("player-related"), cur_tab == NpTab::Related).clicked() {
+                toggle_tab(app, NpTab::Related);
+            }
+            if right_btn(ui, icon::LIST_MUSIC, 16.5, crate::tr!("ui-up-next"), cur_tab == NpTab::UpNext).clicked() {
+                toggle_tab(app, NpTab::UpNext);
+            }
+            let lyrics_active = cur_tab == NpTab::Lyrics && !app.no_lyrics();
+            if right_btn(ui, icon::MIC_VOCAL, 16.5, crate::tr!("settings-lyrics"), lyrics_active).clicked() {
+                toggle_tab(app, NpTab::Lyrics);
+            }
+
+            // Volume icon + inline hover slider (tucks time away when overlapping).
+            let mut vol_a = 0.0f32;
+            let vol_right_anchor = rx;
+            if show_vol {
+                let vol = app.audio.volume();
+                let vi = Rect::from_center_size(pos2(rx - 17.0, cy), Vec2::splat(32.0));
+                rx -= 36.0;
+                let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
+                let mresp = named(ui.interact(vi, ui.scope_id().with("np-mini-mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                icon_at(ui, vi.center(), vglyph, 17.0, if mresp.hovered() { Color32::WHITE } else { Color32::from_white_alpha(185) });
+                if mresp.clicked() {
+                    super::mini::toggle_mute(app, ui);
+                }
+                const SLIDER_W: f32 = 82.0;
+                let pop_id = ui.scope_id().with("np-mini-vol");
+                let full_s = Rect::from_min_max(pos2(vi.left() - 6.0 - SLIDER_W, cy - 10.0), pos2(vi.left() - 6.0, cy + 10.0));
+                let vol_was = ui.data(|d| d.get_temp::<bool>(pop_id).unwrap_or(false));
+                let vol_drag = ui.data(|d| d.get_temp::<bool>(pop_id.with("d"))).unwrap_or(false);
+                let vol_keep = ctx.pointer_hover_pos().is_some_and(|p| full_s.union(vi).expand(6.0).contains(p)) || (vol_drag && down);
+                let vol_open = mresp.hovered() || (vol_was && vol_keep);
+                ui.data_mut(|d| d.insert_temp(pop_id, vol_open));
+                vol_a = theme::anim_bool(ctx, pop_id.with("a"), vol_open, 0.16);
+                let mut vdrag_now = false;
+                if vol_a > 0.01 {
+                    let cur_w = SLIDER_W * vol_a;
+                    let clip = Rect::from_min_max(pos2(vi.left() - 6.0 - cur_w - 6.0, cy - 16.0), pos2(vi.left() - 2.0, cy + 16.0));
+                    let slid = full_s.translate(vec2(SLIDER_W * (1.0 - vol_a), 0.0));
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(slid));
+                    child.set_clip_rect(clip.intersect(ui.clip_rect()));
+                    child.multiply_opacity(vol_a);
+                    let sresp = volume_slider(app, &mut child, slid, "np-mini-vol-s");
+                    vdrag_now = sresp.dragged();
+                    dragging_now |= vdrag_now;
+                }
+                ui.data_mut(|d| d.insert_temp(pop_id.with("d"), vdrag_now));
+                let scroll = if mresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
+                if scroll != 0.0 {
+                    app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
+                }
+            }
+            let _ = vol_right_anchor;
+
+            // Elapsed / total time between transport and right controls (fades if inline volume expands into it).
+            if show_time {
+                let free_mid = rx - lx - 16.0;
+                let time_text = super::fmt_running(pos, total, app.time_left);
+                let tg = widgets::time_galley(ui, &time_text, theme::regular(12.5), Color32::from_white_alpha(180));
+                let fits_with_vol = free_mid >= tg.size().x + 92.0;
+                let ta = if fits_with_vol { 1.0 } else { (1.0 - vol_a * 1.5).clamp(0.0, 1.0) };
+                if ta > 0.02 && free_mid >= tg.size().x {
+                    let shift = if fits_with_vol { 90.0 * vol_a } else { 0.0 };
+                    let tx = (rx - 8.0 - shift - tg.size().x).max(lx + 8.0);
+                    let at = pos2(tx, cy - tg.size().y / 2.0);
+                    let hit = Rect::from_min_size(at, tg.size());
+                    let tc = [Color32::from_white_alpha((180.0 * ta) as u8), Color32::from_white_alpha((255.0 * ta) as u8)];
+                    widgets::time_toggle(ui, hit, at, tg, tc, &mut app.time_left);
+                }
+            }
+        });
+    ctx.data_mut(|d| d.insert_temp(drag_id, dragging_now));
+    (reveal, r)
 }
 
 /// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
@@ -2710,7 +3082,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
     let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
-    let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
+    let generous_title = look.app.responsive_mobile && song_middle;
+    let title_w = |room: f32| {
+        let preferred = if generous_title { (row.width() * 0.42 - 60.0).max(BASELINE_TITLE_W) } else { (row.width() * 0.3 - 110.0).max(80.0) };
+        preferred.min(room).max(10.0)
+    };
+    let time_reserve = if time_w > 0.0 && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress && generous_title {
+        time_w + 14.0
+    } else {
+        0.0
+    };
     // How wide the longer of the title and byline really is, buttons excluded: without the
     // album that follows the artists (see below), and with it when they leave room for some.
     let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
@@ -2746,8 +3127,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         };
         // A record peeking out of the thumbnail takes room before the title.
         let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
-        // Leave room for the right-hand controls even when volume has folded into its icon.
-        let middle_room = row.right() - right_buttons(fold) - 40.0 - song_tail - song_x;
+        // Leave room for the right-hand controls (and elapsed/total time on desktop) even when volume has folded into its icon.
+        let middle_room = row.right() - right_buttons(fold) - 40.0 - time_reserve - song_tail - song_x;
         let song_end = song_x + if track.is_some() { song_text.min(title_w(middle_room)) + song_tail } else { 0.0 };
         (art_x, song_x, middle_room, song_end)
     };
@@ -2792,6 +3173,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || mid - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
     let song_tail = least_tail(fold, show_dislike);
 
+    // Precompute where the inline volume slider expands to so interfering elements
+    // (time, song menu, heart, title) cleanly tuck away instead of being penetrated.
+    const INLINE_VOL_W: f32 = 92.0;
+    let vol_icon_left = row.right() - right_buttons(fold) - 32.0;
+    let inline_vol_pop_id = ui.scope_id().with("vol-inline");
+    let inline_vol_prev_open = compact_vol && chrome.volume_hover_inline && ui.data(|d| d.get_temp::<bool>(inline_vol_pop_id).unwrap_or(false));
+    let inline_vol_guard_a = if compact_vol && chrome.volume_hover_inline {
+        theme::anim_bool(ui.ctx(), inline_vol_pop_id.with("guard"), inline_vol_prev_open, 0.16)
+    } else {
+        0.0
+    };
+    let inline_vol_left_edge = vol_icon_left - 6.0 - (INLINE_VOL_W + 8.0) * inline_vol_guard_a;
+
     // Left: now playing
     if let Some(t) = &track {
         let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
@@ -2808,6 +3202,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { mid - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        let w = if inline_vol_guard_a > 0.01 && song_middle {
+            w.min((inline_vol_left_edge - 8.0 - x).max(20.0))
+        } else {
+            w
+        };
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
@@ -3000,47 +3399,56 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| bar_song_menu(app, ui, t, liked, remove.as_ref()));
         }
-        // Folded away in a very narrow window: a right click on the song has both.
+        // Folded away in a very narrow window (or tucked away when inline volume expands into them):
+        // a right click on the song has both.
+        let vol_hits_like = inline_vol_guard_a > 0.01 && song_middle && lr.right() > inline_vol_left_edge - 4.0;
+        let vol_hits_more = inline_vol_guard_a > 0.01 && song_middle && kr.right() > inline_vol_left_edge - 4.0;
+        let tail_like_a = if vol_hits_like { (1.0 - inline_vol_guard_a * 1.6).clamp(0.0, 1.0) } else { 1.0 };
+        let tail_more_a = if vol_hits_more { (1.0 - inline_vol_guard_a * 1.6).clamp(0.0, 1.0) } else { 1.0 };
         if fold < 5 {
-            let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
-            let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
-            let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
-            // Named on hover like the bar's other buttons, but not over "hold to remove".
-            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
-            let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
-            let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
-            ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
-            let rating_size = 19.0;
-            let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-            // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
-            let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
-            let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
-            let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
-            let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
-            if like_a > 0.0 {
-                super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
-            }
-            if gesture.hint {
-                super::ratings::unlike_hint(ui, &lresp);
-            }
-            if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
-                app.actions.push(action);
-            }
-            if show_dislike {
-                super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+            if tail_like_a > 0.02 {
+                let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
+                let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+                let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+                // Named on hover like the bar's other buttons, but not over "hold to remove".
+                let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+                let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+                let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
+                ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh * tail_like_a));
+                let rating_size = 19.0;
+                let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
+                // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
+                let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
+                let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15) * tail_like_a;
+                let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
+                let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
+                if like_a > 0.0 {
+                    super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
+                }
+                if gesture.hint {
+                    super::ratings::unlike_hint(ui, &lresp);
+                }
+                if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+                    app.actions.push(action);
+                }
+                if show_dislike {
+                    super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+                }
             }
             // Hidden at rest with the heart in the same themes; kept while its menu is open.
             let kid = ui.scope_id().with("song-more");
             let open_id = kid.with("open");
-            if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-                let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
+            if tail_more_a > 0.02 && (!chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false))) {
+                let mut more_ui = ui.new_child(egui::UiBuilder::new().max_rect(kr));
+                more_ui.multiply_opacity(tail_more_a);
+                let more = widgets::more_button(&mut more_ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
                 // Up from the bar: below it is the window's edge.
                 widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| bar_song_menu(app, ui, t, liked, remove.as_ref()));
                 let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
                 ui.data_mut(|d| d.insert_temp(open_id, open));
             }
-        } else if show_dislike {
+        } else if show_dislike && tail_like_a > 0.02 {
             // Alone where the heart was.
             super::ratings::player_button(app, ui, lr, t, 19.0, true);
         }
@@ -3291,10 +3699,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         super::mini::toggle_mute(app, ui);
     }
     if let Some(g) = time_g.filter(|_| show_time) {
-        let gap = if compact_vol { 4.0 } else { 10.0 };
+        let gap = if compact_vol { 6.0 } else { 10.0 };
         let free_right = if song_middle { row.right() - right_buttons(fold) - song_end } else { fits(song_end, fold).2 };
-        let time_fits_expanded = free_right >= 140.0 + time_w;
-        let time_alpha = if time_fits_expanded { 1.0 } else { (1.0 - inline_vol_open).clamp(0.0, 1.0) };
+        let time_fits_expanded = free_right >= 146.0 + time_w;
+        let time_alpha = if time_fits_expanded { 1.0 } else { (1.0 - inline_vol_open * 1.5).clamp(0.0, 1.0) };
         if time_alpha > 0.02 {
             let right = vi.left() - gap - if time_fits_expanded { inline_vol_shift } else { 0.0 };
             let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
@@ -4141,5 +4549,22 @@ mod tests {
         // Capsule spans 28..=1428, midpoint 728.
         assert_eq!(box_left + w * 0.5, 728.0);
         assert!(box_left + w <= row.min + 1400.0 - 16.0);
+    }
+
+    #[test]
+    fn kotone_floating_bar_aligns_with_sidebar_at_fhd_and_switches_compact_at_baseline_title_width() {
+        let kotone = crate::preset::get("kotone");
+        let fhd = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let slot = egui::Rect::from_min_size(egui::pos2(20.0, 994.0), egui::vec2(1880.0, 72.0));
+        let sidebar_w = 256.0_f32;
+        let bar = super::responsive_floating_rect(kotone, slot, fhd, sidebar_w, false);
+        // At FHD 1920px, sidebar_under_bar aligns floating bar's left edge with sidebar right (256pt).
+        assert!((bar.left() - sidebar_w).abs() <= 1.0, "FHD bar left={} != sidebar {}", bar.left(), sidebar_w);
+        assert!((bar.width() - (1920.0 - 2.0 * sidebar_w)).abs() <= 1.0);
+        // Compact breakpoint fires cleanly when baseline title width (142pt) can no longer be held.
+        let thr = super::desktop_bar_compact_threshold(kotone, false);
+        assert!(thr > 760.0 && thr < 1000.0, "unexpected compact threshold: {thr}");
+        let thr_tempo = super::desktop_bar_compact_threshold(kotone, true);
+        assert!(thr_tempo > thr, "tempo chip should raise compact threshold ({thr} -> {thr_tempo})");
     }
 }

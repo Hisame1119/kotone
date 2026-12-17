@@ -44,6 +44,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod unison;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
