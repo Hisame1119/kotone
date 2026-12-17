@@ -262,11 +262,11 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
 
 /// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
+    super::layers::window_buttons()
 }
 
 fn notch_items_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Foreground, Id::unique("notch-items"))
+    super::layers::notch_items()
 }
 
 /// Room for `w` points of a page's buttons in a notch, laid out from the window's edge
@@ -292,8 +292,8 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
         }
     };
     ctx.data_mut(|d| d.insert_temp(Id::unique("notch-taken"), t));
-    // Over the notch, which is painted at the end of the pass.
-    ctx.set_sublayer(notch_layer(), notch_items_layer());
+    // Over the notch, which is painted at the end of the pass. The sublayer
+    // relation itself is asserted every frame by `layers::apply`.
     let rect = Rect::from_x_y_ranges(x0..=x1, s.top() + NOTCH_TOP..=s.top() + NOTCH_TOP + NOTCH_BUTTON.y);
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
@@ -610,7 +610,7 @@ pub fn window_buttons(ctx: &egui::Context) {
     let max = maximized(ctx);
     let screen = ctx.content_rect();
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
-    egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+    egui::Area::new(notch_layer().id).order(notch_layer().order).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
         let fill = notch_fill();
         // The notches move the window too, between their buttons.
@@ -649,7 +649,7 @@ fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     let ch = classic_height(ctx);
-    egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+    egui::Area::new(notch_layer().id).order(notch_layer().order).fixed_pos(rect.min).show(ctx, |ui| {
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, ch));
             // Close reaches the window's right edge, so the pointer thrown into the corner

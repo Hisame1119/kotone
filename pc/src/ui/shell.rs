@@ -2318,8 +2318,8 @@ pub fn compact_bottom_nav(
 
     let mut go_to: Option<Page> = None;
     let mut expand_now = false;
-    egui::Area::new(egui::Id::unique("compact-bottom-nav"))
-        .order(egui::Order::Middle)
+    egui::Area::new(super::layers::compact_bottom_nav().id)
+        .order(super::layers::compact_bottom_nav().order)
         .constrain(false)
         .fixed_pos(r.min)
         .interactable(interactable)
@@ -2435,8 +2435,8 @@ pub fn compact_mini_bar(
     let radius = MINI_H * 0.5;
     let hide_next = c > 0.5 || mini_w < 230.0;
 
-    egui::Area::new(egui::Id::unique("compact-mini-bar"))
-        .order(egui::Order::Middle)
+    egui::Area::new(super::layers::compact_mini_bar().id)
+        .order(super::layers::compact_mini_bar().order)
         .constrain(false)
         .fixed_pos(r.min)
         .interactable(interactable)
@@ -2656,8 +2656,8 @@ pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, o
     let r = rest_rect.translate(vec2(0.0, slide_y));
     let radius = look.chrome.bar_radius.min(bar_h * 0.5);
 
-    egui::Area::new(egui::Id::unique("np-overlay-mini-bar"))
-        .order(egui::Order::Foreground)
+    egui::Area::new(super::layers::np_overlay_mini_bar().id)
+        .order(super::layers::np_overlay_mini_bar().order)
         .constrain(false)
         .fixed_pos(r.min)
         .interactable(reveal > 0.25)

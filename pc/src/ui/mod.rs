@@ -22,6 +22,7 @@ mod hotkeys;
 mod integrations;
 mod jam;
 mod karaoke;
+mod layers;
 mod lists;
 mod lyric_prefs;
 mod lyrics_ask;
@@ -239,9 +240,9 @@ impl AccentSource {
 }
 
 /// The narrow window's queue, floating over the page: the player bar's seek strip goes
-/// above it.
+/// above it. Stacking is decided in `layers`.
 pub(super) fn queue_float_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
+    layers::queue_float()
 }
 
 /// User intents collected while drawing; applied after the frame's UI pass.
@@ -2889,6 +2890,9 @@ impl eframe::App for App {
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         titlebar::sync(&ctx, layout == mini::Layout::Full);
+        // One stacking order for every floating layer, re-asserted each frame
+        // so a clicked layer cannot drift out of its rank (`layers`).
+        layers::apply(&ctx);
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
@@ -2974,11 +2978,7 @@ impl eframe::App for App {
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. Unless the theme hides the bar in now playing,
         // the bar goes on a layer of its own kept just above it.
-        let over_np = (!self.fullscreen && !hide_bar && eff_np > 0.001).then(|| {
-            let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
-            ctx.set_sublayer(nowplaying::layer(), bar);
-            bar
-        });
+        let over_np = (!self.fullscreen && !hide_bar && eff_np > 0.001).then(layers::player_bar);
         let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
         let tier = if app_style.responsive_mobile {
             let compact_pt = shell::desktop_bar_compact_threshold(look, self.tempo_on);
@@ -3137,7 +3137,7 @@ impl eframe::App for App {
                 let bottom_reserve = if compact { compact_bottom_h } else { self.bar_height() };
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_reserve).max(120.0)));
                 self.queue_float = Some(r);
-                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                egui::Area::new(queue_float_layer().id).order(queue_float_layer().order).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
@@ -3228,8 +3228,8 @@ impl eframe::App for App {
             let shifted = r.translate(egui::vec2(0.0, bar_slide));
             if overlay_bar && over_np.is_none() {
                 let pages = theme::set_mode(&ctx, bar_light);
-                egui::Area::new(egui::Id::unique("floating-bar-area"))
-                    .order(egui::Order::Middle)
+                egui::Area::new(layers::floating_bar().id)
+                    .order(layers::floating_bar().order)
                     .constrain(false)
                     .fixed_pos(shifted.min)
                     .interactable(np <= 0.001)
@@ -3273,9 +3273,8 @@ impl eframe::App for App {
         let under_bar = if self.fullscreen || compact { 0.0 } else { self.bar_height() };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar), compact);
         if np > 0.001 {
-            if (overlay_bar || compact) && over_np.is_none() {
-                ctx.move_to_top(nowplaying::layer());
-            }
+            // Now playing's rank over the Compact chrome and floating bar is
+            // asserted by `layers::apply` at the top of the frame.
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
             nowplaying::unison_report_modal(self, &ctx);

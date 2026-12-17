@@ -124,7 +124,8 @@ pub fn from_card(c: &crate::model::Card) -> MobileSheet {
     }
 }
 
-/// Render the active [`MobileSheet`] over the entire window (below `Order::Foreground` window buttons).
+/// Render the active [`MobileSheet`] over the entire window, on the rank-4
+/// layer from `layers` (below the `Order::Foreground` window buttons).
 pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let pending_id = egui::Id::unique("mobile-sheet-pending");
     let pending = ctx.data_mut(|d| {
@@ -180,14 +181,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let scrim_rect = Rect::from_min_max(pos2(screen.left(), scrim_top), screen.max);
     let scrim_alpha = (0.56 * t * (1.0 - (drag_y / 320.0).clamp(0.0, 0.8))).clamp(0.0, 0.56);
 
-    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("mobile-bottom-sheet"));
+    let layer = super::layers::mobile_bottom_sheet();
     egui::Area::new(layer.id)
         .order(layer.order)
         .constrain(false)
         .fixed_pos(screen.min)
         .interactable(open)
         .show(ctx, |ui| {
-            ctx.move_to_top(ui.layer_id());
             ui.set_clip_rect(screen);
 
             // Background scrim (keeps the 56pt titlebar / window buttons unobstructed).

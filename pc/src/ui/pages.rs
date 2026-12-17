@@ -3338,9 +3338,8 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         (1.0 - theme::ease_out(e)) * 14.0
     };
     let sheet = sheet.translate(vec2(0.0, slide_y));
-    // Over the queue, when it floats over the page too.
-    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
-    ctx.move_to_top(layer);
+    // Over the queue, when it floats over the page too (`layers` rank 3).
+    let layer = super::layers::settings_sheet();
     // The sheet stops above the player bar so the bar stays usable on Desktop, and extends
     // edge-to-edge down to `screen.bottom()` in Compact mode with zero bottom cut-off.
     // In Compact mode, keep the 56pt titlebar undimmed by starting the scrim below it.
@@ -3351,7 +3350,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         ctx.content_rect()
     };
     ctx.layer_painter(layer).rect_filled(scrim_full, 0.0, theme::shade(0.45 * e));
-    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
+    egui::Area::new(layer.id).order(layer.order).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());

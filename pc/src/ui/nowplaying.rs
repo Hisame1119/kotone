@@ -19,9 +19,10 @@ pub(super) struct Glow {
     tex: egui::TextureHandle,
 }
 
-/// Now playing's layer. The player bar keeps its own layer just above it while it's up.
+/// Now playing's layer (`layers` rank 3). The Desktop player bar keeps its
+/// own layer just above it while it's up; the Compact chrome stays below it.
 pub fn layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
+    super::layers::now_playing()
 }
 
 /// Target rect, corner radius, and texture pixel size recorded by Now playing's cover
@@ -356,6 +357,89 @@ fn snap_sheet_stage(v: f32, vel_y: f32, start_stage: f32) -> f32 {
     }
 }
 
+/// The three widgets a queue-sheet drag can start on. Each stage draws only
+/// some of them: the player (Peek) stage draws the peek bar and returns
+/// before the drawer widgets, the drawer (Half/Full) stage draws the morph
+/// artwork and the sheet handle and returns before the peek bar, and the
+/// lyrics stage draws none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SheetDragWidget {
+    PeekBar,
+    MorphArt,
+    SheetHandle,
+}
+
+/// Which of those widgets the current stage will actually interact this
+/// frame, so a drag that crosses a stage boundary can tell whether the
+/// widget it started on is still there to receive the pointer delta itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SheetStageWidgets {
+    peek_bar: bool,
+    morph_art: bool,
+    sheet_handle: bool,
+}
+
+fn sheet_stage_widgets(is_drawer: bool, is_lyrics: bool, hero_active: bool) -> SheetStageWidgets {
+    SheetStageWidgets {
+        // The peek bar's interact is in the player stage; a drag that
+        // started on it keeps the controls awake (idle is suppressed while
+        // a widget is being dragged), so stage membership is what decides.
+        peek_bar: !is_drawer && !is_lyrics,
+        morph_art: is_drawer && !hero_active,
+        sheet_handle: is_drawer,
+    }
+}
+
+impl SheetStageWidgets {
+    fn contains(self, widget: SheetDragWidget) -> bool {
+        match widget {
+            SheetDragWidget::PeekBar => self.peek_bar,
+            SheetDragWidget::MorphArt => self.morph_art,
+            SheetDragWidget::SheetHandle => self.sheet_handle,
+        }
+    }
+}
+
+/// What a sheet drag in progress should do with this frame's pointer delta.
+///
+/// egui keeps the dragged widget's id after the widget leaves the screen
+/// (a stage boundary crossing), so "the dragged id is one of ours" does not
+/// mean its handler will run this frame. The delta must be applied exactly
+/// once: by the start widget's own handler while that widget is on screen,
+/// and by the supplement in `compact_integrated_body` only while it is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SheetDragFollow {
+    /// The start widget is on screen; its handler applies the delta.
+    OwnWidget,
+    /// The start widget is gone from this stage; apply the delta here.
+    Supplement,
+    /// The drag was aborted (Escape, which clears egui's dragged id while
+    /// the pointer is still down): stop following and settle on a stage.
+    Cancelled,
+    /// Some other widget owns the drag; do not touch the sheet.
+    Ignore,
+}
+
+/// What egui currently reports as the dragged widget, classified against
+/// the sheet widgets: nothing (released, or aborted with Escape), some
+/// other widget, or one of the sheet widgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SheetDragged {
+    None,
+    Other,
+    Sheet(SheetDragWidget),
+}
+
+fn sheet_drag_follow(dragged: SheetDragged, widgets: SheetStageWidgets, escape_pressed: bool) -> SheetDragFollow {
+    match dragged {
+        _ if escape_pressed => SheetDragFollow::Cancelled,
+        SheetDragged::None => SheetDragFollow::Cancelled,
+        SheetDragged::Other => SheetDragFollow::Ignore,
+        SheetDragged::Sheet(widget) if widgets.contains(widget) => SheetDragFollow::OwnWidget,
+        SheetDragged::Sheet(_) => SheetDragFollow::Supplement,
+    }
+}
+
 pub(super) fn open_compact_sheet_half(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         let s = d.get_temp_mut_or_default::<SheetSpring>(sheet_spring_id());
@@ -570,8 +654,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             let r = egui::lerp(from_r..=to_r, eff_t);
             (rect_cur, r, 1.0)
         };
-        let hero_layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("np-hero-cover"));
-        ctx.set_sublayer(layer(), hero_layer);
+        // Just over now playing, asserted every frame by `layers::apply`.
+        let hero_layer = super::layers::hero_cover();
         egui::Area::new(hero_layer.id)
             .order(hero_layer.order)
             .fixed_pos(screen.min)
@@ -948,24 +1032,52 @@ fn compact_player_layout(body: Rect, controls_w: f32, max_cover: f32, title_h: f
     IntegratedLeftLayout { cover, controls_w, title_y, artist_y, tabs_cy, seek_cy, time_y, transport_cy, volume_cy, bottom_y }
 }
 
-/// Geometry for Compact Now Playing's 3-stage Queue/Related sheet (`sheet_v ∈ [0.0..1.0]`).
-/// Guarantees that the Half-stage scrub bar's center line sits strictly on `morph_art.bottom()`
-/// regardless of window aspect ratio.
+/// Geometry for Compact Now Playing's 3-stage Queue/Related sheet (`sheet_v ∈ [0.0..1.0]`,
+/// Peek `0.0` / Half `0.5` / Full `1.0`, as on mobile).
+///
+/// One artwork image morphs through all three stages: the player artwork
+/// square at Peek (`peek_art`, the measured layout rect, the single source
+/// for the start), the full-width crop banner at Half, and a 40x40 thumb at
+/// Full. Each leg interpolates the rect's corners, the corner radius and the
+/// cover crop with the same normalised `t`, so nothing jumps or doubles.
+/// Guarantees that the Half-stage scrub bar's center line sits strictly on
+/// `morph_art.bottom()` regardless of window aspect ratio.
 #[derive(Clone, Copy, Debug)]
 struct HalfStageGeom {
     peek_sheet_top: f32,
     half_sheet_top: f32,
     full_sheet_top: f32,
     sheet_top: f32,
+    // Landing rects and crop are read by the morph tests; drawing uses
+    // `morph_art` alone, whose aspect carries the same crop.
+    #[allow(dead_code)]
+    half_art_r: Rect,
     full_art_r: Rect,
     morph_art: Rect,
     morph_radius: f32,
+    /// Visible fraction of the square cover inside `morph_art` (`1.0` = the
+    /// whole cover); interpolated by the rect's aspect, like `BoxFit.cover`.
+    #[allow(dead_code)]
+    morph_crop: Vec2,
     seek_rect: Rect,
     transport_cy: f32,
+    t_peek_to_half: f32,
     t_half_to_full: f32,
 }
 
-fn compact_half_stage_geom(area: Rect, header_bottom: f32, sheet_v: f32) -> HalfStageGeom {
+/// The fraction of a square cover that stays visible when it is cropped to
+/// fill `rect` without stretching: the full width and a centred slice of the
+/// height for a wide rect, and the other way round for a tall one.
+fn cover_crop_fraction(rect: Rect) -> Vec2 {
+    let aspect = rect.width() / rect.height().max(1.0);
+    if aspect >= 1.0 { vec2(1.0, 1.0 / aspect) } else { vec2(aspect, 1.0) }
+}
+
+fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
+    Rect::from_min_max(from.min.lerp(to.min, t), from.max.lerp(to.max, t))
+}
+
+fn compact_half_stage_geom(area: Rect, header_bottom: f32, peek_art: Rect, peek_radius: f32, sheet_v: f32) -> HalfStageGeom {
     let v = sheet_v.clamp(0.0, 1.0);
     let peek_sheet_top = (area.bottom() - 48.0).max(area.top() + 180.0);
     let half_controls_band_h = if area.height() < 700.0 { 68.0 } else { 78.0 };
@@ -979,10 +1091,15 @@ fn compact_half_stage_geom(area: Rect, header_bottom: f32, sheet_v: f32) -> Half
     };
     let half_art_h = (half_sheet_top - area.top() - half_controls_band_h).max(116.0);
     let half_art_r = Rect::from_min_size(pos2(area.left(), area.top()), vec2(area.width(), half_art_h));
-    let full_art_r = Rect::from_min_size(pos2(area.left() + 16.0, header_bottom + 6.0), Vec2::splat(42.0));
+    let full_art_r = Rect::from_min_size(pos2(area.left() + 16.0, header_bottom + 6.0), Vec2::splat(40.0));
+    let t_peek_to_half = (v * 2.0).clamp(0.0, 1.0);
     let t_half_to_full = ((v - 0.5) * 2.0).clamp(0.0, 1.0);
-    let morph_art = Rect::from_min_max(half_art_r.min.lerp(full_art_r.min, t_half_to_full), half_art_r.max.lerp(full_art_r.max, t_half_to_full));
-    let morph_radius = egui::lerp(0.0..=8.0, t_half_to_full);
+    let (morph_art, morph_radius) = if v <= 0.5 {
+        (lerp_rect(peek_art, half_art_r, t_peek_to_half), egui::lerp(peek_radius..=0.0, t_peek_to_half))
+    } else {
+        (lerp_rect(half_art_r, full_art_r, t_half_to_full), egui::lerp(0.0..=8.0, t_half_to_full))
+    };
+    let morph_crop = cover_crop_fraction(morph_art);
     // Center line of the scrub bar strictly pinned to `morph_art.bottom()` across every aspect ratio.
     let seek_rect = Rect::from_center_size(pos2(area.center().x, morph_art.bottom()), vec2(area.width(), 24.0));
     let transport_cy = ((morph_art.bottom() + 12.0) + (half_sheet_top - 4.0)) * 0.5;
@@ -991,11 +1108,14 @@ fn compact_half_stage_geom(area: Rect, header_bottom: f32, sheet_v: f32) -> Half
         half_sheet_top,
         full_sheet_top,
         sheet_top,
+        half_art_r,
         full_art_r,
         morph_art,
         morph_radius,
+        morph_crop,
         seek_rect,
         transport_cy,
+        t_peek_to_half,
         t_half_to_full,
     }
 }
@@ -1289,6 +1409,21 @@ fn active_unison_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
         .and_then(|p| set.get(p))
         .or_else(|| app.lyrics_custom.then(|| set.sources.first()).flatten())?;
     chosen.unison.clone()
+}
+
+/// A Compact now-playing header icon (close chevron, `...`): white on the
+/// dark backdrop, like the Unison votes beside it. The theme-coloured
+/// `icon_button` is dark in a light theme and vanished against the
+/// backdrop, so the classic drawer's `...` was there but invisible.
+fn compact_header_icon(ui: &mut Ui, rect: Rect, glyph: char, size: f32, name: &str) -> egui::Response {
+    let resp = named(ui.interact(rect, ui.scope_id().with(("cmp-hdr", name)), Sense::click()), name)
+        .on_hover_text(name)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().circle_filled(rect.center(), rect.width() / 2.0, theme::glass(0.12));
+    }
+    widgets::icon_at(ui, rect.center(), glyph, size, Color32::from_white_alpha(220));
+    resp
 }
 
 /// Icon-only Unison upvote / downvote buttons placed to the right of `[⋯]` and `[Fullscreen]`.
@@ -2170,7 +2305,7 @@ fn compact_integrated_body(
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
     }
     ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
-    let sheet_v = spring.v;
+    let mut sheet_v = spring.v;
 
     // Advance continuous immersive lyrics transition (`0.0 = Player`, `1.0 = Lyrics`) with downward swipe dismiss.
     let lyr_drag_id = egui::Id::unique("cmp-lyrics-drag-t");
@@ -2180,9 +2315,9 @@ fn compact_integrated_body(
     let lyrics_t = lyr_dragging.unwrap_or(anim_lyr).clamp(0.0, 1.0);
 
     let active_tab = app.compact_np_tab;
-    let is_drawer = sheet_v > 0.02;
-    let is_lyrics = !is_drawer && lyrics_t > 0.02;
-    let is_player = !is_drawer && lyrics_t <= 0.5;
+    let mut is_drawer = sheet_v > 0.02;
+    let mut is_lyrics = !is_drawer && lyrics_t > 0.02;
+    let mut is_player = !is_drawer && lyrics_t <= 0.5;
 
     let artist_line = track.artist_line();
     let subtitle = match track.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
@@ -2225,6 +2360,66 @@ fn compact_integrated_body(
     let cs = &look.cover;
     let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(0.0, side / 2.0);
     let px = (side * ui.ctx().pixels_per_point()) as u32;
+
+    // A sheet drag that crosses a stage boundary changes which widget is on
+    // screen (peek bar <-> sheet handle / morph artwork). egui keeps the
+    // dragged id of the widget the drag started on even after that widget
+    // leaves the screen, so the follow-up cannot key off the dragged id
+    // alone: it supplements the pointer delta only while the start widget
+    // is absent from the current stage (its own handler applies the delta
+    // while it is present, so the delta is never applied twice), and it
+    // stops following altogether when the drag was aborted with Escape
+    // (egui clears the dragged id while the pointer is still down). See
+    // `sheet_drag_follow`. Snap on release (or on abort) so a drag let go
+    // mid-morph still settles on the nearest stage instead of freezing
+    // between stages.
+    if spring.dragging {
+        let dragged = match ui.ctx().dragged_id() {
+            None => SheetDragged::None,
+            Some(id) if id == ui.scope_id().with("cmp-drw-art") => SheetDragged::Sheet(SheetDragWidget::MorphArt),
+            Some(id) if id == egui::Id::unique("cmp-drw-sheet").with("sh-handle") => SheetDragged::Sheet(SheetDragWidget::SheetHandle),
+            Some(id) if id == egui::Id::unique("np-cmp-peek").with("peek-bar") => SheetDragged::Sheet(SheetDragWidget::PeekBar),
+            Some(_) => SheetDragged::Other,
+        };
+        let (down, released, dy, vy, escape) = ui.input(|i| {
+            (
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.delta().y,
+                i.pointer.velocity().y,
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        let follow = sheet_drag_follow(dragged, sheet_stage_widgets(is_drawer, is_lyrics, hero_active), escape);
+        if released {
+            spring.dragging = false;
+            spring.target = snap_sheet_stage(spring.v, vy, spring.start_stage);
+            if spring.target <= 0.01 {
+                app.compact_np_tab = NpTab::Art;
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
+            ui.ctx().request_repaint();
+        } else if follow == SheetDragFollow::Cancelled {
+            // Aborted drag: do not keep following the still-down pointer.
+            // Settle on the nearest stage from where the sheet is now.
+            spring.dragging = false;
+            spring.target = snap_sheet_stage(spring.v, 0.0, spring.start_stage);
+            if spring.target <= 0.01 {
+                app.compact_np_tab = NpTab::Art;
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
+            ui.ctx().request_repaint();
+        } else if down && dy != 0.0 && follow == SheetDragFollow::Supplement {
+            let g = compact_half_stage_geom(area, header_row.bottom(), art, radius, spring.v);
+            spring.v = apply_sheet_drag_dy(spring.v, dy, g.peek_sheet_top, g.half_sheet_top, g.full_sheet_top);
+            sheet_v = spring.v;
+            is_drawer = sheet_v > 0.02;
+            is_lyrics = !is_drawer && lyrics_t > 0.02;
+            is_player = !is_drawer && lyrics_t <= 0.5;
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
+            ui.ctx().request_repaint();
+        }
+    }
     if is_player && !is_lyrics {
         set_hero_target(ui.ctx(), art, radius, px);
     }
@@ -2287,14 +2482,62 @@ fn compact_integrated_body(
 
     // ------------------------------------------------------------------ 3-Stage Queue / Related Sheet (Peek / Half / Full)
     if is_drawer {
-        let g = compact_half_stage_geom(area, header_row.bottom(), sheet_v);
-        let sheet_open_blend = (sheet_v * 2.0).clamp(0.0, 1.0);
+        // The morph starts from the measured player artwork square (`art`),
+        // so Peek -> Half -> Full is one image on one interpolation path.
+        let g = compact_half_stage_geom(area, header_row.bottom(), art, radius, sheet_v);
+        let sheet_open_blend = g.t_peek_to_half;
         let full_t = g.t_half_to_full;
 
-        // Top full-bleed cover banner (Half) morphing into 42x42 mini thumb (Full), aspect-preserved
-        // via `paint_cover_fill_rounded` and penetrating up through the titlebar with top/bottom fade.
+        // The player stage's meta and controls fade out under the morph as
+        // the sheet leaves Peek (mobile's `metaFade = 1 - v / 0.22`), instead
+        // of vanishing the frame the drawer takes over. Paint only: input
+        // belongs to the morph artwork and the sheet above them.
+        let meta_fade = (1.0 - sheet_v / 0.22).clamp(0.0, 1.0) * content_fade;
+        if meta_fade > 0.02 && !hero_active {
+            let mut mui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-meta")).max_rect(area));
+            mui.multiply_opacity(meta_fade);
+            mui.painter().galley(pos2(left_x, lay.title_y), title_g.clone(), Color32::WHITE);
+            mui.painter().galley(pos2(left_x, lay.artist_y), sub_g.clone(), sub_color);
+            let qstep = (controls_w / 3.0).clamp(56.0, 108.0);
+            for (i, glyph) in [icon::MIC_VOCAL, icon::LIST_MUSIC, icon::SPARKLES].into_iter().enumerate() {
+                let c = pos2(cx + (i as f32 - 1.0) * qstep, action_cy);
+                mui.painter().rect_filled(Rect::from_center_size(c, vec2(44.0, 32.0)), 11.0, Color32::from_white_alpha(20));
+                widgets::icon_at(&mui, c, glyph, 17.5, Color32::from_white_alpha(200));
+            }
+            if times.1 > 0.0 {
+                let frac = (times.0 / times.1).clamp(0.0, 1.0);
+                mui.painter().line_segment([pos2(left_x, seek_cy), pos2(right_x, seek_cy)], egui::Stroke::new(4.0, Color32::from_white_alpha(64)));
+                mui.painter().line_segment([pos2(left_x, seek_cy), pos2(left_x + controls_w * frac, seek_cy)], egui::Stroke::new(4.0, Color32::WHITE));
+            }
+            let dx_outer = (controls_w * 0.43).clamp(88.0, 152.0);
+            let dx_inner = (controls_w * 0.22).clamp(48.0, 82.0);
+            for (x, glyph, sz) in [
+                (cx - dx_outer, icon::SHUFFLE, 17.5),
+                (cx - dx_inner, icon::SKIP_BACK, 22.0),
+                (cx + dx_inner, icon::SKIP_FORWARD, 22.0),
+                (cx + dx_outer, icon::REPEAT, 17.5),
+            ] {
+                widgets::icon_at(&mui, pos2(x, transport_cy), glyph, sz, Color32::from_white_alpha(200));
+            }
+            mui.painter().circle_filled(pos2(cx, transport_cy), 25.0, Color32::WHITE);
+            if app.playing() || app.buffering {
+                widgets::pause_bars(&mui, pos2(cx, transport_cy), 8.5, Color32::from_gray(16));
+            } else {
+                widgets::play_triangle(&mui, pos2(cx, transport_cy), 9.5, Color32::from_gray(16));
+            }
+            widgets::icon_at(&mui, pos2(left_x + 12.0, volume_cy), icon::VOLUME_1, 14.0, Color32::from_white_alpha(165));
+            widgets::icon_at(&mui, pos2(right_x - 12.0, volume_cy), icon::VOLUME_2, 14.0, Color32::from_white_alpha(165));
+        }
+
+        // The one morphing cover: player square (Peek) -> full-width crop
+        // banner (Half) -> 40x40 thumb (Full), aspect-preserved via
+        // `paint_cover_fill_rounded` (its crop follows the rect's aspect, so
+        // the crop interpolates with the same `t`). It is never faded in:
+        // at Peek it is exactly where the carousel artwork was, and the
+        // carousel itself is not drawn in this stage, so there is no double
+        // image. Only the banner's top/bottom fades grow with the sheet.
         if !hero_active {
-            widgets::paint_cover_fill_rounded(ui, g.morph_art, &track.thumbs, g.morph_radius, content_fade * sheet_open_blend, 0.0);
+            widgets::paint_cover_fill_rounded(ui, g.morph_art, &track.thumbs, g.morph_radius, content_fade, 0.0);
             if full_t < 0.90 {
                 let a = (1.0 - full_t) * content_fade * sheet_open_blend;
                 let top_fade = Rect::from_min_max(g.morph_art.min, pos2(g.morph_art.right(), g.morph_art.top() + g.morph_art.height() * 0.36));
@@ -2307,7 +2550,7 @@ fn compact_integrated_body(
             if art_resp.drag_started_by(egui::PointerButton::Primary) {
                 let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
                 sp.dragging = true;
-                sp.start_stage = if sp.v >= 0.75 { 1.0 } else { 0.5 };
+                sp.start_stage = if sp.v >= 0.75 { 1.0 } else if sp.v >= 0.25 { 0.5 } else { 0.0 };
                 ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
             } else if art_resp.dragged_by(egui::PointerButton::Primary) {
                 let dy = ui.input(|i| i.pointer.delta().y);
@@ -2333,8 +2576,10 @@ fn compact_integrated_body(
 
         // Half-stage controls band: title/artist cleanly above `morph_art.bottom() - 16`,
         // full-width flush seek bar strictly centered on `morph_art.bottom()`, transport directly below.
-        let half_ctl_a = (sheet_open_blend * (1.0 - full_t * 1.65)).clamp(0.0, 1.0) * content_fade;
-        if half_ctl_a > 0.02 {
+        // Half controls arrive late in the Peek -> Half leg, once the player
+        // meta above has faded and the banner has room for them.
+        let half_ctl_a = (((sheet_v - 0.18) / 0.32).clamp(0.0, 1.0) * (1.0 - full_t * 1.65)).clamp(0.0, 1.0) * content_fade;
+        if half_ctl_a > 0.02 && g.morph_art.bottom() < g.half_sheet_top - 24.0 {
             let meta_w = (area.width() - 32.0).max(80.0);
             let tg = widgets::galley(ui, &track.title, theme::bold(15.5), Color32::WHITE, meta_w);
             let ag = widgets::galley(ui, &artist_line, theme::regular(12.5), sub_color, meta_w);
@@ -2403,19 +2648,6 @@ fn compact_integrated_body(
             let ag = widgets::galley(&hui, &artist_line, theme::regular(12.0), sub_color, tw);
             hui.painter().galley(pos2(hdr_r.left(), hdr_r.center().y - 16.0), tg, Color32::WHITE);
             hui.painter().galley(pos2(hdr_r.left(), hdr_r.center().y + 2.0), ag, sub_color);
-        }
-
-        // Top-left close button over drawer view.
-        {
-            let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-top")).max_rect(header_row));
-            tui.multiply_opacity(content_fade);
-            let close_r = Rect::from_center_size(pos2(header_row.left() + 17.0, header_row.center().y), Vec2::splat(34.0));
-            excluded_rects.push(close_r);
-            let mut cui = tui.new_child(egui::UiBuilder::new().max_rect(close_r));
-            if icon_button(&mut cui, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), false).clicked() {
-                set_compact_sheet_target(ui.ctx(), 0.0);
-                app.compact_np_tab = NpTab::Art;
-            }
         }
 
         // Rounded frosted glass bottom sheet (Queue / Related [/ Comments via ⋯]).
@@ -2519,6 +2751,43 @@ fn compact_integrated_body(
             NpTab::Comments => super::comments::panel(app, &mut lui),
             _ => super::shell::queue_list(app, &mut lui, "np"),
         }
+
+        // Header controls last, over the morph artwork and the sheet (rank 4
+        // in `layers`): the close chevron, and in the classic title bar the
+        // `...` options and votes too. The notch forms already drew theirs
+        // on the notch layer above; the classic form used to lose its `...`
+        // entirely in the drawer. Same positions as the player stage, clear
+        // of the classic window buttons by `top_right_end`.
+        {
+            let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-top")).max_rect(header_row));
+            tui.multiply_opacity(content_fade);
+            let close_r = Rect::from_center_size(pos2(header_row.left() + 17.0, header_row.center().y), Vec2::splat(34.0));
+            excluded_rects.push(close_r);
+            if compact_header_icon(&mut tui, close_r, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing")).clicked() {
+                set_compact_sheet_target(ui.ctx(), 0.0);
+                app.compact_np_tab = NpTab::Art;
+            }
+            if !notch {
+                let cy = header_row.center().y;
+                let shift = if has_votes { 72.0 } else { 0.0 };
+                let opt_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
+                excluded_rects.push(opt_r);
+
+                if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
+                    app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
+                        track: heard.clone(),
+                        show_comments: app.show_comments,
+                    });
+                }
+                if let Some(ref uc) = unison_credit_hdr {
+                    let up_r = Rect::from_center_size(pos2(top_right_end - 53.0, cy), Vec2::splat(32.0));
+                    let down_r = Rect::from_center_size(pos2(top_right_end - 17.0, cy), Vec2::splat(32.0));
+                    excluded_rects.push(up_r);
+                    excluded_rects.push(down_r);
+                    paint_unison_header_votes(app, &mut tui, up_r, down_r, true, uc);
+                }
+            }
+        }
         return Some(super::np_gesture::GestureZones {
             sheet_rect: area,
             art_rect: Rect::NOTHING,
@@ -2554,8 +2823,8 @@ fn compact_integrated_body(
             let end = top_right_end;
             let shift = if has_votes { 72.0 } else { 0.0 };
             let opt_r = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
-            let mut opt_ui = mui.new_child(egui::UiBuilder::new().max_rect(opt_r));
-            if icon_button(&mut opt_ui, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options"), false).clicked() {
+
+            if compact_header_icon(&mut mui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                 app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                     track: heard.clone(),
                     show_comments: app.show_comments,
@@ -2645,7 +2914,27 @@ fn compact_integrated_body(
     }
 
     // ------------------------------------------------------------------ Main Artwork Stage (Mobile Kotone layout)
+    // 3-card PageView Artwork Carousel, under the header controls.
+    let cover_id = paint_artwork_carousel(
+        app,
+        ui,
+        area,
+        art,
+        radius,
+        px,
+        now,
+        &track,
+        art_dx,
+        hero_active,
+        cursor_swipe,
+        geom.controls_alpha,
+        "np-cmp-art",
+    );
+
     // Header row: left `∨`, centered handle above thumbnail near titlebar, right `[⋯]` -> ([👍] -> [👎]). No Fullscreen button.
+    // Drawn after the carousel, so the classic form's `...` stays in front of
+    // the artwork (rank 4 over rank 3 in `layers`); the notch form's lives
+    // on the notch layer above both.
     if ctl_opacity > 0.01 {
         let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-top")).max_rect(header_row.translate(vec2(0.0, content_rise * 0.5))));
         tui.multiply_opacity(ctl_opacity);
@@ -2653,8 +2942,8 @@ fn compact_integrated_body(
         let close_r = Rect::from_center_size(pos2(header_row.left() + mac_gap + 17.0, header_row.center().y), Vec2::splat(34.0));
         if interactive_controls {
             excluded_rects.push(close_r);
-            let mut close_ui = tui.new_child(egui::UiBuilder::new().max_rect(close_r));
-            if icon_button(&mut close_ui, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+
+            if compact_header_icon(&mut tui, close_r, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing")).clicked() {
                 app.np_open = false;
                 if app.fullscreen {
                     app.set_fullscreen(ui.ctx(), false);
@@ -2679,8 +2968,8 @@ fn compact_integrated_body(
             let shift = if has_votes { 72.0 } else { 0.0 };
             let opt_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
             if interactive_controls {
-                let mut opt_ui = tui.new_child(egui::UiBuilder::new().max_rect(opt_r));
-                if icon_button(&mut opt_ui, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options"), false).clicked() {
+
+                if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                     app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                         track: heard.clone(),
                         show_comments: app.show_comments,
@@ -2696,23 +2985,6 @@ fn compact_integrated_body(
             }
         }
     }
-
-    // 3-card PageView Artwork Carousel
-    let cover_id = paint_artwork_carousel(
-        app,
-        ui,
-        area,
-        art,
-        radius,
-        px,
-        now,
-        &track,
-        art_dx,
-        hero_active,
-        cursor_swipe,
-        geom.controls_alpha,
-        "np-cmp-art",
-    );
 
     let dy = content_rise;
     let active_seek_rect = Rect::from_center_size(pos2(cx, seek_cy + dy), vec2(controls_w, 18.0));
@@ -2976,7 +3248,7 @@ fn compact_integrated_body(
             let h = theme::anim_bool(pui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
             pui.painter().rect_filled(handle_pill, 2.0, Color32::from_white_alpha(((0.22 + 0.20 * h) * 255.0) as u8));
             pui.painter().galley(text_pos, g, Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8));
-            let half_geom = compact_half_stage_geom(area, header_row.bottom(), 0.0);
+            let half_geom = compact_half_stage_geom(area, header_row.bottom(), art, radius, 0.0);
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
                 sp.dragging = true;
@@ -5754,7 +6026,8 @@ mod tests {
         use egui::{Rect, pos2, vec2};
         for &(w, h) in &[(440.0_f32, 840.0), (360.0, 640.0), (480.0, 520.0), (600.0, 500.0)] {
             let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
-            let g = super::compact_half_stage_geom(area, 56.0, 0.5);
+            let peek = Rect::from_min_size(pos2(32.0, 72.0), vec2(w - 64.0, w - 64.0));
+            let g = super::compact_half_stage_geom(area, 56.0, peek, 16.0, 0.5);
             assert!(
                 (g.seek_rect.center().y - g.morph_art.bottom()).abs() <= 0.5,
                 "at {w}x{h}: seek center {} != art bottom {}",
@@ -5762,6 +6035,61 @@ mod tests {
                 g.morph_art.bottom()
             );
             assert_eq!(g.morph_art.top(), area.top(), "Half banner must penetrate to window top");
+        }
+    }
+
+    #[test]
+    fn compact_queue_morph_lands_on_peek_half_and_full_rects() {
+        use egui::{Rect, pos2, vec2};
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 840.0));
+        // The measured player artwork square the morph starts from.
+        let peek = Rect::from_min_size(pos2(32.0, 72.0), vec2(356.0, 356.0));
+        let at = |v: f32| super::compact_half_stage_geom(area, 56.0, peek, 16.0, v);
+        let close = |a: Rect, b: Rect| (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01;
+
+        // v = 0 (Peek): exactly the artwork square, whole cover, its radius.
+        let g0 = at(0.0);
+        assert!(close(g0.morph_art, peek), "peek morph {:?} != artwork {peek:?}", g0.morph_art);
+        assert_eq!(g0.morph_crop, vec2(1.0, 1.0));
+        assert_eq!(g0.morph_radius, 16.0);
+
+        // v = 0.5 (Half): the full-width crop banner at the window top.
+        let g_half = at(0.5);
+        assert!(close(g_half.morph_art, g_half.half_art_r));
+        assert_eq!(g_half.morph_art.left(), area.left());
+        assert_eq!(g_half.morph_art.width(), area.width());
+        assert_eq!(g_half.morph_art.top(), area.top());
+        assert_eq!(g_half.morph_radius, 0.0);
+        // Wide banner: full width of the cover, a centred slice of its height.
+        assert_eq!(g_half.morph_crop.x, 1.0);
+        assert!((g_half.morph_crop.y - g_half.morph_art.height() / g_half.morph_art.width()).abs() < 0.001);
+
+        // v = 1 (Full): a 40x40 thumb, whole cover again.
+        let g1 = at(1.0);
+        assert!(close(g1.morph_art, g1.full_art_r));
+        assert_eq!(g1.morph_art.size(), vec2(40.0, 40.0));
+        assert_eq!(g1.morph_crop, vec2(1.0, 1.0));
+        assert_eq!(g1.morph_radius, 8.0);
+
+        // Midpoints are the plain rect interpolation of their leg, with the
+        // crop and radius following the same t: no jump at the stage joins.
+        let g_quarter = at(0.25);
+        assert!(close(g_quarter.morph_art, super::lerp_rect(peek, g_quarter.half_art_r, 0.5)));
+        assert_eq!(g_quarter.morph_radius, 8.0);
+        assert!(g_quarter.morph_crop.y < 1.0 && g_quarter.morph_crop.y > g_half.morph_crop.y);
+        let g_three_quarter = at(0.75);
+        assert!(close(g_three_quarter.morph_art, super::lerp_rect(g_three_quarter.half_art_r, g_three_quarter.full_art_r, 0.5)));
+        assert_eq!(g_three_quarter.morph_radius, 4.0);
+        assert!(g_three_quarter.morph_crop.y > g_half.morph_crop.y && g_three_quarter.morph_crop.y <= 1.0);
+
+        // Continuity across the whole travel: small v steps move the rect
+        // by a bounded amount, in both directions (the same path reversed).
+        let mut prev = at(0.0).morph_art;
+        for i in 1..=40 {
+            let cur = at(i as f32 / 40.0).morph_art;
+            assert!((cur.min - prev.min).length() < 40.0, "morph jumps at step {i}: {prev:?} -> {cur:?}");
+            assert!((cur.max - prev.max).length() < 40.0, "morph jumps at step {i}: {prev:?} -> {cur:?}");
+            prev = cur;
         }
     }
 
@@ -5777,6 +6105,94 @@ mod tests {
             s.step(i as f64 * 0.016, false);
         }
         assert!((s.v - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn sheet_drag_follow_supplements_only_when_the_start_widget_left_the_stage() {
+        use super::{SheetDragFollow, SheetDragWidget, SheetDragged, sheet_drag_follow, sheet_stage_widgets};
+        let player = sheet_stage_widgets(false, false, false);
+        let drawer = sheet_stage_widgets(true, false, false);
+        let drawer_hero = sheet_stage_widgets(true, false, true);
+        let lyrics = sheet_stage_widgets(false, true, false);
+        // Start widget on screen: its own handler applies the delta, so the
+        // supplement must stay out (no double dy).
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::PeekBar), player, false), SheetDragFollow::OwnWidget);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::MorphArt), drawer, false), SheetDragFollow::OwnWidget);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::SheetHandle), drawer, false), SheetDragFollow::OwnWidget);
+        // Start widget gone after crossing a stage boundary, while egui
+        // still reports it as the dragged widget: supplement applies it.
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::PeekBar), drawer, false), SheetDragFollow::Supplement);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::MorphArt), player, false), SheetDragFollow::Supplement);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::SheetHandle), player, false), SheetDragFollow::Supplement);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::PeekBar), lyrics, false), SheetDragFollow::Supplement);
+        // The morph artwork is not interacted while the hero flight owns it.
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::MorphArt), drawer_hero, false), SheetDragFollow::Supplement);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::SheetHandle), drawer_hero, false), SheetDragFollow::OwnWidget);
+        // Escape aborts the drag: egui clears the dragged id while the
+        // pointer is still down, and the sheet must stop following it.
+        assert_eq!(sheet_drag_follow(SheetDragged::None, drawer, false), SheetDragFollow::Cancelled);
+        assert_eq!(sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::SheetHandle), drawer, true), SheetDragFollow::Cancelled);
+        // Another widget's drag never moves the sheet.
+        assert_eq!(sheet_drag_follow(SheetDragged::Other, drawer, false), SheetDragFollow::Ignore);
+    }
+
+    #[test]
+    fn sheet_drag_keeps_following_across_the_stage_boundary_in_both_directions() {
+        use super::{SheetDragFollow, SheetDragWidget, SheetDragged, sheet_drag_follow, sheet_stage_widgets};
+        // One frame of a drag, mirroring the real wiring: the start
+        // widget's handler applies dy while it is on screen, the supplement
+        // applies it while it is not, and nothing else applies it. Returns
+        // how many times dy was applied (must be exactly once per frame).
+        let frame = |v: f32, start: SheetDragWidget, dy: f32| -> (f32, usize) {
+            let widgets = sheet_stage_widgets(v > 0.02, false, false);
+            match sheet_drag_follow(SheetDragged::Sheet(start), widgets, false) {
+                SheetDragFollow::OwnWidget | SheetDragFollow::Supplement => {
+                    (super::apply_sheet_drag_dy(v, dy, 790.0, 390.0, 110.0), 1)
+                }
+                SheetDragFollow::Cancelled | SheetDragFollow::Ignore => (v, 0),
+            }
+        };
+        // Peek bar dragged up: own handler until v crosses into the drawer
+        // stage (peek bar leaves the screen), supplement after that, all
+        // the way to Half without freezing at the boundary.
+        let (mut v, mut applied, mut supplemented) = (0.0_f32, 0_usize, false);
+        for _ in 0..40 {
+            if sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::PeekBar), sheet_stage_widgets(v > 0.02, false, false), false)
+                == SheetDragFollow::Supplement
+            {
+                supplemented = true;
+            }
+            let (next, n) = frame(v, SheetDragWidget::PeekBar, -20.0);
+            assert!(next >= v, "upward drag froze or reversed at v={v}");
+            v = next;
+            applied += n;
+            if v >= 0.5 {
+                break;
+            }
+        }
+        assert!(v >= 0.5, "peek drag never reached Half: v={v}");
+        assert!(supplemented, "boundary crossing never handed over to the supplement");
+        assert!(applied > 0);
+        // Sheet handle dragged down from Half: own handler in the drawer
+        // stage, supplement once v falls back into the player stage, all
+        // the way to Peek.
+        let (mut v, mut supplemented) = (0.5_f32, false);
+        for _ in 0..40 {
+            if sheet_drag_follow(SheetDragged::Sheet(SheetDragWidget::SheetHandle), sheet_stage_widgets(v > 0.02, false, false), false)
+                == SheetDragFollow::Supplement
+            {
+                supplemented = true;
+            }
+            let (next, n) = frame(v, SheetDragWidget::SheetHandle, 15.0);
+            assert_eq!(n, 1, "dy applied {n} times in one frame at v={v}");
+            assert!(next <= v, "downward drag froze or reversed at v={v}");
+            v = next;
+            if v <= 0.0 {
+                break;
+            }
+        }
+        assert!(v <= 0.0, "handle drag never reached Peek: v={v}");
+        assert!(supplemented, "boundary crossing never handed over to the supplement");
     }
 
     #[test]
