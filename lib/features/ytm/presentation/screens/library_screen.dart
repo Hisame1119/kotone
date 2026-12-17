@@ -410,6 +410,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       downloadsState: downloadsState,
                       downloadedTracks: sortedDownloads,
                       activeDownloads: activeDownloads,
+                      lyricsTasks: downloadsState.lyricsTasks.values.toList(
+                        growable: false,
+                      ),
                       pinnedKeys: pinnedKeys,
                     ),
                   ] else ...[
@@ -668,6 +671,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     required DownloadsState downloadsState,
     required List<YtmTrack> downloadedTracks,
     required List<DownloadProgress> activeDownloads,
+    required List<LyricsDownloadTask> lyricsTasks,
     required Set<String> pinnedKeys,
   }) {
     return Column(
@@ -696,7 +700,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'ダウンロード中: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
+                      '${context.l10n.downloadsAudioSection} · ${switch (activeDownloads.first.phase) {
+                        DownloadPhase.artwork => context.l10n.downloadsArtworkFetching,
+                        DownloadPhase.saving => context.l10n.downloadsSaving,
+                        DownloadPhase.normal => context.l10n.downloadsInProgress,
+                      }}: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -717,8 +725,70 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
           ),
+        if (lyricsTasks.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: context.kotoneTheme.fill(0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.l10n.downloadsLyricsSection,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: context.kotoneTheme.fg(0.70),
+                    ),
+                  ),
+                  for (final task in lyricsTasks)
+                    Row(
+                      children: [
+                        if (task.status != LyricsTaskStatus.failed)
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        else
+                          const SizedBox(width: 16, height: 16),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${task.track.title} · ${switch (task.status) {
+                              LyricsTaskStatus.queued => context.l10n.downloadsLyricsQueued,
+                              LyricsTaskStatus.downloading => context.l10n.downloadsLyricsFetching,
+                              LyricsTaskStatus.failed => context.l10n.downloadsLyricsFailed,
+                            }}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: context.kotoneTheme.fg(0.70),
+                            ),
+                          ),
+                        ),
+                        if (task.status == LyricsTaskStatus.failed)
+                          TextButton(
+                            onPressed: () => ref
+                                .read(downloadControllerProvider.notifier)
+                                .retryLyrics(task.track),
+                            child: Text(context.l10n.commonRetry),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
         if (downloadedTracks.isEmpty &&
             activeDownloads.isEmpty &&
+            lyricsTasks.isEmpty &&
             downloadsState.collections.isEmpty)
           _buildEmptyNotice(context, context.l10n.libraryDownloadsEmpty)
         else ...[

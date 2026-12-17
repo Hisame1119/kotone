@@ -22,6 +22,21 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   final Map<String, String> _audioBlobUrls = {};
   final Map<String, String> _artworkBlobUrls = {};
   bool _disposed = false;
+  Future<void> _opChain = Future<void>.value();
+
+  /// 書き込み系操作を直列化する（競合でエンベロープを壊さない）。
+  /// 失敗してもチェーンは止めない。
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opChain = _opChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   Future<web.IDBDatabase?> _openDb() {
     if (_disposed) return Future.value(null);
@@ -197,6 +212,22 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
     required Uint8List audioBytes,
     Uint8List? artworkBytes,
     LyricsFetchOutcome? lyricsOutcome,
+  }) {
+    return _serialized(
+      () => _saveTrackLocked(
+        record: record,
+        audioBytes: audioBytes,
+        artworkBytes: artworkBytes,
+        lyricsOutcome: lyricsOutcome,
+      ),
+    );
+  }
+
+  Future<void> _saveTrackLocked({
+    required DownloadedTrackRecord record,
+    required Uint8List audioBytes,
+    Uint8List? artworkBytes,
+    LyricsFetchOutcome? lyricsOutcome,
   }) async {
     final db = await _openDb();
     if (db == null) {
@@ -206,14 +237,22 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
     _revokeBlobUrl(_audioBlobUrls, record.videoId);
     _revokeBlobUrl(_artworkBlobUrls, record.videoId);
 
-    final envelope = jsonEncode({
-      'record': record.toJson(),
-      if (lyricsOutcome != null)
-        'lyrics': {
-          'attemptedProviders': lyricsOutcome.attemptedProviders,
-          'document': lyricsOutcome.document.toJson(),
-        },
-    });
+    // 既存エンベロープを読み、渡されなかった歌詞・ジャケットは保持する
+    Map<String, dynamic>? existingEnvelope;
+    try {
+      final readTx = db.transaction(_recordsStore.toJS, 'readonly');
+      final raw = await _awaitRequest(
+        readTx.objectStore(_recordsStore).get(record.videoId.toJS),
+      );
+      existingEnvelope = _decodeEnvelope(raw);
+    } catch (_) {}
+    final hasArtwork = artworkBytes != null && artworkBytes.isNotEmpty;
+    final envelope = buildTrackEnvelope(
+      record: record,
+      lyricsOutcome: lyricsOutcome,
+      existingEnvelope: existingEnvelope,
+      hasArtworkBytes: hasArtwork,
+    );
     final audioBlob = web.Blob(
       <JSAny>[audioBytes.toJS].toJS,
       web.BlobPropertyBag(type: record.mimeType),
@@ -238,9 +277,10 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
     tx.objectStore(_audioStore).put(audioBlob, record.videoId.toJS);
     if (artworkBlob != null) {
       tx.objectStore(_artworkStore).put(artworkBlob, record.videoId.toJS);
-    } else {
+    } else if (existingEnvelope == null) {
       tx.objectStore(_artworkStore).delete(record.videoId.toJS);
     }
+    // 既存レコードがありジャケット未指定なら、既存 Blob を保持する
 
     await txDone;
   }
@@ -323,7 +363,45 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   }
 
   @override
-  Future<void> deleteTrack(String videoId) async {
+  Future<bool> saveLyrics(String videoId, LyricsFetchOutcome outcome) {
+    return _serialized(() async {
+      final db = await _openDb();
+      if (db == null) return false;
+      final tx = db.transaction(_recordsStore.toJS, 'readwrite');
+      final txDone = _awaitTransaction(tx);
+      // 失敗時に未処理の Future エラーにしない
+      unawaited(txDone.catchError((_) {}));
+      final store = tx.objectStore(_recordsStore);
+      final raw = await _awaitRequest(store.get(videoId.toJS));
+      final env = _decodeEnvelope(raw);
+      final rawRec = env?['record'];
+      if (env == null || rawRec is! Map) {
+        await txDone;
+        return false;
+      }
+      final rec = DownloadedTrackRecord.fromJson(
+        Map<String, dynamic>.from(rawRec),
+      );
+      final next = <String, dynamic>{
+        ...env,
+        'record': rec.copyWith(hasLyrics: true).toJson(),
+        'lyrics': {
+          'attemptedProviders': outcome.attemptedProviders,
+          'document': outcome.document.toJson(),
+        },
+      };
+      store.put(jsonEncode(next).toJS, videoId.toJS);
+      await txDone;
+      return true;
+    });
+  }
+
+  @override
+  Future<void> deleteTrack(String videoId) {
+    return _serialized(() => _deleteTrackLocked(videoId));
+  }
+
+  Future<void> _deleteTrackLocked(String videoId) async {
     _revokeBlobUrl(_audioBlobUrls, videoId);
     _revokeBlobUrl(_artworkBlobUrls, videoId);
     final db = await _openDb();
@@ -355,7 +433,11 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   Future<List<String>> listImageKeys() async => const [];
 
   @override
-  Future<void> clearAll() async {
+  Future<void> clearAll() {
+    return _serialized(_clearAllLocked);
+  }
+
+  Future<void> _clearAllLocked() async {
     _revokeAllBlobUrls();
     final db = await _openDb();
     if (db == null) return;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store_io.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
@@ -204,6 +206,9 @@ class _FakeDownloadYtmClient implements YtmApiClient {
 class _CountingLyricsProvider implements LyricsProvider {
   int fetchCalls = 0;
   bool returnNull = false;
+  int inFlight = 0;
+  int maxInFlight = 0;
+  final Map<String, Completer<void>> gates = {};
 
   @override
   LyricsProviderType get type => LyricsProviderType.unison;
@@ -217,6 +222,14 @@ class _CountingLyricsProvider implements LyricsProvider {
     CancelToken? cancelToken,
   }) async {
     fetchCalls++;
+    inFlight++;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    try {
+      final gate = gates[query.videoId];
+      if (gate != null) await gate.future;
+    } finally {
+      inFlight--;
+    }
     if (returnNull) {
       return null;
     }
@@ -275,6 +288,62 @@ class _NoOpTranslationService extends LyricsTranslationService {
     bool generateTransliteration = false,
     CancelToken? cancelToken,
   }) async => document;
+}
+
+/// saveTrack の途中で止められるストア（音声保存中の境界検証用）。
+class _GatedSaveStore extends InMemoryOfflineMediaStore {
+  Completer<void>? saveGate;
+  bool saveEntered = false;
+
+  @override
+  Future<void> saveTrack({
+    required DownloadedTrackRecord record,
+    required Uint8List audioBytes,
+    Uint8List? artworkBytes,
+    LyricsFetchOutcome? lyricsOutcome,
+  }) async {
+    saveEntered = true;
+    final gate = saveGate;
+    if (gate != null) await gate.future;
+    await super.saveTrack(
+      record: record,
+      audioBytes: audioBytes,
+      artworkBytes: artworkBytes,
+      lyricsOutcome: lyricsOutcome,
+    );
+  }
+}
+
+ProviderContainer _lyricsQueueContainer({
+  required InMemoryOfflineMediaStore store,
+  required _CountingLyricsProvider lyricsProvider,
+  required DownloadBytesFetcher fetcher,
+}) {
+  return ProviderContainer(
+    overrides: [
+      offlineMediaStoreProvider.overrideWithValue(store),
+      ytmInnerTubeClientProvider.overrideWithValue(_FakeDownloadYtmClient()),
+      audioBackendProvider.overrideWithValue(MockAudioBackend()),
+      lyricsRepositoryProvider.overrideWithValue(
+        LyricsRepository(
+          providers: [lyricsProvider],
+          missCacheTtl: Duration.zero,
+        ),
+      ),
+      lyricsTranslationServiceProvider.overrideWithValue(
+        _NoOpTranslationService(),
+      ),
+      downloadBytesFetcherProvider.overrideWithValue(fetcher),
+    ],
+  );
+}
+
+Future<void> _waitFor(bool Function() condition, {String label = ''}) async {
+  for (var i = 0; i < 200; i++) {
+    if (condition()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  fail('timed out waiting: $label');
 }
 
 void main() {
@@ -1081,5 +1150,523 @@ void main() {
       expect(afterClearSmart.isDownloaded('sm_pl_1'), isFalse);
       expect(afterClearSmart.collections.containsKey('VLPL_ANIME'), isFalse);
     });
+  });
+
+  group('Lyrics separate queue & artwork-first', () {
+    test('slow lyrics do not block audio completion or next track', () async {
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider();
+      final gate = Completer<void>();
+      lyricsProvider.gates['slow_1'] = gate;
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async {
+              onReceiveProgress?.call(4, 4);
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            },
+      );
+      addTearDown(container.dispose);
+      final dl = container.read(downloadControllerProvider.notifier);
+      const t1 = YtmTrack(videoId: 'slow_1', title: 'Slow Lyrics', artist: 'A');
+      const t2 = YtmTrack(videoId: 'slow_2', title: 'Next', artist: 'A');
+      await dl.downloadTracks([t1, t2]);
+      await _waitFor(
+        () => container.read(downloadControllerProvider).count == 2,
+        label: 'both audio saved',
+      );
+      final mid = container.read(downloadControllerProvider);
+      expect(mid.activeTasks, isEmpty);
+      expect(mid.lyricsTasks['slow_1']?.status, LyricsTaskStatus.downloading);
+      expect(lyricsProvider.maxInFlight, 1);
+      gate.complete();
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .items['slow_1']
+                ?.hasLyrics ==
+            true,
+        label: 'lyrics saved',
+      );
+      await _waitFor(
+        () => container.read(downloadControllerProvider).lyricsTasks.isEmpty,
+        label: 'lyrics tasks cleared',
+      );
+      expect(await store.readLyrics('slow_1'), isNotNull);
+    });
+
+    test('artwork grace then deadline: audio starts after grace, save not blocked past deadline', () async {
+      final prevGrace = downloadArtworkGraceDuration;
+      final prevDeadline = downloadArtworkDeadlineDuration;
+      downloadArtworkGraceDuration = const Duration(milliseconds: 60);
+      downloadArtworkDeadlineDuration = const Duration(milliseconds: 250);
+      addTearDown(() {
+        downloadArtworkGraceDuration = prevGrace;
+        downloadArtworkDeadlineDuration = prevDeadline;
+      });
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      DateTime? artworkStartedAt;
+      DateTime? audioStartedAt;
+      final never = Completer<void>();
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async {
+              if (url.contains('artwork')) {
+                artworkStartedAt = DateTime.now();
+                await never.future;
+                return (
+                  bytes: Uint8List.fromList([9]),
+                  contentType: 'image/jpeg',
+                );
+              }
+              audioStartedAt = DateTime.now();
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            },
+      );
+      addTearDown(container.dispose);
+      final dl = container.read(downloadControllerProvider.notifier);
+      const track = YtmTrack(
+        videoId: 'art_1',
+        title: 'Art',
+        artist: 'A',
+        artworkUrl: 'https://example.com/artwork_1.jpg',
+      );
+      final sw = Stopwatch()..start();
+      await dl.downloadTrack(track);
+      await _waitFor(
+        () => container.read(downloadControllerProvider).isDownloaded('art_1'),
+        label: 'saved without artwork',
+      );
+      sw.stop();
+      expect(artworkStartedAt, isNotNull);
+      expect(
+        audioStartedAt!.difference(artworkStartedAt!).inMilliseconds,
+        greaterThanOrEqualTo(40),
+      );
+      expect(sw.elapsedMilliseconds, lessThan(2000));
+      expect(
+        container
+            .read(downloadControllerProvider)
+            .items['art_1']!
+            .artworkSizeBytes,
+        0,
+      );
+    });
+
+    test('retryLyrics only for saved tracks without lyrics; failure stays retryable', () async {
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async => (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              contentType: 'audio/mp4',
+            ),
+      );
+      addTearDown(container.dispose);
+      final dl = container.read(downloadControllerProvider.notifier);
+      const track = YtmTrack(videoId: 'retry_1', title: 'Retry', artist: 'A');
+      dl.retryLyrics(track); // unsaved: no-op
+      expect(lyricsProvider.fetchCalls, 0);
+      await dl.downloadTrack(track);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .lyricsTasks['retry_1']
+                ?.status ==
+            LyricsTaskStatus.failed,
+        label: 'lyrics failed',
+      );
+      expect(
+        container.read(downloadControllerProvider).isDownloaded('retry_1'),
+        isTrue,
+      );
+      lyricsProvider.returnNull = false;
+      dl.retryLyrics(track);
+      dl.retryLyrics(track); // duplicate while running: no-op
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .items['retry_1']
+                ?.hasLyrics ==
+            true,
+        label: 'retry saved',
+      );
+      final calls = lyricsProvider.fetchCalls;
+      dl.retryLyrics(track); // already has lyrics: no-op
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(lyricsProvider.fetchCalls, calls);
+    });
+
+    test('deleting during lyrics fetch does not resurrect the track', () async {
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async => (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              contentType: 'audio/mp4',
+            ),
+      );
+      addTearDown(container.dispose);
+      final dl = container.read(downloadControllerProvider.notifier);
+      const track = YtmTrack(videoId: 'del_1', title: 'Del', artist: 'A');
+      await dl.downloadTrack(track);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .lyricsTasks['del_1']
+                ?.status ==
+            LyricsTaskStatus.failed,
+        label: 'failed first',
+      );
+      final gate = Completer<void>();
+      lyricsProvider.gates['del_1'] = gate;
+      lyricsProvider.returnNull = false;
+      dl.retryLyrics(track);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .lyricsTasks['del_1']
+                ?.status ==
+            LyricsTaskStatus.downloading,
+        label: 'retry running',
+      );
+      await dl.deleteDownload('del_1');
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        container.read(downloadControllerProvider).isDownloaded('del_1'),
+        isFalse,
+      );
+      expect(container.read(downloadControllerProvider).lyricsTasks, isEmpty);
+      expect(await store.getRecord('del_1'), isNull);
+      expect(await store.readLyrics('del_1'), isNull);
+    });
+
+    test(
+      'restart restores only saved tracks without lyrics from lyrics queue',
+      () async {
+        final store = InMemoryOfflineMediaStore();
+        const eligible = YtmTrack(
+          videoId: 'rst_1',
+          title: 'Eligible',
+          artist: 'A',
+        );
+        const hasLyrics = YtmTrack(videoId: 'rst_2', title: 'Has', artist: 'A');
+        const unsaved = YtmTrack(
+          videoId: 'rst_3',
+          title: 'Unsaved',
+          artist: 'A',
+        );
+        for (final (track, withLyrics) in [
+          (eligible, false),
+          (hasLyrics, true),
+        ]) {
+          await store.saveTrack(
+            record: DownloadedTrackRecord(
+              track: track,
+              mimeType: 'audio/mp4',
+              audioSizeBytes: 4,
+              hasLyrics: withLyrics,
+              downloadedAt: DateTime.utc(2026, 12, 18),
+            ),
+            audioBytes: Uint8List.fromList([1, 2, 3, 4]),
+          );
+        }
+        SharedPreferences.setMockInitialValues({
+          'download_pending_lyrics_queue_v1': jsonEncode([
+            eligible.toJson(),
+            eligible.toJson(),
+            hasLyrics.toJson(),
+            unsaved.toJson(),
+          ]),
+        });
+        final lyricsProvider = _CountingLyricsProvider();
+        final gate = Completer<void>();
+        lyricsProvider.gates['rst_1'] = gate;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: lyricsProvider,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async => (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              ),
+        );
+        addTearDown(container.dispose);
+        container.read(downloadControllerProvider);
+        await _waitFor(
+          () => container
+              .read(downloadControllerProvider)
+              .lyricsTasks
+              .containsKey('rst_1'),
+          label: 'restored',
+        );
+        expect(container.read(downloadControllerProvider).lyricsTasks.keys, [
+          'rst_1',
+        ]);
+        gate.complete();
+        await _waitFor(
+          () =>
+              container
+                  .read(downloadControllerProvider)
+                  .items['rst_1']
+                  ?.hasLyrics ==
+              true,
+          label: 'restored lyrics saved',
+        );
+        expect(lyricsProvider.fetchCalls, 1);
+      },
+    );
+    test(
+      'lyrics completing during audio save are flushed after save',
+      () async {
+        final store = _GatedSaveStore();
+        final saveGate = Completer<void>();
+        store.saveGate = saveGate;
+        final lyricsProvider = _CountingLyricsProvider();
+        final lyricsGate = Completer<void>();
+        lyricsProvider.gates['save_race_1'] = lyricsGate;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: lyricsProvider,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async => (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              ),
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        const track = YtmTrack(
+          videoId: 'save_race_1',
+          title: 'Save Race',
+          artist: 'A',
+        );
+        await dl.downloadTrack(track);
+        await _waitFor(() => store.saveEntered, label: 'audio save entered');
+        // 音声保存中（items 登録前）に歌詞を完了させる
+        lyricsGate.complete();
+        await _waitFor(
+          () => container.read(downloadControllerProvider).lyricsTasks.isEmpty,
+          label: 'lyrics held during save',
+        );
+        expect(
+          container
+              .read(downloadControllerProvider)
+              .isDownloaded('save_race_1'),
+          isFalse,
+        );
+        saveGate.complete();
+        await _waitFor(
+          () =>
+              container
+                  .read(downloadControllerProvider)
+                  .items['save_race_1']
+                  ?.hasLyrics ==
+              true,
+          label: 'held lyrics flushed',
+        );
+        expect(await store.readLyrics('save_race_1'), isNotNull);
+        expect(container.read(downloadControllerProvider).lyricsTasks, isEmpty);
+      },
+    );
+
+    test(
+      're-download with lyrics task running reaches terminal state',
+      () async {
+        final store = InMemoryOfflineMediaStore();
+        final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: lyricsProvider,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async => (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              ),
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        const track = YtmTrack(
+          videoId: 'redl_1',
+          title: 'Re-download',
+          artist: 'A',
+        );
+        await dl.downloadTrack(track);
+        await _waitFor(
+          () =>
+              container
+                  .read(downloadControllerProvider)
+                  .lyricsTasks['redl_1']
+                  ?.status ==
+              LyricsTaskStatus.failed,
+          label: 'first lyrics failed',
+        );
+        // 歌詞再取得を実行中にしてから削除＋再ダウンロードする
+        final gate = Completer<void>();
+        lyricsProvider.gates['redl_1'] = gate;
+        lyricsProvider.returnNull = false;
+        dl.retryLyrics(track);
+        await _waitFor(
+          () =>
+              container
+                  .read(downloadControllerProvider)
+                  .lyricsTasks['redl_1']
+                  ?.status ==
+              LyricsTaskStatus.downloading,
+          label: 'retry running',
+        );
+        await dl.deleteDownload('redl_1');
+        await dl.downloadTrack(track);
+        await _waitFor(
+          () =>
+              container.read(downloadControllerProvider).isDownloaded('redl_1'),
+          label: 're-downloaded',
+        );
+        gate.complete();
+        await _waitFor(
+          () =>
+              container
+                  .read(downloadControllerProvider)
+                  .items['redl_1']
+                  ?.hasLyrics ==
+              true,
+          label: 'new lyrics saved',
+        );
+        await _waitFor(
+          () => container.read(downloadControllerProvider).lyricsTasks.isEmpty,
+          label: 'lyrics task terminal',
+        );
+        expect(await store.readLyrics('redl_1'), isNotNull);
+      },
+    );
+
+    test(
+      'artwork grace expiry advances to 10% and unknown length holds it',
+      () async {
+        final prevGrace = downloadArtworkGraceDuration;
+        final prevDeadline = downloadArtworkDeadlineDuration;
+        downloadArtworkGraceDuration = const Duration(milliseconds: 60);
+        downloadArtworkDeadlineDuration = const Duration(milliseconds: 250);
+        addTearDown(() {
+          downloadArtworkGraceDuration = prevGrace;
+          downloadArtworkDeadlineDuration = prevDeadline;
+        });
+        final store = InMemoryOfflineMediaStore();
+        final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+        final never = Completer<void>();
+        final audioGate = Completer<void>();
+        var audioStarted = false;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: lyricsProvider,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async {
+                if (url.contains('artwork')) {
+                  await never.future;
+                  return (
+                    bytes: Uint8List.fromList([9]),
+                    contentType: 'image/jpeg',
+                  );
+                }
+                audioStarted = true;
+                // Content-Length 不明（total <= 0）
+                onReceiveProgress?.call(2, -1);
+                await audioGate.future;
+                onReceiveProgress?.call(4, -1);
+                return (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  contentType: 'audio/mp4',
+                );
+              },
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        const track = YtmTrack(
+          videoId: 'grace_1',
+          title: 'Grace',
+          artist: 'A',
+          artworkUrl: 'https://example.com/artwork_grace.jpg',
+        );
+        await dl.downloadTrack(track);
+        await _waitFor(() => audioStarted, label: 'audio started');
+        // 猶予切れで 10% へ進み、長さ不明の受信中はそこに留まる
+        expect(
+          container
+              .read(downloadControllerProvider)
+              .activeTasks['grace_1']
+              ?.progress,
+          0.10,
+        );
+        audioGate.complete();
+        await _waitFor(
+          () => container
+              .read(downloadControllerProvider)
+              .isDownloaded('grace_1'),
+          label: 'saved after unknown length',
+        );
+      },
+    );
   });
 }
