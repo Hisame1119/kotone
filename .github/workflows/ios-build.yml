@@ -203,6 +203,63 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle*', 'pubspec.lock') }}
+          restore-keys: |
+            gradle-android-${{ runner.os }}-
+
+      - name: Configure Google Maven Central mirror for Gradle
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'EOF'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          def prependMirror = { RepositoryHandler repos ->
+              if (repos.findByName("GoogleMavenCentralMirror") != null) {
+                  return
+              }
+              def mirror = repos.maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = mirrorUrl
+              }
+              repos.remove(mirror)
+              repos.addFirst(mirror)
+          }
+
+          settingsEvaluated { settings ->
+              def pmRepos = settings.pluginManagement.repositories
+              if (pmRepos.isEmpty()) {
+                  pmRepos.gradlePluginPortal()
+              }
+              prependMirror(pmRepos)
+              if (!settings.buildscript.repositories.isEmpty()) {
+                  prependMirror(settings.buildscript.repositories)
+              }
+              if (!settings.dependencyResolutionManagement.repositories.isEmpty()) {
+                  prependMirror(settings.dependencyResolutionManagement.repositories)
+              }
+          }
+
+          allprojects {
+              if (!buildscript.repositories.isEmpty()) {
+                  prependMirror(buildscript.repositories)
+              }
+              afterEvaluate {
+                  if (!buildscript.repositories.isEmpty()) {
+                      prependMirror(buildscript.repositories)
+                  }
+                  if (!repositories.isEmpty()) {
+                      prependMirror(repositories)
+                  }
+              }
+          }
+          EOF
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
