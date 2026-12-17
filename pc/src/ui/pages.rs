@@ -67,6 +67,194 @@ fn compact_tile_scrim(tile: Rect) -> (egui::Rangef, f32) {
     (egui::Rangef::new(tile.top() + tile.height() * 0.48, tile.bottom()), 195.0 / 255.0)
 }
 
+/// Compact tab-swipe (root tabs only): horizontal travel that locks the drag
+/// to a tab swipe when it also beats the vertical travel by the ratio below.
+/// The lock distance deliberately exceeds egui's default click distance
+/// (`InputOptions::max_click_dist`, 6pt, not overridden by this app), so a
+/// locked swipe's release is never delivered to the page as a click, while
+/// the next ordinary tap still is. No separate click suppression is needed.
+const TAB_SWIPE_AXIS_LOCK_PT: f32 = 12.0;
+const TAB_SWIPE_AXIS_RATIO: f32 = 1.5;
+/// Release travel, as a fraction of the page width, that confirms the switch.
+const TAB_SWIPE_CONFIRM_FRACTION: f32 = 0.25;
+/// Release speed (points/second, same direction as the travel) that confirms
+/// the switch even under the distance fraction. Adjustable in 50pt/s steps
+/// within 250..=1000 if the feel is off.
+const TAB_SWIPE_FLICK_PT_PER_SEC: f32 = 500.0;
+/// Furthest the page follows a drag past the first/last tab (rubber band).
+const TAB_SWIPE_RUBBER_MAX_PT: f32 = 24.0;
+/// Release speed is measured over this window before letting go.
+const TAB_SWIPE_VELOCITY_WINDOW_SECS: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CompactDragAxis {
+    #[default]
+    Pending,
+    Vertical,
+    /// A nested horizontal region (or a sub-route) owns this drag.
+    Yield,
+    TabSwipe,
+}
+
+/// Axis lock for a Compact page drag. With a tab swipe allowed, a horizontal
+/// lock needs `|dx| >= 12pt` and `|dx| > |dy| * 1.5`; a vertical lock keeps
+/// the existing pseudo-swipe rule. Diagonal drags that satisfy neither stay
+/// pending until one direction wins. Without a tab swipe (sub-route, nested
+/// horizontal region, bottom chrome) the old behaviour is unchanged: past
+/// 8pt the drag is vertical or yields.
+fn compact_drag_axis(delta: Vec2, tab_swipe_allowed: bool) -> CompactDragAxis {
+    if tab_swipe_allowed && delta.x.abs() >= TAB_SWIPE_AXIS_LOCK_PT && delta.x.abs() > delta.y.abs() * TAB_SWIPE_AXIS_RATIO {
+        CompactDragAxis::TabSwipe
+    } else if delta.length() > 8.0 && compact_vertical_lock(delta) {
+        CompactDragAxis::Vertical
+    } else if delta.length() > 8.0 && !tab_swipe_allowed {
+        CompactDragAxis::Yield
+    } else {
+        CompactDragAxis::Pending
+    }
+}
+
+/// Which root tab a released tab swipe lands on, if any. Dragging left goes to
+/// the next tab, right to the previous; the ends never wrap. Confirmation is
+/// distance (`|dx|` at least a quarter of the page width) or a same-direction
+/// flick at the speed threshold with the axis already locked.
+fn tab_swipe_target(current: usize, dx: f32, page_width: f32, vx: f32) -> Option<usize> {
+    if dx == 0.0 || page_width <= 0.0 {
+        return None;
+    }
+    let target = if dx < 0.0 { current.checked_add(1)? } else { current.checked_sub(1)? };
+    if target > 2 {
+        return None;
+    }
+    let by_distance = dx.abs() >= page_width * TAB_SWIPE_CONFIRM_FRACTION;
+    let by_flick = dx.abs() >= TAB_SWIPE_AXIS_LOCK_PT && vx.abs() >= TAB_SWIPE_FLICK_PT_PER_SEC && vx.signum() == dx.signum();
+    (by_distance || by_flick).then_some(target)
+}
+
+/// How far the page visually follows a tab drag: full travel towards a
+/// neighbouring tab, resisted and capped at the ends. For a drag that
+/// grabbed the page while a previous swipe was still settling (`base_dx`
+/// is that grabbed visual offset, already
+/// rubber-banded or mid-incoming when it was taken). The end cap must not
+/// crush `base_dx`: at zero drag the page stays exactly where it was
+/// grabbed, dragging further past the end only adds resisted travel up to
+/// the larger of the rubber cap and the grabbed offset, and dragging back
+/// follows in full. Without this, re-grabbing at an end snapped the page
+/// from its settling offset down to the 24pt cap.
+fn tab_swipe_display_dx_with_base(current: usize, base_dx: f32, drag_dx: f32) -> f32 {
+    let raw = base_dx + drag_dx;
+    let has_neighbour = (raw < 0.0 && current < 2) || (raw > 0.0 && current > 0);
+    if raw == 0.0 || has_neighbour {
+        return raw;
+    }
+    if base_dx != 0.0 && base_dx.signum() == raw.signum() {
+        let followed = if drag_dx.signum() == raw.signum() {
+            base_dx + drag_dx.signum() * (drag_dx.abs() * 0.4)
+        } else {
+            raw
+        };
+        let cap = TAB_SWIPE_RUBBER_MAX_PT.max(base_dx.abs());
+        raw.signum() * followed.abs().min(cap)
+    } else {
+        // The drag crossed zero into the end direction: only the part past
+        // zero is rubber-banded.
+        raw.signum() * (raw.abs() * 0.4).min(TAB_SWIPE_RUBBER_MAX_PT)
+    }
+}
+
+/// Release decision for a locked tab swipe: `(target tab, settle-from
+/// offset, release-frame display offset)`. Confirmation uses only this
+/// drag's own travel (`drag_dx`); `base_dx`, grabbed from a still-settling
+/// swipe, is visual follow only and never counts towards the distance or
+/// flick conditions, so re-grabbing a settling page and moving a little
+/// cannot switch tabs.
+///
+/// On a confirmed switch the incoming tab is the page adjacent to where
+/// the old page visually is at release (`visual_dx`, the base-inclusive
+/// display offset), so it settles in from `visual_dx` shifted by one page
+/// width against the drag direction, clamped to the incoming side's range
+/// (`0..=page_width` dragging left, `-page_width..=0` dragging right):
+/// dragging past a full page width lands it at 0, and a base grabbed far
+/// towards the incoming side cannot push it past a full width out.
+/// Otherwise the page settles back from where it visually is.
+///
+/// The release frame itself still draws the old page at `visual_dx`, not
+/// at the settle-from offset: the incoming page only takes over (at its
+/// settle offset, spatially continuous with the old page) from the next
+/// frame. With animations off that next frame is already at rest, and the
+/// release frame must not flash the old page back at full width either.
+fn tab_swipe_release(current: usize, base_dx: f32, drag_dx: f32, page_width: f32, vx: f32) -> (Option<usize>, f32, f32) {
+    let visual_dx = tab_swipe_display_dx_with_base(current, base_dx, drag_dx);
+    match tab_swipe_target(current, drag_dx, page_width, vx) {
+        Some(target) => {
+            let raw = visual_dx - drag_dx.signum() * page_width;
+            let settle_from = if drag_dx < 0.0 { raw.clamp(0.0, page_width) } else { raw.clamp(-page_width, 0.0) };
+            (Some(target), settle_from, visual_dx)
+        }
+        None => (None, visual_dx, visual_dx),
+    }
+}
+
+/// Whether a drag may take its origin from this frame: only the frame the
+/// primary button went down, and only inside the region. A press that
+/// started elsewhere (above the tile grid, outside the page, on chrome)
+/// and drags into the region mid-drag never starts that region's drag:
+/// the region it started in keeps owning the gesture.
+fn drag_origin_on_press(primary_pressed: bool, pos: egui::Pos2, rect: Rect) -> Option<egui::Pos2> {
+    (primary_pressed && rect.contains(pos)).then_some(pos)
+}
+
+/// Whether a press may start a tab swipe: root tabs only, outside nested
+/// horizontal regions, and outside the top chrome (the glass top bar the
+/// page runs under) and the bottom chrome (nav / mini player), whose
+/// heights are the page insets.
+fn tab_swipe_start_allowed(root_tab: Option<usize>, excluded: bool, pos: egui::Pos2, rect: Rect, insets: [f32; 2]) -> bool {
+    root_tab.is_some() && !excluded && pos.y >= rect.top() + insets[0] && pos.y <= rect.bottom() - insets[1]
+}
+
+/// Horizontal release speed from pointer samples `(time, x)` in the window
+/// before release. Too few samples to span half the window means no flick:
+/// the speed is 0 rather than a whole-drag average.
+fn tab_swipe_velocity(samples: &[(f64, f32)], release_time: f64, release_x: f32) -> f32 {
+    let earliest = samples
+        .iter()
+        .filter(|(t, _)| *t >= release_time - TAB_SWIPE_VELOCITY_WINDOW_SECS && *t < release_time)
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    match earliest {
+        Some(&(t, x)) if release_time - t >= TAB_SWIPE_VELOCITY_WINDOW_SECS / 2.0 => (release_x - x) / (release_time - t) as f32,
+        _ => 0.0,
+    }
+}
+
+/// The page offset while a released swipe settles back (or the incoming tab
+/// settles in): eased from `from` to 0 over `duration`.
+fn tab_swipe_settle_dx(from: f32, elapsed: f64, duration: f64) -> f32 {
+    if duration <= 0.0 || elapsed >= duration {
+        0.0
+    } else {
+        from * (1.0 - theme::ease_out((elapsed / duration).clamp(0.0, 1.0) as f32))
+    }
+}
+
+/// State of one Compact page drag (vertical pseudo-swipe or tab swipe),
+/// kept across frames in egui temp data.
+#[derive(Clone, Debug, Default)]
+struct CompactPageDrag {
+    origin: Option<egui::Pos2>,
+    axis: CompactDragAxis,
+    start_scroll_y: f32,
+    /// Root tab the drag started on; `None` on sub-routes.
+    root_tab: Option<usize>,
+    tab_swipe_allowed: bool,
+    /// Page offset grabbed from a still-settling swipe, so re-grabbing the
+    /// page mid-return does not jump.
+    base_dx: f32,
+    samples: Vec<(f64, f32)>,
+    /// `(from_dx, start_time)` while the page settles after a release.
+    settle: Option<(f32, f64)>,
+}
+
+
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
     let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
@@ -102,11 +290,18 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             mouse_wheel: true,
             scroll_bar: false,
         });
+        // The page only ever scrolls vertically; pinning the horizontal offset
+        // keeps a rightward tab-swipe follow from being cancelled by the
+        // scroll area shifting to fit the translated content.
+        area = area.horizontal_scroll_offset(0.0);
     }
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
 
-    // Compact vertical pseudo-swipe + inertia coast + Pull-to-refresh (`raw pull >= 64pt` at top).
+    // Compact page drags: vertical pseudo-swipe + inertia coast + pull-to-refresh
+    // (`raw pull >= 64pt` at top), and horizontal tab swipe between the root tabs.
+    // The mouse wheel alone drives the bottom-nav collapse/expand accumulation;
+    // keyboard arrows and horizontal wheel input never switch tabs.
     let ptr_id = egui::Id::unique("compact-ptr-raw-dy");
     let vdrag_id = egui::Id::unique("compact-page-vdrag");
     let vcoast_id = egui::Id::unique("compact-page-vcoast");
@@ -115,6 +310,15 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let mut ptr_raw_dy = if compact { ui.ctx().data(|d| d.get_temp::<f32>(ptr_id).unwrap_or(0.0)) } else { 0.0 };
     let mut held_scroll_y: Option<f32> = None;
     let mut upward_overscroll = false;
+    let mut wheel_dy_for_nav = 0.0;
+    let mut tab_display_dx = 0.0;
+    let mut tab_locked = false;
+    let active_root_tab = match &page {
+        Page::Home => Some(0),
+        Page::Search(_) | Page::Explore | Page::NewReleases | Page::Mood(_) => Some(1),
+        Page::Library(_) => Some(2),
+        _ => None,
+    };
 
     if compact {
         if !ui.ctx().input(|i| i.pointer.primary_down()) {
@@ -127,34 +331,69 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             .data(|d| d.get_temp::<(Rect, f32)>(vbounds_id))
             .unwrap_or((ui.max_rect(), 0.0));
         let prev_y = app.page_scroll_y.clamp(0.0, last_max_y.max(0.0));
+        let settle_duration = if theme::anim_off() { 0.0 } else { f64::from(0.24 * theme::speed()) };
+        let mut st = ui
+            .ctx()
+            .data(|d| d.get_temp::<CompactPageDrag>(vdrag_id))
+            .unwrap_or_default();
+        // Where the page sits before this frame's input: a settling swipe's
+        // remaining offset, which a new press can grab.
+        let settle_dx_now = st.settle.map_or(0.0, |(from, since)| tab_swipe_settle_dx(from, now - since, settle_duration));
+        if st.settle.is_some() && settle_dx_now == 0.0 {
+            st.settle = None;
+        }
+        let (pressed, down, pos, latest_pos, vel_y) = ui.ctx().input(|i| {
+            (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.latest_pos(), i.pointer.velocity().y)
+        });
+        // On the frame a locked tab swipe is released, the old page is
+        // still drawn at its pre-release visual offset; the settle (of the
+        // incoming page, on a confirmed switch) only shows from the next
+        // frame. See `tab_swipe_release`.
+        let mut release_display_dx: Option<f32> = None;
+        // Wheel travel counts for the nav only over the page itself: not over a
+        // modal, the bottom chrome, or while a drag is in progress. Positive is
+        // scrolling down; `smooth_scroll_delta` is positive scrolling up.
         let wheel_delta_y = ui.ctx().input(|i| i.smooth_scroll_delta.y);
-        if wheel_delta_y.abs() > 0.5 {
+        let wheel_area = Rect::from_min_max(
+            pos2(last_rect.left(), last_rect.top() + insets[0]),
+            pos2(last_rect.right(), (last_rect.bottom() - insets[1]).max(last_rect.top())),
+        );
+        if !modal_open && !down && latest_pos.is_some_and(|p| wheel_area.contains(p)) && wheel_delta_y.abs() > 0.5 {
+            wheel_dy_for_nav = -wheel_delta_y;
             ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
             if prev_y <= 1.0 && wheel_delta_y > 4.0 {
                 upward_overscroll = true;
             }
         }
-        // State: (press_origin, axis_lock: 0=pending, 1=vertical, 2=horizontal_yield, drag_start_scroll_y)
-        let mut st = ui
-            .ctx()
-            .data(|d| d.get_temp::<(Option<egui::Pos2>, u8, f32)>(vdrag_id))
-            .unwrap_or((None, 0, prev_y));
-        if modal_open || nested_drag {
-            st = (None, 0, prev_y);
+        if modal_open || (nested_drag && st.axis != CompactDragAxis::TabSwipe) {
+            // A nested horizontal region owns this drag (shelf, chips, tile
+            // pager): the page neither scrolls nor switches tabs, and the drag
+            // never chains into a tab switch at the region's end.
+            if st.origin.is_some() && st.base_dx != 0.0 {
+                st.settle = Some((st.base_dx, now));
+            }
+            st.origin = None;
+            st.axis = CompactDragAxis::Pending;
+            st.base_dx = 0.0;
+            st.samples.clear();
             ptr_raw_dy = 0.0;
             ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
-        } else {
-            let (down, pos, vel_y) = ui.ctx().input(|i| (i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.velocity().y));
-            if down {
-                if let Some(p) = pos {
-                    if let Some(origin) = st.0 {
-                        let d = p - origin;
-                        if st.1 == 0 && d.length() > 8.0 {
-                            st.1 = if compact_vertical_lock(d) { 1 } else { 2 };
-                        }
-                        if st.1 == 1 {
+        } else if down {
+            if let Some(p) = pos {
+                if let Some(origin) = st.origin {
+                    let d = p - origin;
+                    if st.axis == CompactDragAxis::Pending {
+                        st.axis = compact_drag_axis(d, st.tab_swipe_allowed);
+                        if st.axis == CompactDragAxis::TabSwipe {
                             ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
-                            if st.2 <= 0.5 && d.y > 0.0 {
+                        }
+                    }
+                    st.samples.push((now, p.x));
+                    st.samples.retain(|(t, _)| *t >= now - 0.2);
+                    match st.axis {
+                        CompactDragAxis::Vertical => {
+                            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                            if st.start_scroll_y <= 0.5 && d.y > 0.0 {
                                 ptr_raw_dy = d.y.min(128.0);
                                 if ptr_raw_dy > 16.0 {
                                     upward_overscroll = true;
@@ -162,28 +401,116 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                                 held_scroll_y = Some(0.0);
                             } else {
                                 ptr_raw_dy = 0.0;
-                                held_scroll_y = Some((st.2 - d.y).clamp(0.0, last_max_y.max(0.0)));
+                                held_scroll_y = Some((st.start_scroll_y - d.y).clamp(0.0, last_max_y.max(0.0)));
                             }
                         }
-                    } else if last_rect.contains(p) {
-                        st = (Some(p), 0, prev_y);
-                        ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                        CompactDragAxis::TabSwipe => {
+                            ptr_raw_dy = 0.0;
+                            held_scroll_y = Some(st.start_scroll_y);
+                            tab_locked = true;
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        }
+                        CompactDragAxis::Pending | CompactDragAxis::Yield => {}
+                    }
+                } else if let Some(origin) = drag_origin_on_press(pressed, p, last_rect) {
+                    // Only the press frame itself may start a page drag: a
+                    // press that began outside the page (or while a modal /
+                    // nested region owned it) and drags in mid-gesture never
+                    // starts one here.
+                    // A tab swipe may only start on a root tab, outside nested
+                    // horizontal regions and outside the top chrome (the glass
+                    // top bar) and the bottom chrome (nav / mini player, whose
+                    // own swipes live there). Seek bars and sliders sit in that
+                    // chrome or in modal sheets, so they never start one either.
+                    // Exclusion rects are stored at their resting place, so the
+                    // press is tested against where the settling page visually
+                    // is now, not where it will come to rest.
+                    let excluded = widgets::compact_drag_excluded_at(ui.ctx(), p, settle_dx_now);
+                    st = CompactPageDrag {
+                        origin: Some(origin),
+                        axis: CompactDragAxis::Pending,
+                        start_scroll_y: prev_y,
+                        root_tab: active_root_tab,
+                        tab_swipe_allowed: tab_swipe_start_allowed(active_root_tab, excluded, p, last_rect, insets),
+                        base_dx: settle_dx_now,
+                        samples: vec![(now, p.x)],
+                        settle: None,
+                    };
+                    ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                }
+            }
+        } else {
+            if st.origin.is_some() {
+                match st.axis {
+                    CompactDragAxis::Vertical => {
+                        if compact_pull_refresh_triggered(ptr_raw_dy) {
+                            app.refresh();
+                        } else if vel_y.abs() > 24.0 && last_max_y > 1.0 {
+                            let target = (prev_y - (vel_y * 0.28).clamp(-1800.0, 1800.0)).clamp(0.0, last_max_y);
+                            ui.ctx().animate_value_with_time(vanim_id, prev_y, 0.0);
+                            ui.ctx().data_mut(|d| d.insert_temp(vcoast_id, target));
+                        }
+                        if st.base_dx != 0.0 {
+                            st.settle = Some((st.base_dx, now));
+                        }
+                    }
+                    CompactDragAxis::TabSwipe => {
+                        let release_x = latest_pos.map_or_else(|| st.samples.last().map_or(0.0, |s| s.1), |p| p.x);
+                        let origin_x = st.origin.map_or(release_x, |o| o.x);
+                        // Confirmation counts only this drag's travel; the
+                        // grabbed settling offset (`base_dx`) is visual only.
+                        let drag_dx = release_x - origin_x;
+                        let vx = tab_swipe_velocity(&st.samples, now, release_x);
+                        let page_width = last_rect.width();
+                        let current = st.root_tab.unwrap_or(0);
+                        let (target, settle_from, release_dx) = tab_swipe_release(current, st.base_dx, drag_dx, page_width, vx);
+                        // This frame still shows the old page where the drag
+                        // left it; the incoming page's settle starts next
+                        // frame (already at rest with animations off).
+                        release_display_dx = Some(release_dx);
+                        if let Some(target) = target {
+                            let target_page = match target {
+                                0 => Page::Home,
+                                1 => Page::Search(app.search_text.clone()),
+                                _ => Page::Library(LibTab::Playlists),
+                            };
+                            app.actions.push(Action::Go(target_page));
+                            // The next frame must come even when the settle
+                            // starts at 0 or the release frame sits at 0.
+                            ui.ctx().request_repaint();
+                        }
+                        st.settle = (settle_from != 0.0).then_some((settle_from, now));
+                    }
+                    CompactDragAxis::Pending | CompactDragAxis::Yield => {
+                        if st.base_dx != 0.0 {
+                            st.settle = Some((st.base_dx, now));
+                        }
                     }
                 }
-            } else {
-                if st.1 == 1 {
-                    if compact_pull_refresh_triggered(ptr_raw_dy) {
-                        app.refresh();
-                    } else if vel_y.abs() > 24.0 && last_max_y > 1.0 {
-                        let target = (prev_y - (vel_y * 0.28).clamp(-1800.0, 1800.0)).clamp(0.0, last_max_y);
-                        ui.ctx().animate_value_with_time(vanim_id, prev_y, 0.0);
-                        ui.ctx().data_mut(|d| d.insert_temp(vcoast_id, target));
-                    }
-                }
-                st = (None, 0, prev_y);
+                st.origin = None;
+                st.axis = CompactDragAxis::Pending;
+                st.base_dx = 0.0;
+                st.samples.clear();
                 ptr_raw_dy = 0.0;
             }
         }
+        tab_display_dx = if let Some(dx) = release_display_dx {
+            dx
+        } else if tab_locked {
+            let drag_dx = match (st.origin, pos) {
+                (Some(origin), Some(p)) => p.x - origin.x,
+                _ => 0.0,
+            };
+            tab_swipe_display_dx_with_base(st.root_tab.unwrap_or(0), st.base_dx, drag_dx)
+        } else if st.origin.is_some() {
+            st.base_dx
+        } else {
+            st.settle.map_or(0.0, |(from, since)| tab_swipe_settle_dx(from, now - since, settle_duration))
+        };
+        if st.settle.is_some() && tab_display_dx != 0.0 {
+            ui.ctx().request_repaint();
+        }
+        widgets::set_compact_tab_swipe_offset(ui.ctx(), tab_display_dx);
         ui.ctx().data_mut(|d| {
             d.insert_temp(vdrag_id, st);
             d.insert_temp(ptr_id, ptr_raw_dy);
@@ -205,39 +532,19 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     let out = area.show(ui, |ui| {
-        if !compact_bleed {
-            let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
-            ui.set_max_width((ui.available_width() - right_pad).max(0.0));
-            ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        if tab_display_dx.abs() > 0.01 {
+            // The whole page follows the tab drag (or settles after it). The
+            // child is translated but clipped to the viewport, so the page
+            // slides under the chrome instead of pushing it.
+            let viewport_clip = ui.clip_rect();
+            let rect = ui.max_rect().translate(vec2(tab_display_dx, 0.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(viewport_clip);
+                page_body(app, ui, now, &page, insets, t, compact, compact_bleed, ptr_raw_dy);
+            });
+            return;
         }
-        if compact && ptr_raw_dy > 6.0 {
-            let progress = (ptr_raw_dy / 64.0).clamp(0.0, 1.0);
-            let h = (ptr_raw_dy * 0.55).min(46.0);
-            let (pr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
-            let c = pr.center();
-            let col = theme::with_alpha(if progress >= 1.0 { app.accent_color() } else { theme::text_dim() }, progress);
-            ui.painter().circle_stroke(c, 11.0, egui::Stroke::new(2.0, col));
-            widgets::icon_at(ui, c, icon::HISTORY, 13.0, col);
-        }
-        // Choosing a match for a transferred song follows onto every page but the
-        // transfer's own, so hunting the right version never looks like it lost the pick.
-        if page != Page::Transfer {
-            super::transfer::pick_banner(app, ui);
-        }
-        match &page {
-            Page::Home => home(app, ui, now),
-            Page::Explore => explore(app, ui, now),
-            Page::NewReleases => new_releases(app, ui, now),
-            Page::Mood(p) => mood(app, ui, p, now),
-            Page::Search(q) => search(app, ui, q, now),
-            Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
-            Page::Artist(id) => artist(app, ui, id, now),
-            Page::Library(tab) => library(app, ui, *tab, now),
-            Page::Settings => {}
-            Page::Transfer => super::transfer::page(app, ui, now),
-            Page::Jam => super::jam::page(app, ui),
-        }
-        ui.add_space(40.0 + insets[1]);
+        page_body(app, ui, now, &page, insets, t, compact, compact_bleed, ptr_raw_dy);
     });
     let scroll_y = out.state.clamped_offset().y;
     app.page_scrolled = scroll_y;
@@ -255,14 +562,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                 d.remove::<f32>(vcoast_id);
             });
         }
-        let active_root_tab = match &page {
-            Page::Home => Some(0),
-            Page::Search(_) | Page::Explore | Page::NewReleases | Page::Mood(_) => Some(1),
-            Page::Library(_) => Some(2),
-            _ => None,
-        };
         let is_sub_route = active_root_tab.is_none();
-        app.mobile_nav_tracker.update(scroll_y, upward_overscroll, page_changed, is_sub_route, active_root_tab);
+        app.mobile_nav_tracker.update(scroll_y, wheel_dy_for_nav, upward_overscroll, page_changed, is_sub_route, active_root_tab);
     }
 
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
@@ -282,6 +583,45 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
+}
+
+/// The page content inside the scroll area, drawn at the scroll area's own
+/// origin or translated sideways by a Compact tab swipe.
+#[allow(clippy::too_many_arguments)]
+fn page_body(app: &mut App, ui: &mut Ui, now: f64, page: &Page, insets: [f32; 2], t: f32, compact: bool, compact_bleed: bool, ptr_raw_dy: f32) {
+    if !compact_bleed {
+        let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
+        ui.set_max_width((ui.available_width() - right_pad).max(0.0));
+        ui.add_space(18.0 * (1.0 - t) + insets[0]);
+    }
+    if compact && ptr_raw_dy > 6.0 {
+        let progress = (ptr_raw_dy / 64.0).clamp(0.0, 1.0);
+        let h = (ptr_raw_dy * 0.55).min(46.0);
+        let (pr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let c = pr.center();
+        let col = theme::with_alpha(if progress >= 1.0 { app.accent_color() } else { theme::text_dim() }, progress);
+        ui.painter().circle_stroke(c, 11.0, egui::Stroke::new(2.0, col));
+        widgets::icon_at(ui, c, icon::HISTORY, 13.0, col);
+    }
+    // Choosing a match for a transferred song follows onto every page but the
+    // transfer's own, so hunting the right version never looks like it lost the pick.
+    if *page != Page::Transfer {
+        super::transfer::pick_banner(app, ui);
+    }
+    match page {
+        Page::Home => home(app, ui, now),
+        Page::Explore => explore(app, ui, now),
+        Page::NewReleases => new_releases(app, ui, now),
+        Page::Mood(p) => mood(app, ui, p, now),
+        Page::Search(q) => search(app, ui, q, now),
+        Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
+        Page::Artist(id) => artist(app, ui, id, now),
+        Page::Library(tab) => library(app, ui, *tab, now),
+        Page::Settings => {}
+        Page::Transfer => super::transfer::page(app, ui, now),
+        Page::Jam => super::jam::page(app, ui),
+    }
+    ui.add_space(40.0 + insets[1]);
 }
 
 /// What every song row needs from the app, gathered once per frame.
@@ -1080,13 +1420,16 @@ fn compact_speed_dial_3x3(
     // pointer-level axis lock (`|dx| >= |dy| * 1.2` past an 8pt dead-zone).
     let (box_r, _) = ui.allocate_exact_size(vec2(avail_w, grid_h), Sense::hover());
     if pages > 1 {
+        // Tile paging owns horizontal drags here; they never chain into a
+        // root-tab swipe at the last page.
+        widgets::register_compact_drag_exclusion(ui.ctx(), box_r);
         let sd_st_id = drag_id.with("st");
         let mut st = ui
             .ctx()
             .data(|d| d.get_temp::<(Option<egui::Pos2>, u8)>(sd_st_id))
             .unwrap_or((None, 0));
         let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx());
-        let (down, pos) = ui.ctx().input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+        let (pressed, down, pos) = ui.ctx().input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos()));
         if modal_open {
             if st.1 == 1 {
                 widgets::set_nested_drag_active(ui.ctx(), false);
@@ -1104,8 +1447,11 @@ fn compact_speed_dial_3x3(
                         widgets::set_nested_drag_active(ui.ctx(), true);
                         drag_x = d.x.clamp(-grid_w * 0.65, grid_w * 0.65);
                     }
-                } else if box_r.contains(p) {
-                    st = (Some(p), 0);
+                } else if let Some(origin) = drag_origin_on_press(pressed, p, box_r) {
+                    // Only a press that started on the grid pages the tiles:
+                    // dragging in from above (where a tab swipe owns the
+                    // gesture) must not start tile paging mid-drag.
+                    st = (Some(origin), 0);
                 }
             }
         } else {
@@ -7581,6 +7927,299 @@ mod pinned_device_tests {
         assert!((ys.min - 106.4).abs() < 0.001 && ys.max == 200.0, "{ys:?}");
         assert_eq!(alpha, 195.0 / 255.0);
         assert_eq!(super::COMPACT_TILE_RADIUS, 10.0);
+    }
+
+    #[test]
+    fn tab_swipe_axis_lock_needs_12pt_and_ratio_1_5() {
+        use super::CompactDragAxis::*;
+        // Just under the lock distance, however horizontal.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-11.9, 0.0), true), Pending);
+        // Exactly 12pt with the ratio beaten locks.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-12.0, 7.9), true), TabSwipe);
+        // 12pt but the ratio is not beaten (12 is not > 8 * 1.5): still pending.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-12.0, 8.0), true), Pending);
+        // Vertical dominance locks vertical under the existing rule.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-10.0, 13.0), true), Vertical);
+        // A diagonal satisfying neither stays pending.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-20.0, 15.0), true), Pending);
+        // Without a tab swipe (sub-route / nested region) the old yield applies.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-20.0, 0.0), false), Yield);
+        assert_eq!(super::compact_drag_axis(egui::vec2(0.0, 20.0), false), Vertical);
+        assert_eq!(super::compact_drag_axis(egui::vec2(-5.0, 0.0), false), Pending);
+    }
+
+    #[test]
+    fn tab_swipe_confirm_distance_flick_and_ends() {
+        // Width 400: distance confirmation at exactly 100pt (25%).
+        assert_eq!(super::tab_swipe_target(0, -99.9, 400.0, 0.0), None);
+        assert_eq!(super::tab_swipe_target(0, -100.0, 400.0, 0.0), Some(1));
+        assert_eq!(super::tab_swipe_target(1, 100.0, 400.0, 0.0), Some(0));
+        assert_eq!(super::tab_swipe_target(1, -100.0, 400.0, 0.0), Some(2));
+        // Flick: 499 does not confirm, 500 and 501 do, under the distance.
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -499.0), None);
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -500.0), Some(1));
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -501.0), Some(1));
+        // Speed against the travel never flick-confirms, however fast.
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, 900.0), None);
+        assert_eq!(super::tab_swipe_target(2, 40.0, 400.0, -900.0), None);
+        // A flick still needs the axis-lock travel.
+        assert_eq!(super::tab_swipe_target(0, -11.9, 400.0, -900.0), None);
+        // Ends never wrap, by distance or flick.
+        assert_eq!(super::tab_swipe_target(0, 200.0, 400.0, 900.0), None);
+        assert_eq!(super::tab_swipe_target(2, -200.0, 400.0, -900.0), None);
+    }
+
+    #[test]
+    fn tab_swipe_rubber_band_caps_at_24pt_at_the_ends() {
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 10.0), 4.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 60.0), 24.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 400.0), 24.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, 0.0, -400.0), -24.0);
+        // Towards a neighbour the page follows in full.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, -400.0), -400.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(1, 0.0, 400.0), 400.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(1, 0.0, -400.0), -400.0);
+    }
+
+    #[test]
+    fn tab_swipe_velocity_uses_the_last_100ms_and_needs_samples() {
+        // Steady -600pt/s over the window.
+        let samples = [(0.90, 160.0), (0.95, 130.0)];
+        assert!((super::tab_swipe_velocity(&samples, 1.0, 100.0) - -600.0).abs() < 0.1);
+        // Movement before the window does not count.
+        let samples = [(0.50, 400.0), (0.95, 130.0)];
+        assert!((super::tab_swipe_velocity(&samples, 1.0, 100.0) - -600.0).abs() < 0.1);
+        // No samples, or samples spanning under half the window: no flick.
+        assert_eq!(super::tab_swipe_velocity(&[], 1.0, 100.0), 0.0);
+        assert_eq!(super::tab_swipe_velocity(&[(0.99, 130.0)], 1.0, 100.0), 0.0);
+        assert_eq!(super::tab_swipe_velocity(&[(0.97, 130.0)], 1.0, 100.0), 0.0);
+        // Samples spanning under 50ms (half the window) are speed 0, so a
+        // quick grab-and-release can only confirm by distance; exactly 50ms
+        // of span is measured.
+        assert_eq!(super::tab_swipe_velocity(&[(0.951, 130.0)], 1.0, 100.0), 0.0);
+        assert!((super::tab_swipe_velocity(&[(0.95, 130.0)], 1.0, 100.0) - -600.0).abs() < 0.1);
+        // Held still then released: speed near zero.
+        let samples = [(0.90, 100.0), (0.95, 100.0)];
+        assert_eq!(super::tab_swipe_velocity(&samples, 1.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn tab_swipe_settle_eases_to_zero() {
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.0, 0.24), -80.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.24, 0.24), 0.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 1.0, 0.24), 0.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.0, 0.0), 0.0);
+        let mid = super::tab_swipe_settle_dx(-80.0, 0.12, 0.24);
+        assert!(mid < 0.0 && mid > -80.0, "mid={mid}");
+    }
+
+    #[test]
+    fn tab_swipe_regrab_during_settle_neither_confirms_nor_jumps() {
+        // Grabbed mid-incoming at -300 on the middle tab, then dragged only
+        // the 12pt axis lock: the grabbed offset must not confirm a switch.
+        // It settles back from, and the release frame shows, the visual
+        // offset -312.
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, -12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, -312.0);
+        assert_eq!(release_dx, -312.0);
+        // Same at an end: grabbed at the rubber band's 20pt, 12pt more
+        // settles back from the 24pt cap, not from a crushed 12.8pt.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 20.0, 12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, 24.0);
+        assert_eq!(release_dx, 24.0);
+        // Grabbed far out while the first tab was still settling in: a
+        // small end-ward drag neither switches nor snaps to the cap.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 200.0, 12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, 200.0);
+        assert_eq!(release_dx, 200.0);
+        // A flick-speed release after a 12pt re-grab still confirms by
+        // flick, as any locked drag does; the base alone never does. The
+        // old page visually sits at -312, so the incoming tab (adjacent to
+        // it) settles in from -312 + 400 = 88, while the release frame
+        // still shows the old page at -312.
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, -12.0, 400.0, -600.0);
+        assert_eq!(target, Some(2));
+        assert_eq!(from, 88.0);
+        assert_eq!(release_dx, -312.0);
+        // Confirmation by this drag's own distance works whatever the base:
+        // grabbed at +50 and dragged -100, the old page visually sits at
+        // -50, so the incoming tab settles in from -50 + 400 = 350 (not
+        // from the drag travel alone, 300), and the release frame still
+        // shows the old page at -50.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 50.0, -100.0, 400.0, 0.0);
+        assert_eq!(target, Some(1));
+        assert_eq!(from, 350.0);
+        assert_eq!(release_dx, -50.0);
+    }
+
+    #[test]
+    fn tab_swipe_confirmed_settle_is_clamped_to_the_incoming_side() {
+        // No grabbed base: the settle starts one page width from the
+        // visual offset, and the release frame shows the visual offset.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -100.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 300.0, -100.0));
+        // Dragged exactly a page width: the incoming tab is already home.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -400.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 0.0, -400.0));
+        // Dragged past a page width: clamped to 0, never negative (the
+        // incoming tab must not start past its resting place).
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -500.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 0.0, -500.0));
+        // Grabbed base brings the visual offset back to exactly 0 at
+        // release: the incoming tab starts a full width out, the boundary
+        // of the incoming range.
+        let (target, from, release_dx) = super::tab_swipe_release(1, 12.0, -12.0, 400.0, -600.0);
+        assert_eq!((target, from, release_dx), (Some(2), 400.0, 0.0));
+        // Grabbed far towards the incoming side and flicked: clamped to a
+        // full width out, never further.
+        let (target, from, release_dx) = super::tab_swipe_release(1, 300.0, -12.0, 400.0, -600.0);
+        assert_eq!((target, from, release_dx), (Some(2), 400.0, 288.0));
+        // The mirror image dragging right: settle range -400..=0.
+        let (target, from, release_dx) = super::tab_swipe_release(2, -50.0, 100.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), -350.0, 50.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, 0.0, 400.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(0), 0.0, 400.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, 0.0, 500.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(0), 0.0, 500.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, -12.0, 12.0, 400.0, 600.0);
+        assert_eq!((target, from, release_dx), (Some(0), -400.0, 0.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, 12.0, 400.0, 600.0);
+        assert_eq!((target, from, release_dx), (Some(0), -400.0, -288.0));
+    }
+
+    #[test]
+    fn drag_origin_is_taken_only_on_the_press_frame_inside_the_region() {
+        // The call sites only consult this while no origin is held, exactly
+        // as `step` does here; an origin, once taken, never moves.
+        let step = |origin: Option<egui::Pos2>, pressed: bool, p: egui::Pos2, rect: egui::Rect| {
+            origin.or_else(|| super::drag_origin_on_press(pressed, p, rect))
+        };
+        let page = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 840.0));
+        let tile = egui::Rect::from_min_size(egui::pos2(10.0, 200.0), egui::vec2(400.0, 300.0));
+
+        // Press above the tile grid and drag horizontally into it: the
+        // page (tab swipe) takes its origin at the press, the tile pager
+        // never takes one, so the tile page cannot move or change and only
+        // the tab swipe owns the gesture.
+        let mut page_origin = step(None, true, egui::pos2(210.0, 150.0), page);
+        let mut tile_origin = step(None, true, egui::pos2(210.0, 150.0), tile);
+        for p in [egui::pos2(150.0, 300.0), egui::pos2(90.0, 300.0), egui::pos2(30.0, 300.0)] {
+            page_origin = step(page_origin, false, p, page);
+            tile_origin = step(tile_origin, false, p, tile);
+        }
+        assert_eq!(page_origin, Some(egui::pos2(210.0, 150.0)));
+        assert_eq!(tile_origin, None);
+
+        // Press outside the page and drag in: neither the page drag (so no
+        // tab swipe) nor the tile pager starts mid-gesture.
+        let mut page_origin = step(None, true, egui::pos2(-20.0, 400.0), page);
+        let mut tile_origin = step(None, true, egui::pos2(-20.0, 400.0), tile);
+        for p in [egui::pos2(100.0, 400.0), egui::pos2(200.0, 400.0)] {
+            page_origin = step(page_origin, false, p, page);
+            tile_origin = step(tile_origin, false, p, tile);
+        }
+        assert_eq!(page_origin, None);
+        assert_eq!(tile_origin, None);
+
+        // A press that started inside the tile grid takes the tile origin
+        // on the press frame and keeps it while dragging.
+        let mut tile_origin = step(None, true, egui::pos2(210.0, 300.0), tile);
+        tile_origin = step(tile_origin, false, egui::pos2(120.0, 300.0), tile);
+        assert_eq!(tile_origin, Some(egui::pos2(210.0, 300.0)));
+
+        // Already down when the region is first seen (no press frame
+        // inside it): no origin, however far inside the pointer is.
+        assert_eq!(super::drag_origin_on_press(false, egui::pos2(210.0, 300.0), tile), None);
+        assert_eq!(super::drag_origin_on_press(true, egui::pos2(210.0, 300.0), tile), Some(egui::pos2(210.0, 300.0)));
+    }
+
+    #[test]
+    fn tab_swipe_display_with_base_is_continuous_at_the_ends() {
+        // Zero drag keeps the grabbed offset exactly, at either end.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 20.0, 0.0), 20.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, -20.0, 0.0), -20.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 200.0, 0.0), 200.0);
+        // Dragging further past the end never moves the page backwards.
+        let mut prev = super::tab_swipe_display_dx_with_base(0, 20.0, 0.0);
+        for step in 1..=60 {
+            let dx = super::tab_swipe_display_dx_with_base(0, 20.0, step as f32);
+            assert!(dx >= prev && dx <= 24.0, "step={step} dx={dx} prev={prev}");
+            prev = dx;
+        }
+        // Dragging back follows in full, and crossing zero into the end
+        // direction rubber-bands only the part past zero.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 20.0, -5.0), 15.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, -50.0, 50.0), 0.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, -50.0, 80.0), 12.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, -20.0, -12.0), -24.0);
+    }
+
+    #[test]
+    fn tab_swipe_start_excludes_top_and_bottom_chrome() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 840.0));
+        let insets = [90.0, 80.0];
+        let at = |y: f32| super::tab_swipe_start_allowed(Some(0), false, egui::pos2(210.0, y), rect, insets);
+        // On the glass top bar: no start. Just below it: start.
+        assert!(!at(0.0));
+        assert!(!at(89.9));
+        assert!(at(90.0));
+        // On the bottom chrome: no start. Just above it: start.
+        assert!(at(760.0));
+        assert!(!at(760.1));
+        assert!(!at(839.0));
+        // Sub-routes and nested horizontal regions never start one.
+        assert!(!super::tab_swipe_start_allowed(None, false, egui::pos2(210.0, 400.0), rect, insets));
+        assert!(!super::tab_swipe_start_allowed(Some(0), true, egui::pos2(210.0, 400.0), rect, insets));
+    }
+
+    #[test]
+    fn tab_swipe_release_click_never_fires_and_the_next_tap_does() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, pos2, vec2};
+        let ctx = egui::Context::default();
+        // The guarantee rests on this ordering: a locked swipe has always
+        // travelled further than egui allows a click to travel.
+        assert!(
+            super::TAB_SWIPE_AXIS_LOCK_PT > ctx.options(|o| o.input_options.max_click_dist),
+            "axis lock must exceed egui's max_click_dist"
+        );
+        let clicks = std::cell::Cell::new(0);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let resp = ui.interact(
+                    egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0)),
+                    egui::Id::unique("tab-swipe-click-probe"),
+                    egui::Sense::click(),
+                );
+                if resp.clicked() {
+                    clicks.set(clicks.get() + 1);
+                }
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![]); // register the probe widget
+        // A locked tab swipe: press, travel past the 12pt axis lock, release.
+        frame(vec![Event::PointerMoved(pos2(200.0, 200.0)), button(pos2(200.0, 200.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(188.0, 200.0))]);
+        frame(vec![Event::PointerMoved(pos2(160.0, 200.0))]);
+        frame(vec![button(pos2(160.0, 200.0), false)]);
+        assert_eq!(clicks.get(), 0, "the swipe release must not click the page");
+        // The next ordinary tap clicks normally.
+        frame(vec![Event::PointerMoved(pos2(200.0, 200.0)), button(pos2(200.0, 200.0), true)]);
+        frame(vec![button(pos2(200.0, 200.0), false)]);
+        assert_eq!(clicks.get(), 1, "the next tap must click");
     }
 
     #[test]

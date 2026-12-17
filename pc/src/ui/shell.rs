@@ -1295,46 +1295,66 @@ pub fn compact_topbar_extra_h_for(app: &App, ctx: &egui::Context, bar_r: Rect) -
     compact_topbar_layout(bar_r.width(), left_w, right_gap).extra_row_h
 }
 
+/// Wheel travel (points) that collapses the Compact bottom nav, once the page is
+/// scrolled past the top. Adjustable in 8pt steps within 16..=48 if the feel is off.
+pub const NAV_COLLAPSE_ACCUM_PT: f32 = 28.0;
+/// Wheel travel (points) back up that expands it again, symmetric with collapsing.
+pub const NAV_EXPAND_ACCUM_PT: f32 = 28.0;
+/// Per-frame wheel travel at or below this is noise and counts for neither direction.
+const NAV_WHEEL_NOISE_PT: f32 = 0.5;
+
 /// Scroll-driven collapse tracker for the mobile floating bottom navigation bar,
-/// ported from Kotone mobile's `nav_bar_scroll_tracker.dart`.
+/// ported from Kotone mobile's `nav_bar_scroll_tracker.dart` and extended so an
+/// upward mouse-wheel scroll expands it again without returning to the top.
+/// Only the mouse wheel drives the accumulation: cursor pseudo-swipe drags and
+/// their inertia coast never collapse or expand the nav.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MobileNavScrollTracker {
     pub collapsed: bool,
     accum_down: f32,
-    prev_scroll_y: f32,
+    accum_up: f32,
     last_tab_idx: usize,
 }
 
 impl MobileNavScrollTracker {
-    /// Update collapse state from the page's current vertical scroll offset and top overscroll.
-    pub fn update(&mut self, scroll_y: f32, upward_overscroll: bool, page_changed: bool, is_sub_route: bool, active_root_tab: Option<usize>) {
+    /// Update collapse state. `wheel_dy` is this frame's mouse-wheel travel in
+    /// points, positive when scrolling down (the offset grows), and 0 when the
+    /// frame's scroll movement came from anything else (drag, coast, keyboard).
+    pub fn update(&mut self, scroll_y: f32, wheel_dy: f32, upward_overscroll: bool, page_changed: bool, is_sub_route: bool, active_root_tab: Option<usize>) {
         if let Some(idx) = active_root_tab {
             self.last_tab_idx = idx;
         }
         if page_changed {
             self.accum_down = 0.0;
-            self.prev_scroll_y = scroll_y;
+            self.accum_up = 0.0;
             self.collapsed = is_sub_route;
             return;
         }
-        let dy = scroll_y - self.prev_scroll_y;
-        self.prev_scroll_y = scroll_y;
-        if dy > 0.5 && scroll_y >= 0.0 {
-            self.accum_down += dy;
-            if self.accum_down >= 28.0 && scroll_y > 36.0 {
+        if wheel_dy > NAV_WHEEL_NOISE_PT {
+            self.accum_up = 0.0;
+            self.accum_down += wheel_dy;
+            if self.accum_down >= NAV_COLLAPSE_ACCUM_PT && scroll_y > 36.0 {
                 self.collapsed = true;
+                self.accum_down = 0.0;
             }
-        } else if dy < -0.5 {
+        } else if wheel_dy < -NAV_WHEEL_NOISE_PT {
             self.accum_down = 0.0;
+            self.accum_up += -wheel_dy;
+            if self.accum_up >= NAV_EXPAND_ACCUM_PT {
+                self.collapsed = false;
+                self.accum_up = 0.0;
+            }
         }
         if upward_overscroll && scroll_y <= 1.0 {
             self.accum_down = 0.0;
+            self.accum_up = 0.0;
             self.collapsed = false;
         }
     }
 
     pub fn expand(&mut self) {
         self.accum_down = 0.0;
+        self.accum_up = 0.0;
         self.collapsed = false;
     }
 
@@ -4703,18 +4723,63 @@ mod tests {
     #[test]
     fn mobile_nav_scroll_tracker_collapses_on_down_scroll_and_expands_on_overscroll() {
         let mut tr = super::MobileNavScrollTracker::default();
-        tr.update(0.0, false, true, false, Some(0));
+        tr.update(0.0, 0.0, false, true, false, Some(0));
         assert!(!tr.collapsed);
-        tr.update(20.0, false, false, false, Some(0));
+        // 20pt of downward wheel travel is under the 28pt threshold.
+        tr.update(20.0, 20.0, false, false, false, Some(0));
         assert!(!tr.collapsed);
-        tr.update(52.0, false, false, false, Some(0));
+        // Crossing 28pt accumulated while past 36pt collapses.
+        tr.update(52.0, 32.0, false, false, false, Some(0));
         assert!(tr.collapsed);
         assert!((super::compact_bottom_reserve(true, 1.0) - 76.0).abs() < 0.1);
         assert!((super::compact_bottom_reserve(true, 0.0) - 142.0).abs() < 0.1);
-        tr.update(0.0, true, false, false, Some(0));
+        tr.update(0.0, 0.0, true, false, false, Some(0));
         assert!(!tr.collapsed);
         // Sub-routes start collapsed.
-        tr.update(0.0, false, true, true, None);
+        tr.update(0.0, 0.0, false, true, true, None);
         assert!(tr.collapsed);
+    }
+
+    #[test]
+    fn mobile_nav_scroll_tracker_expands_on_upward_wheel_without_reaching_the_top() {
+        let mut tr = super::MobileNavScrollTracker::default();
+        tr.update(400.0, 0.0, false, true, false, Some(0));
+        tr.update(440.0, 40.0, false, false, false, Some(0));
+        assert!(tr.collapsed);
+        // 27.4pt back up is not enough yet, and the page is nowhere near the top.
+        tr.update(412.6, -27.4, false, false, false, Some(0));
+        assert!(tr.collapsed);
+        tr.update(412.1, -0.5, false, false, false, Some(0));
+        assert!(tr.collapsed, "noise frames at or under 0.5pt must not count");
+        // Exactly 28pt accumulated expands.
+        tr.update(411.5, -0.6, false, false, false, Some(0));
+        assert!(!tr.collapsed);
+        // Scrolling down again re-collapses beside the mini player.
+        tr.update(440.0, 28.0, false, false, false, Some(0));
+        assert!(tr.collapsed);
+    }
+
+    #[test]
+    fn mobile_nav_scroll_tracker_resets_accumulation_on_direction_change_and_page_change() {
+        let mut tr = super::MobileNavScrollTracker::default();
+        tr.update(400.0, 0.0, false, true, false, Some(0));
+        tr.update(440.0, 40.0, false, false, false, Some(0));
+        assert!(tr.collapsed);
+        // Up 20, down a little (resets the up accumulation), up 20: still collapsed.
+        tr.update(420.0, -20.0, false, false, false, Some(0));
+        tr.update(424.0, 4.0, false, false, false, Some(0));
+        tr.update(404.0, -20.0, false, false, false, Some(0));
+        assert!(tr.collapsed);
+        // A page change resets both accumulations and expands on a root tab.
+        tr.update(404.0, 0.0, false, true, false, Some(1));
+        assert!(!tr.collapsed);
+        tr.update(424.0, 20.0, false, false, false, Some(1));
+        assert!(!tr.collapsed);
+        // Drag/coast frames carry no wheel travel and never move the judgement,
+        // however far the offset itself travelled.
+        tr.update(900.0, 0.0, false, false, false, Some(1));
+        assert!(!tr.collapsed);
+        tr.update(100.0, 0.0, false, false, false, Some(1));
+        assert!(!tr.collapsed);
     }
 }

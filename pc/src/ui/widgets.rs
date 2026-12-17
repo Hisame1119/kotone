@@ -2901,6 +2901,72 @@ pub fn nested_drag_active(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-nested-drag-active")).unwrap_or(false))
 }
 
+/// The Compact page's current tab-swipe sideways offset. Exclusion rects are
+/// registered in the page's unshifted (resting) coordinates; the press test
+/// shifts the press by the page's current offset, so a region excludes
+/// where it is visually drawn, including while a swipe is still settling.
+pub fn set_compact_tab_swipe_offset(ctx: &egui::Context, dx: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-tab-swipe-offset"), dx));
+}
+
+/// Register a rect that owns a horizontal drag of its own in Compact mode
+/// (card shelves, chip strips, the speed-dial pager): a tab-swipe drag must
+/// not start inside one, and reaching its end must not chain into a tab
+/// switch. The page's drag controller runs before the page content is drawn,
+/// so it reads the rects the previous pass registered; each registration is
+/// stamped with its pass number and stale passes are pruned.
+pub fn register_compact_drag_exclusion(ctx: &egui::Context, rect: Rect) {
+    if !compact_touch_mode(ctx) || !rect.is_positive() {
+        return;
+    }
+    let offset = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("compact-tab-swipe-offset")).unwrap_or(0.0));
+    let rect = rect.translate(vec2(-offset, 0.0));
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let rects = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(egui::Id::unique("compact-drag-exclusions"));
+        rects.retain(|(p, _)| *p + 1 >= pass);
+        if !rects.iter().any(|(p, r)| *p == pass && *r == rect) {
+            rects.push((pass, rect));
+        }
+    });
+}
+
+/// Whether the screen position `pos` lies in a horizontal-drag region
+/// registered on an earlier pass, given the page's current tab-swipe
+/// offset (`offset_dx`, e.g. a still-settling swipe's remaining travel).
+/// Rects are stored at their resting place, so the press is shifted back
+/// by the offset before testing: the excluded area follows the region's
+/// visual position instead of lagging at its resting place.
+pub fn compact_drag_excluded_at(ctx: &egui::Context, pos: egui::Pos2, offset_dx: f32) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| {
+        d.get_temp::<Vec<(u64, Rect)>>(egui::Id::unique("compact-drag-exclusions"))
+            .is_some_and(|rects| rects.iter().any(|(p, r)| *p < pass && *p + 1 >= pass && compact_drag_exclusion_contains(*r, pos, offset_dx)))
+    })
+}
+
+/// One exclusion test: `rect` is the region's resting place, `pos` the
+/// press in screen coordinates, `offset_dx` how far the page is currently
+/// shifted sideways from rest.
+fn compact_drag_exclusion_contains(rect: Rect, pos: egui::Pos2, offset_dx: f32) -> bool {
+    rect.contains(pos - vec2(offset_dx, 0.0))
+}
+
+#[cfg(test)]
+mod compact_drag_exclusion_tests {
+    #[test]
+    fn exclusion_follows_the_settling_page_offset() {
+        // Resting place x 100..180; while the page settles at -60 the
+        // region is visually at x 40..120.
+        let resting = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 40.0));
+        assert!(super::compact_drag_exclusion_contains(resting, egui::pos2(50.0, 120.0), -60.0));
+        assert!(!super::compact_drag_exclusion_contains(resting, egui::pos2(170.0, 120.0), -60.0));
+        // At rest the same press is inside again.
+        assert!(super::compact_drag_exclusion_contains(resting, egui::pos2(170.0, 120.0), 0.0));
+        assert!(!super::compact_drag_exclusion_contains(resting, egui::pos2(50.0, 120.0), 0.0));
+    }
+}
+
 /// Single-row horizontal scroll strip with mouse-drag pseudo-swipe and inertia coasting
 /// (used for non-wrapping mood/filter chips in mobile mode).
 pub fn h_scroll_touch<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -2952,6 +3018,7 @@ pub fn h_scroll_touch<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) 
         }
     }
     let out = area.show(ui, |ui| ui.horizontal(|ui| add(ui)).inner);
+    register_compact_drag_exclusion(ui.ctx(), Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y.max(36.0))));
     ui.ctx().data_mut(|d| {
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y.max(36.0)));
         d.insert_temp(sid.with("cw"), out.content_size.x);
@@ -3106,6 +3173,7 @@ fn scroll_strip<R>(
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
+    register_compact_drag_exclusion(ui.ctx(), Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
