@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
 import 'ytm_artwork.dart';
@@ -31,7 +32,7 @@ class AccountSettingsButton extends ConsumerWidget {
 
     return IconButton(
       key: const Key('account_avatar_button'),
-      tooltip: '設定・アカウント',
+      tooltip: context.l10n.accountSettingsTooltip,
       onPressed: () => unawaited(showAccountSheet(context)),
       icon: Stack(
         clipBehavior: Clip.none,

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_models.dart';
@@ -62,7 +63,7 @@ class YtmShelfSection extends ConsumerWidget {
               ),
               if (shelf.browseId != null && shelf.browseId!.isNotEmpty)
                 IconButton(
-                  tooltip: 'すべて表示',
+                  tooltip: context.l10n.commonShowAll,
                   onPressed: () {
                     unawaited(
                       showYtmBrowseSheet(

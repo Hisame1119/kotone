@@ -173,12 +173,17 @@ ytm-lyrics-ios/
 - **設定カテゴリ（PC 版対応 6 区分）**: 「再生と音質」「歌詞と対訳」「外観と表示」「ストレージとダウンロード」「一般・連携」「Kotone について」の 6 カテゴリで整理し、既存保存キー（`*_v1`）を互換維持する。
 - **歌詞表示カスタム**: 文字サイズ倍率（70〜150%）、字の太さ（7 段階）、訳・ローマ字サイズ倍率（70〜150%）、ローマ字歌詞のみ表示（`showTransliteration == false` 時は非活性＋原文表示・保存値保持）、全体タイミング調整（-5000〜+5000ms、曲別調整と合算・±15000ms クランプ）。
 - **再生利便性**: 自動再生の設定画面配置（キューと双方向同期）、再生速度（0.5x〜2.0x・セッション限りで起動時 1.0x 復帰・設定画面および全画面プレイヤー双方から操作）、再生中の画面常時オン（`ytm_lyrics_ios/keep_screen_on` MethodChannel、`resumed` かつ再生中かつ設定 ON のみ有効）。
-- **一般・コンテンツ**: 起動時タブ選択（ホーム / 検索 / ライブラリ、`initialStartupTabProvider` 注入）、露骨な表現（`MUSIC_EXPLICIT_BADGE`）非表示フィルタ（一覧・検索・キュー・自動再生対象、ダウンロード済み曲と現在再生中の曲は除外、全曲 Explicit 時は停止＋通知）、設定 JSON エクスポート／インポート（`kotone-mobile-settings` v1、24 キー明示ホワイトリスト〔Phase 2 外観 2 キー含む〕・64KB 上限・fail-closed 検証・ロールバック・アイコン切替失敗時のみアイコンキー旧値復元）。
+- **一般・コンテンツ**: 起動時タブ選択（ホーム / 検索 / ライブラリ、`initialStartupTabProvider` 注入）、露骨な表現（`MUSIC_EXPLICIT_BADGE`）非表示フィルタ（一覧・検索・キュー・自動再生対象、ダウンロード済み曲と現在再生中の曲は除外、全曲 Explicit 時は停止＋通知）、設定 JSON エクスポート／インポート（`kotone-mobile-settings` v1、25 キー明示ホワイトリスト〔Phase 2 外観 2 キー・Phase 3 言語 1 キー含む〕・64KB 上限・fail-closed 検証・ロールバック・アイコン切替失敗時のみアイコンキー旧値復元）。
 
 ### 5.5 外観テーマ・アクセントカラー（0.2.1 Phase 2）
 - **テーマモード切替（`appThemeModeProvider` / `appearance_theme_mode_v1`）**: 「システム / ライト / ダーク」の 3 択（既定 `dark`）を設定「外観と表示」から即時切替・永続化する。ステータスバー／ナビバーの `SystemUiOverlayStyle` はライト時に暗色アイコン、ダーク時に明色アイコンへ自動切替する。
 - **アクセントカラー 7 色（`appAccentColorProvider` / `appearance_accent_color_v1`）**: アプリアイコンの 7 色パレット（`rose` 既定 `#FF0033` / `sunset` / `amber` / `emerald` / `ocean` / `violet` / `mono`）に対応し、ライト・ダークそれぞれの背景でコントラスト比が確保されたアクセント色と `onAccent` 色を適用する。
 - **テーマトークンと暗色固定領域（`KotoneSurfaceTheme`）**: 基盤・ガラス面・ナビバー・ミニプレイヤー・設定シート・ホーム（ライト時は `wordmark.png` を暗色ティント）・検索・ライブラリ・コレクション・アーティスト・ログイン画面を `KotoneSurfaceTheme` へ移行し、白文字同化を防止する。全画面プレイヤー（`FullScreenPlayerScreen`）および歌詞プレイグラウンド（`_PlaygroundRouteScreen`）は視認性維持のためライトモード時でも暗色 `Theme` と明色ステータスバーアイコンを固定維持する。
+
+### 5.6 日英多言語化（i18n）（0.2.1 Phase 3）
+- **ロケール管理（`appLocaleProvider` / `general_app_locale_v1`）**: 設定「一般・連携 › 一般 › 表示言語」から「システム / 日本語 / English」（既定 `system`）を再起動なしで即時切替・永続化し、設定バックアップの許可キー（計 25 キー）へ含める。
+- **ローカライズ構成（`material_ui` / `cupertino_ui` 共存対応）**: `flutter_localizations`（SDK）・`intl`・`l10n.yaml`（`lib/l10n/app_ja.arb` を基準、`lib/l10n/app_en.arb` を完全キー一致で整備、`header: "// ignore_for_file: deprecated_member_use"` を付与）を使用する。`lib/l10n/app_l10n.dart` の `kAppLocalizationsDelegates` は `GlobalMaterialLocalizations.delegate` を `material_ui` から、`GlobalCupertinoLocalizations.delegate` を `cupertino_ui` から、`GlobalWidgetsLocalizations.delegate` を `flutter_localizations` から合成して衝突を回避し、`context.l10n` は未注入テスト環境では `AppLocalizationsJa()` にフォールバックする。
+- **更新通知・リリースノート連動**: `UpdateCheckHost` および `VersionLine` は `platformDispatcher.locale` 直接参照をやめ、`appLocaleProvider.effectiveLanguageCode(...)` で解決した言語に応じて更新通知ダイアログ文言および `ChangelogFeed` の日英リリースノートを切り替える。
 
 ---
 

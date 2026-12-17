@@ -7,6 +7,7 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
@@ -266,7 +267,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           pressedScale: 0.90,
                           child: IconButton(
                             key: const Key('search_back_button'),
-                            tooltip: '検索を閉じる',
+                            tooltip: context.l10n.searchCloseTooltip,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints.tightFor(
                               width: 36,
@@ -338,7 +339,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           contentPadding: const EdgeInsets.symmetric(
                             vertical: 10,
                           ),
-                          hintText: 'アーティスト、曲、アルバムを検索',
+                          hintText: context.l10n.searchHint,
                           hintStyle: TextStyle(
                             color: surface.fg(0.48),
                             fontSize: 14,
@@ -377,7 +378,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       child: _queryController.text.isNotEmpty
                           ? IconButton(
                               key: const ValueKey('search_clear_visible'),
-                              tooltip: 'クリア',
+                              tooltip: context.l10n.commonClearSearch,
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(
                                 minWidth: 34,
@@ -398,7 +399,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             ),
                     ),
                     IconButton(
-                      tooltip: '検索実行',
+                      tooltip: context.l10n.searchExecuteTooltip,
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(
                         minWidth: 36,
@@ -453,12 +454,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           final surface = context.kotoneTheme;
           final f = YtmSearchFilter.values[index];
           final selected = f == _filter;
+          final filterLabel = _searchFilterLabel(context.l10n, f);
           return Semantics(
-            label: f.label,
+            label: filterLabel,
             button: true,
             selected: selected,
             child: Tooltip(
-              message: f.label,
+              message: filterLabel,
               child: TactileScaleTap(
                 pressedScale: 0.92,
                 child: AnimatedContainer(
@@ -544,13 +546,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '最近の検索',
+                      context.l10n.searchRecentTitle,
                       style: Theme.of(context).textTheme.titleSmall
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
                   IconButton(
-                    tooltip: 'すべて削除',
+                    tooltip: context.l10n.searchClearAllTooltip,
                     onPressed: () => unawaited(
                       ref
                           .read(playerControllerProvider.notifier)
@@ -567,7 +569,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 leading: const Icon(Icons.history_rounded, size: 20),
                 title: Text(term),
                 trailing: IconButton(
-                  tooltip: '履歴から削除',
+                  tooltip: context.l10n.searchRemoveHistoryTooltip,
                   onPressed: () => unawaited(
                     ref
                         .read(playerControllerProvider.notifier)
@@ -603,13 +605,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'おすすめ発見棚を読み込めませんでした',
+                      context.l10n.searchExploreLoadFailed,
                       style: Theme.of(context).textTheme.titleSmall,
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 10),
                     IconButton.filledTonal(
-                      tooltip: '再読み込み',
+                      tooltip: context.l10n.commonRefresh,
                       onPressed: () => unawaited(
                         ref.read(ytmExploreShelvesProvider.notifier).refresh(),
                       ),
@@ -650,7 +652,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'カテゴリから探す',
+                  context.l10n.searchCategoriesTitle,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: context.kotoneTheme.foreground,
@@ -666,7 +668,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   switchInCurve: AppMotion.standard,
                   switchOutCurve: AppMotion.exit,
                   child: Text(
-                    _categoriesExpanded ? '折りたたむ' : 'すべて表示',
+                    _categoriesExpanded
+                        ? context.l10n.commonCollapse
+                        : context.l10n.commonShowAll,
                     key: ValueKey<bool>(_categoriesExpanded),
                   ),
                 ),
@@ -802,7 +806,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               Text(_errorMessage!, textAlign: TextAlign.center),
               const SizedBox(height: 12),
               IconButton.filledTonal(
-                tooltip: '再試行',
+                tooltip: context.l10n.commonRetry,
                 onPressed: () =>
                     unawaited(_executeSearch(_queryController.text)),
                 icon: const Icon(Icons.refresh_rounded),
@@ -818,9 +822,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       hideExplicit: hideExplicit,
     );
     if (visibleResults.isEmpty) {
-      return const Center(
-        key: ValueKey('search_empty'),
-        child: Text('検索結果が見つかりませんでした'),
+      return Center(
+        key: const ValueKey('search_empty'),
+        child: Text(context.l10n.searchNoResults),
       );
     }
 
@@ -847,4 +851,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       },
     );
   }
+}
+
+String _searchFilterLabel(AppLocalizations l10n, YtmSearchFilter filter) {
+  return switch (filter) {
+    YtmSearchFilter.all => l10n.searchFilterAll,
+    YtmSearchFilter.songs => l10n.searchFilterSongs,
+    YtmSearchFilter.videos => l10n.searchFilterVideos,
+    YtmSearchFilter.albums => l10n.searchFilterAlbums,
+    YtmSearchFilter.artists => l10n.searchFilterArtists,
+    YtmSearchFilter.playlists => l10n.searchFilterPlaylists,
+  };
 }

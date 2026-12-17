@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -243,7 +244,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                       Icons.more_vert_rounded,
                       color: surface.fg(0.68),
                     ),
-                    tooltip: 'メニュー',
+                    tooltip: context.l10n.commonMenu,
                     onPressed: () => unawaited(
                       showYtmTrackMenu(
                         buttonContext,
@@ -321,6 +322,7 @@ Future<void> showYtmTrackMenu(
       ? box.localToGlobal(Offset.zero) & box.size
       : null;
   final container = ProviderScope.containerOf(context, listen: false);
+  final l10n = context.l10n;
   final action = await showYtmMenuSheet<_TrackMenuAction>(
     context,
     title: track.title,
@@ -333,42 +335,42 @@ Future<void> showYtmTrackMenu(
         value: _TrackMenuAction.toggleLike,
         icon: isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         iconColor: isLiked ? accent : null,
-        label: isLiked ? 'いいね解除' : 'いいね',
+        label: isLiked ? l10n.menuUnlike : l10n.menuLike,
       ),
     ],
     quickActions: [
-      const YtmMenuSheetAction(
-        key: Key('track_menu_play_next'),
+      YtmMenuSheetAction(
+        key: const Key('track_menu_play_next'),
         value: _TrackMenuAction.playNext,
         icon: Icons.playlist_play_rounded,
-        label: '次に再生',
+        label: l10n.menuPlayNext,
       ),
       if (canEditPlaylists)
-        const YtmMenuSheetAction(
-          key: Key('track_menu_add_to_playlist'),
+        YtmMenuSheetAction(
+          key: const Key('track_menu_add_to_playlist'),
           value: _TrackMenuAction.addToPlaylist,
           icon: Icons.playlist_add_rounded,
-          label: 'プレイリストに追加',
+          label: l10n.menuAddToPlaylist,
         ),
       if (!kIsWeb)
-        const YtmMenuSheetAction(
-          key: Key('track_menu_share'),
+        YtmMenuSheetAction(
+          key: const Key('track_menu_share'),
           value: _TrackMenuAction.share,
           icon: Icons.share_rounded,
-          label: '共有',
+          label: l10n.commonShare,
         ),
     ],
     actions: [
-      const YtmMenuSheetAction(
-        key: Key('track_menu_start_mix'),
+      YtmMenuSheetAction(
+        key: const Key('track_menu_start_mix'),
         value: _TrackMenuAction.startMix,
         icon: Icons.radio_rounded,
-        label: 'ミックスを再生',
+        label: l10n.menuStartMix,
       ),
-      const YtmMenuSheetAction(
+      YtmMenuSheetAction(
         value: _TrackMenuAction.addToQueue,
         icon: Icons.queue_music_rounded,
-        label: 'キューに追加',
+        label: l10n.menuAddToQueue,
       ),
       YtmMenuSheetAction(
         value: _TrackMenuAction.toggleDownload,
@@ -379,37 +381,37 @@ Future<void> showYtmTrackMenu(
             : Icons.download_rounded,
         iconColor: isDownloaded ? accent : null,
         label: isDownloaded
-            ? 'ダウンロードを削除'
+            ? l10n.menuRemoveDownload
             : isDownloading
-            ? 'ダウンロードをキャンセル'
-            : 'ダウンロード',
+            ? l10n.menuCancelDownload
+            : l10n.menuDownload,
       ),
       // 動画にはアルバムが無い（ID がある時だけ出す）
       if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
-        const YtmMenuSheetAction(
-          key: Key('track_menu_go_album'),
+        YtmMenuSheetAction(
+          key: const Key('track_menu_go_album'),
           value: _TrackMenuAction.goToAlbum,
           icon: Icons.album_rounded,
-          label: 'アルバムに移動',
+          label: l10n.menuGoToAlbum,
         ),
-      const YtmMenuSheetAction(
-        key: Key('track_menu_go_artist'),
+      YtmMenuSheetAction(
+        key: const Key('track_menu_go_artist'),
         value: _TrackMenuAction.goToArtist,
         icon: Icons.person_rounded,
-        label: 'アーティストに移動',
+        label: l10n.menuGoToArtist,
       ),
       YtmMenuSheetAction(
         value: _TrackMenuAction.toggleQuickPin,
         icon: isQuickPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         iconColor: isQuickPinned ? accent : null,
-        label: isQuickPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
+        label: isQuickPinned ? l10n.menuUnpin : l10n.menuPinQuickAccess,
       ),
       if (onRemoveFromPlaylist != null)
-        const YtmMenuSheetAction(
-          key: Key('track_menu_remove_from_playlist'),
+        YtmMenuSheetAction(
+          key: const Key('track_menu_remove_from_playlist'),
           value: _TrackMenuAction.removeFromPlaylist,
           icon: Icons.playlist_remove_rounded,
-          label: 'プレイリストから削除',
+          label: l10n.menuRemoveFromPlaylist,
         ),
     ],
   );

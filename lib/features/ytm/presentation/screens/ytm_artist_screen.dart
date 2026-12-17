@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -130,15 +131,17 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          content: Text('$artistName の登録を解除しますか？'),
+          content: Text(
+            dialogContext.l10n.artistUnsubscribeConfirm(artistName),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('キャンセル'),
+              child: Text(dialogContext.l10n.commonCancel),
             ),
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('登録解除'),
+              child: Text(dialogContext.l10n.artistUnsubscribeAction),
             ),
           ],
         ),
@@ -254,7 +257,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: IconButton(
-          tooltip: '戻る',
+          tooltip: context.l10n.commonBack,
           onPressed: () => Navigator.of(context).maybePop(),
           icon: const BackButtonIcon(),
         ),
@@ -281,11 +284,11 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
-                  const Text('アーティスト情報を読み込めませんでした'),
+                  Text(context.l10n.artistLoadFailed),
                   const SizedBox(height: 12),
                   IconButton.filledTonal(
                     key: const Key('artist_retry_btn'),
-                    tooltip: '再試行',
+                    tooltip: context.l10n.commonRetry,
                     onPressed: _load,
                     icon: const Icon(Icons.refresh_rounded),
                   ),
@@ -444,7 +447,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                 if (radio != null)
                   IconButton(
                     key: const Key('artist_radio_btn'),
-                    tooltip: 'ミックス',
+                    tooltip: context.l10n.artistRadio,
                     onPressed: _startingPlayback
                         ? null
                         : () => _playTarget(radio),
@@ -459,7 +462,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                 if (shuffle != null)
                   IconButton(
                     key: const Key('artist_shuffle_btn'),
-                    tooltip: '再生',
+                    tooltip: context.l10n.commonPlay,
                     onPressed: _startingPlayback
                         ? null
                         : () => _playTarget(shuffle),
@@ -486,7 +489,8 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     String artistName,
     YtmArtistSubscription sub,
   ) {
-    final label = sub.subscribed ? '登録済み' : '登録';
+    final l10n = context.l10n;
+    final label = sub.subscribed ? l10n.artistSubscribed : l10n.artistSubscribe;
     final count = sub.subscriberCountText;
     final text = (count != null && count.isNotEmpty) ? '$label  $count' : label;
 

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -73,6 +74,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final controller = ref.read(playerControllerProvider.notifier);
     final overlay = ref.read(playerOverlayControllerProvider);
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
 
     void playCandidate({required bool expand}) {
       // 先に再生を始めてキューを入れる（曲が無いと全画面はすぐ閉じるため）。
@@ -224,7 +226,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                     children: [
                                       if (isCandidate && fromOtherDevice)
                                         TextSpan(
-                                          text: '他の端末で再生 · ',
+                                          text: l10n.miniPlayerOtherDevice,
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w600,
@@ -256,7 +258,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                         TactileScaleTap(
                           pressedScale: 0.90,
                           child: IconButton(
-                            tooltip: !isCandidate && isPlaying ? '一時停止' : '再生',
+                            tooltip: !isCandidate && isPlaying
+                                ? l10n.commonPause
+                                : l10n.commonPlay,
                             constraints: const BoxConstraints.tightFor(
                               width: 40,
                               height: 40,
@@ -307,7 +311,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                           TactileScaleTap(
                             pressedScale: 0.90,
                             child: IconButton(
-                              tooltip: '次の曲',
+                              tooltip: l10n.commonNext,
                               constraints: const BoxConstraints.tightFor(
                                 width: 40,
                                 height: 40,

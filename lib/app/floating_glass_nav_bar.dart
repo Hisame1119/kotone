@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:material_ui/material_ui.dart';
 
 import '../features/player/presentation/providers/player_overlay_provider.dart';
+import '../l10n/app_l10n.dart';
 import 'app_theme.dart';
 import 'ui_glass.dart';
 import 'ui_motion.dart';
@@ -44,14 +45,14 @@ class FloatingGlassNavBar extends StatelessWidget {
     }
   }
 
-  String _labelFor(int index) {
+  String _labelFor(AppLocalizations l10n, int index) {
     switch (index) {
       case 1:
-        return '検索';
+        return l10n.navSearch;
       case 2:
-        return 'ライブラリ';
+        return l10n.navLibrary;
       default:
-        return 'ホーム';
+        return l10n.navHome;
     }
   }
 
@@ -59,6 +60,7 @@ class FloatingGlassNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
     final accentColor = surface.accent;
+    final l10n = context.l10n;
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -105,7 +107,9 @@ class FloatingGlassNavBar extends StatelessWidget {
                               ? Semantics(
                                   key: const ValueKey('nav_bar_collapsed_view'),
                                   button: true,
-                                  label: '${_labelFor(selectedIndex)}タブを展開',
+                                  label: l10n.navExpandTab(
+                                    _labelFor(l10n, selectedIndex),
+                                  ),
                                   child: Material(
                                     type: MaterialType.transparency,
                                     child: InkWell(
@@ -178,7 +182,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                 icon: Icons.home_outlined,
                                                 selectedIcon:
                                                     Icons.home_rounded,
-                                                label: 'ホーム',
+                                                label: l10n.navHome,
                                                 selected: selectedIndex == 0,
                                                 selectionFactor:
                                                     (1.0 - (page - 0).abs())
@@ -193,7 +197,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                 icon: Icons.search_outlined,
                                                 selectedIcon:
                                                     Icons.search_rounded,
-                                                label: '検索',
+                                                label: l10n.navSearch,
                                                 selected: selectedIndex == 1,
                                                 selectionFactor:
                                                     (1.0 - (page - 1).abs())
@@ -209,7 +213,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                                                     .library_music_outlined,
                                                 selectedIcon:
                                                     Icons.library_music_rounded,
-                                                label: 'ライブラリ',
+                                                label: l10n.navLibrary,
                                                 selected: selectedIndex == 2,
                                                 selectionFactor:
                                                     (1.0 - (page - 2).abs())

@@ -14,6 +14,7 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -29,6 +30,7 @@ import '../../../update/presentation/widgets/version_line.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../data/settings_backup_service.dart';
 import '../providers/app_icon_provider.dart';
+import '../providers/app_locale_provider.dart';
 import '../providers/appearance_provider.dart';
 import '../providers/audio_quality_provider.dart';
 import '../providers/autoplay_provider.dart';
@@ -159,14 +161,14 @@ class _SheetPage extends StatelessWidget {
                       ? SheetCircleButton(
                           buttonKey: const Key('account_sheet_close_btn'),
                           icon: Icons.close_rounded,
-                          tooltip: '閉じる',
+                          tooltip: context.l10n.commonClose,
                           onPressed: () =>
                               StackedSheetRoute.maybeOf(context)?.close(),
                         )
                       : SheetCircleButton(
                           buttonKey: const Key('sheet_page_back_btn'),
                           icon: Icons.arrow_back_ios_new_rounded,
-                          tooltip: '戻る',
+                          tooltip: context.l10n.commonBack,
                           onPressed: () => Navigator.of(context).maybePop(),
                         ),
                 ),
@@ -196,10 +198,11 @@ class AccountPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
     final downloads = ref.watch(downloadControllerProvider);
+    final l10n = context.l10n;
 
     return _SheetPage(
       pageKey: const Key('account_sheet_page'),
-      title: 'アカウント',
+      title: l10n.accountTitle,
       isRoot: true,
       children: [
         const _AccountCard(),
@@ -208,9 +211,11 @@ class AccountPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('account_downloads_tile'),
               leadingIcon: Icons.download_for_offline_outlined,
-              title: 'ダウンロード',
-              trailingText:
-                  '${downloads.count} 曲・${downloads.formattedTotalSize}',
+              title: l10n.accountDownloads,
+              trailingText: l10n.accountDownloadsSummary(
+                downloads.count,
+                downloads.formattedTotalSize,
+              ),
               showChevron: true,
               onTap: () =>
                   _pushSheetPage(context, (_) => const DownloadsSettingsPage()),
@@ -218,7 +223,7 @@ class AccountPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('account_changelog_tile'),
               leadingIcon: Icons.history_rounded,
-              title: '更新履歴',
+              title: l10n.accountChangelog,
               trailing: Icon(
                 Icons.open_in_new_rounded,
                 size: 18,
@@ -233,7 +238,7 @@ class AccountPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('account_settings_tile'),
               leadingIcon: Icons.settings_outlined,
-              title: '設定',
+              title: l10n.accountSettings,
               showChevron: true,
               onTap: () =>
                   _pushSheetPage(context, (_) => const SettingsTopPage()),
@@ -245,7 +250,7 @@ class AccountPage extends ConsumerWidget {
             children: [
               SettingsTile(
                 key: const Key('account_sign_out_tile'),
-                title: 'ログアウト',
+                title: l10n.accountSignOut,
                 destructive: true,
                 onTap: () => unawaited(_confirmSignOut(context, ref)),
               ),
@@ -257,11 +262,12 @@ class AccountPage extends ConsumerWidget {
   }
 
   Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
     final ok = await _confirm(
       context,
-      title: 'ログアウト',
-      message: 'YouTube Music アカウントとの連携を解除します。ダウンロード済みの曲と設定は残ります。',
-      confirmLabel: 'ログアウト',
+      title: l10n.accountSignOut,
+      message: l10n.accountSignOutConfirm,
+      confirmLabel: l10n.accountSignOut,
       destructive: true,
     );
     if (ok) {
@@ -319,7 +325,7 @@ class _AccountCard extends ConsumerWidget {
                                 Text(
                                   creds?.accountName?.isNotEmpty == true
                                       ? creds!.accountName!
-                                      : 'YouTube Music 連携済み',
+                                      : context.l10n.accountSignedInFallback,
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 16,
@@ -346,7 +352,7 @@ class _AccountCard extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
-                                      'PC サーバ連携中',
+                                      context.l10n.accountPcServerLinked,
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w700,
@@ -363,7 +369,7 @@ class _AccountCard extends ConsumerWidget {
                       )
                     else ...[
                       Text(
-                        'ログインするとライブラリ・いいね済み楽曲・高評価操作を YouTube Music と同期できます。',
+                        context.l10n.accountSignInPrompt,
                         style: TextStyle(
                           fontSize: 12.5,
                           color: surface.fg(0.70),
@@ -377,13 +383,13 @@ class _AccountCard extends ConsumerWidget {
                           FilledButton.icon(
                             onPressed: () => context.push('/auth/login'),
                             icon: const Icon(Icons.login_rounded, size: 18),
-                            label: const Text('Google でログイン'),
+                            label: Text(context.l10n.accountSignInGoogle),
                           ),
                           OutlinedButton.icon(
                             onPressed: () =>
                                 unawaited(_showCookieSheet(context, ref)),
                             icon: const Icon(Icons.key_rounded, size: 18),
-                            label: const Text('Cookie を貼り付け'),
+                            label: Text(context.l10n.accountPasteCookie),
                           ),
                         ],
                       ),
@@ -410,6 +416,7 @@ class _AccountCard extends ConsumerWidget {
 
   Future<void> _showCookieSheet(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     final rawCookie = await showStackedSheet<String>(
       context,
       builder: (_) => const _CookieSignInSheet(),
@@ -418,7 +425,7 @@ class _AccountCard extends ConsumerWidget {
 
     if (YtmAuthCredentials.parseFromCookieHeader(rawCookie) == null) {
       messenger.showSnackBar(
-        const SnackBar(content: Text('SAPISID / __Secure-3PAPISID が見つかりません')),
+        SnackBar(content: Text(l10n.accountCookieMissing)),
       );
       return;
     }
@@ -429,9 +436,9 @@ class _AccountCard extends ConsumerWidget {
       SnackBar(
         content: Text(
           ok
-              ? 'YouTube Music アカウントと連携しました'
+              ? l10n.accountSignInSuccess
               : (ref.read(authControllerProvider).errorMessage ??
-                    'サインインに失敗しました'),
+                    l10n.accountSignInFailed),
         ),
       ),
     );
@@ -456,23 +463,24 @@ class _CookieSignInSheetState extends State<_CookieSignInSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return StackedSheetPage(
       key: const Key('cookie_sign_in_sheet'),
-      title: 'Cookie ヘッダでサインイン',
+      title: l10n.accountCookieSheetTitle,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('キャンセル'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('cookie_sign_in_confirm_btn'),
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('サインイン'),
+          child: Text(l10n.accountSignIn),
         ),
       ],
       children: [
         Text(
-          'YouTube Music のリクエストに含まれる Cookie 文字列（SAPISID または __Secure-3PAPISID を含む値）を貼り付けてください。端末内のみに保存されます。',
+          l10n.accountCookieSheetHint,
           style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
@@ -515,52 +523,53 @@ class SettingsTopPage extends StatelessWidget {
       );
     }
 
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_top_page'),
-      title: '設定',
+      title: l10n.settingsTitle,
       children: [
         SettingsGroup(
-          header: 'リスニング',
+          header: l10n.settingsGroupListening,
           children: [
             category(
               keyName: 'settings_category_audio',
               icon: Icons.graphic_eq_rounded,
-              title: '再生と音質',
+              title: l10n.settingsCatAudio,
               page: (_) => const AudioSettingsPage(),
             ),
             category(
               keyName: 'settings_category_lyrics',
               icon: Icons.lyrics_outlined,
-              title: '歌詞と対訳',
+              title: l10n.settingsCatLyrics,
               page: (_) => const LyricsSettingsPage(),
             ),
           ],
         ),
         SettingsGroup(
-          header: '外観・アプリ',
+          header: l10n.settingsGroupLookAndApp,
           children: [
             category(
               keyName: 'settings_category_display',
               icon: Icons.tune_rounded,
-              title: '外観と表示',
+              title: l10n.settingsCatDisplay,
               page: (_) => const DisplaySettingsPage(),
             ),
             category(
               keyName: 'settings_category_storage',
               icon: Icons.sd_storage_outlined,
-              title: 'ストレージとダウンロード',
+              title: l10n.settingsCatStorage,
               page: (_) => const StorageSettingsPage(),
             ),
             category(
               keyName: 'settings_category_unison',
               icon: Icons.settings_applications_outlined,
-              title: '一般・連携',
+              title: l10n.settingsCatGeneral,
               page: (_) => const UnisonSettingsPage(),
             ),
             category(
               keyName: 'settings_category_about',
               icon: Icons.info_outline_rounded,
-              title: 'Kotone について',
+              title: l10n.settingsCatAbout,
               page: (_) => const AboutSettingsPage(),
             ),
           ],
@@ -587,22 +596,27 @@ class LyricsSettingsPage extends ConsumerWidget {
           .refreshCurrentLyricsEnhancement(),
     );
 
+    final l10n = context.l10n;
     final enabled = settings.enabledProviders;
     final orderSubtitle = enabled.isEmpty
-        ? 'すべてオフ（手動切替のみ）'
-        : '${enabled.length}/${settings.providerOrder.length} 件有効・先頭: ${enabled.first.displayName}';
+        ? l10n.settingsLyricsProviderOrderAllOff
+        : l10n.settingsLyricsProviderOrderSummary(
+            enabled.length,
+            settings.providerOrder.length,
+            enabled.first.displayName,
+          );
 
     return _SheetPage(
       pageKey: const Key('settings_lyrics_page'),
-      title: '歌詞と対訳',
+      title: l10n.settingsCatLyrics,
       children: [
         SettingsGroup(
-          header: '歌詞の取得',
+          header: l10n.settingsLyricsFetchSection,
           children: [
             SettingsTile(
               key: const Key('settings_lyrics_provider_order_tile'),
               leadingIcon: Icons.format_list_numbered_rounded,
-              title: '歌詞の取得順序',
+              title: l10n.settingsLyricsProviderOrderTitle,
               subtitle: orderSubtitle,
               showChevron: true,
               onTap: () => _pushSheetPage(
@@ -613,8 +627,8 @@ class LyricsSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '優先する歌詞対訳の言語',
-          footer: '自動翻訳は使わず、歌詞に付属する対訳を採用します（複数言語がある場合は選択言語を優先）。',
+          header: l10n.settingsLyricsTargetLangSection,
+          footer: l10n.settingsLyricsTargetLangFooter,
           children: [
             Padding(
               padding: const EdgeInsets.all(14),
@@ -638,31 +652,31 @@ class LyricsSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '対訳・ローマ字',
+          header: l10n.settingsLyricsSubtextSection,
           children: [
             SettingsSwitchTile(
-              title: '対訳を表示',
-              subtitle: '歌詞データに付属する対訳を表示します',
+              title: l10n.settingsLyricsShowTranslationTitle,
+              subtitle: l10n.settingsLyricsShowTranslationSubtitle,
               value: settings.showTranslation,
               onChanged: (_) => notifier.toggleTranslation(),
             ),
             SettingsSwitchTile(
-              title: '読み仮名・ローマ字を表示',
+              title: l10n.settingsLyricsShowTranslitTitle,
               value: settings.showTransliteration,
               onChanged: (_) => notifier.toggleTransliteration(),
             ),
             SettingsSwitchTile(
               key: const Key('settings_lyrics_roman_only_switch'),
-              title: 'ローマ字歌詞のみ表示',
-              subtitle: '原文の代わりにローマ字・読み仮名を表示します（データがない行は原文を表示）',
+              title: l10n.settingsLyricsRomanOnlyTitle,
+              subtitle: l10n.settingsLyricsRomanOnlySubtitle,
               value: settings.romanOnly,
               onChanged: settings.showTransliteration
                   ? (value) => unawaited(notifier.setRomanOnly(value))
                   : null,
             ),
             SettingsSwitchTile(
-              title: '自動ローマ字・音訳を有効化',
-              subtitle: '日本語かな変換と外国語発音ガイドを補完します',
+              title: l10n.settingsLyricsAutoTranslitTitle,
+              subtitle: l10n.settingsLyricsAutoTranslitSubtitle,
               value: settings.autoTransliterate,
               onChanged: (_) {
                 notifier.toggleAutoTransliterate();
@@ -672,7 +686,7 @@ class LyricsSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '歌詞の見た目',
+          header: l10n.settingsLyricsAppearanceSection,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
@@ -681,10 +695,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '文字サイズ',
-                          style: TextStyle(
+                          l10n.settingsLyricsFontSize,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
@@ -701,7 +715,7 @@ class LyricsSettingsPage extends ConsumerWidget {
                       ),
                       if ((settings.fontScale - 1.0).abs() > 0.001)
                         IconButton(
-                          tooltip: '100% に戻す',
+                          tooltip: l10n.settingsLyricsReset100,
                           onPressed: () =>
                               unawaited(notifier.setFontScale(1.0)),
                           icon: const Icon(Icons.restart_alt_rounded, size: 18),
@@ -728,9 +742,12 @@ class LyricsSettingsPage extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '字の太さ',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  Text(
+                    l10n.settingsLyricsFontWeight,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -743,7 +760,7 @@ class LyricsSettingsPage extends ConsumerWidget {
                           key: Key(
                             'settings_lyrics_weight_${option.storageValue}',
                           ),
-                          label: Text(option.label),
+                          label: Text(_fontWeightLabel(l10n, option)),
                           selected: settings.fontWeight == option,
                           onSelected: (selected) {
                             if (!selected) return;
@@ -762,10 +779,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '訳・ローマ字の大きさ',
-                          style: TextStyle(
+                          l10n.settingsLyricsSubtextSize,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
@@ -782,7 +799,7 @@ class LyricsSettingsPage extends ConsumerWidget {
                       ),
                       if ((settings.subtextScale - 1.0).abs() > 0.001)
                         IconButton(
-                          tooltip: '100% に戻す',
+                          tooltip: l10n.settingsLyricsReset100,
                           onPressed: () =>
                               unawaited(notifier.setSubtextScale(1.0)),
                           icon: const Icon(Icons.restart_alt_rounded, size: 18),
@@ -807,8 +824,8 @@ class LyricsSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '歌詞の同期',
-          footer: 'すべての曲に共通で適用するタイミング調整です。曲別の調整と合算されます（+ で遅く、- で早く）。',
+          header: l10n.settingsLyricsSyncSection,
+          footer: l10n.settingsLyricsGlobalOffsetFooter,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -817,10 +834,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          '全体のタイミング調整',
-                          style: TextStyle(
+                          l10n.settingsLyricsGlobalOffsetTitle,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
@@ -876,7 +893,7 @@ class LyricsSettingsPage extends ConsumerWidget {
                         onPressed: settings.globalOffsetMs == 0
                             ? null
                             : () => unawaited(notifier.resetGlobalOffsetMs()),
-                        child: const Text('0 に戻す'),
+                        child: Text(l10n.settingsLyricsOffsetReset),
                       ),
                     ],
                   ),
@@ -897,20 +914,23 @@ class LyricsSettingsPage extends ConsumerWidget {
 class LyricsProviderOrderPage extends ConsumerWidget {
   const LyricsProviderOrderPage({super.key});
 
-  static String _providerDescription(LyricsProviderType type) {
+  static String _providerDescription(
+    AppLocalizations l10n,
+    LyricsProviderType type,
+  ) {
     return switch (type) {
-      LyricsProviderType.unison => '単語同期対応・BetterLyrics コミュニティ',
+      LyricsProviderType.unison => l10n.lyricsProviderDescUnison,
       LyricsProviderType.betterLyricsCompat =>
-        'Apple / Musixmatch / Spotify 由来の TTML（共用サーバー）',
-      LyricsProviderType.amll => '有志が手で付けた単語同期（CC0・収録は少なめ）',
-      LyricsProviderType.buaaa => '日本語の曲が中心の単語同期',
-      LyricsProviderType.liriqo => 'Apple Music などを束ねた API（応答が遅め・最後の手段向き）',
-      LyricsProviderType.lrchub => '単語・行同期対応（サイトで直接編集可）',
-      LyricsProviderType.lrclib => '行同期 LRC コミュニティ',
-      LyricsProviderType.netease => '単語同期 (YRC) / 行同期',
-      LyricsProviderType.kugou => '行同期 LRC',
-      LyricsProviderType.ytmOfficial => 'YouTube Music 公式歌詞',
-      LyricsProviderType.sample => 'ローカルサンプル',
+        l10n.lyricsProviderDescBetterLyrics,
+      LyricsProviderType.amll => l10n.lyricsProviderDescAmll,
+      LyricsProviderType.buaaa => l10n.lyricsProviderDescBuaaa,
+      LyricsProviderType.liriqo => l10n.lyricsProviderDescLiriqo,
+      LyricsProviderType.lrchub => l10n.lyricsProviderDescLrchub,
+      LyricsProviderType.lrclib => l10n.lyricsProviderDescLrclib,
+      LyricsProviderType.netease => l10n.lyricsProviderDescNetease,
+      LyricsProviderType.kugou => l10n.lyricsProviderDescKugou,
+      LyricsProviderType.ytmOfficial => l10n.lyricsProviderDescYtmOfficial,
+      LyricsProviderType.sample => l10n.lyricsProviderDescSample,
     };
   }
 
@@ -930,13 +950,14 @@ class LyricsProviderOrderPage extends ConsumerWidget {
     final notifier = ref.read(lyricsSettingsProvider.notifier);
     final order = settings.providerOrder;
 
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_lyrics_order_page'),
-      title: '歌詞の取得順序',
+      title: l10n.settingsLyricsProviderOrderTitle,
       children: [
         SettingsGroup(
-          header: 'ドラッグで優先順を変更・スイッチでオン/オフ',
-          footer: '上にあるプロバイダほど優先されます（同じ同期精度の場合）。単語同期が見つかると確定します。オフにしたプロバイダは自動取得から除外されますが、歌詞画面の左上メニューから個別に選択できます。',
+          header: l10n.settingsLyricsProviderOrderHeader,
+          footer: l10n.settingsLyricsProviderOrderFooter,
           children: [
             ReorderableListView.builder(
               key: const Key('settings_lyrics_order_list'),
@@ -1026,7 +1047,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: 1),
                                 Text(
-                                  _providerDescription(type),
+                                  _providerDescription(l10n, type),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -1061,7 +1082,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('settings_lyrics_order_reset_btn'),
               leadingIcon: Icons.restart_alt_rounded,
-              title: '初期順序に戻す',
+              title: l10n.settingsLyricsProviderOrderReset,
               onTap: settings.isDefaultProviderConfig
                   ? null
                   : () async {
@@ -1091,17 +1112,18 @@ class AudioSettingsPage extends ConsumerWidget {
     final hideExplicit = ref.watch(hideExplicitProvider);
     final audioQuality = ref.watch(audioQualityProvider);
     final recordHistory = ref.watch(playbackHistoryProvider);
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_audio_page'),
-      title: '再生と音質',
+      title: l10n.settingsCatAudio,
       children: [
         SettingsGroup(
-          header: '再生',
+          header: l10n.settingsPlaybackSection,
           children: [
             SettingsSwitchTile(
               key: const Key('settings_autoplay_switch'),
-              title: '自動再生',
-              subtitle: '再生キューが終わったら、似た曲を続けて再生します',
+              title: l10n.settingsAutoplayTitle,
+              subtitle: l10n.settingsAutoplaySubtitle,
               value: autoplay,
               onChanged: (value) => unawaited(
                 ref.read(autoplayProvider.notifier).setEnabled(value),
@@ -1110,17 +1132,18 @@ class AudioSettingsPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('settings_playback_speed_tile'),
               leadingIcon: Icons.speed_rounded,
-              title: '再生速度',
-              subtitle:
-                  '${formatPlaybackSpeed(playbackSpeed)}（アプリ起動ごとに 1.0x に戻ります）',
+              title: l10n.settingsPlaybackSpeedTitle,
+              subtitle: l10n.settingsPlaybackSpeedSubtitle(
+                formatPlaybackSpeed(playbackSpeed),
+              ),
               showChevron: true,
               onTap: () => unawaited(showPlaybackSpeedSheet(context)),
             ),
             if (!kIsWeb)
               SettingsSwitchTile(
                 key: const Key('settings_keep_screen_on_switch'),
-                title: '音楽の再生中は画面をオンに保つ',
-                subtitle: '再生中に画面が自動でスリープしないようにします',
+                title: l10n.settingsKeepScreenOnTitle,
+                subtitle: l10n.settingsKeepScreenOnSubtitle,
                 value: keepScreenOn,
                 onChanged: (value) => unawaited(
                   ref.read(keepScreenOnProvider.notifier).setEnabled(value),
@@ -1129,10 +1152,10 @@ class AudioSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '音質',
+          header: l10n.settingsAudioQualitySection,
           footer: kIsWeb
-              ? 'Web 版は通常音質で再生します。高音質はアプリ版（Premium アカウント）で利用できます。'
-              : '高音質は Premium アカウントで約256kbps になります。取得できない場合は自動で通常音質に切り替わります。',
+              ? l10n.settingsAudioQualityFooterWeb
+              : l10n.settingsAudioQualityFooterNative,
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -1143,7 +1166,7 @@ class AudioSettingsPage extends ConsumerWidget {
                   runSpacing: 6,
                   children: [
                     ChoiceChip(
-                      label: const Text('高音質（Premium）'),
+                      label: Text(l10n.settingsAudioQualityHigh),
                       selected: audioQuality == AudioQuality.high,
                       onSelected: kIsWeb
                           ? null
@@ -1157,7 +1180,7 @@ class AudioSettingsPage extends ConsumerWidget {
                             },
                     ),
                     ChoiceChip(
-                      label: const Text('通常'),
+                      label: Text(l10n.settingsAudioQualityNormal),
                       selected: audioQuality == AudioQuality.normal,
                       onSelected: kIsWeb
                           ? null
@@ -1179,12 +1202,12 @@ class AudioSettingsPage extends ConsumerWidget {
         // Web 版は Cookie を直接送れないため記録しない（設定も出さない）。
         if (!kIsWeb)
           SettingsGroup(
-            header: '再生履歴',
-            footer: 'ログイン中にアプリで再生した曲を、YouTube Music の再生履歴（Recap の集計対象）に記録します。ダウンロード済みの曲のオフライン再生は記録しません。',
+            header: l10n.settingsHistorySection,
+            footer: l10n.settingsHistoryFooter,
             children: [
               SettingsSwitchTile(
                 key: const Key('settings_playback_history_switch'),
-                title: '再生履歴に記録',
+                title: l10n.settingsHistoryTitle,
                 value: recordHistory,
                 onChanged: (value) => unawaited(
                   ref.read(playbackHistoryProvider.notifier).setEnabled(value),
@@ -1193,12 +1216,12 @@ class AudioSettingsPage extends ConsumerWidget {
             ],
           ),
         SettingsGroup(
-          header: 'コンテンツ',
-          footer: 'E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。ダウンロード済みの曲は除外されません。',
+          header: l10n.settingsContentSection,
+          footer: l10n.settingsHideExplicitFooter,
           children: [
             SettingsSwitchTile(
               key: const Key('settings_hide_explicit_switch'),
-              title: '露骨な表現を含む曲を非表示',
+              title: l10n.settingsHideExplicitTitle,
               value: hideExplicit,
               onChanged: (value) => unawaited(
                 ref.read(hideExplicitProvider.notifier).setEnabled(value),
@@ -1229,22 +1252,26 @@ class DisplaySettingsPage extends ConsumerWidget {
     final themeModeOption = ref.watch(appThemeModeProvider);
     final accentOption = ref.watch(appAccentColorProvider);
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_display_page'),
-      title: '外観と表示',
+      title: l10n.settingsCatDisplay,
       children: [
         SettingsGroup(
-          header: '外観',
-          footer: '全画面プレイヤーと歌詞画面は視認性のためダーク表示を維持します。',
+          header: l10n.settingsAppearanceSection,
+          footer: l10n.settingsAppearanceFooter,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'テーマ',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  Text(
+                    l10n.settingsThemeTitle,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -1255,7 +1282,7 @@ class DisplaySettingsPage extends ConsumerWidget {
                       for (final option in AppThemeModeOption.values)
                         ChoiceChip(
                           key: Key('settings_theme_mode_${option.storageKey}'),
-                          label: Text(option.label),
+                          label: Text(_themeModeLabel(l10n, option)),
                           selected: themeModeOption == option,
                           onSelected: (selected) {
                             if (!selected) return;
@@ -1278,17 +1305,17 @@ class DisplaySettingsPage extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
-                          'アクセントカラー',
-                          style: TextStyle(
+                          l10n.settingsAccentColorTitle,
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
                       Text(
-                        accentOption.label,
+                        _accentColorLabel(l10n, accentOption),
                         key: const Key('settings_accent_color_label'),
                         style: TextStyle(
                           fontSize: 13,
@@ -1325,7 +1352,7 @@ class DisplaySettingsPage extends ConsumerWidget {
             if (!kIsWeb)
               SettingsTile(
                 key: const Key('settings_app_icon_tile'),
-                title: 'アプリアイコン',
+                title: l10n.settingsAppIconTitle,
                 subtitle: appIconState.currentVariant.displayName,
                 trailing: const AppIconBadge(
                   key: Key('settings_app_icon_preview_badge'),
@@ -1342,17 +1369,17 @@ class DisplaySettingsPage extends ConsumerWidget {
         SettingsGroup(
           children: [
             SettingsSwitchTile(
-              title: '省電力モード',
-              subtitle: '背景ぼかし・グロー演出を軽量化します',
+              title: l10n.settingsLowPowerTitle,
+              subtitle: l10n.settingsLowPowerSubtitle,
               value: settings.lowPowerMode,
               onChanged: (_) => notifier.toggleLowPowerMode(),
             ),
             SettingsSwitchTile(
               key: const Key('settings_landscape_layout_switch'),
-              title: '横画面レイアウト',
-              subtitle:
-                  '横向きのときにワイドレイアウトを使います'
-                  '（この端末の初期値: ${deviceDefault ? 'オン' : 'オフ'}）',
+              title: l10n.settingsLandscapeTitle,
+              subtitle: l10n.settingsLandscapeSubtitle(
+                deviceDefault ? l10n.commonOn : l10n.commonOff,
+              ),
               value: AppLayout.effectiveLandscape(
                 settings,
                 deviceDefaultLandscape: deviceDefault,
@@ -1360,8 +1387,8 @@ class DisplaySettingsPage extends ConsumerWidget {
               onChanged: notifier.setLandscapeLayout,
             ),
             SettingsSwitchTile(
-              title: 'フレームタイミング計測（FPS / UI / GPU）',
-              subtitle: '画面上部に直近 30 フレームの描画負荷を表示します',
+              title: l10n.settingsPerfOverlayTitle,
+              subtitle: l10n.settingsPerfOverlaySubtitle,
               value: settings.showPerformanceOverlay,
               onChanged: (_) => notifier.togglePerformanceOverlay(),
             ),
@@ -1382,6 +1409,8 @@ class AppIconSettingsPage extends ConsumerWidget {
     final isAndroid =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+    final l10n = context.l10n;
+
     Future<void> handleSelect(AppIconVariant variant) async {
       final ok = await notifier.selectVariant(variant);
       if (!context.mounted) return;
@@ -1391,14 +1420,16 @@ class AppIconSettingsPage extends ConsumerWidget {
           SnackBar(
             content: Text(
               isAndroid
-                  ? 'アプリアイコンを「${variant.displayName}」へ変更しました（ホーム画面の反映まで数秒かかる場合があります）'
-                  : 'アプリアイコンを「${variant.displayName}」へ変更しました',
+                  ? l10n.settingsAppIconChangedAndroid(variant.displayName)
+                  : l10n.settingsAppIconChangedIos(variant.displayName),
             ),
             duration: const Duration(seconds: 2),
           ),
         );
       } else {
-        final msg = ref.read(appIconProvider).errorMessage ?? 'アイコンの変更に失敗しました';
+        final msg =
+            ref.read(appIconProvider).errorMessage ??
+            l10n.settingsAppIconChangeFailed;
         messenger?.showSnackBar(
           SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
         );
@@ -1407,14 +1438,14 @@ class AppIconSettingsPage extends ConsumerWidget {
 
     return _SheetPage(
       pageKey: const Key('settings_app_icon_page'),
-      title: 'アプリアイコン',
+      title: l10n.settingsAppIconTitle,
       children: [
         if (!iconState.isSupported)
-          const SettingsGroup(
+          SettingsGroup(
             children: [
               SettingsTile(
-                title: 'この端末ではアイコン変更を利用できません',
-                subtitle: 'iOS または Android 端末のアプリから変更できます',
+                title: l10n.settingsAppIconUnsupportedTitle,
+                subtitle: l10n.settingsAppIconUnsupportedSubtitle,
               ),
             ],
           ),
@@ -1444,12 +1475,12 @@ class AppIconSettingsPage extends ConsumerWidget {
           ),
         SettingsGroup(
           footer: isAndroid
-              ? 'Android の仕様上、アイコンを切り替えるとホーム画面の更新に伴いアプリが一時的に閉じることがあります。'
-              : 'iOS では変更後にシステムの確認ダイアログが表示されます。',
+              ? l10n.settingsAppIconFooterAndroid
+              : l10n.settingsAppIconFooterIos,
           children: [
             SettingsTile(
               key: const Key('settings_app_icon_reset_btn'),
-              title: 'デフォルトのアイコンに戻す',
+              title: l10n.settingsAppIconReset,
               accent: true,
               onTap:
                   iconState.isSupported &&
@@ -1586,7 +1617,7 @@ class _AccentColorSwatch extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: option.label,
+      label: _accentColorLabel(context.l10n, option),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
@@ -1649,8 +1680,9 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
       await ref.read(lyricsTranslationServiceProvider).clearCache();
       await _refreshCacheCount();
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('歌詞・翻訳キャッシュを消去しました')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.settingsCacheCleared)),
+        );
       }
     } finally {
       if (mounted) setState(() => _clearingCache = false);
@@ -1659,16 +1691,17 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_storage_page'),
-      title: 'ストレージとダウンロード',
+      title: l10n.settingsCatStorage,
       children: [
         SettingsGroup(
-          header: '端末内歌詞キャッシュ',
+          header: l10n.settingsCacheSection,
           children: [
             SettingsTile(
-              title: '保存済み: $_cachedCount 曲',
-              subtitle: '最大 60 曲を保持します（古いものから入れ替え）',
+              title: l10n.settingsCacheCount(_cachedCount),
+              subtitle: l10n.settingsCacheSubtitle,
               trailing: OutlinedButton(
                 key: const Key('settings_clear_cache_btn'),
                 onPressed: _clearingCache ? null : _clearCaches,
@@ -1678,7 +1711,7 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('消去'),
+                    : Text(l10n.commonClear),
               ),
             ),
           ],
@@ -1695,10 +1728,10 @@ class DownloadsSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const _SheetPage(
-      pageKey: Key('settings_downloads_page'),
-      title: 'ダウンロード',
-      children: [_DownloadsGroup()],
+    return _SheetPage(
+      pageKey: const Key('settings_downloads_page'),
+      title: context.l10n.accountDownloads,
+      children: const [_DownloadsGroup()],
     );
   }
 }
@@ -1715,11 +1748,12 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
 
   Future<void> _clearDownloads() async {
     if (_clearing) return;
+    final l10n = context.l10n;
     final ok = await _confirm(
       context,
-      title: 'ダウンロードをすべて削除',
-      message: 'オフライン保存した曲をすべて端末から削除します。この操作は取り消せません。',
-      confirmLabel: 'すべて削除',
+      title: l10n.settingsClearAllDownloadsTitle,
+      message: l10n.settingsClearAllDownloadsMessage,
+      confirmLabel: l10n.settingsClearAllDownloads,
       destructive: true,
     );
     if (!ok || !mounted) return;
@@ -1728,24 +1762,28 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     try {
       await ref.read(downloadControllerProvider.notifier).clearAllDownloads();
       messenger.showSnackBar(
-        const SnackBar(content: Text('オフラインダウンロードをすべて削除しました')),
+        SnackBar(content: Text(l10n.settingsDownloadsCleared)),
       );
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('オフラインダウンロードの削除に失敗しました: $e')),
+        SnackBar(content: Text(l10n.settingsDownloadsClearFailed('$e'))),
       );
     } finally {
       if (mounted) setState(() => _clearing = false);
     }
   }
 
-  String _formatLastRefreshed(DateTime? dt) {
-    if (dt == null) return '未更新';
+  String _formatLastRefreshed(AppLocalizations l10n, DateTime? dt) {
+    if (dt == null) return l10n.settingsSmartLastRefreshedNever;
     final diff = DateTime.now().toUtc().difference(dt.toUtc());
-    if (diff.inMinutes < 1) return 'たった今';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} 分前';
-    if (diff.inHours < 24) return '${diff.inHours} 時間前';
-    return '${diff.inDays} 日前';
+    if (diff.inMinutes < 1) return l10n.settingsSmartLastRefreshedJustNow;
+    if (diff.inMinutes < 60) {
+      return l10n.settingsSmartLastRefreshedMinutesAgo(diff.inMinutes);
+    }
+    if (diff.inHours < 24) {
+      return l10n.settingsSmartLastRefreshedHoursAgo(diff.inHours);
+    }
+    return l10n.settingsSmartLastRefreshedDaysAgo(diff.inDays);
   }
 
   @override
@@ -1753,18 +1791,23 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     final downloads = ref.watch(downloadControllerProvider);
     final smart = downloads.smartSettings;
     final notifier = ref.read(downloadControllerProvider.notifier);
+    final l10n = context.l10n;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SettingsGroup(
-          header: 'スマートダウンロード',
-          footer: 'アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。手動ダウンロードした曲は自動削除されません。',
+          header: l10n.settingsSmartDownloadsSection,
+          footer: l10n.settingsSmartDownloadsFooter,
           children: [
             SettingsTile(
-              title: 'スマートダウンロード',
+              title: l10n.settingsSmartDownloadsSection,
               subtitle: smart.enabled
-                  ? '${smart.maxTracks} 曲（約 ${smart.estimatedSizeMb.round()} MB）・最終更新: ${_formatLastRefreshed(smart.lastRefreshedAt)}'
-                  : 'オフ',
+                  ? l10n.settingsSmartDownloadsSummary(
+                      smart.maxTracks,
+                      smart.estimatedSizeMb.round(),
+                      _formatLastRefreshed(l10n, smart.lastRefreshedAt),
+                    )
+                  : l10n.commonOff,
               trailing: Switch(
                 key: const Key('settings_smart_downloads_switch'),
                 value: smart.enabled,
@@ -1788,8 +1831,8 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                 ),
               ),
               SettingsTile(
-                title: '最近再生した曲',
-                subtitle: '最近再生した曲を最大 20 曲まで自動ダウンロードします',
+                title: l10n.settingsSmartDownloadsRecentTitle,
+                subtitle: l10n.settingsSmartDownloadsRecentSubtitle,
                 trailing: Switch(
                   key: const Key('settings_smart_recent_switch'),
                   value: smart.includeRecentlyPlayed,
@@ -1798,10 +1841,10 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                 ),
               ),
               SettingsTile(
-                title: '今すぐ更新',
+                title: l10n.settingsSmartDownloadsRefreshTitle,
                 subtitle: downloads.isSmartRefreshing
-                    ? '候補を取得中...'
-                    : 'スマートダウンロードの候補を再取得して補充します',
+                    ? l10n.settingsSmartDownloadsRefreshing
+                    : l10n.settingsSmartDownloadsRefreshSubtitle,
                 trailing: OutlinedButton(
                   key: const Key('settings_smart_refresh_btn'),
                   onPressed: downloads.isSmartRefreshing
@@ -1813,7 +1856,7 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                           height: 14,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('更新'),
+                      : Text(l10n.commonUpdate),
                 ),
               ),
             ],
@@ -1821,12 +1864,14 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
         ),
         const SizedBox(height: 16),
         SettingsGroup(
-          header: 'オフラインダウンロード',
-          footer: 'ダウンロードした曲は、通信がなくても再生できます。',
+          header: l10n.settingsOfflineDownloadsSection,
+          footer: l10n.settingsOfflineDownloadsFooter,
           children: [
             SettingsTile(
-              title:
-                  '保存済み: ${downloads.count} 曲（${downloads.formattedTotalSize}）',
+              title: l10n.settingsOfflineDownloadsCount(
+                downloads.count,
+                downloads.formattedTotalSize,
+              ),
               trailing: OutlinedButton(
                 key: const Key('settings_clear_downloads_btn'),
                 onPressed: (_clearing || downloads.count == 0)
@@ -1838,7 +1883,7 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('すべて削除'),
+                    : Text(l10n.settingsClearAllDownloads),
               ),
             ),
           ],
@@ -1859,22 +1904,64 @@ class UnisonSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final unisonState = ref.watch(unisonCommunityProvider);
     final startupTab = ref.watch(startupTabProvider);
+    final localeOption = ref.watch(appLocaleProvider);
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_unison_page'),
-      title: '一般・連携',
+      title: l10n.settingsCatGeneral,
       children: [
         SettingsGroup(
-          header: '一般',
-          footer: '次回の起動時に最初に開くタブを選びます。',
+          header: l10n.settingsGeneralSection,
+          footer: l10n.settingsGeneralFooter,
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    '起動時のページ',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                  Text(
+                    l10n.settingsLanguageTitle,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    key: const Key('settings_app_locale_chips'),
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final option in AppLocaleOption.values)
+                        ChoiceChip(
+                          key: Key('settings_app_locale_${option.storageKey}'),
+                          label: Text(_localeOptionLabel(l10n, option)),
+                          selected: localeOption == option,
+                          onSelected: (selected) {
+                            if (!selected) return;
+                            unawaited(
+                              ref
+                                  .read(appLocaleProvider.notifier)
+                                  .setLocaleOption(option),
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    l10n.settingsStartupTabTitle,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -1885,7 +1972,7 @@ class UnisonSettingsPage extends ConsumerWidget {
                       for (final tab in StartupTab.values)
                         ChoiceChip(
                           key: Key('settings_startup_tab_${tab.storageValue}'),
-                          label: Text(tab.label),
+                          label: Text(_startupTabLabel(l10n, tab)),
                           selected: startupTab == tab,
                           onSelected: (selected) {
                             if (!selected) return;
@@ -1902,20 +1989,20 @@ class UnisonSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: '設定のバックアップ',
-          footer: 'アプリの表示・再生・歌詞などの設定を JSON 形式で書き出します。ログイン情報・Unison 秘密鍵・キャッシュは含まれません。',
+          header: l10n.settingsBackupSection,
+          footer: l10n.settingsBackupFooter,
           children: [
             SettingsTile(
               key: const Key('settings_backup_export_tile'),
               leadingIcon: Icons.upload_rounded,
-              title: '設定をエクスポート',
+              title: l10n.settingsBackupExport,
               showChevron: true,
               onTap: () => unawaited(_exportSettings(context)),
             ),
             SettingsTile(
               key: const Key('settings_backup_import_tile'),
               leadingIcon: Icons.download_rounded,
-              title: '設定をインポート',
+              title: l10n.settingsBackupImport,
               showChevron: true,
               onTap: () => unawaited(_importSettings(context, ref)),
             ),
@@ -1923,10 +2010,10 @@ class UnisonSettingsPage extends ConsumerWidget {
         ),
         SettingsGroup(
           header: 'Unison / BetterLyrics',
-          footer: 'Unison 歌詞への投票・歌詞リクエスト・問題報告に使う匿名 ECDSA P-256 鍵ペアです。BetterLyrics ブラウザ拡張と JSON 形式で相互に引き継げます。',
+          footer: l10n.settingsUnisonFooter,
           children: [
             SettingsTile(
-              title: '現在の Key ID',
+              title: l10n.settingsUnisonCurrentKeyId,
               trailing: unisonState.keyId == null
                   ? null
                   : _UnisonKeyBadge(registered: unisonState.isKeyRegistered),
@@ -1936,7 +2023,7 @@ class UnisonSettingsPage extends ConsumerWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  unisonState.shortKeyId ?? '未生成（初回投票・リクエスト・エクスポート時に自動作成）',
+                  unisonState.shortKeyId ?? l10n.settingsUnisonKeyNotGenerated,
                   key: const Key('settings_unison_key_id_text'),
                   style: TextStyle(
                     fontFamily: unisonState.shortKeyId != null
@@ -1952,7 +2039,7 @@ class UnisonSettingsPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('settings_unison_export_btn'),
               leadingIcon: Icons.upload_file_rounded,
-              title: 'ID をエクスポート',
+              title: l10n.settingsUnisonExportId,
               showChevron: true,
               onTap: unisonState.isLoadingIdentity
                   ? null
@@ -1961,7 +2048,7 @@ class UnisonSettingsPage extends ConsumerWidget {
             SettingsTile(
               key: const Key('settings_unison_import_btn'),
               leadingIcon: Icons.download_rounded,
-              title: 'ID をインポート',
+              title: l10n.settingsUnisonImportId,
               showChevron: true,
               onTap: unisonState.isLoadingIdentity
                   ? null
@@ -1975,6 +2062,7 @@ class UnisonSettingsPage extends ConsumerWidget {
 
   Future<void> _exportSettings(BuildContext context) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
     try {
       final exportedJson = await SettingsBackupService.exportToJson();
       if (!context.mounted) return;
@@ -1982,22 +2070,25 @@ class UnisonSettingsPage extends ConsumerWidget {
         context,
         builder: (sheetContext) => StackedSheetPage(
           key: const Key('settings_backup_export_sheet'),
-          title: '設定のエクスポート',
+          title: sheetContext.l10n.settingsBackupExportTitle,
           actions: [
             TextButton(
               onPressed: () => Navigator.of(sheetContext).pop(false),
-              child: const Text('閉じる'),
+              child: Text(sheetContext.l10n.commonClose),
             ),
             if (!kIsWeb)
               OutlinedButton.icon(
                 key: const Key('settings_backup_share_btn'),
                 onPressed: () async {
                   await SharePlus.instance.share(
-                    ShareParams(text: exportedJson, subject: 'Kotone 設定バックアップ'),
+                    ShareParams(
+                      text: exportedJson,
+                      subject: sheetContext.l10n.settingsBackupShareSubject,
+                    ),
                   );
                 },
                 icon: const Icon(Icons.share_rounded, size: 16),
-                label: const Text('共有'),
+                label: Text(sheetContext.l10n.commonShare),
               ),
             FilledButton.icon(
               key: const Key('settings_backup_copy_btn'),
@@ -2008,12 +2099,12 @@ class UnisonSettingsPage extends ConsumerWidget {
                 }
               },
               icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('コピー'),
+              label: Text(sheetContext.l10n.commonCopy),
             ),
           ],
           children: [
             Text(
-              'ログイン情報・Unison 秘密鍵・ダウンロードやキャッシュは含まれません。',
+              sheetContext.l10n.settingsBackupExportNotice,
               style: TextStyle(
                 fontSize: 12.5,
                 color: sheetContext.kotoneTheme.fg(0.70),
@@ -2049,16 +2140,19 @@ class UnisonSettingsPage extends ConsumerWidget {
       );
       if (copied == true) {
         messenger?.showSnackBar(
-          const SnackBar(content: Text('設定 JSON をクリップボードにコピーしました')),
+          SnackBar(content: Text(l10n.settingsBackupCopied)),
         );
       }
     } catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text('設定のエクスポートに失敗しました: $e')));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.settingsBackupExportFailed('$e'))),
+      );
     }
   }
 
   Future<void> _importSettings(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
     final raw = await showStackedSheet<String>(
       context,
       builder: (_) => const _SettingsBackupImportSheet(),
@@ -2073,27 +2167,35 @@ class UnisonSettingsPage extends ConsumerWidget {
     }
     final ignoredNote = parsed.ignoredUnknownKeys.isEmpty
         ? ''
-        : '\n（未対応の ${parsed.ignoredUnknownKeys.length} 件のキーは無視されます）';
+        : l10n.settingsBackupIgnoredKeysNote(parsed.ignoredUnknownKeys.length);
     final confirmed = await _confirm(
       context,
-      title: '設定をインポート',
-      message: '${parsed.applicableCount} 件の設定を適用します。よろしいですか？$ignoredNote',
-      confirmLabel: '適用する',
+      title: l10n.settingsBackupImport,
+      message:
+          '${l10n.settingsBackupConfirmMessage(parsed.applicableCount)}$ignoredNote',
+      confirmLabel: l10n.commonApply,
     );
     if (!confirmed || !context.mounted) return;
     try {
       final result = await SettingsBackupService.applyBackup(parsed, ref: ref);
+      final postL10n = context.mounted ? context.l10n : l10n;
       final summary = result.warningMessage != null
-          ? '${result.appliedCount} 件を適用しました（注意: ${result.warningMessage}）'
-          : '${result.appliedCount} 件の設定をインポートしました';
+          ? postL10n.settingsBackupImportedWithWarning(
+              result.appliedCount,
+              result.warningMessage!,
+            )
+          : postL10n.settingsBackupImported(result.appliedCount);
       messenger?.showSnackBar(SnackBar(content: Text(summary)));
     } catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text('設定のインポートに失敗しました: $e')));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.settingsBackupImportFailed('$e'))),
+      );
     }
   }
 
   Future<void> _exportIdentity(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     try {
       final exportedJson = await ref
           .read(unisonCommunityProvider.notifier)
@@ -2103,11 +2205,11 @@ class UnisonSettingsPage extends ConsumerWidget {
         context,
         builder: (sheetContext) => StackedSheetPage(
           key: const Key('unison_export_sheet'),
-          title: 'BetterLyrics / Unison ID エクスポート',
+          title: sheetContext.l10n.settingsUnisonExportTitle,
           actions: [
             TextButton(
               onPressed: () => Navigator.of(sheetContext).pop(false),
-              child: const Text('閉じる'),
+              child: Text(sheetContext.l10n.commonClose),
             ),
             FilledButton.icon(
               key: const Key('settings_unison_copy_json_btn'),
@@ -2118,12 +2220,12 @@ class UnisonSettingsPage extends ConsumerWidget {
                 }
               },
               icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('コピー'),
+              label: Text(sheetContext.l10n.commonCopy),
             ),
           ],
           children: [
             Text(
-              'BetterLyrics ブラウザ拡張と互換性のある JSON です。秘密鍵が含まれるため、第三者には共有しないでください。',
+              sheetContext.l10n.settingsUnisonExportWarning,
               style: TextStyle(
                 fontSize: 12.5,
                 color: sheetContext.kotoneTheme.isDark
@@ -2161,18 +2263,19 @@ class UnisonSettingsPage extends ConsumerWidget {
       );
       if (copied == true) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Unison ID（JSON）をクリップボードにコピーしました')),
+          SnackBar(content: Text(l10n.settingsUnisonExportCopied)),
         );
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Unison ID のエクスポートに失敗しました: $e')),
+        SnackBar(content: Text(l10n.settingsUnisonExportFailed('$e'))),
       );
     }
   }
 
   Future<void> _importIdentity(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
     final rawJson = await showStackedSheet<String>(
       context,
       builder: (_) => const _UnisonImportSheet(),
@@ -2186,13 +2289,13 @@ class UnisonSettingsPage extends ConsumerWidget {
           ? '${newKeyId.substring(0, 8)}…${newKeyId.substring(newKeyId.length - 8)}'
           : newKeyId;
       messenger.showSnackBar(
-        SnackBar(content: Text('Unison ID（$shortId）をインポートしました')),
+        SnackBar(content: Text(l10n.settingsUnisonImported(shortId))),
       );
     } on FormatException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Unison ID のインポートに失敗しました: $e')),
+        SnackBar(content: Text(l10n.settingsUnisonImportFailed('$e'))),
       );
     }
   }
@@ -2206,6 +2309,7 @@ class _UnisonKeyBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     final color = registered
         ? (surface.isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
         : (surface.isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8));
@@ -2216,7 +2320,9 @@ class _UnisonKeyBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        registered ? 'Unison 登録済み' : 'ローカル作成済み',
+        registered
+            ? l10n.settingsUnisonRegistered
+            : l10n.settingsUnisonLocalCreated,
         style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
@@ -2247,23 +2353,24 @@ class _SettingsBackupImportSheetState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return StackedSheetPage(
       key: const Key('settings_backup_import_sheet'),
-      title: '設定のインポート',
+      title: l10n.settingsBackupImportTitle,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('キャンセル'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('settings_backup_import_confirm_btn'),
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('確認してインポート'),
+          child: Text(l10n.settingsBackupImportAction),
         ),
       ],
       children: [
         Text(
-          'Kotone モバイル設定からエクスポートした JSON（version: 1）を貼り付けてください。',
+          l10n.settingsBackupImportPrompt,
           style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
@@ -2299,23 +2406,24 @@ class _UnisonImportSheetState extends State<_UnisonImportSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return StackedSheetPage(
       key: const Key('unison_import_sheet'),
-      title: 'BetterLyrics / Unison ID インポート',
+      title: l10n.settingsUnisonImportTitle,
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('キャンセル'),
+          child: Text(l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('settings_unison_import_confirm_btn'),
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-          child: const Text('インポート'),
+          child: Text(l10n.settingsUnisonImportAction),
         ),
       ],
       children: [
         Text(
-          'BetterLyrics 拡張機能または別端末からエクスポートした Identity JSON（version: 1）を貼り付けてください。現在の端末 ID は上書きされます。',
+          l10n.settingsUnisonImportPrompt,
           style: TextStyle(fontSize: 12.5, color: context.kotoneTheme.fg(0.70)),
         ),
         const SizedBox(height: 12),
@@ -2342,9 +2450,10 @@ class AboutSettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     return _SheetPage(
       pageKey: const Key('settings_about_page'),
-      title: 'Kotone について',
+      title: l10n.settingsCatAbout,
       children: [
         const SettingsGroup(
           children: [
@@ -2372,17 +2481,13 @@ class AboutSettingsPage extends StatelessWidget {
         ),
         if (!kIsWeb) const _UpdateChannelSettings(),
         SettingsGroup(
-          header: 'ライセンス・帰属表示',
-          footer: '最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。',
+          header: l10n.settingsLicensesSection,
+          footer: l10n.settingsLicensesFooter,
           children: [
-            const SettingsTile(
-              title: 'Kotone は MIT License の下で開発されているオープンソース・クライアントです。',
-            ),
-            const SettingsTile(
-              title: '高音質再生の署名解読には yt-dlp/ejs の EJS ソルバー（Unlicense）を使用します。同梱ライブラリは meriyah（ISC License）および astring（MIT License）です。',
-            ),
+            SettingsTile(title: l10n.settingsLicenseMit),
+            SettingsTile(title: l10n.settingsLicenseEjs),
             SettingsTile(
-              title: 'Unison を開く',
+              title: l10n.settingsOpenUnison,
               accent: true,
               trailing: Icon(
                 Icons.open_in_new_rounded,
@@ -2393,7 +2498,7 @@ class AboutSettingsPage extends StatelessWidget {
                   unawaited(_openExternal('https://unison.betterlyrics.org/')),
             ),
             SettingsTile(
-              title: '更新履歴',
+              title: l10n.accountChangelog,
               accent: true,
               trailing: Icon(
                 Icons.open_in_new_rounded,
@@ -2405,12 +2510,12 @@ class AboutSettingsPage extends StatelessWidget {
           ],
         ),
         SettingsGroup(
-          header: '診断',
+          header: l10n.settingsDiagnosticsSection,
           children: [
             SettingsTile(
               key: const Key('settings_copy_device_log_tile'),
-              title: '診断ログをコピー',
-              subtitle: '直近の再生・自動再生ログをクリップボードへコピーします',
+              title: l10n.settingsCopyDiagnosticsTitle,
+              subtitle: l10n.settingsCopyDiagnosticsSubtitle,
               trailing: Icon(
                 Icons.copy_rounded,
                 size: 18,
@@ -2420,13 +2525,13 @@ class AboutSettingsPage extends StatelessWidget {
                 final text = DeviceLog.dump();
                 unawaited(
                   Clipboard.setData(
-                    ClipboardData(text: text.isEmpty ? '(ログなし)' : text),
+                    ClipboardData(text: text.isEmpty ? '(no logs)' : text),
                   ),
                 );
                 ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  const SnackBar(
-                    content: Text('診断ログをコピーしました'),
-                    duration: Duration(seconds: 2),
+                  SnackBar(
+                    content: Text(l10n.settingsCopyDiagnosticsDone),
+                    duration: const Duration(seconds: 2),
                   ),
                 );
               },
@@ -2489,12 +2594,13 @@ class _UpdateChannelSettingsState
   }
 
   Future<void> _saveCredential() async {
+    final l10n = context.l10n;
     final credential = UpdateCredential(
       username: _usernameController.text.trim(),
       password: _passwordController.text,
     );
     if (!credential.isValid) {
-      setState(() => _message = 'ユーザー名とパスワードを入力してください');
+      setState(() => _message = l10n.settingsUpdateMissingCredentials);
       return;
     }
     setState(() {
@@ -2507,17 +2613,18 @@ class _UpdateChannelSettingsState
       setState(() {
         _hasSavedCredential = true;
         _passwordController.clear();
-        _message = '保存しました';
+        _message = l10n.settingsUpdateSaved;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _message = '保存できませんでした');
+      setState(() => _message = l10n.settingsUpdateSaveFailed);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
   }
 
   Future<void> _clearCredential() async {
+    final l10n = context.l10n;
     try {
       await ref.read(updateChannelStoreProvider).clearCredential();
     } catch (_) {}
@@ -2526,7 +2633,7 @@ class _UpdateChannelSettingsState
       _hasSavedCredential = false;
       _usernameController.clear();
       _passwordController.clear();
-      _message = '削除しました';
+      _message = l10n.settingsUpdateDeleted;
     });
   }
 
@@ -2534,11 +2641,12 @@ class _UpdateChannelSettingsState
   Widget build(BuildContext context) {
     final channel = ref.watch(updateChannelProvider);
     final isEarly = channel == UpdateChannel.early;
+    final l10n = context.l10n;
     return SettingsGroup(
-      header: 'アップデート',
+      header: l10n.settingsUpdateSection,
       footer: isEarly
-          ? '案内された認証情報を入力すると、新しいバージョンを早めに受け取れます。認証できない場合は通常の受け取り方で確認します。'
-          : '新しいバージョンが公開されたときに通知します。',
+          ? l10n.settingsUpdateFooterEarly
+          : l10n.settingsUpdateFooterStandard,
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -2550,7 +2658,7 @@ class _UpdateChannelSettingsState
               children: [
                 ChoiceChip(
                   key: const Key('update_channel_standard_chip'),
-                  label: const Text('通常'),
+                  label: Text(l10n.settingsUpdateStandard),
                   selected: !isEarly,
                   onSelected: (selected) {
                     if (!selected) return;
@@ -2563,7 +2671,7 @@ class _UpdateChannelSettingsState
                 ),
                 ChoiceChip(
                   key: const Key('update_channel_early_chip'),
-                  label: const Text('早めに受け取る'),
+                  label: Text(l10n.settingsUpdateEarly),
                   selected: isEarly,
                   onSelected: (selected) {
                     if (!selected) return;
@@ -2589,8 +2697,8 @@ class _UpdateChannelSettingsState
                   controller: _usernameController,
                   autocorrect: false,
                   enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'ユーザー名',
+                  decoration: InputDecoration(
+                    labelText: l10n.settingsUpdateUsername,
                     isDense: true,
                   ),
                 ),
@@ -2602,8 +2710,10 @@ class _UpdateChannelSettingsState
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: InputDecoration(
-                    labelText: 'パスワード',
-                    hintText: _hasSavedCredential ? '保存済み' : null,
+                    labelText: l10n.settingsUpdatePassword,
+                    hintText: _hasSavedCredential
+                        ? l10n.settingsUpdatePasswordSaved
+                        : null,
                     isDense: true,
                   ),
                 ),
@@ -2615,14 +2725,14 @@ class _UpdateChannelSettingsState
                       onPressed: _saving
                           ? null
                           : () => unawaited(_saveCredential()),
-                      child: const Text('保存'),
+                      child: Text(l10n.commonSave),
                     ),
                     if (_hasSavedCredential) ...[
                       const SizedBox(width: 8),
                       TextButton(
                         key: const Key('update_credential_clear_btn'),
                         onPressed: () => unawaited(_clearCredential()),
-                        child: const Text('認証情報を削除'),
+                        child: Text(l10n.settingsUpdateClearCredential),
                       ),
                     ],
                   ],
@@ -2669,7 +2779,7 @@ Future<bool> _confirm(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(sheetContext).pop(false),
-          child: const Text('キャンセル'),
+          child: Text(sheetContext.l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('sheet_confirm_btn'),
@@ -2695,4 +2805,52 @@ Future<bool> _confirm(
     ),
   );
   return result ?? false;
+}
+
+String _fontWeightLabel(AppLocalizations l10n, LyricsFontWeightOption option) {
+  return switch (option) {
+    LyricsFontWeightOption.themeDefault => l10n.settingsLyricsFontWeightDefault,
+    LyricsFontWeightOption.light => l10n.settingsLyricsFontWeightLight,
+    LyricsFontWeightOption.regular => l10n.settingsLyricsFontWeightRegular,
+    LyricsFontWeightOption.medium => l10n.settingsLyricsFontWeightMedium,
+    LyricsFontWeightOption.semiBold => l10n.settingsLyricsFontWeightSemiBold,
+    LyricsFontWeightOption.bold => l10n.settingsLyricsFontWeightBold,
+    LyricsFontWeightOption.extraBold => l10n.settingsLyricsFontWeightExtraBold,
+  };
+}
+
+String _themeModeLabel(AppLocalizations l10n, AppThemeModeOption option) {
+  return switch (option) {
+    AppThemeModeOption.system => l10n.settingsThemeSystem,
+    AppThemeModeOption.light => l10n.settingsThemeLight,
+    AppThemeModeOption.dark => l10n.settingsThemeDark,
+  };
+}
+
+String _accentColorLabel(AppLocalizations l10n, AppAccentColorOption option) {
+  return switch (option) {
+    AppAccentColorOption.rose => l10n.settingsAccentRose,
+    AppAccentColorOption.sunset => l10n.settingsAccentSunset,
+    AppAccentColorOption.amber => l10n.settingsAccentAmber,
+    AppAccentColorOption.emerald => l10n.settingsAccentEmerald,
+    AppAccentColorOption.ocean => l10n.settingsAccentOcean,
+    AppAccentColorOption.violet => l10n.settingsAccentViolet,
+    AppAccentColorOption.mono => l10n.settingsAccentMono,
+  };
+}
+
+String _startupTabLabel(AppLocalizations l10n, StartupTab tab) {
+  return switch (tab) {
+    StartupTab.home => l10n.navHome,
+    StartupTab.search => l10n.navSearch,
+    StartupTab.library => l10n.navLibrary,
+  };
+}
+
+String _localeOptionLabel(AppLocalizations l10n, AppLocaleOption option) {
+  return switch (option) {
+    AppLocaleOption.system => l10n.settingsLanguageSystem,
+    AppLocaleOption.ja => l10n.settingsLanguageJa,
+    AppLocaleOption.en => l10n.settingsLanguageEn,
+  };
 }

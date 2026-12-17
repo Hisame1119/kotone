@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 
 /// アカウントシートの開き具合（0〜1）。後ろのアプリ画面の縮小・暗転に使う。
 ///
@@ -57,7 +58,8 @@ class StackedSheetRoute<T> extends PageRoute<T> {
   Color? get barrierColor => null;
 
   @override
-  String? get barrierLabel => '閉じる';
+  String? get barrierLabel =>
+      navigator?.context != null ? navigator!.context.l10n.commonClose : '閉じる';
 
   @override
   bool get maintainState => true;
@@ -448,7 +450,7 @@ class StackedSheetPage extends StatelessWidget {
                 title: title,
                 leading: SheetCircleButton(
                   icon: Icons.close_rounded,
-                  tooltip: '閉じる',
+                  tooltip: context.l10n.commonClose,
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),
               ),

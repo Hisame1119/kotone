@@ -14,6 +14,7 @@ import '../../../../app/ui_motion.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -345,13 +346,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       applyLocalSort: serverSortOptions.isEmpty,
     );
 
+    final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
         titleSpacing: 16,
-        title: const Text(
-          'ライブラリ',
-          style: TextStyle(
+        title: Text(
+          l10n.libraryTitle,
+          style: const TextStyle(
             fontSize: 22,
             fontWeight: FontWeight.w800,
             letterSpacing: -0.3,
@@ -361,13 +363,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (canEditYtmPlaylists(ref))
             IconButton(
               key: const Key('library_new_playlist_btn'),
-              tooltip: '新しいプレイリスト',
+              tooltip: l10n.libraryNewPlaylistTooltip,
               onPressed: _onCreatePlaylistPressed,
               icon: const Icon(Icons.add_rounded),
             ),
           IconButton(
             key: const Key('library_history_btn'),
-            tooltip: '履歴',
+            tooltip: l10n.libraryHistoryTooltip,
             onPressed: _openHistoryScreen,
             icon: const Icon(Icons.history_rounded),
           ),
@@ -412,10 +414,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     ),
                   ] else ...[
                     if (!authState.isSignedIn)
-                      _buildEmptyNotice(
-                        context,
-                        'Google アカウントにログインすると、YouTube Music のライブラリが表示されます',
-                      )
+                      _buildEmptyNotice(context, l10n.librarySignInNotice)
                     else if ((_loadingRemotePage ||
                             (_filter == null &&
                                 accountLibraryAsync.isLoading)) &&
@@ -429,8 +428,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       _buildEmptyNotice(
                         context,
                         _filter == null
-                            ? 'ライブラリに表示できる項目がありません'
-                            : '${_filter!.label}に表示できる項目がありません',
+                            ? l10n.libraryEmptyAll
+                            : l10n.libraryEmptyFiltered(
+                                _libraryFilterLabel(l10n, _filter!),
+                              ),
                       )
                     else if (_isGridView)
                       _LibraryArtworkGrid(
@@ -525,7 +526,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 : FontWeight.w600,
                             color: _filter == f ? selectedFg : surface.fg(0.90),
                           ),
-                          child: Text(f.label),
+                          child: Text(_libraryFilterLabel(context.l10n, f)),
                         ),
                       ),
                     ),
@@ -544,10 +545,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     BuildContext context,
     List<YtmLibrarySortOption> serverSortOptions,
   ) {
+    final l10n = context.l10n;
     final useServerSort = serverSortOptions.isNotEmpty;
     final currentLabel = useServerSort
         ? (_selectedServerSortLabel ?? serverSortOptions.first.label)
-        : _localSort.label;
+        : _localSortLabel(l10n, _localSort);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 10, 4),
@@ -555,7 +557,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         children: [
           PopupMenuButton<Object>(
             key: const Key('library_sort_dropdown'),
-            tooltip: '並び替え',
+            tooltip: l10n.librarySortTooltip,
             onSelected: (selected) {
               if (selected is YtmLibrarySortOption) {
                 if (selected.continuationToken != null) {
@@ -594,7 +596,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     value: opt,
                     child: Row(
                       children: [
-                        Expanded(child: Text(opt.label)),
+                        Expanded(
+                          child: Text(_localSortLabel(menuContext.l10n, opt)),
+                        ),
                         if (opt == _localSort)
                           const Icon(Icons.check_rounded, size: 18),
                       ],
@@ -627,7 +631,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           const Spacer(),
           IconButton(
             key: const Key('library_view_mode_toggle'),
-            tooltip: _isGridView ? 'リスト表示に切替' : 'グリッド表示に切替',
+            tooltip: _isGridView
+                ? l10n.librarySwitchToList
+                : l10n.librarySwitchToGrid,
             onPressed: _toggleViewMode,
             icon: AnimatedSwitcher(
               duration: AppMotion.fast,
@@ -714,7 +720,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (downloadedTracks.isEmpty &&
             activeDownloads.isEmpty &&
             downloadsState.collections.isEmpty)
-          _buildEmptyNotice(context, '曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます')
+          _buildEmptyNotice(context, context.l10n.libraryDownloadsEmpty)
         else ...[
           ...() {
             final groups = _groupDownloadedCollections(
@@ -767,7 +773,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'スマートダウンロード',
+              context.l10n.settingsSmartDownloadsSection,
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w800,
                 color: surface.foreground,
@@ -806,7 +812,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'スマートダウンロードにはこのアイコンが付きます',
+                    context.l10n.librarySmartDownloadsBadgeHint,
                     style: TextStyle(fontSize: 12, color: surface.fg(0.70)),
                   ),
                 ),
@@ -823,7 +829,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         .read(downloadControllerProvider.notifier)
                         .dismissSmartDownloadBanner(),
                   ),
-                  child: const Text('キャンセル'),
+                  child: Text(context.l10n.commonCancel),
                 ),
                 const SizedBox(width: 10),
                 FilledButton(
@@ -840,9 +846,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           maxTracks: _smartDraftMaxTracks,
                         ),
                   ),
-                  child: const Text(
-                    'オンにする',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                  child: Text(
+                    context.l10n.librarySmartDownloadsEnable,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -1169,8 +1175,9 @@ class _LibraryHistoryScreen extends ConsumerWidget {
         ) +
         MediaQuery.paddingOf(context).bottom;
 
+    final l10n = context.l10n;
     return Scaffold(
-      appBar: AppBar(title: const Text('履歴')),
+      appBar: AppBar(title: Text(l10n.libraryHistoryTitle)),
       body: RefreshIndicator(
         onRefresh: () => ref
             .read(playerControllerProvider.notifier)
@@ -1182,7 +1189,7 @@ class _LibraryHistoryScreen extends ConsumerWidget {
                 padding: EdgeInsets.fromLTRB(16, 24, 16, bottomInset),
                 children: [
                   Text(
-                    'まだ再生履歴がありません。曲を再生するとここに記録されます',
+                    l10n.libraryHistoryEmpty,
                     style: Theme.of(context).textTheme.bodyMedium
                         ?.copyWith(color: context.kotoneTheme.fg(0.60)),
                   ),
@@ -1514,6 +1521,25 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
       ),
     );
   }
+}
+
+String _libraryFilterLabel(AppLocalizations l10n, _LibraryFilter filter) {
+  return switch (filter) {
+    _LibraryFilter.downloads => l10n.libraryFilterDownloads,
+    _LibraryFilter.playlists => l10n.libraryFilterPlaylists,
+    _LibraryFilter.songs => l10n.libraryFilterSongs,
+    _LibraryFilter.albums => l10n.libraryFilterAlbums,
+    _LibraryFilter.artists => l10n.libraryFilterArtists,
+    _LibraryFilter.profiles => l10n.libraryFilterProfiles,
+  };
+}
+
+String _localSortLabel(AppLocalizations l10n, _LocalLibrarySort sort) {
+  return switch (sort) {
+    _LocalLibrarySort.recent => l10n.librarySortRecent,
+    _LocalLibrarySort.titleAsc => l10n.librarySortAZ,
+    _LocalLibrarySort.titleDesc => l10n.librarySortZA,
+  };
 }
 
 String _downloadedGroupTypeLabel(_DownloadedCollectionGroup group) =>

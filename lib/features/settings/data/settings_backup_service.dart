@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../translation/domain/translation_models.dart';
 import '../presentation/providers/app_icon_provider.dart';
+import '../presentation/providers/app_locale_provider.dart';
 import '../presentation/providers/appearance_provider.dart';
 import '../presentation/providers/audio_quality_provider.dart';
 import '../presentation/providers/autoplay_provider.dart';
@@ -63,7 +64,7 @@ class SettingsBackupService {
   static const int maxImportChars = 65536;
   static const String libraryGridViewKey = 'library_grid_view_v1';
 
-  /// Phase 1〜2 のエクスポート / インポート許可キー（完全列挙）。
+  /// Phase 1〜3 のエクスポート / インポート許可キー（完全列挙）。
   static const Set<String> allowedKeys = {
     AutoplayNotifier.prefKey,
     AudioQualityNotifier.prefKey,
@@ -89,6 +90,7 @@ class SettingsBackupService {
     HideExplicitNotifier.prefKey,
     AppThemeModeNotifier.prefKey,
     AppAccentColorNotifier.prefKey,
+    AppLocaleNotifier.prefKey,
   };
 
   static final Set<String> _validIconIds = {
@@ -195,6 +197,9 @@ class SettingsBackupService {
     ).storageKey;
     settings[AppAccentColorNotifier.prefKey] = AppAccentColorOption.fromStorage(
       store.getString(AppAccentColorNotifier.prefKey),
+    ).storageKey;
+    settings[AppLocaleNotifier.prefKey] = AppLocaleOption.fromStorage(
+      store.getString(AppLocaleNotifier.prefKey),
     ).storageKey;
 
     final payload = <String, Object?>{
@@ -410,6 +415,12 @@ class SettingsBackupService {
         }
         return value;
 
+      case AppLocaleNotifier.prefKey:
+        if (value is! String || AppLocaleOption.tryParse(value) == null) {
+          throw SettingsBackupException('$key の表示言語が不正です');
+        }
+        return value;
+
       default:
         throw SettingsBackupException('未対応のキーです: $key');
     }
@@ -520,6 +531,7 @@ class SettingsBackupService {
           ref.read(hideExplicitProvider.notifier).reloadFromPrefs(),
           ref.read(appThemeModeProvider.notifier).reloadFromPrefs(),
           ref.read(appAccentColorProvider.notifier).reloadFromPrefs(),
+          ref.read(appLocaleProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             ref.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);
@@ -534,6 +546,7 @@ class SettingsBackupService {
           container.read(hideExplicitProvider.notifier).reloadFromPrefs(),
           container.read(appThemeModeProvider.notifier).reloadFromPrefs(),
           container.read(appAccentColorProvider.notifier).reloadFromPrefs(),
+          container.read(appLocaleProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             container.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);

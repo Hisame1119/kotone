@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -480,7 +481,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         leading: IconButton(
-          tooltip: '戻る',
+          tooltip: context.l10n.commonBack,
           onPressed: () => Navigator.of(context).maybePop(),
           icon: const BackButtonIcon(),
         ),
@@ -726,7 +727,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                 TactileScaleTap(
                                   pressedScale: 0.92,
                                   child: IconButton(
-                                    tooltip: 'シャッフル再生',
+                                    tooltip: context.l10n.commonShuffle,
                                     onPressed: () =>
                                         _playAll(playable, shuffle: true),
                                     style: IconButton.styleFrom(
@@ -744,7 +745,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                 TactileScaleTap(
                                   pressedScale: 0.92,
                                   child: IconButton(
-                                    tooltip: 'すべて再生',
+                                    tooltip: context.l10n.commonPlayAll,
                                     onPressed: () => _playAll(playable),
                                     style: IconButton.styleFrom(
                                       backgroundColor: surface.foreground,
@@ -797,7 +798,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           ),
                           const SizedBox(width: 14),
                           Text(
-                            '曲を追加',
+                            context.l10n.collectionAddSongs,
                             style: Theme.of(context).textTheme.titleSmall
                                 ?.copyWith(
                                   fontWeight: FontWeight.w700,
@@ -835,7 +836,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                               Text(_errorMessage!, textAlign: TextAlign.center),
                               const SizedBox(height: 12),
                               IconButton.filledTonal(
-                                tooltip: '再試行',
+                                tooltip: context.l10n.commonRetry,
                                 onPressed: _load,
                                 icon: const Icon(Icons.refresh_rounded),
                               ),
@@ -843,9 +844,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           ),
                         ),
                       )
-                    : const Center(
-                        key: ValueKey('collection_empty'),
-                        child: Text('楽曲が見つかりませんでした'),
+                    : Center(
+                        key: const ValueKey('collection_empty'),
+                        child: Text(context.l10n.collectionEmpty),
                       ),
               ),
             )
@@ -962,7 +963,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'おすすめ',
+                  context.l10n.collectionSuggestions,
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
@@ -990,7 +991,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(
-              'おすすめはありません',
+              context.l10n.collectionSuggestionsEmpty,
               style: TextStyle(color: context.kotoneTheme.fg(0.60)),
             ),
           )
@@ -1002,7 +1003,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               queueContext: _suggestions,
               trailingWidget: IconButton(
                 key: Key('suggestion_add_$i'),
-                tooltip: 'プレイリストに追加',
+                tooltip: context.l10n.menuAddToPlaylist,
                 onPressed: canAdd
                     ? () => unawaited(_addSuggestion(_suggestions[i]))
                     : null,

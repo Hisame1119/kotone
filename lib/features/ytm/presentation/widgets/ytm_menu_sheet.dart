@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import 'ytm_artwork.dart';
 
 /// ホームの 3×3 の長押しと同じ形のメニューのシートの枠
@@ -187,7 +188,7 @@ Future<T?> showYtmMenuSheet<T>(
           ),
         IconButton(
           key: const Key('menu_sheet_close'),
-          tooltip: '閉じる',
+          tooltip: sheetContext.l10n.commonClose,
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.of(sheetContext).pop(),
         ),

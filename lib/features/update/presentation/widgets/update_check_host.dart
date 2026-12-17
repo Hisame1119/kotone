@@ -5,6 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/router.dart';
+import '../../../../l10n/app_l10n.dart';
+import '../../../settings/presentation/providers/app_locale_provider.dart';
 import '../../data/update_checker.dart';
 import '../../domain/update_models.dart';
 import '../providers/update_providers.dart';
@@ -66,8 +68,11 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       // 取得した changelog は、このあとの新版通知でも使い回す。
       ChangelogFeed? changelog;
       var changelogFetched = false;
-      final languageCode =
-          WidgetsBinding.instance.platformDispatcher.locale.languageCode;
+      final languageCode = ref
+          .read(appLocaleProvider)
+          .effectiveLanguageCode(
+            WidgetsBinding.instance.platformDispatcher.locale,
+          );
       if (previousBuild != null) {
         // 取れなければ（オフラインなど）更新内容なしで報告だけ出す。
         changelog = await checker.fetchChangelog();
@@ -170,17 +175,18 @@ class _UpdatedDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final notes = releaseNotes;
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: surface.isDark
           ? const Color(0xFF17171F)
           : surface.cardBg,
-      title: const Text('アップデートしました'),
+      title: Text(l10n.updateUpdatedTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'バージョン $version (beta) にアップデートしました。',
+            l10n.updateUpdatedMessage(version),
             style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
           ),
           if (notes.isNotEmpty) ...[
@@ -192,11 +198,11 @@ class _UpdatedDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('閉じる'),
+          child: Text(l10n.commonClose),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('詳細'),
+          child: Text(l10n.commonDetails),
         ),
       ],
     );
@@ -258,17 +264,18 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     final latest = widget.latest;
     final notes = widget.releaseNotes;
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     return AlertDialog(
       backgroundColor: surface.isDark
           ? const Color(0xFF17171F)
           : surface.cardBg,
-      title: const Text('新しいバージョンがあります'),
+      title: Text(l10n.updateAvailableTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'バージョン ${latest.version} (beta) が公開されています。',
+            l10n.updateAvailableMessage(latest.version),
             style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
           ),
           if (notes.isNotEmpty) ...[
@@ -298,7 +305,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    'このバージョンでは二度と表示しない',
+                    l10n.updateDontShowAgain,
                     style: TextStyle(fontSize: 12, color: surface.fg(0.70)),
                   ),
                 ),
@@ -310,11 +317,11 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('あとで'),
+          child: Text(l10n.commonLater),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('ダウンロード'),
+          child: Text(l10n.commonDownload),
         ),
       ],
     );
