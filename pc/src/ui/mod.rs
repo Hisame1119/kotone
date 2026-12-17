@@ -2023,8 +2023,11 @@ impl App {
         {
             self.start_load(s);
         }
-        // The search tab shown; one not in yet is asked for by the page's load.
-        if let Page::Search(q) = &self.page {
+        // The search tab shown; one not in yet is asked for by the page's load. A blank
+        // query is never asked for: the unsearched page (history, shelves) stays.
+        if let Page::Search(q) = &self.page
+            && !crate::backend::blank_query(q)
+        {
             match self.scope_for(q) {
                 Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(self.search_req(q)),
                 Scope::Everywhere => {}
@@ -2085,7 +2088,7 @@ impl App {
             // Explore's own list: asked for only when opened without it (a restart, a link).
             Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
+            Page::Search(q) if !crate::backend::blank_query(q) && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -2145,12 +2148,13 @@ impl App {
             Some(r) => self.backend.request_load(r, self.page_load),
             None => {}
         }
-        // The Library or Uploads tab of a search: only asked for once it's picked.
+        // The Library or Uploads tab of a search: only asked for once it's picked, and
+        // never for a blank query.
         if let Page::Search(q) = &self.page {
             let q = q.clone();
             self.scoped.retain(|r| r.query == q);
             let scope = self.scope_for(&q);
-            if scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
+            if !crate::backend::blank_query(&q) && scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
                 self.loading = true;
                 self.backend.request_load(Req::SearchIn { query: q, scope }, self.page_load);
             }

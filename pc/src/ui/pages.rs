@@ -1828,6 +1828,10 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
 /// Ask for the next page of a search's songs or videos, while there is one and none is
 /// on its way.
 fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
+    // A blank query has no next page (and is never sent: it would draw a 400).
+    if crate::backend::blank_query(q) {
+        return;
+    }
     // Only YouTube Music's own results come in pages.
     if scope != Scope::Everywhere {
         return;

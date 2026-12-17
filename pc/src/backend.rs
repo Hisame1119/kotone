@@ -339,6 +339,28 @@ pub enum SearchSection {
     Playlists,
 }
 
+/// A search query with nothing in it (empty, or whitespace only): never sent to
+/// YouTube Music, which answers it with a 400.
+pub fn blank_query(query: &str) -> bool {
+    query.trim().is_empty()
+}
+
+/// The empty answer for a blank search request, so the page waiting on it stops
+/// loading instead of showing an error: `Search` / `SearchSignedOut` answer an
+/// empty `Resp::Search`, `SearchIn` an empty `Resp::SearchIn`, and `SearchMore`
+/// no tracks and no continuation. `None` for anything else (a real query, or a
+/// request that isn't a search).
+pub fn blank_search_answer(req: &Req) -> Option<Resp> {
+    match req {
+        Req::Search(query) | Req::SearchSignedOut(query) if blank_query(query) => Some(Resp::Search(SearchResults::empty(query.clone(), ytm::Scope::Everywhere))),
+        Req::SearchIn { query, scope } if blank_query(query) => Some(Resp::SearchIn(SearchResults::empty(query.clone(), *scope))),
+        Req::SearchMore { query, scope, section, token } if blank_query(query) => {
+            Some(Resp::SearchMore { query: query.clone(), scope: *scope, section: *section, token: token.clone(), tracks: Vec::new(), continuation: None })
+        }
+        _ => None,
+    }
+}
+
 pub struct SearchResults {
     pub query: String,
     /// All of YouTube Music, or just your library or your uploads.
@@ -371,6 +393,33 @@ pub struct SearchResults {
     /// Podcast shows and episodes, when podcasts are shown.
     pub podcasts: Vec<Card>,
     pub episodes: Vec<Track>,
+}
+
+impl SearchResults {
+    /// No results at all, for a blank query that was never sent.
+    pub fn empty(query: String, scope: ytm::Scope) -> Self {
+        Self {
+            query,
+            scope,
+            top: None,
+            spelling: None,
+            tracks: Vec::new(),
+            tracks_more: None,
+            tracks_more_loading: false,
+            videos: Vec::new(),
+            videos_more: None,
+            videos_more_loading: false,
+            albums: Vec::new(),
+            artists: Vec::new(),
+            playlists: Vec::new(),
+            all_artists: Vec::new(),
+            all_albums: Vec::new(),
+            all_playlists: Vec::new(),
+            community: Vec::new(),
+            podcasts: Vec::new(),
+            episodes: Vec::new(),
+        }
+    }
 }
 
 /// An album or playlist page.
@@ -1730,6 +1779,12 @@ impl Backend {
 
     /// `epoch`: the sign-in and channel `req` was asked as, taken when it was sent.
     async fn handle(&self, req: Req, epoch: u64) -> Option<Resp> {
+        // A blank search is answered empty here, never sent: YouTube Music
+        // answers an empty query with a 400.
+        if let Some(resp) = blank_search_answer(&req) {
+            log::debug!("blank search answered empty, not sent");
+            return Some(resp);
+        }
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
@@ -4940,5 +4995,68 @@ mod download_source_tests {
         // Refused for this song lately: out for both.
         assert!(visionos_file_out(false, false, || true));
         assert!(visionos_file_out(true, false, || true));
+    }
+}
+
+#[cfg(test)]
+mod blank_search_tests {
+    use super::*;
+
+    fn empty_search(resp: Option<Resp>) -> SearchResults {
+        match resp {
+            Some(Resp::Search(r)) => r,
+            _ => panic!("expected an empty Resp::Search"),
+        }
+    }
+
+    #[test]
+    fn blank_queries_are_empty_or_whitespace_only() {
+        for q in ["", " ", "  \t\n "] {
+            assert!(blank_query(q), "{q:?}");
+        }
+        for q in ["a", " a ", "曲"] {
+            assert!(!blank_query(q), "{q:?}");
+        }
+    }
+
+    #[test]
+    fn blank_searches_answer_empty_instead_of_being_sent() {
+        let r = empty_search(blank_search_answer(&Req::Search(String::new())));
+        assert!(r.query.is_empty() && r.tracks.is_empty() && r.videos.is_empty() && r.top.is_none());
+        let r = empty_search(blank_search_answer(&Req::SearchSignedOut("  ".into())));
+        assert_eq!(r.query, "  ");
+        assert!(r.tracks.is_empty());
+        match blank_search_answer(&Req::SearchIn { query: String::new(), scope: ytm::Scope::Library }) {
+            Some(Resp::SearchIn(r)) => {
+                assert!(r.scope == ytm::Scope::Library && r.tracks.is_empty() && r.episodes.is_empty());
+            }
+            _ => panic!("expected an empty Resp::SearchIn"),
+        }
+        match blank_search_answer(&Req::SearchMore {
+            query: " ".into(),
+            scope: ytm::Scope::Everywhere,
+            section: SearchSection::Songs,
+            token: "tok".into(),
+        }) {
+            Some(Resp::SearchMore { tracks, continuation, token, .. }) => {
+                assert!(tracks.is_empty() && continuation.is_none() && token == "tok");
+            }
+            _ => panic!("expected an empty Resp::SearchMore"),
+        }
+    }
+
+    #[test]
+    fn real_queries_and_other_requests_are_not_answered_here() {
+        assert!(blank_search_answer(&Req::Search("song".into())).is_none());
+        assert!(blank_search_answer(&Req::SearchSignedOut("song".into())).is_none());
+        assert!(blank_search_answer(&Req::SearchIn { query: "song".into(), scope: ytm::Scope::Uploads }).is_none());
+        assert!(blank_search_answer(&Req::SearchMore {
+            query: "song".into(),
+            scope: ytm::Scope::Everywhere,
+            section: SearchSection::Videos,
+            token: "tok".into(),
+        })
+        .is_none());
+        assert!(blank_search_answer(&Req::Library).is_none());
     }
 }

@@ -891,6 +891,11 @@ fn compact_type_scale(w: f32, h: f32) -> CompactTypeScale {
 /// `[Add to playlist] [Download] [Heart]` (3 × 32pt + 2 × 4pt gap + 8pt padding).
 const COMPACT_RIGHT_ICONS_W: f32 = 112.0;
 
+/// Width reserved on the right of the desktop integrated title row for
+/// `[Add to playlist] [Download] [Heart]` (centres at right-92/-54/-16, the
+/// widest button 36pt, plus a gap before the title).
+const INTEGRATED_RIGHT_ICONS_W: f32 = 130.0;
+
 /// Vertical 1-column layout for Compact Now Playing. Accepts the single-source `controls_w`
 /// and the actual measured `title_h` / `artist_h` so every downstream row (`artist_y`,
 /// `tabs_cy` [action row], `seek_cy`, `time_y`, `transport_cy`, `volume_cy`, `bottom_y`)
@@ -1011,7 +1016,7 @@ struct IdleGeom {
 /// Pure interpolation between active controls (`idle_t = 0.0`) and idle display (`idle_t = 1.0`):
 /// - Controls fade out (`controls_alpha: 1 -> 0`)
 /// - Seek bar morphs into a display-only hairline overlapping the artwork's inner bottom edge
-/// - Title & artist slide smoothly from centered to left-aligned at `art.left()`
+/// - Title & artist are left-aligned at the controls' left edge and slide to `art.left()`
 #[allow(clippy::too_many_arguments)]
 fn integrated_idle_geom(
     art: Rect,
@@ -1019,8 +1024,8 @@ fn integrated_idle_geom(
     controls_cx: f32,
     controls_w: f32,
     seek_cy: f32,
-    title_w_active: f32,
-    sub_w_active: f32,
+    _title_w_active: f32,
+    _sub_w_active: f32,
     idle_t: f32,
     allow_title_widen: bool,
 ) -> IdleGeom {
@@ -1032,17 +1037,18 @@ fn integrated_idle_geom(
     let cur_cy = egui::lerp(seek_cy..=idle_cy, t);
     let cur_w = egui::lerp(controls_w..=idle_w, t);
     let seek_rect = Rect::from_center_size(pos2(cur_cx, cur_cy), vec2(cur_w, 18.0));
-    let active_title_max = if allow_title_widen { (controls_w - 92.0).max(120.0) } else { (controls_w - COMPACT_RIGHT_ICONS_W).max(96.0) };
+    let active_title_max = if allow_title_widen { (controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0) } else { (controls_w - COMPACT_RIGHT_ICONS_W).max(96.0) };
     let title_max_w = if allow_title_widen {
         egui::lerp(active_title_max..=art.width().max(120.0), t)
     } else {
         active_title_max
     };
     let subtitle_max_w = egui::lerp(controls_w..=art.width().max(120.0), t);
+    // Left-aligned like Compact, at the controls' left edge (the seek bar's left
+    // end); idle slides from there to the artwork's left edge.
     let left_edge = controls_cx - controls_w / 2.0;
-    let right_before_icons = controls_cx + controls_w / 2.0 - 78.0;
-    let active_tx = (controls_cx - title_w_active / 2.0).min(right_before_icons - title_w_active).max(left_edge);
-    let active_sx = controls_cx - sub_w_active / 2.0;
+    let active_tx = left_edge;
+    let active_sx = left_edge;
     IdleGeom {
         seek_rect,
         seek_interactive: clamped <= 0.85,
@@ -1611,7 +1617,7 @@ fn integrated_body(
     let title_font = theme::bold(title_px);
     let artist_font = theme::regular(artist_px);
     let est_controls_w = (left_body.width() - 32.0).clamp(240.0, 400.0);
-    let title_g_est = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (est_controls_w - 92.0).max(120.0), 2);
+    let title_g_est = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (est_controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0), 2);
     let lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_g_est.size().y, artist_px * 1.4);
 
     let art = lay.cover;
@@ -1640,7 +1646,7 @@ fn integrated_body(
         IdleStep::default()
     };
 
-    let active_title_max = (lay.controls_w - 92.0).max(120.0);
+    let active_title_max = (lay.controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0);
     let title_g_active = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, active_title_max, 2);
     let artist_line = track.artist_line();
     let subtitle = match track.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
@@ -1770,16 +1776,30 @@ fn integrated_body(
             cui.multiply_opacity(content_fade);
         }
 
-        // 1. Title (smoothly slides from centered to art.left() left-aligned as idle_t -> 1.0).
+        // 1. Title, left-aligned at the controls' left edge (slides to art.left() as idle_t -> 1.0).
         let title_g = widgets::galley_wrapped(&cui, &track.title, title_font, Color32::WHITE, geom.title_max_w, 2);
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
         cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
 
-        // Download (left of Heart) + Heart buttons: fade out with controls_alpha.
+        // Add to playlist + Download + Heart buttons, as in Compact: fade out
+        // with controls_alpha. Add to playlist is always shown; signed out, the
+        // action itself answers with the sign-in toast.
         if geom.controls_alpha > 0.01 {
             let mut btn_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             btn_ui.multiply_opacity(geom.controls_alpha);
             let title_cy = lay.title_y + dy + title_g.size().y / 2.0;
+
+            let pl_center = pos2(right_x - 92.0, title_cy);
+            let pl_r = Rect::from_center_size(pl_center, Vec2::splat(34.0));
+            if interactive_controls {
+                excluded_rects.push(pl_r);
+                let mut pl_child = btn_ui.new_child(egui::UiBuilder::new().max_rect(pl_r));
+                if icon_button(&mut pl_child, icon::LIST_PLUS, 17.0, crate::tr!("ui-add-playlist"), false).clicked() {
+                    app.actions.push(Action::AddToPlaylist(vec![heard.clone()]));
+                }
+            } else {
+                widgets::icon_at(&btn_ui, pl_center, icon::LIST_PLUS, 17.0, Color32::from_white_alpha(200));
+            }
 
             let dl_center = pos2(right_x - 54.0, title_cy);
             let dl_r = Rect::from_center_size(dl_center, Vec2::splat(34.0));
@@ -1843,7 +1863,8 @@ fn integrated_body(
             if room_album >= 40.0 {
                 let alb_g = widgets::galley(&cui, &album.name, artist_font.clone(), sub_color, room_album);
                 let total_w = art_g.size().x + sep_g.size().x + alb_g.size().x;
-                let start_x = egui::lerp((cx - total_w / 2.0)..=art.left(), geom.eased_t);
+                let _ = total_w;
+                let start_x = egui::lerp(left_x..=art.left(), geom.eased_t);
                 widgets::linked_text(&cui, pos2(start_x, sub_y), &artist_line, &track.artists, artist_font.clone(), sub_color, art_g.size().x + 2.0, &mut app.actions);
                 cui.painter().galley(pos2(start_x + art_g.size().x, sub_y), sep_g.clone(), sub_color);
                 let ax = start_x + art_g.size().x + sep_g.size().x;
@@ -2454,7 +2475,7 @@ fn compact_integrated_body(
             (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
         ];
         for (tab, glyph, label) in left_tabs {
-            let on = active_tab == tab && tab != NpTab::Lyrics;
+            let on = active_tab == tab;
             let r = Rect::from_min_size(pos2(tx, tab_row.top() + 1.0), vec2(44.0, 34.0));
             tx = r.right() + 8.0;
             let resp = named(sui.interact(r, sui.scope_id().with(("drw-itab", label)), Sense::click()), label)
@@ -2783,14 +2804,19 @@ fn compact_integrated_body(
             for (i, (glyph, label, kind)) in quick_items.into_iter().enumerate() {
                 let c = pos2(qx0 + i as f32 * qstep, acy);
                 let r = Rect::from_center_size(c, vec2(44.0, 32.0));
+                // The lyrics button stays shown and lit while its tab is picked,
+                // as on mobile; the others light in the sheet they open.
+                let on = kind == 0 && app.compact_np_tab == NpTab::Lyrics;
                 if interactive_controls {
                     excluded_rects.push(r);
                     let resp = named(fade_ui.interact(r, fade_ui.scope_id().with(("mob-q", i)), Sense::click()), label)
                         .on_hover_text(label)
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     let h = theme::anim_bool(fade_ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
-                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha(((0.08 + 0.10 * h) * 255.0) as u8));
-                    widgets::icon_at(&fade_ui, c, glyph, 17.5, Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8));
+                    let fill = if on { 0.20 + 0.06 * h } else { 0.08 + 0.10 * h };
+                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha((fill * 255.0) as u8));
+                    let fg = if on { Color32::WHITE } else { Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8) };
+                    widgets::icon_at(&fade_ui, c, glyph, 17.5, fg);
                     if resp.clicked() {
                         match kind {
                             0 => app.compact_np_tab = NpTab::Lyrics,
@@ -2806,8 +2832,8 @@ fn compact_integrated_body(
                         }
                     }
                 } else {
-                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha(20));
-                    widgets::icon_at(&fade_ui, c, glyph, 17.5, Color32::from_white_alpha(180));
+                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha(if on { 51 } else { 20 }));
+                    widgets::icon_at(&fade_ui, c, glyph, 17.5, if on { Color32::WHITE } else { Color32::from_white_alpha(180) });
                 }
             }
 
@@ -5640,7 +5666,12 @@ mod tests {
         let g1 = super::integrated_idle_geom(art, 20.0, cx, 360.0, 520.0, 180.0, 140.0, 1.0, true);
         assert!(g0.seek_interactive && (g0.controls_alpha - 1.0).abs() < 1e-5);
         assert!((g0.seek_rect.center().y - 520.0).abs() < 0.01);
-        assert!((g0.title_x - (cx - 90.0)).abs() < 0.01);
+        // Active (non-idle) title and subtitle are left-aligned at the controls' left
+        // edge (the seek bar's left end), like Compact; idle keeps that left edge.
+        assert!((g0.title_x - (cx - 180.0)).abs() < 0.01, "title_x={}", g0.title_x);
+        assert!((g0.subtitle_x - (cx - 180.0)).abs() < 0.01, "subtitle_x={}", g0.subtitle_x);
+        // Three right-hand icons (add-to-playlist, download, heart) are reserved.
+        assert!((g0.title_max_w - (360.0 - super::INTEGRATED_RIGHT_ICONS_W)).abs() < 0.01, "title_max_w={}", g0.title_max_w);
         assert!(!g1.seek_interactive && g1.controls_alpha == 0.0);
         assert!((g1.seek_rect.center().y - (art.bottom() - 10.0)).abs() < 0.01);
         assert!(g1.seek_rect.width() < art.width() && g1.seek_rect.left() > art.left() && g1.seek_rect.right() < art.right());

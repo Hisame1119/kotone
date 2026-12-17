@@ -242,6 +242,33 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_on_screen_are_asked_for_while_paused() {
+        // Paused, lyrics tab open (Compact included, via `lyrics_on_screen`): asked
+        // for at once, without waiting for Play or the settle time.
+        let paused_on_screen = Seen { on_screen: true, hidden: false, playing: false };
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        assert!(ask.want(track("a"), Held::Nothing, t0));
+        assert_eq!(ask.poll(t0, paused_on_screen), Due::Now(track("a")));
+        // Off screen and paused, nothing is asked for.
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        assert!(ask.want(track("a"), Held::Nothing, t0));
+        assert_eq!(ask.poll(t0, PAUSED), Due::Wait);
+    }
+
+    #[test]
+    fn switching_songs_on_the_lyrics_tab_asks_for_the_new_song() {
+        let paused_on_screen = Seen { on_screen: true, hidden: false, playing: false };
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        assert!(ask.want(track("a"), Held::Nothing, t0));
+        assert_eq!(ask.poll(t0, paused_on_screen), Due::Now(track("a")));
+        // The song changes while the lyrics tab stays open: the new song is wanted
+        // and asked for; the old song's late answer doesn't disturb it.
+        assert!(ask.want(track("b"), Held::Nothing, t0 + ms(100)));
+        ask.got("a");
+        assert_eq!(ask.poll(t0 + ms(100), paused_on_screen), Due::Now(track("b")));
+    }
+
+    #[test]
     fn off_screen_a_song_asks_after_settling_and_skipped_ones_never() {
         let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
         ask.want(track("a"), Held::Nothing, t0);

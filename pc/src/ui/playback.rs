@@ -23,6 +23,13 @@ enum Start {
     Kept,
 }
 
+/// A lyrics tab is the one picked, on either surface: the desktop now-playing tab
+/// or Compact's own. The lyrics buttons light by the same tabs, so what is lit is
+/// what is fetched and shown.
+fn lyrics_tab_active(np_tab: super::NpTab, compact_np_tab: super::NpTab) -> bool {
+    np_tab == super::NpTab::Lyrics || compact_np_tab == super::NpTab::Lyrics
+}
+
 /// Whether a play shows video: the Song/Video switch's choice for it, or the "Show music
 /// videos" setting.
 fn video_on(setting: bool, choice: Option<bool>) -> bool {
@@ -883,7 +890,9 @@ impl App {
 
     /// Lyrics are on screen: now playing on them (or on a video, with its line), or the
     /// mini player in its lyrics mode. The mini player is the window itself, so neither
-    /// shows while it's minimized or in the tray.
+    /// shows while it's minimized or in the tray. Compact (mobile) now playing keeps
+    /// its own tab (`compact_np_tab`), so that counts too: paused on the Compact
+    /// lyrics tab, the lyrics are asked for at once, not on the next Play.
     pub(super) fn lyrics_on_screen(&self) -> bool {
         if self.window_hidden || self.current().is_none() {
             return false;
@@ -891,7 +900,7 @@ impl App {
         if self.mini.busy() {
             self.mini.lyrics_on()
         } else {
-            self.np_open && (self.np_tab == super::NpTab::Lyrics || self.shown_video().is_some())
+            self.np_open && (lyrics_tab_active(self.np_tab, self.compact_np_tab) || self.shown_video().is_some())
         }
     }
 
@@ -1439,8 +1448,18 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, has_song_version, has_stand_in, lyrics_tab_active, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use crate::ui::NpTab;
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    #[test]
+    fn compact_lyrics_tab_counts_as_lyrics_on_screen() {
+        // Compact lyrics tab picked, desktop tab elsewhere: still on screen.
+        assert!(lyrics_tab_active(NpTab::Art, NpTab::Lyrics));
+        assert!(lyrics_tab_active(NpTab::Lyrics, NpTab::Art));
+        assert!(!lyrics_tab_active(NpTab::Art, NpTab::Art));
+        assert!(!lyrics_tab_active(NpTab::UpNext, NpTab::Related));
+    }
 
     #[test]
     fn stream_details_hide_on_cast_airplay_and_for_a_jam_guest() {
