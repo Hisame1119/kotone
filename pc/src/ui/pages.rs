@@ -3698,6 +3698,158 @@ const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
+/// Written seconds for the narrow settings list <-> category transition
+/// (about 270ms at the usual animation speed, like the other transitions).
+const SETTINGS_NAV_SECS: f32 = 0.42;
+
+/// Where the two narrow-settings screens sit at transition value `t`
+/// (0 = category list, 1 = category page), as the mobile app's nested
+/// Cupertino push draws them: the list parallaxes left by a third of the
+/// width and darkens, the page slides in from the right over it with a
+/// shadow on its left edge. Running `t` backwards is the pop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SettingsNavGeometry {
+    list_dx: f32,
+    page_dx: f32,
+    /// Darkening over the list, 0..=1 alpha.
+    list_dim: f32,
+    /// The page's left-edge shadow, 0..=1 alpha; gone once it has landed.
+    page_shadow: f32,
+    /// The header's list title and category cluster: short slides with a
+    /// fade, so the back button stays where it can be pressed throughout.
+    list_title_dx: f32,
+    list_title_alpha: f32,
+    page_title_dx: f32,
+    page_title_alpha: f32,
+}
+
+fn settings_nav_geometry(width: f32, t: f32) -> SettingsNavGeometry {
+    let t = t.clamp(0.0, 1.0);
+    SettingsNavGeometry {
+        list_dx: -width / 3.0 * t,
+        page_dx: width * (1.0 - t),
+        list_dim: 0.28 * t,
+        page_shadow: 0.30 * (1.0 - t),
+        list_title_dx: -48.0 * t,
+        list_title_alpha: 1.0 - t,
+        page_title_dx: 64.0 * (1.0 - t),
+        page_title_alpha: t,
+    }
+}
+
+/// Whether the narrow settings transition snaps instead of animating: the
+/// sheet is opening (a category opened directly must not slide in twice,
+/// once with the sheet and once across it), the window has just become
+/// narrow, or a search is filtering (search results are not a transition).
+fn settings_nav_snap(was_open: bool, was_narrow: bool, filtering: bool, was_filtering: bool) -> bool {
+    !was_open || !was_narrow || filtering || was_filtering
+}
+
+/// The drag-scroll source for a settings scroll area: Compact (the mobile
+/// display) only, always on for the cursor as well as touch, wheel kept,
+/// no scroll bar. `None` leaves egui's default, so Medium's narrow window
+/// and Wide are unchanged.
+fn settings_scroll_source(compact: bool) -> Option<egui::scroll_area::ScrollSource> {
+    compact.then_some(egui::scroll_area::ScrollSource {
+        drag: egui::scroll_area::DragScroll::Always,
+        mouse_wheel: true,
+        scroll_bar: false,
+    })
+}
+
+fn settings_drag_scroll(area: egui::ScrollArea, compact: bool) -> egui::ScrollArea {
+    match settings_scroll_source(compact) {
+        Some(source) => area.scroll_source(source).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
+        None => area,
+    }
+}
+
+/// The narrow settings screens' fixed scopes. A screen is drawn landed (the
+/// sheet's own child) and mid-transition (a translated child beside the other
+/// screen); with an automatic scope those are different `Ui`s, so every
+/// descendant's automatic ID — the scroll areas' included — changed as the
+/// transition landed and the scroll offset jumped back to the top. A fixed
+/// scope per screen, the same landed and moving, keeps the IDs (and so the
+/// offsets) continuous. The two scopes differ: sharing one would make the
+/// list's and the page's automatic IDs collide while both are drawn.
+const SETTINGS_LIST_SCOPE: &str = "settings-list-screen";
+const SETTINGS_PAGE_SCOPE: &str = "settings-page-screen";
+
+/// One settings screen's `Ui`: `rect` is where it is drawn (translated
+/// mid-transition), `clip` the sheet area it may show in.
+fn settings_screen_ui(ui: &mut Ui, rect: Rect, clip: Rect, scope: &'static str) -> Ui {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).scope_id(egui::Id::unique(scope)));
+    child.set_clip_rect(clip.intersect(ui.clip_rect()));
+    child
+}
+
+/// The category list's scroll area. Its ID hangs off the list screen's fixed
+/// scope, so it is the same landed and mid-transition.
+fn settings_nav_scroll_area(compact: bool) -> egui::ScrollArea {
+    settings_drag_scroll(egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false), compact)
+}
+
+/// The category body's scroll area, one offset per category (`None` while a
+/// search's results are showing). Its ID hangs off the page screen's fixed
+/// scope, so it is the same landed and mid-transition.
+fn settings_body_scroll_area(tab: Option<&'static str>, compact: bool) -> egui::ScrollArea {
+    settings_drag_scroll(egui::ScrollArea::vertical().id_salt(("settings", tab)).auto_shrink(false), compact)
+}
+
+fn settings_nav_moving_id() -> egui::Id {
+    egui::Id::unique("settings-nav-moving")
+}
+
+/// How much a settings control dims when disabled. While the narrow
+/// transition moves, both screens are disabled so neither takes input, but
+/// they are not greyed out: the slide and the list's darkening are the
+/// transition's own look. A control disabled for its own reasons dims
+/// again as soon as the transition lands.
+fn settings_control_fade(ui: &Ui, disabled: f32) -> f32 {
+    let moving = ui.ctx().data(|d| d.get_temp::<bool>(settings_nav_moving_id())).unwrap_or(false);
+    if ui.is_enabled() || moving { 1.0 } else { disabled }
+}
+
+/// What the narrow settings sheet was doing last frame, for the transition.
+#[derive(Clone, Copy, Default)]
+struct SettingsNavState {
+    was_open: bool,
+    was_narrow: bool,
+    was_page: bool,
+    was_filtering: bool,
+}
+
+/// The sheet is gone: forget the drag and the transition, and stop reporting
+/// a transition as moving. Closing mid-transition used to leave the moving
+/// flag set, so a control disabled for its own reasons stayed undimmed
+/// wherever it was next drawn.
+fn settings_sheet_gone(ctx: &egui::Context, drag_id: egui::Id, nav_id: egui::Id) {
+    ctx.data_mut(|d| {
+        d.insert_temp(drag_id, super::mobile_sheet::SheetDragState::default());
+        d.insert_temp(nav_id, SettingsNavState::default());
+        d.insert_temp(settings_nav_moving_id(), false);
+    });
+}
+
+/// The sheet's drag state for this frame. Reopening — including while the
+/// sheet is still sliding out, before it is gone — starts at rest: a dismiss
+/// drag's kept offset (or a return glide) must not carry into the reopened
+/// sheet. While it stays open, or while it is closing, the state is kept, so
+/// the slide out keeps its offset.
+fn settings_sheet_drag_state(
+    ctx: &egui::Context,
+    drag_id: egui::Id,
+    was_open: bool,
+    open: bool,
+) -> super::mobile_sheet::SheetDragState {
+    if open && !was_open {
+        let state = super::mobile_sheet::SheetDragState::default();
+        ctx.data_mut(|d| d.insert_temp(drag_id, state));
+        state
+    } else {
+        ctx.data(|d| d.get_temp::<super::mobile_sheet::SheetDragState>(drag_id)).unwrap_or_default()
+    }
+}
 
 /// Toggle button for Compact Library view mode (2-column Tile Grid vs List rows).
 fn library_view_toggle(ui: &mut Ui, grid_view: bool) -> bool {
@@ -3764,10 +3916,11 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     let drag_id = egui::Id::unique("settings-sheet-drag-y");
+    let nav_id = egui::Id::unique("settings-nav-state");
     if e <= 0.001 {
         // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
-        ctx.data_mut(|d| d.insert_temp(drag_id, 0.0f32));
+        settings_sheet_gone(ctx, drag_id, nav_id);
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -3781,11 +3934,41 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
     } else {
         16.0
     };
-    let drag_y = if compact_full_height {
-        ctx.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or(0.0)
+    let now = ctx.input(|i| i.time);
+    let return_secs = theme::secs(super::mobile_sheet::SHEET_DRAG_RETURN_SECS);
+    // The narrow list <-> category transition. Compact and Medium's narrow
+    // window share it; Wide's tabs do not move. A search's results replace
+    // the list without one.
+    let filtering_now = filtering();
+    let nav_target = app.settings_page && !filtering_now;
+    let nav_state = ctx.data(|d| d.get_temp::<SettingsNavState>(nav_id)).unwrap_or_default();
+    // Reopening, even mid-slide-out, starts the sheet at rest.
+    let drag_state = settings_sheet_drag_state(ctx, drag_id, nav_state.was_open, app.settings_open);
+    let drag_y = if compact_full_height { drag_state.current_y(now, return_secs) } else { 0.0 };
+    if compact_full_height && drag_state.returning(now, return_secs) {
+        ctx.request_repaint();
+    }
+    let nav_anim_id = egui::Id::unique("settings-nav-t");
+    let nav_snap = settings_nav_snap(nav_state.was_open, nav_state.was_narrow, filtering_now, nav_state.was_filtering);
+    if !nav_snap && nav_state.was_page != nav_target {
+        // The search box gives up its focus as the transition starts, and
+        // does not take it back when the list returns.
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("settings-search")));
+    }
+    let nav_t_raw = if narrow && !nav_snap {
+        ctx.animate_bool_with_time(nav_anim_id, nav_target, SETTINGS_NAV_SECS * theme::speed())
     } else {
-        0.0
+        ctx.animate_bool_with_time(nav_anim_id, nav_target, 0.0)
     };
+    let nav_t = theme::ease_in_out(nav_t_raw);
+    let nav_moving = narrow && !filtering_now && ((nav_target && nav_t_raw < 0.999) || (!nav_target && nav_t_raw > 0.001));
+    ctx.data_mut(|d| d.insert_temp(settings_nav_moving_id(), nav_moving));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            nav_id,
+            SettingsNavState { was_open: app.settings_open, was_narrow: narrow, was_page: nav_target, was_filtering: filtering_now },
+        );
+    });
     let sheet = if narrow {
         region.with_min_y(region.top() + top)
     } else {
@@ -3793,7 +3976,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
     let slide_y = if compact_full_height {
-        (1.0 - theme::ease_out(e)) * sheet.height().min(420.0) + drag_y
+        (1.0 - theme::ease_out(e)) * sheet.height().min(420.0) + super::mobile_sheet::apply_sheet_drag(drag_y)
     } else {
         (1.0 - theme::ease_out(e)) * 14.0
     };
@@ -3819,6 +4002,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+        let sheet_fill = Color32::from_rgb(r, g, b);
         let radius = if compact_full_height {
             egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }
         } else if narrow {
@@ -3826,7 +4010,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         } else {
             frame.corner_radius
         };
-        let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
+        let frame = frame.fill(sheet_fill).corner_radius(radius);
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
@@ -3834,36 +4018,72 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
         if narrow {
             let mut header_top = sheet.top();
             if compact_full_height {
-                let handle_band = Rect::from_min_size(sheet.min, vec2(sheet.width(), 20.0));
+                // The whole header drags the sheet closed, registered before
+                // the header's buttons so their clicks still land on them.
+                // Medium's narrow window keeps the plain header: the drag is
+                // the mobile display's alone.
+                let handle_band = super::mobile_sheet::sheet_drag_band(sheet, super::mobile_sheet::SETTINGS_SHEET_DRAG_BAND_H);
                 let pill_r = Rect::from_center_size(pos2(handle_band.center().x, handle_band.top() + 10.0), vec2(36.0, 4.0));
                 ui.painter().rect_filled(pill_r, 2.0, theme::glass(0.32));
                 let hresp = ui.interact(handle_band, ui.scope_id().with("settings-drag-handle"), Sense::drag());
-                if hresp.dragged() {
-                    let dy = ctx.input(|i| i.pointer.delta().y);
-                    let next = (drag_y + dy).max(0.0);
-                    ctx.data_mut(|d| d.insert_temp(drag_id, next));
-                } else if hresp.drag_stopped() {
-                    if drag_y > 88.0 {
+                if hresp.dragged_by(egui::PointerButton::Primary) {
+                    let mut state = drag_state;
+                    let (origin_y, pos_y) = ctx.input(|i| {
+                        let pos = i.pointer.interact_pos().map_or(0.0, |p| p.y);
+                        (i.pointer.press_origin().map_or(pos, |p| p.y), pos)
+                    });
+                    state.drag_to(drag_y, origin_y, pos_y);
+                    ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                } else if hresp.drag_stopped_by(egui::PointerButton::Primary) {
+                    let vy = ctx.input(|i| i.pointer.velocity().y);
+                    if super::mobile_sheet::should_dismiss_sheet(drag_y, vy) {
+                        // Keep the offset while it slides out; it resets once gone.
+                        let mut state = drag_state;
+                        state.release();
+                        ctx.data_mut(|d| d.insert_temp(drag_id, state));
                         app.settings_open = false;
+                    } else {
+                        let mut state = drag_state;
+                        state.begin_return(drag_y, now);
+                        ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                        ctx.request_repaint();
                     }
-                    ctx.data_mut(|d| d.insert_temp(drag_id, 0.0f32));
                 }
                 header_top += 16.0;
             }
-            settings_header(app, ui, Rect::from_min_size(pos2(sheet.left(), header_top), vec2(sheet.width(), SETTINGS_HEAD)), true);
+            let header_rect = Rect::from_min_size(pos2(sheet.left(), header_top), vec2(sheet.width(), SETTINGS_HEAD));
+            settings_header(app, ui, header_rect, true, nav_t, nav_moving);
             ui.painter().hline(sheet.x_range(), header_top + SETTINGS_HEAD, line);
             let below = sheet.with_min_y(header_top + SETTINGS_HEAD + 1.0);
-            if app.settings_page && !filtering() {
-                settings_body(app, ui, below);
+            if filtering_now {
+                let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
+                settings_list_screen(app, &mut list, below, compact_full_height, true);
+            } else if nav_t <= 0.001 {
+                let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
+                settings_list_screen(app, &mut list, below, compact_full_height, false);
+            } else if nav_t >= 0.999 {
+                let mut page = settings_screen_ui(ui, below, below, SETTINGS_PAGE_SCOPE);
+                settings_body(app, &mut page, below, compact_full_height);
             } else {
-                let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-                settings_search(app, &mut search);
-                let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
-                if filtering() {
-                    settings_body(app, ui, rest);
-                } else {
-                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
-                }
+                // Both screens at once, neither taking input until it lands:
+                // only the header's back and close answer meanwhile. The
+                // category body is drawn once, so nothing it asks for (the
+                // account, say) is asked twice.
+                let geo = settings_nav_geometry(below.width(), nav_t);
+                let list_rect = below.translate(vec2(geo.list_dx, 0.0));
+                let mut list = settings_screen_ui(ui, list_rect, below, SETTINGS_LIST_SCOPE);
+                list.visuals_mut().disabled_alpha = 1.0;
+                list.disable();
+                settings_list_screen(app, &mut list, list_rect, compact_full_height, false);
+                ui.painter().rect_filled(below, 0.0, theme::shade(geo.list_dim));
+                let page_rect = below.translate(vec2(geo.page_dx, 0.0));
+                let shadow = Rect::from_min_max(pos2(page_rect.left() - 24.0, below.top()), pos2(page_rect.left(), below.bottom()));
+                super::shell::hgradient(ui.painter(), shadow.intersect(below), Color32::TRANSPARENT, theme::shade(geo.page_shadow));
+                ui.painter().rect_filled(page_rect.intersect(below), 0.0, sheet_fill);
+                let mut page = settings_screen_ui(ui, page_rect, below, SETTINGS_PAGE_SCOPE);
+                page.visuals_mut().disabled_alpha = 1.0;
+                page.disable();
+                settings_body(app, &mut page, page_rect, compact_full_height);
             }
         } else {
             let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
@@ -3873,38 +4093,83 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
             let mut side = ui.new_child(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
             settings_search(app, &mut side);
             side.add_space(6.0);
-            settings_nav(app, &mut side, false);
+            settings_nav(app, &mut side, false, false);
             let main = sheet.with_min_x(nav.right() + 1.0);
-            settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false);
+            settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false, 1.0, false);
             ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
-            settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
+            let body_rect = main.with_min_y(main.top() + SETTINGS_HEAD + 1.0);
+            let mut page = settings_screen_ui(ui, body_rect, body_rect, SETTINGS_PAGE_SCOPE);
+            settings_body(app, &mut page, body_rect, false);
         }
         if scrim.clicked() {
             app.settings_open = false;
         }
     });
+    ctx.data_mut(|d| d.insert_temp(settings_nav_moving_id(), false));
     FILTER.take();
+}
+
+/// The narrow list screen: the search box over the categories, or over the
+/// search's results while filtering.
+fn settings_list_screen(app: &mut App, ui: &mut Ui, below: Rect, compact: bool, filtering_now: bool) {
+    let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    search.set_clip_rect(below.intersect(ui.clip_rect()));
+    settings_search(app, &mut search);
+    let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
+    if filtering_now {
+        settings_body(app, ui, rest, compact);
+    } else {
+        let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0))));
+        nav.set_clip_rect(below.intersect(ui.clip_rect()));
+        settings_nav(app, &mut nav, true, compact);
+    }
 }
 
 /// Above what's on show: where it is, and what closes it. A restart that settings changed
 /// here are waiting on is a button in it, so nothing on the page moves for it.
-fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool, nav_t: f32, nav_moving: bool) {
     let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
     if !narrow {
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(24.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         row.label(RichText::new(tr!("settings-title")).font(theme::regular(14.5)).color(theme::text_dim()));
         widgets::icon_at(&row, pos2(row.cursor().left() + 11.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_faint());
         row.add_space(22.0);
         row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
-    } else if app.settings_page && !filtering() {
-        if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
+        settings_header_right(app, &mut row, false);
+        return;
+    }
+    // Narrow: the title and back button transition, the close button and
+    // restart pill stay put. The back button's short slide keeps it
+    // pressable all the way through, so a transition can be reversed
+    // mid-flight without jumping.
+    let geo = settings_nav_geometry(rect.width(), nav_t);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if geo.list_title_alpha > 0.001 {
+        let title = widgets::galley(ui, tr!("settings-title"), theme::bold(19.0), theme::text(), rect.width() - 120.0);
+        let at = pos2(rect.left() + 16.0 + geo.list_title_dx, rect.center().y - title.size().y / 2.0);
+        painter.galley(at, title, theme::with_alpha(theme::text(), geo.list_title_alpha));
+    }
+    if nav_t > 0.001 {
+        let back_rect = Rect::from_center_size(pos2(rect.left() + 27.0 + geo.page_title_dx, rect.center().y), Vec2::splat(34.0));
+        let mut back = ui.new_child(egui::UiBuilder::new().max_rect(back_rect));
+        back.set_clip_rect(rect.intersect(ui.clip_rect()));
+        back.multiply_opacity(geo.page_title_alpha);
+        if widgets::icon_button(&mut back, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
             app.settings_page = false;
         }
-        row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
-    } else {
-        row.add_space(6.0);
-        row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
+        let title_x = back_rect.right() + 2.0;
+        let title = widgets::galley(ui, page, theme::bold(17.0), theme::text(), (rect.right() - title_x - 96.0).max(40.0));
+        let at = pos2(title_x, rect.center().y - title.size().y / 2.0);
+        painter.galley(at, title, theme::with_alpha(theme::text(), geo.page_title_alpha));
     }
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))));
+    settings_header_right(app, &mut row, nav_moving);
+}
+
+/// The header's fixed right side: close, and the restart pill when a change
+/// is waiting on one. While the narrow transition moves, only back and
+/// close answer, so the pill waits (drawn as it is, not greyed).
+fn settings_header_right(app: &mut App, row: &mut Ui, nav_moving: bool) {
     row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
             app.settings_open = false;
@@ -3912,7 +4177,16 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         let why = restart_reasons(app);
         if !why.is_empty() {
             ui.add_space(6.0);
-            if pill(ui, tr!("settings-restart-to-apply"), None, true).on_hover_text(why.join("\n\n")).clicked() {
+            let pill_resp = ui
+                .scope(|ui| {
+                    if nav_moving {
+                        ui.visuals_mut().disabled_alpha = 1.0;
+                        ui.disable();
+                    }
+                    pill(ui, tr!("settings-restart-to-apply"), None, true)
+                })
+                .inner;
+            if pill_resp.on_hover_text(why.join("\n\n")).clicked() {
                 app.restart(ui.ctx());
             }
         }
@@ -3962,8 +4236,8 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 
 /// The settings on show, in a column down the middle of `rect`; in a search, every one
 /// that matches.
-fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
-    let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
+fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect, compact: bool) {
+    let mut area = settings_body_scroll_area(if filtering() { None } else { Some(app.settings_tab.label()) }, compact);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
@@ -4104,10 +4378,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 
 /// The categories under their groups' headings. `chevrons`: a narrow window's list, where
 /// each one opens as a page of its own.
-fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
+fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool, compact: bool) {
     let accent = app.accent_color();
     let mut pick = None;
-    egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
+    settings_nav_scroll_area(compact).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
@@ -4148,17 +4422,27 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
 }
 
 fn settings_search(app: &mut App, ui: &mut Ui) {
+    settings_search_box(&mut app.settings_query, ui);
+}
+
+/// The settings search box itself. While the narrow transition moves, the
+/// list screen is disabled, and the box must stay inert with it: the global
+/// keys below (`/` to focus, Esc to clear) and the clear button's refocus
+/// used to answer anyway, so typing mid-transition landed in the query.
+/// Returns the text field's response.
+fn settings_search_box(query: &mut String, ui: &mut Ui) -> egui::Response {
+    let enabled = ui.is_enabled();
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
     ui.painter().rect_filled(rect, theme::corner(9.0), theme::glass(0.07));
     widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
-    let clearable = !app.settings_query.is_empty();
+    let clearable = !query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
     let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
     let hint = tr!("settings-search-box");
     let edit = ui.put(
         inner,
-        egui::TextEdit::singleline(&mut app.settings_query)
+        egui::TextEdit::singleline(query)
             .id(egui::Id::unique("settings-search"))
             .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
@@ -4174,8 +4458,8 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             ui.painter().circle_filled(x.center(), 12.0, theme::glass(0.10 * h));
         }
         widgets::icon_at(ui, x.center(), icon::X, 13.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
-        if resp.clicked() {
-            app.settings_query.clear();
+        if enabled && resp.clicked() {
+            query.clear();
             edit.request_focus();
         }
     } else if !edit.has_focus() {
@@ -4184,13 +4468,14 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
         ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
     }
-    if field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash))) {
+    if enabled && (field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash)))) {
         edit.request_focus();
     }
     // Esc takes the focus from a text box: it clears this one too.
-    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.settings_query.clear();
+    if enabled && edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        query.clear();
     }
+    edit
 }
 
 
@@ -6747,7 +7032,7 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     const NAMES: [&str; 10] = ["31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"];
     const GUTTER: f32 = 34.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 210.0), Sense::hover());
-    let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
+    let fade = settings_control_fade(ui, 0.45);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let p = ui.painter();
     let top = rect.top() + 26.0;
@@ -7041,7 +7326,7 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
     let h = (text_h + 26.0).max(58.0);
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
+    let fade = settings_control_fade(ui, 0.45);
     let top = rect.center().y - text_h / 2.0;
     // In a right-to-left language, the text starts at the right of its column.
     let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
@@ -7089,7 +7374,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
+    let fade = settings_control_fade(ui, 0.4);
     let off = theme::glass(0.16 + 0.06 * h);
     let off = if tl.outline { Color32::TRANSPARENT } else { off };
     ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, accent, t), fade));
@@ -8229,4 +8514,352 @@ mod pinned_device_tests {
         assert!(!super::compact_pull_refresh_triggered(63.9));
         assert!(super::compact_pull_refresh_triggered(64.0));
     }
+    #[test]
+    fn settings_nav_geometry_parallaxes_dims_and_shadows() {
+        let at = |t| super::settings_nav_geometry(420.0, t);
+        let start = at(0.0);
+        assert_eq!(start.list_dx, 0.0);
+        assert_eq!(start.page_dx, 420.0);
+        assert_eq!(start.list_dim, 0.0);
+        assert_eq!(start.list_title_alpha, 1.0);
+        assert_eq!(start.page_title_alpha, 0.0);
+        let mid = at(0.5);
+        assert_eq!(mid.list_dx, -70.0);
+        assert_eq!(mid.page_dx, 210.0);
+        assert!(mid.list_dim > 0.0 && mid.list_dim < 0.28);
+        assert!(mid.page_shadow > 0.0 && mid.page_shadow < 0.30);
+        // The back button's slide is short: it stays inside the header and
+        // pressable through the whole transition, in both directions.
+        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let g = at(t);
+            assert!((0.0..=64.0).contains(&g.page_title_dx), "t={t}");
+            assert!((-48.0..=0.0).contains(&g.list_title_dx), "t={t}");
+        }
+        let end = at(1.0);
+        assert_eq!(end.list_dx, -140.0);
+        assert_eq!(end.page_dx, 0.0);
+        assert_eq!(end.page_shadow, 0.0);
+        assert_eq!(end.page_title_alpha, 1.0);
+        // Out-of-range values clamp instead of overshooting.
+        assert_eq!(at(1.5), end);
+        assert_eq!(at(-0.5), start);
+    }
+
+    #[test]
+    fn settings_nav_snaps_on_open_narrowing_and_search() {
+        // Opening (a category opened directly): snap, no double slide.
+        assert!(super::settings_nav_snap(false, true, false, false));
+        // Just became narrow: snap.
+        assert!(super::settings_nav_snap(true, false, false, false));
+        // Filtering, and leaving a search: snap.
+        assert!(super::settings_nav_snap(true, true, true, false));
+        assert!(super::settings_nav_snap(true, true, false, true));
+        // List <-> category while open and narrow: animate.
+        assert!(!super::settings_nav_snap(true, true, false, false));
+    }
+
+    #[test]
+    fn settings_drag_scroll_is_compact_only() {
+        let source = super::settings_scroll_source(true).expect("Compact drag-scrolls");
+        assert_eq!(source.drag, egui::scroll_area::DragScroll::Always);
+        assert!(source.mouse_wheel);
+        assert!(!source.scroll_bar);
+        // Medium's narrow window and Wide keep egui's default source.
+        assert!(super::settings_scroll_source(false).is_none());
+    }
+
+    #[test]
+    fn settings_cursor_drag_scrolls_without_stealing_child_controls() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2};
+        let ctx = egui::Context::default();
+        let offset = std::cell::Cell::new(0.0f32);
+        let row_clicks = std::cell::Cell::new(0);
+        let slider = std::cell::Cell::new(10.0f32);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let area = super::settings_drag_scroll(egui::ScrollArea::vertical().id_salt("settings-drag-probe").auto_shrink(false), true);
+                let out = area.show(ui, |ui| {
+                    let mut v = slider.get();
+                    super::slider_track(ui, &mut v, (0.0, 100.0, 1.0), None, 300.0, "probe");
+                    slider.set(v);
+                    let (row, resp) = ui.allocate_exact_size(vec2(400.0, 44.0), Sense::click());
+                    let _ = row;
+                    if resp.clicked() {
+                        row_clicks.set(row_clicks.get() + 1);
+                    }
+                    ui.allocate_space(vec2(400.0, 1200.0));
+                });
+                offset.set(out.state.clamped_offset().y);
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![]); // register the probe widgets
+        // Dragging the slider moves the slider, not the page.
+        frame(vec![Event::PointerMoved(pos2(50.0, 13.0)), button(pos2(50.0, 13.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(250.0, 13.0))]);
+        frame(vec![button(pos2(250.0, 13.0), false)]);
+        assert!(slider.get() > 50.0, "slider took the drag: {}", slider.get());
+        assert_eq!(offset.get(), 0.0, "the page did not scroll under the slider");
+        // Dragging the body scrolls it, and the row under the press does
+        // not click on release.
+        frame(vec![Event::PointerMoved(pos2(200.0, 60.0)), button(pos2(200.0, 60.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(200.0, 10.0))]);
+        frame(vec![Event::PointerMoved(pos2(200.0, -40.0))]);
+        frame(vec![button(pos2(200.0, -40.0), false)]);
+        assert!(offset.get() > 50.0, "cursor drag scrolled: {}", offset.get());
+        assert_eq!(row_clicks.get(), 0, "the drag release must not click the row");
+    }
+
+    /// The list and the page keep their scroll offsets across the narrow
+    /// transition: landed, moving (both drawn, disabled, translated), landed
+    /// again, and back — including re-entering a page that was scrolled.
+    /// The probes keep the production shape (fixed screen scope, then the
+    /// search/nav or column child, then the production scroll area), which
+    /// is where the IDs used to change.
+    #[test]
+    fn settings_scroll_offsets_survive_the_narrow_transition() {
+        use egui::{RawInput, Rect, pos2, vec2};
+
+        fn show_list(ui: &mut egui::Ui, below: Rect, dx: f32, moving: bool, seed: Option<f32>) -> f32 {
+            let rect = below.translate(vec2(dx, 0.0));
+            let mut screen = super::settings_screen_ui(ui, rect, below, super::SETTINGS_LIST_SCOPE);
+            if moving {
+                screen.visuals_mut().disabled_alpha = 1.0;
+                screen.disable();
+            }
+            // `settings_list_screen`'s shape: the search child, then the nav child.
+            let mut search = screen.new_child(
+                egui::UiBuilder::new().max_rect(rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            search.set_clip_rect(below.intersect(screen.clip_rect()));
+            search.allocate_space(vec2(300.0, super::SETTINGS_SEARCH_H));
+            let rest = rect.with_min_y(search.min_rect().bottom() + 6.0);
+            let mut nav = screen.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0))));
+            nav.set_clip_rect(below.intersect(screen.clip_rect()));
+            let mut area = super::settings_nav_scroll_area(true);
+            if let Some(y) = seed {
+                area = area.vertical_scroll_offset(y);
+            }
+            area.show(&mut nav, |ui| {
+                ui.allocate_space(vec2(300.0, 2000.0));
+            })
+            .state
+            .clamped_offset()
+            .y
+        }
+
+        fn show_page(ui: &mut egui::Ui, below: Rect, dx: f32, moving: bool, seed: Option<f32>) -> f32 {
+            let rect = below.translate(vec2(dx, 0.0));
+            let mut screen = super::settings_screen_ui(ui, rect, below, super::SETTINGS_PAGE_SCOPE);
+            if moving {
+                screen.visuals_mut().disabled_alpha = 1.0;
+                screen.disable();
+            }
+            // `settings_body`'s shape: the column child, then the scroll area.
+            let mut area = super::settings_body_scroll_area(Some("Playback"), true);
+            if let Some(y) = seed {
+                area = area.vertical_scroll_offset(y);
+            }
+            let mut column = screen.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+            column.set_clip_rect(rect.intersect(screen.clip_rect()));
+            area.show_viewport(&mut column, |ui, _viewport| {
+                ui.allocate_space(vec2(300.0, 2000.0));
+            })
+            .state
+            .clamped_offset()
+            .y
+        }
+
+        let ctx = egui::Context::default();
+        let below = Rect::from_min_max(pos2(0.0, 100.0), pos2(420.0, 700.0));
+        let list_off = std::cell::Cell::new(0.0f32);
+        let page_off = std::cell::Cell::new(0.0f32);
+        let mut time = 0.0;
+        // `mode`: the landed list, the landed page, or both moving at t = 0.5.
+        let mut frame = |mode: &str, seed_list: Option<f32>, seed_page: Option<f32>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 700.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| match mode {
+                "list" => list_off.set(show_list(ui, below, 0.0, false, seed_list)),
+                "page" => page_off.set(show_page(ui, below, 0.0, false, seed_page)),
+                _ => {
+                    list_off.set(show_list(ui, below, -70.0, true, seed_list));
+                    page_off.set(show_page(ui, below, 210.0, true, seed_page));
+                }
+            });
+            out.textures_delta.clear();
+        };
+
+        // The list, scrolled, then the transition out and the page landing.
+        frame("list", Some(300.0), None);
+        assert_eq!(list_off.get(), 300.0, "the landed list is scrolled");
+        frame("moving", None, None);
+        assert_eq!(list_off.get(), 300.0, "the list keeps its offset mid-transition");
+        frame("page", None, Some(500.0));
+        assert_eq!(page_off.get(), 500.0, "the landed page is scrolled");
+        frame("page", None, None);
+        assert_eq!(page_off.get(), 500.0, "the page keeps its offset landed");
+        // Back to the list: both offsets ride through the transition, the
+        // list lands where it was, and re-entering finds the page as left.
+        frame("moving", None, None);
+        assert_eq!((list_off.get(), page_off.get()), (300.0, 500.0), "both keep their offsets mid-transition");
+        frame("list", None, None);
+        assert_eq!(list_off.get(), 300.0, "the list lands where it was scrolled to");
+        frame("moving", None, None);
+        assert_eq!((list_off.get(), page_off.get()), (300.0, 500.0), "re-entering keeps both offsets");
+        frame("page", None, None);
+        assert_eq!(page_off.get(), 500.0, "the page lands where it was scrolled to");
+    }
+
+    /// Mid-transition the list screen is disabled, and its search box with
+    /// it: `/` and typing neither focus it nor change the query, Esc does
+    /// not clear it, and the clear button does not answer. Enabled, all of
+    /// them work as before.
+    #[test]
+    fn settings_search_keys_are_inert_while_the_screen_is_disabled() {
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+
+        let ctx = egui::Context::default();
+        let query = std::cell::RefCell::new("abc".to_owned());
+        let focused = std::cell::Cell::new(false);
+        let clear_at = std::cell::Cell::new(pos2(0.0, 0.0));
+        let mut time = 0.0;
+        let mut frame = |enabled: bool, events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 200.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(420.0, 200.0));
+                let mut screen = super::settings_screen_ui(ui, rect, rect, super::SETTINGS_LIST_SCOPE);
+                if !enabled {
+                    screen.visuals_mut().disabled_alpha = 1.0;
+                    screen.disable();
+                }
+                let edit = super::settings_search_box(&mut query.borrow_mut(), &mut screen);
+                focused.set(edit.has_focus());
+                // The clear button sits at the box's right edge (420 wide here).
+                clear_at.set(pos2(420.0 - 17.0, edit.rect.center().y));
+            });
+            out.textures_delta.clear();
+        };
+        let key = |k: Key| Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        frame(true, vec![]); // register the box
+        // Moving: `/`, then typing, neither focuses nor changes the query.
+        frame(false, vec![key(Key::Slash), Event::Text("x".to_owned())]);
+        frame(false, vec![Event::Text("y".to_owned())]);
+        assert_eq!(*query.borrow(), "abc", "typing mid-transition must not reach the query");
+        assert!(!focused.get(), "`/` mid-transition must not focus the search box");
+        // Moving: the clear button does not answer either.
+        let at = clear_at.get();
+        frame(false, vec![Event::PointerMoved(at)]);
+        frame(false, vec![button(at, true), button(at, false)]);
+        assert_eq!(*query.borrow(), "abc", "the clear button is inert mid-transition");
+        assert!(!focused.get(), "the clear button must not refocus mid-transition");
+        // Landed: `/` focuses and typing lands in the query.
+        frame(true, vec![key(Key::Slash)]);
+        frame(true, vec![Event::Text("x".to_owned())]);
+        assert!(focused.get(), "`/` focuses the search box once landed");
+        assert!(query.borrow().contains('x') && query.borrow().len() == 4, "typing lands once landed: {}", query.borrow());
+        // Moving again: Esc does not clear the query.
+        let before = query.borrow().clone();
+        frame(false, vec![key(Key::Escape)]);
+        assert_eq!(*query.borrow(), before, "Esc mid-transition must not clear the query");
+        // Landed: the clear button clears and takes the focus back.
+        let at = clear_at.get();
+        frame(true, vec![Event::PointerMoved(at)]);
+        frame(true, vec![button(at, true), button(at, false)]);
+        assert_eq!(*query.borrow(), "", "the clear button clears once landed");
+        frame(true, vec![]);
+        assert!(focused.get(), "clearing takes the focus back once landed");
+    }
+
+    /// Closing mid-transition leaves nothing behind: reopening while the
+    /// sheet still slides out starts at rest (a dismiss drag's kept offset
+    /// and a return glide alike), and once gone the moving flag is cleared
+    /// so a disabled control dims again.
+    #[test]
+    fn settings_sheet_close_and_reopen_clean_up_after_the_transition() {
+        use super::super::mobile_sheet::SheetDragState;
+
+        let ctx = egui::Context::default();
+        let drag_id = egui::Id::unique("settings-sheet-drag-y");
+        let nav_id = egui::Id::unique("settings-nav-state");
+        let stored_y = |ctx: &egui::Context| {
+            ctx.data(|d| d.get_temp::<SheetDragState>(drag_id)).unwrap_or_default().current_y(0.0, 0.26)
+        };
+
+        // A dismiss drag's offset is kept while the sheet slides out…
+        let mut dismissed = SheetDragState::default();
+        dismissed.hold(120.0);
+        dismissed.release();
+        ctx.data_mut(|d| d.insert_temp(drag_id, dismissed));
+        let closing = super::settings_sheet_drag_state(&ctx, drag_id, true, false);
+        assert_eq!(closing.current_y(0.0, 0.26), 120.0, "the slide out keeps its offset");
+        // …but reopening mid-slide-out starts at rest, stored state included.
+        let reopened = super::settings_sheet_drag_state(&ctx, drag_id, false, true);
+        assert_eq!(reopened.current_y(0.0, 0.26), 0.0, "reopening mid-close starts at rest");
+        assert_eq!(stored_y(&ctx), 0.0, "the stored drag is reset on reopen");
+        // A return glide is likewise dropped on reopen.
+        let mut gliding = SheetDragState::default();
+        gliding.begin_return(80.0, 0.0);
+        ctx.data_mut(|d| d.insert_temp(drag_id, gliding));
+        let reopened = super::settings_sheet_drag_state(&ctx, drag_id, false, true);
+        assert_eq!(reopened.current_y(0.0, 0.26), 0.0, "reopening drops the return glide");
+        assert!(!reopened.returning(0.0, 0.26), "no glide runs after reopening");
+        // Staying open keeps the drag as it is.
+        let mut held = SheetDragState::default();
+        held.hold(60.0);
+        ctx.data_mut(|d| d.insert_temp(drag_id, held));
+        let kept = super::settings_sheet_drag_state(&ctx, drag_id, true, true);
+        assert_eq!(kept.current_y(0.0, 0.26), 60.0, "an open sheet keeps its drag");
+
+        // While the transition moves, a disabled control is not dimmed;
+        // once the sheet is gone, the flag is cleared and it dims again.
+        let fade = std::cell::Cell::new(0.0f32);
+        let run = |ctx: &egui::Context| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.disable();
+                fade.set(super::settings_control_fade(ui, 0.4));
+            });
+            out.textures_delta.clear();
+        };
+        ctx.data_mut(|d| d.insert_temp(super::settings_nav_moving_id(), true));
+        run(&ctx);
+        assert_eq!(fade.get(), 1.0, "mid-transition a disabled control is not dimmed");
+        super::settings_sheet_gone(&ctx, drag_id, nav_id);
+        assert!(
+            !ctx.data(|d| d.get_temp::<bool>(super::settings_nav_moving_id())).unwrap_or(true),
+            "closing mid-transition clears the moving flag"
+        );
+        assert_eq!(stored_y(&ctx), 0.0, "the drag is forgotten once gone");
+        run(&ctx);
+        assert_eq!(fade.get(), 0.4, "after closing, a disabled control dims again");
+    }
+
 }

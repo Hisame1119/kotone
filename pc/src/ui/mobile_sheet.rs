@@ -68,6 +68,91 @@ pub fn should_dismiss_sheet(drag_dy: f32, vel_y: f32) -> bool {
     drag_dy > 70.0 || vel_y > 450.0
 }
 
+/// How far down from a sheet's top edge a downward drag may start and still
+/// close it: the whole header, not just the grabber. The settings sheet's
+/// header is the 16pt grabber strip plus its 56pt header row; a common
+/// sheet's is the 26pt inner offset, the 54pt header row, the 6pt item
+/// spacing, the 6pt space and the 1pt divider under it. Both bands are
+/// registered before the header's own buttons, so a click on a button still
+/// lands on the button while a drag starting on it moves the sheet. Neither
+/// band reaches the body below the header, so body scrolling never closes a
+/// sheet.
+pub const SETTINGS_SHEET_DRAG_BAND_H: f32 = 72.0;
+pub const MOBILE_SHEET_DRAG_BAND_H: f32 = 93.0;
+
+/// The drag band at the top of `sheet`, `band_h` tall.
+pub fn sheet_drag_band(sheet: Rect, band_h: f32) -> Rect {
+    Rect::from_min_size(sheet.min, vec2(sheet.width(), band_h.min(sheet.height())))
+}
+
+/// How long a sheet that was dragged short of dismissing takes to glide
+/// back, in written seconds (the mobile app's 260ms return).
+pub const SHEET_DRAG_RETURN_SECS: f64 = 0.26;
+
+/// A sheet drag's offset while it glides back from `from` to rest: eased
+/// out over `secs`, so it settles instead of snapping.
+pub fn sheet_drag_return_y(from: f32, elapsed: f64, secs: f64) -> f32 {
+    if secs <= 0.0 || elapsed >= secs {
+        return 0.0;
+    }
+    from * (1.0 - theme::ease_out((elapsed / secs) as f32))
+}
+
+/// A sheet's drag offset, and the glide back to rest after a short drag.
+#[derive(Clone, Copy, Default)]
+pub struct SheetDragState {
+    pub y: f32,
+    return_from: Option<f32>,
+    return_since: f64,
+    /// The grab this drag started from: the offset then, and the pointer's
+    /// y then. The offset follows the pointer from there, so a frame that
+    /// bundles the pointer's arrival with its press cannot throw the sheet.
+    grab: Option<(f32, f32)>,
+}
+
+impl SheetDragState {
+    /// The offset to draw at `now`: the drag's own, or partway through the
+    /// glide back. Grabbing the sheet again mid-glide starts from here, so
+    /// it never jumps.
+    pub fn current_y(&self, now: f64, return_secs: f64) -> f32 {
+        match self.return_from {
+            Some(from) => sheet_drag_return_y(from, now - self.return_since, return_secs),
+            None => self.y,
+        }
+    }
+
+    /// Whether the glide back is still running at `now`.
+    pub fn returning(&self, now: f64, return_secs: f64) -> bool {
+        self.return_from.is_some() && now - self.return_since < return_secs
+    }
+
+    /// Let go short of dismissing: glide back from `y` over the return time.
+    pub fn begin_return(&mut self, y: f32, now: f64) {
+        self.y = y;
+        self.return_from = Some(y);
+        self.return_since = now;
+        self.grab = None;
+    }
+
+    /// The pointer is at `pos_y`, having pressed at `origin_y` while the
+    /// sheet sat at `base_y` (mid-glide, that is where it was caught).
+    pub fn drag_to(&mut self, base_y: f32, origin_y: f32, pos_y: f32) {
+        let (base, origin) = *self.grab.get_or_insert((base_y, origin_y));
+        self.hold(base + pos_y - origin);
+    }
+
+    /// Let go for good (dismissed): keep the offset for the slide out.
+    pub fn release(&mut self) {
+        self.grab = None;
+    }
+
+    /// The pointer has it again (or it never let go).
+    pub fn hold(&mut self, y: f32) {
+        self.y = y;
+        self.return_from = None;
+    }
+}
+
 fn quick_tile(ui: &mut Ui, width: f32, glyph: char, label: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(width, 60.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -219,6 +304,8 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             _ => {}
         }
         app.mobile_sheet = Some(sheet);
+        // A sheet opening starts at rest, whatever the last one was dragged to.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-drag-y"), SheetDragState::default()));
         // The click that opened it must not close it through the scrim.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-opened-at"), ctx.input(|i| i.time)));
     }
@@ -234,7 +321,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let t = theme::ease_out(ctx.animate_bool_with_time(anim_id, open, 0.24 * theme::speed()));
     if t <= 0.005 {
         ctx.data_mut(|d| {
-            d.insert_temp(drag_id, 0.0f32);
+            d.insert_temp(drag_id, SheetDragState::default());
             d.remove::<MobileSheet>(last_id);
         });
         return;
@@ -248,7 +335,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     }
 
     let mut close_now = false;
-    let drag_y = ctx.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or(0.0);
+    let now = ctx.input(|i| i.time);
+    let return_secs = theme::secs(SHEET_DRAG_RETURN_SECS);
+    let drag_state = ctx.data(|d| d.get_temp::<SheetDragState>(drag_id)).unwrap_or_default();
+    let drag_y = drag_state.current_y(now, return_secs);
+    if drag_state.returning(now, return_secs) {
+        ctx.request_repaint();
+    }
     let scrim_top = screen.top() + super::titlebar::HEIGHT;
     let scrim_rect = Rect::from_min_max(pos2(screen.left(), scrim_top), screen.max);
     let scrim_alpha = (0.56 * t * (1.0 - (drag_y / 320.0).clamp(0.0, 0.8))).clamp(0.0, 0.56);
@@ -314,20 +407,35 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             sui.set_clip_rect(sheet_r.intersect(screen));
             sui.multiply_opacity(t);
 
-            // Top drag handle bar (1:1 downward drag dismiss + 0.15 upward rubber-band).
-            let handle_hit = Rect::from_min_size(sheet_r.min, vec2(sheet_r.width(), 28.0));
+            // The whole header drags the sheet (1:1 downward, 0.15 upward
+            // rubber-band), registered before the header's buttons so their
+            // clicks still land on them.
+            let handle_hit = sheet_drag_band(sheet_r, MOBILE_SHEET_DRAG_BAND_H);
             let hresp = sui.interact(handle_hit, sui.scope_id().with("ms-handle"), Sense::drag());
             let pill = Rect::from_center_size(pos2(sheet_r.center().x, sheet_r.top() + 12.0), vec2(38.0, 4.0));
             sui.painter().rect_filled(pill, 2.0, theme::glass(0.28));
             if hresp.dragged_by(egui::PointerButton::Primary) {
-                let next = drag_y + sui.input(|i| i.pointer.delta().y);
-                ctx.data_mut(|d| d.insert_temp(drag_id, next));
+                let mut state = drag_state;
+                let (origin_y, pos_y) = sui.input(|i| {
+                    let pos = i.pointer.interact_pos().map_or(0.0, |p| p.y);
+                    (i.pointer.press_origin().map_or(pos, |p| p.y), pos)
+                });
+                state.drag_to(drag_y, origin_y, pos_y);
+                ctx.data_mut(|d| d.insert_temp(drag_id, state));
             } else if hresp.drag_stopped_by(egui::PointerButton::Primary) {
                 let vy = sui.input(|i| i.pointer.velocity().y);
                 if should_dismiss_sheet(drag_y, vy) {
+                    // Keep the offset while it slides out; it resets once gone.
+                    let mut state = drag_state;
+                    state.release();
+                    ctx.data_mut(|d| d.insert_temp(drag_id, state));
                     close_now = true;
+                } else {
+                    let mut state = drag_state;
+                    state.begin_return(drag_y, now);
+                    ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                    ctx.request_repaint();
                 }
-                ctx.data_mut(|d| d.insert_temp(drag_id, 0.0f32));
             }
 
             let inner = Rect::from_min_max(
@@ -854,5 +962,109 @@ mod tests {
         assert!(!should_dismiss_sheet(40.0, 100.0));
         assert!(should_dismiss_sheet(75.0, 0.0));
         assert!(should_dismiss_sheet(20.0, 480.0));
+        // A short, slow drag stays; a short flick still dismisses.
+        assert!(!should_dismiss_sheet(70.0, 450.0));
+        assert!(should_dismiss_sheet(10.0, 451.0));
+    }
+
+    #[test]
+    fn sheet_drag_band_covers_the_header_buttons_but_not_the_body() {
+        // Settings: grabber strip 16 + header row 56; the close and back
+        // buttons sit at +28..+60 and +27..+61, inside the band, and the
+        // body starts at the band's bottom edge.
+        assert_eq!(SETTINGS_SHEET_DRAG_BAND_H, 16.0 + 56.0);
+        const { assert!(SETTINGS_SHEET_DRAG_BAND_H >= 61.0) };
+        // Common sheets: inner offset 26 + header row 54 + spacing 6 +
+        // space 6 + divider 1; the close button (+36..+70) and the title
+        // row (+26..+80) are inside, the quick tiles and lists below the
+        // divider (from +93, content from +109) are not overlapped.
+        assert_eq!(MOBILE_SHEET_DRAG_BAND_H, 26.0 + 54.0 + 6.0 + 6.0 + 1.0);
+        const { assert!(MOBILE_SHEET_DRAG_BAND_H >= 80.0) };
+        const { assert!(MOBILE_SHEET_DRAG_BAND_H <= 109.0) };
+        let sheet = Rect::from_min_size(pos2(10.0, 100.0), vec2(400.0, 480.0));
+        let band = sheet_drag_band(sheet, MOBILE_SHEET_DRAG_BAND_H);
+        assert_eq!(band.min, sheet.min);
+        assert_eq!(band.width(), sheet.width());
+        assert_eq!(band.bottom(), sheet.top() + MOBILE_SHEET_DRAG_BAND_H);
+        // A sheet shorter than the band keeps the band inside it.
+        let short = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 50.0));
+        assert_eq!(sheet_drag_band(short, MOBILE_SHEET_DRAG_BAND_H).height(), 50.0);
+    }
+
+    #[test]
+    fn sheet_drag_return_glides_back_without_snapping() {
+        assert_eq!(sheet_drag_return_y(60.0, 0.0, 0.26), 60.0);
+        let mid = sheet_drag_return_y(60.0, 0.13, 0.26);
+        assert!(mid > 0.0 && mid < 30.0, "eased out, past halfway by half time: {mid}");
+        assert_eq!(sheet_drag_return_y(60.0, 0.26, 0.26), 0.0);
+        assert_eq!(sheet_drag_return_y(60.0, 1.0, 0.26), 0.0);
+        // Animations off: no glide at all.
+        assert_eq!(sheet_drag_return_y(60.0, 0.0, 0.0), 0.0);
+        // Grabbing again mid-glide continues from where it is drawn.
+        let mut state = SheetDragState::default();
+        state.begin_return(60.0, 10.0);
+        assert!(state.returning(10.1, 0.26));
+        assert!(!state.returning(10.3, 0.26));
+        let grabbed = state.current_y(10.13, 0.26);
+        state.hold(grabbed + 5.0);
+        assert_eq!(state.current_y(10.13, 0.26), grabbed + 5.0);
+        // The offset follows the pointer from its press origin, not the
+        // frame's delta: arriving from far away in the press frame (a
+        // bundled move) must not throw the sheet, and catching it
+        // mid-glide keeps the caught offset as the base.
+        let mut state = SheetDragState::default();
+        state.drag_to(0.0, 522.0, 552.0);
+        assert_eq!(state.y, 30.0);
+        state.drag_to(30.0, 522.0, 567.0);
+        assert_eq!(state.y, 45.0);
+        state.begin_return(45.0, 20.0);
+        let caught = state.current_y(20.13, 0.26);
+        state.drag_to(caught, 600.0, 610.0);
+        assert_eq!(state.y, caught + 10.0);
+    }
+
+    #[test]
+    fn a_drag_from_a_header_button_does_not_click_it_but_a_tap_does() {
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+        // The band is registered first (Sense::drag), the button after it
+        // (Sense::click), as both sheets draw them.
+        let ctx = egui::Context::default();
+        let clicks = std::cell::Cell::new(0);
+        let drags = std::cell::Cell::new(0);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let band = ui.interact(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 72.0)), egui::Id::unique("band-probe"), Sense::drag());
+                if band.dragged() {
+                    drags.set(drags.get() + 1);
+                }
+                let button = ui.interact(Rect::from_min_size(pos2(356.0, 28.0), Vec2::splat(32.0)), egui::Id::unique("close-probe"), Sense::click());
+                if button.clicked() {
+                    clicks.set(clicks.get() + 1);
+                }
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![]); // register the probe widgets
+        // Drag down starting on the close button: the sheet follows, no click.
+        frame(vec![Event::PointerMoved(pos2(372.0, 44.0)), button(pos2(372.0, 44.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(372.0, 84.0))]);
+        frame(vec![Event::PointerMoved(pos2(372.0, 124.0))]);
+        frame(vec![button(pos2(372.0, 124.0), false)]);
+        assert!(drags.get() > 0, "the band must take the drag");
+        assert_eq!(clicks.get(), 0, "the drag release must not click the button");
+        // A plain tap on the button still clicks it.
+        frame(vec![Event::PointerMoved(pos2(372.0, 44.0)), button(pos2(372.0, 44.0), true)]);
+        frame(vec![button(pos2(372.0, 44.0), false)]);
+        assert_eq!(clicks.get(), 1);
     }
 }
