@@ -1043,7 +1043,7 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
 /// with rounded corners, `alpha`, and vertical framing alignment (`align_y`: `0.0` centered, `-0.15` slightly upward).
 pub fn paint_cover_fill_rounded(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, alpha: f32, align_y: f32) {
     let tint = theme::with_alpha(Color32::WHITE, alpha.clamp(0.0, 1.0));
-    ui.painter().rect_filled(rect, radius, theme::with_alpha(theme::glass_panel(0.07), alpha));
+    fill_rounded(ui, rect, radius, theme::with_alpha(theme::glass_panel(0.07), alpha));
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let Some(t) = pick_thumb(thumbs, px) else {
@@ -2764,8 +2764,19 @@ pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
     ((full + gap) / (item_width + gap) + 1e-3).floor().max(1.0) as usize
 }
 
+/// A shelf glide target kept inside the offset range the shelf has now, so a
+/// resize that shrinks the cards cannot leave it aiming past the end.
+fn shelf_target_clamped(target: Option<f32>, max: f32) -> Option<f32> {
+    target.map(|t| t.clamp(0.0, max.max(0.0)))
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    h_scroll_impl(ui, id, nudge, count, item_width, gap, false, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn h_scroll_impl<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, clamp_target: bool, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let step = item_width + gap;
     let full = ui.available_width();
     let visible = shelf_visible(full, item_width, gap);
@@ -2779,20 +2790,20 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let last_start = *starts.last().unwrap();
     // Give the last page enough trailing room to land exactly on its first item.
     let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
-    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, add)
+    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, clamp_target, add)
 }
 
 /// Horizontal scroller supporting mixed card widths in a single shelf without cutting off cards.
 pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     if widths.is_empty() {
-        return h_scroll(ui, id, nudge, 0, 1.0, gap, add);
+        return h_scroll_impl(ui, id, nudge, 0, 1.0, gap, true, add);
     }
     if widths.iter().all(|&w| (w - widths[0]).abs() < 0.1) {
-        return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
+        return h_scroll_impl(ui, id, nudge, widths.len(), widths[0], gap, true, add);
     }
     let full = ui.available_width();
     let layout = mixed_page_layout(widths, gap, full);
-    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
+    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, true, add)
 }
 
 /// Whether the app is currently in Compact (mobile) responsive mode so shelves, horizontal
@@ -2889,12 +2900,13 @@ fn h_scroll_with<R>(
     stops: &[f32],
     page_widths: &[f32],
     has_more: bool,
+    clamp_target: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
     let touch_drag = compact_touch_mode(ui.ctx());
-    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, touch_drag, add);
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, touch_drag, clamp_target, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows {
         ui.ctx().request_repaint();
@@ -2915,6 +2927,7 @@ fn scroll_strip<R>(
     page_widths: &[f32],
     has_more: bool,
     touch_drag: bool,
+    clamp_target: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
@@ -2974,6 +2987,22 @@ fn scroll_strip<R>(
     }
     let viewport = if touch_drag { full } else { page_width_for(stops, page_widths, target.unwrap_or(current), full) };
     let drag_max = (content_width - viewport).max(0.0);
+    if touch_drag && clamp_target {
+        // Compact Home card shelves change size with the window; a glide or
+        // coast target from before the resize can point past the new end.
+        // Clamp it, and store the clamped value so widening again doesn't
+        // revive the old target.
+        let clamped = shelf_target_clamped(target, drag_max);
+        if clamped != target {
+            target = clamped;
+            ui.ctx().data_mut(|d| d.insert_temp(target_id, target.unwrap_or(0.0)));
+        }
+        let clamped = shelf_target_clamped(coast, drag_max);
+        if clamped != coast {
+            coast = clamped;
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, coast.unwrap_or(0.0)));
+        }
+    }
     match drag {
         ShelfDrag::Move(dx) => {
             (target, coast) = (None, None);
@@ -3310,6 +3339,15 @@ mod shelf_scroll_tests {
         }
         assert_eq!(target, 5.0 * 198.0);
         assert_eq!(shelf_page_target(&pages, 198.0, 0.0, -1), 0.0);
+    }
+
+    #[test]
+    fn a_shelf_target_left_past_the_end_by_a_resize_is_clamped() {
+        assert_eq!(super::shelf_target_clamped(Some(900.0), 700.0), Some(700.0));
+        assert_eq!(super::shelf_target_clamped(Some(-20.0), 700.0), Some(0.0));
+        assert_eq!(super::shelf_target_clamped(Some(300.0), 700.0), Some(300.0));
+        assert_eq!(super::shelf_target_clamped(None, 700.0), None);
+        assert_eq!(super::shelf_target_clamped(Some(300.0), -1.0), Some(0.0));
     }
 
     #[test]

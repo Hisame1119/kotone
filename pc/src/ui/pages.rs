@@ -18,6 +18,54 @@ use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
+const COMPACT_TILE_GAP: f32 = 8.0;
+const COMPACT_TILE_TARGET: f32 = 150.0;
+const COMPACT_TILE_MAX: f32 = 180.0;
+const COMPACT_TILE_RADIUS: f32 = 10.0;
+
+/// Compact Home geometry shared by the speed-dial tiles and the card shelves below
+/// them, so both resize from the same virtual tile even when no speed dial is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CompactHomeLayout {
+    avail_w: f32,
+    columns: usize,
+    tile: f32,
+    grid_w: f32,
+    shelf_side: f32,
+}
+
+fn compact_home_layout(avail_w: f32) -> CompactHomeLayout {
+    let avail_w = if avail_w.is_finite() { avail_w.max(0.0) } else { 0.0 };
+    let columns = (((avail_w + COMPACT_TILE_GAP) / (COMPACT_TILE_TARGET + COMPACT_TILE_GAP)).floor() as usize).max(3);
+    let tile = ((avail_w - COMPACT_TILE_GAP * (columns - 1) as f32) / columns as f32).floor().clamp(0.0, COMPACT_TILE_MAX);
+    let grid_w = tile * columns as f32 + COMPACT_TILE_GAP * (columns - 1) as f32;
+    CompactHomeLayout { avail_w, columns, tile, grid_w, shelf_side: tile * 1.25 }
+}
+
+fn compact_speed_dial_pages(item_count: usize, columns: usize) -> usize {
+    let total_slots = item_count.min(26) + 1; // +1 for the shuffle tile
+    total_slots.div_ceil(columns.max(1) * 3).max(1)
+}
+
+fn compact_speed_dial_rows(total_slots: usize, columns: usize, pages: usize) -> usize {
+    if pages > 1 { 3 } else { total_slots.div_ceil(columns.max(1)).clamp(1, 3) }
+}
+
+/// A Compact Home card shelf's picture size: square (a round artist card's diameter
+/// included), or 16:9 for a widescreen video.
+fn compact_card_size(c: &Card, widescreen: bool, shelf_side: f32) -> Vec2 {
+    if !c.round && widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) {
+        vec2(shelf_side * 16.0 / 9.0, shelf_side)
+    } else {
+        Vec2::splat(shelf_side)
+    }
+}
+
+/// The tile title scrim's vertical range and bottom alpha, as before; only the
+/// drawing changes to the rounded picture wash.
+fn compact_tile_scrim(tile: Rect) -> (egui::Rangef, f32) {
+    (egui::Rangef::new(tile.top() + tile.height() * 0.48, tile.bottom()), 195.0 / 255.0)
+}
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
@@ -802,6 +850,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
     let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    // One geometry for the tiles, card shelves and skeletons on this page.
+    let compact_layout = compact.then(|| compact_home_layout(ui.available_width()));
+    let shelf_side = compact_layout.map_or(CARD, |layout| layout.shelf_side);
     if let Some(h) = &app.home
         && !h.chips.is_empty()
     {
@@ -833,7 +884,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
-        placeholder(app, ui, now, 3, CARD);
+        placeholder(app, ui, now, 3, shelf_side);
         return;
     }
     let widescreen = app.home_videos && app.home_video_widescreen;
@@ -863,13 +914,13 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    if compact {
-                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                    if let Some(layout) = compact_layout {
+                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &cards, layout, Some(&mut hide));
                     } else {
                         speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                     }
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, shelf_side, Some(&mut hide));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
@@ -894,7 +945,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
     }
     if loading_more {
-        widgets::skeleton(ui, now, 1, CARD);
+        widgets::skeleton(ui, now, 1, shelf_side);
     }
 }
 
@@ -914,29 +965,29 @@ fn card_width(c: &Card, widescreen: bool) -> f32 {
     if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { CARD }
 }
 
-fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
+fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)], shelf_side: f32) {
     ui.spacing_mut().item_spacing.x = 18.0;
     for &(i, c, w) in row {
         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, CARD), w > CARD, is_liked, None, acts));
+        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, shelf_side), w > shelf_side, is_liked, None, acts));
     }
 }
 
 /// Cards scrolling sideways under a shelf's title. When `widescreen` is true, video
-/// cards render in 16:9 (`CARD_WIDE × CARD`) alongside square `CARD × CARD` cards.
+/// cards render in 16:9 alongside square cards, both `shelf_side` tall.
 #[allow(clippy::too_many_arguments)]
-fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, shelf_side: f32, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
     let nudge = r as i32 - l as i32;
-    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, compact_card_size(c, widescreen, shelf_side).x)).collect();
     let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
-    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
+    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row, shelf_side));
 }
 
-/// Mobile 3x3 Speed Dial tile grid (up to 3 pages of 9 tiles = 26 songs + 1 shuffle tile),
-/// matching Kotone mobile's `home_screen.dart` `_SpeedDialSection`, with horizontal swipe paging
-/// and dot indicators.
+/// Compact speed-dial tile grid: at least 3 columns by 3 rows a page, more columns
+/// as the width allows, 26 songs + 1 shuffle tile at most. Horizontal swipe paging
+/// and dot indicators, as the mobile home screen's speed-dial section.
 #[allow(clippy::too_many_arguments)]
 fn compact_speed_dial_3x3(
     ui: &mut Ui,
@@ -946,6 +997,7 @@ fn compact_speed_dial_3x3(
     strap: Option<&str>,
     thumb: Option<&str>,
     cards: &[&Card],
+    layout: CompactHomeLayout,
     hide: Option<&mut bool>,
 ) {
     let g = arrive::group(ui, id);
@@ -957,17 +1009,22 @@ fn compact_speed_dial_3x3(
     }
     let item_count = cards.len().min(26);
     let total_slots = item_count + 1; // +1 for shuffle tile at the end
-    let pages = speed_dial_mobile_pages(item_count);
+    let CompactHomeLayout { avail_w, columns, tile, grid_w, shelf_side: _ } = layout;
+    let gap = COMPACT_TILE_GAP;
+    let pages = compact_speed_dial_pages(item_count, columns);
     let page_id = egui::Id::unique(("compact-sd-page", id));
     let drag_id = egui::Id::unique(("compact-sd-drag", id));
-    let mut cur_page = ui.ctx().data(|d| d.get_temp::<usize>(page_id).unwrap_or(0)).min(pages - 1);
-    let mut drag_x = ui.ctx().data(|d| d.get_temp::<f32>(drag_id).unwrap_or(0.0));
+    let stored_page = ui.ctx().data(|d| d.get_temp::<usize>(page_id).unwrap_or(0));
+    let mut cur_page = stored_page.min(pages - 1);
+    // A resize that adds columns can leave the stored page past the end; land on
+    // the last page at once rather than animating in from off-screen.
+    let page_clamped = stored_page != cur_page;
+    if page_clamped {
+        ui.ctx().data_mut(|d| d.insert_temp(page_id, cur_page));
+    }
+    let mut drag_x = ui.ctx().data(|d| d.get_temp::<f32>(drag_id).unwrap_or(0.0)).clamp(-grid_w * 0.65, grid_w * 0.65);
 
-    let avail_w = ui.available_width().max(180.0);
-    let gap = 8.0;
-    let tile = ((avail_w - gap * 2.0) / 3.0).floor().max(56.0);
-    let grid_w = tile * 3.0 + gap * 2.0;
-    let rows_on_page = if pages > 1 { 3 } else { total_slots.div_ceil(3).clamp(1, 3) };
+    let rows_on_page = compact_speed_dial_rows(total_slots, columns, pages);
     let grid_h = tile * rows_on_page as f32 + gap * (rows_on_page.saturating_sub(1)) as f32;
 
     // Use `Sense::hover()` so vertical drags over the 3x3 grid pass through to the enclosing page
@@ -1025,7 +1082,7 @@ fn compact_speed_dial_3x3(
         });
     }
 
-    let anim_page = ui.ctx().animate_value_with_time(page_id.with("anim"), cur_page as f32, 0.24 * theme::speed());
+    let anim_page = ui.ctx().animate_value_with_time(page_id.with("anim"), cur_page as f32, if page_clamped { 0.0 } else { 0.24 * theme::speed() });
     let stride = grid_w + 16.0;
     let origin_x = box_r.left() + (avail_w - grid_w) * 0.5;
     let clip_ui = ui.painter().with_clip_rect(box_r);
@@ -1038,13 +1095,13 @@ fn compact_speed_dial_3x3(
         if px + grid_w < box_r.left() - 8.0 || px > box_r.right() + 8.0 {
             continue;
         }
-        for slot in 0..9 {
-            let idx = p * 9 + slot;
+        for slot in 0..columns * 3 {
+            let idx = p * columns * 3 + slot;
             if idx >= total_slots {
                 break;
             }
-            let row = slot / 3;
-            let col = slot % 3;
+            let row = slot / columns;
+            let col = slot % columns;
             let r = Rect::from_min_size(
                 pos2(px + col as f32 * (tile + gap), box_r.top() + row as f32 * (tile + gap)),
                 Vec2::splat(tile),
@@ -1054,10 +1111,10 @@ fn compact_speed_dial_3x3(
                 .interact(r, grid_ui.scope_id().with(("sd-tile", id, idx)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if is_shuffle {
-                grid_ui.painter().rect_filled(r, 10.0, theme::glass(0.14));
-                grid_ui.painter().rect_stroke(r, 10.0, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+                grid_ui.painter().rect_filled(r, COMPACT_TILE_RADIUS, theme::glass(0.14));
+                grid_ui.painter().rect_stroke(r, COMPACT_TILE_RADIUS, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
                 widgets::icon_at(&grid_ui, pos2(r.center().x, r.center().y - 8.0), icon::SHUFFLE, 24.0, theme::text());
-                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-shuffle"), theme::semibold(11.5), theme::text(), tile - 12.0);
+                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-shuffle"), theme::semibold(11.5), theme::text(), (tile - 12.0).max(24.0));
                 grid_ui.painter().galley(pos2(r.center().x - lbl.size().x * 0.5, r.center().y + 12.0), lbl, theme::text());
                 if resp.clicked() && drag_x.abs() < 8.0 {
                     let tracks: Vec<Track> = cards
@@ -1075,9 +1132,11 @@ fn compact_speed_dial_3x3(
                 }
             } else {
                 let c = cards[idx];
-                widgets::paint_cover_fill_rounded(&grid_ui, r, &c.thumbs, 10.0, 1.0, 0.0);
-                let scrim = Rect::from_min_max(pos2(r.left(), r.top() + tile * 0.48), r.max);
-                super::shell::smooth_vgradient(grid_ui.painter(), scrim, Color32::TRANSPARENT, Color32::from_black_alpha(195));
+                widgets::paint_cover_fill_rounded(&grid_ui, r, &c.thumbs, COMPACT_TILE_RADIUS, 1.0, 0.0);
+                // The same rounded outline as the cover, so no square black
+                // corners are left outside the tile's bottom corners.
+                let (scrim_ys, scrim_alpha) = compact_tile_scrim(r);
+                super::shell::picture_wash(grid_ui.painter(), r, egui::CornerRadius::same(COMPACT_TILE_RADIUS as u8), COMPACT_TILE_RADIUS, scrim_ys, 0.0, scrim_alpha);
                 let title_g = widgets::galley(&grid_ui, &c.title, theme::semibold(11.5), Color32::WHITE, (tile - 14.0).max(24.0));
                 grid_ui.painter().galley(pos2(r.left() + 7.0, r.bottom() - title_g.size().y - 6.0), title_g, Color32::WHITE);
                 if resp.clicked() && drag_x.abs() < 8.0 {
@@ -1109,11 +1168,6 @@ fn compact_speed_dial_3x3(
         }
     }
     ui.add_space(10.0);
-}
-
-fn speed_dial_mobile_pages(item_count: usize) -> usize {
-    let total = item_count.min(26) + 1;
-    total.div_ceil(9).clamp(1, 3)
 }
 
 fn compact_vertical_lock(delta: Vec2) -> bool {
@@ -1162,7 +1216,7 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
     if !speed_dial_two_rows(&widths, ui.available_width(), 18.0) {
         let single: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
         let widths: Vec<f32> = single.iter().map(|(_, _, w)| *w).collect();
-        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single));
+        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single, CARD));
         return;
     }
     h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| {
@@ -1382,7 +1436,7 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
                 if !cards.is_empty() {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, false, None);
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, false, CARD, None);
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
@@ -2672,12 +2726,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
     }
     if !videos.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, CARD, None);
     }
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, CARD, None);
         // The shelf's songs as one queue: the cards only play one each.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
@@ -7383,13 +7437,88 @@ mod pinned_device_tests {
 
     #[test]
     fn speed_dial_mobile_3x3_paging_caps_at_three_pages_with_shuffle_slot() {
-        assert_eq!(super::speed_dial_mobile_pages(0), 1);
-        assert_eq!(super::speed_dial_mobile_pages(8), 1); // 8 + shuffle = 9
-        assert_eq!(super::speed_dial_mobile_pages(9), 2); // 9 + shuffle = 10 -> 2 pages
-        assert_eq!(super::speed_dial_mobile_pages(17), 2); // 17 + shuffle = 18
-        assert_eq!(super::speed_dial_mobile_pages(18), 3); // 18 + shuffle = 19 -> 3 pages
-        assert_eq!(super::speed_dial_mobile_pages(26), 3); // 26 + shuffle = 27
-        assert_eq!(super::speed_dial_mobile_pages(40), 3); // capped at 26 + shuffle = 27
+        assert_eq!(super::compact_speed_dial_pages(0, 3), 1);
+        assert_eq!(super::compact_speed_dial_pages(8, 3), 1); // 8 + shuffle = 9
+        assert_eq!(super::compact_speed_dial_pages(9, 3), 2); // 9 + shuffle = 10 -> 2 pages
+        assert_eq!(super::compact_speed_dial_pages(17, 3), 2); // 17 + shuffle = 18
+        assert_eq!(super::compact_speed_dial_pages(18, 3), 3); // 18 + shuffle = 19 -> 3 pages
+        assert_eq!(super::compact_speed_dial_pages(26, 3), 3); // 26 + shuffle = 27
+        assert_eq!(super::compact_speed_dial_pages(40, 3), 3); // capped at 26 + shuffle = 27
+    }
+
+    #[test]
+    fn compact_home_layout_caps_tiles_and_adds_columns_at_the_planned_boundaries() {
+        // (available width, columns, tile side, grid width, shelf side)
+        for (avail, columns, tile, grid, shelf) in [
+            (328.0, 3, 104.0, 328.0, 130.0),
+            (392.0, 3, 125.0, 391.0, 156.25),
+            (623.0, 3, 180.0, 556.0, 225.0),
+            (624.0, 4, 150.0, 624.0, 187.5),
+            (743.0, 4, 179.0, 740.0, 223.75),
+            (744.0, 4, 180.0, 744.0, 225.0),
+            (781.0, 4, 180.0, 744.0, 225.0),
+            (782.0, 5, 150.0, 782.0, 187.5),
+            (931.0, 5, 179.0, 927.0, 223.75),
+            (932.0, 5, 180.0, 932.0, 225.0),
+            (939.0, 5, 180.0, 932.0, 225.0),
+            (940.0, 6, 150.0, 940.0, 187.5),
+            (986.0, 6, 157.0, 982.0, 196.25),
+        ] {
+            let layout = super::compact_home_layout(avail);
+            assert_eq!((layout.columns, layout.tile, layout.grid_w, layout.shelf_side), (columns, tile, grid, shelf), "avail={avail}");
+            assert_eq!(layout.shelf_side, layout.tile * 1.25, "avail={avail}");
+        }
+        for avail in (240..=1400).step_by(7) {
+            let layout = super::compact_home_layout(avail as f32);
+            assert!(layout.columns >= 3, "avail={avail}");
+            assert!(layout.tile <= 180.0, "avail={avail} tile={}", layout.tile);
+            assert!(layout.grid_w <= avail as f32, "avail={avail} grid={}", layout.grid_w);
+            assert!(layout.shelf_side <= 225.0, "avail={avail} shelf={}", layout.shelf_side);
+        }
+    }
+
+    #[test]
+    fn compact_speed_dial_pages_follow_columns_without_growing_past_27_slots() {
+        for (items, columns, pages) in [
+            (0, 3, 1),
+            (8, 3, 1),
+            (9, 3, 2),
+            (17, 3, 2),
+            (18, 3, 3),
+            (26, 3, 3),
+            (40, 3, 3),
+            (26, 4, 3),
+            (26, 5, 2),
+            (26, 6, 2),
+            (26, 9, 1),
+        ] {
+            assert_eq!(super::compact_speed_dial_pages(items, columns), pages, "items={items} columns={columns}");
+        }
+        // Candidate shortage ends after the shuffle slot: no blank tiles are invented.
+        assert_eq!(super::compact_speed_dial_rows(3, 4, 1), 1);
+        assert_eq!(super::compact_speed_dial_rows(5, 4, 1), 2);
+        assert_eq!(super::compact_speed_dial_rows(12, 4, 1), 3);
+        assert_eq!(super::compact_speed_dial_rows(13, 4, 2), 3);
+    }
+
+    #[test]
+    fn compact_home_card_sizes_keep_square_round_and_wide_shapes() {
+        let song = super::Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: super::Target::Song(super::Track::default()), round: false, links: Vec::new(), album: None };
+        let video = super::Card { target: super::Target::Song(super::Track { video: true, ..Default::default() }), ..song.clone() };
+        let artist = super::Card { round: true, ..video.clone() };
+        assert_eq!(super::compact_card_size(&song, true, 148.75), egui::vec2(148.75, 148.75));
+        assert_eq!(super::compact_card_size(&video, false, 187.5), egui::vec2(187.5, 187.5));
+        assert_eq!(super::compact_card_size(&video, true, 225.0), egui::vec2(400.0, 225.0));
+        assert_eq!(super::compact_card_size(&artist, true, 225.0), egui::vec2(225.0, 225.0));
+    }
+
+    #[test]
+    fn compact_tile_scrim_keeps_its_start_and_bottom_alpha() {
+        let tile = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(180.0));
+        let (ys, alpha) = super::compact_tile_scrim(tile);
+        assert!((ys.min - 106.4).abs() < 0.001 && ys.max == 200.0, "{ys:?}");
+        assert_eq!(alpha, 195.0 / 255.0);
+        assert_eq!(super::COMPACT_TILE_RADIUS, 10.0);
     }
 
     #[test]
