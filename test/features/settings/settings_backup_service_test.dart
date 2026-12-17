@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/data/settings_backup_service.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/audio_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay_provider.dart';
@@ -48,6 +49,7 @@ void main() {
       HideExplicitNotifier.prefKey: true,
       AppThemeModeNotifier.prefKey: 'light',
       AppAccentColorNotifier.prefKey: 'ocean',
+      AppLocaleNotifier.prefKey: 'en',
       // 除外対象・秘密情報系キー
       'update_channel_v1': 'early',
       'ytm_player_volume_v1': 0.5,
@@ -84,7 +86,8 @@ void main() {
     expect(settings[HideExplicitNotifier.prefKey], isTrue);
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
-    expect(SettingsBackupService.allowedKeys.length, 24);
+    expect(settings[AppLocaleNotifier.prefKey], 'en');
+    expect(SettingsBackupService.allowedKeys.length, 25);
   });
 
   test(
@@ -117,6 +120,7 @@ void main() {
           HideExplicitNotifier.prefKey: true,
           AppThemeModeNotifier.prefKey: 'light',
           AppAccentColorNotifier.prefKey: 'violet',
+          AppLocaleNotifier.prefKey: 'en',
           'future_unknown_key_v99': 'ignored',
         },
       });
@@ -127,7 +131,7 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 16);
+      expect(result.appliedCount, 17);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
@@ -142,6 +146,7 @@ void main() {
         container.read(appAccentColorProvider),
         AppAccentColorOption.violet,
       );
+      expect(container.read(appLocaleProvider), AppLocaleOption.en);
       expect(
         container.read(appIconProvider).currentVariant.id,
         'kotone_ytm_emerald',
@@ -255,6 +260,17 @@ void main() {
           'app': SettingsBackupService.appId,
           'version': 1,
           'settings': {AppAccentColorNotifier.prefKey: 'rainbow'},
+        }),
+      ),
+      throwsA(isA<SettingsBackupException>()),
+    );
+    // 無効な言語コード
+    expect(
+      () => SettingsBackupService.parseAndValidate(
+        jsonEncode({
+          'app': SettingsBackupService.appId,
+          'version': 1,
+          'settings': {AppLocaleNotifier.prefKey: 'fr'},
         }),
       ),
       throwsA(isA<SettingsBackupException>()),

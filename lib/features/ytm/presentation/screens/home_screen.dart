@@ -9,6 +9,7 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -188,7 +189,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         actions: [
           IconButton(
             key: const Key('home_search_btn'),
-            tooltip: '検索',
+            tooltip: context.l10n.navSearch,
             onPressed: () {
               ref.read(searchTabFocusTriggerProvider.notifier).trigger();
               context.go('/search');
@@ -320,7 +321,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               : FontWeight.w600,
                           color: selected ? selectedFg : surface.fg(0.92),
                         ),
-                        child: Text(label),
+                        child: Text(_moodDisplayLabel(context.l10n, label)),
                       ),
                     ),
                   ),
@@ -360,7 +361,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Text(_moodError!, textAlign: TextAlign.center),
             const SizedBox(height: 12),
             IconButton.filledTonal(
-              tooltip: '再読み込み',
+              tooltip: context.l10n.commonRefresh,
               onPressed: () {
                 _moodCache.remove(mood);
                 unawaited(_selectMood(mood, forceRefresh: true));
@@ -375,7 +376,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return Padding(
         key: ValueKey<String>('home_mood_${mood}_empty'),
         padding: const EdgeInsets.symmetric(vertical: 64),
-        child: const Center(child: Text('該当する楽曲が見つかりませんでした')),
+        child: Center(child: Text(context.l10n.homeMoodEmpty)),
       );
     }
 
@@ -391,7 +392,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             index: 0,
             child: _HomeSpeedDialSection(
               shelf: YtmShelf(
-                title: '$mood のスピードダイヤル',
+                title: context.l10n.homeMoodSpeedDial(
+                  _moodDisplayLabel(context.l10n, mood),
+                ),
                 items: playable.take(9).toList(growable: false),
               ),
               showHeader: true,
@@ -399,11 +402,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         if (tracks.length > 9 || playable.isEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
             child: Text(
-              'さらにチェック',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              context.l10n.homeMoreToExplore,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
           ),
           for (var i = 0; i < extraTracks.length; i++)
@@ -426,20 +429,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<YtmTrack> pinnedTracks,
     Set<String> pinnedKeys,
   ) {
+    final l10n = context.l10n;
     return Column(
       key: const ValueKey('home_loading'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (pinnedTracks.isNotEmpty)
           _HomeSpeedDialSection(
-            shelf: YtmShelf(title: 'クイックアクセス', items: pinnedTracks),
+            shelf: YtmShelf(title: l10n.homeQuickAccess, items: pinnedTracks),
             showHeader: false,
             pinnedKeys: pinnedKeys,
           ),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
-              title: '最近再生した曲',
+              title: l10n.homeRecentlyPlayed,
               items: recentTracks.take(10).toList(growable: false),
             ),
           ),
@@ -459,20 +463,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Set<String> pinnedKeys,
     Object error,
   ) {
+    final l10n = context.l10n;
     return Column(
       key: const ValueKey('home_error'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (pinnedTracks.isNotEmpty)
           _HomeSpeedDialSection(
-            shelf: YtmShelf(title: 'クイックアクセス', items: pinnedTracks),
+            shelf: YtmShelf(title: l10n.homeQuickAccess, items: pinnedTracks),
             showHeader: false,
             pinnedKeys: pinnedKeys,
           ),
         if (recentTracks.isNotEmpty)
           YtmShelfSection(
             shelf: YtmShelf(
-              title: '最近再生した曲',
+              title: l10n.homeRecentlyPlayed,
               items: recentTracks.take(10).toList(growable: false),
             ),
           ),
@@ -487,7 +492,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                'ホームフィードを読み込めませんでした',
+                l10n.homeLoadFailed,
                 style: Theme.of(context).textTheme.titleSmall,
                 textAlign: TextAlign.center,
               ),
@@ -502,7 +507,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
               const SizedBox(height: 16),
               IconButton.filledTonal(
-                tooltip: '再読み込み',
+                tooltip: l10n.commonRefresh,
                 onPressed: () => unawaited(
                   ref.read(ytmHomeShelvesProvider.notifier).refresh(),
                 ),
@@ -566,11 +571,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       maxItems: 26,
     );
 
+    final l10n = context.l10n;
     if (quickAccessItems.isEmpty && visibleRecent.isEmpty && shelves.isEmpty) {
-      return const Padding(
-        key: ValueKey('home_empty'),
-        padding: EdgeInsets.only(top: 100),
-        child: Center(child: Text('表示できるおすすめ項目がありません')),
+      return Padding(
+        key: const ValueKey('home_empty'),
+        padding: const EdgeInsets.only(top: 100),
+        child: Center(child: Text(l10n.homeEmpty)),
       );
     }
 
@@ -583,7 +589,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           StaggeredFadeSlide(
             index: staggerOffset++,
             child: _HomeSpeedDialSection(
-              shelf: YtmShelf(title: 'クイックアクセス', items: quickAccessItems),
+              shelf: YtmShelf(
+                title: l10n.homeQuickAccess,
+                items: quickAccessItems,
+              ),
               showHeader: false,
               pinnedKeys: pinnedKeys,
             ),
@@ -593,7 +602,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             index: staggerOffset++,
             child: YtmShelfSection(
               shelf: YtmShelf(
-                title: '最近再生した曲',
+                title: l10n.homeRecentlyPlayed,
                 items: visibleRecent.take(10).toList(growable: false),
               ),
             ),
@@ -668,7 +677,7 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                 if (widget.shelf.browseId != null &&
                     widget.shelf.browseId!.isNotEmpty)
                   IconButton(
-                    tooltip: 'すべて表示',
+                    tooltip: context.l10n.commonShowAll,
                     onPressed: () {
                       unawaited(
                         showYtmBrowseSheet(
@@ -894,7 +903,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                         : context.kotoneTheme.foreground,
                   ),
                   title: Text(
-                    currentPinned ? 'ピン止めを解除' : 'クイックアクセスにピン止め',
+                    currentPinned
+                        ? context.l10n.menuUnpin
+                        : context.l10n.menuPinQuickAccess,
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   onTap: () async {
@@ -918,7 +929,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                 if (item.isPlayable) ...[
                   ListTile(
                     leading: const Icon(Icons.play_arrow_rounded),
-                    title: const Text('今すぐ再生'),
+                    title: Text(context.l10n.menuPlayNow),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       unawaited(
@@ -931,7 +942,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   ),
                   ListTile(
                     leading: const Icon(Icons.playlist_play_rounded),
-                    title: const Text('次に再生'),
+                    title: Text(context.l10n.menuPlayNext),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       controller.enqueueNext(item);
@@ -939,7 +950,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   ),
                   ListTile(
                     leading: const Icon(Icons.queue_music_rounded),
-                    title: const Text('キューに追加'),
+                    title: Text(context.l10n.menuAddToQueue),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       controller.addToQueue(item);
@@ -952,7 +963,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                           : Icons.favorite_border_rounded,
                       color: isLiked ? context.kotoneTheme.accent : null,
                     ),
-                    title: Text(isLiked ? 'いいね解除' : 'いいね'),
+                    title: Text(
+                      isLiked ? context.l10n.menuUnlike : context.l10n.menuLike,
+                    ),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       unawaited(controller.toggleLike(item));
@@ -969,10 +982,10 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                     ),
                     title: Text(
                       isDownloaded
-                          ? 'ダウンロードを削除'
+                          ? context.l10n.menuRemoveDownload
                           : isDownloading
-                          ? 'ダウンロードをキャンセル'
-                          : 'オフライン保存（ダウンロード）',
+                          ? context.l10n.menuCancelDownload
+                          : context.l10n.menuDownload,
                     ),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
@@ -991,7 +1004,7 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                 ] else if (item.isCollection && item.browseId != null) ...[
                   ListTile(
                     leading: const Icon(Icons.open_in_new_rounded),
-                    title: const Text('開く'),
+                    title: Text(context.l10n.commonOpen),
                     onTap: () {
                       Navigator.of(sheetContext).pop();
                       // シートの context は閉じると使えないので、
@@ -1187,7 +1200,7 @@ class _SpeedDialDiceTile extends ConsumerWidget {
     return TactileScaleTap(
       pressedScale: 0.94,
       child: Tooltip(
-        message: 'ランダム再生',
+        message: context.l10n.homeRandomPlay,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: Material(
@@ -1265,4 +1278,17 @@ class _DiceThreeDotsPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DiceThreeDotsPainter oldDelegate) =>
       oldDelegate.dotColor != dotColor;
+}
+
+String _moodDisplayLabel(AppLocalizations l10n, String moodKey) {
+  return switch (moodKey) {
+    'すべて' => l10n.homeMoodAll,
+    'リラックス' => l10n.homeMoodRelax,
+    'ワークアウト' => l10n.homeMoodWorkout,
+    '集中' => l10n.homeMoodFocus,
+    'エナジー' => l10n.homeMoodEnergize,
+    '通勤・通学' => l10n.homeMoodCommute,
+    '睡眠' => l10n.homeMoodSleep,
+    _ => moodKey,
+  };
 }

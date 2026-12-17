@@ -564,7 +564,16 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
 
 void main() {
   setUp(() {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    binding.platformDispatcher.localesTestValue = const [Locale('ja', 'JP')];
     SharedPreferences.setMockInitialValues({});
+  });
+
+  tearDown(() {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.platformDispatcher.clearLocaleTestValue();
+    binding.platformDispatcher.clearLocalesTestValue();
   });
 
   testWidgets(

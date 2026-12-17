@@ -16,6 +16,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/unison/unison_community_service.dart';
@@ -1310,12 +1311,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           backgroundColor: const Color(0xFF07070B),
           appBar: AppBar(
             leading: IconButton(
-              tooltip: '閉じる',
+              tooltip: context.l10n.commonClose,
               onPressed: overlay.collapse,
               icon: const Icon(Icons.keyboard_arrow_down_rounded),
             ),
           ),
-          body: const Center(child: Text('再生中の楽曲はありません')),
+          body: Center(child: Text(context.l10n.playerNothingPlaying)),
         ),
       );
     }
@@ -4464,26 +4465,27 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               icon: overlay.showLyrics
                   ? Icons.lyrics_rounded
                   : Icons.lyrics_outlined,
-              tooltip: '歌詞',
+              tooltip: context.l10n.playerTabLyrics,
               active: overlay.showLyrics,
               onPressed: overlay.toggleLyrics,
             ),
             _BottomActionIcon(
               buttonKey: const Key('player_queue_btn'),
               icon: Icons.queue_music_rounded,
-              tooltip: '再生キュー',
+              tooltip: context.l10n.playerTabUpNext,
               active: isQueueOpen,
               onPressed: () => _requestDrawer(0),
             ),
             _BottomActionIcon(
               buttonKey: const Key('player_related_btn'),
               icon: Icons.auto_awesome_rounded,
-              tooltip: '関連',
+              tooltip: context.l10n.playerTabRelated,
               active: isRelatedOpen,
               onPressed: () => _requestDrawer(1),
             ),
             Tooltip(
-              message: '再生速度（${formatPlaybackSpeed(speed)}）',
+              message:
+                  '${context.l10n.settingsPlaybackSpeedTitle} (${formatPlaybackSpeed(speed)})',
               child: SizedBox(
                 height: 36,
                 child: InkResponse(
@@ -4770,7 +4772,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                           'drawer_tab_lyrics_btn',
                                         ),
                                         icon: Icons.lyrics_outlined,
-                                        tooltip: '歌詞',
+                                        tooltip: context.l10n.playerTabLyrics,
                                         active: false,
                                         onPressed: _requestLyricsFromDrawer,
                                       ),
@@ -4780,7 +4782,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                           'drawer_tab_queue_btn',
                                         ),
                                         icon: Icons.queue_music_rounded,
-                                        tooltip: '再生キュー',
+                                        tooltip: context.l10n.playerTabUpNext,
                                         active: _drawerTabIndex == 0,
                                         onPressed: () => _selectDrawerTab(0),
                                       ),
@@ -4790,13 +4792,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                           'drawer_tab_related_btn',
                                         ),
                                         icon: Icons.auto_awesome_rounded,
-                                        tooltip: '関連',
+                                        tooltip: context.l10n.playerTabRelated,
                                         active: _drawerTabIndex == 1,
                                         onPressed: () => _selectDrawerTab(1),
                                       ),
                                       const Spacer(),
                                       IconButton(
-                                        tooltip: 'キューを閉じる',
+                                        tooltip: context.l10n.commonClose,
                                         onPressed: _closeDrawer,
                                         icon: const Icon(
                                           Icons.keyboard_arrow_down_rounded,

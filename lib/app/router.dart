@@ -13,6 +13,7 @@ import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
+import '../l10n/app_l10n.dart';
 import 'app_layout.dart';
 import 'app_shell.dart';
 import 'app_theme.dart';
@@ -211,7 +212,7 @@ class _PlaygroundRouteScreen extends ConsumerWidget {
       child: Theme(
         data: darkTheme,
         child: Scaffold(
-          appBar: AppBar(title: const Text('歌詞プレイグラウンド')),
+          appBar: AppBar(title: Text(context.l10n.playgroundTitle)),
           body: const LyricsPlaygroundScreen(),
         ),
       ),

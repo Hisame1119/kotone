@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../providers/playback_speed_provider.dart';
 
 /// 再生速度（0.5x〜2.0x、セッション限り）を変更する共通ボトムシートを開く。
@@ -29,6 +30,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
     final speed = ref.watch(playbackSpeedProvider);
     final notifier = ref.read(playbackSpeedProvider.notifier);
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
 
     return SafeArea(
       top: false,
@@ -51,14 +53,14 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
               ),
             ),
             Text(
-              '再生速度',
+              l10n.settingsPlaybackSpeedTitle,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium
                   ?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Text(
-              'アプリを起動するたびに 1.0x に戻ります',
+              l10n.settingsPlaybackSpeedSessionNote,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: surface.fg(0.58)),
             ),
@@ -112,7 +114,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
                     ? null
                     : () => unawaited(notifier.reset()),
                 icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                label: const Text('1.0x に戻す'),
+                label: Text(l10n.settingsPlaybackSpeedReset),
               ),
             ),
           ],

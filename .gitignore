@@ -43,6 +43,7 @@ build/
 coverage/
 doc/api/
 *.g.dart.tmp
+lib/l10n/generated/
 
 # iOS / macOS / Xcode / CocoaPods
 **/ios/Flutter/.last_build_id

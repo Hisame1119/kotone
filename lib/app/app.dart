@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/settings/presentation/providers/app_locale_provider.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
 import '../features/update/presentation/widgets/update_check_host.dart';
+import '../l10n/app_l10n.dart';
 import 'app_theme.dart';
 import 'frame_timing_overlay.dart';
 import 'orientation_policy_host.dart';
@@ -25,9 +27,13 @@ class YtmLyricsApp extends ConsumerWidget {
     final router = ref.watch(appRouterProvider);
     final themeModeOption = ref.watch(appThemeModeProvider);
     final accentOption = ref.watch(appAccentColorProvider);
+    final localeOption = ref.watch(appLocaleProvider);
     return MaterialApp.router(
       title: 'Kotone',
       debugShowCheckedModeBanner: false,
+      locale: localeOption.locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: kAppLocalizationsDelegates,
       themeMode: themeModeOption.themeMode,
       theme: buildYtmLightTheme(accent: accentOption),
       darkTheme: buildYtmDarkTheme(accent: accentOption),
