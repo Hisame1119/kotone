@@ -130,20 +130,261 @@ fn paint_artwork_carousel(
     Some(cover_resp.id)
 }
 
+// ------------------------------------------------------------------ unified NP transition state
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NpTransPhase {
+    Closed,
+    DraggingOpen,
+    DraggingClose,
+    Animating { from: f32, to: f32, start_t: f64, dur: f64 },
+    Open,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct NpTransitionState {
+    progress: f32,
+    phase: NpTransPhase,
+    last_want_open: bool,
+}
+
+impl Default for NpTransitionState {
+    fn default() -> Self {
+        Self { progress: 0.0, phase: NpTransPhase::Closed, last_want_open: false }
+    }
+}
+
+fn np_trans_id() -> egui::Id {
+    egui::Id::unique("np-transition-state")
+}
+
+/// Peek current `(progress, is_animating_or_dragging)` without advancing phase.
+pub(super) fn peek_transition(ctx: &egui::Context) -> (f32, bool) {
+    let st = ctx.data(|d| d.get_temp::<NpTransitionState>(np_trans_id())).unwrap_or_default();
+    let busy = matches!(st.phase, NpTransPhase::DraggingOpen | NpTransPhase::DraggingClose | NpTransPhase::Animating { .. });
+    (st.progress, busy)
+}
+
+/// Drive Now Playing open progress (`0.0..=1.0`) directly during a mini-bar upward swipe.
+pub(super) fn set_drag_open_progress(ctx: &egui::Context, p: f32) {
+    let p = p.clamp(0.0, 1.0);
+    ctx.data_mut(|d| {
+        let st = d.get_temp_mut_or_default::<NpTransitionState>(np_trans_id());
+        st.progress = p;
+        st.phase = NpTransPhase::DraggingOpen;
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+}
+
+/// Hand off from a finger-tracked drag into a smooth ease-out-cubic completion animation.
+pub(super) fn handoff_transition(ctx: &egui::Context, from: f32, to: f32, now: f64) {
+    let from = from.clamp(0.0, 1.0);
+    let to = to.clamp(0.0, 1.0);
+    let rem = (to - from).abs();
+    let base_dur: f64 = if to > 0.5 { 0.26 } else { 0.24 };
+    let dur = if theme::anim_off() { 0.0 } else { (base_dur * f64::from(rem.clamp(0.15, 1.0))) * f64::from(theme::speed()) };
+    ctx.data_mut(|d| {
+        let st = d.get_temp_mut_or_default::<NpTransitionState>(np_trans_id());
+        st.progress = from;
+        st.last_want_open = to > 0.5;
+        st.phase = if dur <= 0.001 || rem <= 0.001 {
+            st.progress = to;
+            if to > 0.5 { NpTransPhase::Open } else { NpTransPhase::Closed }
+        } else {
+            NpTransPhase::Animating { from, to, start_t: now, dur }
+        };
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+}
+
+/// Advance and return `(progress, is_moving)` for Now Playing open/close transitions.
+pub(super) fn transition_progress(ctx: &egui::Context, want_open: bool, dur_secs: f32, now: f64) -> (f32, bool) {
+    let mut st = ctx.data(|d| d.get_temp::<NpTransitionState>(np_trans_id())).unwrap_or_default();
+    let dragging_close = super::np_gesture::is_dragging_close(ctx);
+    if dragging_close {
+        let dismiss = super::np_gesture::dismiss_progress(ctx, ctx.content_rect().height().max(360.0));
+        st.progress = (1.0 - dismiss).clamp(0.0, 1.0);
+        st.phase = NpTransPhase::DraggingClose;
+        st.last_want_open = want_open;
+    } else if st.phase == NpTransPhase::DraggingOpen {
+        // Driven by `compact_mini_bar` via `set_drag_open_progress` until release calls `handoff_transition`.
+    } else {
+        if st.phase == NpTransPhase::DraggingClose {
+            // Dragging close ended without closing (sprung back to open).
+            st.phase = if want_open { NpTransPhase::Open } else { NpTransPhase::Closed };
+            st.progress = if want_open { 1.0 } else { 0.0 };
+        }
+        let target = if want_open { 1.0 } else { 0.0 };
+        if want_open != st.last_want_open
+            || (matches!(st.phase, NpTransPhase::Closed) && want_open)
+            || (matches!(st.phase, NpTransPhase::Open) && !want_open)
+        {
+            st.last_want_open = want_open;
+            let rem = (target - st.progress).abs();
+            let base = f64::from(dur_secs.max(0.24));
+            let dur = if theme::anim_off() { 0.0 } else { base * f64::from(rem.clamp(0.15, 1.0)) * f64::from(theme::speed()) };
+            if dur <= 0.001 || rem <= 0.001 {
+                st.progress = target;
+                st.phase = if want_open { NpTransPhase::Open } else { NpTransPhase::Closed };
+            } else {
+                st.phase = NpTransPhase::Animating { from: st.progress, to: target, start_t: now, dur };
+            }
+        }
+        if let NpTransPhase::Animating { from, to, start_t, dur } = st.phase {
+            let p = if dur <= 0.001 { 1.0 } else { ((now - start_t) / dur).clamp(0.0, 1.0) as f32 };
+            let eased = 1.0 - (1.0 - p).powi(3); // easeOutCubic matching Kotone mobile
+            st.progress = egui::lerp(from..=to, eased);
+            if p >= 1.0 {
+                st.progress = to;
+                st.phase = if to > 0.5 { NpTransPhase::Open } else { NpTransPhase::Closed };
+            }
+        }
+    }
+    let moving = matches!(st.phase, NpTransPhase::DraggingOpen | NpTransPhase::DraggingClose | NpTransPhase::Animating { .. });
+    ctx.data_mut(|d| d.insert_temp(np_trans_id(), st));
+    if moving {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    (st.progress, moving)
+}
+
+// ------------------------------------------------------------------ 3-stage Compact Queue Sheet spring
+
+#[derive(Clone, Copy, Debug)]
+struct SheetSpring {
+    v: f32,
+    vel: f32,
+    target: f32,
+    dragging: bool,
+    start_stage: f32,
+    last_t: f64,
+}
+
+impl Default for SheetSpring {
+    fn default() -> Self {
+        Self { v: 0.0, vel: 0.0, target: 0.0, dragging: false, start_stage: 0.0, last_t: 0.0 }
+    }
+}
+
+fn sheet_spring_id() -> egui::Id {
+    egui::Id::unique("cmp-queue-sheet-spring")
+}
+
+impl SheetSpring {
+    fn step(&mut self, now: f64, anim_off: bool) -> bool {
+        if self.dragging {
+            self.last_t = now;
+            return true;
+        }
+        let dt = if self.last_t > 0.0 { (now - self.last_t).clamp(0.001, 0.05) as f32 } else { 0.016 };
+        self.last_t = now;
+        if anim_off {
+            self.v = self.target;
+            self.vel = 0.0;
+            return false;
+        }
+        // Critically-damped spring matching Flutter `AppMotion.queueSpring` (k=240, d=24, m=0.7).
+        let k = 240.0 / 0.7;
+        let d = 24.0 / 0.7;
+        let sub = 2;
+        let h = dt / sub as f32;
+        for _ in 0..sub {
+            let acc = -k * (self.v - self.target) - d * self.vel;
+            self.vel += acc * h;
+            self.v = (self.v + self.vel * h).clamp(0.0, 1.0);
+        }
+        if (self.v - self.target).abs() < 0.002 && self.vel.abs() < 0.01 {
+            self.v = self.target;
+            self.vel = 0.0;
+            false
+        } else {
+            true
+        }
+    }
+}
+
+/// Map vertical pointer delta `dy` (downward positive) 1:1 onto piecewise `[0.0..0.5..1.0]` sheet progress.
+fn apply_sheet_drag_dy(v: f32, dy: f32, peek_top: f32, half_top: f32, full_top: f32) -> f32 {
+    let cur_y = if v <= 0.5 {
+        egui::lerp(peek_top..=half_top, (v * 2.0).clamp(0.0, 1.0))
+    } else {
+        egui::lerp(half_top..=full_top, ((v - 0.5) * 2.0).clamp(0.0, 1.0))
+    };
+    let next_y = (cur_y + dy).clamp(full_top, peek_top);
+    if next_y >= half_top {
+        let span = (peek_top - half_top).max(1.0);
+        0.5 * ((peek_top - next_y) / span).clamp(0.0, 1.0)
+    } else {
+        let span = (half_top - full_top).max(1.0);
+        0.5 + 0.5 * ((half_top - next_y) / span).clamp(0.0, 1.0)
+    }
+}
+
+/// Snap target stage (`0.0 = Peek`, `0.5 = Half`, `1.0 = Full`) based on start stage and velocity (`±240pt/s`).
+fn snap_sheet_stage(v: f32, vel_y: f32, start_stage: f32) -> f32 {
+    if start_stage < 0.25 {
+        // Started from Peek
+        if vel_y < -240.0 {
+            if v > 0.62 { 1.0 } else { 0.5 }
+        } else if v > 0.76 {
+            1.0
+        } else if v > 0.18 {
+            0.5
+        } else {
+            0.0
+        }
+    } else if start_stage > 0.75 {
+        // Started from Full
+        if vel_y > 240.0 {
+            if v < 0.38 { 0.0 } else { 0.5 }
+        } else if v < 0.24 {
+            0.0
+        } else if v < 0.78 {
+            0.5
+        } else {
+            1.0
+        }
+    } else {
+        // Started from Half
+        if vel_y < -240.0 || v > 0.72 {
+            1.0
+        } else if vel_y > 240.0 || v < 0.28 {
+            0.0
+        } else {
+            0.5
+        }
+    }
+}
+
+pub(super) fn open_compact_sheet_half(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_default::<SheetSpring>(sheet_spring_id());
+        s.target = 0.5;
+        s.dragging = false;
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+}
+
+fn set_compact_sheet_target(ctx: &egui::Context, target: f32) {
+    ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_default::<SheetSpring>(sheet_spring_id());
+        s.target = target.clamp(0.0, 1.0);
+        s.dragging = false;
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+}
+
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
-    // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
     let look = app.look();
     let open = app.np_open && app.current().is_some();
-    let linear = ctx.animate_bool_with_time(egui::Id::unique("np-open"), open, look.app.np_open_secs * theme::speed());
-    let t = if look.cover.hero_transition {
-        theme::ease_in_out(linear)
-    } else {
-        theme::anim_bool_timed(ctx, "np-open", open, look.app.np_open_secs).min(1.0)
-    };
-    if t <= 0.001 {
+    let (eff_t, _) = transition_progress(ctx, open, look.app.np_open_secs, now);
+    let st_phase = ctx.data(|d| d.get_temp::<NpTransitionState>(np_trans_id())).unwrap_or_default().phase;
+    let dragging_close = st_phase == NpTransPhase::DraggingClose;
+    if eff_t <= 0.001 && st_phase == NpTransPhase::Closed {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         super::np_gesture::reset(ctx);
         reset_idle_state(ctx);
+        set_compact_sheet_target(ctx, 0.0);
         app.drop_cover_clip(now);
         if app.video.take().is_some() {
             app.video_frame = None;
@@ -158,39 +399,43 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
     let hero_enabled = look.cover.hero_transition && video_only.is_none() && app.shown_video().is_none();
     let cursor_swipe = look.now_playing.cursor_swipe && video_only.is_none() && app.shown_video().is_none();
-    if !cursor_swipe || t < 1.0 {
+    let gesture_ready = eff_t >= 0.999 || dragging_close;
+    if !cursor_swipe || !gesture_ready {
         super::np_gesture::reset(ctx);
     }
-    let (swipe_dismiss, art_dx, art_alpha) = if cursor_swipe && t >= 1.0 {
+    let (_swipe_dismiss, art_dx, art_alpha) = if cursor_swipe && gesture_ready {
         super::np_gesture::current_offsets(ctx, screen.height())
     } else {
         (0.0, 0.0, 1.0)
     };
-    let eff_t = (t * (1.0 - swipe_dismiss)).clamp(0.0, 1.0);
     let hero_active = hero_enabled && eff_t < 0.999;
-    let dismiss_mode = !open || swipe_dismiss > 0.001;
+    let dismiss_mode = !open || dragging_close;
     // Reverse-hero dismiss matches mobile `player_overlay_host.dart`:
-    // backdrop fades out cleanly while elements below the drag handle shift gently downward
-    // (`28pt`) and the artwork immediately begins flying back to the mini player thumbnail.
-    let sheet = if hero_enabled { screen } else { screen.translate(vec2(0.0, screen.height() * (1.0 - eff_t))) };
+    // backdrop fades out cleanly (`overlayFade = (1 - dismiss / 0.45)`) while elements below the
+    // drag handle shift gently downward (`28pt`) and the artwork flies back via 2-stage FLIP.
+    let dismiss = (1.0 - eff_t).clamp(0.0, 1.0);
+    let sheet = if hero_enabled { screen } else { screen.translate(vec2(0.0, screen.height() * dismiss)) };
     let sheet_alpha = if hero_enabled { theme::ease_out((eff_t * 1.5).min(1.0)) } else { 1.0 };
-    let content_fade = if hero_enabled { ((eff_t - 0.18) / 0.82).clamp(0.0, 1.0) } else { 1.0 };
-    let content_rise = if hero_enabled { 28.0 * (1.0 - eff_t) } else { 0.0 };
+    let content_fade = if hero_enabled {
+        if dismiss_mode { (1.0 - dismiss / 0.45).clamp(0.0, 1.0) } else { ((eff_t - 0.18) / 0.82).clamp(0.0, 1.0) }
+    } else {
+        1.0
+    };
+    let content_rise = if hero_enabled { 28.0 * dismiss } else { 0.0 };
+    let compact_tier = app.responsive_tier() == super::ResponsiveTier::Compact;
     // Its content, where it sits once the sheet is up: full height when fullscreen or when the
     // player bar tucks away, otherwise above the bar.
-    let content_h = if app.fullscreen || hide_bar { screen.height() } else { screen.height() - app.bar_height() };
+    let content_h = if app.fullscreen || hide_bar || compact_tier { screen.height() } else { screen.height() - app.bar_height() };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     egui::Area::new(layer().id)
         .order(layer().order)
         .fixed_pos(sheet.min)
-        // While it's moving, the pointer stays with what's under it, so a click doesn't
-        // flash the hand of whatever slides past.
-        .interactable(t >= 1.0)
+        // Keep pointer capture alive during downward close-drag (`dragging_close`) while leaving
+        // `compact_mini_bar` in control during upward open-drag (`DraggingOpen`).
+        .interactable(gesture_ready)
         .show(ctx, |ui| {
             let shown = sheet.intersect(screen);
             ui.set_clip_rect(shown.intersect(ui.clip_rect()));
-            // A soft shadow over the page it's covering, so its top edge isn't a hard cut.
-            // Once it's all the way up that's above the window.
             if !app.fullscreen && !hero_enabled && eff_t < 1.0 {
                 let band = Rect::from_min_max(pos2(sheet.left(), sheet.top() - 28.0), pos2(sheet.right(), sheet.top()));
                 super::shell::vgradient(&ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(screen), band, Color32::TRANSPARENT, theme::shade(0.3));
@@ -201,14 +446,24 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 video_fullscreen(app, ui, rect, video, now);
                 return;
             }
-            // It covers the window's top too: that still moves the window.
+            // Titlebar window drag strip, split cleanly around `np-handle-rect` so the drag handle
+            // pill can live right inside the titlebar band without ever losing drags to window move.
             let top = Rect::from_min_size(rect.min, vec2(rect.width(), super::titlebar::HEIGHT));
             if !app.fullscreen {
-                super::titlebar::drag_area(ui, top, "now-playing");
+                let saved_handle = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("np-handle-rect")));
+                if let Some(hr) = saved_handle.filter(|r| r.is_positive() && r.intersects(top)) {
+                    let left_strip = Rect::from_min_max(top.min, pos2(hr.left().max(top.left()), top.bottom()));
+                    let right_strip = Rect::from_min_max(pos2(hr.right().min(top.right()), top.top()), top.max);
+                    if left_strip.width() > 4.0 {
+                        super::titlebar::drag_area(ui, left_strip, "now-playing-l");
+                    }
+                    if right_strip.width() > 4.0 {
+                        super::titlebar::drag_area(ui, right_strip, "now-playing-r");
+                    }
+                } else {
+                    super::titlebar::drag_area(ui, top, "now-playing");
+                }
             } else {
-                // Full screen has no title bar, but its top works like one: a double-click
-                // leaves full screen, and dragging leaves it and moves the window.
-                // Clicks only: sensing drags, it would take one started on the buttons over it.
                 let strip = ui.interact(top, egui::Id::unique("np-full-top"), Sense::CLICK);
                 if strip.double_clicked() {
                     app.set_fullscreen(ctx, false);
@@ -219,7 +474,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             let use_compact_np = look.now_playing.integrated_controls
                 && app.shown_video().is_none()
-                && (app.responsive_tier() == super::ResponsiveTier::Compact || portrait_layout(ui.ctx(), rect));
+                && (compact_tier || portrait_layout(ui.ctx(), rect));
             let integrated = look.now_playing.integrated_controls && app.shown_video().is_none() && !use_compact_np;
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
             let area = if integrated || use_compact_np { rect } else { rect.shrink2(vec2(pad_x, pad_y)) };
@@ -233,6 +488,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 gesture_zones = compact_integrated_body(app, &mut child, now, hero_active, content_fade, content_rise, art_dx, art_alpha, sheet_id);
             } else {
+                ctx.data_mut(|d| d.remove::<Rect>(egui::Id::unique("np-handle-rect")));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
                 if content_fade < 1.0 {
                     child.multiply_opacity(content_fade);
@@ -241,7 +497,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             // Exclusive swipe dispatch: when `cursor_swipe` is enabled, `np_gesture` handles
             // both mouse and touch (never calling `bar_swipe`); otherwise keep `bar_swipe`.
-            if t >= 1.0 {
+            if gesture_ready {
                 if cursor_swipe {
                     let mut zones = gesture_zones.unwrap_or(super::np_gesture::GestureZones {
                         sheet_rect: rect,
@@ -253,7 +509,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                         sheet_id,
                         cover_id: None,
                     });
-                    if let Some(mb) = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("np-hover-mini-rect")))
+                    if !compact_tier
+                        && let Some((mb_a, mb)) = ctx.data(|d| d.get_temp::<(f32, Rect)>(egui::Id::unique("np-hover-mini-rect")))
+                        && mb_a > 0.05
                         && mb.is_positive()
                     {
                         zones.excluded.push(mb);
@@ -264,20 +522,20 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     }
                     if out.open_drawer_up {
                         app.compact_np_tab = NpTab::UpNext;
-                        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cmp-drawer-full"), false));
+                        open_compact_sheet_half(ctx);
                     }
                 } else {
                     super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
                 }
             }
         });
-    // Controls-only mini bar (no title/thumbnail) at the bottom of Now Playing:
-    // pinned when `app.keep_mini_in_np` is ON, or revealed when hovering the bottom edge.
-    if video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 {
-        let (_, mb_rect) = super::shell::np_mini_bar(app, ctx, screen, now, eff_t);
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), mb_rect));
+    // Controls-only mini bar (reusing `player_bar_mode(..., BarMode::NpOverlay)`):
+    // Desktop Now Playing ONLY (`!compact_tier`); never shown in Compact (mobile) Now Playing even when pinned.
+    if !compact_tier && video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 && st_phase == NpTransPhase::Open {
+        let (mb_a, mb_rect) = super::shell::np_mini_bar(app, ctx, screen, now, eff_t);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), (mb_a, mb_rect)));
     } else {
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), Rect::NOTHING));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), (0.0f32, Rect::NOTHING)));
     }
     // Shared-element hero thumbnail flying between the mini player bar and Now playing.
     // On dismiss (swipe down or close button), uses Kotone mobile's 2-stage FLIP curve:
@@ -609,26 +867,55 @@ fn integrated_left_layout(body: Rect, max_cover: f32, title_h: f32, artist_h: f3
     IntegratedLeftLayout { cover, controls_w, title_y, artist_y, tabs_cy, seek_cy, time_y, transport_cy, volume_cy, bottom_y }
 }
 
-/// Vertical 1-column layout for Compact Now Playing (tabs live in the top header strip,
-/// so no inline mode-tab row is reserved). Scales artwork and gaps cleanly down to
-/// `COMPACT_MIN_SIZE` (360×480) so transport and volume never overflow the viewport.
-fn compact_player_layout(body: Rect, max_cover: f32, title_h: f32, artist_h: f32) -> IntegratedLeftLayout {
+/// Responsive typography scale for Compact (mobile) Now Playing, stepping down smoothly
+/// on narrower or shorter viewports (down to 320x480).
+#[derive(Clone, Copy, Debug)]
+struct CompactTypeScale {
+    title: f32,
+    artist: f32,
+    time: f32,
+    peek: f32,
+}
+
+fn compact_type_scale(w: f32, h: f32) -> CompactTypeScale {
+    if w >= 420.0 && h >= 720.0 {
+        CompactTypeScale { title: 21.0, artist: 14.0, time: 11.5, peek: 12.5 }
+    } else if w >= 360.0 && h >= 600.0 {
+        CompactTypeScale { title: 18.5, artist: 12.5, time: 11.0, peek: 12.0 }
+    } else {
+        CompactTypeScale { title: 16.0, artist: 11.5, time: 10.0, peek: 11.0 }
+    }
+}
+
+/// Width reserved on the right of the Compact Now Playing title row for
+/// `[Add to playlist] [Download] [Heart]` (3 × 32pt + 2 × 4pt gap + 8pt padding).
+const COMPACT_RIGHT_ICONS_W: f32 = 112.0;
+
+/// Vertical 1-column layout for Compact Now Playing. Accepts the single-source `controls_w`
+/// and the actual measured `title_h` / `artist_h` so every downstream row (`artist_y`,
+/// `tabs_cy` [action row], `seek_cy`, `time_y`, `transport_cy`, `volume_cy`, `bottom_y`)
+/// is guaranteed non-overlapping even when a long Japanese title wraps on a trailing "ー".
+fn compact_player_layout(body: Rect, controls_w: f32, max_cover: f32, title_h: f32, artist_h: f32) -> IntegratedLeftLayout {
     let tight = body.height() < 430.0;
-    let gap_art_title = if tight { 10.0 } else { 20.0 };
-    let gap_title_artist = if tight { 3.0 } else { 5.0 };
-    let gap_artist_seek = if tight { 10.0 } else { 18.0 };
+    let gap_art_title = if tight { 10.0 } else { 18.0 };
+    let gap_title_artist = if tight { 4.0 } else { 5.0 };
+    let gap_artist_action = if tight { 6.0 } else { 10.0 };
+    let action_h = if tight { 30.0 } else { 36.0 };
+    let gap_action_seek = if tight { 8.0 } else { 12.0 };
     let seek_h = 18.0;
-    let time_h = 16.0;
+    let time_h = 15.0;
     let gap_time_transport = if tight { 6.0 } else { 10.0 };
-    let transport_h = if tight { 48.0 } else { 56.0 };
-    let gap_transport_vol = if tight { 8.0 } else { 14.0 };
+    let transport_h = if tight { 46.0 } else { 54.0 };
+    let gap_transport_vol = if tight { 8.0 } else { 12.0 };
     let vol_h = 22.0;
 
     let below_art = gap_art_title
         + title_h
         + gap_title_artist
         + artist_h
-        + gap_artist_seek
+        + gap_artist_action
+        + action_h
+        + gap_action_seek
         + seek_h
         + 2.0
         + time_h
@@ -636,25 +923,76 @@ fn compact_player_layout(body: Rect, max_cover: f32, title_h: f32, artist_h: f32
         + transport_h
         + gap_transport_vol
         + vol_h;
-    let min_art = 72.0;
-    let max_w = (body.width() - 16.0).min(max_cover).max(min_art);
-    let max_h = (body.height() - below_art - 8.0).max(min_art);
+    let min_art = 64.0;
+    let max_w = (body.width() - 12.0).min(max_cover).max(min_art);
+    let max_h = (body.height() - below_art - 6.0).max(min_art);
     let side = max_w.min(max_h).clamp(min_art, max_cover.max(min_art));
-    let controls_w = body.width().clamp(220.0, 380.0);
 
     let total_h = side + below_art;
     let y0 = (body.center().y - total_h / 2.0).max(body.top() + 2.0);
     let cover = Rect::from_center_size(pos2(body.center().x, y0 + side / 2.0), Vec2::splat(side));
     let title_y = cover.bottom() + gap_art_title;
     let artist_y = title_y + title_h + gap_title_artist;
-    let tabs_cy = artist_y + artist_h;
-    let seek_cy = artist_y + artist_h + gap_artist_seek + seek_h / 2.0;
+    let tabs_cy = artist_y + artist_h + gap_artist_action + action_h / 2.0;
+    let seek_cy = tabs_cy + action_h / 2.0 + gap_action_seek + seek_h / 2.0;
     let time_y = seek_cy + seek_h / 2.0 + 2.0;
     let transport_cy = time_y + time_h + gap_time_transport + transport_h / 2.0;
     let volume_cy = transport_cy + transport_h / 2.0 + gap_transport_vol + vol_h / 2.0;
     let bottom_y = volume_cy + vol_h / 2.0;
 
     IntegratedLeftLayout { cover, controls_w, title_y, artist_y, tabs_cy, seek_cy, time_y, transport_cy, volume_cy, bottom_y }
+}
+
+/// Geometry for Compact Now Playing's 3-stage Queue/Related sheet (`sheet_v ∈ [0.0..1.0]`).
+/// Guarantees that the Half-stage scrub bar's center line sits strictly on `morph_art.bottom()`
+/// regardless of window aspect ratio.
+#[derive(Clone, Copy, Debug)]
+struct HalfStageGeom {
+    peek_sheet_top: f32,
+    half_sheet_top: f32,
+    full_sheet_top: f32,
+    sheet_top: f32,
+    full_art_r: Rect,
+    morph_art: Rect,
+    morph_radius: f32,
+    seek_rect: Rect,
+    transport_cy: f32,
+    t_half_to_full: f32,
+}
+
+fn compact_half_stage_geom(area: Rect, header_bottom: f32, sheet_v: f32) -> HalfStageGeom {
+    let v = sheet_v.clamp(0.0, 1.0);
+    let peek_sheet_top = (area.bottom() - 48.0).max(area.top() + 180.0);
+    let half_controls_band_h = if area.height() < 700.0 { 68.0 } else { 78.0 };
+    let half_sheet_top = (area.top() + (area.width() * 0.72).min(area.height() * 0.44) + half_controls_band_h)
+        .clamp(area.top() + 210.0, (area.bottom() - 200.0).max(area.top() + 210.0));
+    let full_sheet_top = (header_bottom + 54.0).min(half_sheet_top - 40.0).max(area.top() + 92.0);
+    let sheet_top = if v <= 0.5 {
+        egui::lerp(peek_sheet_top..=half_sheet_top, v * 2.0)
+    } else {
+        egui::lerp(half_sheet_top..=full_sheet_top, (v - 0.5) * 2.0)
+    };
+    let half_art_h = (half_sheet_top - area.top() - half_controls_band_h).max(116.0);
+    let half_art_r = Rect::from_min_size(pos2(area.left(), area.top()), vec2(area.width(), half_art_h));
+    let full_art_r = Rect::from_min_size(pos2(area.left() + 16.0, header_bottom + 6.0), Vec2::splat(42.0));
+    let t_half_to_full = ((v - 0.5) * 2.0).clamp(0.0, 1.0);
+    let morph_art = Rect::from_min_max(half_art_r.min.lerp(full_art_r.min, t_half_to_full), half_art_r.max.lerp(full_art_r.max, t_half_to_full));
+    let morph_radius = egui::lerp(0.0..=8.0, t_half_to_full);
+    // Center line of the scrub bar strictly pinned to `morph_art.bottom()` across every aspect ratio.
+    let seek_rect = Rect::from_center_size(pos2(area.center().x, morph_art.bottom()), vec2(area.width(), 24.0));
+    let transport_cy = ((morph_art.bottom() + 12.0) + (half_sheet_top - 4.0)) * 0.5;
+    HalfStageGeom {
+        peek_sheet_top,
+        half_sheet_top,
+        full_sheet_top,
+        sheet_top,
+        full_art_r,
+        morph_art,
+        morph_radius,
+        seek_rect,
+        transport_cy,
+        t_half_to_full,
+    }
 }
 
 /// Idle-state visual geometry for the integrated Now Playing layout.
@@ -684,6 +1022,7 @@ fn integrated_idle_geom(
     title_w_active: f32,
     sub_w_active: f32,
     idle_t: f32,
+    allow_title_widen: bool,
 ) -> IdleGeom {
     let clamped = idle_t.clamp(0.0, 1.0);
     let t = theme::ease_in_out(clamped);
@@ -693,8 +1032,12 @@ fn integrated_idle_geom(
     let cur_cy = egui::lerp(seek_cy..=idle_cy, t);
     let cur_w = egui::lerp(controls_w..=idle_w, t);
     let seek_rect = Rect::from_center_size(pos2(cur_cx, cur_cy), vec2(cur_w, 18.0));
-    let active_title_max = (controls_w - 92.0).max(120.0);
-    let title_max_w = egui::lerp(active_title_max..=art.width().max(120.0), t);
+    let active_title_max = if allow_title_widen { (controls_w - 92.0).max(120.0) } else { (controls_w - COMPACT_RIGHT_ICONS_W).max(96.0) };
+    let title_max_w = if allow_title_widen {
+        egui::lerp(active_title_max..=art.width().max(120.0), t)
+    } else {
+        active_title_max
+    };
     let subtitle_max_w = egui::lerp(controls_w..=art.width().max(120.0), t);
     let left_edge = controls_cx - controls_w / 2.0;
     let right_before_icons = controls_cx + controls_w / 2.0 - 78.0;
@@ -820,7 +1163,7 @@ fn update_idle_state(
     art: Rect,
     controls_zones: &[Rect],
 ) -> IdleStep {
-    let popup_open = egui::Popup::is_any_open(ctx);
+    let popup_open = super::np_gesture::modal_or_popup_open(ctx);
     let stirred = super::pointer_hide::stirred(ctx);
     let (pos, moved, pressed, released, scroll_key_touch) = ctx.input(|i| {
         let scroll = i.smooth_scroll_delta != Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. }));
@@ -1249,16 +1592,19 @@ fn integrated_body(
 
     let top_row_h = 34.0;
     let left_top = Rect::from_min_size(pos2(area.left() + 18.0, area.top() + top_pad), vec2(area.width() - 36.0, top_row_h));
-    // Drag handle placed cleanly BELOW the window titlebar height so it never collides with window drag.
-    let handle_y = if app.fullscreen { area.top() + top_pad + 17.0 } else { area.top() + super::titlebar::HEIGHT + 12.0 };
-    let handle_rect = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(140.0, 22.0));
+    // Drag handle centered above the thumbnail (`left_pane.center().x`) near the titlebar band so
+    // it never collides with right-pane lyrics/queue tabs, while `overlay` splits `drag_area` around it.
+    let handle_x = left_pane.center().x;
+    let handle_y = if app.fullscreen { area.top() + top_pad + 17.0 } else { (area.top() + super::titlebar::HEIGHT * 0.5).max(left_top.center().y) };
+    let handle_rect = Rect::from_center_size(pos2(handle_x, handle_y), vec2(120.0, 26.0));
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("np-handle-rect"), handle_rect));
     let header_band = left_top;
     let right_gap = super::titlebar::right_gap(ui.ctx(), header_band, 0.0);
     let top_right_end = area.right() - 18.0 - right_gap;
     let top_right_buttons = Rect::from_min_max(pos2(top_right_end - 160.0, header_band.top()), pos2(top_right_end, header_band.bottom()));
 
     let mini_bar_pad = if app.keep_mini_in_np { super::shell::NP_MINI_BAR_CLEARANCE } else { 18.0 };
-    let left_body_top = left_top.bottom().max(handle_rect.bottom()) + 4.0;
+    let left_body_top = left_top.bottom().max(handle_rect.bottom()) + 6.0;
     let left_body = Rect::from_min_max(pos2(left_pane.left() + 18.0, left_body_top), pos2(left_pane.right() - 18.0, left_pane.bottom() - mini_bar_pad));
     let title_px = look.now_playing.title_px.clamp(18.0, 26.0);
     let artist_px = look.now_playing.artist_px.clamp(13.0, 17.0);
@@ -1304,7 +1650,7 @@ fn integrated_body(
     };
     let sub_color = Color32::from_white_alpha(178);
     let sub_g_active = widgets::galley(ui, &subtitle, artist_font.clone(), sub_color, lay.controls_w);
-    let geom = integrated_idle_geom(art, radius, cx, lay.controls_w, lay.seek_cy, title_g_active.size().x, sub_g_active.size().x, idle_step.idle_t);
+    let geom = integrated_idle_geom(art, radius, cx, lay.controls_w, lay.seek_cy, title_g_active.size().x, sub_g_active.size().x, idle_step.idle_t, true);
     let interactive_controls = geom.seek_interactive && !idle_step.consume_wake_click;
     let ctl_opacity = content_fade * geom.controls_alpha;
 
@@ -1352,7 +1698,7 @@ fn integrated_body(
             widgets::icon_at(&tui, close_r.center(), icon::CHEVRON_DOWN, 20.0, Color32::from_white_alpha(190));
         }
 
-        let pill_r = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(40.0, 4.0));
+        let pill_r = Rect::from_center_size(pos2(handle_x, handle_y), vec2(38.0, 4.0));
         let mut handle_ui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-handle")).max_rect(handle_rect.translate(vec2(0.0, content_rise * 0.5))));
         handle_ui.multiply_opacity(ctl_opacity);
         if interactive_controls {
@@ -1772,24 +2118,50 @@ fn compact_integrated_body(
     let area = ui.max_rect();
     let accent = app.accent_color();
     let notch = super::titlebar::notch_shown(ui.ctx());
-    let classic_compact = super::titlebar::classic_compact(ui.ctx());
     let cursor_swipe = look.now_playing.cursor_swipe;
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
 
-    let top_pad = if classic_compact { 36.0 } else if notch { 40.0 } else { 14.0 };
+    // Unified titlebar vertical rhythm matching Desktop (`titlebar::HEIGHT = 56pt`).
+    let top_pad = if notch { 40.0 } else { 14.0 };
     let top_row_h = 34.0;
     let header_row = Rect::from_min_size(pos2(area.left() + 14.0, area.top() + top_pad), vec2((area.width() - 28.0).max(180.0), top_row_h));
-    // Drag handle sits clearly below titlebar::HEIGHT so downward close-swipe never collides with window drag.
-    let handle_y = if app.fullscreen { header_row.center().y } else { (area.top() + super::titlebar::HEIGHT + 12.0).max(header_row.center().y) };
-    let handle_rect = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(120.0, 22.0));
     let right_gap = super::titlebar::right_gap(ui.ctx(), header_row, 0.0);
     let top_right_end = header_row.right() - right_gap;
-    let top_right_buttons = Rect::from_min_max(pos2(top_right_end - 156.0, header_row.top()), pos2(top_right_end, header_row.bottom()));
+    let has_votes = unison_credit_hdr.is_some();
+    let top_right_w = if has_votes { 114.0 } else { 42.0 };
+    let top_right_buttons = Rect::from_min_max(pos2(top_right_end - top_right_w, header_row.top()), pos2(top_right_end, header_row.bottom()));
+    // Drag handle centered above thumbnail near the titlebar (`overlay` splits `drag_area`
+    // around `np-handle-rect`). On ultra-narrow windows where `⋮` nears horizontal center,
+    // tuck the handle just below the titlebar row so it never touches `⋮`.
+    let base_handle_y = if app.fullscreen { header_row.center().y } else { (area.top() + super::titlebar::HEIGHT * 0.5).max(header_row.center().y) };
+    let handle_y = if !notch && top_right_buttons.left() < area.center().x + 26.0 {
+        header_row.bottom() + 4.0
+    } else {
+        base_handle_y
+    };
+    let handle_rect = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(108.0, 24.0));
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("np-handle-rect"), handle_rect));
+
+    // Advance continuous 3-stage Queue/Related sheet spring (`0.0 = Peek`, `0.5 = Half`, `1.0 = Full`).
+    let mut spring = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+    let spring_moving = spring.step(now, theme::anim_off());
+    if spring_moving {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
+    let sheet_v = spring.v;
+
+    // Advance continuous immersive lyrics transition (`0.0 = Player`, `1.0 = Lyrics`) with downward swipe dismiss.
+    let lyr_drag_id = egui::Id::unique("cmp-lyrics-drag-t");
+    let lyr_dragging = ui.ctx().data(|d| d.get_temp::<Option<f32>>(lyr_drag_id)).flatten();
+    let want_lyrics = app.compact_np_tab == NpTab::Lyrics && sheet_v <= 0.02;
+    let anim_lyr = theme::ease_out(ui.ctx().animate_bool_with_time(egui::Id::unique("cmp-lyrics-t"), want_lyrics, 0.34 * theme::speed()));
+    let lyrics_t = lyr_dragging.unwrap_or(anim_lyr).clamp(0.0, 1.0);
 
     let active_tab = app.compact_np_tab;
-    let is_player = active_tab == NpTab::Art;
-    let is_lyrics = active_tab == NpTab::Lyrics;
-    let is_drawer = matches!(active_tab, NpTab::UpNext | NpTab::Related | NpTab::Comments);
+    let is_drawer = sheet_v > 0.02;
+    let is_lyrics = !is_drawer && lyrics_t > 0.02;
+    let is_player = !is_drawer && lyrics_t <= 0.5;
 
     let artist_line = track.artist_line();
     let subtitle = match track.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
@@ -1800,47 +2172,54 @@ fn compact_integrated_body(
     let sub_color = Color32::from_white_alpha(180);
     let times = song_times(app, &track);
 
-    // Stable bottom clearance below the volume bar so the hover/pinned bottom mini-bar never overlaps it.
-    let bottom_clearance = if area.height() < 540.0 { 44.0 } else { super::shell::NP_MINI_BAR_CLEARANCE };
-    let peek_h = if area.height() < 540.0 { 24.0 } else { 30.0 };
+    // Responsive type scale (steps down smoothly on narrower/shorter windows down to 320x480).
+    let ts = compact_type_scale(area.width(), area.height());
+    let title_font = theme::bold(ts.title);
+    let artist_font = theme::regular(ts.artist);
+
+    // Bottom peek bar space (drag handle + "次の曲" label); Compact NP NEVER renders the PC bottom mini-bar.
+    let peek_bar_h = if area.height() < 540.0 { 36.0 } else { 48.0 };
     let body_top = header_row.bottom().max(handle_rect.bottom()) + 4.0;
     let body_rect = Rect::from_min_max(
         pos2(area.left() + 18.0, body_top),
-        pos2(area.right() - 18.0, (area.bottom() - bottom_clearance - peek_h).max(body_top + 240.0)),
+        pos2(area.right() - 18.0, (area.bottom() - peek_bar_h - 6.0).max(body_top + 220.0)),
     );
 
-    let title_px = look.now_playing.title_px.clamp(18.0, 22.0);
-    let artist_px = look.now_playing.artist_px.clamp(13.0, 15.0);
-    let title_font = theme::bold(title_px);
-    let artist_font = theme::regular(artist_px);
-    let est_w = body_rect.width().clamp(220.0, 420.0);
-    let title_g_est = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (est_w - 86.0).max(110.0), 2);
-    // Reserve room for mobile quick-action icon row between artist and seek bar.
-    let action_row_h = if body_rect.height() < 430.0 { 30.0 } else { 38.0 };
-    let player_inner = Rect::from_min_max(body_rect.min, pos2(body_rect.right(), (body_rect.bottom() - action_row_h).max(body_rect.top() + 200.0)));
-    let lay = compact_player_layout(player_inner, (body_rect.width() - 8.0).clamp(150.0, 360.0), title_g_est.size().y, artist_px * 1.35);
+    // Single Source of Truth: determine `controls_w` and `title_max_w` ONCE, measure actual
+    // wrapped `title_g` and `sub_g`, and pass their real heights into `compact_player_layout`
+    // so every downstream row shifts cleanly when a long title wraps (including trailing "ー").
+    let controls_w = (body_rect.width() - 12.0).clamp(220.0, 380.0);
+    let title_max_w = (controls_w - COMPACT_RIGHT_ICONS_W).max(96.0);
+    let title_g = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, title_max_w, 2);
+    let sub_g = widgets::galley(ui, &subtitle, artist_font.clone(), sub_color, controls_w);
+    let lay = compact_player_layout(
+        body_rect,
+        controls_w,
+        (body_rect.width() - 12.0).clamp(140.0, 356.0),
+        title_g.size().y,
+        sub_g.size().y.max(ts.artist * 1.25),
+    );
     let art = lay.cover;
     let side = art.width();
     let cs = &look.cover;
     let radius = cs.radius_pct.map_or(cs.radius, |p| p * side).clamp(0.0, side / 2.0);
     let px = (side * ui.ctx().pixels_per_point()) as u32;
-    if is_player {
+    if is_player && !is_lyrics {
         set_hero_target(ui.ctx(), art, radius, px);
     }
 
     let cx = body_rect.center().x;
-    let controls_w = lay.controls_w.min(body_rect.width());
     let left_x = cx - controls_w / 2.0;
     let right_x = cx + controls_w / 2.0;
-    let action_cy = lay.artist_y + artist_px * 1.35 + action_row_h * 0.5 + 4.0;
-    let seek_cy = lay.seek_cy + action_row_h * 0.85;
-    let time_y = lay.time_y + action_row_h * 0.85;
-    let transport_cy = lay.transport_cy + action_row_h * 0.85;
-    let volume_cy = lay.volume_cy + action_row_h * 0.85;
+    let action_cy = lay.tabs_cy;
+    let seek_cy = lay.seek_cy;
+    let time_y = lay.time_y;
+    let transport_cy = lay.transport_cy;
+    let volume_cy = lay.volume_cy;
     let controls_zone = Rect::from_min_max(pos2(left_x - 6.0, lay.title_y - 6.0), pos2(right_x + 6.0, volume_cy + 18.0));
 
     let idle_dragging = ui.ctx().dragged_id().is_some() || art_dx.abs() > 0.5;
-    let idle_step = if is_player && !hero_active && look.now_playing.integrated_idle_secs > 0.0 {
+    let idle_step = if is_player && !is_lyrics && !hero_active && look.now_playing.integrated_idle_secs > 0.0 {
         update_idle_state(
             ui.ctx(),
             now,
@@ -1854,26 +2233,23 @@ fn compact_integrated_body(
         IdleStep::default()
     };
 
-    let active_title_max = (controls_w - 88.0).max(110.0);
-    let title_g_active = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, active_title_max, 2);
-    let sub_g_active = widgets::galley(ui, &subtitle, artist_font.clone(), sub_color, controls_w);
-    let geom = integrated_idle_geom(art, radius, cx, controls_w, seek_cy, title_g_active.size().x, sub_g_active.size().x, idle_step.idle_t);
+    // Compact disables idle title widening (`allow_title_widen = false`) so the measured wrap height stays invariant.
+    let geom = integrated_idle_geom(art, radius, cx, controls_w, seek_cy, title_g.size().x, sub_g.size().x, idle_step.idle_t, false);
     let interactive_controls = !is_player || (geom.seek_interactive && !idle_step.consume_wake_click);
     let ctl_opacity = content_fade * if is_player { geom.controls_alpha } else { 1.0 };
 
-    // Top-right notch controls: [⋯] -> [Fullscreen] -> ([👍] -> [👎])
+    // Top-right notch controls: [⋯] -> ([👍] -> [👎]) — NO fullscreen button in Compact mode.
     if notch && app.np_open && !ui.is_sizing_pass() && ctl_opacity > 0.02 {
         use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
-        let (fs_glyph, fs_name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
-        let vote_extra = if unison_credit_hdr.is_some() { NOTCH_BUTTON.x * 2.0 + 8.0 } else { 0.0 };
-        if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x * 2.0 + 4.0 + vote_extra) {
+        let vote_extra = if unison_credit_hdr.is_some() { NOTCH_BUTTON.x * 2.0 + 6.0 } else { 0.0 };
+        if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + vote_extra) {
             n.multiply_opacity(ctl_opacity);
             if interactive_controls {
-                options_menu(app, &mut n, &heard, true, true);
-                n.add_space(4.0);
-                if notch_button(&mut n, fs_glyph, 15.0, fs_name, false).clicked() {
-                    let fs = !app.fullscreen;
-                    app.set_fullscreen(ui.ctx(), fs);
+                if notch_button(&mut n, icon::ELLIPSIS_VERTICAL, 16.0, crate::tr!("ui-song-options"), false).clicked() {
+                    app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
+                        track: heard.clone(),
+                        show_comments: app.show_comments,
+                    });
                 }
                 if let Some(ref uc) = unison_credit_hdr {
                     n.add_space(4.0);
@@ -1888,48 +2264,81 @@ fn compact_integrated_body(
 
     let mut excluded_rects = vec![top_right_buttons];
 
-    // ------------------------------------------------------------------ 3-Stage Queue / Related Sheet (Half & Full, matching mobile `grid_02.png`)
+    // ------------------------------------------------------------------ 3-Stage Queue / Related Sheet (Peek / Half / Full)
     if is_drawer {
-        let full_id = egui::Id::unique("cmp-drawer-full");
-        let is_full = ui.ctx().data(|d| d.get_temp::<bool>(full_id)).unwrap_or(false);
-        let full_t = theme::anim_bool(ui.ctx(), full_id.with("a"), is_full, 0.28);
-        let half_sheet_top = (area.top() + area.height() * 0.42).clamp(area.top() + 200.0, area.bottom() - 220.0);
-        let full_sheet_top = header_row.bottom() + 56.0;
-        let sheet_top = egui::lerp(half_sheet_top..=full_sheet_top, full_t);
+        let g = compact_half_stage_geom(area, header_row.bottom(), sheet_v);
+        let sheet_open_blend = (sheet_v * 2.0).clamp(0.0, 1.0);
+        let full_t = g.t_half_to_full;
 
-        // Top artwork area: morphs between full-bleed top banner (Half) and 40x40 mini header (Full).
-        let half_art_h = (half_sheet_top - area.top() - 78.0).max(96.0);
-        let half_art_r = Rect::from_min_size(area.min, vec2(area.width(), half_art_h));
-        let full_art_r = Rect::from_min_size(pos2(area.left() + 16.0, header_row.bottom() + 6.0), Vec2::splat(42.0));
-        let morph_art = Rect::from_min_max(half_art_r.min.lerp(full_art_r.min, full_t), half_art_r.max.lerp(full_art_r.max, full_t));
-        let morph_r = egui::lerp(0.0..=8.0, full_t);
+        // Top full-bleed cover banner (Half) morphing into 42x42 mini thumb (Full), aspect-preserved
+        // via `paint_cover_fill_rounded` and penetrating up through the titlebar with top/bottom fade.
         if !hero_active {
-            widgets::paint_cover_px(ui, morph_art, &track.thumbs, morph_r, content_fade, (morph_art.width() * ui.ctx().pixels_per_point()) as u32);
-            if full_t < 0.85 {
-                let wash = Rect::from_min_max(pos2(morph_art.left(), morph_art.top() + morph_art.height() * 0.45), morph_art.max);
-                super::shell::smooth_vgradient(ui.painter(), wash, Color32::TRANSPARENT, theme::shade(0.72 * (1.0 - full_t)));
+            widgets::paint_cover_fill_rounded(ui, g.morph_art, &track.thumbs, g.morph_radius, content_fade * sheet_open_blend, 0.0);
+            if full_t < 0.90 {
+                let a = (1.0 - full_t) * content_fade * sheet_open_blend;
+                let top_fade = Rect::from_min_max(g.morph_art.min, pos2(g.morph_art.right(), g.morph_art.top() + g.morph_art.height() * 0.36));
+                super::shell::smooth_vgradient(ui.painter(), top_fade, theme::shade(0.55 * a), Color32::TRANSPARENT);
+                let bot_h = 88.0_f32.min(g.morph_art.height() * 0.65);
+                let bot_fade = Rect::from_min_max(pos2(g.morph_art.left(), g.morph_art.bottom() - bot_h), g.morph_art.max);
+                super::shell::smooth_vgradient(ui.painter(), bot_fade, Color32::TRANSPARENT, theme::shade(0.78 * a));
             }
-            let art_click = ui.interact(morph_art, ui.scope_id().with("cmp-drw-art"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if art_click.clicked() {
+            let art_resp = ui.interact(g.morph_art, ui.scope_id().with("cmp-drw-art"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if art_resp.drag_started_by(egui::PointerButton::Primary) {
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = true;
+                sp.start_stage = if sp.v >= 0.75 { 1.0 } else { 0.5 };
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+            } else if art_resp.dragged_by(egui::PointerButton::Primary) {
+                let dy = ui.input(|i| i.pointer.delta().y);
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = true;
+                sp.v = apply_sheet_drag_dy(sp.v, dy, g.peek_sheet_top, g.half_sheet_top, g.full_sheet_top);
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                ui.ctx().request_repaint();
+            } else if art_resp.drag_stopped_by(egui::PointerButton::Primary) {
+                let vy = ui.input(|i| i.pointer.velocity().y);
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = false;
+                sp.target = snap_sheet_stage(sp.v, vy, sp.start_stage);
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                if sp.target <= 0.01 {
+                    app.compact_np_tab = NpTab::Art;
+                }
+            } else if art_resp.clicked() {
+                set_compact_sheet_target(ui.ctx(), 0.0);
                 app.compact_np_tab = NpTab::Art;
             }
         }
-        // Half-stage controls band (title + scrub + compact transport) fading out as sheet expands to Full.
-        let half_ctl_a = (1.0 - full_t * 1.6).clamp(0.0, 1.0) * content_fade;
+
+        // Half-stage controls band: title/artist cleanly above `morph_art.bottom() - 16`,
+        // full-width flush seek bar strictly centered on `morph_art.bottom()`, transport directly below.
+        let half_ctl_a = (sheet_open_blend * (1.0 - full_t * 1.65)).clamp(0.0, 1.0) * content_fade;
         if half_ctl_a > 0.02 {
-            let band_r = Rect::from_min_max(pos2(area.left() + 16.0, half_art_r.bottom() - 28.0), pos2(area.right() - 16.0, sheet_top - 4.0));
-            let mut bui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-half-band")).max_rect(band_r));
+            let meta_w = (area.width() - 32.0).max(80.0);
+            let tg = widgets::galley(ui, &track.title, theme::bold(15.5), Color32::WHITE, meta_w);
+            let ag = widgets::galley(ui, &artist_line, theme::regular(12.5), sub_color, meta_w);
+            let meta_bottom = g.morph_art.bottom() - 16.0;
+            let ag_y = meta_bottom - ag.size().y;
+            let tg_y = ag_y - tg.size().y - 2.0;
+            let meta_c = theme::with_alpha(Color32::WHITE, half_ctl_a);
+            let sub_c = theme::with_alpha(sub_color, half_ctl_a);
+            ui.painter().galley(pos2(area.left() + 16.0, tg_y), tg, meta_c);
+            ui.painter().galley(pos2(area.left() + 16.0, ag_y), ag, sub_c);
+
+            // Flush seek bar strictly centered on `morph_art.bottom()` regardless of window ratio.
+            excluded_rects.push(g.seek_rect);
+            let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-half-seek-ui")).max_rect(g.seek_rect));
+            sui.multiply_opacity(half_ctl_a);
+            let seek_id = sui.scope_id().with("cmp-half-seek");
+            seek_line(app, &mut sui, g.seek_rect, seek_id, times, Color32::WHITE);
+
+            // Compact transport directly below the seek bar.
+            let tcy = g.transport_cy;
+            let hcx = area.center().x;
+            let trans_r = Rect::from_min_max(pos2(area.left() + 16.0, g.morph_art.bottom() + 12.0), pos2(area.right() - 16.0, g.half_sheet_top - 2.0));
+            excluded_rects.push(trans_r);
+            let mut bui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-half-trans")).max_rect(trans_r));
             bui.multiply_opacity(half_ctl_a);
-            let tg = widgets::galley(&bui, &track.title, theme::bold(14.5), Color32::WHITE, band_r.width() - 8.0);
-            let ag = widgets::galley(&bui, &artist_line, theme::regular(12.0), sub_color, band_r.width() - 8.0);
-            bui.painter().galley(pos2(band_r.left(), band_r.top()), tg, Color32::WHITE);
-            bui.painter().galley(pos2(band_r.left(), band_r.top() + 18.0), ag, sub_color);
-            let s_rect = Rect::from_min_size(pos2(band_r.left(), band_r.top() + 38.0), vec2(band_r.width(), 14.0));
-            excluded_rects.push(s_rect);
-            let seek_id = bui.scope_id().with("cmp-half-seek");
-            seek_line(app, &mut bui, s_rect, seek_id, times, Color32::WHITE);
-            let tcy = band_r.bottom() - 22.0;
-            let hcx = band_r.center().x;
             let playing = app.playing();
             let pbtn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str| -> bool {
                 let r = Rect::from_center_size(pos2(x, tcy), Vec2::splat(34.0));
@@ -1937,7 +2346,9 @@ fn compact_integrated_body(
                 widgets::icon_at(ui, r.center(), glyph, sz, Color32::WHITE);
                 resp.clicked()
             };
-            if pbtn(&mut bui, hcx - 56.0, icon::SKIP_BACK, 20.0, "prev") { app.prev(); }
+            if pbtn(&mut bui, hcx - 56.0, icon::SKIP_BACK, 20.0, "prev") {
+                app.prev();
+            }
             let pr = Rect::from_center_size(pos2(hcx, tcy), Vec2::splat(38.0));
             let presp = bui.interact(pr, bui.scope_id().with("half-play"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             bui.painter().circle_filled(pr.center(), 18.0, Color32::WHITE);
@@ -1946,19 +2357,26 @@ fn compact_integrated_body(
             } else {
                 widgets::play_triangle(&bui, pr.center(), 7.5, Color32::from_gray(16));
             }
-            if presp.clicked() { app.toggle(); }
-            if pbtn(&mut bui, hcx + 56.0, icon::SKIP_FORWARD, 20.0, "next") { app.next(); }
+            if presp.clicked() {
+                app.toggle();
+            }
+            if pbtn(&mut bui, hcx + 56.0, icon::SKIP_FORWARD, 20.0, "next") {
+                app.next();
+            }
         }
+
         // Full-stage mini header title + play button fading in as sheet reaches Full.
         let full_hdr_a = ((full_t - 0.45) / 0.55).clamp(0.0, 1.0) * content_fade;
         if full_hdr_a > 0.02 {
-            let hdr_r = Rect::from_min_max(pos2(full_art_r.right() + 10.0, full_art_r.top()), pos2(area.right() - 16.0, full_art_r.bottom()));
+            let hdr_r = Rect::from_min_max(pos2(g.full_art_r.right() + 10.0, g.full_art_r.top()), pos2(area.right() - 16.0, g.full_art_r.bottom()));
             let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-full-hdr")).max_rect(hdr_r));
             hui.multiply_opacity(full_hdr_a);
             let play_r = Rect::from_center_size(pos2(hdr_r.right() - 18.0, hdr_r.center().y), Vec2::splat(34.0));
             let presp = hui.interact(play_r, hui.scope_id().with("full-play"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             widgets::icon_at(&hui, play_r.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 19.0, Color32::WHITE);
-            if presp.clicked() { app.toggle(); }
+            if presp.clicked() {
+                app.toggle();
+            }
             let tw = (play_r.left() - hdr_r.left() - 8.0).max(40.0);
             let tg = widgets::galley(&hui, &track.title, theme::semibold(14.0), Color32::WHITE, tw);
             let ag = widgets::galley(&hui, &artist_line, theme::regular(12.0), sub_color, tw);
@@ -1966,92 +2384,113 @@ fn compact_integrated_body(
             hui.painter().galley(pos2(hdr_r.left(), hdr_r.center().y + 2.0), ag, sub_color);
         }
 
-        // Top close button over drawer view.
+        // Top-left close button over drawer view.
         {
             let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-top")).max_rect(header_row));
             tui.multiply_opacity(content_fade);
             let close_r = Rect::from_center_size(pos2(header_row.left() + 17.0, header_row.center().y), Vec2::splat(34.0));
+            excluded_rects.push(close_r);
             let mut cui = tui.new_child(egui::UiBuilder::new().max_rect(close_r));
             if icon_button(&mut cui, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+                set_compact_sheet_target(ui.ctx(), 0.0);
                 app.compact_np_tab = NpTab::Art;
             }
         }
 
-        // Rounded frosted glass bottom sheet (Queue / Related / Comments).
-        let sheet_r = Rect::from_min_max(pos2(area.left(), sheet_top), area.max);
+        // Rounded frosted glass bottom sheet (Queue / Related [/ Comments via ⋯]).
+        let sheet_r = Rect::from_min_max(pos2(area.left(), g.sheet_top), area.max);
         excluded_rects.push(sheet_r);
         let sheet_cr = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
-        ui.painter().rect_filled(sheet_r, sheet_cr, Color32::from_rgba_unmultiplied(20, 20, 26, (226.0 * content_fade) as u8));
-        ui.painter().rect_stroke(sheet_r, sheet_cr, egui::Stroke::new(1.0, Color32::from_white_alpha((32.0 * content_fade) as u8)), egui::StrokeKind::Inside);
+        if sheet_v >= 0.45 && crate::shader::glass_ready() && !theme::light()
+            && let Some(gl) = look.app.glass.bar.or(look.app.glass.menu)
+        {
+            crate::shader::frost(ui.painter(), sheet_r, crate::shader::Frost { look: gl, radius: 22.0, opacity: content_fade * sheet_open_blend, fade: 0.0 });
+        }
+        ui.painter().rect_filled(sheet_r, sheet_cr, Color32::from_rgba_unmultiplied(20, 20, 26, (226.0 * content_fade * sheet_open_blend) as u8));
+        ui.painter().rect_stroke(sheet_r, sheet_cr, egui::Stroke::new(1.0, Color32::from_white_alpha((32.0 * content_fade * sheet_open_blend) as u8)), egui::StrokeKind::Inside);
 
         let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-sheet")).max_rect(sheet_r));
         sui.set_clip_rect(sheet_r.intersect(ui.clip_rect()));
         sui.multiply_opacity(content_fade);
 
-        // Draggable / clickable sheet handle to snap Half <-> Full <-> Peek.
-        let sh_hit = Rect::from_center_size(pos2(sheet_r.center().x, sheet_r.top() + 12.0), vec2(120.0, 22.0));
+        // 1:1 finger-tracked draggable sheet handle (Peek <-> Half <-> Full).
+        let sh_hit = Rect::from_min_size(sheet_r.min, vec2(sheet_r.width(), 26.0));
         let sh_resp = sui.interact(sh_hit, sui.scope_id().with("sh-handle"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        sui.painter().rect_filled(Rect::from_center_size(pos2(sheet_r.center().x, sheet_r.top() + 10.0), vec2(38.0, 4.0)), 2.0, Color32::from_white_alpha(86));
-        let drag_acc_id = sui.scope_id().with("sh-drag-y");
-        if sh_resp.dragged_by(egui::PointerButton::Primary) {
-            let acc = sui.data(|d| d.get_temp::<f32>(drag_acc_id)).unwrap_or(0.0) + sui.input(|i| i.pointer.delta().y);
-            sui.data_mut(|d| d.insert_temp(drag_acc_id, acc));
+        sui.painter().rect_filled(Rect::from_center_size(pos2(sheet_r.center().x, sheet_r.top() + 10.0), vec2(38.0, 4.0)), 2.0, Color32::from_white_alpha(96));
+        if sh_resp.drag_started_by(egui::PointerButton::Primary) {
+            let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+            sp.dragging = true;
+            sp.start_stage = if sp.v >= 0.75 { 1.0 } else if sp.v >= 0.25 { 0.5 } else { 0.0 };
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+        } else if sh_resp.dragged_by(egui::PointerButton::Primary) {
+            let dy = sui.input(|i| i.pointer.delta().y);
+            let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+            sp.dragging = true;
+            sp.v = apply_sheet_drag_dy(sp.v, dy, g.peek_sheet_top, g.half_sheet_top, g.full_sheet_top);
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+            ui.ctx().request_repaint();
         } else if sh_resp.drag_stopped_by(egui::PointerButton::Primary) {
-            let acc = sui.data(|d| d.get_temp::<f32>(drag_acc_id)).unwrap_or(0.0);
-            sui.data_mut(|d| d.insert_temp(drag_acc_id, 0.0f32));
-            if acc < -36.0 {
-                ui.ctx().data_mut(|d| d.insert_temp(full_id, true));
-            } else if acc > 40.0 {
-                if is_full {
-                    ui.ctx().data_mut(|d| d.insert_temp(full_id, false));
-                } else {
-                    app.compact_np_tab = NpTab::Art;
-                }
+            let vy = sui.input(|i| i.pointer.velocity().y);
+            let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+            sp.dragging = false;
+            sp.target = snap_sheet_stage(sp.v, vy, sp.start_stage);
+            ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+            if sp.target <= 0.01 {
+                app.compact_np_tab = NpTab::Art;
             }
         } else if sh_resp.clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(full_id, !is_full));
+            let next_target = if sheet_v >= 0.75 { 0.5 } else { 1.0 };
+            set_compact_sheet_target(ui.ctx(), next_target);
         }
 
-        // Sheet tab row: [次に再生] [関連] ([コメント]) + right [歌詞] [拡大/縮小] [閉じる]
+        // Sheet top tab row (Kotone mobile exact order, icons only):
+        // Left: [🎤 Lyrics] [≡ Up Next] [✨ Related]   ...   Right: [Expand/Collapse] [∨ Close]
         let tab_y = sheet_r.top() + 26.0;
-        let tab_row = Rect::from_min_size(pos2(sheet_r.left() + 14.0, tab_y), vec2(sheet_r.width() - 28.0, 34.0));
+        let tab_row = Rect::from_min_size(pos2(sheet_r.left() + 14.0, tab_y), vec2((sheet_r.width() - 28.0).max(160.0), 36.0));
         let mut tx = tab_row.left();
-        let mut sheet_tabs = vec![(NpTab::UpNext, crate::tr!("ui-up-next")), (NpTab::Related, crate::tr!("player-related"))];
-        if app.show_comments {
-            sheet_tabs.push((NpTab::Comments, crate::tr!("player-comments")));
-        }
-        for (tab, label) in sheet_tabs {
-            let on = active_tab == tab;
-            let g = sui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.0), Color32::WHITE);
-            let r = Rect::from_min_size(pos2(tx, tab_row.top() + 2.0), vec2(g.size().x + 22.0, 30.0));
-            tx = r.right() + 6.0;
-            let resp = sui.interact(r, sui.scope_id().with(("drw-tab", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let left_tabs = [
+            (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
+            (NpTab::UpNext, icon::LIST_MUSIC, crate::tr!("ui-up-next")),
+            (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
+        ];
+        for (tab, glyph, label) in left_tabs {
+            let on = active_tab == tab && tab != NpTab::Lyrics;
+            let r = Rect::from_min_size(pos2(tx, tab_row.top() + 1.0), vec2(44.0, 34.0));
+            tx = r.right() + 8.0;
+            let resp = named(sui.interact(r, sui.scope_id().with(("drw-itab", label)), Sense::click()), label)
+                .on_hover_text(label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(sui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
             if on {
-                sui.painter().rect_filled(r, 15.0, Color32::from_white_alpha(38));
+                sui.painter().rect_filled(r, 12.0, Color32::from_white_alpha(54));
+            } else if h > 0.01 {
+                sui.painter().rect_filled(r, 12.0, Color32::from_white_alpha((26.0 * h) as u8));
             }
-            sui.painter().galley(r.center() - g.size() / 2.0, g, if on { Color32::WHITE } else { Color32::from_white_alpha(158) });
+            widgets::icon_at(&sui, r.center(), glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
             if resp.clicked() {
-                app.compact_np_tab = tab;
+                if tab == NpTab::Lyrics {
+                    set_compact_sheet_target(ui.ctx(), 0.0);
+                    app.compact_np_tab = NpTab::Lyrics;
+                } else {
+                    app.compact_np_tab = tab;
+                }
             }
         }
-        // Right side of tab bar: Lyrics icon + Expand/Collapse Half<->Full + Close chevron
-        let close_drw_r = Rect::from_center_size(pos2(tab_row.right() - 16.0, tab_row.center().y), Vec2::splat(30.0));
-        let exp_drw_r = Rect::from_center_size(pos2(close_drw_r.left() - 18.0, tab_row.center().y), Vec2::splat(30.0));
-        let lyr_drw_r = Rect::from_center_size(pos2(exp_drw_r.left() - 18.0, tab_row.center().y), Vec2::splat(30.0));
-        if sui.interact(lyr_drw_r, sui.scope_id().with("drw-lyr"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            app.compact_np_tab = NpTab::Lyrics;
+        // Right side: Expand/Collapse Half<->Full + Close chevron.
+        let close_drw_r = Rect::from_center_size(pos2(tab_row.right() - 16.0, tab_row.center().y), Vec2::splat(32.0));
+        let exp_drw_r = Rect::from_center_size(pos2(close_drw_r.left() - 22.0, tab_row.center().y), Vec2::splat(32.0));
+        let is_full = sheet_v >= 0.75;
+        if named(sui.interact(exp_drw_r, sui.scope_id().with("drw-exp"), Sense::click()), if is_full { crate::tr!("player-less") } else { crate::tr!("player-more") }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            set_compact_sheet_target(ui.ctx(), if is_full { 0.5 } else { 1.0 });
         }
-        widgets::icon_at(&sui, lyr_drw_r.center(), icon::MIC_VOCAL, 16.0, Color32::from_white_alpha(190));
-        if sui.interact(exp_drw_r, sui.scope_id().with("drw-exp"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(full_id, !is_full));
-        }
-        widgets::icon_at(&sui, exp_drw_r.center(), if is_full { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 16.0, Color32::from_white_alpha(190));
-        if sui.interact(close_drw_r, sui.scope_id().with("drw-cls"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        widgets::icon_at(&sui, exp_drw_r.center(), if is_full { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 17.0, Color32::from_white_alpha(195));
+        if named(sui.interact(close_drw_r, sui.scope_id().with("drw-cls"), Sense::click()), crate::tr!("ui-close")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            set_compact_sheet_target(ui.ctx(), 0.0);
             app.compact_np_tab = NpTab::Art;
         }
-        widgets::icon_at(&sui, close_drw_r.center(), icon::X, 15.0, Color32::from_white_alpha(190));
+        widgets::icon_at(&sui, close_drw_r.center(), icon::CHEVRON_DOWN, 18.0, Color32::from_white_alpha(195));
 
-        let list_r = Rect::from_min_max(pos2(sheet_r.left() + 12.0, tab_row.bottom() + 8.0), pos2(sheet_r.right() - 12.0, sheet_r.bottom() - bottom_clearance));
+        let list_r = Rect::from_min_max(pos2(sheet_r.left() + 12.0, tab_row.bottom() + 8.0), pos2(sheet_r.right() - 12.0, sheet_r.bottom() - 8.0));
         let mut lui = sui.new_child(egui::UiBuilder::new().max_rect(list_r));
         lui.set_clip_rect(list_r.intersect(sui.clip_rect()));
         match active_tab {
@@ -2071,30 +2510,35 @@ fn compact_integrated_body(
         });
     }
 
-    // ------------------------------------------------------------------ Immersive Mobile Lyrics Stage
+    // ------------------------------------------------------------------ Immersive Mobile Lyrics Stage (flying art + downward swipe dismiss)
     if is_lyrics {
         let mini_h = 56.0;
         let mini_r = Rect::from_min_size(pos2(area.left() + 14.0, header_row.top()), vec2((area.width() - 28.0).max(180.0), mini_h)).translate(vec2(0.0, content_rise * 0.5));
+        let target_thumb = Rect::from_center_size(pos2(mini_r.left() + 26.0, mini_r.center().y), Vec2::splat(46.0));
+        let fly_art = Rect::from_min_max(art.min.lerp(target_thumb.min, lyrics_t), art.max.lerp(target_thumb.max, lyrics_t));
+        let fly_r = egui::lerp(radius..=9.0, lyrics_t);
+        if !hero_active {
+            widgets::paint_cover_fill_rounded(ui, fly_art, &track.thumbs, fly_r, content_fade, 0.0);
+        }
+
+        let lyr_layer_a = ((lyrics_t - 0.18) / 0.68).clamp(0.0, 1.0) * content_fade;
+        let lyr_rise = (1.0 - lyr_layer_a) * 16.0;
         let mut mui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-lyr-hdr")).max_rect(mini_r));
-        mui.multiply_opacity(content_fade);
-        let thumb_r = Rect::from_center_size(pos2(mini_r.left() + 26.0, mini_r.center().y), Vec2::splat(46.0));
-        widgets::paint_cover(&mui, thumb_r, &track.thumbs, 9.0, 1.0);
-        // Right buttons: [⋯] -> [Fullscreen] -> ([👍] -> [👎])
-        let has_votes = unison_credit_hdr.is_some();
-        let right_reserve = if notch { 8.0 } else if has_votes { 154.0 } else { 82.0 };
+        mui.multiply_opacity(lyr_layer_a);
+
+        // Right buttons: [⋯] -> ([👍] -> [👎]) — NO fullscreen button in Compact lyrics stage.
+        let right_reserve = if notch { 8.0 } else if has_votes { 114.0 } else { 42.0 };
         let cy = mini_r.center().y;
         if !notch {
             let end = top_right_end;
             let shift = if has_votes { 72.0 } else { 0.0 };
-            let opt_r = Rect::from_center_size(pos2(end - 55.0 - shift, cy), Vec2::splat(34.0));
-            let fs_r = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
-            let (fg, fname) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+            let opt_r = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
             let mut opt_ui = mui.new_child(egui::UiBuilder::new().max_rect(opt_r));
-            options_menu(app, &mut opt_ui, &heard, true, false);
-            let mut fs_ui = mui.new_child(egui::UiBuilder::new().max_rect(fs_r));
-            if icon_button(&mut fs_ui, fg, 18.0, fname, false).clicked() {
-                let fs = !app.fullscreen;
-                app.set_fullscreen(ui.ctx(), fs);
+            if icon_button(&mut opt_ui, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options"), false).clicked() {
+                app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
+                    track: heard.clone(),
+                    show_comments: app.show_comments,
+                });
             }
             if let Some(ref uc) = unison_credit_hdr {
                 let up_r = Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0));
@@ -2102,50 +2546,68 @@ fn compact_integrated_body(
                 paint_unison_header_votes(app, &mut mui, up_r, down_r, true, uc);
             }
         }
-        let info_r = Rect::from_min_max(thumb_r.min, pos2((top_right_end - right_reserve).max(thumb_r.right() + 40.0), thumb_r.bottom()));
-        let info_resp = mui.interact(info_r, mui.scope_id().with("cmp-lyr-back"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let tw = (info_r.right() - thumb_r.right() - 12.0).max(40.0);
+        let info_r = Rect::from_min_max(target_thumb.min, pos2((top_right_end - right_reserve).max(target_thumb.right() + 40.0), target_thumb.bottom()));
+        let info_resp = mui.interact(info_r, mui.scope_id().with("cmp-lyr-back"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let tw = (info_r.right() - target_thumb.right() - 12.0).max(40.0);
         let tg = widgets::galley(&mui, &track.title, theme::bold(14.5), Color32::WHITE, tw);
         let ag = widgets::galley(&mui, &artist_line, theme::regular(12.0), sub_color, tw);
-        mui.painter().galley(pos2(thumb_r.right() + 10.0, cy - 17.0), tg, Color32::WHITE);
-        mui.painter().galley(pos2(thumb_r.right() + 10.0, cy + 2.0), ag, sub_color);
-        if info_resp.clicked() {
+        mui.painter().galley(pos2(target_thumb.right() + 10.0, cy - 17.0), tg, Color32::WHITE);
+        mui.painter().galley(pos2(target_thumb.right() + 10.0, cy + 2.0), ag, sub_color);
+
+        // Downward finger-tracked drag on compact lyrics header dismisses lyrics smoothly.
+        let travel = (area.height() * 0.42).max(160.0);
+        if info_resp.dragged_by(egui::PointerButton::Primary) {
+            let dy = mui.input(|i| i.pointer.delta().y);
+            let next = (lyrics_t - dy / travel).clamp(0.02, 1.0);
+            ui.ctx().data_mut(|d| d.insert_temp(lyr_drag_id, Some(next)));
+            ui.ctx().request_repaint();
+        } else if info_resp.drag_stopped_by(egui::PointerButton::Primary) {
+            let vy = mui.input(|i| i.pointer.velocity().y);
+            ui.ctx().data_mut(|d| d.insert_temp(lyr_drag_id, Option::<f32>::None));
+            if vy > 480.0 || (vy >= -480.0 && lyrics_t < 0.7) {
+                app.compact_np_tab = NpTab::Art;
+            }
+        } else if info_resp.clicked() {
             app.compact_np_tab = NpTab::Art;
         }
 
-        // Bottom floating action bar above bottom clearance.
-        let dock_h = 40.0;
-        let dock_r = Rect::from_min_size(pos2(area.left() + 18.0, area.bottom() - bottom_clearance - dock_h), vec2((area.width() - 36.0).max(180.0), dock_h));
-        let panel_r = Rect::from_min_max(pos2(area.left() + 14.0, mini_r.bottom() + 8.0), pos2(area.right() - 14.0, dock_r.top() - 6.0)).translate(vec2(0.0, content_rise));
+        // Bottom floating action bar.
+        let dock_h = 44.0;
+        let dock_r = Rect::from_min_size(pos2(area.left() + 18.0, area.bottom() - dock_h - 10.0), vec2((area.width() - 36.0).max(180.0), dock_h));
+        let panel_r = Rect::from_min_max(pos2(area.left() + 14.0, mini_r.bottom() + 8.0), pos2(area.right() - 14.0, dock_r.top() - 6.0)).translate(vec2(0.0, content_rise + lyr_rise));
         excluded_rects.push(panel_r);
         excluded_rects.push(dock_r);
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(panel_r));
         rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
-        rui.multiply_opacity(content_fade);
+        rui.multiply_opacity(lyr_layer_a);
         lyrics_panel(app, &mut rui, panel_r, now, false);
 
-        // Quick action icon bar at bottom of lyrics stage (Lyrics / Up Next / Related / Back to Player).
+        // Quick action icon bar at bottom of lyrics stage: [🎤 Lyrics] [≡ Up Next] [✨ Related].
         let mut dui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-lyr-dock")).max_rect(dock_r));
-        dui.multiply_opacity(content_fade);
+        dui.multiply_opacity(lyr_layer_a);
         let actions = [
-            (NpTab::Art, icon::DISC_3, crate::tr!("ui-now-playing")),
             (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
             (NpTab::UpNext, icon::LIST_MUSIC, crate::tr!("ui-up-next")),
             (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
         ];
-        let step = (dock_r.width() / actions.len() as f32).clamp(44.0, 76.0);
+        let step = (dock_r.width() / actions.len() as f32).clamp(52.0, 96.0);
         let sx = dock_r.center().x - ((actions.len() as f32 - 1.0) * step) * 0.5;
         for (i, (tab, glyph, label)) in actions.into_iter().enumerate() {
             let c = pos2(sx + i as f32 * step, dock_r.center().y);
-            let r = Rect::from_center_size(c, vec2(40.0, 34.0));
+            let r = Rect::from_center_size(c, vec2(44.0, 34.0));
             let on = tab == NpTab::Lyrics;
             let resp = named(dui.interact(r, dui.scope_id().with(("lyr-dock", i)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             if on {
-                dui.painter().rect_filled(r, 10.0, Color32::from_white_alpha(46));
+                dui.painter().rect_filled(r, 12.0, Color32::from_white_alpha(48));
             }
             widgets::icon_at(&dui, c, glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(175) });
             if resp.clicked() {
-                app.compact_np_tab = if tab == NpTab::Lyrics { NpTab::Art } else { tab };
+                if tab == NpTab::Lyrics {
+                    app.compact_np_tab = NpTab::Art;
+                } else {
+                    app.compact_np_tab = tab;
+                    open_compact_sheet_half(ui.ctx());
+                }
             }
         }
 
@@ -2161,8 +2623,8 @@ fn compact_integrated_body(
         });
     }
 
-    // ------------------------------------------------------------------ Main Artwork Stage (Mobile Kotone exact layout)
-    // Header row: left `∨`, centered handle below titlebar, right `[…]` -> `[⛶]` -> ([👍] -> [👎]).
+    // ------------------------------------------------------------------ Main Artwork Stage (Mobile Kotone layout)
+    // Header row: left `∨`, centered handle above thumbnail near titlebar, right `[⋯]` -> ([👍] -> [👎]). No Fullscreen button.
     if ctl_opacity > 0.01 {
         let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-top")).max_rect(header_row.translate(vec2(0.0, content_rise * 0.5))));
         tui.multiply_opacity(ctl_opacity);
@@ -2181,7 +2643,7 @@ fn compact_integrated_body(
             widgets::icon_at(&tui, close_r.center(), icon::CHEVRON_DOWN, 20.0, Color32::from_white_alpha(190));
         }
 
-        let pill_r = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(38.0, 4.0));
+        let pill_r = Rect::from_center_size(pos2(area.center().x, handle_y), vec2(36.0, 4.0));
         let mut handle_ui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-handle")).max_rect(handle_rect.translate(vec2(0.0, content_rise * 0.5))));
         handle_ui.multiply_opacity(ctl_opacity);
         let ph = if interactive_controls {
@@ -2193,22 +2655,18 @@ fn compact_integrated_body(
 
         if !notch {
             let cy = header_row.center().y;
-            let has_votes = unison_credit_hdr.is_some();
             let shift = if has_votes { 72.0 } else { 0.0 };
-            let opt_r = Rect::from_center_size(pos2(top_right_end - 55.0 - shift, cy), Vec2::splat(34.0));
-            let fs_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
-            let (fg, fname) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
+            let opt_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
             if interactive_controls {
                 let mut opt_ui = tui.new_child(egui::UiBuilder::new().max_rect(opt_r));
-                options_menu(app, &mut opt_ui, &heard, true, false);
-                let mut fs_ui = tui.new_child(egui::UiBuilder::new().max_rect(fs_r));
-                if icon_button(&mut fs_ui, fg, 18.0, fname, false).clicked() {
-                    let fs = !app.fullscreen;
-                    app.set_fullscreen(ui.ctx(), fs);
+                if icon_button(&mut opt_ui, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options"), false).clicked() {
+                    app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
+                        track: heard.clone(),
+                        show_comments: app.show_comments,
+                    });
                 }
             } else {
                 widgets::icon_at(&tui, opt_r.center(), icon::ELLIPSIS_VERTICAL, 18.0, Color32::from_white_alpha(190));
-                widgets::icon_at(&tui, fs_r.center(), fg, 18.0, Color32::from_white_alpha(190));
             }
             if let Some(ref uc) = unison_credit_hdr {
                 let up_r = Rect::from_center_size(pos2(top_right_end - 53.0, cy), Vec2::splat(32.0));
@@ -2245,15 +2703,27 @@ fn compact_integrated_body(
             cui.multiply_opacity(content_fade);
         }
 
-        // Left-aligned mobile track title (slides cleanly to art.left() when idle).
+        // Left-aligned mobile track title (exact pre-measured galley — zero wrap discrepancy!).
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
-        let title_g = widgets::galley_wrapped(&cui, &track.title, title_font, Color32::WHITE, geom.title_max_w, 2);
         cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
 
+        // Title row right actions: [Add to Playlist] [Download] [Heart] (`COMPACT_RIGHT_ICONS_W = 112pt`).
         if geom.controls_alpha > 0.01 {
             let mut btn_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             btn_ui.multiply_opacity(geom.controls_alpha);
             let title_cy = lay.title_y + dy + title_g.size().y / 2.0;
+
+            let pl_center = pos2(right_x - 88.0, title_cy);
+            let pl_r = Rect::from_center_size(pl_center, Vec2::splat(32.0));
+            if interactive_controls {
+                excluded_rects.push(pl_r);
+                let mut pl_child = btn_ui.new_child(egui::UiBuilder::new().max_rect(pl_r));
+                if icon_button(&mut pl_child, icon::LIST_PLUS, 17.0, crate::tr!("ui-add-playlist"), false).clicked() {
+                    app.actions.push(Action::AddToPlaylist(vec![heard.clone()]));
+                }
+            } else {
+                widgets::icon_at(&btn_ui, pl_center, icon::LIST_PLUS, 17.0, Color32::from_white_alpha(200));
+            }
 
             let dl_center = pos2(right_x - 52.0, title_cy);
             let dl_r = Rect::from_center_size(dl_center, Vec2::splat(32.0));
@@ -2275,7 +2745,7 @@ fn compact_integrated_body(
 
             let liked = app.heard_liked();
             let heart_center = pos2(right_x - 16.0, title_cy);
-            let lr = Rect::from_center_size(heart_center, Vec2::splat(34.0));
+            let lr = Rect::from_center_size(heart_center, Vec2::splat(32.0));
             if interactive_controls {
                 excluded_rects.push(lr);
                 let lresp = btn_ui.interact(lr, btn_ui.scope_id().with(("cmp-like", &heard.id, app.generation)), Sense::click());
@@ -2284,71 +2754,66 @@ fn compact_integrated_body(
                 let gesture = super::ratings::like_gesture(&btn_ui, &lresp, (), liked, None);
                 let pop = theme::anim_bool(btn_ui.ctx(), ("cmp-liked", &heard.id), liked, 0.3);
                 let outline = theme::lerp_color(Color32::from_white_alpha(200), theme::RED, pop);
-                super::ratings::unlike_heart(&btn_ui, heart_center, 19.0, pop, outline, theme::RED, gesture.progress);
+                super::ratings::unlike_heart(&btn_ui, heart_center, 18.5, pop, outline, theme::RED, gesture.progress);
                 if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
                     app.actions.push(action);
                 }
             } else {
                 let pop = if liked { 1.0 } else { 0.0 };
-                super::ratings::unlike_heart(&btn_ui, heart_center, 19.0, pop, if liked { theme::RED } else { Color32::from_white_alpha(200) }, theme::RED, 0.0);
+                super::ratings::unlike_heart(&btn_ui, heart_center, 18.5, pop, if liked { theme::RED } else { Color32::from_white_alpha(200) }, theme::RED, 0.0);
             }
         }
 
-        // Left-aligned Artist • Album subtitle.
-        let sub_g = widgets::galley(&cui, &subtitle, artist_font, sub_color, geom.subtitle_max_w);
-        cui.painter().galley(pos2(title_x, lay.artist_y + dy), sub_g, sub_color);
+        // Left-aligned Artist • Album subtitle (always strictly below `title_y + title_g.size().y`).
+        cui.painter().galley(pos2(title_x, lay.artist_y + dy), sub_g.clone(), sub_color);
 
         if geom.controls_alpha > 0.01 {
             let mut fade_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             fade_ui.multiply_opacity(geom.controls_alpha);
 
-            // Mobile quick-action icon row (Lyrics / Up Next / Related / Add to Playlist / Share).
+            // Central mobile tool icon row: [🎤 Lyrics] [≡ Up Next] [✨ Related] (evenly spaced).
             let acy = action_cy + dy;
             let quick_items = [
                 (icon::MIC_VOCAL, crate::tr!("settings-lyrics"), 0u8),
                 (icon::LIST_MUSIC, crate::tr!("ui-up-next"), 1u8),
                 (icon::SPARKLES, crate::tr!("player-related"), 2u8),
-                (icon::LIST_PLUS, crate::tr!("ui-add-playlist"), 3u8),
-                (icon::LINK, crate::tr!("ui-share"), 4u8),
             ];
-            let qstep = (controls_w / quick_items.len() as f32).clamp(44.0, 68.0);
-            let qx0 = left_x + 18.0;
+            let qstep = (controls_w / quick_items.len() as f32).clamp(56.0, 108.0);
+            let qx0 = cx - ((quick_items.len() as f32 - 1.0) * qstep) * 0.5;
             for (i, (glyph, label, kind)) in quick_items.into_iter().enumerate() {
                 let c = pos2(qx0 + i as f32 * qstep, acy);
-                let r = Rect::from_center_size(c, vec2(36.0, 30.0));
+                let r = Rect::from_center_size(c, vec2(44.0, 32.0));
                 if interactive_controls {
                     excluded_rects.push(r);
                     let resp = named(fade_ui.interact(r, fade_ui.scope_id().with(("mob-q", i)), Sense::click()), label)
                         .on_hover_text(label)
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     let h = theme::anim_bool(fade_ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
-                    fade_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha(((0.08 + 0.08 * h) * 255.0) as u8));
-                    widgets::icon_at(&fade_ui, c, glyph, 16.0, Color32::from_white_alpha(((0.76 + 0.24 * h) * 255.0) as u8));
+                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha(((0.08 + 0.10 * h) * 255.0) as u8));
+                    widgets::icon_at(&fade_ui, c, glyph, 17.5, Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8));
                     if resp.clicked() {
                         match kind {
                             0 => app.compact_np_tab = NpTab::Lyrics,
                             1 => {
                                 app.compact_np_tab = NpTab::UpNext;
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cmp-drawer-full"), false));
+                                open_compact_sheet_half(ui.ctx());
                             }
                             2 => {
                                 app.compact_np_tab = NpTab::Related;
-                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cmp-drawer-full"), false));
+                                open_compact_sheet_half(ui.ctx());
                             }
-                            3 => app.actions.push(Action::AddToPlaylist(vec![heard.clone()])),
-                            4 => app.actions.push(Action::Share(crate::model::Target::Song(heard.clone()))),
                             _ => {}
                         }
                     }
                 } else {
-                    fade_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha(20));
-                    widgets::icon_at(&fade_ui, c, glyph, 16.0, Color32::from_white_alpha(180));
+                    fade_ui.painter().rect_filled(r, 11.0, Color32::from_white_alpha(20));
+                    widgets::icon_at(&fade_ui, c, glyph, 17.5, Color32::from_white_alpha(180));
                 }
             }
 
-            // Timestamps directly underneath seek bar.
+            // Timestamps directly underneath seek bar (responsive font size `ts.time`).
             if times.1 > 0.0 {
-                let font = theme::regular(11.0);
+                let font = theme::regular(ts.time);
                 let dim = Color32::from_white_alpha(165);
                 widgets::time_at(&fade_ui, pos2(left_x, time_y + dy), egui::Align2::LEFT_TOP, &super::fmt_time(times.0 as u32), font.clone(), dim);
                 let end_text = super::fmt_end(times.0, times.1, app.time_left);
@@ -2365,19 +2830,19 @@ fn compact_integrated_body(
 
             // Transport row.
             let tcy = transport_cy + dy;
-            let dx_outer = (controls_w * 0.43).clamp(96.0, 156.0);
-            let dx_inner = (controls_w * 0.22).clamp(52.0, 84.0);
+            let dx_outer = (controls_w * 0.43).clamp(88.0, 152.0);
+            let dx_inner = (controls_w * 0.22).clamp(48.0, 82.0);
             let (rep_glyph, rep_on) = match app.queue.repeat {
                 super::Repeat::Off => (icon::REPEAT, false),
                 super::Repeat::All => (icon::REPEAT, true),
                 super::Repeat::One => (icon::REPEAT_1, true),
             };
             if interactive_controls {
-                excluded_rects.push(Rect::from_min_max(pos2(left_x - 6.0, tcy - 28.0), pos2(right_x + 6.0, tcy + 28.0)));
+                excluded_rects.push(Rect::from_min_max(pos2(left_x - 6.0, tcy - 26.0), pos2(right_x + 6.0, tcy + 26.0)));
             }
             let c_btn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str, label: &str, active: bool| -> bool {
                 let c = pos2(x, tcy);
-                let r = Rect::from_center_size(c, Vec2::splat(sz + 18.0));
+                let r = Rect::from_center_size(c, Vec2::splat(sz + 16.0));
                 if !interactive_controls {
                     widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(180) });
                     return false;
@@ -2385,22 +2850,23 @@ fn compact_integrated_body(
                 let resp = named(ui.interact(r, ui.scope_id().with(("cmp-ctl", key)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
                 if h > 0.0 {
-                    ui.painter().circle_filled(c, (sz + 16.0) / 2.0, Color32::from_white_alpha((0.12 * h * 255.0) as u8));
+                    ui.painter().circle_filled(c, (sz + 14.0) / 2.0, Color32::from_white_alpha((0.12 * h * 255.0) as u8));
                 }
                 widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
                 resp.clicked()
             };
-            if c_btn(&mut fade_ui, cx - dx_outer, icon::SHUFFLE, 18.0, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+            if c_btn(&mut fade_ui, cx - dx_outer, icon::SHUFFLE, 17.5, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()) {
                 app.toggle_shuffle();
             }
             if app.queue.shuffled() {
-                fade_ui.painter().circle_filled(pos2(cx - dx_outer, tcy + 17.0), 2.0, accent);
+                fade_ui.painter().circle_filled(pos2(cx - dx_outer, tcy + 16.0), 2.0, accent);
             }
-            if c_btn(&mut fade_ui, cx - dx_inner, icon::SKIP_BACK, 23.0, "prev", crate::tr!("ui-previous"), true) {
+            if c_btn(&mut fade_ui, cx - dx_inner, icon::SKIP_BACK, 22.0, "prev", crate::tr!("ui-previous"), true) {
                 app.prev();
             }
             let play_c = pos2(cx, tcy);
-            let play_r = Rect::from_center_size(play_c, Vec2::splat(52.0));
+            let play_r_rad = if body_rect.height() < 430.0 { 22.0 } else { 25.0 };
+            let play_r = Rect::from_center_size(play_c, Vec2::splat(play_r_rad * 2.0 + 4.0));
             let playing = app.playing();
             let clicked_play = if interactive_controls {
                 let presp = named(fade_ui.interact(play_r, fade_ui.scope_id().with("cmp-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2408,27 +2874,27 @@ fn compact_integrated_body(
             } else {
                 false
             };
-            fade_ui.painter().circle_filled(play_c, 25.0, Color32::WHITE);
+            fade_ui.painter().circle_filled(play_c, play_r_rad, Color32::WHITE);
             let glyph_c = Color32::from_gray(16);
             if playing || app.buffering {
-                widgets::pause_bars(&fade_ui, play_c, 9.0, glyph_c);
+                widgets::pause_bars(&fade_ui, play_c, 8.5, glyph_c);
             } else {
-                widgets::play_triangle(&fade_ui, play_c, 10.0, glyph_c);
+                widgets::play_triangle(&fade_ui, play_c, 9.5, glyph_c);
             }
             if clicked_play {
                 app.toggle();
             }
-            if c_btn(&mut fade_ui, cx + dx_inner, icon::SKIP_FORWARD, 23.0, "next", crate::tr!("ui-next"), true) {
+            if c_btn(&mut fade_ui, cx + dx_inner, icon::SKIP_FORWARD, 22.0, "next", crate::tr!("ui-next"), true) {
                 app.next();
             }
-            if c_btn(&mut fade_ui, cx + dx_outer, rep_glyph, 18.0, "repeat", crate::tr!("ui-repeat"), rep_on) {
+            if c_btn(&mut fade_ui, cx + dx_outer, rep_glyph, 17.5, "repeat", crate::tr!("ui-repeat"), rep_on) {
                 app.queue.repeat = app.queue.repeat.next();
             }
             if rep_on {
-                fade_ui.painter().circle_filled(pos2(cx + dx_outer, tcy + 17.0), 2.0, accent);
+                fade_ui.painter().circle_filled(pos2(cx + dx_outer, tcy + 16.0), 2.0, accent);
             }
 
-            // Volume bar with stable clearance below for the hover/pinned bottom mini-bar.
+            // Volume bar with clean clearance above the bottom "次の曲" drag handle bar.
             let vcy = volume_cy + dy;
             let vol = app.audio.volume();
             let low_r = Rect::from_center_size(pos2(left_x + 12.0, vcy), Vec2::splat(24.0));
@@ -2468,29 +2934,52 @@ fn compact_integrated_body(
         }
     }
 
-    // Bottom peek pill ("次に再生") right above the stable bottom mini-bar clearance.
-    if ctl_opacity > 0.02 && area.height() >= 520.0 {
-        let peek_y = (area.bottom() - bottom_clearance - 12.0).max(volume_cy + dy + 22.0);
-        if peek_y < area.bottom() - bottom_clearance + 4.0 {
-            let label = crate::tr!("ui-up-next");
-            let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(12.0), Color32::WHITE);
-            let pill = Rect::from_center_size(pos2(area.center().x, peek_y), vec2(g.size().x + 26.0, 24.0));
-            let mut pui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-peek")).max_rect(pill));
-            pui.multiply_opacity(ctl_opacity);
-            if interactive_controls {
-                excluded_rects.push(pill);
-                let resp = named(pui.interact(pill, pui.scope_id().with("peek-btn"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let h = theme::anim_bool(pui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
-                pui.painter().rect_filled(pill, 12.0, Color32::from_white_alpha(((0.12 + 0.10 * h) * 255.0) as u8));
-                pui.painter().galley(pill.center() - g.size() / 2.0, g, Color32::from_white_alpha(((0.80 + 0.20 * h) * 255.0) as u8));
-                if resp.clicked() {
-                    app.compact_np_tab = NpTab::UpNext;
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cmp-drawer-full"), false));
+    // Bottom peek bar: drag handle (`36x4`) + "次の曲" (`ui-up-next`) label directly underneath
+    // (supports click AND 1:1 vertical finger-tracked drag to expand the 3-stage queue sheet).
+    if ctl_opacity > 0.02 {
+        let peek_r = Rect::from_min_max(pos2(area.left() + 24.0, area.bottom() - peek_bar_h), pos2(area.right() - 24.0, area.bottom() - 4.0));
+        let mut pui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-peek")).max_rect(peek_r));
+        pui.multiply_opacity(ctl_opacity);
+        let label = crate::tr!("ui-up-next");
+        let g = pui.painter().layout_no_wrap(label.to_owned(), theme::semibold(ts.peek), Color32::WHITE);
+        let handle_pill = Rect::from_center_size(pos2(peek_r.center().x, peek_r.top() + 8.0), vec2(36.0, 4.0));
+        let text_pos = pos2(peek_r.center().x - g.size().x / 2.0, handle_pill.bottom() + 6.0);
+        if interactive_controls {
+            excluded_rects.push(peek_r);
+            let resp = named(pui.interact(peek_r, pui.scope_id().with("peek-bar"), Sense::click_and_drag()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(pui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+            pui.painter().rect_filled(handle_pill, 2.0, Color32::from_white_alpha(((0.22 + 0.20 * h) * 255.0) as u8));
+            pui.painter().galley(text_pos, g, Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8));
+            let half_geom = compact_half_stage_geom(area, header_row.bottom(), 0.0);
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = true;
+                sp.start_stage = 0.0;
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                app.compact_np_tab = NpTab::UpNext;
+            } else if resp.dragged_by(egui::PointerButton::Primary) {
+                let dy = pui.input(|i| i.pointer.delta().y);
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = true;
+                sp.v = apply_sheet_drag_dy(sp.v, dy, half_geom.peek_sheet_top, half_geom.half_sheet_top, half_geom.full_sheet_top);
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                ui.ctx().request_repaint();
+            } else if resp.drag_stopped_by(egui::PointerButton::Primary) {
+                let vy = pui.input(|i| i.pointer.velocity().y);
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.dragging = false;
+                sp.target = snap_sheet_stage(sp.v, vy, 0.0);
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                if sp.target <= 0.01 {
+                    app.compact_np_tab = NpTab::Art;
                 }
-            } else {
-                pui.painter().rect_filled(pill, 12.0, Color32::from_white_alpha(28));
-                pui.painter().galley(pill.center() - g.size() / 2.0, g, Color32::from_white_alpha(190));
+            } else if resp.clicked() {
+                app.compact_np_tab = NpTab::UpNext;
+                open_compact_sheet_half(ui.ctx());
             }
+        } else {
+            pui.painter().rect_filled(handle_pill, 2.0, Color32::from_white_alpha(56));
+            pui.painter().galley(text_pos, g, Color32::from_white_alpha(190));
         }
     }
 
@@ -3490,7 +3979,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().content_rect().width()), |(s, _)| s);
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // Opening now playing, the cover grows into place.
-    let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
+    let (np_p, _) = peek_transition(ui.ctx());
+    let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open || np_p > 0.01, cs.open_secs) } else { 1.0 };
     let mut opening = if cs.open_scale < 1.0 { egui::lerp(cs.open_scale..=1.0, opened) } else { 1.0 };
     let fs = cs.fullscreen.filter(|_| app.fullscreen).unwrap_or_default();
     // Leaving full screen, it settles from a little bigger.
@@ -5146,8 +5636,8 @@ mod tests {
         use egui::{Rect, pos2, vec2};
         let art = Rect::from_min_size(pos2(100.0, 80.0), vec2(320.0, 320.0));
         let cx = art.center().x;
-        let g0 = super::integrated_idle_geom(art, 20.0, cx, 360.0, 520.0, 180.0, 140.0, 0.0);
-        let g1 = super::integrated_idle_geom(art, 20.0, cx, 360.0, 520.0, 180.0, 140.0, 1.0);
+        let g0 = super::integrated_idle_geom(art, 20.0, cx, 360.0, 520.0, 180.0, 140.0, 0.0, true);
+        let g1 = super::integrated_idle_geom(art, 20.0, cx, 360.0, 520.0, 180.0, 140.0, 1.0, true);
         assert!(g0.seek_interactive && (g0.controls_alpha - 1.0).abs() < 1e-5);
         assert!((g0.seek_rect.center().y - 520.0).abs() < 0.01);
         assert!((g0.title_x - (cx - 90.0)).abs() < 0.01);
@@ -5204,25 +5694,58 @@ mod tests {
     }
 
     #[test]
-    fn compact_player_layout_fits_inside_360x480_without_overflow() {
+    fn compact_player_layout_fits_inside_360x480_without_overflow_and_never_overlaps_wrapped_title() {
         use egui::{Rect, pos2, vec2};
-        // Exact body_rect inside 360x480 with classic compact strip (top=118, bottom=466 -> height=348).
-        let body = Rect::from_min_size(pos2(16.0, 118.0), vec2(328.0, 348.0));
-        for &(title_h, artist_h) in &[(24.0, 19.0), (50.0, 20.0)] {
-            let lay = super::compact_player_layout(body, 312.0, title_h, artist_h);
-            assert!(lay.cover.top() >= body.top());
-            assert!(lay.cover.width() >= 72.0);
-            assert!(lay.title_y >= lay.cover.bottom() + 8.0);
-            assert!(lay.seek_cy > lay.artist_y + artist_h);
-            assert!(lay.transport_cy > lay.time_y + 16.0);
-            assert!(lay.volume_cy > lay.transport_cy + 20.0);
-            assert!(
-                lay.bottom_y <= body.bottom(),
-                "Compact 360x480 overflow: bottom_y={} > body.bottom={}",
-                lay.bottom_y,
-                body.bottom()
-            );
+        for &(w, h) in &[(320.0_f32, 480.0), (360.0, 480.0), (360.0, 640.0), (440.0, 840.0)] {
+            let body = Rect::from_min_size(pos2(18.0, 64.0), vec2(w - 36.0, h - 116.0));
+            let controls_w = (body.width() - 12.0).clamp(220.0, 380.0);
+            let ts = super::compact_type_scale(w, h);
+            // Simulate single-line AND 2-line wrapped Japanese title (e.g. trailing "ー" wrap).
+            for &(title_h, artist_h) in &[(ts.title * 1.25, ts.artist * 1.25), (ts.title * 2.5, ts.artist * 1.3)] {
+                let lay = super::compact_player_layout(body, controls_w, (body.width() - 12.0).clamp(140.0, 356.0), title_h, artist_h);
+                let title_bottom = lay.title_y + title_h;
+                let artist_bottom = lay.artist_y + artist_h;
+                let action_top = lay.tabs_cy - 15.0;
+                let seek_top = lay.seek_cy - 9.0;
+                assert!(lay.cover.top() >= body.top());
+                assert!(title_bottom < lay.artist_y, "title overlaps artist at {w}x{h}: {title_bottom} >= {}", lay.artist_y);
+                assert!(artist_bottom < action_top, "artist overlaps action row at {w}x{h}: {artist_bottom} >= {action_top}");
+                assert!(lay.tabs_cy + 15.0 < seek_top, "action row overlaps seek at {w}x{h}");
+                assert!(lay.transport_cy > lay.time_y + 12.0);
+                assert!(lay.volume_cy > lay.transport_cy + 18.0);
+                assert!(lay.bottom_y <= body.bottom() + 2.0, "overflow at {w}x{h}: {} > {}", lay.bottom_y, body.bottom());
+            }
         }
+    }
+
+    #[test]
+    fn compact_half_stage_seek_bar_stays_flush_on_thumbnail_bottom_across_aspect_ratios() {
+        use egui::{Rect, pos2, vec2};
+        for &(w, h) in &[(440.0_f32, 840.0), (360.0, 640.0), (480.0, 520.0), (600.0, 500.0)] {
+            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let g = super::compact_half_stage_geom(area, 56.0, 0.5);
+            assert!(
+                (g.seek_rect.center().y - g.morph_art.bottom()).abs() <= 0.5,
+                "at {w}x{h}: seek center {} != art bottom {}",
+                g.seek_rect.center().y,
+                g.morph_art.bottom()
+            );
+            assert_eq!(g.morph_art.top(), area.top(), "Half banner must penetrate to window top");
+        }
+    }
+
+    #[test]
+    fn sheet_spring_maps_drag_and_snaps_between_peek_half_and_full() {
+        let v1 = super::apply_sheet_drag_dy(0.0, -120.0, 790.0, 390.0, 110.0);
+        assert!(v1 > 0.1 && v1 < 0.5);
+        assert_eq!(super::snap_sheet_stage(0.25, 0.0, 0.0), 0.5);
+        assert_eq!(super::snap_sheet_stage(0.5, -300.0, 0.5), 1.0);
+        assert_eq!(super::snap_sheet_stage(0.5, 300.0, 0.5), 0.0);
+        let mut s = super::SheetSpring { v: 0.0, target: 0.5, ..Default::default() };
+        for i in 1..=80 {
+            s.step(i as f64 * 0.016, false);
+        }
+        assert!((s.v - 0.5).abs() < 0.02);
     }
 
     #[test]

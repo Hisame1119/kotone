@@ -21,8 +21,9 @@ const CARD_WIDE: f32 = 320.0;
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
-    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
-    let rise = app.look().app.page_rise_px * (1.0 - t);
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(if compact { 0.22 } else { 0.32 })) as f32) };
+    let rise = if compact { 16.0 } else { app.look().app.page_rise_px } * (1.0 - t);
     if rise > 0.0 {
         ui.add_space(rise);
     }
@@ -33,23 +34,143 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
     let insets = app.page_insets;
-    if page == Page::Home && app.look().app.scrollbar_home_hidden {
+    let compact_bleed = compact && matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
+    if (page == Page::Home && app.look().app.scrollbar_home_hidden) || compact {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    let area_salt = ("page", &page, app.search_all_shown());
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt(area_salt)
+        .auto_shrink(false);
+    if compact {
+        // Vertical cursor pseudo-swipe in Compact mode is handled below with an 8pt dead-zone,
+        // `|dy| >= |dx| * 1.2` direction lock, inertia coasting, and pull-to-refresh so nested
+        // horizontal strips and 3x3 speed-dial grids never conflict with vertical page scrolling.
+        area = area.scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            mouse_wheel: true,
+            scroll_bar: false,
+        });
+    }
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
+
+    // Compact vertical pseudo-swipe + inertia coast + Pull-to-refresh (`raw pull >= 64pt` at top).
+    let ptr_id = egui::Id::unique("compact-ptr-raw-dy");
+    let vdrag_id = egui::Id::unique("compact-page-vdrag");
+    let vcoast_id = egui::Id::unique("compact-page-vcoast");
+    let vbounds_id = egui::Id::unique("compact-page-vbounds");
+    let vanim_id = egui::Id::unique("compact-page-vanim");
+    let mut ptr_raw_dy = if compact { ui.ctx().data(|d| d.get_temp::<f32>(ptr_id).unwrap_or(0.0)) } else { 0.0 };
+    let mut held_scroll_y: Option<f32> = None;
+    let mut upward_overscroll = false;
+
+    if compact {
+        if !ui.ctx().input(|i| i.pointer.primary_down()) {
+            widgets::set_nested_drag_active(ui.ctx(), false);
+        }
+        let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx()) || app.settings_open || app.np_open;
+        let nested_drag = widgets::nested_drag_active(ui.ctx());
+        let (last_rect, last_max_y) = ui
+            .ctx()
+            .data(|d| d.get_temp::<(Rect, f32)>(vbounds_id))
+            .unwrap_or((ui.max_rect(), 0.0));
+        let prev_y = app.page_scroll_y.clamp(0.0, last_max_y.max(0.0));
+        let wheel_delta_y = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+        if wheel_delta_y.abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+            if prev_y <= 1.0 && wheel_delta_y > 4.0 {
+                upward_overscroll = true;
+            }
+        }
+        // State: (press_origin, axis_lock: 0=pending, 1=vertical, 2=horizontal_yield, drag_start_scroll_y)
+        let mut st = ui
+            .ctx()
+            .data(|d| d.get_temp::<(Option<egui::Pos2>, u8, f32)>(vdrag_id))
+            .unwrap_or((None, 0, prev_y));
+        if modal_open || nested_drag {
+            st = (None, 0, prev_y);
+            ptr_raw_dy = 0.0;
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+        } else {
+            let (down, pos, vel_y) = ui.ctx().input(|i| (i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.velocity().y));
+            if down {
+                if let Some(p) = pos {
+                    if let Some(origin) = st.0 {
+                        let d = p - origin;
+                        if st.1 == 0 && d.length() > 8.0 {
+                            st.1 = if compact_vertical_lock(d) { 1 } else { 2 };
+                        }
+                        if st.1 == 1 {
+                            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                            if st.2 <= 0.5 && d.y > 0.0 {
+                                ptr_raw_dy = d.y.min(128.0);
+                                if ptr_raw_dy > 16.0 {
+                                    upward_overscroll = true;
+                                }
+                                held_scroll_y = Some(0.0);
+                            } else {
+                                ptr_raw_dy = 0.0;
+                                held_scroll_y = Some((st.2 - d.y).clamp(0.0, last_max_y.max(0.0)));
+                            }
+                        }
+                    } else if last_rect.contains(p) {
+                        st = (Some(p), 0, prev_y);
+                        ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                    }
+                }
+            } else {
+                if st.1 == 1 {
+                    if compact_pull_refresh_triggered(ptr_raw_dy) {
+                        app.refresh();
+                    } else if vel_y.abs() > 24.0 && last_max_y > 1.0 {
+                        let target = (prev_y - (vel_y * 0.28).clamp(-1800.0, 1800.0)).clamp(0.0, last_max_y);
+                        ui.ctx().animate_value_with_time(vanim_id, prev_y, 0.0);
+                        ui.ctx().data_mut(|d| d.insert_temp(vcoast_id, target));
+                    }
+                }
+                st = (None, 0, prev_y);
+                ptr_raw_dy = 0.0;
+            }
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(vdrag_id, st);
+            d.insert_temp(ptr_id, ptr_raw_dy);
+        });
+        if let Some(y) = held_scroll_y {
+            area = area.vertical_scroll_offset(y);
+        } else if let Some(target) = ui.ctx().data(|d| d.get_temp::<f32>(vcoast_id)) {
+            let v = ui.ctx().animate_value_with_time(vanim_id, target, 0.42 * theme::speed());
+            area = area.vertical_scroll_offset(v);
+            if (v - target).abs() < 0.5 {
+                ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+            }
+        }
+    }
+
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
+
     let out = area.show(ui, |ui| {
-        let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
-        ui.set_max_width((ui.available_width() - right_pad).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        if !compact_bleed {
+            let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
+            ui.set_max_width((ui.available_width() - right_pad).max(0.0));
+            ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        }
+        if compact && ptr_raw_dy > 6.0 {
+            let progress = (ptr_raw_dy / 64.0).clamp(0.0, 1.0);
+            let h = (ptr_raw_dy * 0.55).min(46.0);
+            let (pr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+            let c = pr.center();
+            let col = theme::with_alpha(if progress >= 1.0 { app.accent_color() } else { theme::text_dim() }, progress);
+            ui.painter().circle_stroke(c, 11.0, egui::Stroke::new(2.0, col));
+            widgets::icon_at(ui, c, icon::HISTORY, 13.0, col);
+        }
         // Choosing a match for a transferred song follows onto every page but the
         // transfer's own, so hunting the right version never looks like it lost the pick.
         if page != Page::Transfer {
@@ -70,7 +191,32 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
         ui.add_space(40.0 + insets[1]);
     });
-    app.page_scrolled = out.state.clamped_offset().y;
+    let scroll_y = out.state.clamped_offset().y;
+    app.page_scrolled = scroll_y;
+    app.page_scroll_y = scroll_y;
+
+    if compact {
+        let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        ui.ctx().data_mut(|d| d.insert_temp(vbounds_id, (out.inner_rect, max_y)));
+        let prev_page_id = egui::Id::unique("compact-nav-prev-page");
+        let prev_page = ui.ctx().data(|d| d.get_temp::<Page>(prev_page_id));
+        let page_changed = prev_page.as_ref() != Some(&page);
+        if page_changed {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(prev_page_id, page.clone());
+                d.remove::<f32>(vcoast_id);
+            });
+        }
+        let active_root_tab = match &page {
+            Page::Home => Some(0),
+            Page::Search(_) | Page::Explore | Page::NewReleases | Page::Mood(_) => Some(1),
+            Page::Library(_) => Some(2),
+            _ => None,
+        };
+        let is_sub_route = active_root_tab.is_none();
+        app.mobile_nav_tracker.update(scroll_y, upward_overscroll, page_changed, is_sub_route, active_root_tab);
+    }
+
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
@@ -655,20 +801,35 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
     if let Some(h) = &app.home
         && !h.chips.is_empty()
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            for (i, c) in h.chips.iter().enumerate() {
-                if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
-                    let params = if c.selected { None } else { c.params.clone() };
-                    app.actions.push(Action::HomeChip(params));
+        if compact {
+            widgets::h_scroll_touch(ui, "home-chips-h", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (i, c) in h.chips.iter().enumerate() {
+                        if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
+                            let params = if c.selected { None } else { c.params.clone() };
+                            app.actions.push(Action::HomeChip(params));
+                        }
+                    }
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                for (i, c) in h.chips.iter().enumerate() {
+                    if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
+                        let params = if c.selected { None } else { c.params.clone() };
+                        app.actions.push(Action::HomeChip(params));
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -702,7 +863,11 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    if compact {
+                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                    } else {
+                        speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    }
                 } else {
                     cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
@@ -767,6 +932,196 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
     let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
     let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
     h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
+}
+
+/// Mobile 3x3 Speed Dial tile grid (up to 3 pages of 9 tiles = 26 songs + 1 shuffle tile),
+/// matching Kotone mobile's `home_screen.dart` `_SpeedDialSection`, with horizontal swipe paging
+/// and dot indicators.
+#[allow(clippy::too_many_arguments)]
+fn compact_speed_dial_3x3(
+    ui: &mut Ui,
+    acts: &mut Vec<Action>,
+    id: &str,
+    title: &str,
+    strap: Option<&str>,
+    thumb: Option<&str>,
+    cards: &[&Card],
+    hide: Option<&mut bool>,
+) {
+    let g = arrive::group(ui, id);
+    let (_, history) = arrive::item(ui, g, 0, 10.0, |ui| {
+        shelf_header_action(ui, title, strap, thumb, None, Some(crate::tr!("nav-history")), hide)
+    });
+    if history {
+        acts.push(Action::Go(Page::Library(LibTab::History)));
+    }
+    let item_count = cards.len().min(26);
+    let total_slots = item_count + 1; // +1 for shuffle tile at the end
+    let pages = speed_dial_mobile_pages(item_count);
+    let page_id = egui::Id::unique(("compact-sd-page", id));
+    let drag_id = egui::Id::unique(("compact-sd-drag", id));
+    let mut cur_page = ui.ctx().data(|d| d.get_temp::<usize>(page_id).unwrap_or(0)).min(pages - 1);
+    let mut drag_x = ui.ctx().data(|d| d.get_temp::<f32>(drag_id).unwrap_or(0.0));
+
+    let avail_w = ui.available_width().max(180.0);
+    let gap = 8.0;
+    let tile = ((avail_w - gap * 2.0) / 3.0).floor().max(56.0);
+    let grid_w = tile * 3.0 + gap * 2.0;
+    let rows_on_page = if pages > 1 { 3 } else { total_slots.div_ceil(3).clamp(1, 3) };
+    let grid_h = tile * rows_on_page as f32 + gap * (rows_on_page.saturating_sub(1)) as f32;
+
+    // Use `Sense::hover()` so vertical drags over the 3x3 grid pass through to the enclosing page
+    // ScrollArea (and when `pages == 1`, no dead drag area exists). Horizontal page swipes use
+    // pointer-level axis lock (`|dx| >= |dy| * 1.2` past an 8pt dead-zone).
+    let (box_r, _) = ui.allocate_exact_size(vec2(avail_w, grid_h), Sense::hover());
+    if pages > 1 {
+        let sd_st_id = drag_id.with("st");
+        let mut st = ui
+            .ctx()
+            .data(|d| d.get_temp::<(Option<egui::Pos2>, u8)>(sd_st_id))
+            .unwrap_or((None, 0));
+        let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx());
+        let (down, pos) = ui.ctx().input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
+        if modal_open {
+            if st.1 == 1 {
+                widgets::set_nested_drag_active(ui.ctx(), false);
+            }
+            st = (None, 0);
+            drag_x = 0.0;
+        } else if down {
+            if let Some(p) = pos {
+                if let Some(origin) = st.0 {
+                    let d = p - origin;
+                    if st.1 == 0 && d.length() > 8.0 {
+                        st.1 = if d.x.abs() >= d.y.abs() * 1.2 { 1 } else { 2 };
+                    }
+                    if st.1 == 1 {
+                        widgets::set_nested_drag_active(ui.ctx(), true);
+                        drag_x = d.x.clamp(-grid_w * 0.65, grid_w * 0.65);
+                    }
+                } else if box_r.contains(p) {
+                    st = (Some(p), 0);
+                }
+            }
+        } else {
+            if st.1 == 1 {
+                widgets::set_nested_drag_active(ui.ctx(), false);
+                if drag_x <= -42.0 && cur_page + 1 < pages {
+                    cur_page += 1;
+                } else if drag_x >= 42.0 && cur_page > 0 {
+                    cur_page -= 1;
+                }
+                drag_x = 0.0;
+            } else if drag_x.abs() > 0.1 {
+                drag_x *= 0.7;
+                ui.ctx().request_repaint();
+            }
+            st = (None, 0);
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(page_id, cur_page);
+            d.insert_temp(drag_id, drag_x);
+            d.insert_temp(sd_st_id, st);
+        });
+    }
+
+    let anim_page = ui.ctx().animate_value_with_time(page_id.with("anim"), cur_page as f32, 0.24 * theme::speed());
+    let stride = grid_w + 16.0;
+    let origin_x = box_r.left() + (avail_w - grid_w) * 0.5;
+    let clip_ui = ui.painter().with_clip_rect(box_r);
+    let _ = clip_ui; // clipping applied via child Ui below
+    let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(box_r));
+    grid_ui.set_clip_rect(box_r);
+
+    for p in 0..pages {
+        let px = origin_x + (p as f32 - anim_page) * stride + drag_x;
+        if px + grid_w < box_r.left() - 8.0 || px > box_r.right() + 8.0 {
+            continue;
+        }
+        for slot in 0..9 {
+            let idx = p * 9 + slot;
+            if idx >= total_slots {
+                break;
+            }
+            let row = slot / 3;
+            let col = slot % 3;
+            let r = Rect::from_min_size(
+                pos2(px + col as f32 * (tile + gap), box_r.top() + row as f32 * (tile + gap)),
+                Vec2::splat(tile),
+            );
+            let is_shuffle = idx == item_count;
+            let resp = grid_ui
+                .interact(r, grid_ui.scope_id().with(("sd-tile", id, idx)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if is_shuffle {
+                grid_ui.painter().rect_filled(r, 10.0, theme::glass(0.14));
+                grid_ui.painter().rect_stroke(r, 10.0, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+                widgets::icon_at(&grid_ui, pos2(r.center().x, r.center().y - 8.0), icon::SHUFFLE, 24.0, theme::text());
+                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-shuffle"), theme::semibold(11.5), theme::text(), tile - 12.0);
+                grid_ui.painter().galley(pos2(r.center().x - lbl.size().x * 0.5, r.center().y + 12.0), lbl, theme::text());
+                if resp.clicked() && drag_x.abs() < 8.0 {
+                    let tracks: Vec<Track> = cards
+                        .iter()
+                        .filter_map(|c| match &c.target {
+                            Target::Song(t) => Some(t.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    if !tracks.is_empty() {
+                        acts.push(Action::Shuffle(tracks));
+                    } else if let Some(first) = cards.first() {
+                        acts.push(Action::Open(first.target.clone()));
+                    }
+                }
+            } else {
+                let c = cards[idx];
+                widgets::paint_cover_fill_rounded(&grid_ui, r, &c.thumbs, 10.0, 1.0, 0.0);
+                let scrim = Rect::from_min_max(pos2(r.left(), r.top() + tile * 0.48), r.max);
+                super::shell::smooth_vgradient(grid_ui.painter(), scrim, Color32::TRANSPARENT, Color32::from_black_alpha(195));
+                let title_g = widgets::galley(&grid_ui, &c.title, theme::semibold(11.5), Color32::WHITE, (tile - 14.0).max(24.0));
+                grid_ui.painter().galley(pos2(r.left() + 7.0, r.bottom() - title_g.size().y - 6.0), title_g, Color32::WHITE);
+                if resp.clicked() && drag_x.abs() < 8.0 {
+                    acts.push(Action::Open(c.target.clone()));
+                } else if resp.secondary_clicked() {
+                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::from_card(c));
+                }
+            }
+        }
+    }
+
+    if pages > 1 {
+        ui.add_space(8.0);
+        let (dots_r, _) = ui.allocate_exact_size(vec2(avail_w, 12.0), Sense::hover());
+        let total_dots_w = (pages as f32) * 14.0;
+        let mut dx = dots_r.center().x - total_dots_w * 0.5 + 7.0;
+        for p in 0..pages {
+            let active = p == cur_page;
+            let dot_w = if active { 14.0 } else { 6.0 };
+            let dr = Rect::from_center_size(pos2(dx, dots_r.center().y), vec2(dot_w, 6.0));
+            let hit = Rect::from_center_size(pos2(dx, dots_r.center().y), vec2(18.0, 16.0));
+            let resp = ui.interact(hit, ui.scope_id().with(("sd-dot", id, p)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(dr, 3.0, if active { theme::text() } else { theme::glass(0.32) });
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(page_id, p));
+            }
+            dx += 16.0;
+        }
+    }
+    ui.add_space(10.0);
+}
+
+fn speed_dial_mobile_pages(item_count: usize) -> usize {
+    let total = item_count.min(26) + 1;
+    total.div_ceil(9).clamp(1, 3)
+}
+
+fn compact_vertical_lock(delta: Vec2) -> bool {
+    delta.y.abs() >= delta.x.abs() * 1.2
+}
+
+fn compact_pull_refresh_triggered(raw_pull_dy: f32) -> bool {
+    raw_pull_dy >= 64.0
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
@@ -1045,6 +1400,71 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
 // ------------------------------------------------------------------ search
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    if compact {
+        ui.add_space(4.0);
+        let avail_w = ui.available_width().max(180.0);
+        let (bar_r, _) = ui.allocate_exact_size(vec2(avail_w, 42.0), Sense::hover());
+        ui.painter().rect_filled(bar_r, 21.0, theme::glass(0.11));
+        ui.painter().rect_stroke(bar_r, 21.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
+        widgets::icon_at(ui, pos2(bar_r.left() + 18.0, bar_r.center().y), icon::SEARCH, 16.0, theme::text_dim());
+        let clear_w = if app.search_text.is_empty() { 12.0 } else { 36.0 };
+        let edit_r = Rect::from_min_max(pos2(bar_r.left() + 34.0, bar_r.top() + 5.0), pos2(bar_r.right() - clear_w, bar_r.bottom() - 5.0));
+        let mut eui = ui.new_child(egui::UiBuilder::new().max_rect(edit_r).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let resp = eui.add(
+            egui::TextEdit::singleline(&mut app.search_text)
+                .id(egui::Id::unique("compact-search-input"))
+                .frame(egui::Frame::NONE)
+                .hint_text(crate::tr!("nav-search-music"))
+                .desired_width(edit_r.width()),
+        );
+        if app.search_refocus {
+            resp.request_focus();
+            app.search_refocus = false;
+        }
+        if !app.search_text.is_empty() {
+            let cr = Rect::from_center_size(pos2(bar_r.right() - 20.0, bar_r.center().y), Vec2::splat(28.0));
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+            if widgets::icon_button(&mut cui, icon::X, 15.0, crate::tr!("nav-clear-search"), false).clicked() {
+                app.search_text.clear();
+                app.search_refocus = true;
+                if !q.is_empty() {
+                    app.actions.push(Action::Go(Page::Search(String::new())));
+                }
+            }
+        }
+        if (resp.lost_focus() || resp.has_focus()) && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+            let trimmed = app.search_text.trim().to_owned();
+            if !trimmed.is_empty() {
+                app.actions.push(Action::Go(Page::Search(trimmed)));
+            }
+        }
+        ui.add_space(6.0);
+        if q.trim().is_empty() {
+            // Mobile Search empty state: past searches + Explore shelves.
+            let asked_id = egui::Id::unique("compact-search-explore-asked");
+            if app.explore.is_none() && !app.load_failed && !ui.ctx().data(|d| d.get_temp::<bool>(asked_id).unwrap_or(false)) {
+                ui.ctx().data_mut(|d| d.insert_temp(asked_id, true));
+                app.backend.request(crate::backend::Req::Explore(app.preferred_artist_ids()));
+            }
+            if app.suggestions.0.is_empty() && !app.suggestions.1.is_empty() {
+                widgets::h_scroll_touch(ui, "compact-recent-searches", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for s in app.suggestions.1.iter().take(10) {
+                            if chip(ui, &s.text, false).clicked() {
+                                app.search_text = s.text.clone();
+                                app.actions.push(Action::Go(Page::Search(s.text.clone())));
+                            }
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+            }
+            explore(app, ui, now);
+            return;
+        }
+    }
     // The pick banner draws above the page, in `page`; this page's rows pick for the match.
     let pick = app.xfer.picking.is_some();
     if let Some(section) = app.search_all_shown() {
@@ -1430,16 +1850,24 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
 /// tabs they swap in place, and the one shown refreshes.
 fn scope_tabs(app: &mut App, ui: &mut Ui, q: &str) {
     let shown = app.scope_for(q);
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
     let mut picked = None;
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        for (scope, label) in [(Scope::Everywhere, "YT Music"), (Scope::Library, crate::tr!("nav-library")), (Scope::Uploads, crate::tr!("nav-uploads"))] {
-            if chip(ui, label, scope == shown).clicked() {
-                picked = Some(scope);
+    let draw_chips = |ui: &mut Ui, picked: &mut Option<Scope>| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for (scope, label) in [(Scope::Everywhere, "YT Music"), (Scope::Library, crate::tr!("nav-library")), (Scope::Uploads, crate::tr!("nav-uploads"))] {
+                if chip(ui, label, scope == shown).clicked() {
+                    *picked = Some(scope);
+                }
             }
-        }
-    });
+        });
+    };
+    if compact {
+        widgets::h_scroll_touch(ui, "search-scope-chips", |ui| draw_chips(ui, &mut picked));
+    } else {
+        draw_chips(ui, &mut picked);
+    }
     ui.add_space(6.0);
     match picked {
         Some(scope) if scope == shown => app.refresh(),
@@ -1575,7 +2003,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let is_album = c.is_album;
     let look = &crate::preset::active();
     // Under the art, fading out down the header: one more picture, already loaded for the cover.
-    if let Some(a) = look.app.immersive_header {
+    if !mobile_collection && let Some(a) = look.app.immersive_header {
         let top = ui.cursor().min;
         let band = Rect::from_min_max(pos2(ui.max_rect().left(), top.y), pos2(ui.max_rect().right(), top.y + 340.0));
         // On a pale page the picture stays faint: dark text goes over it.
@@ -1592,29 +2020,31 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         super::shell::smooth_hgradient(ui.painter(), band.with_max_x(band.left() + edge), page, clear);
         super::shell::smooth_hgradient(ui.painter(), band.with_min_x(band.right() - edge), clear, page);
     }
-    ui.add_space(18.0);
+    if !mobile_collection {
+        ui.add_space(18.0);
+    }
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let preview = is_album && !c.thumbs.is_empty();
     if mobile_collection {
         // Kotone mobile `ytm_collection_screen.dart` layout:
-        // Full-bleed hero artwork + smooth top/bottom vignette + centered title +
-        // centered metadata + circular Download / Save / More / Shuffle / Play row.
-        let avail_w = ui.available_width();
+        // Full-bleed aspect-preserving cover (`paint_cover_fill_rounded`) penetrating behind the
+        // titlebar with top fadeout + bottom vignette + centered title/metadata + circular action bar.
+        let full_w = ui.available_width();
         let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
-        let hero_h = avail_w.clamp(220.0, 340.0);
-        let (hero_r, img_resp) = ui.allocate_exact_size(vec2(avail_w, hero_h), if editable || preview { Sense::click() } else { Sense::hover() });
+        let hero_h = (full_w * 0.90).clamp(240.0, 360.0) + app.page_insets[0] * 0.5;
+        let (hero_r, img_resp) = ui.allocate_exact_size(vec2(full_w, hero_h), if editable || preview { Sense::click() } else { Sense::hover() });
         let bg_solid = look.solid();
         if !c.thumbs.is_empty() {
-            let hero_cr = 16.0;
-            widgets::paint_cover(ui, hero_r, &c.thumbs, hero_cr, 1.0);
-            widgets::download_veil(ui, hero_r, hero_cr, id);
-            let top_grad = Rect::from_min_max(hero_r.min, pos2(hero_r.right(), hero_r.top() + hero_h * 0.36));
-            let mid_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.45), pos2(hero_r.right(), hero_r.top() + hero_h * 0.84));
-            let bot_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.84), hero_r.max);
-            super::shell::smooth_vgradient(ui.painter(), top_grad, theme::shade(0.36), Color32::TRANSPARENT);
-            super::shell::smooth_vgradient(ui.painter(), mid_grad, Color32::TRANSPARENT, theme::with_alpha(bg_solid, 0.78));
-            super::shell::smooth_vgradient(ui.painter(), bot_grad, theme::with_alpha(bg_solid, 0.78), bg_solid);
+            widgets::paint_cover_fill_rounded(ui, hero_r, &c.thumbs, 0.0, 1.0, -0.15);
+            widgets::download_veil(ui, hero_r, 0.0, id);
+            // Top fadeout penetrating cleanly through the titlebar region so window controls & back button stay legible.
+            let top_grad = Rect::from_min_max(hero_r.min, pos2(hero_r.right(), hero_r.top() + hero_h * 0.38));
+            let mid_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.48), pos2(hero_r.right(), hero_r.top() + hero_h * 0.85));
+            let bot_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.85), hero_r.max);
+            super::shell::smooth_vgradient(ui.painter(), top_grad, theme::with_alpha(bg_solid, 0.78), Color32::TRANSPARENT);
+            super::shell::smooth_vgradient(ui.painter(), mid_grad, Color32::TRANSPARENT, theme::with_alpha(bg_solid, 0.80));
+            super::shell::smooth_vgradient(ui.painter(), bot_grad, theme::with_alpha(bg_solid, 0.80), bg_solid);
             if editable {
                 if img_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     acts.push(Action::EditPlaylist);
@@ -1624,18 +2054,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         }
         // Centered title overlaid near the bottom edge of the hero artwork.
+        let avail_w = (full_w - 28.0).max(160.0);
         let title_font = theme::bold(23.0);
-        let title_g = widgets::galley_wrapped(ui, &c.title, title_font, theme::text(), (avail_w - 32.0).max(120.0), 2);
+        let title_g = widgets::galley_wrapped(ui, &c.title, title_font, theme::text(), (avail_w - 12.0).max(120.0), 2);
         let title_pos = pos2(hero_r.center().x - title_g.size().x / 2.0, hero_r.bottom() - title_g.size().y - 8.0);
         ui.painter().galley(title_pos, title_g, theme::text());
 
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| {
         ui.add_space(6.0);
         ui.vertical_centered(|ui| {
             // Centered clickable artists + kind + count/duration.
             let byline = c.byline();
             if !byline.is_empty() {
                 let by_font = theme::semibold(14.0);
-                let by_w = ui.painter().layout_no_wrap(byline.clone(), by_font.clone(), theme::text()).size().x.min(avail_w - 24.0);
+                let by_w = ui.painter().layout_no_wrap(byline.clone(), by_font.clone(), theme::text()).size().x.min(avail_w - 16.0);
                 let (r, _) = ui.allocate_exact_size(vec2(by_w.max(20.0), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &byline, &c.artists, by_font, theme::text(), r.width(), acts);
             }
@@ -1651,7 +2083,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.add_space(4.0);
                 let trimmed = d.trim();
                 let (body, credit) = widgets::split_credit(trimmed);
-                let g = widgets::galley_wrapped(ui, body, theme::regular(12.5), theme::text_dim(), (avail_w - 32.0).max(120.0), 2);
+                let g = widgets::galley_wrapped(ui, body, theme::regular(12.5), theme::text_dim(), (avail_w - 16.0).max(120.0), 2);
                 ui.label(g.clone());
                 if (widgets::is_elided(&g, body) || !credit.is_empty()) && more_link(ui, crate::tr!("player-more")) {
                     acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
@@ -1712,49 +2144,28 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 lx += 56.0;
             }
         }
-        // More ⋯ circular button with full popup menu
+        // More ⋯ circular button opens frosted-glass MobileSheet::Collection
         let own = app.logged_in && !auto && !is_album && c.owned;
-        let in_sidebar = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == target));
-        let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
-        let more_resp = circle_btn(ui, pos2(lx, cy), 46.0, icon::ELLIPSIS_VERTICAL, 19.0, theme::glass(0.12), theme::text(), crate::tr!("ui-more-options"), "more");
-        widgets::menu_popup(&more_resp).show(|ui| {
-            widgets::menu_body(ui, 196.0);
-            if !tracks.is_empty() {
-                if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-                    acts.push(Action::QueueCollection(target.clone(), true));
-                }
-                if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                    acts.push(Action::QueueCollection(target.clone(), false));
-                }
-                if let Some(first) = tracks.first()
-                    && widgets::menu_action(ui, Some(icon::RADIO), crate::tr!("ui-radio"))
-                {
-                    acts.push(radio(first, &c.mix));
-                }
-            }
-            if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
-                acts.push(Action::Share(target.clone()));
-            }
-            if (crate::downloads::has_list_folder(id) || crate::downloads::any_listed(tracks))
-                && widgets::menu_action(ui, Some(icon::FOLDER_OPEN), tr!("widget-show-in-folder"))
-            {
-                crate::downloads::show_list(id, tracks);
-            }
-            if let Some(kept) = kept
-                && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
-            {
-                acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
-            }
-            if let Some(hidden) = hidden
-                && widgets::menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") })
-            {
-                acts.push(Action::HideInSidebar(id.to_owned(), !hidden));
-            }
-            if own {
-                if widgets::menu_action(ui, Some(icon::SETTINGS), crate::tr!("ui-edit")) { acts.push(Action::EditPlaylist); }
-                if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-delete")) { acts.push(Action::DeletePlaylist); }
-            }
+        let saved_now = app.library.as_ref().is_some_and(|l| {
+            let cards = if is_album { &l.albums } else { &l.playlists };
+            cards.iter().any(|card| card.target == target)
         });
+        let more_resp = circle_btn(ui, pos2(lx, cy), 46.0, icon::ELLIPSIS_VERTICAL, 19.0, theme::glass(0.12), theme::text(), crate::tr!("ui-more-options"), "more");
+        if more_resp.clicked() {
+            super::mobile_sheet::open(
+                ui.ctx(),
+                super::mobile_sheet::MobileSheet::Collection {
+                    id: id.to_owned(),
+                    is_album,
+                    title: c.title.clone(),
+                    subtitle: c.byline(),
+                    thumbs: c.thumbs.clone(),
+                    owned: own,
+                    editable,
+                    saved: saved_now,
+                },
+            );
+        }
 
         // Right: Shuffle (46pt) + Big Play (54pt)
         if !tracks.is_empty() {
@@ -1787,6 +2198,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let div_r = ui.allocate_exact_size(vec2(avail_w, 1.0), Sense::hover()).0;
         ui.painter().hline(div_r.x_range(), div_r.center().y, egui::Stroke::new(1.0, theme::glass(0.10)));
         ui.add_space(8.0);
+        });
     } else {
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
@@ -1988,9 +2400,18 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // And in the custom order, not one of YouTube Music's sorts.
     let suggest = own && o.complete && !matches!(id, "LM" | "SE");
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
-    if more {
-        widgets::skeleton_rows(ui, now, 3);
+    if mobile_collection {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| {
+            list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+            if more {
+                widgets::skeleton_rows(ui, now, 3);
+            }
+        });
+    } else {
+        list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+        if more {
+            widgets::skeleton_rows(ui, now, 3);
+        }
     }
     // Only your whole playlists: Liked Music and Episodes for later aren't ones to add to.
     if app.playlist_suggestions && suggest {
@@ -2074,6 +2495,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let top_inset = app.page_insets[0];
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
@@ -2096,24 +2519,34 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let uploaded = crate::ytm::uploaded(id);
     // Hero banner fading into the page.
     let w = ui.available_width();
-    let hero_h = (w * 0.34).clamp(240.0, 380.0);
+    let hero_h = if compact {
+        (w * 0.68).clamp(220.0, 320.0) + top_inset * 0.5
+    } else {
+        (w * 0.34).clamp(240.0, 380.0)
+    };
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
-    if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
+    let hero_cr = if compact { 0.0 } else { theme::corner(14.0) };
+    if compact && !a.banner.is_empty() {
+        widgets::paint_cover_fill_rounded(ui, hero, &a.banner, 0.0, 1.0, -0.15);
+        let bg_solid = crate::preset::active().solid();
+        let top_grad = Rect::from_min_max(hero.min, pos2(hero.right(), hero.top() + hero_h * 0.38));
+        super::shell::smooth_vgradient(ui.painter(), top_grad, theme::with_alpha(bg_solid, 0.78), Color32::TRANSPARENT);
+    } else if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         let img_ratio = if t.height > 0 { t.width as f32 / t.height as f32 } else { 16.0 / 9.0 };
         // Cover-fit: crop the image's top band to the hero's aspect.
         let vis_h = (img_ratio / (w / hero_h)).min(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
+        ui.painter().rect_filled(hero, hero_cr, theme::glass_panel(0.07));
+        widgets::paint_remote(ui, &t.url, hero, hero_cr, uv, Color32::WHITE);
     } else {
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
+        ui.painter().rect_filled(hero, hero_cr, theme::with_alpha(accent, 0.25));
     }
     // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
     // to the banner's top edge instead of starting there in a hard line.
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
-    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), wash, from, to);
-    let base = hero.left_bottom() + vec2(28.0, -30.0);
+    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, wash, from, to);
+    let base = hero.left_bottom() + vec2(if compact { 16.0 } else { 28.0 }, -30.0);
     // Behind the name and the subscriber count, at least as dark as the default darkening has
     // it, so they read on a pale picture whatever the theme's darkening leaves there. What
     // that takes on top of the theme's, wherever it's needed at all, only grows further down,
@@ -2122,9 +2555,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
     let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
     if scrim > 0.002 {
-        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(if compact { 34.0 } else { 58.0 }), Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -2315,6 +2748,7 @@ pub(super) fn library_tabs(show_podcasts: bool) -> Vec<LibTab> {
 }
 
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
     ui.horizontal(|ui| {
         page_title(ui, tr!("nav-library"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2332,25 +2766,30 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         });
     });
     ui.add_space(12.0);
-    egui::ScrollArea::horizontal()
-        .id_salt("library-tabs")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for t in library_tabs(app.show_podcasts) {
-                    if chip(ui, t.label(), tab == t).clicked() {
-                        // Tabs swap in place (no history entry); the current one refreshes.
-                        if tab == t {
-                            app.refresh();
-                        } else {
-                            app.page = Page::Library(t);
-                            app.page_loaded();
-                        }
+    let draw_lib_tabs = |ui: &mut Ui, app: &mut App| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for t in library_tabs(app.show_podcasts) {
+                if chip(ui, t.label(), tab == t).clicked() {
+                    // Tabs swap in place (no history entry); the current one refreshes.
+                    if tab == t {
+                        app.refresh();
+                    } else {
+                        app.page = Page::Library(t);
+                        app.page_loaded();
                     }
                 }
-            });
+            }
         });
+    };
+    if compact {
+        widgets::h_scroll_touch(ui, "library-tabs", |ui| draw_lib_tabs(ui, app));
+    } else {
+        egui::ScrollArea::horizontal()
+            .id_salt("library-tabs")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| draw_lib_tabs(ui, app));
+    }
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
@@ -2532,7 +2971,15 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if compact {
+                            if library_view_toggle(ui, app.library_grid_view) {
+                                app.library_grid_view = !app.library_grid_view;
+                            }
+                            ui.add_space(6.0);
+                        }
+                        sort_pill(ui, &mut app.find, page);
+                    });
                 }
             });
             ui.add_space(14.0);
@@ -2548,7 +2995,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
             let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, side, &mut app.actions);
+            if compact && !app.library_grid_view {
+                compact_card_list(ui, cards, &order, &mut app.actions);
+            } else {
+                grid(ui, cards, &order, side, &mut app.actions);
+            }
         }
     }
 }
@@ -2784,52 +3235,161 @@ const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
 
+/// Toggle button for Compact Library view mode (2-column Tile Grid vs List rows).
+fn library_view_toggle(ui: &mut Ui, grid_view: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+    ui.painter().circle_filled(r.center(), 16.0, theme::glass(0.08 + 0.08 * h));
+    let fg = theme::lerp_color(theme::text_dim(), theme::text(), h);
+    let c = r.center();
+    if grid_view {
+        // Show 3-line list glyph (clicking switches to List view).
+        let stroke = egui::Stroke::new(1.6, fg);
+        for dy in [-4.5f32, 0.0, 4.5] {
+            ui.painter().line_segment([pos2(c.x - 6.0, c.y + dy), pos2(c.x + 6.0, c.y + dy)], stroke);
+        }
+    } else {
+        // Show 2x2 tile grid glyph (clicking switches to Grid view).
+        for dx in [-4.5f32, 1.5] {
+            for dy in [-4.5f32, 1.5] {
+                ui.painter().rect_filled(Rect::from_min_size(pos2(c.x + dx, c.y + dy), Vec2::splat(4.0)), 1.0, fg);
+            }
+        }
+    }
+    resp.clicked()
+}
+
+/// Mobile Library list view (56pt rows with 48x48 cover + title + subtitle + vertical `⋮` sheet).
+fn compact_card_list(ui: &mut Ui, cards: &[Card], order: &[usize], acts: &mut Vec<Action>) {
+    let avail_w = ui.available_width().max(180.0);
+    for (k, &i) in order.iter().enumerate() {
+        let c = &cards[i];
+        let (row_r, resp) = ui.allocate_exact_size(vec2(avail_w, 58.0), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with(("clib-h", k)), resp.hovered(), 0.12);
+        if h > 0.005 {
+            ui.painter().rect_filled(row_r, 8.0, theme::glass(0.08 * h));
+        }
+        let img = Rect::from_min_size(pos2(row_r.left() + 4.0, row_r.center().y - 24.0), Vec2::splat(48.0));
+        let cr = if c.round { 24.0 } else { 6.0 };
+        widgets::paint_cover_fill_rounded(ui, img, &c.thumbs, cr, 1.0, 0.0);
+        let more_r = Rect::from_center_size(pos2(row_r.right() - 18.0, row_r.center().y), Vec2::splat(30.0));
+        let tx = img.right() + 12.0;
+        let tw = (more_r.left() - tx - 8.0).max(40.0);
+        let tg = widgets::galley(ui, &c.title, theme::semibold(14.0), theme::text(), tw);
+        let sg = widgets::galley(ui, &c.subtitle, theme::regular(12.5), theme::text_dim(), tw);
+        let block_h = tg.size().y + if c.subtitle.is_empty() { 0.0 } else { 2.0 + sg.size().y };
+        let ty = row_r.center().y - block_h * 0.5;
+        ui.painter().galley(pos2(tx, ty), tg.clone(), theme::text());
+        if !c.subtitle.is_empty() {
+            ui.painter().galley(pos2(tx, ty + tg.size().y + 2.0), sg, theme::text_dim());
+        }
+        let more = widgets::more_button(ui, more_r, resp.id.with("more"), crate::tr!("ui-options"));
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(ui.ctx(), super::mobile_sheet::from_card(c));
+        } else if resp.clicked() {
+            acts.push(Action::Open(c.target.clone()));
+        }
+    }
+}
+
 /// Settings, as a sheet over the app: its categories down the side and the one picked
-/// beside them. `region`: the window above the player bar, which stays usable under it.
-pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
+/// beside them. `region`: the window above the player bar (or full window in Compact mode).
+pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, compact_full_height: bool) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
+    let drag_id = egui::Id::unique("settings-sheet-drag-y");
     if e <= 0.001 {
         // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
+        ctx.data_mut(|d| d.insert_temp(drag_id, 0.0f32));
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
-    let narrow = region.width() < SETTINGS_NARROW;
+    let narrow = compact_full_height || region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
-    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    let top = if compact_full_height {
+        super::titlebar::HEIGHT + 8.0
+    } else if super::titlebar::custom() || cfg!(target_os = "macos") {
+        44.0
+    } else {
+        16.0
+    };
+    let drag_y = if compact_full_height {
+        ctx.data(|d| d.get_temp::<f32>(drag_id)).unwrap_or(0.0)
+    } else {
+        0.0
+    };
     let sheet = if narrow {
         region.with_min_y(region.top() + top)
     } else {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
-    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
+    let slide_y = if compact_full_height {
+        (1.0 - theme::ease_out(e)) * sheet.height().min(420.0) + drag_y
+    } else {
+        (1.0 - theme::ease_out(e)) * 14.0
+    };
+    let sheet = sheet.translate(vec2(0.0, slide_y));
     // Over the queue, when it floats over the page too.
     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
     ctx.move_to_top(layer);
-    // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
-    // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
+    // The sheet stops above the player bar so the bar stays usable on Desktop, and extends
+    // edge-to-edge down to `screen.bottom()` in Compact mode with zero bottom cut-off.
+    // In Compact mode, keep the 56pt titlebar undimmed by starting the scrim below it.
+    let scrim_full = if compact_full_height {
+        let cr = ctx.content_rect();
+        Rect::from_min_max(pos2(cr.left(), cr.top() + super::titlebar::HEIGHT), cr.max)
+    } else {
+        ctx.content_rect()
+    };
+    ctx.layer_painter(layer).rect_filled(scrim_full, 0.0, theme::shade(0.45 * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());
-        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        let drag_h = if compact_full_height { super::titlebar::HEIGHT } else { top };
+        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_h)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
+        let radius = if compact_full_height {
+            egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }
+        } else if narrow {
+            egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 }
+        } else {
+            frame.corner_radius
+        };
         let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
-            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
+            let mut header_top = sheet.top();
+            if compact_full_height {
+                let handle_band = Rect::from_min_size(sheet.min, vec2(sheet.width(), 20.0));
+                let pill_r = Rect::from_center_size(pos2(handle_band.center().x, handle_band.top() + 10.0), vec2(36.0, 4.0));
+                ui.painter().rect_filled(pill_r, 2.0, theme::glass(0.32));
+                let hresp = ui.interact(handle_band, ui.scope_id().with("settings-drag-handle"), Sense::drag());
+                if hresp.dragged() {
+                    let dy = ctx.input(|i| i.pointer.delta().y);
+                    let next = (drag_y + dy).max(0.0);
+                    ctx.data_mut(|d| d.insert_temp(drag_id, next));
+                } else if hresp.drag_stopped() {
+                    if drag_y > 88.0 {
+                        app.settings_open = false;
+                    }
+                    ctx.data_mut(|d| d.insert_temp(drag_id, 0.0f32));
+                }
+                header_top += 16.0;
+            }
+            settings_header(app, ui, Rect::from_min_size(pos2(sheet.left(), header_top), vec2(sheet.width(), SETTINGS_HEAD)), true);
+            ui.painter().hline(sheet.x_range(), header_top + SETTINGS_HEAD, line);
+            let below = sheet.with_min_y(header_top + SETTINGS_HEAD + 1.0);
             if app.settings_page && !filtering() {
                 settings_body(app, ui, below);
             } else {
@@ -6816,5 +7376,24 @@ mod pinned_device_tests {
         let with = super::library_tabs(true);
         assert_eq!(with, vec![LibTab::Playlists, LibTab::Saved, LibTab::Songs, LibTab::Albums, LibTab::Artists, LibTab::Downloads, LibTab::Podcasts, LibTab::Uploads]);
         assert!(!with.contains(&LibTab::History));
+    }
+
+    #[test]
+    fn speed_dial_mobile_3x3_paging_caps_at_three_pages_with_shuffle_slot() {
+        assert_eq!(super::speed_dial_mobile_pages(0), 1);
+        assert_eq!(super::speed_dial_mobile_pages(8), 1); // 8 + shuffle = 9
+        assert_eq!(super::speed_dial_mobile_pages(9), 2); // 9 + shuffle = 10 -> 2 pages
+        assert_eq!(super::speed_dial_mobile_pages(17), 2); // 17 + shuffle = 18
+        assert_eq!(super::speed_dial_mobile_pages(18), 3); // 18 + shuffle = 19 -> 3 pages
+        assert_eq!(super::speed_dial_mobile_pages(26), 3); // 26 + shuffle = 27
+        assert_eq!(super::speed_dial_mobile_pages(40), 3); // capped at 26 + shuffle = 27
+    }
+
+    #[test]
+    fn compact_vertical_lock_and_pull_to_refresh_threshold() {
+        assert!(super::compact_vertical_lock(egui::vec2(10.0, 12.0)));
+        assert!(!super::compact_vertical_lock(egui::vec2(10.0, 11.9)));
+        assert!(!super::compact_pull_refresh_triggered(63.9));
+        assert!(super::compact_pull_refresh_triggered(64.0));
     }
 }

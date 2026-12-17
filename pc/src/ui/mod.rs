@@ -26,6 +26,7 @@ mod lists;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
+mod mobile_sheet;
 mod notes;
 mod np_gesture;
 mod presence;
@@ -1189,6 +1190,14 @@ pub struct App {
     medium_expand_override: bool,
     /// Active tab in Compact 1-column Now Playing (defaults to `NpTab::Art` = Player).
     compact_np_tab: NpTab,
+    /// Active mobile frosted-glass bottom sheet (`MobileSheet`) in Compact mode.
+    mobile_sheet: Option<mobile_sheet::MobileSheet>,
+    /// Scroll-driven collapse tracker for the Compact floating bottom nav bar.
+    mobile_nav_tracker: shell::MobileNavScrollTracker,
+    /// Compact Library view mode: `true` = 2-column tile grid, `false` = list rows.
+    library_grid_view: bool,
+    /// Latest vertical scroll offset of the active page scroll area.
+    page_scroll_y: f32,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1639,6 +1648,10 @@ impl App {
             responsive_tier: None,
             medium_expand_override: false,
             compact_np_tab: NpTab::Art,
+            mobile_sheet: None,
+            mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
+            library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),
+            page_scroll_y: 0.0,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1977,7 +1990,9 @@ impl App {
 
     /// In full screen, back leaves it, as Esc does.
     fn nav_back(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
+        if self.mobile_sheet.is_some() {
+            self.mobile_sheet = None;
+        } else if self.fullscreen {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
@@ -2753,14 +2768,12 @@ impl eframe::App for App {
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
-        let np_progress = theme::anim_bool_timed(
-            ctx,
-            "np-open",
-            self.np_open && self.current().is_some(),
-            self.look().app.np_open_secs,
-        )
-        .min(1.0);
-        let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
+        let np_open_now = self.np_open && self.current().is_some();
+        let (np_progress, np_active) = nowplaying::peek_transition(ctx);
+        let np_transition = np_active
+            || (np_open_now && np_progress < 0.999)
+            || (!np_open_now && np_progress > 0.001)
+            || np_gesture::is_dragging_close(ctx);
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -2821,8 +2834,7 @@ impl eframe::App for App {
 
         self.sync_look();
         let look = self.look();
-        // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        let (np, _) = nowplaying::transition_progress(&ctx, self.np_open && self.current().is_some(), look.app.np_open_secs, now);
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
@@ -2980,7 +2992,16 @@ impl eframe::App for App {
         };
         let compact = app_style.responsive_mobile && tier == ResponsiveTier::Compact;
         titlebar::set_compact(&ctx, compact);
-        let compact_bottom_h = if self.current().is_some() { 138.0 } else { 74.0 };
+        widgets::set_compact_touch_mode(&ctx, compact);
+        if !compact {
+            self.mobile_sheet = None;
+        }
+        let collapsed_t = if compact {
+            theme::anim_bool(&ctx, "mobile-nav-collapsed", self.mobile_nav_tracker.collapsed, 0.28).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let compact_bottom_h = shell::compact_bottom_reserve(self.current().is_some(), collapsed_t);
         let overlay_bar = floating && app_style.sidebar_under_bar && !compact;
         if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && !compact {
             if overlay_bar {
@@ -3137,12 +3158,13 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let content_left = if compact { 14 } else { 28 };
-            let content_top = if compact && titlebar::classic_compact(&ctx) { 36 } else { titlebar::top_margin(14, 42.0) };
+            let content_top = titlebar::top_margin(14, 42.0);
             let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: content_left, right: 0, top: content_top, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
-                    let under_top = glass && app_style.glass.top_bar.is_some();
+                    let compact_bleed_page = compact && matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
+                    let under_top = compact_bleed_page || (glass && app_style.glass.top_bar.is_some());
                     let under_bar = compact || ((overlay_bar || (glass && app_style.glass.bar.is_some())) && floating_slot.is_some());
                     let bottom_inset = if compact { compact_bottom_h } else { self.bar_height() };
                     // The page is one place in either arrangement, so where it's scrolled to (and
@@ -3157,14 +3179,23 @@ impl eframe::App for App {
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
-                    let row_h = app_style.search_look.height.max(42.0) + 6.0;
+                    let extra_top = if compact {
+                        let bar_r = egui::Rect::from_min_size(panel.min, egui::vec2(panel.width(), 42.0));
+                        shell::compact_topbar_extra_h_for(self, &ctx, bar_r)
+                    } else {
+                        0.0
+                    };
+                    let row_h = app_style.search_look.height.max(42.0) + 6.0 + extra_top;
                     let top = if under_top { screen.top() } else { panel.top() + row_h };
                     let bottom = if under_bar { screen.bottom() } else { panel.bottom() };
-                    let page_rect = egui::Rect::from_min_max(egui::pos2(panel.left(), top), egui::pos2(panel.right(), bottom));
+                    let page_rect = egui::Rect::from_min_max(egui::pos2(if compact_bleed_page { screen.left() } else { panel.left() }, top), egui::pos2(panel.right(), bottom));
                     self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { bottom_inset } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
                     pages::page(self, &mut page_ui, now);
+                    if compact && eff_np > 0.001 && !covered {
+                        page_ui.painter().rect_filled(page_rect, 0.0, Color32::from_black_alpha((eff_np * 72.0).round() as u8));
+                    }
                     if under_top {
                         // Dragging the window still works over what's scrolled up there.
                         titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
@@ -3182,9 +3213,10 @@ impl eframe::App for App {
         if compact && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);
             let compact_slide = if hide_bar && eff_np > 0.001 { (compact_bottom_h + 24.0) * eff_np } else { 0.0 };
-            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, eff_np <= 0.001, bar_light != light);
+            let chrome_interact = eff_np <= 0.001 && !self.settings_open && self.mobile_sheet.is_none();
+            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, collapsed_t, chrome_interact, bar_light != light);
             if self.current().is_some() {
-                shell::compact_mini_bar(self, &ctx, screen, compact_slide, bar_fade, eff_np <= 0.001, bar_light != light);
+                shell::compact_mini_bar(self, &ctx, screen, now, compact_slide, bar_fade, collapsed_t, chrome_interact, bar_light != light);
             }
             theme::set_mode(&ctx, pages);
         }
@@ -3234,8 +3266,8 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else if compact { compact_bottom_h } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        let under_bar = if self.fullscreen || compact { 0.0 } else { self.bar_height() };
+        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar), compact);
         if np > 0.001 {
             if (overlay_bar || compact) && over_np.is_none() {
                 ctx.move_to_top(nowplaying::layer());
@@ -3251,6 +3283,7 @@ impl eframe::App for App {
             self.glow = None;
             self.restore_art();
         }
+        mobile_sheet::show(self, &ctx, screen);
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
         palette::show(self, &ctx);
@@ -3536,6 +3569,7 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("keep_mini_in_np", b(self.keep_mini_in_np));
+        storage.set_string("library_grid_view", b(self.library_grid_view));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));

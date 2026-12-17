@@ -1039,6 +1039,26 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
     paint_remote(ui, &url, rect, 0.0, Rect::from_center_size(uv.center(), size), tint);
 }
 
+/// Paint the cover cropped to fill `rect` (`BoxFit.cover`, preserving aspect ratio without stretching),
+/// with rounded corners, `alpha`, and vertical framing alignment (`align_y`: `0.0` centered, `-0.15` slightly upward).
+pub fn paint_cover_fill_rounded(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, alpha: f32, align_y: f32) {
+    let tint = theme::with_alpha(Color32::WHITE, alpha.clamp(0.0, 1.0));
+    ui.painter().rect_filled(rect, radius, theme::with_alpha(theme::glass_panel(0.07), alpha));
+    let ppp = ui.ctx().pixels_per_point();
+    let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
+    let Some(t) = pick_thumb(thumbs, px) else {
+        icon_at(ui, rect.center(), icon::MUSIC, (rect.height().min(rect.width()) * 0.34).clamp(18.0, 64.0), theme::with_alpha(theme::text_faint(), alpha));
+        return;
+    };
+    let uv = t.square_uv();
+    let aspect = rect.width() / rect.height().max(1.0);
+    let size = if aspect >= 1.0 { vec2(uv.width(), uv.height() / aspect) } else { vec2(uv.width() * aspect, uv.height()) };
+    let max_shift_y = ((uv.height() - size.y) * 0.5).max(0.0);
+    let center = pos2(uv.center().x, uv.center().y + align_y.clamp(-1.0, 1.0) * max_shift_y);
+    let url = steady_url(ui.ctx(), &t.url, px);
+    paint_remote(ui, &url, rect, radius, Rect::from_center_size(center, size), tint);
+}
+
 /// Start loading a cover at `px` without drawing it, so it's ready when it appears.
 pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
     let px = fetch_px(px);
@@ -1184,11 +1204,17 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
-    let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
-    // Right-click anywhere on the card opens the same menu, even on the play button,
-    // a linked name or ⋮, which take the click themselves.
-    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    if compact_touch_mode(ui.ctx()) {
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(ui.ctx(), super::mobile_sheet::from_card(c));
+        }
+    } else {
+        let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+        // Right-click anywhere on the card opens the same menu, even on the play button,
+        // a linked name or ⋮, which take the click themselves.
+        right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    }
 
     if play_hit {
         match &c.target {
@@ -2372,16 +2398,32 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if compact_touch_mode(ui.ctx()) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
-        if rl.hover_menu {
-            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
-            ui.data_mut(|d| d.insert_temp(open_id, open));
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(
+                ui.ctx(),
+                super::mobile_sheet::MobileSheet::Song {
+                    track: t.clone(),
+                    album: None,
+                    liked: o.liked,
+                    remove: o.remove.clone(),
+                    queued: o.queue_remove,
+                },
+            );
         }
+    } else {
+        if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+            let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
+            menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+            if rl.hover_menu {
+                let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
+        }
+        // Right-click anywhere on the row opens the same menu.
+        context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     }
-    // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     resp
 }
 
@@ -2543,6 +2585,7 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
 /// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
 /// was clicked.
 pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
+    let arrows = if compact_touch_mode(ui.ctx()) { None } else { arrows };
     let mut res = (false, false);
     let mut clicked = false;
     let look = &crate::preset::active().app;
@@ -2752,6 +2795,89 @@ pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap
     h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
 }
 
+/// Whether the app is currently in Compact (mobile) responsive mode so shelves, horizontal
+/// strips, and headers switch to touch-like cursor pseudo-swipe with no click scroll arrows.
+pub fn set_compact_touch_mode(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-touch-mode"), on));
+}
+
+pub fn compact_touch_mode(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-touch-mode")).unwrap_or(false))
+}
+
+/// Record that a nested drag handler (horizontal chip strip, card shelf, or speed-dial pager)
+/// owns the current pointer drag so the enclosing page's vertical pseudo-swipe controller yields.
+pub fn set_nested_drag_active(ctx: &egui::Context, active: bool) {
+    let id = egui::Id::unique("compact-nested-drag-active");
+    if active {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    } else {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+    }
+}
+
+pub fn nested_drag_active(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-nested-drag-active")).unwrap_or(false))
+}
+
+/// Single-row horizontal scroll strip with mouse-drag pseudo-swipe and inertia coasting
+/// (used for non-wrapping mood/filter chips in mobile mode).
+pub fn h_scroll_touch<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let sid = egui::Id::unique(("hscroll-touch", id));
+    let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
+    let anim_id = sid.with("anim");
+    let coast_id = sid.with("coast");
+    let size_id = sid.with("size");
+    let current = egui::scroll_area::State::load(ui.ctx(), state_id).map_or(0.0, |s| s.clamped_offset().x);
+    let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut held = None;
+    let strip_rect = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|sz| Rect::from_min_size(ui.cursor().min, sz));
+    let drag = strip_rect.map_or(ShelfDrag::Idle, |rect| {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        shelf_drag(ui, &resp, sid.with("axis"))
+    });
+    if strip_rect.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
+        coast = None;
+        ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+    }
+    let content_w = ui.ctx().data(|d| d.get_temp::<f32>(sid.with("cw"))).unwrap_or(0.0);
+    let max_x = (content_w - ui.available_width()).max(0.0);
+    match drag {
+        ShelfDrag::Move(dx) => {
+            coast = None;
+            ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+            held = Some((current - dx).clamp(0.0, max_x));
+        }
+        ShelfDrag::Coast(dx) => {
+            let c = (current - dx).clamp(0.0, max_x);
+            ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+            coast = Some(c);
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+        }
+        ShelfDrag::Idle => {}
+    }
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
+    if let Some(x) = held {
+        area = area.horizontal_scroll_offset(x);
+    } else if let Some(t) = coast {
+        let v = ui.ctx().animate_value_with_time(anim_id, t, 0.32 * theme::speed());
+        area = area.horizontal_scroll_offset(v);
+        if (v - t).abs() < 0.5 {
+            ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+        }
+    }
+    let out = area.show(ui, |ui| ui.horizontal(|ui| add(ui)).inner);
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y.max(36.0)));
+        d.insert_temp(sid.with("cw"), out.content_size.x);
+    });
+    out.inner
+}
+
 #[allow(clippy::too_many_arguments)]
 fn h_scroll_with<R>(
     ui: &mut Ui,
@@ -2767,7 +2893,8 @@ fn h_scroll_with<R>(
 ) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
-    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
+    let touch_drag = compact_touch_mode(ui.ctx());
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, touch_drag, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows {
         ui.ctx().request_repaint();
@@ -2787,6 +2914,7 @@ fn scroll_strip<R>(
     stops: &[f32],
     page_widths: &[f32],
     has_more: bool,
+    touch_drag: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
@@ -2844,7 +2972,7 @@ fn scroll_strip<R>(
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
-    let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
+    let viewport = if touch_drag { full } else { page_width_for(stops, page_widths, target.unwrap_or(current), full) };
     let drag_max = (content_width - viewport).max(0.0);
     match drag {
         ShelfDrag::Move(dx) => {
@@ -2883,10 +3011,14 @@ fn scroll_strip<R>(
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
-    // For the header's next frame: it's drawn before the shelf.
-    let at = target.unwrap_or(out.state.clamped_offset().x);
-    let goes = |nudge| shelf_offset_target(stops, at, nudge);
-    let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
+    // For the header's next frame: it's drawn before the shelf (suppressed in compact touch mode).
+    let arrows = if touch_drag {
+        (false, false)
+    } else {
+        let at = target.unwrap_or(out.state.clamped_offset().x);
+        let goes = |nudge| shelf_offset_target(stops, at, nudge);
+        (goes(-1) < at - 0.5, goes(1) > at + 0.5)
+    };
     (out.inner, arrows, reached_end)
 }
 
@@ -2910,7 +3042,9 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
     let (mut moved, mut axis, mut finger): (Vec2, Option<usize>, bool) = ui.ctx().data(|d| d.get_temp(state_id)).unwrap_or((Vec2::ZERO, None, false));
     if resp.drag_started() {
         // Told once: the frame a finger lifts has no touches left in it.
-        (moved, axis, finger) = (Vec2::ZERO, None, ui.input(|i| i.any_touches()));
+        // In Compact mode, primary mouse drags behave like touch swipes with axis lock.
+        let touch_like = ui.input(|i| i.any_touches()) || compact_touch_mode(ui.ctx());
+        (moved, axis, finger) = (Vec2::ZERO, None, touch_like);
     }
     let mut out = ShelfDrag::Idle;
     if resp.dragged_by(egui::PointerButton::Primary) {
@@ -2921,7 +3055,7 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
             Some(_) => delta,
             // Locked now, past what still counts as a click: what it went before counts too.
             None if moved.length() > LOCK => {
-                axis = Some(usize::from(finger && moved.y.abs() >= moved.x.abs()));
+                axis = Some(usize::from(finger && moved.y.abs() >= moved.x.abs() * 1.2));
                 moved
             }
             None => Vec2::ZERO,
@@ -2929,13 +3063,18 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
         match axis {
             Some(0) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                set_nested_drag_active(ui.ctx(), true);
                 out = ShelfDrag::Move(step.x);
             }
-            Some(_) => ui.scroll_with_delta_animation(vec2(0.0, step.y), ScrollAnimation::none()),
+            Some(_) => {
+                set_nested_drag_active(ui.ctx(), true);
+                ui.scroll_with_delta_animation(vec2(0.0, step.y), ScrollAnimation::none());
+            }
             None => {}
         }
     }
     if resp.drag_stopped() {
+        set_nested_drag_active(ui.ctx(), false);
         // Not when the drag was called off (Escape).
         if resp.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(a) = axis

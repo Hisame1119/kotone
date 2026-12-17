@@ -178,22 +178,19 @@ fn classic(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-classic")).unwrap_or(true))
 }
 
-/// Compact responsive width (360..640pt): classic window buttons shrink to a 32pt strip so
-/// `top_bar` can sit directly underneath across the full window width.
+/// Record whether the window is currently in Compact (mobile) responsive tier.
+/// Titlebar vertical height stays unified at [`HEIGHT`] (56pt) across Desktop and Compact modes.
 pub fn set_compact(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("titlebar-compact"), on));
 }
 
-fn compact(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-compact")).unwrap_or(false))
+#[cfg(test)]
+pub fn classic_compact(_ctx: &egui::Context) -> bool {
+    false
 }
 
-pub fn classic_compact(ctx: &egui::Context) -> bool {
-    custom() && shown(ctx) && classic(ctx) && compact(ctx)
-}
-
-fn classic_height(ctx: &egui::Context) -> f32 {
-    if compact(ctx) { 32.0 } else { HEIGHT }
+fn classic_height(_ctx: &egui::Context) -> f32 {
+    HEIGHT
 }
 
 fn maximized(ctx: &egui::Context) -> bool {
@@ -313,7 +310,7 @@ pub fn notch_shown(ctx: &egui::Context) -> bool {
     custom() && shown(ctx) && !classic(ctx)
 }
 
-/// The classic window buttons' corner, the title bar's full height (32pt in Compact mode).
+/// The classic window buttons' corner, at the title bar's unified 56pt height across Desktop and Compact modes.
 fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     (custom() && shown(ctx)).then(|| {
         let screen = ctx.content_rect();
@@ -1760,20 +1757,22 @@ mod tap_tests {
     }
 
     #[test]
-    fn right_gap_ignores_rows_below_compact_classic_buttons() {
+    fn titlebar_height_is_unified_across_desktop_and_compact() {
         let ctx = egui::Context::default();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 780.0))), ..Default::default() };
         let mut out = ctx.run_ui(raw, |_ui| {
             super::set_classic(&ctx, true);
             super::set_compact(&ctx, true);
-            // A row at y = 36..70 sits below the 32pt classic button strip, so it should not reserve 138pt.
-            let below = Rect::from_min_size(pos2(14.0, 36.0), vec2(332.0, 34.0));
-            assert_eq!(super::right_gap(&ctx, below, 14.0), 14.0);
-            // A row inside y = 0..32 still reserves space for the classic buttons when custom titlebar is active.
-            let inline = Rect::from_min_size(pos2(14.0, 4.0), vec2(332.0, 28.0));
+            assert!(!super::classic_compact(&ctx));
+            assert_eq!(super::classic_height(&ctx), super::HEIGHT);
+            // A row inside the unified 56pt titlebar still reserves space for the classic window buttons.
+            let inline = Rect::from_min_size(pos2(14.0, 14.0), vec2(332.0, 34.0));
             if super::custom() {
                 assert!(super::right_gap(&ctx, inline, 14.0) > 100.0);
             }
+            // A row below the 56pt titlebar does not reserve window button width.
+            let below = Rect::from_min_size(pos2(14.0, 60.0), vec2(332.0, 34.0));
+            assert_eq!(super::right_gap(&ctx, below, 14.0), 14.0);
         });
         out.textures_delta.clear();
     }

@@ -227,6 +227,7 @@ pub struct GestureOutput {
     pub dragging: bool,
     pub animating: bool,
     pub close_now_playing: bool,
+    pub handle_clicked: bool,
     pub trigger_track: Option<TrackDir>,
     pub art_clicked: bool,
     pub open_drawer_up: bool,
@@ -239,6 +240,8 @@ enum Phase {
     Pending {
         origin: Pos2,
         on_art: bool,
+        on_handle: bool,
+        max_travel: f32,
         allow_up_drawer: bool,
         vel: VelTracker,
     },
@@ -289,6 +292,7 @@ pub struct FrameInput {
     pub cancelled: bool,
     pub can_start_close: bool,
     pub on_art: bool,
+    pub on_handle: bool,
     pub allow_up_drawer: bool,
     pub page_stride: f32,
     pub screen_h: f32,
@@ -296,8 +300,7 @@ pub struct FrameInput {
 }
 
 fn dismiss_from_dy(raw_dy: f32, screen_h: f32) -> f32 {
-    let travel = (screen_h * 0.45).max(240.0);
-    (raw_dy.max(0.0) / travel).clamp(0.0, 1.0)
+    (raw_dy.max(0.0) * 0.72 / screen_h.max(360.0)).clamp(0.0, 1.0)
 }
 
 /// Decide carousel commit direction on release: strictly requires either distance past
@@ -329,25 +332,35 @@ impl NpGesture {
         // Start a new potential gesture when idle or interrupting a settle spring.
         if inp.primary_pressed
             && let Some(pos) = inp.pointer_pos
-            && (inp.can_start_close || inp.on_art)
+            && (inp.can_start_close || inp.on_art || inp.on_handle)
             && !matches!(self.phase, Phase::CarouselCommit { .. })
         {
             let mut vel = VelTracker::default();
             vel.reset(inp.now, pos);
-            self.phase = Phase::Pending { origin: pos, on_art: inp.on_art, allow_up_drawer: inp.allow_up_drawer, vel };
+            self.phase = Phase::Pending {
+                origin: pos,
+                on_art: inp.on_art,
+                on_handle: inp.on_handle,
+                max_travel: 0.0,
+                allow_up_drawer: inp.allow_up_drawer,
+                vel,
+            };
             return out;
         }
 
         match self.phase.clone() {
             Phase::Idle => {}
-            Phase::Pending { origin, on_art, allow_up_drawer, mut vel } => {
+            Phase::Pending { origin, on_art, on_handle, mut max_travel, allow_up_drawer, mut vel } => {
+                if let Some(pos) = inp.pointer_pos {
+                    max_travel = max_travel.max((pos - origin).length());
+                }
                 if inp.primary_released || !inp.primary_down {
                     self.phase = Phase::Idle;
-                    if on_art {
-                        let moved = inp.pointer_pos.map_or(0.0, |p| (p - origin).length());
-                        if moved < LOCK_PX {
-                            out.art_clicked = true;
-                        }
+                    if on_handle && max_travel < 6.0 {
+                        out.handle_clicked = true;
+                        out.close_now_playing = true;
+                    } else if on_art && max_travel < LOCK_PX {
+                        out.art_clicked = true;
                     }
                 } else if let Some(pos) = inp.pointer_pos {
                     vel.push(inp.now, pos);
@@ -373,7 +386,7 @@ impl NpGesture {
                             self.phase = Phase::Idle;
                         }
                     } else {
-                        self.phase = Phase::Pending { origin, on_art, allow_up_drawer, vel };
+                        self.phase = Phase::Pending { origin, on_art, on_handle, max_travel, allow_up_drawer, vel };
                     }
                 }
             }
@@ -555,23 +568,39 @@ pub fn reset(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<NpGesture>(state_id()));
 }
 
-fn classify_pointer(pos: Option<Pos2>, zones: &GestureZones, popup_open: bool) -> (bool, bool) {
+/// Unified check for whether an egui popup or a mobile bottom sheet is open,
+/// used to suppress Now Playing gestures and idle fade-out.
+pub fn modal_or_popup_open(ctx: &egui::Context) -> bool {
+    egui::Popup::is_any_open(ctx)
+        || ctx.data(|d| d.get_temp::<bool>(Id::unique("mobile-sheet-open")).unwrap_or(false))
+}
+
+/// Whether the user is actively dragging Now Playing downward to dismiss it.
+pub fn is_dragging_close(ctx: &egui::Context) -> bool {
+    let g = ctx.data(|d| d.get_temp::<NpGesture>(state_id())).unwrap_or_default();
+    matches!(g.phase, Phase::VerticalClose { .. } | Phase::VerticalSpring { .. })
+}
+
+fn classify_pointer(pos: Option<Pos2>, zones: &GestureZones, popup_open: bool) -> (bool, bool, bool) {
     let in_excluded = pos.is_some_and(|p| zones.excluded.iter().any(|r| r.contains(p)));
     let on_handle = !popup_open && !in_excluded && pos.is_some_and(|p| zones.handle_rect.contains(p));
     let in_titlebar = !on_handle && !zones.fullscreen && pos.is_some_and(|p| p.y < zones.sheet_rect.top() + super::titlebar::HEIGHT);
     let on_art = !popup_open && !in_titlebar && !in_excluded && pos.is_some_and(|p| zones.art_rect.contains(p));
     let can_start_close = on_handle || (!popup_open && !in_titlebar && !in_excluded && pos.is_some_and(|p| zones.sheet_rect.contains(p)));
-    (on_art, can_start_close)
+    (on_art, on_handle, can_start_close)
 }
 
 /// Poll mouse/touch input on Now Playing, advance the state machine, and dispatch close / track changes.
 pub fn poll(app: &mut super::App, ctx: &egui::Context, now: f64, zones: &GestureZones) -> GestureOutput {
-    let popup_open = egui::Popup::is_any_open(ctx);
+    let popup_open = modal_or_popup_open(ctx);
     let dragged_other = ctx.dragged_id().is_some_and(|id| id != zones.sheet_id && Some(id) != zones.cover_id);
     let (pos, pressed, down, released) = ctx.input(|i| {
         (i.pointer.latest_pos(), i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released())
     });
-    let (on_art, can_start_close) = classify_pointer(pos, zones, popup_open);
+    let (on_art, on_handle, can_start_close) = classify_pointer(pos, zones, popup_open);
+    if on_handle && !down {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let cancelled = popup_open || dragged_other || ctx.egui_wants_keyboard_input();
     let page_stride = if zones.art_rect.is_positive() { zones.art_rect.width() + 24.0 } else { 320.0 };
 
@@ -585,6 +614,7 @@ pub fn poll(app: &mut super::App, ctx: &egui::Context, now: f64, zones: &Gesture
         cancelled,
         can_start_close,
         on_art,
+        on_handle,
         allow_up_drawer: zones.allow_up_drawer,
         page_stride,
         screen_h: zones.sheet_rect.height().max(360.0),
@@ -599,10 +629,10 @@ pub fn poll(app: &mut super::App, ctx: &egui::Context, now: f64, zones: &Gesture
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
     if out.close_now_playing {
-        // Hand off the dragged progress into `np-open` animation so closing continues seamlessly
+        // Hand off the dragged progress into `NpTransitionState` so closing continues seamlessly
         // from where the user released instead of jumping back to 1.0.
         let remain = (1.0 - out.dismiss_progress).clamp(0.0, 1.0);
-        ctx.animate_value_with_time(Id::unique("np-open"), remain, 0.0);
+        super::nowplaying::handoff_transition(ctx, remain, 0.0, now);
         app.actions.push(super::Action::OpenNowPlaying(false));
     }
     match out.trigger_track {
@@ -634,6 +664,7 @@ mod tests {
             cancelled: false,
             can_start_close: true,
             on_art: false,
+            on_handle: false,
             allow_up_drawer: false,
             page_stride: 300.0,
             screen_h: 800.0,
@@ -695,7 +726,16 @@ mod tests {
             sheet_id: egui::Id::unique("s"),
             cover_id: None,
         };
-        assert_eq!(classify_pointer(Some(pos2(200.0, 44.0)), &zones, false), (false, true));
+        assert_eq!(classify_pointer(Some(pos2(200.0, 44.0)), &zones, false), (false, true, true));
+    }
+
+    #[test]
+    fn handle_click_closes_now_playing_without_drag() {
+        let mut g = NpGesture::default();
+        let a = avail(Repeat::Off, 1.0, true, true, 3);
+        g.step(FrameInput { pointer_pos: Some(pos2(200.0, 28.0)), primary_pressed: true, primary_down: true, on_handle: true, ..base_input(0.0, a) });
+        let out = g.step(FrameInput { pointer_pos: Some(pos2(201.0, 29.0)), primary_released: true, on_handle: true, ..base_input(0.08, a) });
+        assert!(out.handle_clicked && out.close_now_playing);
     }
 
     #[test]
@@ -703,9 +743,9 @@ mod tests {
         let mut g = NpGesture::default();
         let a = avail(Repeat::Off, 1.0, true, true, 3);
         g.step(FrameInput { pointer_pos: Some(pos2(100.0, 100.0)), primary_pressed: true, primary_down: true, ..base_input(0.0, a) });
-        let mid = g.step(FrameInput { pointer_pos: Some(pos2(100.0, 190.0)), primary_down: true, ..base_input(0.2, a) });
-        assert!(mid.dragging && mid.dismiss_progress > 0.2);
-        let end = g.step(FrameInput { pointer_pos: Some(pos2(100.0, 190.0)), primary_released: true, ..base_input(0.25, a) });
-        assert!(end.close_now_playing && end.dismiss_progress > 0.2);
+        let mid = g.step(FrameInput { pointer_pos: Some(pos2(100.0, 220.0)), primary_down: true, ..base_input(0.2, a) });
+        assert!(mid.dragging && mid.dismiss_progress > 0.1);
+        let end = g.step(FrameInput { pointer_pos: Some(pos2(100.0, 220.0)), primary_released: true, ..base_input(0.25, a) });
+        assert!(end.close_now_playing && end.dismiss_progress > 0.1);
     }
 }
