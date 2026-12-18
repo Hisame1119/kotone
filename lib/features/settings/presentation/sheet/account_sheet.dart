@@ -626,12 +626,20 @@ class LyricsSettingsPage extends ConsumerWidget {
               title: l10n.settingsLyricsShowTranslationTitle,
               subtitle: l10n.settingsLyricsShowTranslationSubtitle,
               value: settings.showTranslation,
-              onChanged: (_) => notifier.toggleTranslation(),
+              onChanged: (_) {
+                notifier.toggleTranslation();
+                refreshLyrics();
+              },
             ),
             SettingsSwitchTile(
               title: l10n.settingsLyricsShowTranslitTitle,
               value: settings.showTransliteration,
-              onChanged: (_) => notifier.toggleTransliteration(),
+              // ローマ字生成は取得時の設定で決まるため、切り替えたら
+              // 現在の歌詞へ再適用する（…シートの切替項目と同じ）。
+              onChanged: (_) {
+                notifier.toggleTransliteration();
+                refreshLyrics();
+              },
             ),
             SettingsSwitchTile(
               key: const Key('settings_lyrics_roman_only_switch'),
