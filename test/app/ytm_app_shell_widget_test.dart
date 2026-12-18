@@ -1598,9 +1598,9 @@ void main() {
           .first;
       await tester.longPress(firstTileText);
       await _pumpFrames(tester, count: 8);
-      expect(find.byKey(const Key('quick_access_pin_action')), findsOneWidget);
+      expect(find.byKey(const Key('track_menu_pin')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('quick_access_pin_action')));
+      await tester.tap(find.byKey(const Key('track_menu_pin')));
       await _pumpFrames(tester, count: 8);
       expect(
         find.byKey(const Key('quick_access_pin_badge_wt_song_1')),
@@ -2073,7 +2073,7 @@ void main() {
       await _pumpFrames(tester, count: 12);
       await tester.tap(find.byKey(const Key('collection_playlist_menu')));
       await _pumpFrames(tester, count: 6);
-      await tester.tap(find.byKey(const Key('collection_edit_details')));
+      await tester.tap(find.byKey(const Key('collection_menu_edit')));
       await _pumpFrames(tester, count: 6);
       await tester.enterText(
         find.byKey(const Key('playlist_title_field')),
@@ -2086,7 +2086,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('collection_playlist_menu')));
       await _pumpFrames(tester, count: 6);
-      await tester.tap(find.byKey(const Key('collection_delete_playlist')));
+      await tester.tap(find.byKey(const Key('collection_menu_deletePlaylist')));
       await _pumpFrames(tester, count: 6);
       await tester.tap(find.byKey(const Key('playlist_delete_confirm')));
       await _pumpFrames(tester, count: 12);

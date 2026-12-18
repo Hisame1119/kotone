@@ -19,6 +19,7 @@ import '../widgets/ytm_artwork.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../widgets/downloaded_mark.dart';
+import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_shelf_section.dart';
@@ -351,8 +352,16 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       );
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_onPlaylistMenu('edit'));
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final changed = await editYtmPlaylistDetails(
+        context,
+        ref,
+        playlistId: _playlistId,
+        header: _header,
+        fallbackTitle: widget.args.title,
+      );
+      if (changed && mounted) unawaited(_load());
     });
   }
 
@@ -522,26 +531,42 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                 ),
               ),
             ),
-          if (_isEditablePlaylist)
-            PopupMenuButton<String>(
-              key: const Key('collection_playlist_menu'),
-              useRootNavigator: true,
-              tooltip: 'プレイリストのメニュー',
-              enabled: !_mutating,
-              onSelected: (value) => unawaited(_onPlaylistMenu(value)),
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  key: Key('collection_edit_details'),
-                  value: 'edit',
-                  child: Text('名前・説明・公開設定を編集'),
-                ),
-                PopupMenuItem(
-                  key: Key('collection_delete_playlist'),
-                  value: 'delete',
-                  child: Text('プレイリストを削除'),
-                ),
-              ],
-            ),
+          IconButton(
+            key: const Key('collection_playlist_menu'),
+            tooltip: context.l10n.playerMoreActions,
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: _mutating
+                ? null
+                : () => unawaited(
+                    showLibraryCollectionMenu(
+                      context,
+                      ref,
+                      LibraryCollectionTarget(
+                        kind: widget.args.isPlaylist
+                            ? LibraryCollectionKind.playlist
+                            : LibraryCollectionKind.album,
+                        title: displayTitle,
+                        browseId: widget.args.browseId,
+                        subtitle: widget.args.subtitle,
+                        artworkUrl: headerArt,
+                        downloadedCollectionId:
+                            widget.args.downloadedCollectionId,
+                        fromDownloads: isDownloadedView,
+                        isOwnPlaylist: _isEditablePlaylist,
+                        header: _header,
+                        knownTracks: playable,
+                        onPlaylistChanged: ({required deleted}) {
+                          if (!mounted) return;
+                          if (deleted) {
+                            Navigator.of(context).maybePop();
+                          } else {
+                            unawaited(_load());
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+          ),
         ],
       ),
       body: CustomScrollView(
@@ -1205,29 +1230,6 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       !_isLoading;
 
   String get _playlistId => bareYtmPlaylistId(widget.args.browseId);
-
-  Future<void> _onPlaylistMenu(String value) async {
-    if (value == 'edit') {
-      final changed = await editYtmPlaylistDetails(
-        context,
-        ref,
-        playlistId: _playlistId,
-        header: _header,
-        fallbackTitle: widget.args.title,
-      );
-      if (changed && mounted) unawaited(_load());
-      return;
-    }
-    if (value == 'delete') {
-      final deleted = await deleteYtmPlaylist(
-        context,
-        ref,
-        playlistId: _playlistId,
-        title: _header.title ?? widget.args.title,
-      );
-      if (deleted && mounted) Navigator.of(context).maybePop();
-    }
-  }
 
   /// 操作を 1 つ送る。画面は先に更新済みで、失敗したら取り直して戻す。
   Future<void> _mutate(

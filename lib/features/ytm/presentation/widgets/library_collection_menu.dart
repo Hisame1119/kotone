@@ -18,6 +18,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import 'ytm_menu_sheet.dart';
+import 'ytm_playlist_actions.dart';
 import 'ytm_track_tile.dart';
 
 /// ライブラリの 3 点メニューを出すまとまりの種類。
@@ -45,6 +46,12 @@ class LibraryCollectionTarget {
     this.fromDownloads = false,
     this.isSmart = false,
     this.inLibrary = false,
+    this.isOwnPlaylist,
+    this.header,
+    this.knownTracks,
+    this.artistSubscribed,
+    this.onToggleArtistSubscription,
+    this.onPlaylistChanged,
   });
 
   /// ライブラリの一覧の項目から作る。
@@ -97,6 +104,48 @@ class LibraryCollectionTarget {
   /// ライブラリの一覧から開いた（本家のライブラリに入っている）か。
   final bool inLibrary;
 
+  /// 自分で作成したプレイリストか（null は未判定で、メニューを開く前に
+  /// 見出しを取得して判定する）。
+  final bool? isOwnPlaylist;
+
+  /// 取得済みの見出し（編集ダイアログ用）。
+  final YtmCollectionHeader? header;
+
+  /// 読み込み済みの曲列（コレクションページから開くとき再取得を避ける）。
+  final List<YtmTrack>? knownTracks;
+
+  /// アーティストページ右上入口での登録状態（null は入口でない）。
+  final bool? artistSubscribed;
+  final Future<void> Function()? onToggleArtistSubscription;
+
+  /// 編集・削除が完了したときの通知（ページ側の再読み込み・戻る用）。
+  final void Function({required bool deleted})? onPlaylistChanged;
+
+  LibraryCollectionTarget copyWith({
+    bool? isOwnPlaylist,
+    YtmCollectionHeader? header,
+  }) {
+    return LibraryCollectionTarget(
+      kind: kind,
+      title: title,
+      browseId: browseId,
+      subtitle: subtitle,
+      artworkUrl: artworkUrl,
+      item: item,
+      downloadedCollectionId: downloadedCollectionId,
+      localTrackIds: localTrackIds,
+      fromDownloads: fromDownloads,
+      isSmart: isSmart,
+      inLibrary: inLibrary,
+      isOwnPlaylist: isOwnPlaylist ?? this.isOwnPlaylist,
+      header: header ?? this.header,
+      knownTracks: knownTracks,
+      artistSubscribed: artistSubscribed,
+      onToggleArtistSubscription: onToggleArtistSubscription,
+      onPlaylistChanged: onPlaylistChanged,
+    );
+  }
+
   bool get isAlbumOrPlaylist =>
       kind == LibraryCollectionKind.album ||
       kind == LibraryCollectionKind.playlist;
@@ -110,9 +159,11 @@ class LibraryCollectionTarget {
         artist: subtitle ?? '',
         browseId: browseId,
         artworkUrl: artworkUrl,
-        itemType: kind == LibraryCollectionKind.album
-            ? YtmItemType.album
-            : YtmItemType.playlist,
+        itemType: switch (kind) {
+          LibraryCollectionKind.album => YtmItemType.album,
+          LibraryCollectionKind.artist => YtmItemType.artist,
+          _ => YtmItemType.playlist,
+        },
       );
 }
 
@@ -127,6 +178,8 @@ enum _CollectionMenuAction {
   pin,
   unpin,
   edit,
+  deletePlaylist,
+  toggleArtistSubscription,
   artistShuffle,
   artistMix,
   share,
@@ -159,15 +212,6 @@ String ytmCollectionShareUrl(LibraryCollectionTarget target) {
   return 'https://music.youtube.com/browse/$id';
 }
 
-/// シートの上に大きなボタンで出す項目。
-const _quickActions = {
-  _CollectionMenuAction.shuffle,
-  _CollectionMenuAction.playNext,
-  _CollectionMenuAction.share,
-  _CollectionMenuAction.artistShuffle,
-  _CollectionMenuAction.artistMix,
-};
-
 /// ライブラリ・「ダウンロード」タブのまとまりの 3 点メニューを開く
 /// （長押しでも同じメニュー）。ホームの長押しと同じ形のシートで出す。
 Future<void> showLibraryCollectionMenu(
@@ -176,8 +220,34 @@ Future<void> showLibraryCollectionMenu(
   LibraryCollectionTarget target, {
   Rect? shareOrigin,
 }) async {
-  final items = _buildItems(ref, target);
-  if (items.isEmpty) return;
+  var resolved = target;
+  // 自作プレイリスト判定はメニューを開く前に見出しを取得する。
+  // 取得失敗時は通常のプレイリスト扱いにする。
+  if (resolved.kind == LibraryCollectionKind.playlist &&
+      resolved.isOwnPlaylist == null &&
+      resolved.browseId.isNotEmpty &&
+      ref.read(authControllerProvider).isSignedIn) {
+    try {
+      final page = await ref
+          .read(ytmInnerTubeClientProvider)
+          .watchBrowseCollection(resolved.browseId)
+          .first;
+      if (!context.mounted) return;
+      resolved = resolved.copyWith(
+        isOwnPlaylist: page.header.isEditable,
+        header: page.header,
+      );
+    } catch (e) {
+      DeviceLog.write(
+        'library',
+        'own playlist check failed kind=${e.runtimeType}',
+      );
+      resolved = resolved.copyWith(isOwnPlaylist: false);
+    }
+  }
+  final (quickActions, items) = _buildItems(context, ref, resolved);
+  if (quickActions.isEmpty && items.isEmpty) return;
+  target = resolved;
   final recordId = target.downloadedCollectionId ?? target.browseId;
   final offlineArt = recordId.isEmpty
       ? null
@@ -196,14 +266,8 @@ Future<void> showLibraryCollectionMenu(
         ? Icons.queue_music_rounded
         : Icons.album_rounded,
     artworkShape: isArtist ? BoxShape.circle : BoxShape.rectangle,
-    quickActions: [
-      for (final i in items)
-        if (_quickActions.contains(i.value)) i,
-    ],
-    actions: [
-      for (final i in items)
-        if (!_quickActions.contains(i.value)) i,
-    ],
+    quickActions: quickActions,
+    actions: items,
   );
   if (action == null || !context.mounted) return;
   await _runAction(context, ref, target, action, shareOrigin: shareOrigin);
@@ -271,92 +335,164 @@ bool _isInAccountLibrary(WidgetRef ref, LibraryCollectionTarget target) {
   );
 }
 
-List<YtmMenuSheetAction<_CollectionMenuAction>> _buildItems(
+/// 対象別の大3つとリスト側（順序固定）。大3つが欠ける条件では省略し、
+/// 残りのタイルで横幅を分ける。
+(
+  List<YtmMenuSheetAction<_CollectionMenuAction>>,
+  List<YtmMenuSheetAction<_CollectionMenuAction>>,
+)
+_buildItems(
+  BuildContext context,
   WidgetRef ref,
   LibraryCollectionTarget target,
 ) {
-  if (target.kind == LibraryCollectionKind.artist) {
-    return [
-      _item(
-        _CollectionMenuAction.artistShuffle,
-        Icons.shuffle_rounded,
-        'シャッフル',
-      ),
-      _item(_CollectionMenuAction.artistMix, Icons.radio_rounded, 'ミックスを再生'),
-      if (!kIsWeb)
-        _item(_CollectionMenuAction.share, Icons.share_rounded, '共有'),
-    ];
-  }
-  final dl = ref.read(downloadControllerProvider);
-  final loaded = dl.isLoaded;
-  final common = [
-    _item(_CollectionMenuAction.shuffle, Icons.shuffle_rounded, 'シャッフル再生'),
-    _item(_CollectionMenuAction.playNext, Icons.playlist_play_rounded, '次に再生'),
-    _item(
-      _CollectionMenuAction.addToQueue,
-      Icons.queue_music_rounded,
-      'キューに入れる',
-    ),
-  ];
-  if (target.kind == LibraryCollectionKind.auto) {
-    return [
-      ...common,
-      if (!kIsWeb)
-        _item(
-          _CollectionMenuAction.deleteDownload,
-          Icons.delete_outline_rounded,
-          'ダウンロードを削除',
-          enabled: loaded,
-        ),
-    ];
-  }
-  final signedIn = ref.read(authControllerProvider).isSignedIn;
-  final hasApi = ref.read(ytmPlaylistApiProvider) != null;
+  final l10n = context.l10n;
   final hasBrowseId = target.browseId.isNotEmpty;
   final isPinned =
       hasBrowseId &&
       ref.read(ytmQuickAccessPinsProvider.notifier).isPinned(target.pinItem);
-  return [
-    ...common,
-    if (!kIsWeb && hasBrowseId)
-      _item(_CollectionMenuAction.share, Icons.share_rounded, '共有'),
-    if (!kIsWeb)
-      _showsDeleteDownload(dl, target)
-          ? _item(
-              _CollectionMenuAction.deleteDownload,
-              Icons.delete_outline_rounded,
-              'ダウンロードを削除',
-              enabled: loaded,
-            )
-          : _item(
-              _CollectionMenuAction.download,
-              Icons.download_rounded,
-              'ダウンロード',
-              enabled: loaded && hasBrowseId,
-            ),
-    if (signedIn && hasApi && hasBrowseId)
-      _isInAccountLibrary(ref, target)
-          ? _item(
-              _CollectionMenuAction.removeFromLibrary,
-              Icons.library_add_check_rounded,
-              'ライブラリから削除',
-            )
-          : _item(
-              _CollectionMenuAction.saveToLibrary,
-              Icons.library_add_rounded,
-              'ライブラリに保存',
-            ),
-    if (hasBrowseId)
-      isPinned
-          ? _item(
-              _CollectionMenuAction.unpin,
-              Icons.push_pin_rounded,
-              'ピン止めを解除',
-            )
-          : _item(_CollectionMenuAction.pin, Icons.push_pin_outlined, 'ピン止め'),
-    if (target.kind == LibraryCollectionKind.playlist && hasBrowseId)
-      _item(_CollectionMenuAction.edit, Icons.edit_rounded, '編集'),
-  ];
+  YtmMenuSheetAction<_CollectionMenuAction> pinItem() => isPinned
+      ? _item(
+          _CollectionMenuAction.unpin,
+          Icons.push_pin_rounded,
+          l10n.menuUnpin,
+        )
+      : _item(
+          _CollectionMenuAction.pin,
+          Icons.push_pin_outlined,
+          l10n.menuPinQuickAccess,
+        );
+
+  if (target.kind == LibraryCollectionKind.artist) {
+    return (
+      [
+        _item(
+          _CollectionMenuAction.artistShuffle,
+          Icons.shuffle_rounded,
+          l10n.menuShufflePlay,
+        ),
+        _item(
+          _CollectionMenuAction.artistMix,
+          Icons.radio_rounded,
+          l10n.menuStartMix,
+        ),
+        if (!kIsWeb && hasBrowseId)
+          _item(
+            _CollectionMenuAction.share,
+            Icons.share_rounded,
+            l10n.commonShare,
+          ),
+      ],
+      [
+        if (target.artistSubscribed != null)
+          _item(
+            _CollectionMenuAction.toggleArtistSubscription,
+            target.artistSubscribed!
+                ? Icons.notifications_off_outlined
+                : Icons.notifications_none_rounded,
+            target.artistSubscribed!
+                ? l10n.menuUnregister
+                : l10n.artistSubscribe,
+            enabled: ref.read(authControllerProvider).isSignedIn,
+          ),
+        if (hasBrowseId) pinItem(),
+      ],
+    );
+  }
+
+  final dl = ref.read(downloadControllerProvider);
+  final loaded = dl.isLoaded;
+  final playNext = _item(
+    _CollectionMenuAction.playNext,
+    Icons.playlist_play_rounded,
+    l10n.menuPlayNext,
+  );
+  final shuffle = _item(
+    _CollectionMenuAction.shuffle,
+    Icons.shuffle_rounded,
+    l10n.menuShufflePlay,
+  );
+  final addToQueue = _item(
+    _CollectionMenuAction.addToQueue,
+    Icons.queue_music_rounded,
+    l10n.menuAddToQueue,
+  );
+
+  if (target.kind == LibraryCollectionKind.auto) {
+    return (
+      [playNext],
+      [
+        shuffle,
+        addToQueue,
+        if (!kIsWeb)
+          _item(
+            _CollectionMenuAction.deleteDownload,
+            Icons.delete_outline_rounded,
+            l10n.menuRemoveDownload,
+            enabled: loaded,
+          ),
+      ],
+    );
+  }
+
+  final signedIn = ref.read(authControllerProvider).isSignedIn;
+  final hasApi = ref.read(ytmPlaylistApiProvider) != null;
+  final isOwn = target.isOwnPlaylist == true;
+  final inLibrary = _isInAccountLibrary(ref, target);
+  final downloadItem = !kIsWeb
+      ? (_showsDeleteDownload(dl, target)
+            ? _item(
+                _CollectionMenuAction.deleteDownload,
+                Icons.delete_outline_rounded,
+                l10n.menuRemoveDownload,
+                enabled: loaded,
+              )
+            : _item(
+                _CollectionMenuAction.download,
+                Icons.download_rounded,
+                l10n.menuDownload,
+                enabled: loaded && hasBrowseId,
+              ))
+      : null;
+
+  return (
+    [
+      playNext,
+      // 自作プレイリストは保存の対象外（大は次に再生／共有の2つ）。
+      if (!isOwn && signedIn && hasApi && hasBrowseId)
+        inLibrary
+            ? _item(
+                _CollectionMenuAction.removeFromLibrary,
+                Icons.library_add_check_rounded,
+                l10n.menuSaved,
+              )
+            : _item(
+                _CollectionMenuAction.saveToLibrary,
+                Icons.library_add_rounded,
+                l10n.menuSave,
+              ),
+      if (!kIsWeb && hasBrowseId)
+        _item(
+          _CollectionMenuAction.share,
+          Icons.share_rounded,
+          l10n.commonShare,
+        ),
+    ],
+    [
+      shuffle,
+      addToQueue,
+      ?downloadItem,
+      if (hasBrowseId) pinItem(),
+      if (isOwn && hasBrowseId) ...[
+        _item(_CollectionMenuAction.edit, Icons.edit_rounded, l10n.menuEdit),
+        _item(
+          _CollectionMenuAction.deletePlaylist,
+          Icons.delete_outline_rounded,
+          l10n.menuDeletePlaylist,
+        ),
+      ],
+    ],
+  );
 }
 
 /// 案内を出す（null なら今の案内を消す）。画面が閉じた後は何もしない。
@@ -401,13 +537,20 @@ List<YtmTrack> _savedTracksOf(
   ];
 }
 
-/// シャッフル再生・次に再生・キューに入れる・ダウンロードで使う曲を集める。
+/// シャッフル再生・次に再生・キューに追加・ダウンロードで使う曲を集める。
 Future<List<YtmTrack>?> _resolveTracks(
   ProviderContainer container,
   _Notify notify,
   LibraryCollectionTarget target, {
   required bool forDownload,
 }) async {
+  final known = target.knownTracks;
+  if (known != null) {
+    return [
+      for (final t in known)
+        if (t.isPlayable) t,
+    ];
+  }
   if (target.fromDownloads && !forDownload) {
     return _savedTracksOf(container.read(downloadControllerProvider), target);
   }
@@ -540,28 +683,50 @@ Future<void> _runAction(
       final wasPinned = notifier.isPinned(target.pinItem);
       final nowPinned = await notifier.togglePin(target.pinItem);
       if (nowPinned == wasPinned) {
-        notify('ピン止めの同期に失敗しました');
+        notify('クイックアクセスへの固定の同期に失敗しました');
         return;
       }
       notify(
         nowPinned
-            ? '「${target.title}」をピン止めしました'
-            : '「${target.title}」のピン止めを解除しました',
+            ? '「${target.title}」をクイックアクセスに固定しました'
+            : '「${target.title}」の固定を解除しました',
       );
     case _CollectionMenuAction.edit:
       if (!context.mounted) return;
-      unawaited(
-        context.push(
-          '/browse',
-          extra: YtmCollectionRouteArgs(
-            title: target.title,
-            browseId: target.browseId,
-            artworkUrl: target.artworkUrl,
-            subtitle: target.subtitle,
-            openEditOnLoad: true,
+      if (target.onPlaylistChanged != null && target.header != null) {
+        final changed = await editYtmPlaylistDetails(
+          context,
+          ref,
+          playlistId: bareYtmPlaylistId(target.browseId),
+          header: target.header!,
+          fallbackTitle: target.title,
+        );
+        if (changed) target.onPlaylistChanged!(deleted: false);
+      } else {
+        unawaited(
+          context.push(
+            '/browse',
+            extra: YtmCollectionRouteArgs(
+              title: target.title,
+              browseId: target.browseId,
+              artworkUrl: target.artworkUrl,
+              subtitle: target.subtitle,
+              openEditOnLoad: true,
+            ),
           ),
-        ),
+        );
+      }
+    case _CollectionMenuAction.deletePlaylist:
+      if (!context.mounted) return;
+      final deleted = await deleteYtmPlaylist(
+        context,
+        ref,
+        playlistId: bareYtmPlaylistId(target.browseId),
+        title: target.title,
       );
+      if (deleted) target.onPlaylistChanged?.call(deleted: true);
+    case _CollectionMenuAction.toggleArtistSubscription:
+      await target.onToggleArtistSubscription?.call();
     case _CollectionMenuAction.artistShuffle:
     case _CollectionMenuAction.artistMix:
       await _playArtist(

@@ -401,6 +401,7 @@ Future<void> showYtmTrackMenu(
         label: l10n.menuGoToArtist,
       ),
       YtmMenuSheetAction(
+        key: const Key('track_menu_pin'),
         value: _TrackMenuAction.toggleQuickPin,
         icon: isQuickPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
         iconColor: isQuickPinned ? accent : null,
@@ -446,7 +447,7 @@ Future<void> showYtmTrackMenu(
               context.mounted &&
               (messenger?.mounted ?? false)) {
             messenger?.showSnackBar(
-              const SnackBar(content: Text('ピン止めの同期に失敗しました')),
+              const SnackBar(content: Text('クイックアクセスへの固定の同期に失敗しました')),
             );
           }
         }),

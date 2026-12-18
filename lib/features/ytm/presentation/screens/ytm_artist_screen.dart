@@ -16,6 +16,7 @@ import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/artist_highlights_provider.dart';
 import '../providers/ytm_providers.dart';
+import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_shelf_section.dart';
@@ -267,6 +268,27 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
           curve: AppMotion.standard,
           child: Text(name),
         ),
+        actions: [
+          IconButton(
+            key: const Key('artist_more_btn'),
+            tooltip: context.l10n.playerMoreActions,
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => unawaited(
+              showLibraryCollectionMenu(
+                context,
+                ref,
+                LibraryCollectionTarget(
+                  kind: LibraryCollectionKind.artist,
+                  title: name,
+                  browseId: widget.args.browseId,
+                  artworkUrl: page?.artworkUrl ?? widget.args.artworkUrl,
+                  artistSubscribed: page?.subscription?.subscribed ?? false,
+                  onToggleArtistSubscription: () => _onSubscribePressed(name),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
       body: ListView(
         key: const Key('artist_screen_list'),
