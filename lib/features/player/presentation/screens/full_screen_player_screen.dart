@@ -29,6 +29,7 @@ import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../../ytm/presentation/widgets/library_collection_menu.dart';
+import '../../../ytm/presentation/widgets/ytm_menu_sheet.dart';
 import '../../../ytm/presentation/widgets/ytm_track_navigation.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
@@ -234,6 +235,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _drawerAnimGen = 0;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
+
+  /// クレジット取得・表示中か（連打でシートを重ねない）。
+  bool _creditsSheetOpen = false;
 
   /// フェードスルー中も描画し続ける現在のレイアウト区分と、切替先。
   AppLayoutClass? _displayedLayout;
@@ -2517,7 +2521,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? l10n.menuSleepTimerEndOfTrack
             : playerState.sleepTimerEndsAt == null
             ? null
-            : _sleepTimerRemainingLabel(playerState.sleepTimerEndsAt!);
+            : _sleepTimerRemainingLabel(l10n, playerState.sleepTimerEndsAt!);
 
         return [
           PlayerMoreSheetItem(
@@ -2653,7 +2657,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   .togglePin(target)
                   .then((nowPinned) {
                     if (nowPinned == isPinned) {
-                      notify('クイックアクセスへの固定の同期に失敗しました');
+                      notify(l10n.menuPinSyncFailed);
                     }
                   }),
             ),
@@ -2681,11 +2685,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  String _sleepTimerRemainingLabel(DateTime endsAt) {
+  String _sleepTimerRemainingLabel(AppLocalizations l10n, DateTime endsAt) {
     final remaining = endsAt.difference(DateTime.now());
-    if (remaining.inMinutes >= 1) return '残り${remaining.inMinutes}分';
+    if (remaining.inMinutes >= 1) {
+      return l10n.menuSleepTimerRemainingMinutes(remaining.inMinutes);
+    }
     final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
-    return '残り$seconds秒';
+    return l10n.menuSleepTimerRemainingSeconds(seconds);
   }
 
   /// スリープタイマーの選択シート。
@@ -2702,7 +2708,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             PlayerMoreSheetItem(
               key: Key('sleep_timer_$minutes'),
               icon: Icons.timer_outlined,
-              label: '$minutes分',
+              label: l10n.menuSleepTimerMinutes(minutes),
               onTap: () => controller.setSleepTimer(Duration(minutes: minutes)),
             ),
           PlayerMoreSheetItem(
@@ -2724,60 +2730,97 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// クレジット表示。取れる範囲で役割と名前を出し、取れない場合は
-  /// 曲・アーティスト・アルバムと取得できなかった旨を出す。
+  /// クレジット表示。取得中はローディング行を出し、取れる範囲で役割と
+  /// 名前を表示する。取れない場合は曲・アーティスト・アルバムと
+  /// 取得できなかった旨を出す。連打してもシートは重ならない。
   Future<void> _showCreditsSheet(BuildContext context, YtmTrack track) async {
-    final l10n = context.l10n;
-    List<YtmSongCredit> credits = const [];
-    final api = ref.read(ytmInnerTubeClientProvider);
-    if (api is YtmCreditsApi) {
-      try {
-        credits = await (api as YtmCreditsApi).fetchSongCredits(track.videoId);
-      } catch (e) {
-        DeviceLog.write('credits', 'fetch failed kind=${e.runtimeType}');
-      }
-    }
-    if (!context.mounted) return;
-    await showPlayerMoreSheet(
-      context,
-      title: l10n.menuCredits,
-      subtitle: track.title,
-      artworkUrl: track.artworkUrl,
-      itemsBuilder: (sheetContext, sheetRef) {
-        if (credits.isEmpty) {
-          return [
-            PlayerMoreSheetItem(
-              key: const Key('credits_unavailable'),
-              icon: Icons.info_outline_rounded,
-              label: l10n.menuCreditsUnavailable,
-              subtitle: [
-                track.title,
-                if (track.artist.isNotEmpty) track.artist,
-                if (track.album != null && track.album!.isNotEmpty)
-                  track.album!,
-              ].join(' • '),
-              enabled: false,
-              closeOnTap: false,
-            ),
-          ];
+    if (_creditsSheetOpen) return;
+    _creditsSheetOpen = true;
+    try {
+      final api = ref.read(ytmInnerTubeClientProvider);
+      final creditsFuture = () async {
+        if (api is! YtmCreditsApi) return const <YtmSongCredit>[];
+        try {
+          return await (api as YtmCreditsApi).fetchSongCredits(track.videoId);
+        } catch (e) {
+          DeviceLog.write('credits', 'fetch failed kind=${e.runtimeType}');
+          return const <YtmSongCredit>[];
         }
-        return [
-          for (var i = 0; i < credits.length; i++)
-            PlayerMoreSheetItem(
-              key: Key('credits_row_$i'),
-              icon: Icons.person_outline_rounded,
-              label: credits[i].role.isEmpty
-                  ? credits[i].names.join('\n')
-                  : credits[i].role,
-              subtitle: credits[i].role.isEmpty
-                  ? null
-                  : credits[i].names.join('\n'),
-              enabled: false,
-              closeOnTap: false,
-            ),
-        ];
-      },
-    );
+      }();
+      if (!context.mounted) return;
+      await showSpringBottomSheet<void>(
+        context: context,
+        builder: (sheetContext) {
+          final l10n = sheetContext.l10n;
+          return FutureBuilder<List<YtmSongCredit>>(
+            future: creditsFuture,
+            builder: (context, snapshot) {
+              final credits = snapshot.data;
+              return YtmMenuSheetFrame(
+                key: const Key('player_more_sheet'),
+                title: l10n.menuCredits,
+                subtitle: track.title,
+                artworkUrl: track.artworkUrl,
+                headerActions: [
+                  IconButton(
+                    key: const Key('player_more_sheet_close'),
+                    tooltip: l10n.commonClose,
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+                children: [
+                  if (credits == null)
+                    YtmMenuSheetTile(
+                      action: PlayerMoreSheetItem(
+                        key: const Key('credits_loading'),
+                        icon: Icons.hourglass_empty_rounded,
+                        label: l10n.menuCreditsLoading,
+                        enabled: false,
+                        closeOnTap: false,
+                      ),
+                    )
+                  else if (credits.isEmpty)
+                    YtmMenuSheetTile(
+                      action: PlayerMoreSheetItem(
+                        key: const Key('credits_unavailable'),
+                        icon: Icons.info_outline_rounded,
+                        label: l10n.menuCreditsUnavailable,
+                        subtitle: [
+                          track.title,
+                          if (track.artist.isNotEmpty) track.artist,
+                          if (track.album != null && track.album!.isNotEmpty)
+                            track.album!,
+                        ].join(' • '),
+                        enabled: false,
+                        closeOnTap: false,
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < credits.length; i++)
+                      YtmMenuSheetTile(
+                        action: PlayerMoreSheetItem(
+                          key: Key('credits_row_$i'),
+                          icon: Icons.person_outline_rounded,
+                          label: credits[i].role.isEmpty
+                              ? credits[i].names.join('\n')
+                              : credits[i].role,
+                          subtitle: credits[i].role.isEmpty
+                              ? null
+                              : credits[i].names.join('\n'),
+                          enabled: false,
+                          closeOnTap: false,
+                        ),
+                      ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      _creditsSheetOpen = false;
+    }
   }
 
   Widget _buildTopHeaderBar(

@@ -443,4 +443,64 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('YtmArtistScreen 右上…メニュー', () {
+    testWidgets('統一メニューが開き、登録項目から登録できる', (tester) async {
+      final client = _FakeArtistClient();
+      final auth = _TestAuthController(_signedInState);
+      await tester.pumpWidget(
+        _buildHarness(client: client, authController: auth),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('artist_more_btn')));
+      await tester.pumpAndSettle();
+
+      for (final key in const [
+        'collection_menu_artistShuffle',
+        'collection_menu_artistMix',
+        'collection_menu_share',
+        'collection_menu_toggleArtistSubscription',
+        'collection_menu_pin',
+      ]) {
+        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      }
+      final toggle = tester.widget<ListTile>(
+        find.byKey(const Key('collection_menu_toggleArtistSubscription')),
+      );
+      expect(toggle.enabled, isTrue);
+
+      await tester.tap(
+        find.byKey(const Key('collection_menu_toggleArtistSubscription')),
+      );
+      await tester.pumpAndSettle();
+      expect(client.subscribeCalls, [('UC5CwaMl1eIgY8h02uZw7u8A', true)]);
+      expect(find.text('登録済み  2.94M'), findsOneWidget);
+    });
+
+    testWidgets('読み込み中は登録項目が無効表示になる', (tester) async {
+      final completer = Completer<YtmArtistPage>();
+      final client = _FakeArtistClient()
+        ..onFetchArtist = (_) => completer.future;
+      final auth = _TestAuthController(_signedInState);
+      await tester.pumpWidget(
+        _buildHarness(client: client, authController: auth),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byKey(const Key('artist_more_btn')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      final toggle = tester.widget<ListTile>(
+        find.byKey(const Key('collection_menu_toggleArtistSubscription')),
+      );
+      expect(toggle.enabled, isFalse);
+      expect(client.subscribeCalls, isEmpty);
+
+      completer.complete(_defaultPage());
+      await tester.pumpAndSettle();
+    });
+  });
 }

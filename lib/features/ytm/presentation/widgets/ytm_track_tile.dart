@@ -447,7 +447,7 @@ Future<void> showYtmTrackMenu(
               context.mounted &&
               (messenger?.mounted ?? false)) {
             messenger?.showSnackBar(
-              const SnackBar(content: Text('クイックアクセスへの固定の同期に失敗しました')),
+              SnackBar(content: Text(context.l10n.menuPinSyncFailed)),
             );
           }
         }),

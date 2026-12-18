@@ -536,6 +536,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           track.isPlayable,
       localRecentTracks: updatedRecent,
       recentTracks: _mergedRecent(updatedRecent),
+      resumeCandidateDismissed: false,
     );
     unawaited(_saveRecentTracks());
     if (wasPlaying) {
@@ -627,6 +628,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       isLoadingRelated: false,
       localRecentTracks: localRecent,
       recentTracks: _mergedRecent(localRecent),
+      resumeCandidateDismissed: false,
     );
     unawaited(_saveRecentTracks());
     unawaited(
@@ -736,6 +738,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// キュー内のインデックスを指定して再生する。
   Future<void> playQueueIndex(int index) async {
     if (index < 0 || index >= state.queue.length) return;
+    // キュー内の曲を手で選ぶのも手動スキップとして扱う。
+    clearSleepTimer();
     final target = state.queue[index];
     await playTrack(target, queue: state.queue, fetchWatchNextContext: true);
   }
@@ -855,7 +859,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       if (state.autoplayTracks.isNotEmpty && _autoplayEligible()) {
-        await playAutoplayIndex(0);
+        await playAutoplayIndex(0, fromCompletion: true);
         return;
       }
     }
@@ -892,9 +896,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _autoplayEligible());
 
   /// 自動再生の [index] 番目までをキューの末尾へ移し、その曲を再生する。
-  Future<void> playAutoplayIndex(int index) async {
+  Future<void> playAutoplayIndex(
+    int index, {
+    bool fromCompletion = false,
+  }) async {
     final auto = state.autoplayTracks;
     if (index < 0 || index >= auto.length) return;
+    // 自動再生の曲を手で選ぶのも手動スキップ。曲終了からの自動遷移では
+    // 時間指定のスリープタイマーを残す。
+    if (!fromCompletion) clearSleepTimer();
     final target = auto[index];
     // 取得後に「次に再生」などでキューへ入った曲は二重に入れない。
     final inQueue = {for (final t in state.queue) t.videoId};
@@ -1184,6 +1194,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       durationMs: 0,
       clearLyricsOutcome: true,
       isLoadingLyrics: false,
+      clearErrorMessage: true,
+      // 履歴は残すが、閉じた直後に再開候補としてミニプレイヤーを
+      // 復活させない。次に曲を再生したら通常の候補表示に戻る。
+      resumeCandidateDismissed: true,
     );
     ref.read(playerPositionNotifierProvider).value = 0;
     await _backend.stop();

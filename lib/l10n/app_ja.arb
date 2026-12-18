@@ -415,6 +415,26 @@
   "menuSleepTimerOff": "解除",
   "menuSleepTimerEndOfTrack": "この曲の終了時",
   "menuCreditsUnavailable": "クレジット情報を取得できませんでした",
+  "menuCreditsLoading": "クレジットを取得しています",
+  "menuPinSyncFailed": "クイックアクセスへの固定の同期に失敗しました",
+  "menuSleepTimerMinutes": "{minutes}分",
+  "@menuSleepTimerMinutes": {
+    "placeholders": {
+      "minutes": { "type": "int" }
+    }
+  },
+  "menuSleepTimerRemainingMinutes": "残り{minutes}分",
+  "@menuSleepTimerRemainingMinutes": {
+    "placeholders": {
+      "minutes": { "type": "int" }
+    }
+  },
+  "menuSleepTimerRemainingSeconds": "残り{seconds}秒",
+  "@menuSleepTimerRemainingSeconds": {
+    "placeholders": {
+      "seconds": { "type": "int" }
+    }
+  },
   "menuProviderSelection": "歌詞提供元の選択",
 
   "collectionAddSongs": "曲を追加",

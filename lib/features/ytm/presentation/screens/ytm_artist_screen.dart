@@ -283,6 +283,10 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                   browseId: widget.args.browseId,
                   artworkUrl: page?.artworkUrl ?? widget.args.artworkUrl,
                   artistSubscribed: page?.subscription?.subscribed ?? false,
+                  artistSubscriptionEnabled:
+                      !_isLoading &&
+                      !_subscribing &&
+                      page?.subscription != null,
                   onToggleArtistSubscription: () => _onSubscribePressed(name),
                 ),
               ),

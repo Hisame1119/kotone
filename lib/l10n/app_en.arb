@@ -330,6 +330,11 @@
   "menuSleepTimerOff": "Off",
   "menuSleepTimerEndOfTrack": "At end of this track",
   "menuCreditsUnavailable": "Credits could not be retrieved",
+  "menuCreditsLoading": "Loading credits",
+  "menuPinSyncFailed": "Could not sync the quick access pin",
+  "menuSleepTimerMinutes": "{minutes} min",
+  "menuSleepTimerRemainingMinutes": "{minutes} min left",
+  "menuSleepTimerRemainingSeconds": "{seconds} sec left",
   "menuProviderSelection": "Lyrics provider",
 
   "collectionAddSongs": "Add songs",

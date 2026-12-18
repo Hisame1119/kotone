@@ -1569,6 +1569,46 @@ void main() {
     },
   );
 
+  testWidgets('search result plays as a single-track queue', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const Key('nav_tab_search')));
+    await _pumpFrames(tester, count: 8);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(SearchScreen),
+        matching: find.byType(TextField),
+      ),
+      'velocity',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await _pumpFrames(tester, count: 8);
+
+    final tiles = find.descendant(
+      of: find.byType(SearchScreen),
+      matching: find.byType(YtmTrackTile),
+    );
+    expect(tiles, findsNWidgets(2));
+    // 2件目を再生しても、検索結果順のキューにはならない。
+    await tester.tap(tiles.at(1));
+    await _pumpFrames(tester, count: 12);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(FullScreenPlayerScreen)),
+    );
+    final state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, 'wt_song_2');
+    expect(state.queue.map((t) => t.videoId), ['wt_song_2']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'Home displays 3x3 Quick Access above 最近再生した曲 without header and supports long-press pin persistence',
     (tester) async {
@@ -3405,6 +3445,41 @@ void main() {
           title;
     }
 
+    testWidgets('seekbar center and padding at expansion 0 and 0.5', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      double trackCenterY() =>
+          tester
+              .getRect(find.byKey(const Key('player_capsule_scrub_bar')))
+              .top +
+          14.0;
+
+      // 展開率0（peek）: ドック位置、左右余白24。
+      var rect = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
+      );
+      expect(rect.left, closeTo(24.0, 0.5));
+      expect(rect.right, closeTo(390.0 - 24.0, 0.5));
+      expect(trackCenterY(), closeTo(568.72, 1.0));
+      final peekCenter = trackCenterY();
+
+      // 展開率0.5（half）: 全面ジャケ写の下端、左右余白0。
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 16);
+      rect = tester.getRect(find.byKey(const Key('player_capsule_scrub_bar')));
+      expect(rect.left, closeTo(0.0, 0.5));
+      expect(rect.right, closeTo(390.0, 0.5));
+      expect(trackCenterY(), closeTo(388.64, 1.0));
+      expect(trackCenterY(), lessThan(peekCenter));
+      expect(find.byKey(const Key('player_capsule_scrub_bar')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('header drag handle is centered on mobile and wide layouts', (
       tester,
     ) async {
@@ -3565,6 +3640,90 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'player menu keeps the fixed 15-item order from every entrance',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        const expectedOrder = [
+          'player_menu_mix',
+          'player_menu_add_to_queue',
+          'player_more_playback_speed',
+          'lyrics_more_translation',
+          'lyrics_more_low_power',
+          'lyrics_more_retry',
+          'player_menu_library_save',
+          'lyrics_more_download',
+          'player_menu_go_album',
+          'player_menu_go_artist',
+          'player_more_lyrics_settings',
+          'player_menu_credits',
+          'player_menu_pin',
+          'player_menu_close_queue',
+          'player_menu_sleep_timer',
+        ];
+
+        List<String> menuOrder() {
+          final entries = <(double, String)>[];
+          for (final key in expectedOrder) {
+            final finder = find.byKey(Key(key));
+            expect(finder, findsOneWidget, reason: key);
+            entries.add((tester.getTopLeft(finder).dy, key));
+          }
+          entries.sort((a, b) => a.$1.compareTo(b.$1));
+          return [for (final e in entries) e.$2];
+        }
+
+        Future<void> closeMenu() async {
+          await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+          await _pumpFrames(tester, count: 8);
+          expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+        }
+
+        // メイン入口: 15項目の順序そのものを固定する。
+        await tester.tap(find.byKey(const Key('player_more_btn')));
+        await _pumpFrames(tester, count: 8);
+        expect(menuOrder(), expectedOrder);
+        // 収録アルバムを特定できない曲ではライブラリ保存は無効表示。
+        final librarySave = tester.widget<ListTile>(
+          find.byKey(const Key('player_menu_library_save')),
+        );
+        expect(librarySave.enabled, isFalse);
+        await closeMenu();
+
+        // 歌詞入口でも同一の並び。
+        await openLyrics(tester);
+        await tester.tap(find.byKey(const Key('lyrics_more_btn')));
+        await _pumpFrames(tester, count: 8);
+        expect(menuOrder(), expectedOrder);
+
+        // クレジット取得不可: 曲・アーティスト・アルバムと旨が出る。
+        await tester.ensureVisible(
+          find.byKey(const Key('player_menu_credits')),
+        );
+        await _pumpFrames(tester, count: 4);
+        await tester.tap(find.byKey(const Key('player_menu_credits')));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byKey(const Key('credits_unavailable')), findsOneWidget);
+        expect(find.textContaining('Midnight Velocity'), findsWidgets);
+        expect(find.textContaining('TestWave'), findsWidgets);
+        expect(find.textContaining('SynthEP'), findsWidgets);
+        await closeMenu();
+
+        // キュー入口でも同一の並び。
+        await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        await tester.tap(find.byKey(const Key('queue_more_btn')));
+        await _pumpFrames(tester, count: 8);
+        expect(menuOrder(), expectedOrder);
+        await closeMenu();
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'lyrics mini bar swipes tracks without breaking vertical exit',
