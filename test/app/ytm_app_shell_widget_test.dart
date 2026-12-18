@@ -1703,10 +1703,17 @@ void main() {
       );
       final lyricsRect = tester.getRect(find.byType(LyricsView));
       expect(tabRectLyrics.bottom, lessThanOrEqualTo(lyricsRect.top + 1));
-      final miniScrubRect = tester.getRect(
-        find.byKey(const Key('queue_mini_scrub_bar')),
+      // 全展開では独立レイヤーのシークバーがミニバーのスクラブ帯を担い、
+      // ミニバー側の帯は出ない（シークバーは 1 本だけ）。
+      expect(find.byKey(const Key('queue_mini_scrub_bar')), findsNothing);
+      expect(find.byKey(const Key('player_capsule_scrub_bar')), findsOneWidget);
+      final fullScrubRect = tester.getRect(
+        find.byKey(const Key('player_capsule_scrub_bar')),
       );
-      expect(miniScrubRect.height, closeTo(12.0, 0.5));
+      // 中心はミニバー下端付近（safe top 0 + 66）、左右余白 14。
+      expect(fullScrubRect.center.dy, closeTo(66.0, 2.0));
+      expect(fullScrubRect.left, closeTo(14.0, 1.0));
+      expect(fullScrubRect.right, closeTo(390.0 - 14.0, 1.0));
 
       // 無操作でも消えず、ミニバータップで即戻れること
       await tester.pump(const Duration(seconds: 4));

@@ -1733,8 +1733,29 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? lerpDouble(geom.peekDockTop, geom.halfDockTop, tHalfIn)!
             : geom.halfDockTop - (48.0 * tHalfToFull);
         final dockOpacity = (1.0 - (tHalfToFull / 0.52)).clamp(0.0, 1.0);
-        final scrubHPad = lerpDouble(24.0, 0.0, tHalfIn)!;
-        final scrubRadius = lerpDouble(999.0, 0.0, tHalfIn)!;
+        // シークバーはドックから切り離した独立レイヤーで、展開率の
+        // 区分線形関数で位置・余白・太さを決める。
+        // peek: ドック位置 / half: 全面ジャケ写の下端 /
+        // full: ミニバー下端（safe top + 66）のスクラブ帯中心。
+        final scrubCenterY = v <= _drawerHalf
+            ? lerpDouble(geom.peekDockTop + 14.0, geom.halfArtHeight, tHalfIn)!
+            : lerpDouble(
+                geom.halfArtHeight,
+                safePadding.top + 66.0,
+                tHalfToFull,
+              )!;
+        final scrubHPad = v <= _drawerHalf
+            ? lerpDouble(24.0, 0.0, tHalfIn)!
+            : lerpDouble(0.0, 14.0, tHalfToFull)!;
+        final scrubRadius = v <= _drawerHalf
+            ? lerpDouble(999.0, 0.0, tHalfIn)!
+            : lerpDouble(0.0, 999.0, tHalfToFull)!;
+        final scrubThickness = v <= _drawerHalf
+            ? 5.5
+            : lerpDouble(5.5, 3.0, tHalfToFull)!;
+        // 遷移中は誤シークを防ぐため触れない。静止位置でのみ有効。
+        final scrubAtRest =
+            v < 0.02 || (v - _drawerHalf).abs() < 0.02 || v > 0.98;
         final timeLabelsOpacity = (1.0 - (v / 0.25)).clamp(0.0, 1.0);
         final timeLabelsHeightFactor = (1.0 - tHalfIn).clamp(0.0, 1.0);
         final gapBetweenScrubAndTransport = lerpDouble(
@@ -2015,18 +2036,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               key: const Key('player_controls_dock'),
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: scrubHPad,
-                                  ),
-                                  child: _buildScrubBar(
-                                    context,
-                                    playerState,
-                                    timeLabelsOpacity: timeLabelsOpacity,
-                                    timeLabelsHeightFactor:
-                                        timeLabelsHeightFactor,
-                                    barRadius: scrubRadius,
-                                  ),
+                                // シークバー本体は独立レイヤー。ここは
+                                // 操作系の位置を保つための空きだけ置く。
+                                SizedBox(
+                                  height: 28.0 + 16.0 * timeLabelsHeightFactor,
                                 ),
                                 SizedBox(height: gapBetweenScrubAndTransport),
                                 Padding(
@@ -2114,11 +2127,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   unawaited(controller.togglePlayPause()),
                               onSeekToMs: (ms) =>
                                   unawaited(controller.seekToMs(ms)),
+                              showScrubStrip: false,
                             ),
                           ),
                         ),
                       ),
                   ],
+                ),
+              ),
+            ),
+            Positioned(
+              key: const ValueKey('mobile_stage_seekbar'),
+              left: scrubHPad,
+              right: scrubHPad,
+              top: scrubCenterY - 14.0,
+              child: IgnorePointer(
+                ignoring: !scrubAtRest,
+                child: _buildScrubBar(
+                  context,
+                  playerState,
+                  timeLabelsOpacity: timeLabelsOpacity,
+                  timeLabelsHeightFactor: timeLabelsHeightFactor,
+                  barRadius: scrubRadius,
+                  trackThickness: scrubThickness,
+                  pointerEnabled: scrubAtRest,
                 ),
               ),
             ),
@@ -4065,6 +4097,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double timeLabelsOpacity = 1.0,
     double timeLabelsHeightFactor = 1.0,
     double barRadius = 999.0,
+    double trackThickness = 5.5,
+    bool pointerEnabled = true,
   }) {
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final controller = ref.read(playerControllerProvider.notifier);
@@ -4093,12 +4127,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           key: const Key('player_capsule_scrub_bar'),
           progress: progress,
           isScrubbing: _draggingSliderMs != null,
-          enabled: hasDuration,
+          enabled: hasDuration && pointerEnabled,
           elapsedText: _formatTimeMs(displayPosMs),
           remainingText: remainingText,
           timeLabelsOpacity: timeLabelsOpacity,
           timeLabelsHeightFactor: timeLabelsHeightFactor,
           barRadius: barRadius,
+          trackThickness: trackThickness,
           onScrubStart: (ratio) {
             if (!hasDuration) return;
             _isDraggingScrub = true;
@@ -4417,6 +4452,7 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
     this.timeLabelsOpacity = 1.0,
     this.timeLabelsHeightFactor = 1.0,
     this.barRadius = 999.0,
+    this.trackThickness = 5.5,
   });
 
   final double progress;
@@ -4432,9 +4468,12 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
   final double timeLabelsHeightFactor;
   final double barRadius;
 
+  /// 通常時のトラックの太さ（全展開では 3 まで細くなる）。
+  final double trackThickness;
+
   @override
   Widget build(BuildContext context) {
-    final trackHeight = isScrubbing ? 10.0 : 5.5;
+    final trackHeight = isScrubbing ? trackThickness * 1.8 : trackThickness;
     final labelStyle = TextStyle(
       fontSize: 11.5,
       fontFeatures: const [FontFeature.tabularFigures()],

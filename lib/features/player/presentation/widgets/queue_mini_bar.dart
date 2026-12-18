@@ -38,6 +38,7 @@ class QueueMiniBar extends StatefulWidget {
     this.onVerticalDragUpdate,
     this.onVerticalDragEnd,
     this.onVerticalDragCancel,
+    this.showScrubStrip = true,
   });
 
   /// ミニバー全体の高さ（内容 60 + スクラブ領域 12）。
@@ -75,6 +76,10 @@ class QueueMiniBar extends StatefulWidget {
   final GestureDragUpdateCallback? onVerticalDragUpdate;
   final GestureDragEndCallback? onVerticalDragEnd;
   final GestureDragCancelCallback? onVerticalDragCancel;
+
+  /// 下端スクラブ帯を出すか。モバイルは独立レイヤーのシークバーが
+  /// その役割を担うため false にする（ワイドは従来どおり出す）。
+  final bool showScrubStrip;
 
   @override
   State<QueueMiniBar> createState() => _QueueMiniBarState();
@@ -226,13 +231,14 @@ class _QueueMiniBarState extends State<QueueMiniBar> {
               ),
             ),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: QueueMiniBar.scrubHeight,
-            child: _buildScrubStrip(context),
-          ),
+          if (widget.showScrubStrip)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: QueueMiniBar.scrubHeight,
+              child: _buildScrubStrip(context),
+            ),
         ],
       ),
     );
