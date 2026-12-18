@@ -1705,7 +1705,7 @@ fn compact_header_icon(ui: &mut Ui, rect: Rect, glyph: char, size: f32, name: &s
     resp
 }
 
-/// Icon-only Unison upvote / downvote buttons placed to the right of `[⋯]` and `[Fullscreen]`.
+/// Icon-only Unison upvote / downvote buttons, left of `[⋯]` (and `[Fullscreen]`).
 fn paint_unison_header_votes(app: &mut App, ui: &mut Ui, up_r: Rect, down_r: Rect, interactive: bool, credit: &crate::lyrics::UnisonCredit) {
     let Some(lyrics_id) = credit.lyrics_id else { return };
     // A broken or unsavable identity: the icons stay, disabled, with the
@@ -2073,7 +2073,10 @@ fn integrated_body(
     let interactive_controls = geom.seek_interactive && !idle_step.consume_wake_click;
     let ctl_opacity = content_fade * geom.controls_alpha;
 
-    // Keep the top-right notch clean: left-to-right [⋯] -> [Fullscreen] -> ([👍] -> [👎] for Unison).
+    // Keep the top-right notch clean: left-to-right ([👍] -> [👎] for Unison) -> [⋯] -> [Fullscreen].
+    // The notch allocates right to left, so the buttons below are allocated
+    // in the reverse of that visual order (fullscreen first, upvote last);
+    // allocating in visual order would mirror the column.
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
     if notch && app.np_open && !ui.is_sizing_pass() && geom.controls_alpha > 0.02 {
         use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
@@ -2082,17 +2085,17 @@ fn integrated_body(
         if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x * 2.0 + 4.0 + vote_extra) {
             n.multiply_opacity(ctl_opacity);
             if interactive_controls {
-                options_menu(app, &mut n, &heard, true, true);
-                n.add_space(4.0);
                 if notch_button(&mut n, fs_glyph, 15.0, fs_name, false).clicked() {
                     let fs = !app.fullscreen;
                     app.set_fullscreen(ui.ctx(), fs);
                 }
+                n.add_space(4.0);
+                options_menu(app, &mut n, &heard, true, true);
                 if let Some(ref uc) = unison_credit_hdr {
                     n.add_space(4.0);
-                    let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
-                    n.add_space(2.0);
                     let (down_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+                    n.add_space(2.0);
+                    let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
                     paint_unison_header_votes(app, &mut n, up_r, down_r, true, uc);
                 }
             }
@@ -2127,15 +2130,12 @@ fn integrated_body(
             handle_ui.painter().rect_filled(pill_r.translate(vec2(0.0, content_rise * 0.5)), 2.0, Color32::from_white_alpha(64));
         }
 
-        // Top-right header buttons when not in notch mode: left-to-right […] -> [Fullscreen] -> ([👍] -> [👎]).
+        // Top-right header buttons when not in notch mode: left-to-right ([👍] -> [👎]) -> […] -> [Fullscreen].
         if !notch {
             let mut rtop = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-right-top")).max_rect(top_right_buttons.translate(vec2(0.0, content_rise * 0.5))));
             rtop.multiply_opacity(ctl_opacity);
             let cy = top_right_buttons.center().y + content_rise * 0.5;
-            let has_votes = unison_credit_hdr.is_some();
-            let shift = if has_votes { 72.0 } else { 0.0 };
-            let opt_r = Rect::from_center_size(pos2(top_right_end - 55.0 - shift, cy), Vec2::splat(34.0));
-            let fs_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
+            let (opt_r, fs_r, vote_rs) = classic_header_rects(top_right_end, cy, unison_credit_hdr.is_some());
             let (fg, fname) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
             if interactive_controls {
                 let mut opt_ui = rtop.new_child(egui::UiBuilder::new().max_rect(opt_r));
@@ -2149,9 +2149,7 @@ fn integrated_body(
                 widgets::icon_at(&rtop, opt_r.center(), icon::ELLIPSIS_VERTICAL, 18.0, Color32::from_white_alpha(190));
                 widgets::icon_at(&rtop, fs_r.center(), fg, 18.0, Color32::from_white_alpha(190));
             }
-            if let Some(ref uc) = unison_credit_hdr {
-                let up_r = Rect::from_center_size(pos2(top_right_end - 53.0, cy), Vec2::splat(32.0));
-                let down_r = Rect::from_center_size(pos2(top_right_end - 17.0, cy), Vec2::splat(32.0));
+            if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
                 paint_unison_header_votes(app, &mut rtop, up_r, down_r, interactive_controls, uc);
             }
         }
@@ -2333,7 +2331,12 @@ fn integrated_body(
                     let fg = if on { Color32::WHITE } else { Color32::from_white_alpha(((0.58 + 0.34 * h) * 255.0) as u8) };
                     widgets::icon_at(&fade_ui, c, glyph, 18.0, fg);
                     if resp.clicked() {
-                        app.np_tab = if app.np_tab == tab { NpTab::Art } else { tab };
+                        if tab == NpTab::Lyrics {
+                            let on = app.np_tab != NpTab::Lyrics;
+                            app.set_lyrics_explicit(on, true);
+                        } else {
+                            app.np_tab = if app.np_tab == tab { NpTab::Art } else { tab };
+                        }
                     }
                 } else {
                     if on {
@@ -2555,6 +2558,9 @@ fn compact_integrated_body(
     let notch = super::titlebar::notch_shown(ui.ctx());
     let cursor_swipe = look.now_playing.cursor_swipe;
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
+    if std::mem::take(&mut app.compact_sheet_close_pending) {
+        set_compact_sheet_target(ui.ctx(), 0.0);
+    }
 
     // Unified titlebar vertical rhythm matching Desktop (`titlebar::HEIGHT = 56pt`).
     let top_pad = if notch { 40.0 } else { 14.0 };
@@ -2733,7 +2739,8 @@ fn compact_integrated_body(
     let interactive_controls = !is_player || (geom.seek_interactive && !idle_step.consume_wake_click);
     let ctl_opacity = content_fade * if is_player { geom.controls_alpha } else { 1.0 };
 
-    // Top-right notch controls: [⋯] -> ([👍] -> [👎]) — NO fullscreen button in Compact mode.
+    // Top-right notch controls: ([👍] -> [👎]) -> [⋯] — NO fullscreen button in Compact mode.
+    // Allocated right to left, so in reverse visual order.
     if notch && app.np_open && !ui.is_sizing_pass() && ctl_opacity > 0.02 {
         use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
         let vote_extra = if unison_credit_hdr.is_some() { NOTCH_BUTTON.x * 2.0 + 6.0 } else { 0.0 };
@@ -2748,9 +2755,9 @@ fn compact_integrated_body(
                 }
                 if let Some(ref uc) = unison_credit_hdr {
                     n.add_space(4.0);
-                    let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
-                    n.add_space(2.0);
                     let (down_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+                    n.add_space(2.0);
+                    let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
                     paint_unison_header_votes(app, &mut n, up_r, down_r, true, uc);
                 }
             }
@@ -3002,7 +3009,7 @@ fn compact_integrated_body(
             if resp.clicked() {
                 if tab == NpTab::Lyrics {
                     set_compact_sheet_target(ui.ctx(), 0.0);
-                    app.compact_np_tab = NpTab::Lyrics;
+                    app.set_lyrics_explicit(true, false);
                 } else {
                     app.compact_np_tab = tab;
                 }
@@ -3048,8 +3055,7 @@ fn compact_integrated_body(
             }
             if !notch {
                 let cy = header_row.center().y;
-                let shift = if has_votes { 72.0 } else { 0.0 };
-                let opt_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
+                let (opt_r, vote_rs) = compact_header_rects(top_right_end, cy, has_votes);
                 excluded_rects.push(opt_r);
 
                 if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
@@ -3058,9 +3064,7 @@ fn compact_integrated_body(
                         show_comments: app.show_comments,
                     });
                 }
-                if let Some(ref uc) = unison_credit_hdr {
-                    let up_r = Rect::from_center_size(pos2(top_right_end - 53.0, cy), Vec2::splat(32.0));
-                    let down_r = Rect::from_center_size(pos2(top_right_end - 17.0, cy), Vec2::splat(32.0));
+                if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
                     excluded_rects.push(up_r);
                     excluded_rects.push(down_r);
                     paint_unison_header_votes(app, &mut tui, up_r, down_r, true, uc);
@@ -3081,13 +3085,24 @@ fn compact_integrated_body(
 
     // ------------------------------------------------------------------ Immersive Mobile Lyrics Stage (flying art + downward swipe dismiss)
     if is_lyrics {
+        // The top bar is the full mini player's shape in one row: a 40x40
+        // thumbnail at radius 8 and semibold 14 title, with the button
+        // column [up] -> [down] -> [⋯] -> [play] at its right.
         let mini_h = 56.0;
         let mini_r = Rect::from_min_size(pos2(area.left() + 14.0, header_row.top()), vec2((area.width() - 28.0).max(180.0), mini_h)).translate(vec2(0.0, content_rise * 0.5));
-        let target_thumb = Rect::from_center_size(pos2(mini_r.left() + 26.0, mini_r.center().y), Vec2::splat(46.0));
-        let fly_art = Rect::from_min_max(art.min.lerp(target_thumb.min, lyrics_t), art.max.lerp(target_thumb.max, lyrics_t));
-        let fly_r = egui::lerp(radius..=9.0, lyrics_t);
+        // A horizontal swipe on the bar skips tracks (the Compact mini
+        // bar's way); a vertical one dismisses the lyrics. The axis locks
+        // at 8pt so the two never fight: state is (dx, dy, axis) with
+        // axis 0 = unlocked, 1 = horizontal, 2 = vertical.
+        let swipe_id = egui::Id::unique("cmp-lyr-bar-swipe");
+        let (swipe_dx, _swipe_dy, swipe_axis) = ui.ctx().data(|d| d.get_temp::<(f32, f32, u8)>(swipe_id)).unwrap_or_default();
+        let (visual_dx, visual_fade) = if swipe_axis == 1 { lyrics_swipe_visual(swipe_dx) } else { (0.0, 1.0) };
+        let target_thumb = Rect::from_center_size(pos2(mini_r.left() + 23.0, mini_r.center().y), Vec2::splat(40.0));
+        let fly_art = Rect::from_min_max(art.min.lerp(target_thumb.min, lyrics_t), art.max.lerp(target_thumb.max, lyrics_t))
+            .translate(vec2(visual_dx * lyrics_t, 0.0));
+        let fly_r = egui::lerp(radius..=8.0, lyrics_t);
         if !hero_active {
-            widgets::paint_cover_fill_rounded(ui, fly_art, &track.thumbs, fly_r, content_fade, 0.0);
+            widgets::paint_cover_fill_rounded(ui, fly_art, &track.thumbs, fly_r, content_fade * visual_fade, 0.0);
         }
 
         let lyr_layer_a = ((lyrics_t - 0.18) / 0.68).clamp(0.0, 1.0) * content_fade;
@@ -3095,45 +3110,73 @@ fn compact_integrated_body(
         let mut mui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-lyr-hdr")).max_rect(mini_r));
         mui.multiply_opacity(lyr_layer_a);
 
-        // Right buttons: [⋯] -> ([👍] -> [👎]) — NO fullscreen button in Compact lyrics stage.
-        let right_reserve = if notch { 8.0 } else if has_votes { 114.0 } else { 42.0 };
+        // Right buttons: ([👍] -> [👎]) -> [⋯] -> [▶] — NO fullscreen button
+        // in the Compact lyrics stage. In the notch form the votes and ⋯
+        // live in the notch and only play stays in the bar. The column
+        // never follows the swipe; only the thumbnail and meta do.
+        let right_reserve = if notch { 42.0 } else if has_votes { 152.0 } else { 80.0 };
         let cy = mini_r.center().y;
+        let end = top_right_end;
         if !notch {
-            let end = top_right_end;
-            let shift = if has_votes { 72.0 } else { 0.0 };
-            let opt_r = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
-
+            let (opt_r, vote_rs) = compact_header_rects(end - 38.0, cy, has_votes);
             if compact_header_icon(&mut mui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                 app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                     track: heard.clone(),
                     show_comments: app.show_comments,
                 });
             }
-            if let Some(ref uc) = unison_credit_hdr {
-                let up_r = Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0));
-                let down_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(32.0));
+            if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
                 paint_unison_header_votes(app, &mut mui, up_r, down_r, true, uc);
             }
+        }
+        let play_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(34.0));
+        let playing = app.playing();
+        if compact_header_icon(&mut mui, play_r, if playing || app.buffering { icon::PAUSE } else { icon::PLAY }, 19.0, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).clicked() {
+            app.toggle();
         }
         let info_r = Rect::from_min_max(target_thumb.min, pos2((top_right_end - right_reserve).max(target_thumb.right() + 40.0), target_thumb.bottom()));
         let info_resp = mui.interact(info_r, mui.scope_id().with("cmp-lyr-back"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         let tw = (info_r.right() - target_thumb.right() - 12.0).max(40.0);
-        let tg = widgets::galley(&mui, &track.title, theme::bold(14.5), Color32::WHITE, tw);
-        let ag = widgets::galley(&mui, &artist_line, theme::regular(12.0), sub_color, tw);
-        mui.painter().galley(pos2(target_thumb.right() + 10.0, cy - 17.0), tg, Color32::WHITE);
-        mui.painter().galley(pos2(target_thumb.right() + 10.0, cy + 2.0), ag, sub_color);
+        let title_c = Color32::WHITE.gamma_multiply(visual_fade);
+        let sub_c = sub_color.gamma_multiply(visual_fade);
+        let tg = widgets::galley(&mui, &track.title, theme::semibold(14.0), title_c, tw);
+        let ag = widgets::galley(&mui, &artist_line, theme::regular(12.0), sub_c, tw);
+        mui.painter().galley(pos2(target_thumb.right() + 10.0 + visual_dx, cy - 17.0), tg, title_c);
+        mui.painter().galley(pos2(target_thumb.right() + 10.0 + visual_dx, cy + 2.0), ag, sub_c);
 
-        // Downward finger-tracked drag on compact lyrics header dismisses lyrics smoothly.
+        // Dragging the bar: horizontal (locked) follows the finger and
+        // skips on release; vertical is the downward finger-tracked
+        // lyrics dismiss. A plain click returns to the artwork.
         let travel = (area.height() * 0.42).max(160.0);
         if info_resp.dragged_by(egui::PointerButton::Primary) {
-            let dy = mui.input(|i| i.pointer.delta().y);
-            let next = (lyrics_t - dy / travel).clamp(0.02, 1.0);
-            ui.ctx().data_mut(|d| d.insert_temp(lyr_drag_id, Some(next)));
+            let d = mui.input(|i| i.pointer.delta());
+            let (dx, dy, mut axis) = (swipe_dx + d.x, _swipe_dy + d.y, swipe_axis);
+            if axis == 0 {
+                axis = match lyrics_bar_axis(dx, dy) {
+                    Some(true) => 1,
+                    Some(false) => 2,
+                    None => 0,
+                };
+            }
+            if axis == 2 {
+                let next = (lyrics_t - d.y / travel).clamp(0.02, 1.0);
+                ui.ctx().data_mut(|data| data.insert_temp(lyr_drag_id, Some(next)));
+            }
+            ui.ctx().data_mut(|data| data.insert_temp(swipe_id, (dx, dy, axis)));
             ui.ctx().request_repaint();
         } else if info_resp.drag_stopped_by(egui::PointerButton::Primary) {
-            let vy = mui.input(|i| i.pointer.velocity().y);
-            ui.ctx().data_mut(|d| d.insert_temp(lyr_drag_id, Option::<f32>::None));
-            if vy > 480.0 || (vy >= -480.0 && lyrics_t < 0.7) {
+            let vel = mui.input(|i| i.pointer.velocity());
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(lyr_drag_id, Option::<f32>::None);
+                data.insert_temp(swipe_id, (0.0f32, 0.0f32, 0u8));
+            });
+            if swipe_axis == 1 {
+                match lyrics_swipe_commit(swipe_dx, vel.x) {
+                    Some(true) => app.next(),
+                    Some(false) => app.prev(),
+                    None => {}
+                }
+            } else if vel.y > 480.0 || (vel.y >= -480.0 && lyrics_t < 0.7) {
                 app.compact_np_tab = NpTab::Art;
             }
         } else if info_resp.clicked() {
@@ -3172,7 +3215,7 @@ fn compact_integrated_body(
             widgets::icon_at(&dui, c, glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(175) });
             if resp.clicked() {
                 if tab == NpTab::Lyrics {
-                    app.compact_np_tab = NpTab::Art;
+                    app.set_lyrics_explicit(false, false);
                 } else {
                     app.compact_np_tab = tab;
                     open_compact_sheet_half(ui.ctx());
@@ -3210,7 +3253,7 @@ fn compact_integrated_body(
         "np-cmp-art",
     );
 
-    // Header row: left `∨`, centered handle above thumbnail near titlebar, right `[⋯]` -> ([👍] -> [👎]). No Fullscreen button.
+    // Header row: left `∨`, centered handle above thumbnail near titlebar, right ([👍] -> [👎]) -> `[⋯]`. No Fullscreen button.
     // Drawn after the carousel, so the classic form's `...` stays in front of
     // the artwork (rank 4 over rank 3 in `layers`); the notch form's lives
     // on the notch layer above both.
@@ -3244,8 +3287,7 @@ fn compact_integrated_body(
 
         if !notch {
             let cy = header_row.center().y;
-            let shift = if has_votes { 72.0 } else { 0.0 };
-            let opt_r = Rect::from_center_size(pos2(top_right_end - 17.0 - shift, cy), Vec2::splat(34.0));
+            let (opt_r, vote_rs) = compact_header_rects(top_right_end, cy, has_votes);
             if interactive_controls {
 
                 if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
@@ -3257,9 +3299,7 @@ fn compact_integrated_body(
             } else {
                 widgets::icon_at(&tui, opt_r.center(), icon::ELLIPSIS_VERTICAL, 18.0, Color32::from_white_alpha(190));
             }
-            if let Some(ref uc) = unison_credit_hdr {
-                let up_r = Rect::from_center_size(pos2(top_right_end - 53.0, cy), Vec2::splat(32.0));
-                let down_r = Rect::from_center_size(pos2(top_right_end - 17.0, cy), Vec2::splat(32.0));
+            if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
                 paint_unison_header_votes(app, &mut tui, up_r, down_r, interactive_controls, uc);
             }
         }
@@ -3371,7 +3411,7 @@ fn compact_integrated_body(
                     widgets::icon_at(&fade_ui, c, glyph, 17.5, fg);
                     if resp.clicked() {
                         match kind {
-                            0 => app.compact_np_tab = NpTab::Lyrics,
+                            0 => app.set_lyrics_explicit(true, false),
                             1 => {
                                 app.compact_np_tab = NpTab::UpNext;
                                 open_compact_sheet_half(ui.ctx());
@@ -3577,25 +3617,94 @@ fn compact_integrated_body(
 
 
 /// The classic header's always-shown right column, left to right
-/// `[⋯] -> [fullscreen] -> ([up] -> [down])`, ending at `end`: the options,
-/// fullscreen and vote rects. Apart from the hover extras, which slide out
-/// to its left, so the votes never come and go with the pointer. Each
-/// rect is the button's own; hover and focus stay inside it.
+/// `[up] -> [down] -> [⋯] -> [fullscreen]`, ending at `end`: the options,
+/// fullscreen and vote rects. The four slots are the ones the column has
+/// always occupied (same total width); only which button sits in which
+/// slot changed, so the votes sit left of the options. Apart from the
+/// hover extras, which slide out to the column's left edge, so the votes
+/// never come and go with the pointer. Each rect is the button's own;
+/// hover and focus stay inside it.
 fn classic_header_rects(end: f32, cy: f32, has_votes: bool) -> (Rect, Rect, Option<(Rect, Rect)>) {
     let shift = if has_votes { 72.0 } else { 0.0 };
-    let opt = Rect::from_center_size(pos2(end - 55.0 - shift, cy), Vec2::splat(34.0));
-    let fs = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
-    let votes = has_votes.then(|| {
-        (
-            Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0)),
-            Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(32.0)),
-        )
-    });
-    (opt, fs, votes)
+    // The slots, left to right, as they were: two 34pt then two 32pt.
+    let slot0 = Rect::from_center_size(pos2(end - 55.0 - shift, cy), Vec2::splat(34.0));
+    let slot1 = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
+    if has_votes {
+        let slot2 = Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0));
+        let slot3 = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(32.0));
+        // [up] [down] [⋯] [fullscreen]
+        (slot2, slot3, Some((slot0, slot1)))
+    } else {
+        (slot0, slot1, None)
+    }
+}
+
+/// The Compact header's right column, left to right
+/// `[up] -> [down] -> [⋯]` (no fullscreen), ending at `end`: the options
+/// rect and the vote rects, in the slots the column has always occupied.
+fn compact_header_rects(end: f32, cy: f32, has_votes: bool) -> (Rect, Option<(Rect, Rect)>) {
+    let shift = if has_votes { 72.0 } else { 0.0 };
+    let slot0 = Rect::from_center_size(pos2(end - 17.0 - shift, cy), Vec2::splat(34.0));
+    if has_votes {
+        let slot1 = Rect::from_center_size(pos2(end - 53.0, cy), Vec2::splat(32.0));
+        let slot2 = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(32.0));
+        // [up] [down] [⋯]
+        (slot2, Some((slot0, slot1)))
+    } else {
+        (slot0, None)
+    }
+}
+
+/// Explicit lyrics ON/OFF, synced between the PC display's tab and the
+/// Compact tab: ON puts both on Lyrics; OFF returns only the side(s)
+/// showing Lyrics to Art and leaves another tab where it is. Implicit
+/// resets and other-tab picks never come through here. Returns the two
+/// tabs and whether the Compact sheet must close (a PC-side ON, so the
+/// state does not change behind an open sheet).
+pub(super) fn sync_lyrics_toggle(np_tab: NpTab, compact_np_tab: NpTab, on: bool, from_pc: bool) -> (NpTab, NpTab, bool) {
+    if on {
+        (NpTab::Lyrics, NpTab::Lyrics, from_pc)
+    } else {
+        let off = |tab: NpTab| if tab == NpTab::Lyrics { NpTab::Art } else { tab };
+        (off(np_tab), off(compact_np_tab), false)
+    }
+}
+
+/// The lyrics top bar's swipe axis, locked once the drag passes 8pt:
+/// `Some(true)` horizontal (track skip), `Some(false)` vertical (the
+/// downward lyrics dismiss), `None` not yet locked.
+fn lyrics_bar_axis(dx: f32, dy: f32) -> Option<bool> {
+    if dx.abs() < 8.0 && dy.abs() < 8.0 {
+        None
+    } else {
+        Some(dx.abs() >= dy.abs())
+    }
+}
+
+/// A horizontal lyrics-bar swipe on release: `Some(true)` next track
+/// (swiped left), `Some(false)` previous (swiped right), `None` spring
+/// back. Commits at 36pt of travel or 240pt/s of release velocity, the
+/// Compact mini bar's thresholds.
+fn lyrics_swipe_commit(dx: f32, vx: f32) -> Option<bool> {
+    if dx <= -36.0 || (vx <= -240.0 && dx < 0.0) {
+        Some(true)
+    } else if dx >= 36.0 || (vx >= 240.0 && dx > 0.0) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// How far the lyrics bar's thumbnail and meta follow a horizontal
+/// swipe (clamped to ±48pt) and how far they fade doing it; the button
+/// column does not move.
+fn lyrics_swipe_visual(dx: f32) -> (f32, f32) {
+    let offset = dx.clamp(-48.0, 48.0);
+    (offset, (1.0 - (offset.abs() / 110.0) * 0.65).clamp(0.35, 1.0))
 }
 
 /// The classic notch's always-shown column width for the same four buttons
-/// (`[⋯] -> [fullscreen] -> [up] -> [down]`), so the notch grows to hold
+/// (`[up] -> [down] -> [⋯] -> [fullscreen]`), so the notch grows to hold
 /// them clear of the title instead of overlapping it.
 fn classic_notch_column_w(has_votes: bool) -> f32 {
     use super::titlebar::NOTCH_BUTTON;
@@ -3680,8 +3789,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
-    // The always-shown column: [⋯] -> [fullscreen] -> ([up] -> [down] for
-    // Unison), at the header's right in every tier and in full screen.
+    // The always-shown column: ([up] -> [down] for Unison) -> [⋯] ->
+    // [fullscreen], at the header's right in every tier and in full screen.
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
     let end = header.right() - super::titlebar::right_gap(ui.ctx(), header, 0.0);
     let (opt_r, fs_r, vote_rs) = classic_header_rects(end, header.center().y, unison_credit_hdr.is_some());
@@ -3703,11 +3812,14 @@ fn body(app: &mut App, ui: &mut Ui, now: f64, hero_active: bool) {
     // Their full width and whether one has focus, from the last frame they showed.
     let id = egui::Id::unique("np-header-extras-state");
     let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
-    let near = Rect::from_min_max(pos2(opt_r.left() - full_w - 48.0, header.top()), pos2(end + 24.0, header.bottom() + 24.0));
+    // The extras anchor at the column's left edge (the upvote when there
+    // are votes), not at the options button inside the column.
+    let column_left = vote_rs.map_or(opt_r.left(), |(up_r, _)| up_r.left());
+    let near = Rect::from_min_max(pos2(column_left - full_w - 48.0, header.top()), pos2(end + 24.0, header.bottom() + 24.0));
     let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
     let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
     if t > 0.0 {
-        let extras_r = Rect::from_min_max(pos2(opt_r.left() - 8.0 - full_w, header.top()), pos2(opt_r.left() - 8.0, header.bottom()));
+        let extras_r = Rect::from_min_max(pos2(column_left - 8.0 - full_w, header.top()), pos2(column_left - 8.0, header.bottom()));
         let mut eui = hui.new_child(egui::UiBuilder::new().max_rect(extras_r).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let (w, focused) = header_extras(app, &mut eui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
@@ -3742,8 +3854,8 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // first and then it closes up. Nothing shows half cut off by its edge.
     let t = theme::anim_bool(ui.ctx(), "np-notch-extras", want || shown > 0.0, 0.16);
     let shown = theme::anim_bool(ui.ctx(), "np-notch-extras-shown", want && t >= 1.0, 0.12);
-    // The always-shown column ([⋯] -> [fullscreen] -> ([up] -> [down] for
-    // Unison)), a gap, and as much room as the notch has made for the
+    // The always-shown column (([up] -> [down] for Unison) -> [⋯] ->
+    // [fullscreen]), a gap, and as much room as the notch has made for the
     // extras. The notch's width covers all four buttons, clear of the title.
     const GAP: f32 = 6.0;
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
@@ -3751,17 +3863,10 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
     let Some(mut n) = notch_ui(ui, Side::End, column_w + shown_w) else { return };
     let slot = n.max_rect();
-    // Right to left in the notch, so allocate in reverse: down, up,
-    // fullscreen, then the ⋯ menu leftmost of the column. Its actions
+    // Right to left in the notch, so allocate in reverse visual order:
+    // fullscreen, the ⋯ menu, down, up (leftmost). The menu's actions
     // (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
-    if let Some(uc) = &unison_credit_hdr {
-        let (down_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
-        n.add_space(2.0);
-        let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
-        paint_unison_header_votes(app, &mut n, up_r, down_r, true, uc);
-        n.add_space(4.0);
-    }
     let (g, name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
     if notch_button(&mut n, g, 15.0, name, false).clicked() {
         let fs = !app.fullscreen;
@@ -3769,6 +3874,13 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     }
     n.add_space(4.0);
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
+    if let Some(uc) = &unison_credit_hdr {
+        n.add_space(4.0);
+        let (down_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+        n.add_space(2.0);
+        let (up_r, _) = n.allocate_exact_size(NOTCH_BUTTON, Sense::hover());
+        paint_unison_header_votes(app, &mut n, up_r, down_r, true, uc);
+    }
     // Around the column and all of them, out or not, and a little below the notch.
     let near = Rect::from_min_max(pos2(slot.right() - column_w - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
@@ -3830,7 +3942,8 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
-        app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+        let on = app.np_tab != NpTab::Lyrics;
+        app.set_lyrics_explicit(on, true);
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
@@ -6263,17 +6376,61 @@ mod tests {
     }
 
     /// The classic header's always-shown column, left to right
-    /// [⋯] -> [fullscreen] -> [up] -> [down], each button its own rect;
-    /// the notch width covers all four.
+    /// [up] -> [down] -> [⋯] -> [fullscreen], each button its own rect in
+    /// the slots the column has always occupied; the notch width covers
+    /// all four. The Compact column is [up] -> [down] -> [⋯].
     #[test]
     fn classic_header_column_order_and_notch_width() {
         let (opt, fs, votes) = super::classic_header_rects(1000.0, 32.0, true);
         let (up, down) = votes.unwrap();
-        assert!(opt.right() <= fs.left() && fs.right() <= up.left() && up.right() <= down.left());
-        assert_eq!(down.right(), 999.0);
+        assert!(up.right() <= down.left() && down.right() <= opt.left() && opt.right() <= fs.left());
+        // Same total span as before the reorder: leftmost slot's left edge
+        // and the column's right end are unchanged.
+        assert_eq!(up.left(), 1000.0 - 55.0 - 72.0 - 17.0);
+        assert_eq!(fs.right(), 999.0);
         let (opt, fs, votes) = super::classic_header_rects(1000.0, 32.0, false);
         assert!(votes.is_none() && opt.right() <= fs.left() && fs.right() == 1000.0);
         assert!(super::classic_notch_column_w(true) > super::classic_notch_column_w(false) + 50.0);
+        let (opt, votes) = super::compact_header_rects(1000.0, 32.0, true);
+        let (up, down) = votes.unwrap();
+        assert!(up.right() <= down.left() && down.right() <= opt.left());
+        assert_eq!(opt.right(), 999.0);
+        let (opt, votes) = super::compact_header_rects(1000.0, 32.0, false);
+        assert!(votes.is_none() && opt.right() == 1000.0);
+    }
+
+    /// Explicit lyrics ON/OFF syncs both displays; OFF leaves another
+    /// tab alone; only a PC-side ON closes the Compact sheet.
+    #[test]
+    fn lyrics_toggle_syncs_both_displays() {
+        use super::NpTab::{Art, Lyrics, Related, UpNext};
+        // ON from either side: both Lyrics.
+        assert_eq!(super::sync_lyrics_toggle(Art, UpNext, true, true), (Lyrics, Lyrics, true));
+        assert_eq!(super::sync_lyrics_toggle(Related, Art, true, false), (Lyrics, Lyrics, false));
+        // OFF: only the Lyrics side returns to Art, the other tab stays.
+        assert_eq!(super::sync_lyrics_toggle(Lyrics, UpNext, false, true), (Art, UpNext, false));
+        assert_eq!(super::sync_lyrics_toggle(Related, Lyrics, false, false), (Related, Art, false));
+        assert_eq!(super::sync_lyrics_toggle(Lyrics, Lyrics, false, false), (Art, Art, false));
+    }
+
+    /// The lyrics bar's axis lock, swipe commit thresholds and follow
+    /// clamp/fade.
+    #[test]
+    fn lyrics_bar_swipe_axis_commit_and_visual() {
+        assert_eq!(super::lyrics_bar_axis(4.0, 4.0), None);
+        assert_eq!(super::lyrics_bar_axis(8.0, 3.0), Some(true));
+        assert_eq!(super::lyrics_bar_axis(3.0, 20.0), Some(false));
+        assert_eq!(super::lyrics_bar_axis(-20.0, 20.0), Some(true));
+        assert_eq!(super::lyrics_swipe_commit(-36.0, 0.0), Some(true));
+        assert_eq!(super::lyrics_swipe_commit(36.0, 0.0), Some(false));
+        assert_eq!(super::lyrics_swipe_commit(-20.0, -240.0), Some(true));
+        assert_eq!(super::lyrics_swipe_commit(20.0, 240.0), Some(false));
+        assert_eq!(super::lyrics_swipe_commit(-35.0, -239.0), None);
+        assert_eq!(super::lyrics_swipe_commit(0.0, 0.0), None);
+        let (off, fade) = super::lyrics_swipe_visual(-80.0);
+        assert_eq!(off, -48.0);
+        assert!((0.35..1.0).contains(&fade));
+        assert_eq!(super::lyrics_swipe_visual(0.0), (0.0, 1.0));
     }
 
     use super::{is_portrait, lyrics_panel_wanted, overwrite};

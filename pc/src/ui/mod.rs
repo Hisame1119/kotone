@@ -203,7 +203,7 @@ impl LibTab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NpTab {
     Lyrics,
     UpNext,
@@ -1320,6 +1320,9 @@ pub struct App {
     medium_expand_override: bool,
     /// Active tab in Compact 1-column Now Playing (defaults to `NpTab::Art` = Player).
     compact_np_tab: NpTab,
+    /// A PC-side explicit lyrics ON asked for the Compact sheet to close;
+    /// consumed by the Compact body, which owns the sheet spring.
+    compact_sheet_close_pending: bool,
     /// Active mobile frosted-glass bottom sheet (`MobileSheet`) in Compact mode.
     mobile_sheet: Option<mobile_sheet::MobileSheet>,
     /// Scroll-driven collapse tracker for the Compact floating bottom nav bar.
@@ -1874,6 +1877,7 @@ impl App {
             compact_snap: true,
             medium_expand_override: false,
             compact_np_tab: NpTab::Art,
+            compact_sheet_close_pending: false,
             mobile_sheet: None,
             mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
             library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),
@@ -2139,6 +2143,9 @@ impl App {
             Ok("art") => app.np_tab = NpTab::Art,
             _ => {}
         }
+        // At launch the Compact tab starts aligned with the PC tab's
+        // lyrics state, so the two displays agree before any toggle.
+        app.compact_np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Lyrics } else { NpTab::Art };
         app.jam.name = get("jam_name").unwrap_or_default();
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
@@ -3021,7 +3028,8 @@ impl eframe::App for App {
             if let Some(&t) = times.get(done) {
                 if now >= t {
                     ctx.data_mut(|d| d.insert_temp(id, done + 1));
-                    self.np_tab = if self.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+                    let on = self.np_tab != NpTab::Lyrics;
+                    self.set_lyrics_explicit(on, true);
                 } else {
                     ctx.request_repaint_after(Duration::from_secs_f64(t - now));
                 }

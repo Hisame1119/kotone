@@ -912,6 +912,18 @@ impl App {
         });
     }
 
+    /// An explicit lyrics ON/OFF from either display, synced to the
+    /// other (see `nowplaying::sync_lyrics_toggle`). A PC-side ON also
+    /// asks for the Compact sheet to close.
+    pub(super) fn set_lyrics_explicit(&mut self, on: bool, from_pc: bool) {
+        let (np_tab, compact_np_tab, close_sheet) = super::nowplaying::sync_lyrics_toggle(self.np_tab, self.compact_np_tab, on, from_pc);
+        self.np_tab = np_tab;
+        self.compact_np_tab = compact_np_tab;
+        if close_sheet {
+            self.compact_sheet_close_pending = true;
+        }
+    }
+
     /// Now playing on its lyrics, or, on them already, on its art (L and the lyrics button).
     /// It stays open, as for Q, so full screen stays too.
     pub(super) fn toggle_lyrics(&mut self) {
@@ -920,9 +932,10 @@ impl App {
         }
         // Not on for a song without lyrics: now playing shows its artwork instead.
         if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.np_tab = NpTab::Art;
+            self.set_lyrics_explicit(false, true);
         } else {
-            (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
+            self.np_open = true;
+            self.set_lyrics_explicit(true, true);
         }
     }
 
