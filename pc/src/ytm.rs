@@ -2951,8 +2951,11 @@ pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool, epoch: u64
 }
 
 /// [`set_speed_dial`] with the feedback call itself given, so a test can see
-/// whether it went out, and as whom, without sending anything. The token is
-/// read first and the session pinned at `epoch` only after (see
+/// whether it went out, and as whom, without sending anything. An epoch
+/// that is already stale (or signed out) refuses before the token is even
+/// looked for: that is the account having changed, whatever the cache
+/// holds by then. Otherwise the token is read first and the session
+/// pinned at `epoch` only after (see
 /// [`pin_send_session`]): pinning first would leave a window where a switch
 /// clears the cache, the new account's answers refill it, and its token goes
 /// out as the previous account. Reading first, a switch in between moves the
@@ -2964,6 +2967,9 @@ where
     F: FnOnce(std::sync::Arc<Session>, String) -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<Value>>,
 {
+    // Already stale at entry: refuse as an account change, even if the
+    // switch also cleared the token cache in the meantime.
+    pin_send_session(api, epoch)?;
     let key = speed_dial_key(target);
     let (toggle, token) = {
         let toggles = SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner());

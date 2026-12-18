@@ -419,6 +419,49 @@ fn title_reserve_h(title_w: f32, view_w: f32, single_h: f32, wrapped_h: f32, ani
     if !anim_off && title_w > view_w + 4.0 { single_h } else { wrapped_h }
 }
 
+/// Height reserved when the same title row is drawn at two widths (the
+/// integrated player's active width and its wider/narrower idle width):
+/// the larger of the two judgements, each with the wrapped height
+/// measured at its own width. Judging only the active width let a title
+/// that fits (or rolls) there wrap to two lines at the idle width and
+/// spill out of the one-line reservation; judging both keeps the
+/// reserved height invariant across idle, as the layout requires.
+fn title_reserve_h_both_widths(title_w: f32, active_w: f32, idle_w: f32, single_h: f32, wrapped_active_h: f32, wrapped_idle_h: f32, anim_off: bool) -> f32 {
+    title_reserve_h(title_w, active_w, single_h, wrapped_active_h, anim_off).max(title_reserve_h(title_w, idle_w, single_h, wrapped_idle_h, anim_off))
+}
+
+/// How the title row paints at the width it is actually drawn at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitlePaintMode {
+    /// Fits: one static line.
+    Static,
+    /// Overflows past the start margin (or is kept rolling by the
+    /// hysteresis): one rolling line.
+    Roll,
+    /// Overflows only within the 4pt start margin and the reservation
+    /// holds the wrapped height: the caller wraps it.
+    Wrap,
+}
+
+/// The paint decision must agree with the reservation: a margin
+/// overflow wraps only when the wrapped height was reserved. When the
+/// reservation is one line (the title rolls at one endpoint width and
+/// fits at the other, so only the width in between is a margin
+/// overflow), it keeps rolling through the margin instead of wrapping
+/// out of the reservation mid-transition.
+fn title_paint_mode(title_w: f32, view_w: f32, was_rolling: bool, wrap_reserved: bool, anim_off: bool) -> TitlePaintMode {
+    if anim_off {
+        return TitlePaintMode::Wrap;
+    }
+    if marquee_rolling(title_w, view_w, was_rolling) {
+        TitlePaintMode::Roll
+    } else if title_w > view_w {
+        if wrap_reserved { TitlePaintMode::Wrap } else { TitlePaintMode::Roll }
+    } else {
+        TitlePaintMode::Static
+    }
+}
+
 /// Whether a rolling title may ask for the next frame: never while the
 /// window is hidden or minimised.
 fn marquee_repaint(rolling: bool, hidden: bool) -> bool {
@@ -433,12 +476,13 @@ struct MarqueeState {
 }
 
 /// Paint the main-player title in `rect` as one line, rolling forever
-/// when it overflows (#33). Returns false when animation is off, so
-/// the caller falls back to the wrapped title. The phase survives
+/// when it overflows (#33). Returns false when animation is off or a
+/// margin overflow wraps into its reserved height (`wrap_reserved`),
+/// so the caller falls back to the wrapped title. The phase survives
 /// width/font changes; a song change or a fresh roll restarts at the
 /// head stop.
 #[allow(clippy::too_many_arguments)]
-fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, hidden: bool) -> bool {
+fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, hidden: bool, wrap_reserved: bool) -> bool {
     if theme::anim_off() {
         return false;
     }
@@ -449,16 +493,17 @@ fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color:
     if st.track_id != track_id {
         st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false };
     }
-    let rolling = marquee_rolling(title_w, rect.width(), st.rolling);
+    let mode = title_paint_mode(title_w, rect.width(), st.rolling, wrap_reserved, false);
+    let rolling = mode == TitlePaintMode::Roll;
     if rolling && !st.rolling {
         st.start = now;
     }
     st.rolling = rolling;
     ui.ctx().data_mut(|d| d.insert_temp(id, st.clone()));
-    if !rolling && title_w > rect.width() {
-        // Overflowing only within the 4pt start margin: not rolling, but
-        // a clipped static line would cut the title off, so the caller
-        // wraps it instead.
+    if mode == TitlePaintMode::Wrap {
+        // Overflowing only within the 4pt start margin and the wrapped
+        // height is reserved: a clipped static line would cut the title
+        // off, so the caller wraps it instead.
         return false;
     }
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -689,6 +734,13 @@ pub(super) fn clear_tab_transition(ctx: &egui::Context) {
 fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
     app.compact_queue_reset.clear();
     clear_tab_transition(ctx);
+    if matches!(app.compact_closing_tab, Some(tab) if tab != NpTab::Lyrics) && app.compact_np_tab == NpTab::Lyrics {
+        // Already closing the displayed tab toward Peek after a PC-side
+        // lyrics ON, with lyrics picked at Peek: finishing that close
+        // keeps the lyrics reservation instead of turning lyrics off.
+        set_compact_sheet_target(ctx, 0.0);
+        return;
+    }
     if app.compact_np_tab != NpTab::Art {
         app.compact_closing_tab = Some(app.compact_np_tab);
     }
@@ -702,12 +754,15 @@ fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
 
 /// The sheet was grabbed back open while closing: the tab it was
 /// closing from becomes the logical tab again (lyrics re-syncs ON).
+/// This also covers a PC-side lyrics ON closing another tab's sheet:
+/// grabbing that sheet back reopens the displayed tab, rather than
+/// leaving the logical lyrics tab to surface at Half.
 fn restore_closing_tab(app: &mut App) {
-    if let Some(tab) = app.compact_closing_tab.take()
-        && app.compact_np_tab == NpTab::Art
-    {
+    if let Some(tab) = app.compact_closing_tab.take() {
         if tab == NpTab::Lyrics {
-            app.set_lyrics_explicit(true, false);
+            if app.compact_np_tab != NpTab::Lyrics {
+                app.set_lyrics_explicit(true, false);
+            }
         } else {
             app.compact_np_tab = tab;
         }
@@ -883,6 +938,29 @@ fn capture_lyrics_snapshot(app: &mut App, ctx: &egui::Context, track_id: &str, n
 fn sheet_below_top_geom(full_t: f32) -> (f32, f32, f32) {
     let t = full_t.clamp(0.0, 1.0);
     (26.0 * (1.0 - t), egui::lerp(8.0..=2.0, t), t)
+}
+
+/// Register the sheet's input block and its handle band, returning the
+/// handle response. This runs before the full-stage mini player is
+/// registered, and the clip covers the handle band as well as the
+/// sheet: at Full the band overlaps the top of the 56pt mini player
+/// above the sheet's top edge, so registering it afterwards (drag
+/// only, clipped to the sheet) both stole the mini player's upper
+/// clicks and never delivered a handle click. Registered first with
+/// click-and-drag, the mini player's buttons and info part (registered
+/// after it) win their own rects, a click elsewhere in the band is the
+/// handle's, and a vertical drag from the band (or from a click-only
+/// button in it) drags the sheet.
+fn interact_sheet_handle(ui: &mut Ui, sheet_r: Rect, handle_r: Rect) -> egui::Response {
+    let clip = sheet_r.union(handle_r).intersect(ui.clip_rect());
+    let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-sheet")).max_rect(clip));
+    sui.set_clip_rect(clip);
+    // The sheet takes input over its whole rect, transparent lyrics
+    // included, so nothing reaches the player behind it (#30). The
+    // mini player, tab row and panel register after this and win
+    // their own rects.
+    let _ = sui.interact(sheet_r, sui.scope_id().with("sh-block"), Sense::click());
+    sui.interact(handle_r, sui.scope_id().with("sh-handle"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// The three widgets a queue-sheet drag can start on. Each stage draws only
@@ -2594,19 +2672,29 @@ fn integrated_body(
     let artist_font = theme::regular(artist_px);
     // #33: a rolling title reserves one line; a title overflowing only
     // within the 4pt start margin wraps and reserves the wrapped
-    // height; animation off keeps the wrapped height. The judgement
-    // uses the actual active display width, which the layout itself
-    // decides, so iterate the layout until the reserved height and
-    // the width it was judged at agree (the reserved height then
+    // height; animation off keeps the wrapped height. The title row is
+    // drawn at the active width and, while idle, at the artwork width
+    // (`integrated_idle_geom` interpolates between them), so the
+    // judgement covers both widths, each with its own wrapped height:
+    // a title that fits or rolls at the active width can still be a
+    // margin overflow at the idle width and would wrap out of a
+    // one-line reservation there. Both widths are decided by the
+    // layout itself, so iterate the layout until the reserved height
+    // and the widths it was judged at agree (the reserved height then
     // never changes with idle). If the two heights would alternate,
     // keep the wrapped height so nothing is clipped.
     let title_single = ui.painter().layout_no_wrap(track.title.clone(), title_font.clone(), Color32::WHITE);
     let mut title_roll_h = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (left_body.width() - 32.0 - INTEGRATED_RIGHT_ICONS_W).max(120.0), 2).size().y;
     let mut lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_roll_h, artist_px * 1.4);
+    let reserve_for = |lay: &IntegratedLeftLayout| {
+        let active_w = (lay.controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0);
+        let idle_w = lay.cover.width().max(120.0);
+        let wrapped_active_h = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, active_w, 2).size().y;
+        let wrapped_idle_h = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, idle_w, 2).size().y;
+        title_reserve_h_both_widths(title_single.size().x, active_w, idle_w, title_single.size().y, wrapped_active_h, wrapped_idle_h, theme::anim_off())
+    };
     for _ in 0..3 {
-        let view_w = (lay.controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0);
-        let wrapped_h = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, view_w, 2).size().y;
-        let want_h = title_reserve_h(title_single.size().x, view_w, title_single.size().y, wrapped_h, theme::anim_off());
+        let want_h = reserve_for(&lay);
         if (want_h - title_roll_h).abs() < 0.01 {
             break;
         }
@@ -2614,10 +2702,9 @@ fn integrated_body(
         lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_roll_h, artist_px * 1.4);
     }
     {
-        let view_w = (lay.controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0);
-        let wrapped_h = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, view_w, 2).size().y;
-        if title_reserve_h(title_single.size().x, view_w, title_single.size().y, wrapped_h, theme::anim_off()) > title_roll_h {
-            title_roll_h = wrapped_h;
+        let want_h = reserve_for(&lay);
+        if want_h > title_roll_h {
+            title_roll_h = want_h;
             lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_roll_h, artist_px * 1.4);
         }
     }
@@ -2790,7 +2877,7 @@ fn integrated_body(
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
         let title_rect = Rect::from_min_size(title_pos, vec2(geom.title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.window_hidden) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
         }
 
@@ -3666,6 +3753,20 @@ fn compact_integrated_body(
             }
         }
 
+        // Sheet geometry and handle input, registered before the mini
+        // player below so the mini player's buttons and info part win
+        // the part of the handle band they overlap at Full (see
+        // `interact_sheet_handle`). The sheet's painting and the handle
+        // handler stay with the sheet section further down.
+        let sheet_r = Rect::from_min_max(pos2(area.left(), g.sheet_top), area.max);
+        excluded_rects.push(sheet_r);
+        let (handle_offset, body_gap, divider_a) = sheet_below_top_geom(full_t);
+        let mini_top = g.full_art_r.top() - 8.0;
+        let sh_top = egui::lerp(sheet_r.top()..=mini_top, full_t);
+        let sh_hit = Rect::from_min_size(pos2(sheet_r.left(), sh_top), vec2(sheet_r.width(), 26.0));
+        excluded_rects.push(sh_hit);
+        let sh_resp = interact_sheet_handle(ui, sheet_r, sh_hit);
+
         // Full-stage top mini player, one part for every tab (#30): the
         // 40x40 thumb the artwork morphs into, semibold 14 title + 12
         // artist, and fixed right slots [vote up][vote down][...][play].
@@ -3768,8 +3869,6 @@ fn compact_integrated_body(
         }
 
         // Rounded frosted glass bottom sheet (Queue / Related [/ Comments via ⋯]).
-        let sheet_r = Rect::from_min_max(pos2(area.left(), g.sheet_top), area.max);
-        excluded_rects.push(sheet_r);
         let sheet_cr = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
         // Lyrics sheet is transparent (#30): tint/frost/border fade to
         // zero on the lyrics tab and back on the others.
@@ -3788,21 +3887,13 @@ fn compact_integrated_body(
         let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-sheet")).max_rect(sheet_r));
         sui.set_clip_rect(sheet_r.intersect(ui.clip_rect()));
         sui.multiply_opacity(content_fade);
-        // The sheet takes input over its whole rect, transparent lyrics
-        // included, so nothing reaches the player behind it (#30).
-        let _ = sui.interact(sheet_r, sui.scope_id().with("sh-block"), Sense::click());
 
-        // 1:1 finger-tracked draggable sheet handle (Peek <-> Half <-> Full).
-        // At Full the 26pt handle band overlaps the top of the 56pt mini
-        // player (drag only, so mini-player clicks still land), the 36pt
-        // tab row follows the mini player directly, and a divider line
-        // separates it from the body.
-        let (handle_offset, body_gap, divider_a) = sheet_below_top_geom(full_t);
-        let mini_top = g.full_art_r.top() - 8.0;
-        let sh_top = egui::lerp(sheet_r.top()..=mini_top, full_t);
-        let sh_hit = Rect::from_min_size(pos2(sheet_r.left(), sh_top), vec2(sheet_r.width(), 26.0));
-        let sh_sense = if sheet_v >= 0.75 { Sense::drag() } else { Sense::click_and_drag() };
-        let sh_resp = sui.interact(sh_hit, sui.scope_id().with("sh-handle"), sh_sense).on_hover_cursor(egui::CursorIcon::PointingHand);
+        // 1:1 finger-tracked draggable sheet handle (Peek <-> Half <-> Full),
+        // registered above before the mini player. At Full the 26pt handle
+        // band overlaps the top of the 56pt mini player, the 36pt tab row
+        // follows the mini player directly, and a divider line separates it
+        // from the body. A handle click closes the lyrics sheet and toggles
+        // Half/Full for the other tabs.
         sui.painter().rect_filled(Rect::from_center_size(pos2(sheet_r.center().x, sh_top + 10.0), vec2(38.0, 4.0)), 2.0, Color32::from_white_alpha(96));
         if sh_resp.drag_started_by(egui::PointerButton::Primary) {
             let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
@@ -4130,7 +4221,7 @@ fn compact_integrated_body(
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
         let title_rect = Rect::from_min_size(pos2(title_x, lay.title_y + dy), vec2(title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.window_hidden) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
         }
 
@@ -7499,6 +7590,39 @@ mod tests {
         assert!(!super::marquee_repaint(false, false));
     }
 
+    /// The integrated title reservation covers the idle width as well
+    /// as the active width, and the paint decision agrees with it at
+    /// every width in between.
+    #[test]
+    fn title_reserve_covers_the_idle_width_and_paint_agrees() {
+        use super::TitlePaintMode::{Roll, Static, Wrap};
+        // Fits at the active width, margin overflow at the narrower
+        // idle width: the wrapped height is reserved.
+        assert_eq!(super::title_reserve_h_both_widths(143.0, 170.0, 140.0, 20.0, 20.0, 44.0, false), 44.0);
+        // The same with the idle width wider: margin overflow there.
+        assert_eq!(super::title_reserve_h_both_widths(323.0, 200.0, 320.0, 20.0, 44.0, 44.0, false), 44.0);
+        // Exact margin boundary at either width wraps; just past it rolls.
+        assert_eq!(super::title_reserve_h_both_widths(204.0, 200.0, 320.0, 20.0, 44.0, 20.0, false), 44.0);
+        assert_eq!(super::title_reserve_h_both_widths(204.0, 320.0, 200.0, 20.0, 20.0, 44.0, false), 44.0);
+        assert_eq!(super::title_reserve_h_both_widths(205.0, 200.0, 320.0, 20.0, 44.0, 20.0, false), 20.0);
+        // Rolls at the active width and fits at the idle width: one
+        // line is reserved, and the margin width in between keeps
+        // rolling instead of wrapping out of the reservation.
+        assert_eq!(super::title_paint_mode(205.0, 202.0, false, false, false), Roll);
+        assert_eq!(super::title_paint_mode(205.0, 202.0, false, true, false), Wrap);
+        // Animation off reserves the wrapped height of the narrower
+        // width and always wraps.
+        assert_eq!(super::title_reserve_h_both_widths(180.0, 200.0, 140.0, 20.0, 20.0, 44.0, true), 44.0);
+        assert_eq!(super::title_paint_mode(180.0, 200.0, false, false, true), Wrap);
+        // Fit, margin and roll boundaries at a single width, with the
+        // rolling hysteresis kept.
+        assert_eq!(super::title_paint_mode(200.0, 200.0, false, false, false), Static);
+        assert_eq!(super::title_paint_mode(204.0, 200.0, false, true, false), Wrap);
+        assert_eq!(super::title_paint_mode(205.0, 200.0, false, true, false), Roll);
+        assert_eq!(super::title_paint_mode(200.0, 200.0, true, false, false), Roll);
+        assert_eq!(super::title_paint_mode(196.0, 200.0, true, false, false), Static);
+    }
+
     #[test]
     fn idle_lock_holds_idle_and_consumes_blind_clicks() {
         let mut s = super::NpIdleState::new(0.0);
@@ -7812,6 +7936,99 @@ mod tests {
         assert_eq!(super::sheet_below_top_geom(1.0), (0.0, 2.0, 1.0));
         let (offset, gap, divider) = super::sheet_below_top_geom(0.5);
         assert_eq!((offset, gap, divider), (13.0, 5.0, 0.5));
+    }
+
+    /// At Full the handle band overlaps the mini player's top: the
+    /// mini player's buttons and info part keep their clicks, a click
+    /// elsewhere in the band is the handle's, and a vertical drag from
+    /// the band drags the sheet. Reproduced with a real egui Context,
+    /// registering the handle through the production helper before
+    /// click-only buttons and a click-and-drag info part, as the
+    /// drawer does.
+    #[test]
+    fn full_sheet_handle_does_not_block_the_mini_player() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2};
+        // Full geometry: mini player 46..102, handle band 46..72 over
+        // its top, sheet from 102 down, info part 54..94, buttons
+        // centred at 74 so their upper halves sit in the band.
+        let sheet_r = Rect::from_min_max(pos2(0.0, 102.0), pos2(400.0, 700.0));
+        let handle_r = Rect::from_min_size(pos2(0.0, 46.0), vec2(400.0, 26.0));
+        let info_r = Rect::from_min_max(pos2(16.0, 54.0), pos2(248.0, 94.0));
+        let opt_r = Rect::from_center_size(pos2(345.0, 74.0), vec2(32.0, 32.0));
+        let play_r = Rect::from_center_size(pos2(383.0, 74.0), vec2(34.0, 34.0));
+        #[derive(Clone, Copy, Default, Debug)]
+        struct Seen {
+            handle_click: bool,
+            handle_dragged: bool,
+            handle_drag_stopped: bool,
+            info_click: bool,
+            info_dragged: bool,
+            opt_click: bool,
+            play_click: bool,
+        }
+        let run = |frames: Vec<Vec<Event>>| {
+            let ctx = egui::Context::default();
+            let seen = std::cell::Cell::new(Seen::default());
+            for (i, events) in frames.into_iter().enumerate() {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 700.0))), time: Some(i as f64 * 0.05), events, ..Default::default() };
+                ctx.run_ui(raw, |ui| {
+                    let handle = super::interact_sheet_handle(ui, sheet_r, handle_r);
+                    let opt = ui.interact(opt_r, egui::Id::unique("test-mini-opt"), Sense::click());
+                    let play = ui.interact(play_r, egui::Id::unique("test-mini-play"), Sense::click());
+                    let info = ui.interact(info_r, egui::Id::unique("test-mini-info"), Sense::click_and_drag());
+                    let mut s = seen.get();
+                    s.handle_click |= handle.clicked();
+                    s.handle_dragged |= handle.dragged_by(PointerButton::Primary);
+                    s.handle_drag_stopped |= handle.drag_stopped_by(PointerButton::Primary);
+                    s.info_click |= info.clicked();
+                    s.info_dragged |= info.dragged_by(PointerButton::Primary);
+                    s.opt_click |= opt.clicked();
+                    s.play_click |= play.clicked();
+                    seen.set(s);
+                })
+                .textures_delta
+                .clear();
+            }
+            seen.get()
+        };
+        let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let click_at = |pos| run(vec![vec![], vec![Event::PointerMoved(pos), press(pos, true)], vec![press(pos, false)], vec![]]);
+        let drag_from = |pos: egui::Pos2| {
+            run(vec![
+                vec![],
+                vec![Event::PointerMoved(pos), press(pos, true)],
+                vec![Event::PointerMoved(pos + vec2(0.0, 16.0))],
+                vec![Event::PointerMoved(pos + vec2(0.0, 40.0))],
+                vec![press(pos + vec2(0.0, 40.0), false)],
+                vec![],
+            ])
+        };
+        // Button upper halves inside the band still click, and only them.
+        let s = click_at(pos2(383.0, 60.0));
+        assert!(s.play_click && !s.handle_click && !s.info_click && !s.opt_click, "{s:?}");
+        let s = click_at(pos2(345.0, 60.0));
+        assert!(s.opt_click && !s.handle_click && !s.info_click && !s.play_click, "{s:?}");
+        // The info part's upper area inside the band still clicks.
+        let s = click_at(pos2(100.0, 60.0));
+        assert!(s.info_click && !s.handle_click && !s.play_click, "{s:?}");
+        // A click in the band outside the mini player's rects (the strip
+        // above the info part, and the gap before the buttons) is the
+        // handle's: lyrics closes, the other tabs toggle Half/Full.
+        for pos in [pos2(200.0, 50.0), pos2(270.0, 60.0)] {
+            let s = click_at(pos);
+            assert!(s.handle_click && !s.info_click && !s.play_click && !s.opt_click, "{pos:?} {s:?}");
+        }
+        // A vertical drag from the band drags the sheet, no click fires.
+        let s = drag_from(pos2(200.0, 50.0));
+        assert!(s.handle_dragged && s.handle_drag_stopped && !s.handle_click && !s.info_click, "{s:?}");
+        // A vertical drag from a click-only button in the band also
+        // drags the sheet instead of clicking the button.
+        let s = drag_from(pos2(383.0, 60.0));
+        assert!(s.handle_dragged && !s.play_click && !s.handle_click, "{s:?}");
+        // A vertical drag from the info part is the info part's own
+        // sheet drag, not the handle's.
+        let s = drag_from(pos2(100.0, 60.0));
+        assert!(s.info_dragged && !s.handle_dragged && !s.info_click && !s.handle_click, "{s:?}");
     }
 
     #[test]
