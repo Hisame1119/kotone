@@ -332,6 +332,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     _completedSub = _backend.completedStream.listen((_) {
       if (!ref.mounted || _suppressBackendEvents) return;
+      // 次曲の音源差し替え中・再生開始前に届く完了は、前曲の完了の
+      // 再発行とみなして捨てる（次曲の終了と誤認して飛ばさない）。
+      if (_awaitingInitialPlayback) return;
       _onTrackCompleted(source: 'event');
     });
 
@@ -1399,7 +1402,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
       if (!ref.mounted || generation != _playbackGeneration) return;
       _awaitingInitialPlayback = true;
-      _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
       await _backend.setAudioSource(
         url: urlToPlay,
@@ -1407,6 +1409,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
         headers: headers,
         fallbackUrl: effectiveFallback,
       );
+      // 音源差し替えが終わるまでイベント抑制を解かない。差し替え前の
+      // pause 等で前曲の完了が再発行されても次曲の終了と誤認しない。
+      if (generation == _playbackGeneration) {
+        _suppressBackendEvents = false;
+      }
       await Future<void>.microtask(() {});
       if (!ref.mounted ||
           generation != _playbackGeneration ||
@@ -1787,12 +1794,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       _activeStreamInfo = refreshed;
+      _suppressBackendEvents = true;
       final effectiveTrack = _applyResolvedStreamDuration(track, refreshed);
       final selected = _selectPlaybackUrls(
         refreshed,
         explicitFallback: _activeFallbackUrl,
       );
-      _suppressBackendEvents = false;
       await _backend.setVolume(state.volume);
       await _backend.setAudioSource(
         url: selected.url,
@@ -1801,6 +1808,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         initialPositionMs: resumePos,
         fallbackUrl: selected.fallbackUrl,
       );
+      if (generation == _playbackGeneration) {
+        _suppressBackendEvents = false;
+      }
       if (ref.mounted && generation == _playbackGeneration) {
         await _backend.play();
       }
@@ -1814,6 +1824,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     } finally {
       _recoveringStream = false;
+      if (generation == _playbackGeneration) {
+        _suppressBackendEvents = false;
+      }
     }
   }
 

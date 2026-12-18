@@ -1195,7 +1195,7 @@ void main() {
               fetchWatchNextContext: false,
             ),
       );
-      container.read(playerOverlayControllerProvider).setShowLyrics(true);
+      container.read(playerOverlayControllerProvider).expand(showLyrics: true);
       // 並びはネイティブ用（AMLL などを含む）のまま、Web として描画する
       expect(
         container.read(lyricsSettingsProvider).providerOrder,
@@ -1214,16 +1214,17 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(find.byKey(const Key('lyrics_source_chip')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byKey(const Key('lyrics_more_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
       expect(
-        find.byKey(const Key('lyrics_provider_menu_unison')),
+        find.byKey(const Key('lyrics_more_provider_unison')),
         findsOneWidget,
       );
       for (final t in kNativeOnlyLyricsProviders) {
-        expect(find.byKey(Key('lyrics_provider_menu_${t.name}')), findsNothing);
+        expect(find.byKey(Key('lyrics_more_provider_${t.name}')), findsNothing);
       }
     });
   });

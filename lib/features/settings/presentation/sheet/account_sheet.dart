@@ -48,9 +48,9 @@ import 'sheet_route.dart';
 /// 破棄された場合も表示中と誤判定しない。
 Route<void>? _openAccountSheetRoute;
 
-/// アカウントシートを下から開く（アカウント → 設定 → カテゴリ）。
+/// 設定・アカウントシートを下から開く（設定トップが先頭、アカウントは下位ページ）。
 ///
-/// [openSettings] が true なら、設定トップを開いた状態で始める（`/settings` からの導線）。
+/// [openSettings] は互換用に残す。先頭が設定トップのため、追加では積まない。
 /// 既に表示中なら新しく開かず（[openSettings] も適用しない）、表示中の
 /// シートが閉じるまでの Future を返す。
 Future<void> showAccountSheet(
@@ -109,9 +109,7 @@ class _AccountSheetState extends State<AccountSheet> {
       child: Navigator(
         key: _nestedKey,
         onGenerateInitialRoutes: (navigator, initialRoute) => [
-          _sheetPageRoute((_) => const AccountPage()),
-          if (widget.openSettings || widget.openLyricsProviderOrder)
-            _sheetPageRoute((_) => const SettingsTopPage()),
+          _sheetPageRoute((_) => const SettingsTopPage()),
           if (widget.openLyricsProviderOrder) ...[
             _sheetPageRoute((_) => const LyricsSettingsPage()),
             _sheetPageRoute((_) => const LyricsProviderOrderPage()),
@@ -171,6 +169,17 @@ class _SheetPage extends StatelessWidget {
                           tooltip: context.l10n.commonBack,
                           onPressed: () => Navigator.of(context).maybePop(),
                         ),
+                  // 先頭ページは左が閉じるため右は出さない。下位ページは
+                  // 右の閉じるでシート全体を閉じる。
+                  trailing: isRoot
+                      ? null
+                      : SheetCircleButton(
+                          buttonKey: const Key('sheet_page_close_btn'),
+                          icon: Icons.close_rounded,
+                          tooltip: context.l10n.commonClose,
+                          onPressed: () =>
+                              StackedSheetRoute.maybeOf(context)?.close(),
+                        ),
                 ),
               ],
             ),
@@ -188,7 +197,7 @@ class _SheetPage extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// アカウント（1 枚目）
+// アカウント（設定トップから開く下位ページ）
 // ---------------------------------------------------------------------------
 
 class AccountPage extends ConsumerWidget {
@@ -197,54 +206,13 @@ class AccountPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
-    final downloads = ref.watch(downloadControllerProvider);
     final l10n = context.l10n;
 
     return _SheetPage(
       pageKey: const Key('account_sheet_page'),
       title: l10n.accountTitle,
-      isRoot: true,
       children: [
-        const _AccountCard(),
-        SettingsGroup(
-          children: [
-            SettingsTile(
-              key: const Key('account_downloads_tile'),
-              leadingIcon: Icons.download_for_offline_outlined,
-              title: l10n.accountDownloads,
-              trailingText: l10n.accountDownloadsSummary(
-                downloads.count,
-                downloads.formattedTotalSize,
-              ),
-              showChevron: true,
-              onTap: () =>
-                  _pushSheetPage(context, (_) => const DownloadsSettingsPage()),
-            ),
-            SettingsTile(
-              key: const Key('account_changelog_tile'),
-              leadingIcon: Icons.history_rounded,
-              title: l10n.accountChangelog,
-              trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 18,
-                color: context.kotoneTheme.fg(0.45),
-              ),
-              onTap: () => unawaited(_openExternal(changelogUrl)),
-            ),
-          ],
-        ),
-        SettingsGroup(
-          children: [
-            SettingsTile(
-              key: const Key('account_settings_tile'),
-              leadingIcon: Icons.settings_outlined,
-              title: l10n.accountSettings,
-              showChevron: true,
-              onTap: () =>
-                  _pushSheetPage(context, (_) => const SettingsTopPage()),
-            ),
-          ],
-        ),
+        const _AccountCard(showActions: true),
         if (authState.isSignedIn)
           SettingsGroup(
             children: [
@@ -256,33 +224,38 @@ class AccountPage extends ConsumerWidget {
               ),
             ],
           ),
-        const Center(child: VersionLine()),
       ],
     );
   }
+}
 
-  Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
-    final l10n = context.l10n;
-    final ok = await _confirm(
-      context,
-      title: l10n.accountSignOut,
-      message: l10n.accountSignOutConfirm,
-      confirmLabel: l10n.accountSignOut,
-      destructive: true,
-    );
-    if (ok) {
-      await ref.read(authControllerProvider.notifier).signOut();
-    }
+/// ログアウト確認（設定トップ最下部とアカウント画面で共有）。
+Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
+  final l10n = context.l10n;
+  final ok = await _confirm(
+    context,
+    title: l10n.accountSignOut,
+    message: l10n.accountSignOutConfirm,
+    confirmLabel: l10n.accountSignOut,
+    destructive: true,
+  );
+  if (ok) {
+    await ref.read(authControllerProvider.notifier).signOut();
   }
 }
 
+/// アカウントカード。要約（[_AccountSummary]）と操作（[_AccountActions]）を
+/// 組み合わせ、設定トップ（要約のみ・タップでアカウント画面へ）と
+/// アカウント画面（要約＋ログイン操作）で共有する。
 class _AccountCard extends ConsumerWidget {
-  const _AccountCard();
+  const _AccountCard({super.key, this.onTap, this.showActions = false});
+
+  final VoidCallback? onTap;
+  final bool showActions;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
-    final creds = authState.credentials;
     final surface = context.kotoneTheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
@@ -295,122 +268,158 @@ class _AccountCard extends ConsumerWidget {
               : BorderSide(color: surface.hairline(0.08), width: 0.8),
         ),
         clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: AnimatedSize(
-            duration: AppMotion.medium,
-            curve: AppMotion.standard,
-            alignment: Alignment.topCenter,
-            child: SmoothContentSwitcher(
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: AnimatedSize(
+              duration: AppMotion.medium,
+              curve: AppMotion.standard,
               alignment: Alignment.topCenter,
-              child: KeyedSubtree(
-                key: ValueKey<bool>(authState.isSignedIn),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (authState.isSignedIn)
-                      Row(
-                        children: [
-                          YtmArtwork(
-                            artworkUrl: creds?.avatarUrl,
-                            size: 52,
-                            borderRadius: BorderRadius.circular(26),
-                            fallbackIcon: Icons.person_rounded,
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  creds?.accountName?.isNotEmpty == true
-                                      ? creds!.accountName!
-                                      : context.l10n.accountSignedInFallback,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                                if (creds?.accountHandle?.isNotEmpty == true)
-                                  Text(
-                                    creds!.accountHandle!,
-                                    style: TextStyle(
-                                      color: surface.fg(0.60),
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                if (creds?.isServerManaged == true)
-                                  Container(
-                                    margin: const EdgeInsets.only(top: 4),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF4ADE80)
-                                          .withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      context.l10n.accountPcServerLinked,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: surface.isDark
-                                            ? const Color(0xFF4ADE80)
-                                            : const Color(0xFF15803D),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      )
-                    else ...[
-                      Text(
-                        context.l10n.accountSignInPrompt,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: surface.fg(0.70),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: () => context.push('/auth/login'),
-                            icon: const Icon(Icons.login_rounded, size: 18),
-                            label: Text(context.l10n.accountSignInGoogle),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () =>
-                                unawaited(_showCookieSheet(context, ref)),
-                            icon: const Icon(Icons.key_rounded, size: 18),
-                            label: Text(context.l10n.accountPasteCookie),
-                          ),
-                        ],
-                      ),
+              child: SmoothContentSwitcher(
+                alignment: Alignment.topCenter,
+                child: KeyedSubtree(
+                  key: ValueKey<bool>(authState.isSignedIn),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _AccountSummary(showChevron: onTap != null),
+                      if (showActions) const _AccountActions(),
                     ],
-                    if (authState.errorMessage != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        authState.errorMessage!,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFFF87171),
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// アカウントの要約表示（アイコン・名前・ハンドル、未ログイン時は案内文）。
+class _AccountSummary extends ConsumerWidget {
+  const _AccountSummary({this.showChevron = false});
+
+  final bool showChevron;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authControllerProvider);
+    final creds = authState.credentials;
+    final surface = context.kotoneTheme;
+    return Row(
+      children: [
+        YtmArtwork(
+          artworkUrl: authState.isSignedIn ? creds?.avatarUrl : null,
+          size: 52,
+          borderRadius: BorderRadius.circular(26),
+          fallbackIcon: Icons.person_rounded,
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: authState.isSignedIn
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      creds?.accountName?.isNotEmpty == true
+                          ? creds!.accountName!
+                          : context.l10n.accountSignedInFallback,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                    if (creds?.accountHandle?.isNotEmpty == true)
+                      Text(
+                        creds!.accountHandle!,
+                        style: TextStyle(
+                          color: surface.fg(0.60),
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    if (creds?.isServerManaged == true)
+                      Container(
+                        margin: const EdgeInsets.only(top: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF4ADE80)
+                              .withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          context.l10n.accountPcServerLinked,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: surface.isDark
+                                ? const Color(0xFF4ADE80)
+                                : const Color(0xFF15803D),
+                          ),
+                        ),
+                      ),
+                  ],
+                )
+              : Text(
+                  context.l10n.accountSignInPrompt,
+                  style: TextStyle(fontSize: 12.5, color: surface.fg(0.70)),
+                ),
+        ),
+        if (showChevron)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Icon(
+              Icons.chevron_right_rounded,
+              size: 22,
+              color: surface.fg(0.38),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// ログイン操作（Google／Cookie貼り付け）とエラー表示。アカウント画面側に置く。
+class _AccountActions extends ConsumerWidget {
+  const _AccountActions();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authControllerProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!authState.isSignedIn) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => context.push('/auth/login'),
+                icon: const Icon(Icons.login_rounded, size: 18),
+                label: Text(context.l10n.accountSignInGoogle),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => unawaited(_showCookieSheet(context, ref)),
+                icon: const Icon(Icons.key_rounded, size: 18),
+                label: Text(context.l10n.accountPasteCookie),
+              ),
+            ],
+          ),
+        ],
+        if (authState.errorMessage != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            authState.errorMessage!,
+            style: const TextStyle(fontSize: 12, color: Color(0xFFF87171)),
+          ),
+        ],
+      ],
     );
   }
 
@@ -503,11 +512,11 @@ class _CookieSignInSheetState extends State<_CookieSignInSheet> {
 // 設定トップ
 // ---------------------------------------------------------------------------
 
-class SettingsTopPage extends StatelessWidget {
+class SettingsTopPage extends ConsumerWidget {
   const SettingsTopPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     SettingsTile category({
       required String keyName,
       required IconData icon,
@@ -524,10 +533,17 @@ class SettingsTopPage extends StatelessWidget {
     }
 
     final l10n = context.l10n;
+    final authState = ref.watch(authControllerProvider);
+    final downloads = ref.watch(downloadControllerProvider);
     return _SheetPage(
       pageKey: const Key('settings_top_page'),
       title: l10n.settingsTitle,
+      isRoot: true,
       children: [
+        _AccountCard(
+          key: const Key('settings_account_card'),
+          onTap: () => _pushSheetPage(context, (_) => const AccountPage()),
+        ),
         SettingsGroup(
           header: l10n.settingsGroupListening,
           children: [
@@ -574,6 +590,49 @@ class SettingsTopPage extends StatelessWidget {
             ),
           ],
         ),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('settings_downloads_tile'),
+              leadingIcon: Icons.download_for_offline_outlined,
+              title: l10n.accountDownloads,
+              trailingText: l10n.accountDownloadsSummary(
+                downloads.count,
+                downloads.formattedTotalSize,
+              ),
+              showChevron: true,
+              onTap: () =>
+                  _pushSheetPage(context, (_) => const DownloadsSettingsPage()),
+            ),
+            // 更新履歴は About ページ内にも入口がある。見つけやすさのため
+            // 意図して両方に置く（外部URLを開く）。
+            SettingsTile(
+              key: const Key('settings_changelog_tile'),
+              leadingIcon: Icons.history_rounded,
+              title: l10n.accountChangelog,
+              trailing: Icon(
+                Icons.open_in_new_rounded,
+                size: 18,
+                color: context.kotoneTheme.fg(0.45),
+              ),
+              onTap: () => unawaited(_openExternal(changelogUrl)),
+            ),
+          ],
+        ),
+        const Center(child: VersionLine()),
+        if (authState.isSignedIn) ...[
+          const SizedBox(height: 18),
+          SettingsGroup(
+            children: [
+              SettingsTile(
+                key: const Key('settings_sign_out_tile'),
+                title: l10n.accountSignOut,
+                destructive: true,
+                onTap: () => unawaited(_confirmSignOut(context, ref)),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

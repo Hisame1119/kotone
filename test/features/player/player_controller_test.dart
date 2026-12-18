@@ -483,6 +483,31 @@ void main() {
     },
   );
 
+  test(
+    'stale completion during next track load does not skip another track',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      const trackC = YtmTrack(
+        videoId: 'track_c',
+        title: 'Horizon Three',
+        artist: 'Artist Gamma',
+        durationSeconds: 210,
+      );
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      // 次曲ロード中に前曲の完了が再発行される競合を再現する。
+      mockBackend.emitCompletedDuringSetAudioSource = true;
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_b');
+      expect(state.currentIndex, 1);
+    },
+  );
+
   test('watchdog stays quiet when playback starts normally', () async {
     final controller = container.read(playerControllerProvider.notifier);
     controller.playbackStartWatchdogDelay = const Duration(milliseconds: 50);

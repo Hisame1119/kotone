@@ -5,7 +5,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,10 +38,14 @@ import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
+import '../widgets/player_more_sheet.dart';
+import '../widgets/queue_mini_bar.dart';
+import '../widgets/scrub_seek.dart';
 import '../widgets/track_artist_album_line.dart';
 
-enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
+enum _VerticalDragTarget { none, collapsePlayer, drawer }
 
 class _MobileQueueGeometry {
   _MobileQueueGeometry({
@@ -50,7 +53,7 @@ class _MobileQueueGeometry {
     required this.safePadding,
     this.includeWebVolumeBar = false,
   }) : isCompactHeight = viewportSize.height < 700,
-       fullTop = safePadding.top + 64.0,
+       fullTop = safePadding.top + QueueMiniBar.height,
        peekBarHeight =
            safePadding.bottom +
            _FullScreenPlayerScreenState._queuePeekBarHeight,
@@ -61,7 +64,6 @@ class _MobileQueueGeometry {
        artSize = PlayerArtworkLayout.computeExpandedArtworkSize(
          viewportSize,
          isWide: false,
-         showLyrics: false,
        ),
        viewportWidth = viewportSize.width,
        viewportHeight = viewportSize.height {
@@ -202,18 +204,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Color(0xFF1F223D),
     Color(0xFF0C0E16),
   ];
-  static const Duration _lyricsAutoFadeDelay = Duration(seconds: 4);
   static const double _drawerPeek = 0.0;
   static const double _drawerHalf = 0.5;
   static const double _drawerFull = 1.0;
   static const double _queuePeekBarHeight = 48.0;
 
+  /// キューシートのページ番号（左から歌詞・キュー・おすすめ）。
+  static const int _pageLyrics = PlayerArtworkLayout.drawerLyricsPage;
+  static const int _pageQueue = PlayerArtworkLayout.drawerQueuePage;
+  static const int _pageRelated = PlayerArtworkLayout.drawerRelatedPage;
+
   late final Ticker _syncTicker;
   late final AnimationController _drawerController;
-  late final AnimationController _lyricsModeController;
   late final AnimationController _layoutFadeController;
   late PageController _drawerPageController;
-  late final PlayerOverlayController _overlayController;
   PageController? _artworkPageController;
 
   double? _draggingSliderMs;
@@ -222,11 +226,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   bool _isDraggingVolume = false;
   String? _lastTrackVideoId;
   int _lastSyncedQueueIndex = -1;
-  int _drawerTabIndex = 0;
+  int _drawerTabIndex = _pageQueue;
   int _drawerAnimGen = 0;
-  int _drawerRequestGen = 0;
-  double _lyricsDismissTravel = 1.0;
-  Timer? _drawerRequestTimer;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
 
@@ -240,40 +241,25 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   bool _isSyncingArtworkPage = false;
   bool _isSyncingDrawerPage = false;
   bool _isArtworkPointerDown = false;
-  bool _lyricsControlsVisible = true;
-  bool _lastShowLyrics = false;
-  bool _targetShowLyrics = false;
-  bool _lastIsPlaying = false;
-  bool _pointerDownControlsWereHidden = false;
-  bool _lyricsToolbarExpanded = false;
-  Timer? _lyricsAutoFadeTimer;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
 
   /// 上部ミニバー／キュー表示中サムネイルの横スワイプ量（曲送り演出用）。
-  final ValueNotifier<double> _compactHeaderSwipe = ValueNotifier(0.0);
   final ValueNotifier<double> _mobileQueueSwipe = ValueNotifier(0.0);
   final ValueNotifier<double> _wideQueueSwipe = ValueNotifier(0.0);
 
   @override
   void initState() {
     super.initState();
-    _overlayController = ref.read(playerOverlayControllerProvider);
-    _overlayController.addListener(_onOverlayChanged);
     _drawerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
-    )..addListener(_onDrawerAnimationChanged);
-    _lyricsModeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 340),
-      value: _overlayController.showLyrics ? 1.0 : 0.0,
-    )..addStatusListener(_onLyricsModeStatusChanged);
+    );
     _layoutFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
       value: 1.0,
     );
-    _drawerPageController = PageController(initialPage: 0);
+    _drawerPageController = PageController(initialPage: _pageQueue);
     _syncTicker = createTicker((_) {
       if (!mounted || _draggingSliderMs != null) return;
       final playerState = ref.read(playerControllerProvider);
@@ -281,29 +267,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       final backendPos = ref.read(audioBackendProvider).currentPositionMs;
       ref.read(playerPositionNotifierProvider).value = backendPos;
     });
-    _lastShowLyrics = _overlayController.showLyrics;
-    _targetShowLyrics = _overlayController.showLyrics;
-    _lastIsPlaying = ref.read(playerControllerProvider).isPlaying;
-    if (_lastShowLyrics && _lastIsPlaying) {
-      _restartLyricsAutoFadeTimer();
-    }
   }
 
   @override
   void dispose() {
-    _lyricsAutoFadeTimer?.cancel();
-    _lyricsAutoFadeTimer = null;
-    _drawerRequestTimer?.cancel();
-    _drawerRequestTimer = null;
-    _overlayController.removeListener(_onOverlayChanged);
-    _drawerController.removeListener(_onDrawerAnimationChanged);
     _syncTicker.dispose();
     _drawerController.dispose();
-    _lyricsModeController.dispose();
     _layoutFadeController.dispose();
     _drawerPageController.dispose();
     _artworkPageController?.dispose();
-    _compactHeaderSwipe.dispose();
     _mobileQueueSwipe.dispose();
     _wideQueueSwipe.dispose();
     super.dispose();
@@ -314,13 +286,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// 今のレイアウトを 120ms でフェードアウトし、差し替えて 180ms で
   /// フェードインする。新旧を同時に描かないため、アートワークの
   /// PageController が 2 つの一覧に同時につながることはない。
-  /// キュー／関連シートはフェードアウトの間に閉じ、歌詞のオン・オフと
-  /// 再生状態はそのまま引き継ぐ。
+  /// キューシートはフェードアウトの間に閉じ、保持ページと再生状態は
+  /// そのまま引き継ぐ。
   Future<void> _runLayoutTransition(AppLayoutClass target) async {
     if (!mounted || _pendingLayout != target || _displayedLayout == target) {
       return;
     }
-    _cancelPendingDrawerRequest();
     unawaited(_snapDrawerTo(_drawerPeek));
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -374,131 +345,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return direction == TrackSwipeDirection.next
         ? controller.canSkipToNextTrack
         : controller.willSkipToPreviousTrack;
-  }
-
-  void _onOverlayChanged() {
-    final targetShowLyrics = _overlayController.showLyrics;
-    if (targetShowLyrics != _targetShowLyrics) {
-      _targetShowLyrics = targetShowLyrics;
-      _lyricsModeController.animateTo(
-        targetShowLyrics ? 1.0 : 0.0,
-        duration: _lyricsModeDuration,
-        curve: AppMotion.standard,
-      );
-    }
-    _syncLyricsAutoFadeRule();
-  }
-
-  void _onLyricsModeStatusChanged(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed) {
-      _syncLyricsAutoFadeRule();
-    }
-  }
-
-  void _onDrawerAnimationChanged() {
-    if (_drawerController.value > 0.01 &&
-        (_lyricsAutoFadeTimer != null || !_lyricsControlsVisible)) {
-      _syncLyricsAutoFadeRule();
-    }
-  }
-
-  void _cancelLyricsAutoFadeTimer() {
-    _lyricsAutoFadeTimer?.cancel();
-    _lyricsAutoFadeTimer = null;
-  }
-
-  void _restartLyricsAutoFadeTimer() {
-    _cancelLyricsAutoFadeTimer();
-    _lyricsAutoFadeTimer = Timer(_lyricsAutoFadeDelay, () {
-      if (!mounted) return;
-      final showLyrics = _overlayController.showLyrics;
-      final isPlaying = ref.read(playerControllerProvider).isPlaying;
-      final drawerOpen = _drawerController.value > 0.01;
-      if (showLyrics &&
-          isPlaying &&
-          !drawerOpen &&
-          _draggingSliderMs == null &&
-          !_isDraggingVolume) {
-        if (_lyricsControlsVisible) {
-          setState(() => _lyricsControlsVisible = false);
-        }
-      }
-    });
-  }
-
-  void _syncLyricsAutoFadeRule({bool forceRestart = false}) {
-    if (!mounted) return;
-    final showLyrics = _overlayController.showLyrics;
-    final isPlaying = ref.read(playerControllerProvider).isPlaying;
-    final drawerOpen = _drawerController.value > 0.01;
-    final scrubbing = _draggingSliderMs != null || _isDraggingVolume;
-
-    if (!showLyrics || !isPlaying || drawerOpen || scrubbing) {
-      _cancelLyricsAutoFadeTimer();
-      _lastShowLyrics = showLyrics;
-      _lastIsPlaying = isPlaying;
-      // 歌詞を閉じるアニメ中に操作ドックを再表示すると高さが変わって引っ掛かるため、
-      // 歌詞レイヤーが消えきってから（_onLyricsModeStatusChanged）戻す
-      final lyricsLayerHiding =
-          !showLyrics && _lyricsModeController.value > 0.0;
-      if (!_lyricsControlsVisible && !lyricsLayerHiding) {
-        setState(() => _lyricsControlsVisible = true);
-      }
-      return;
-    }
-
-    final openedLyrics = !_lastShowLyrics && showLyrics;
-    final resumedPlaying = !_lastIsPlaying && isPlaying;
-    _lastShowLyrics = showLyrics;
-    _lastIsPlaying = isPlaying;
-
-    if (openedLyrics) {
-      if (!_lyricsControlsVisible) {
-        setState(() => _lyricsControlsVisible = true);
-      }
-      _restartLyricsAutoFadeTimer();
-      return;
-    }
-
-    if (forceRestart || resumedPlaying) {
-      if (!_lyricsControlsVisible) {
-        setState(() => _lyricsControlsVisible = true);
-      }
-      _restartLyricsAutoFadeTimer();
-      return;
-    }
-
-    if (_lyricsControlsVisible && _lyricsAutoFadeTimer == null) {
-      _restartLyricsAutoFadeTimer();
-    }
-  }
-
-  void _extendLyricsControlsIfVisible() {
-    if (!_overlayController.showLyrics || !_lyricsControlsVisible) return;
-    _syncLyricsAutoFadeRule(forceRestart: true);
-  }
-
-  void _revealLyricsControls() {
-    if (!_overlayController.showLyrics) return;
-    if (!_lyricsControlsVisible) {
-      setState(() => _lyricsControlsVisible = true);
-    }
-    _syncLyricsAutoFadeRule(forceRestart: true);
-  }
-
-  void _handleLyricsBlankTap() {
-    if (!_overlayController.showLyrics) return;
-    final isPlaying = ref.read(playerControllerProvider).isPlaying;
-    if (_pointerDownControlsWereHidden || !_lyricsControlsVisible) {
-      _revealLyricsControls();
-      return;
-    }
-    if (isPlaying) {
-      _cancelLyricsAutoFadeTimer();
-      setState(() => _lyricsControlsVisible = false);
-    } else {
-      _syncLyricsAutoFadeRule(forceRestart: true);
-    }
   }
 
   void _syncTickerState(bool isPlaying) {
@@ -585,9 +431,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (disableAnimations) {
       _drawerController.value = resolved;
-      if (resolved == _drawerPeek) {
-        _syncLyricsAutoFadeRule(forceRestart: true);
-      }
       return Future<void>.value();
     }
     final done = Completer<void>();
@@ -609,24 +452,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       if ((_drawerController.value - resolved).abs() > 0.0001) {
         _drawerController.value = resolved;
       }
-      if (resolved == _drawerPeek) {
-        _syncLyricsAutoFadeRule(forceRestart: true);
-      }
       done.complete();
     });
     return done.future;
   }
 
-  /// 待機中の「キュー／歌詞を開く」要求を取り消す（ユーザー操作が割り込んだとき）。
-  void _cancelPendingDrawerRequest() {
-    ++_drawerRequestGen;
-    _drawerRequestTimer?.cancel();
-    _drawerRequestTimer = null;
-  }
-
+  /// シートを開く。歌詞ページは全展開、それ以外はモバイル半分・ワイド全展開。
   void _openDrawer(int tabIndex, {double? targetStage}) {
-    _cancelPendingDrawerRequest();
-    final clampedTab = tabIndex.clamp(0, 1);
+    final clampedTab = tabIndex.clamp(_pageLyrics, _pageRelated);
     setState(() {
       _drawerTabIndex = clampedTab;
       if (!_drawerPageController.hasClients) {
@@ -640,89 +473,65 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _isSyncingDrawerPage = false;
     }
     final resolvedStage =
-        targetStage ?? (_isWideViewport ? _drawerFull : _drawerHalf);
-    _snapDrawerTo(resolvedStage);
-    _syncLyricsAutoFadeRule();
-  }
-
-  /// 歌詞・ジャケット切替アニメ時間。
-  static const Duration _lyricsModeDuration = Duration(milliseconds: 340);
-
-  /// 歌詞 → メインプレイヤーへ戻した後、キューを開くまでの一瞬の間。
-  static const Duration _lyricsToDrawerPause = Duration(milliseconds: 90);
-
-  /// キュー／関連ボタン用。モバイルで歌詞表示中なら一度メインプレイヤーへ戻してから開く。
-  void _requestDrawer(int tabIndex) {
-    final gen = ++_drawerRequestGen;
-    _drawerRequestTimer?.cancel();
-    _drawerRequestTimer = null;
-    if (_isWideViewport || !_overlayController.showLyrics) {
-      _openDrawer(tabIndex);
-      return;
-    }
-    _overlayController.setShowLyrics(false);
-    final disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final delay = disableAnimations
-        ? Duration.zero
-        : _lyricsModeDuration + _lyricsToDrawerPause;
-    _drawerRequestTimer = Timer(delay, () {
-      _drawerRequestTimer = null;
-      if (!mounted || gen != _drawerRequestGen) return;
-      // 待機中に歌詞へ戻った／プレイヤーを畳み始めた場合は開かない
-      if (_overlayController.showLyrics) return;
-      if (_overlayController.progress < 0.99) return;
-      _openDrawer(tabIndex);
-    });
+        targetStage ??
+        (clampedTab == _pageLyrics || _isWideViewport
+            ? _drawerFull
+            : _drawerHalf);
+    unawaited(_snapDrawerTo(resolvedStage));
   }
 
   void _closeDrawer() {
     unawaited(_snapDrawerTo(_drawerPeek));
   }
 
-  /// キューシートの「歌詞」ボタン。シートを閉じ、メインプレイヤーを一瞬見せてから歌詞を開く。
-  /// 待機中にキューを開き直す・プレイヤーを畳むなどの操作があれば取り消す。
-  void _requestLyricsFromDrawer() {
-    _cancelPendingDrawerRequest();
-    final gen = _drawerRequestGen;
-    final closing = _snapDrawerTo(_drawerPeek);
-    if (_isWideViewport) {
-      // ワイドはキューと歌詞を同時に出せるため、閉じるのと並行して歌詞を開く
-      _overlayController.setShowLyrics(true);
+  /// peek から開く経路専用に、タブとページをキューへ同期する。
+  /// 前回歌詞／おすすめを表示して閉じていても、スワイプ／peekタップで
+  /// 開くときは常にキューリストを表示する（透明化の再発防止も兼ねる）。
+  void _resetDrawerToQueue() {
+    if (_drawerTabIndex == _pageQueue &&
+        (!_drawerPageController.hasClients ||
+            (_drawerPageController.page?.round() ?? _pageQueue) ==
+                _pageQueue)) {
       return;
     }
-    final disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    unawaited(
-      closing.then((_) {
-        if (!mounted || gen != _drawerRequestGen) return;
-        _drawerRequestTimer = Timer(
-          disableAnimations ? Duration.zero : _lyricsToDrawerPause,
-          () {
-            _drawerRequestTimer = null;
-            if (!mounted || gen != _drawerRequestGen) return;
-            if (_drawerController.value > 0.01) return;
-            if (_overlayController.progress < 0.99) return;
-            _overlayController.setShowLyrics(true);
-          },
-        );
-      }),
-    );
+    setState(() {
+      _drawerTabIndex = _pageQueue;
+      if (!_drawerPageController.hasClients) {
+        _drawerPageController.dispose();
+        _drawerPageController = PageController(initialPage: _pageQueue);
+      }
+    });
+    if (_drawerPageController.hasClients) {
+      _isSyncingDrawerPage = true;
+      _drawerPageController.jumpToPage(_pageQueue);
+      _isSyncingDrawerPage = false;
+    }
   }
 
-  void _toggleDrawerHalfFull() {
-    final target = _drawerController.value >= 0.75 ? _drawerHalf : _drawerFull;
-    unawaited(_snapDrawerTo(target));
-  }
-
-  void _selectDrawerTab(int tabIndex) {
-    final clamped = tabIndex.clamp(0, 1);
-    if (_drawerTabIndex != clamped) {
-      setState(() => _drawerTabIndex = clamped);
+  /// シート内タブ／下部ボタンの選択。状態はどちらも同じ [_drawerTabIndex]。
+  ///
+  /// 歌詞ページは全展開でのみ表示するため、半分（以下）で歌詞を選んだら
+  /// 全展開へ開いてから表示する。歌詞⇔キューの遷移はページ送りで直通。
+  void _selectDrawerTab(int tabIndex, {bool fromSheetTab = false}) {
+    final clamped = tabIndex.clamp(_pageLyrics, _pageRelated);
+    // シート内タブで選択中タブを再押下したら閉じる。下部ボタンは
+    // シートが上のレイヤーにある間は押せないため対象にしない。
+    if (fromSheetTab &&
+        clamped == _drawerTabIndex &&
+        _drawerController.value >= 0.25) {
+      _closeDrawer();
+      return;
+    }
+    if (clamped == _pageLyrics && _drawerController.value < 0.99) {
+      _openDrawer(clamped, targetStage: _drawerFull);
+      return;
     }
     if (_drawerController.value < 0.25) {
       _openDrawer(clamped);
       return;
+    }
+    if (_drawerTabIndex != clamped) {
+      setState(() => _drawerTabIndex = clamped);
     }
     if (_drawerPageController.hasClients) {
       _isSyncingDrawerPage = true;
@@ -738,10 +547,238 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
+  /// シート背景のガラス度合い。歌詞ページは透明（0）、キュー／おすすめは
+  /// ガラス背景（1）で、ページ送り中は位置に応じて補間する。
+  double _drawerPagePosition() {
+    final controller = _drawerPageController;
+    return controller.hasClients && controller.position.haveDimensions
+        ? (controller.page ?? _drawerTabIndex.toDouble())
+        : _drawerTabIndex.toDouble();
+  }
+
+  double _drawerGlassFactor() => _drawerPagePosition().clamp(0.0, 1.0);
+
+  /// シートの外形（上部の角丸）。背景ガラスだけを [glassFactor] で薄くし、
+  /// つまみ・ヘッダー・中身はそのまま残す。
+  Widget _buildDrawerSheetSurface({
+    required Key surfaceKey,
+    required LyricsSettingsState settings,
+    required double glassFactor,
+    required double tintAlpha,
+    required double borderAlpha,
+    required bool enableBlur,
+    required bool showShadow,
+    required Widget child,
+    bool showGlass = true,
+  }) {
+    const radius = BorderRadius.vertical(top: Radius.circular(26));
+    return Stack(
+      key: surfaceKey,
+      fit: StackFit.expand,
+      children: [
+        // peek ではガラス層自体を作らない（背景のぼかしを残さない）
+        if (showGlass)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: glassFactor.clamp(0.0, 1.0),
+                child: FrostedGlassSurface(
+                  key: const Key('queue_glass_sheet'),
+                  borderRadius: radius,
+                  blurSigma: 26,
+                  tintColor: const Color(0xFF101018)
+                      .withValues(alpha: tintAlpha),
+                  borderColor: Colors.white.withValues(alpha: borderAlpha),
+                  boxShadow: showShadow ? null : const [],
+                  lowPowerMode: settings.lowPowerMode,
+                  enableBlur: enableBlur && glassFactor > 0.01,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ClipRRect(borderRadius: radius, child: child),
+      ],
+    );
+  }
+
+  /// シート内タブ（左から歌詞・キュー・おすすめ）。
+  Widget _buildDrawerTabs() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _BottomActionIcon(
+          buttonKey: const Key('drawer_tab_lyrics_btn'),
+          icon: _drawerTabIndex == _pageLyrics
+              ? Icons.lyrics_rounded
+              : Icons.lyrics_outlined,
+          tooltip: context.l10n.playerTabLyrics,
+          active: _drawerTabIndex == _pageLyrics,
+          onPressed: () => _selectDrawerTab(_pageLyrics, fromSheetTab: true),
+        ),
+        const SizedBox(width: 8),
+        _BottomActionIcon(
+          buttonKey: const Key('drawer_tab_queue_btn'),
+          icon: Icons.queue_music_rounded,
+          tooltip: context.l10n.playerTabUpNext,
+          active: _drawerTabIndex == _pageQueue,
+          onPressed: () => _selectDrawerTab(_pageQueue, fromSheetTab: true),
+        ),
+        const SizedBox(width: 8),
+        _BottomActionIcon(
+          buttonKey: const Key('drawer_tab_related_btn'),
+          icon: Icons.auto_awesome_rounded,
+          tooltip: context.l10n.playerTabRelated,
+          active: _drawerTabIndex == _pageRelated,
+          onPressed: () => _selectDrawerTab(_pageRelated, fromSheetTab: true),
+        ),
+      ],
+    );
+  }
+
+  /// ヘッダー右側のボタン。ページごとに切り替える。
+  ///
+  /// キュー／おすすめは「プレイリストに追加」（編集可能で現在の曲が
+  /// ある場合のみ）。歌詞は左からローマ字切り替え → …ボタンで、
+  /// 歌詞が無い／取得中でも両方出す。
+  List<Widget> _buildDrawerHeaderActions(
+    BuildContext context,
+    PlayerQueueState playerState,
+    LyricsSettingsState settings,
+  ) {
+    final track = playerState.currentTrack;
+    if (track == null) return const [];
+    if (_drawerTabIndex == _pageLyrics) {
+      final controller = ref.read(playerControllerProvider.notifier);
+      return [
+        IconButton(
+          key: const Key('lyrics_transliteration_btn'),
+          tooltip: context.l10n.playerLyricsTransliteration,
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
+          onPressed: () {
+            ref.read(lyricsSettingsProvider.notifier).toggleTransliteration();
+            unawaited(controller.refreshCurrentLyricsEnhancement());
+          },
+          icon: Icon(
+            Icons.abc_rounded,
+            color: settings.showTransliteration
+                ? Colors.white
+                : Colors.white.withValues(alpha: 0.45),
+          ),
+        ),
+        IconButton(
+          key: const Key('lyrics_more_btn'),
+          tooltip: context.l10n.playerMoreActions,
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
+          onPressed: () => unawaited(_showLyricsMoreSheet(context, track)),
+          icon: Icon(
+            Icons.more_vert_rounded,
+            color: Colors.white.withValues(alpha: 0.88),
+          ),
+        ),
+      ];
+    }
+    if (canEditYtmPlaylists(ref) && track.videoId.isNotEmpty) {
+      return [
+        IconButton(
+          key: const Key('queue_sheet_add_to_playlist_btn'),
+          tooltip: context.l10n.menuAddToPlaylist,
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          padding: EdgeInsets.zero,
+          onPressed: () =>
+              unawaited(showAddToPlaylistSheet(context, ref, track)),
+          icon: Icon(
+            Icons.playlist_add_rounded,
+            color: Colors.white.withValues(alpha: 0.88),
+          ),
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  /// 歌詞（0）・キュー（1）・おすすめ（2）の 3 ページ。
+  ///
+  /// 半分の間は横スワイプで歌詞ページへ送れない（歌詞手前で止める）。
+  /// 歌詞ページの中身は、歌詞が選択中か全展開に近いときだけ組み立てる
+  /// （半分のキュー表示中に隣のページとして歌詞を作らない）。
+  Widget _buildDrawerPageView({
+    required BuildContext context,
+    required PlayerQueueState playerState,
+    required LyricsSettingsState settings,
+    required EdgeInsets safePadding,
+    required double extraBottomInset,
+    required double v,
+  }) {
+    // PageView 再マウント時にタブと実ページがずれていたら同期する
+    // （歌詞ページ位置のままキュー選択中になり透明化する経路の堅牢化）。
+    if (_drawerPageController.hasClients &&
+        _drawerPageController.position.haveDimensions &&
+        !_isSyncingDrawerPage) {
+      final page = _drawerPageController.page?.round();
+      if (page != null && page != _drawerTabIndex) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_drawerPageController.hasClients) return;
+          if ((_drawerPageController.page?.round() ?? _drawerTabIndex) ==
+              _drawerTabIndex) {
+            return;
+          }
+          _isSyncingDrawerPage = true;
+          _drawerPageController.jumpToPage(_drawerTabIndex);
+          _isSyncingDrawerPage = false;
+        });
+      }
+    }
+    return PageView.builder(
+      key: const Key('queue_sheet_pageview'),
+      controller: _drawerPageController,
+      physics: _DrawerPagePhysics(
+        lockLyrics: v < 0.99 && _drawerTabIndex != _pageLyrics,
+      ),
+      onPageChanged: (idx) {
+        if (_isSyncingDrawerPage) return;
+        setState(() => _drawerTabIndex = idx);
+      },
+      itemCount: 3,
+      itemBuilder: (context, index) {
+        return switch (index) {
+          _pageLyrics =>
+            (_drawerTabIndex == _pageLyrics ||
+                    (v > 0.75 && _drawerPagePosition() < 0.9))
+                ? _buildLyricsPanel(
+                    context,
+                    playerState,
+                    settings,
+                    controlsBottomInset: 24.0 + safePadding.bottom,
+                  )
+                : const SizedBox.shrink(key: Key('lyrics_page_hidden')),
+          _pageQueue => _buildQueueList(
+            context,
+            playerState,
+            safePadding: safePadding,
+            extraBottomInset: extraBottomInset,
+          ),
+          _ => _buildRelatedList(
+            context,
+            playerState,
+            safePadding: safePadding,
+            extraBottomInset: extraBottomInset,
+          ),
+        };
+      },
+    );
+  }
+
   void _beginDrawerDrag({required bool isWide}) {
-    _cancelPendingDrawerRequest();
     ++_drawerAnimGen;
     final v = _drawerController.value;
+    // peek（閉じた状態）からのドラッグで開くときは常にキュー表示にする。
+    // すでに開いている状態からのドラッグではリセットしない。
+    if (v <= 0.02) {
+      _resetDrawerToQueue();
+    }
     if (isWide) {
       _drawerDragStartStage = v >= 0.5 ? _drawerFull : _drawerPeek;
       return;
@@ -790,7 +827,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     late final double target;
-    if (_drawerDragStartStage <= _drawerPeek + 0.01) {
+    if (_drawerTabIndex == _pageLyrics) {
+      // 歌詞ページは半分で止まらない。小さい引きは全展開へ戻り、
+      // 大きい引きは閉じる（peek まで一気に下がる）。
+      if (_drawerDragStartStage <= _drawerPeek + 0.01) {
+        target =
+            (velocityPyPerSec < -240 || (velocityPyPerSec <= 240 && v > 0.18))
+            ? _drawerFull
+            : _drawerPeek;
+      } else {
+        target = (velocityPyPerSec > 240 || v < 0.72)
+            ? _drawerPeek
+            : _drawerFull;
+      }
+    } else if (_drawerDragStartStage <= _drawerPeek + 0.01) {
       if (v > 0.76) {
         target = _drawerFull;
       } else if (velocityPyPerSec < -240 ||
@@ -850,15 +900,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         _verticalDragTarget = _VerticalDragTarget.drawer;
         _beginDrawerDrag(isWide: isWide);
       } else if (dy > 0) {
-        // モバイルで歌詞表示中の下スワイプはホームではなくメインプレイヤーへ戻す
-        if (!isWide &&
-            _overlayController.showLyrics &&
-            _lyricsModeController.value >= 0.5) {
-          _verticalDragTarget = _VerticalDragTarget.dismissLyrics;
-          _lyricsModeController.stop();
-        } else {
-          _verticalDragTarget = _VerticalDragTarget.collapsePlayer;
-        }
+        _verticalDragTarget = _VerticalDragTarget.collapsePlayer;
       } else {
         return;
       }
@@ -873,60 +915,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else if (_verticalDragTarget == _VerticalDragTarget.collapsePlayer) {
       overlay.dragUpdate(dy, viewportHeight);
-    } else if (_verticalDragTarget == _VerticalDragTarget.dismissLyrics) {
-      // ドラッグ中に外部から歌詞が閉じられたら、進行中のアニメを上書きしない
-      if (!_overlayController.showLyrics) return;
-      final travel = math.max(viewportHeight * 0.42, 1.0);
-      _lyricsDismissTravel = travel;
-      // 0 まで下げると歌詞レイヤーごとジェスチャーが破棄され end が来ないため下限を残す
-      _lyricsModeController.value = (_lyricsModeController.value - dy / travel)
-          .clamp(0.02, 1.0);
     }
-  }
-
-  void _endLyricsDismissDrag(double velocityPyPerSec) {
-    if (!_overlayController.showLyrics) {
-      // 外部で閉じられた場合も中途半端な値で止めず 0 へ揃える
-      _lyricsModeController.animateTo(
-        0.0,
-        duration: AppMotion.medium,
-        curve: AppMotion.standard,
-      );
-      return;
-    }
-    final shouldDismiss =
-        velocityPyPerSec > 480 ||
-        (velocityPyPerSec >= -480 && _lyricsModeController.value < 0.7);
-    // 固定時間＋イージングだと指を離した瞬間に一度減速して引っ掛かるため、
-    // 指の速度を初速にしたスプリングで目標へ流す
-    final target = shouldDismiss ? 0.0 : 1.0;
-    if (shouldDismiss) {
-      // _onOverlayChanged の固定時間 animateTo を走らせない
-      _targetShowLyrics = false;
-      _overlayController.setShowLyrics(false);
-    }
-    final disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    if (disableAnimations) {
-      _lyricsModeController.value = target;
-      return;
-    }
-    final normVel = (-velocityPyPerSec / _lyricsDismissTravel).clamp(-8.0, 8.0);
-    _lyricsModeController
-        .animateWith(
-          SpringSimulation(
-            AppMotion.queueSpring,
-            _lyricsModeController.value,
-            target,
-            normVel,
-            tolerance: const Tolerance(distance: 0.002, velocity: 0.01),
-          ),
-        )
-        .whenComplete(() {
-          // 許容誤差で止まった値を目標へ揃え、0 なら dismissed を確定させる
-          if (!mounted) return;
-          _lyricsModeController.value = target;
-        });
   }
 
   void _handleMainBodyVerticalEnd(
@@ -944,8 +933,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _endDrawerDrag(vy, drawerTravel, isWide: isWide, mobileGeom: mobileGeom);
     } else if (target == _VerticalDragTarget.collapsePlayer) {
       overlay.dragEnd(vy);
-    } else if (target == _VerticalDragTarget.dismissLyrics) {
-      _endLyricsDismissDrag(vy);
     }
   }
 
@@ -962,8 +949,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _endDrawerDrag(0.0, drawerTravel, isWide: isWide, mobileGeom: mobileGeom);
     } else if (target == _VerticalDragTarget.collapsePlayer) {
       overlay.dragEnd(0.0);
-    } else if (target == _VerticalDragTarget.dismissLyrics) {
-      _endLyricsDismissDrag(0.0);
     }
   }
 
@@ -1263,12 +1248,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<bool>(playerControllerProvider.select((s) => s.isPlaying), (
-      _,
-      _,
-    ) {
-      _syncLyricsAutoFadeRule();
-    });
     final playerState = ref.watch(playerControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
@@ -1298,10 +1277,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _isDraggingScrub = false;
     }
 
+    // 外部導線（expand(showLyrics: true) 等）の互換層からの要求を受ける。
     final pendingDrawerTab = overlay.consumePendingDrawerTab();
-    if (pendingDrawerTab != null) {
+    final pendingDrawerClose = overlay.consumePendingDrawerClose();
+    if (pendingDrawerTab != null || pendingDrawerClose) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _requestDrawer(pendingDrawerTab);
+        if (!mounted) return;
+        if (pendingDrawerTab != null) {
+          _openDrawer(pendingDrawerTab);
+        } else if (pendingDrawerClose) {
+          _closeDrawer();
+        }
       });
     }
 
@@ -1325,7 +1311,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       AnimatedBuilder(
         animation: overlay,
         builder: (context, _) {
-          final showLyrics = overlay.showLyrics;
           final safePadding = MediaQuery.paddingOf(context);
           final dismiss = (1.0 - widget.overlayProgress).clamp(0.0, 1.0);
           final overlayFade = (1.0 - (dismiss / 0.45)).clamp(0.0, 1.0);
@@ -1440,7 +1425,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                               settings: settings,
                                               overlay: overlay,
                                               track: track,
-                                              showLyrics: showLyrics,
                                               hinge: hinge,
                                             ),
                                           ),
@@ -1529,7 +1513,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       duration: AppMotion.page,
                                       curve: AppMotion.standard,
                                       color: Colors.black.withValues(
-                                        alpha: showLyrics ? 0.30 : 0.22,
+                                        alpha:
+                                            (_drawerTabIndex == _pageLyrics &&
+                                                _drawerController.value > 0.5)
+                                            ? 0.30
+                                            : 0.22,
                                       ),
                                     ),
                                   ),
@@ -1559,274 +1547,113 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required LyricsSettingsState settings,
     required PlayerOverlayController overlay,
     required YtmTrack track,
-    required bool showLyrics,
     Rect? hinge,
   }) {
     final hasErrorBanner = playerState.errorMessage != null;
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
-    // アートワーク寸法はオーバーレイの飛行先と同じ共通計算を使う
-    final noLyricsMetrics = PlayerArtworkLayout.wideMetrics(
+    // アートワーク寸法はオーバーレイの飛行先と同じ共通計算を使う。
+    // 歌詞はキューシート内のページに統一したため、右側ペインは持たない。
+    // ヒンジがあるときだけ左画面にプレイヤーを置き、右画面は背景だけにする。
+    final metrics = PlayerArtworkLayout.wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      showLyrics: false,
-      hasErrorBanner: hasErrorBanner,
-      showWebVolumeBar: showWebVolumeBar,
-      hinge: hinge,
-    );
-    final lyricsMetrics = PlayerArtworkLayout.wideMetrics(
-      viewportSize: viewportSize,
-      safePadding: safePadding,
-      showLyrics: true,
       hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
     );
 
-    return AnimatedBuilder(
-      animation: Listenable.merge([_lyricsModeController, _drawerController]),
-      builder: (context, _) {
-        final t = _lyricsModeController.value.clamp(0.0, 1.0);
-        final artSize = lerpDouble(
-          noLyricsMetrics.artSize,
-          lyricsMetrics.artSize,
-          t,
-        )!;
-        final compact = noLyricsMetrics.compact;
-        final topGap = lerpDouble(
-          noLyricsMetrics.topGap,
-          lyricsMetrics.topGap,
-          t,
-        )!;
-        final titleGap = lerpDouble(
-          noLyricsMetrics.titleGap,
-          lyricsMetrics.titleGap,
-          t,
-        )!;
-        final actionGap = lerpDouble(
-          noLyricsMetrics.actionGap,
-          lyricsMetrics.actionGap,
-          t,
-        )!;
-        final scrubGap = lerpDouble(
-          noLyricsMetrics.scrubGap,
-          lyricsMetrics.scrubGap,
-          t,
-        )!;
-        final volumeGap = lerpDouble(
-          noLyricsMetrics.volumeGap,
-          lyricsMetrics.volumeGap,
-          t,
-        )!;
-        final bottomGap = lerpDouble(
-          noLyricsMetrics.bottomGap,
-          lyricsMetrics.bottomGap,
-          t,
-        )!;
-        final needsScroll =
-            noLyricsMetrics.needsScroll || lyricsMetrics.needsScroll;
-        final controlsMaxWidth = lerpDouble(440.0, 400.0, t)!;
-        final controlsHPad = lerpDouble(24.0, 20.0, t)!;
-
-        return LayoutBuilder(
-          builder: (context, wideConstraints) {
-            final totalWidth = wideConstraints.maxWidth;
-            final double leftWidth;
-            final double rightTargetWidth;
-            final double dividerWidth;
-            final double lyricsSlotWidth;
-            if (hinge != null) {
-              // Surface Duo: 左ペインはヒンジ左端まで、右ペインはヒンジ右端から。
-              // 歌詞オフ時は左画面の中央にプレイヤーを置き、右画面は背景だけにする
-              leftWidth = math.max(0.0, hinge.left - safePadding.left);
-              rightTargetWidth = math.max(
-                0.0,
-                totalWidth - (hinge.right - safePadding.left),
-              );
-              dividerWidth = t > 0.0 ? hinge.width : 0.0;
-              lyricsSlotWidth = rightTargetWidth * t;
-            } else {
-              final availableFlex = math.max(0.0, totalWidth - 1.0);
-              final leftTargetWidth = availableFlex * 5 / 11;
-              rightTargetWidth = availableFlex * 6 / 11;
-              leftWidth = lerpDouble(totalWidth, leftTargetWidth, t)!;
-              final rightSlotTotal = math.max(0.0, totalWidth - leftWidth);
-              dividerWidth = t > 0.0 ? math.min(1.0, rightSlotTotal) : 0.0;
-              lyricsSlotWidth = math.max(0.0, rightSlotTotal - dividerWidth);
-            }
-            final lyricsOpacity = ((t - 0.15) / 0.85).clamp(0.0, 1.0);
-
-            final leftPaneColumn = Column(
+    final leftPaneColumn = Column(
+      children: [
+        _buildTopHeaderBar(context, playerState, overlay, track),
+        SizedBox(height: metrics.topGap),
+        _buildSwipeableArtworkCarousel(
+          playerState: playerState,
+          artSize: metrics.artSize,
+          borderRadius: 18,
+          isWide: true,
+        ),
+        _buildAnimatedErrorBanner(playerState, maxWidth: 440),
+        const Spacer(),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                _buildTopHeaderBar(
+                _buildTrackTitleRow(
                   context,
                   playerState,
-                  overlay,
                   track,
-                  showCompactMeta: false,
+                  centered: true,
                 ),
-                SizedBox(height: topGap),
-                _buildSwipeableArtworkCarousel(
-                  playerState: playerState,
-                  artSize: artSize,
-                  borderRadius: 18,
-                  isWide: true,
-                ),
-                _buildAnimatedErrorBanner(
+                SizedBox(height: metrics.titleGap),
+                _buildBottomActionBar(overlay),
+                SizedBox(height: metrics.actionGap),
+                _buildScrubBar(context, playerState),
+                SizedBox(height: metrics.scrubGap),
+                _buildTransportControls(
+                  context,
                   playerState,
-                  maxWidth: controlsMaxWidth,
+                  compact: metrics.compact,
                 ),
-                const Spacer(),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: controlsMaxWidth),
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: controlsHPad),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildTrackTitleRow(
-                          context,
-                          playerState,
-                          track,
-                          centered: true,
-                          compactHeight: compact,
-                        ),
-                        SizedBox(height: titleGap),
-                        _buildBottomActionBar(overlay),
-                        SizedBox(height: actionGap),
-                        _buildScrubBar(context, playerState),
-                        SizedBox(height: scrubGap),
-                        _buildTransportControls(
-                          context,
-                          playerState,
-                          compact: compact,
-                        ),
-                        if (showWebVolumeBar) ...[
-                          SizedBox(height: volumeGap),
-                          _buildWebVolumeBar(
-                            context,
-                            playerState,
-                            keyPrefix: 'player',
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(height: safePadding.bottom + bottomGap),
-              ],
-            );
-
-            // 下限 96dp のアートワークでも収まらないときだけ左ペインをスクロール可能にする
-            final leftPane = needsScroll
-                ? SingleChildScrollView(
-                    key: const Key('wide_player_left_pane_scroll'),
-                    child: SizedBox(
-                      height: math.max(
-                        wideConstraints.maxHeight,
-                        math.max(
-                          noLyricsMetrics.totalHeight,
-                          lyricsMetrics.totalHeight,
-                        ),
-                      ),
-                      child: leftPaneColumn,
-                    ),
-                  )
-                : leftPaneColumn;
-
-            return Row(
-              children: [
-                SizedBox(
-                  width: leftWidth,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: (_) =>
-                        _handleMainBodyVerticalStart(isWide: true),
-                    onVerticalDragUpdate: (details) =>
-                        _handleMainBodyVerticalUpdate(
-                          details,
-                          viewportHeight: viewportSize.height,
-                          drawerTravel: drawerTravel,
-                          overlay: overlay,
-                          allowOpenDrawer: true,
-                          isWide: true,
-                        ),
-                    onVerticalDragEnd: (details) => _handleMainBodyVerticalEnd(
-                      details,
-                      overlay: overlay,
-                      drawerTravel: drawerTravel,
-                      isWide: true,
-                    ),
-                    onVerticalDragCancel: () => _handleMainBodyVerticalCancel(
-                      overlay: overlay,
-                      drawerTravel: drawerTravel,
-                      isWide: true,
-                    ),
-                    child: leftPane,
-                  ),
-                ),
-                if (t > 0.0) ...[
-                  if (dividerWidth > 0)
-                    if (hinge != null)
-                      // ヒンジの幅の分は何も置かず背景だけにする
-                      SizedBox(width: dividerWidth)
-                    else
-                      Opacity(
-                        opacity: t,
-                        child: Container(
-                          width: dividerWidth,
-                          margin: EdgeInsets.only(
-                            top: 16,
-                            bottom: safePadding.bottom + 16,
-                          ),
-                          color: Colors.white.withValues(alpha: 0.12),
-                        ),
-                      ),
-                  SizedBox(
-                    width: lyricsSlotWidth,
-                    height: wideConstraints.maxHeight,
-                    child: ClipRect(
-                      child: ExcludeSemantics(
-                        excluding: t < 0.5,
-                        child: IgnorePointer(
-                          ignoring: t < 0.5,
-                          child: OverflowBox(
-                            alignment: Alignment.topLeft,
-                            minWidth: rightTargetWidth,
-                            maxWidth: rightTargetWidth,
-                            minHeight: 0,
-                            maxHeight: wideConstraints.maxHeight,
-                            child: SizedBox(
-                              width: rightTargetWidth,
-                              height: wideConstraints.maxHeight,
-                              child: Transform.translate(
-                                offset: Offset((1.0 - t) * 28.0, 0),
-                                child: Opacity(
-                                  opacity: lyricsOpacity,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: _buildLyricsPanel(
-                                      context,
-                                      playerState,
-                                      settings,
-                                      fadeToolbarWithControls: false,
-                                      controlsBottomInset:
-                                          24.0 + safePadding.bottom,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                if (showWebVolumeBar) ...[
+                  SizedBox(height: metrics.volumeGap),
+                  _buildWebVolumeBar(context, playerState, keyPrefix: 'player'),
                 ],
               ],
-            );
-          },
-        );
-      },
+            ),
+          ),
+        ),
+        SizedBox(height: safePadding.bottom + metrics.bottomGap),
+      ],
+    );
+
+    // 下限 96dp のアートワークでも収まらないときだけ左ペインをスクロール可能にする
+    final leftPane = metrics.needsScroll
+        ? SingleChildScrollView(
+            key: const Key('wide_player_left_pane_scroll'),
+            child: SizedBox(
+              height: math.max(
+                viewportSize.height - safePadding.top,
+                metrics.totalHeight,
+              ),
+              child: leftPaneColumn,
+            ),
+          )
+        : leftPaneColumn;
+
+    return Row(
+      children: [
+        SizedBox(
+          width: metrics.leftPaneWidth,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onVerticalDragStart: (_) =>
+                _handleMainBodyVerticalStart(isWide: true),
+            onVerticalDragUpdate: (details) => _handleMainBodyVerticalUpdate(
+              details,
+              viewportHeight: viewportSize.height,
+              drawerTravel: drawerTravel,
+              overlay: overlay,
+              allowOpenDrawer: true,
+              isWide: true,
+            ),
+            onVerticalDragEnd: (details) => _handleMainBodyVerticalEnd(
+              details,
+              overlay: overlay,
+              drawerTravel: drawerTravel,
+              isWide: true,
+            ),
+            onVerticalDragCancel: () => _handleMainBodyVerticalCancel(
+              overlay: overlay,
+              drawerTravel: drawerTravel,
+              isWide: true,
+            ),
+            child: leftPane,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1849,59 +1676,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
 
     return AnimatedBuilder(
-      animation: Listenable.merge([_lyricsModeController, _drawerController]),
+      animation: Listenable.merge([_drawerController, _drawerPageController]),
       builder: (context, _) {
-        final lyricsProgress = _lyricsModeController.value.clamp(0.0, 1.0);
-        final lyricsCurve = lyricsProgress;
         final v = _drawerController.value.clamp(0.0, 1.0);
         final isDrawerActive = v > 0.005;
-
-        final showArtworkLayer = lyricsProgress < 1.0;
-        final showLyricsLayer = lyricsProgress > 0.0;
-
-        final endArtRect = Rect.fromLTWH(
-          safePadding.left + PlayerArtworkLayout.lyricsHeaderArtLeft,
-          safePadding.top + 6.0,
-          48.0,
-          48.0,
-        );
-        final modeArtCenter = Offset.lerp(
-          geom.peekArtRect.center,
-          endArtRect.center,
-          lyricsCurve,
-        )!;
-        final modeArtSide = lerpDouble(
-          geom.peekArtRect.width,
-          endArtRect.width,
-          lyricsCurve,
-        )!;
-        final modeArtRect = Rect.fromCenter(
-          center: modeArtCenter,
-          width: modeArtSide,
-          height: modeArtSide,
-        );
-        final modeArtRadius = lerpDouble(16.0, 9.0, lyricsCurve)!;
-        final isModeFlying =
-            !widget.hideActiveArtwork &&
-            !isDrawerActive &&
-            lyricsProgress > 0.0 &&
-            lyricsProgress < 1.0;
-
-        final artworkLayerOpacity = (1.0 - (lyricsProgress / 0.55)).clamp(
-          0.0,
-          1.0,
-        );
-        final lyricsLayerOpacity = ((lyricsProgress - 0.18) / 0.68).clamp(
-          0.0,
-          1.0,
-        );
+        final glassFactor = _drawerGlassFactor();
 
         final metaFade = (1.0 - (v / 0.22)).clamp(0.0, 1.0);
-        final stageDragEnabled = lyricsProgress < 0.5 || isDrawerActive;
-
-        final scrimAlpha = v <= _drawerHalf
-            ? 0.45 * (v / _drawerHalf)
-            : lerpDouble(0.45, 0.65, (v - _drawerHalf) / 0.5)!;
+        // 歌詞ページではスクリムを出さず、背後のアンビエント背景を見せる。
+        final scrimAlpha =
+            (v <= _drawerHalf
+                ? 0.45 * (v / _drawerHalf)
+                : lerpDouble(0.45, 0.65, (v - _drawerHalf) / 0.5)!) *
+            glassFactor;
         final tHalfIn = (v / _drawerHalf).clamp(0.0, 1.0);
         final tHalfToFull = ((v - _drawerHalf) / 0.5).clamp(0.0, 1.0);
         final halfHeroOpacity =
@@ -1911,13 +1698,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             );
         final fullMiniOpacity = ((v - 0.62) / 0.38).clamp(0.0, 1.0);
 
-        final startArtRect = overlay.showLyrics ? endArtRect : geom.peekArtRect;
-        final startArtRadius = overlay.showLyrics ? 9.0 : 16.0;
         final Rect morphRect;
         final double morphRadius;
         if (v <= _drawerHalf) {
-          morphRect = Rect.lerp(startArtRect, geom.halfArtRect, tHalfIn)!;
-          morphRadius = lerpDouble(startArtRadius, 0.0, tHalfIn)!;
+          morphRect = Rect.lerp(geom.peekArtRect, geom.halfArtRect, tHalfIn)!;
+          morphRadius = lerpDouble(16.0, 0.0, tHalfIn)!;
         } else {
           morphRect = Rect.lerp(
             geom.halfArtRect,
@@ -1931,9 +1716,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final dockTop = v <= _drawerHalf
             ? lerpDouble(geom.peekDockTop, geom.halfDockTop, tHalfIn)!
             : geom.halfDockTop - (48.0 * tHalfToFull);
-        final dockOpacity =
-            (artworkLayerOpacity * (1.0 - (tHalfToFull / 0.52)).clamp(0.0, 1.0))
-                .clamp(0.0, 1.0);
+        final dockOpacity = (1.0 - (tHalfToFull / 0.52)).clamp(0.0, 1.0);
         final scrubHPad = lerpDouble(24.0, 0.0, tHalfIn)!;
         final scrubRadius = lerpDouble(999.0, 0.0, tHalfIn)!;
         final timeLabelsOpacity = (1.0 - (v / 0.25)).clamp(0.0, 1.0);
@@ -1956,395 +1739,122 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onVerticalDragStart: stageDragEnabled
-                    ? (_) => _handleMainBodyVerticalStart(isWide: false)
-                    : null,
-                onVerticalDragUpdate: stageDragEnabled
-                    ? (details) => _handleMainBodyVerticalUpdate(
-                        details,
-                        viewportHeight: viewportSize.height,
-                        drawerTravel: drawerTravel,
-                        overlay: overlay,
-                        allowOpenDrawer: true,
-                        isWide: false,
-                        mobileGeom: geom,
-                      )
-                    : null,
-                onVerticalDragEnd: stageDragEnabled
-                    ? (details) => _handleMainBodyVerticalEnd(
-                        details,
-                        overlay: overlay,
-                        drawerTravel: drawerTravel,
-                        isWide: false,
-                        mobileGeom: geom,
-                      )
-                    : null,
-                onVerticalDragCancel: stageDragEnabled
-                    ? () => _handleMainBodyVerticalCancel(
-                        overlay: overlay,
-                        drawerTravel: drawerTravel,
-                        isWide: false,
-                        mobileGeom: geom,
-                      )
-                    : null,
+                onVerticalDragStart: (_) =>
+                    _handleMainBodyVerticalStart(isWide: false),
+                onVerticalDragUpdate: (details) =>
+                    _handleMainBodyVerticalUpdate(
+                      details,
+                      viewportHeight: viewportSize.height,
+                      drawerTravel: drawerTravel,
+                      overlay: overlay,
+                      allowOpenDrawer: true,
+                      isWide: false,
+                      mobileGeom: geom,
+                    ),
+                onVerticalDragEnd: (details) => _handleMainBodyVerticalEnd(
+                  details,
+                  overlay: overlay,
+                  drawerTravel: drawerTravel,
+                  isWide: false,
+                  mobileGeom: geom,
+                ),
+                onVerticalDragCancel: () => _handleMainBodyVerticalCancel(
+                  overlay: overlay,
+                  drawerTravel: drawerTravel,
+                  isWide: false,
+                  mobileGeom: geom,
+                ),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // 条件付きで出入りする層には必ずキーを付ける。キー無しだと歌詞ドラッグ中に
-                    // アートワーク層が前に挿入された瞬間、歌詞層（ドラッグ中の GestureDetector）が
-                    // 作り直されてジェスチャーが途切れ、指への追従が止まる。
-                    if (showArtworkLayer) ...[
-                      Positioned(
-                        key: const ValueKey('mobile_stage_header'),
-                        left: safePadding.left,
-                        right: safePadding.right,
-                        top: safePadding.top,
-                        height: PlayerArtworkLayout.artworkHeaderHeight,
-                        child: ExcludeSemantics(
-                          excluding: lyricsProgress >= 0.5 || v > 0.05,
-                          child: IgnorePointer(
-                            ignoring: lyricsProgress >= 0.5 || v > 0.05,
-                            child: Opacity(
-                              opacity: artworkLayerOpacity * metaFade,
-                              child: Transform.translate(
-                                offset: Offset(0, -14.0 * (1.0 - metaFade)),
-                                child: _buildTopHeaderBar(
-                                  context,
-                                  playerState,
-                                  overlay,
-                                  track,
-                                  showCompactMeta: false,
+                    Positioned(
+                      key: const ValueKey('mobile_stage_header'),
+                      left: safePadding.left,
+                      right: safePadding.right,
+                      top: safePadding.top,
+                      height: PlayerArtworkLayout.artworkHeaderHeight,
+                      child: ExcludeSemantics(
+                        excluding: v > 0.05,
+                        child: IgnorePointer(
+                          ignoring: v > 0.05,
+                          child: Opacity(
+                            opacity: metaFade,
+                            child: Transform.translate(
+                              offset: Offset(0, -14.0 * (1.0 - metaFade)),
+                              child: _buildTopHeaderBar(
+                                context,
+                                playerState,
+                                overlay,
+                                track,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      key: const ValueKey('mobile_stage_artwork'),
+                      left: safePadding.left,
+                      right: safePadding.right,
+                      top: geom.peekArtRect.top,
+                      height: geom.artSize,
+                      child: ExcludeSemantics(
+                        excluding: isDrawerActive,
+                        child: IgnorePointer(
+                          ignoring: isDrawerActive,
+                          child: _buildSwipeableArtworkCarousel(
+                            playerState: playerState,
+                            artSize: geom.artSize,
+                            borderRadius: 16,
+                            isWide: false,
+                            hideCurrentArtwork: isDrawerActive,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      key: const ValueKey('mobile_stage_meta'),
+                      left: safePadding.left,
+                      right: safePadding.right,
+                      top: geom.peekArtRect.bottom,
+                      child: ExcludeSemantics(
+                        excluding: v > 0.05,
+                        child: IgnorePointer(
+                          ignoring: v > 0.05,
+                          child: Opacity(
+                            opacity: metaFade,
+                            child: Transform.translate(
+                              offset: Offset(0, -24.0 * (1.0 - metaFade)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 24,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildAnimatedErrorBanner(playerState),
+                                    SizedBox(
+                                      height: geom.isCompactHeight ? 10 : 18,
+                                    ),
+                                    _buildTrackTitleRow(
+                                      context,
+                                      playerState,
+                                      track,
+                                      centered: false,
+                                    ),
+                                    SizedBox(
+                                      height: geom.isCompactHeight ? 8 : 12,
+                                    ),
+                                    _buildBottomActionBar(overlay),
+                                  ],
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      Positioned(
-                        key: const ValueKey('mobile_stage_artwork'),
-                        left: safePadding.left,
-                        right: safePadding.right,
-                        top: geom.peekArtRect.top,
-                        height: geom.artSize,
-                        child: ExcludeSemantics(
-                          excluding: lyricsProgress >= 0.5 || isDrawerActive,
-                          child: IgnorePointer(
-                            ignoring: lyricsProgress >= 0.5 || isDrawerActive,
-                            child: Opacity(
-                              opacity: artworkLayerOpacity,
-                              child: _buildSwipeableArtworkCarousel(
-                                playerState: playerState,
-                                artSize: geom.artSize,
-                                borderRadius: 16,
-                                isWide: false,
-                                hideCurrentArtwork:
-                                    lyricsProgress > 0.0 || isDrawerActive,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        key: const ValueKey('mobile_stage_meta'),
-                        left: safePadding.left,
-                        right: safePadding.right,
-                        top: geom.peekArtRect.bottom,
-                        child: ExcludeSemantics(
-                          excluding: lyricsProgress >= 0.5 || v > 0.05,
-                          child: IgnorePointer(
-                            ignoring: lyricsProgress >= 0.5 || v > 0.05,
-                            child: Opacity(
-                              opacity: artworkLayerOpacity * metaFade,
-                              child: Transform.translate(
-                                offset: Offset(0, -24.0 * (1.0 - metaFade)),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 24,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      _buildAnimatedErrorBanner(playerState),
-                                      SizedBox(
-                                        height: geom.isCompactHeight ? 10 : 18,
-                                      ),
-                                      _buildTrackTitleRow(
-                                        context,
-                                        playerState,
-                                        track,
-                                        centered: false,
-                                      ),
-                                      SizedBox(
-                                        height: geom.isCompactHeight ? 8 : 12,
-                                      ),
-                                      _buildBottomActionBar(overlay),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    if (showLyricsLayer)
-                      Positioned.fill(
-                        key: const ValueKey('mobile_stage_lyrics_layer'),
-                        child: ExcludeSemantics(
-                          excluding: lyricsProgress < 0.5 || isDrawerActive,
-                          child: IgnorePointer(
-                            ignoring: lyricsProgress < 0.5 || isDrawerActive,
-                            child: Opacity(
-                              opacity: lyricsLayerOpacity,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Padding(
-                                    padding: EdgeInsets.only(
-                                      top: safePadding.top,
-                                      left: safePadding.left,
-                                      right: safePadding.right,
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        GestureDetector(
-                                          behavior: HitTestBehavior.translucent,
-                                          onVerticalDragStart: (_) =>
-                                              _handleMainBodyVerticalStart(
-                                                isWide: false,
-                                              ),
-                                          onVerticalDragUpdate: (details) =>
-                                              _handleMainBodyVerticalUpdate(
-                                                details,
-                                                viewportHeight:
-                                                    viewportSize.height,
-                                                drawerTravel: drawerTravel,
-                                                overlay: overlay,
-                                                allowOpenDrawer: false,
-                                                isWide: false,
-                                                mobileGeom: geom,
-                                              ),
-                                          onVerticalDragEnd: (details) =>
-                                              _handleMainBodyVerticalEnd(
-                                                details,
-                                                overlay: overlay,
-                                                drawerTravel: drawerTravel,
-                                                isWide: false,
-                                                mobileGeom: geom,
-                                              ),
-                                          onVerticalDragCancel: () =>
-                                              _handleMainBodyVerticalCancel(
-                                                overlay: overlay,
-                                                drawerTravel: drawerTravel,
-                                                isWide: false,
-                                                mobileGeom: geom,
-                                              ),
-                                          child: _buildTopHeaderBar(
-                                            context,
-                                            playerState,
-                                            overlay,
-                                            track,
-                                            showCompactMeta: true,
-                                            hideArtwork: lyricsProgress < 1.0,
-                                          ),
-                                        ),
-                                        _buildAnimatedErrorBanner(playerState),
-                                        Expanded(
-                                          child: Transform.translate(
-                                            offset: Offset(
-                                              0,
-                                              (1.0 - lyricsLayerOpacity) * 16.0,
-                                            ),
-                                            child: Listener(
-                                              behavior:
-                                                  HitTestBehavior.translucent,
-                                              onPointerDown: (_) {
-                                                _pointerDownControlsWereHidden =
-                                                    !_lyricsControlsVisible;
-                                                _extendLyricsControlsIfVisible();
-                                              },
-                                              child: GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.translucent,
-                                                onTap: _handleLyricsBlankTap,
-                                                child: _buildLyricsPanel(
-                                                  context,
-                                                  playerState,
-                                                  settings,
-                                                  fadeToolbarWithControls: true,
-                                                  includeHeaderActions: true,
-                                                  controlsBottomInset:
-                                                      _lyricsControlsVisible
-                                                      ? ((showWebVolumeBar
-                                                                ? 256.0
-                                                                : 216.0) +
-                                                            safePadding.bottom)
-                                                      : (64.0 +
-                                                            safePadding.bottom),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Positioned(
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    child: Listener(
-                                      behavior: HitTestBehavior.translucent,
-                                      onPointerDown: (_) =>
-                                          _extendLyricsControlsIfVisible(),
-                                      child: GestureDetector(
-                                        behavior: HitTestBehavior.translucent,
-                                        onVerticalDragStart: (_) =>
-                                            _handleMainBodyVerticalStart(
-                                              isWide: false,
-                                            ),
-                                        onVerticalDragUpdate: (details) =>
-                                            _handleMainBodyVerticalUpdate(
-                                              details,
-                                              viewportHeight:
-                                                  viewportSize.height,
-                                              drawerTravel: drawerTravel,
-                                              overlay: overlay,
-                                              // 歌詞表示中は上スワイプでキューを出さない（下スワイプで閉じるのみ）
-                                              allowOpenDrawer: false,
-                                              isWide: false,
-                                              mobileGeom: geom,
-                                            ),
-                                        onVerticalDragEnd: (details) =>
-                                            _handleMainBodyVerticalEnd(
-                                              details,
-                                              overlay: overlay,
-                                              drawerTravel: drawerTravel,
-                                              isWide: false,
-                                              mobileGeom: geom,
-                                            ),
-                                        onVerticalDragCancel: () =>
-                                            _handleMainBodyVerticalCancel(
-                                              overlay: overlay,
-                                              drawerTravel: drawerTravel,
-                                              isWide: false,
-                                              mobileGeom: geom,
-                                            ),
-                                        child: DecoratedBox(
-                                          key: const Key(
-                                            'lyrics_floating_controls_backdrop',
-                                          ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: [
-                                                Colors.transparent,
-                                                Colors.black.withValues(
-                                                  alpha: 0.36,
-                                                ),
-                                                Colors.black.withValues(
-                                                  alpha: 0.56,
-                                                ),
-                                              ],
-                                              stops: const [0.0, 0.40, 1.0],
-                                            ),
-                                          ),
-                                          child: Padding(
-                                            padding: EdgeInsets.fromLTRB(
-                                              24,
-                                              12,
-                                              24,
-                                              safePadding.bottom + 10,
-                                            ),
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                // 歌詞・キュー・関連アイコン列は常に表示・タップ可能に保つ
-                                                KeyedSubtree(
-                                                  key: const Key(
-                                                    'lyrics_always_visible_actions',
-                                                  ),
-                                                  child: _buildBottomActionBar(
-                                                    overlay,
-                                                  ),
-                                                ),
-                                                IgnorePointer(
-                                                  ignoring:
-                                                      !_lyricsControlsVisible,
-                                                  child: AnimatedOpacity(
-                                                    key: const Key(
-                                                      'lyrics_floating_controls',
-                                                    ),
-                                                    opacity:
-                                                        _lyricsControlsVisible
-                                                        ? 1.0
-                                                        : 0.0,
-                                                    duration: AppMotion.medium,
-                                                    curve: AppMotion.standard,
-                                                    child: AnimatedSize(
-                                                      duration:
-                                                          AppMotion.medium,
-                                                      curve: AppMotion.standard,
-                                                      alignment:
-                                                          Alignment.topCenter,
-                                                      child:
-                                                          _lyricsControlsVisible
-                                                          ? Column(
-                                                              mainAxisSize:
-                                                                  MainAxisSize
-                                                                      .min,
-                                                              children: [
-                                                                const SizedBox(
-                                                                  height: 14,
-                                                                ),
-                                                                _buildScrubBar(
-                                                                  context,
-                                                                  playerState,
-                                                                ),
-                                                                const SizedBox(
-                                                                  height: 18,
-                                                                ),
-                                                                _buildTransportControls(
-                                                                  context,
-                                                                  playerState,
-                                                                  appleLyricsStyle:
-                                                                      true,
-                                                                ),
-                                                                if (showWebVolumeBar) ...[
-                                                                  const SizedBox(
-                                                                    height: 10,
-                                                                  ),
-                                                                  _buildWebVolumeBar(
-                                                                    context,
-                                                                    playerState,
-                                                                    keyPrefix: 'lyrics',
-                                                                  ),
-                                                                ],
-                                                              ],
-                                                            )
-                                                          : const SizedBox(
-                                                              width: double
-                                                                  .infinity,
-                                                              height: 0,
-                                                            ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (isDrawerActive)
+                    ),
+                    if (isDrawerActive && scrimAlpha > 0.003)
                       Positioned.fill(
                         key: const ValueKey('mobile_stage_drawer_scrim'),
                         child: GestureDetector(
@@ -2474,277 +1984,120 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           ),
                         ),
                       ),
-                    if (showArtworkLayer)
-                      Positioned(
-                        key: const ValueKey('mobile_stage_controls_dock'),
-                        left: 0,
-                        right: 0,
-                        top: dockTop,
-                        child: ExcludeSemantics(
-                          excluding: dockOpacity <= 0.05,
-                          child: IgnorePointer(
-                            ignoring:
-                                dockOpacity <= 0.15 || lyricsProgress >= 0.5,
-                            child: Opacity(
-                              opacity: dockOpacity,
-                              child: Column(
-                                key: const Key('player_controls_dock'),
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: scrubHPad,
-                                    ),
-                                    child: _buildScrubBar(
-                                      context,
-                                      playerState,
-                                      timeLabelsOpacity: timeLabelsOpacity,
-                                      timeLabelsHeightFactor:
-                                          timeLabelsHeightFactor,
-                                      barRadius: scrubRadius,
-                                    ),
+                    Positioned(
+                      key: const ValueKey('mobile_stage_controls_dock'),
+                      left: 0,
+                      right: 0,
+                      top: dockTop,
+                      child: ExcludeSemantics(
+                        excluding: dockOpacity <= 0.05,
+                        child: IgnorePointer(
+                          ignoring: dockOpacity <= 0.15,
+                          child: Opacity(
+                            opacity: dockOpacity,
+                            child: Column(
+                              key: const Key('player_controls_dock'),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: scrubHPad,
                                   ),
-                                  SizedBox(height: gapBetweenScrubAndTransport),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                    ),
-                                    child: SizedBox(
-                                      height: transportBoxHeight,
-                                      child: Center(
-                                        child: Transform.scale(
-                                          scale: transportScale,
-                                          child: _buildTransportControls(
-                                            context,
-                                            playerState,
-                                            compact: geom.isCompactHeight,
-                                          ),
+                                  child: _buildScrubBar(
+                                    context,
+                                    playerState,
+                                    timeLabelsOpacity: timeLabelsOpacity,
+                                    timeLabelsHeightFactor:
+                                        timeLabelsHeightFactor,
+                                    barRadius: scrubRadius,
+                                  ),
+                                ),
+                                SizedBox(height: gapBetweenScrubAndTransport),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                  ),
+                                  child: SizedBox(
+                                    height: transportBoxHeight,
+                                    child: Center(
+                                      child: Transform.scale(
+                                        scale: transportScale,
+                                        child: _buildTransportControls(
+                                          context,
+                                          playerState,
+                                          compact: geom.isCompactHeight,
                                         ),
                                       ),
                                     ),
                                   ),
-                                  if (showWebVolumeBar)
-                                    ClipRect(
-                                      child: Align(
-                                        alignment: Alignment.topCenter,
-                                        heightFactor: timeLabelsHeightFactor,
-                                        child: IgnorePointer(
-                                          ignoring: timeLabelsOpacity < 0.25,
-                                          child: Opacity(
-                                            opacity: timeLabelsOpacity,
-                                            child: Padding(
-                                              padding: EdgeInsets.fromLTRB(
-                                                24,
-                                                geom.isCompactHeight ? 8 : 14,
-                                                24,
-                                                0,
-                                              ),
-                                              child: _buildWebVolumeBar(
-                                                context,
-                                                playerState,
-                                                keyPrefix: 'player',
-                                              ),
+                                ),
+                                if (showWebVolumeBar)
+                                  ClipRect(
+                                    child: Align(
+                                      alignment: Alignment.topCenter,
+                                      heightFactor: timeLabelsHeightFactor,
+                                      child: IgnorePointer(
+                                        ignoring: timeLabelsOpacity < 0.25,
+                                        child: Opacity(
+                                          opacity: timeLabelsOpacity,
+                                          child: Padding(
+                                            padding: EdgeInsets.fromLTRB(
+                                              24,
+                                              geom.isCompactHeight ? 8 : 14,
+                                              24,
+                                              0,
+                                            ),
+                                            child: _buildWebVolumeBar(
+                                              context,
+                                              playerState,
+                                              keyPrefix: 'player',
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
                       ),
+                    ),
                     if (isDrawerActive && v > 0.55 && fullMiniOpacity > 0.01)
                       Positioned(
                         key: const ValueKey('mobile_stage_full_mini'),
                         left: 0,
                         right: 0,
                         top: safePadding.top,
-                        height: 60,
+                        height: QueueMiniBar.height,
                         child: IgnorePointer(
                           ignoring: fullMiniOpacity < 0.25,
                           child: Opacity(
                             opacity: fullMiniOpacity,
-                            child: GestureDetector(
+                            child: QueueMiniBar(
                               key: const Key('queue_full_mini_bar'),
-                              behavior: HitTestBehavior.opaque,
+                              track: track,
+                              isPlaying: playerState.isPlaying,
+                              isLoading: playerState.isLoadingStream,
+                              durationMs: playerState.durationMs,
+                              positionNotifier: ref.watch(
+                                playerPositionNotifierProvider,
+                              ),
+                              likeButton: _buildLikeButton(
+                                playerState,
+                                controller,
+                                track,
+                                buttonKey: const Key('queue_mini_like_btn'),
+                              ),
+                              swipeKey: const Key('queue_full_mini_bar_swipe'),
+                              swipeOffset: _mobileQueueSwipe,
+                              onSwipe: _handleTrackSwipe,
+                              willChangeTrack: _willTrackSwipeChangeTrack,
                               onTap: _closeDrawer,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                ),
-                                child: Row(
-                                  children: [
-                                    // サムネイル（別レイヤーのモーフアートワーク）と曲名を横スワイプで曲送り
-                                    Expanded(
-                                      child: HorizontalTrackSwipe(
-                                        key: const Key(
-                                          'queue_full_mini_bar_swipe',
-                                        ),
-                                        offset: _mobileQueueSwipe,
-                                        onSwipe: _handleTrackSwipe,
-                                        willChangeTrack:
-                                            _willTrackSwipeChangeTrack,
-                                        child: Row(
-                                          children: [
-                                            const SizedBox(
-                                              width: 40,
-                                              height: 40,
-                                            ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: SmoothContentSwitcher(
-                                                duration: const Duration(
-                                                  milliseconds: 220,
-                                                ),
-                                                beginOffset: const Offset(
-                                                  0.05,
-                                                  0,
-                                                ),
-                                                alignment: Alignment.centerLeft,
-                                                child: Column(
-                                                  key: ValueKey<String>(
-                                                    'drawer_meta_${track.videoId}:${track.title}',
-                                                  ),
-                                                  mainAxisAlignment:
-                                                      MainAxisAlignment.center,
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      track.title,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize: 14,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: Colors.white,
-                                                      ),
-                                                    ),
-                                                    Text(
-                                                      track.artist.isEmpty
-                                                          ? 'YouTube Music'
-                                                          : track.artist,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: Colors.white
-                                                            .withValues(
-                                                              alpha: 0.7,
-                                                            ),
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    TactileScaleTap(
-                                      pressedScale: 0.90,
-                                      child: IconButton(
-                                        tooltip: playerState.isPlaying
-                                            ? '一時停止'
-                                            : '再生',
-                                        onPressed: () => unawaited(
-                                          controller.togglePlayPause(),
-                                        ),
-                                        icon: AnimatedSwitcher(
-                                          duration: const Duration(
-                                            milliseconds: 160,
-                                          ),
-                                          switchInCurve: AppMotion.standard,
-                                          switchOutCurve: const Threshold(1.0),
-                                          transitionBuilder:
-                                              (child, animation) {
-                                                return FadeTransition(
-                                                  opacity: animation,
-                                                  child: ScaleTransition(
-                                                    scale: Tween<double>(
-                                                      begin: 0.78,
-                                                      end: 1.0,
-                                                    ).animate(animation),
-                                                    child: child,
-                                                  ),
-                                                );
-                                              },
-                                          child: Icon(
-                                            playerState.isPlaying
-                                                ? Icons.pause_rounded
-                                                : Icons.play_arrow_rounded,
-                                            key: ValueKey<bool>(
-                                              playerState.isPlaying,
-                                            ),
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    TactileScaleTap(
-                                      pressedScale: 0.90,
-                                      child: IconButton(
-                                        tooltip: '次の曲',
-                                        onPressed: () =>
-                                            unawaited(controller.skipToNext()),
-                                        icon: const Icon(
-                                          Icons.skip_next_rounded,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (isModeFlying)
-                      Positioned.fromRect(
-                        key: const ValueKey('lyrics_mode_flying_artwork'),
-                        rect: modeArtRect,
-                        child: IgnorePointer(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(
-                                modeArtRadius,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: 0.48 * (1.0 - lyricsCurve * 0.5),
-                                  ),
-                                  blurRadius: lerpDouble(28, 8, lyricsCurve)!,
-                                  offset: Offset(
-                                    0,
-                                    lerpDouble(12, 4, lyricsCurve)!,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            child: YtmArtwork(
-                              artworkUrl:
-                                  ref.watch(
-                                    downloadControllerProvider.select(
-                                      (s) =>
-                                          s.offlineArtworkUrlFor(track.videoId),
-                                    ),
-                                  ) ??
-                                  track.artworkUrl,
-                              size: modeArtRect.width,
-                              networkSize: 544,
-                              borderRadius: BorderRadius.circular(
-                                modeArtRadius,
-                              ),
+                              onTogglePlayPause: () =>
+                                  unawaited(controller.togglePlayPause()),
+                              onSeekToMs: (ms) =>
+                                  unawaited(controller.seekToMs(ms)),
                             ),
                           ),
                         ),
@@ -2753,17 +2106,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             ),
-            if (!overlay.showLyrics || isDrawerActive)
-              _buildMobileQueueSheet(
-                context,
-                viewportSize: viewportSize,
-                safePadding: safePadding,
-                geom: geom,
-                playerState: playerState,
-                settings: settings,
-                v: v,
-                isDrawerActive: isDrawerActive,
-              ),
+            _buildMobileQueueSheet(
+              context,
+              viewportSize: viewportSize,
+              safePadding: safePadding,
+              geom: geom,
+              playerState: playerState,
+              settings: settings,
+              v: v,
+              isDrawerActive: isDrawerActive,
+            ),
           ],
         );
       },
@@ -2795,6 +2147,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final expandedHeaderOpacity = ((v - 0.16) / 0.26).clamp(0.0, 1.0);
     final peekOpacity = (1.0 - (v / 0.20)).clamp(0.0, 1.0);
     final sheetTravel = math.max(1.0, geom.peekSheetTop - geom.fullTop);
+    final glassFactor = _drawerGlassFactor();
+    // peek から開くときは常にキューリスト表示のため、ラベルもキューに揃える。
+    final peekLabel = context.l10n.menuPlayNext;
 
     return Positioned(
       left: 0,
@@ -2803,22 +2158,21 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       bottom: 0,
       child: Transform.translate(
         offset: Offset(0, sheetOffsetY),
-        child: FrostedGlassSurface(
-          key: const Key('queue_sheet_container'),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
-          blurSigma: 26,
-          tintColor: const Color(0xFF101018).withValues(alpha: sheetTintAlpha),
-          borderColor: Colors.white.withValues(alpha: sheetBorderAlpha),
-          boxShadow: isDrawerActive ? null : const [],
-          lowPowerMode: settings.lowPowerMode,
+        child: _buildDrawerSheetSurface(
+          surfaceKey: const Key('queue_sheet_container'),
+          settings: settings,
+          glassFactor: glassFactor,
+          tintAlpha: sheetTintAlpha,
+          borderAlpha: sheetBorderAlpha,
           enableBlur: v >= 0.48 && !settings.lowPowerMode,
+          showShadow: isDrawerActive,
+          showGlass: isDrawerActive,
           child: Column(
             children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: v < 0.15
-                    ? () =>
-                          _openDrawer(_drawerTabIndex, targetStage: _drawerHalf)
+                    ? () => _openDrawer(_pageQueue, targetStage: _drawerHalf)
                     : null,
                 onVerticalDragStart: (_) => _beginDrawerDrag(isWide: false),
                 onVerticalDragUpdate: (details) => _updateDrawerDrag(
@@ -2875,14 +2229,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                             tintColor: Colors.white.withValues(
                                               alpha: 0.10,
                                             ),
-                                            child: const Padding(
-                                              padding: EdgeInsets.symmetric(
-                                                horizontal: 14,
-                                                vertical: 3,
-                                              ),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 14,
+                                                    vertical: 3,
+                                                  ),
                                               child: Text(
-                                                '次に再生',
-                                                style: TextStyle(
+                                                peekLabel,
+                                                style: const TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: FontWeight.w600,
                                                   color: Colors.white,
@@ -2891,7 +2246,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                             ),
                                           )
                                         : Text(
-                                            '次に再生',
+                                            peekLabel,
                                             style: TextStyle(
                                               fontSize: 12.5,
                                               fontWeight: FontWeight.w600,
@@ -2914,59 +2269,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                     ),
                                     child: Row(
                                       children: [
-                                        _BottomActionIcon(
-                                          buttonKey: const Key(
-                                            'drawer_tab_lyrics_btn',
-                                          ),
-                                          icon: Icons.lyrics_outlined,
-                                          tooltip: '歌詞',
-                                          active: false,
-                                          onPressed: _requestLyricsFromDrawer,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        _BottomActionIcon(
-                                          buttonKey: const Key(
-                                            'drawer_tab_queue_btn',
-                                          ),
-                                          icon: Icons.queue_music_rounded,
-                                          tooltip: '再生キュー',
-                                          active: _drawerTabIndex == 0,
-                                          onPressed: () => _selectDrawerTab(0),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        _BottomActionIcon(
-                                          buttonKey: const Key(
-                                            'drawer_tab_related_btn',
-                                          ),
-                                          icon: Icons.auto_awesome_rounded,
-                                          tooltip: '関連',
-                                          active: _drawerTabIndex == 1,
-                                          onPressed: () => _selectDrawerTab(1),
-                                        ),
+                                        _buildDrawerTabs(),
                                         const Spacer(),
-                                        IconButton(
-                                          key: const Key(
-                                            'drawer_stage_toggle_btn',
-                                          ),
-                                          tooltip: v >= 0.75 ? '標準表示' : '全画面表示',
-                                          onPressed: _toggleDrawerHalfFull,
-                                          icon: Icon(
-                                            v >= 0.75
-                                                ? Icons.close_fullscreen_rounded
-                                                : Icons.open_in_full_rounded,
-                                            size: 19,
-                                            color: Colors.white.withValues(
-                                              alpha: 0.88,
-                                            ),
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'キューを閉じる',
-                                          onPressed: _closeDrawer,
-                                          icon: const Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            color: Colors.white,
-                                          ),
+                                        ..._buildDrawerHeaderActions(
+                                          context,
+                                          playerState,
+                                          settings,
                                         ),
                                       ],
                                     ),
@@ -2982,36 +2290,25 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
               if (isDrawerActive)
                 Expanded(
-                  child: KeyedSubtree(
-                    key: const Key('queue_glass_sheet'),
-                    child: Column(
-                      children: [
-                        const Divider(height: 1, color: Colors.white12),
-                        Expanded(
-                          child: PageView(
-                            controller: _drawerPageController,
-                            onPageChanged: (idx) {
-                              if (_isSyncingDrawerPage) return;
-                              setState(() => _drawerTabIndex = idx);
-                            },
-                            children: [
-                              _buildQueueList(
-                                context,
-                                playerState,
-                                safePadding: safePadding,
-                                extraBottomInset: extraBottomInset,
-                              ),
-                              _buildRelatedList(
-                                context,
-                                playerState,
-                                safePadding: safePadding,
-                                extraBottomInset: extraBottomInset,
-                              ),
-                            ],
-                          ),
+                  child: Column(
+                    children: [
+                      Divider(
+                        height: 1,
+                        color: Colors.white.withValues(
+                          alpha: 0.12 * glassFactor,
                         ),
-                      ],
-                    ),
+                      ),
+                      Expanded(
+                        child: _buildDrawerPageView(
+                          context: context,
+                          playerState: playerState,
+                          settings: settings,
+                          safePadding: safePadding,
+                          extraBottomInset: extraBottomInset,
+                          v: v,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -3057,100 +2354,40 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  /// 右上の「…」から開くシート。歌詞同期・表示設定と再生速度への入口。
+  /// 項目を選ぶとシートを閉じてから次のシートを開く（重なりを作らない）。
+  Future<void> _showPlayerMoreSheet(BuildContext context, YtmTrack track) {
+    return showPlayerMoreSheet(
+      context,
+      title: track.title,
+      subtitle: track.artist,
+      artworkUrl: track.artworkUrl,
+      itemsBuilder: (sheetContext, sheetRef) => [
+        PlayerMoreSheetItem(
+          key: const Key('player_more_lyrics_settings'),
+          icon: Icons.tune_rounded,
+          label: sheetContext.l10n.playerMoreLyricsSettings,
+          onTap: () => _showOffsetSheet(context),
+        ),
+        PlayerMoreSheetItem(
+          key: const Key('player_more_playback_speed'),
+          icon: Icons.speed_rounded,
+          label: sheetContext.l10n.settingsPlaybackSpeedTitle,
+          trailingText: formatPlaybackSpeed(
+            sheetRef.watch(playbackSpeedProvider),
+          ),
+          onTap: () => showPlaybackSpeedSheet(context),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTopHeaderBar(
     BuildContext context,
     PlayerQueueState playerState,
     PlayerOverlayController overlay,
-    YtmTrack track, {
-    required bool showCompactMeta,
-    bool hideArtwork = false,
-  }) {
-    if (showCompactMeta) {
-      return SizedBox(
-        height: PlayerArtworkLayout.headerHeight,
-        child: Row(
-          children: [
-            // 歌詞表示中は下矢印（閉じる）を出さない。戻る操作は下スワイプ／ヘッダータップ
-            const SizedBox(width: PlayerArtworkLayout.lyricsHeaderArtLeft),
-            Expanded(
-              child: GestureDetector(
-                key: const Key('lyrics_compact_header_exit'),
-                behavior: HitTestBehavior.opaque,
-                onTap: () => overlay.setShowLyrics(false),
-                child: HorizontalTrackSwipe(
-                  key: const Key('lyrics_compact_header_swipe'),
-                  offset: _compactHeaderSwipe,
-                  onSwipe: _handleTrackSwipe,
-                  willChangeTrack: _willTrackSwipeChangeTrack,
-                  child: Row(
-                    children: [
-                      Opacity(
-                        opacity: (widget.hideActiveArtwork || hideArtwork)
-                            ? 0.0
-                            : 1.0,
-                        child: _buildAnimatedArtwork(
-                          keyPrefix: 'compact_art',
-                          track: track,
-                          size: 48,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SmoothContentSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          beginOffset: const Offset(0.05, 0),
-                          alignment: Alignment.centerLeft,
-                          child: Column(
-                            key: ValueKey<String>(
-                              '${track.videoId}:${track.title}',
-                            ),
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(
-                                      fontSize: 16,
-                                      height: 1.2,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                              ),
-                              const SizedBox(height: 1),
-                              TrackArtistAlbumLine(
-                                track: track,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(
-                                      fontSize: 13.5,
-                                      color: Colors.white.withValues(
-                                        alpha: 0.68,
-                                      ),
-                                    ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            // 操作が自動で消えている間だけ、再生／次へをヘッダー右に出す
-            _buildCompactHeaderTransport(
-              playerState,
-              visible: overlay.showLyrics && !_lyricsControlsVisible,
-            ),
-            const SizedBox(width: 12),
-          ],
-        ),
-      );
-    }
-
+    YtmTrack track,
+  ) {
     return SizedBox(
       height: PlayerArtworkLayout.artworkHeaderHeight,
       child: Padding(
@@ -3187,22 +2424,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
                 const Spacer(),
-                _buildPlayerDownloadButton(
-                  context,
-                  track,
-                  frostedCircle: false,
-                  buttonKey: const Key('player_download_btn'),
-                ),
                 SizedBox(
                   width: 40,
                   height: 40,
                   child: IconButton(
+                    key: const Key('player_more_btn'),
                     padding: EdgeInsets.zero,
-                    tooltip: '歌詞設定',
-                    onPressed: () => unawaited(_showOffsetSheet(context)),
+                    tooltip: context.l10n.playerMoreActions,
+                    onPressed: () =>
+                        unawaited(_showPlayerMoreSheet(context, track)),
                     icon: Icon(
-                      Icons.tune_rounded,
-                      size: 22,
+                      Icons.more_vert_rounded,
+                      size: 24,
                       color: Colors.white.withValues(alpha: 0.88),
                     ),
                   ),
@@ -3215,139 +2448,27 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// 没入型歌詞で操作が消えている間、コンパクトヘッダー右に出す再生／次へ。
-  /// 出し入れは幅・透明度・拡大率を同じ値で補間する（下の操作のフェードと同じ時間）。
-  Widget _buildCompactHeaderTransport(
-    PlayerQueueState playerState, {
-    required bool visible,
+  /// ダウンロードの開始／キャンセル／削除。タイトル行のボタンと
+  /// 歌詞…シートの項目で共有する。
+  void _toggleDownload(
+    YtmTrack track, {
+    required bool isDownloaded,
+    required bool isDownloading,
   }) {
-    final controller = ref.read(playerControllerProvider.notifier);
-    return TweenAnimationBuilder<double>(
-      key: const Key('lyrics_header_transport'),
-      tween: Tween<double>(end: visible ? 1.0 : 0.0),
-      duration: AppMotion.medium,
-      curve: AppMotion.standard,
-      builder: (context, t, child) {
-        return IgnorePointer(
-          ignoring: t < 0.5,
-          child: ExcludeSemantics(
-            excluding: t < 0.5,
-            child: ClipRect(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                widthFactor: t,
-                child: Opacity(
-                  opacity: t,
-                  child: Transform.scale(scale: 0.85 + 0.15 * t, child: child),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(width: 8),
-          TactileScaleTap(
-            pressedScale: 0.90,
-            child: IconButton(
-              key: const Key('lyrics_header_play_btn'),
-              tooltip: playerState.isPlaying ? '一時停止' : '再生',
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              padding: EdgeInsets.zero,
-              onPressed: () => unawaited(controller.togglePlayPause()),
-              icon: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 160),
-                switchInCurve: AppMotion.standard,
-                switchOutCurve: const Threshold(1.0),
-                transitionBuilder: (child, animation) {
-                  return FadeTransition(
-                    opacity: animation,
-                    child: ScaleTransition(
-                      scale: Tween<double>(
-                        begin: 0.78,
-                        end: 1.0,
-                      ).animate(animation),
-                      child: child,
-                    ),
-                  );
-                },
-                child: playerState.isLoadingStream
-                    ? const SizedBox(
-                        key: ValueKey('lyrics_header_loading'),
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : Icon(
-                        playerState.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        key: ValueKey<bool>(playerState.isPlaying),
-                        size: 26,
-                        color: Colors.white,
-                      ),
-              ),
-            ),
-          ),
-          TactileScaleTap(
-            pressedScale: 0.90,
-            child: IconButton(
-              key: const Key('lyrics_header_next_btn'),
-              tooltip: '次の曲',
-              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-              padding: EdgeInsets.zero,
-              onPressed: () => unawaited(controller.skipToNext()),
-              icon: const Icon(
-                Icons.skip_next_rounded,
-                size: 24,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 歌詞ツールバーへ移した「歌詞設定」ボタン（フロスト円）。
-  Widget _buildLyricsSettingsCircleButton(BuildContext context, double size) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(
-          alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
-        ),
-        shape: BoxShape.circle,
-        border: AppGlass.isLiquidGlass
-            ? Border.all(
-                color: Colors.white.withValues(alpha: 0.30),
-                width: 0.9,
-              )
-            : null,
-      ),
-      child: IconButton(
-        key: const Key('lyrics_settings_btn'),
-        padding: EdgeInsets.zero,
-        constraints: BoxConstraints.tightFor(width: size, height: size),
-        tooltip: '歌詞設定',
-        onPressed: () => unawaited(_showOffsetSheet(context)),
-        icon: Icon(Icons.tune_rounded, size: size * 0.53, color: Colors.white),
-      ),
-    );
+    final dl = ref.read(downloadControllerProvider.notifier);
+    if (isDownloaded) {
+      unawaited(dl.deleteDownload(track.videoId));
+    } else if (isDownloading) {
+      dl.cancelDownload(track.videoId);
+    } else {
+      unawaited(dl.downloadTrack(track));
+    }
   }
 
   Widget _buildPlayerDownloadButton(
     BuildContext context,
     YtmTrack track, {
-    required bool frostedCircle,
     required Key buttonKey,
-    double circleSize = 34,
   }) {
     if (!track.isPlayable) {
       return const SizedBox.shrink();
@@ -3363,76 +2484,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         (task.status == DownloadTaskStatus.queued ||
             task.status == DownloadTaskStatus.downloading);
 
-    void onPressed() {
-      final dl = ref.read(downloadControllerProvider.notifier);
-      if (isDownloaded) {
-        unawaited(dl.deleteDownload(track.videoId));
-      } else if (isDownloading) {
-        dl.cancelDownload(track.videoId);
-      } else {
-        unawaited(dl.downloadTrack(track));
-      }
-    }
-
     final tooltip = isDownloaded
         ? 'ダウンロードを削除'
         : isDownloading
         ? 'ダウンロードをキャンセル'
         : 'オフライン保存（ダウンロード）';
-
-    final frostedIconSize = circleSize * 0.53;
-    final Widget iconChild = isDownloading
-        ? SizedBox(
-            width: frostedCircle ? frostedIconSize - 2 : 18,
-            height: frostedCircle ? frostedIconSize - 2 : 18,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: Colors.white,
-              value: task.progress > 0.02 ? task.progress : null,
-            ),
-          )
-        : Icon(
-            isDownloaded ? Icons.download_done_rounded : Icons.download_rounded,
-            size: frostedCircle ? frostedIconSize : 22,
-            color: isDownloaded
-                ? const Color(0xFF4ADE80)
-                : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
-          );
-
-    if (frostedCircle) {
-      return TactileScaleTap(
-        pressedScale: 0.88,
-        child: Container(
-          width: circleSize,
-          height: circleSize,
-          decoration: BoxDecoration(
-            color: isDownloaded
-                ? const Color(0xFF4ADE80).withValues(alpha: 0.20)
-                : Colors.white.withValues(
-                    alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
-                  ),
-            shape: BoxShape.circle,
-            border: AppGlass.isLiquidGlass
-                ? Border.all(
-                    color: Colors.white.withValues(alpha: 0.30),
-                    width: 0.9,
-                  )
-                : null,
-          ),
-          child: IconButton(
-            key: buttonKey,
-            padding: EdgeInsets.zero,
-            constraints: BoxConstraints.tightFor(
-              width: circleSize,
-              height: circleSize,
-            ),
-            tooltip: tooltip,
-            onPressed: onPressed,
-            icon: iconChild,
-          ),
-        ),
-      );
-    }
 
     return TactileScaleTap(
       pressedScale: 0.88,
@@ -3443,8 +2499,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           key: buttonKey,
           padding: EdgeInsets.zero,
           tooltip: tooltip,
-          onPressed: onPressed,
-          icon: iconChild,
+          onPressed: () => _toggleDownload(
+            track,
+            isDownloaded: isDownloaded,
+            isDownloading: isDownloading,
+          ),
+          icon: isDownloading
+              ? SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                    value: task.progress > 0.02 ? task.progress : null,
+                  ),
+                )
+              : Icon(
+                  isDownloaded
+                      ? Icons.download_done_rounded
+                      : Icons.download_rounded,
+                  size: 22,
+                  color: isDownloaded
+                      ? const Color(0xFF4ADE80)
+                      : Colors.white.withValues(alpha: 0.88),
+                ),
         ),
       ),
     );
@@ -3592,9 +2670,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState,
     YtmTrack track, {
     required bool centered,
-    bool compactHeight = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
+    final showPlaylistButton =
+        canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
+    final lowPowerMode = ref.watch(
+      lyricsSettingsProvider.select((s) => s.lowPowerMode),
+    );
+    // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 40）の合計幅。
+    // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
+    // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
+    final rightButtonsWidth =
+        (track.isPlayable ? 40.0 : 0.0) +
+        (showPlaylistButton ? 40.0 : 0.0) +
+        40.0;
 
     return SmoothContentSwitcher(
       duration: const Duration(milliseconds: 240),
@@ -3603,7 +2692,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       child: Row(
         key: ValueKey<String>('${track.videoId}:${track.title}'),
         children: [
-          if (centered) const SizedBox(width: 44),
+          if (centered)
+            SizedBox(
+              key: const Key('player_title_center_balance'),
+              width: rightButtonsWidth,
+            ),
           Expanded(
             child: Column(
               crossAxisAlignment: centered
@@ -3611,11 +2704,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   : CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  track.title,
-                  maxLines: compactHeight ? 1 : 2,
-                  overflow: TextOverflow.ellipsis,
+                AutoScrollText(
+                  key: const Key('player_track_title'),
+                  text: track.title,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
+                  lowPowerMode: lowPowerMode,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     fontSize: 22,
                     height: 1.22,
@@ -3636,15 +2729,29 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ],
             ),
           ),
-          if (canEditYtmPlaylists(ref) && track.videoId.isNotEmpty)
-            IconButton(
-              key: const Key('player_add_to_playlist_btn'),
-              tooltip: 'プレイリストに追加',
-              onPressed: () =>
-                  unawaited(showAddToPlaylistSheet(context, ref, track)),
-              icon: Icon(
-                Icons.playlist_add_rounded,
-                color: Colors.white.withValues(alpha: 0.85),
+          _buildPlayerDownloadButton(
+            context,
+            track,
+            buttonKey: const Key('player_download_btn'),
+          ),
+          if (showPlaylistButton)
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton(
+                key: const Key('player_add_to_playlist_btn'),
+                tooltip: 'プレイリストに追加',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                onPressed: () =>
+                    unawaited(showAddToPlaylistSheet(context, ref, track)),
+                icon: Icon(
+                  Icons.playlist_add_rounded,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
               ),
             ),
           _buildLikeButton(playerState, controller, track),
@@ -3653,77 +2760,52 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  /// 高評価ボタン。タイトル行と上部ミニバーで共有する。
   Widget _buildLikeButton(
     PlayerQueueState playerState,
     dynamic controller,
     YtmTrack track, {
-    bool frostedCircle = false,
-    double circleSize = 34,
+    Key? buttonKey,
   }) {
-    final iconSwitcher = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
-      switchInCurve: AppMotion.standard,
-      transitionBuilder: (child, animation) {
-        return FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.72, end: 1.0).animate(animation),
-            child: child,
-          ),
-        );
-      },
-      child: Icon(
-        playerState.isCurrentLiked
-            ? Icons.favorite_rounded
-            : Icons.favorite_border_rounded,
-        key: ValueKey<bool>(playerState.isCurrentLiked),
-        size: frostedCircle ? circleSize * 0.53 : 26,
-        color: playerState.isCurrentLiked
-            ? const Color(0xFFFF4D6D)
-            : Colors.white.withValues(alpha: frostedCircle ? 1.0 : 0.88),
-      ),
-    );
-
-    if (!frostedCircle) {
-      return TactileScaleTap(
-        pressedScale: 0.88,
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-            tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
-            onPressed: () => unawaited(controller.toggleLike(track)),
-            icon: iconSwitcher,
-          ),
-        ),
-      );
-    }
-
     return TactileScaleTap(
       pressedScale: 0.88,
-      child: AnimatedContainer(
-        duration: AppMotion.fast,
-        curve: AppMotion.standard,
-        width: circleSize,
-        height: circleSize,
-        decoration: BoxDecoration(
-          color: playerState.isCurrentLiked
-              ? const Color(0xFFFF2D55).withValues(alpha: 0.24)
-              : Colors.white.withValues(alpha: 0.14),
-          shape: BoxShape.circle,
-        ),
+      child: SizedBox(
+        width: 40,
+        height: 40,
         child: IconButton(
-          key: const Key('lyrics_like_btn'),
+          key: buttonKey,
           padding: EdgeInsets.zero,
-          constraints: BoxConstraints.tightFor(
-            width: circleSize,
-            height: circleSize,
-          ),
-          tooltip: playerState.isCurrentLiked ? 'いいね解除' : 'いいね',
+          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          tooltip: playerState.isCurrentLiked
+              ? context.l10n.menuUnlike
+              : context.l10n.menuLike,
           onPressed: () => unawaited(controller.toggleLike(track)),
-          icon: iconSwitcher,
+          icon: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            switchInCurve: AppMotion.standard,
+            transitionBuilder: (child, animation) {
+              return FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: 0.72,
+                    end: 1.0,
+                  ).animate(animation),
+                  child: child,
+                ),
+              );
+            },
+            child: Icon(
+              playerState.isCurrentLiked
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              key: ValueKey<bool>(playerState.isCurrentLiked),
+              size: 26,
+              color: playerState.isCurrentLiked
+                  ? const Color(0xFFFF4D6D)
+                  : Colors.white.withValues(alpha: 0.88),
+            ),
+          ),
         ),
       ),
     );
@@ -3887,24 +2969,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     messenger.showSnackBar(SnackBar(content: Text(result.message)));
   }
 
+  /// キューシートの歌詞ページの中身。配線は従来の歌詞表示と同じで、
+  /// 操作系はシートヘッダー（ローマ字・…）と…シートへ移した。
   Widget _buildLyricsPanel(
     BuildContext context,
     PlayerQueueState playerState,
     LyricsSettingsState settings, {
-    required bool fadeToolbarWithControls,
     double controlsBottomInset = 24.0,
-    bool includeHeaderActions = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final unisonState = ref.watch(unisonCommunityProvider);
     final currentTrack = playerState.currentTrack;
-
-    // ツールバーは歌詞の状態（取得中・なし・あり）が切り替わっても同じ位置に残す
-    LyricsDocument? toolbarDoc;
-    int? toolbarUnisonLyricsId;
-    UnisonVoteUiState? toolbarVoteState;
 
     final Widget innerChild;
     if (playerState.isLoadingLyrics) {
@@ -4004,137 +3081,78 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ? unisonState.requestStateFor(currentTrack.videoId)
           : const UnisonRequestUiState();
 
-      toolbarDoc = doc;
-      toolbarUnisonLyricsId = unisonLyricsId;
-      toolbarVoteState = voteState;
       innerChild = Column(
         key: ValueKey<String>('lyrics_doc_${doc.videoId}_${doc.source.name}'),
         children: [
           Expanded(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                final isUserDrag =
-                    (notification is ScrollStartNotification &&
-                        notification.dragDetails != null) ||
-                    (notification is UserScrollNotification &&
-                        notification.direction != ScrollDirection.idle);
-                if (isUserDrag) {
-                  _revealLyricsControls();
-                }
-                return false;
-              },
-              child: LyricsView(
-                document: doc,
-                positionMsListenable: positionNotifier,
-                offsetMs: settings.effectiveOffsetMs,
-                showTranslation: settings.showTranslation,
-                showTransliteration: settings.showTransliteration,
-                lowPowerMode: settings.lowPowerMode,
-                fontScale: settings.fontScale,
-                mainFontWeight: settings.fontWeight.mainWeight,
-                bgFontWeight: settings.fontWeight.backgroundWeight,
-                subtextScale: settings.subtextScale,
-                romanOnly: settings.effectiveRomanOnly,
-                controlsBottomInset: controlsBottomInset,
-                onSeekToMs: (ms) {
-                  // 操作UIが消えている間の歌詞タップは、まず操作UIを出すだけ。
-                  // シークは操作UI表示中の明示的なタップでのみ行う。
-                  if (fadeToolbarWithControls &&
-                      (_pointerDownControlsWereHidden ||
-                          !_lyricsControlsVisible)) {
-                    _revealLyricsControls();
-                    return;
-                  }
-                  _revealLyricsControls();
-                  unawaited(controller.seekToMs(ms));
-                },
-                onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
-                unisonUserVote: voteState?.userVote,
-                unisonScore: voteState?.score,
-                unisonVoteCount: voteState?.voteCount,
-                isUnisonVoting: voteState?.isSubmitting ?? false,
-                hasUnisonReported: voteState?.hasReported ?? false,
-                onUnisonVoteUp: unisonLyricsId == null
-                    ? null
-                    : () => unawaited(
-                        _handleUnisonVote(
-                          lyricsId: unisonLyricsId,
-                          vote: 1,
-                          attribution: doc.attribution,
-                        ),
+            child: LyricsView(
+              document: doc,
+              positionMsListenable: positionNotifier,
+              offsetMs: settings.effectiveOffsetMs,
+              showTranslation: settings.showTranslation,
+              showTransliteration: settings.showTransliteration,
+              lowPowerMode: settings.lowPowerMode,
+              fontScale: settings.fontScale,
+              mainFontWeight: settings.fontWeight.mainWeight,
+              bgFontWeight: settings.fontWeight.backgroundWeight,
+              subtextScale: settings.subtextScale,
+              romanOnly: settings.effectiveRomanOnly,
+              controlsBottomInset: controlsBottomInset,
+              onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
+              onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
+              unisonUserVote: voteState?.userVote,
+              unisonScore: voteState?.score,
+              unisonVoteCount: voteState?.voteCount,
+              isUnisonVoting: voteState?.isSubmitting ?? false,
+              hasUnisonReported: voteState?.hasReported ?? false,
+              onUnisonVoteUp: unisonLyricsId == null
+                  ? null
+                  : () => unawaited(
+                      _handleUnisonVote(
+                        lyricsId: unisonLyricsId,
+                        vote: 1,
+                        attribution: doc.attribution,
                       ),
-                onUnisonVoteDown: unisonLyricsId == null
-                    ? null
-                    : () => unawaited(
-                        _handleUnisonVote(
-                          lyricsId: unisonLyricsId,
-                          vote: -1,
-                          attribution: doc.attribution,
-                        ),
+                    ),
+              onUnisonVoteDown: unisonLyricsId == null
+                  ? null
+                  : () => unawaited(
+                      _handleUnisonVote(
+                        lyricsId: unisonLyricsId,
+                        vote: -1,
+                        attribution: doc.attribution,
                       ),
-                onUnisonReport: unisonLyricsId == null
-                    ? null
-                    : () => unawaited(
-                        _showUnisonReportDialog(
-                          lyricsId: unisonLyricsId,
-                          attribution: doc.attribution,
-                        ),
+                    ),
+              onUnisonReport: unisonLyricsId == null
+                  ? null
+                  : () => unawaited(
+                      _showUnisonReportDialog(
+                        lyricsId: unisonLyricsId,
+                        attribution: doc.attribution,
                       ),
-                canRequestUnisonLyrics: canRequest && currentTrack != null,
-                isRequestingUnisonLyrics: reqState.isSubmitting,
-                isUnisonLyricsRequested: reqState.isRequested,
-                unisonRequestCount: reqState.requestCount,
-                onRequestUnisonLyrics: (canRequest && currentTrack != null)
-                    ? () => unawaited(_handleUnisonRequestLyrics(currentTrack))
-                    : null,
-              ),
+                    ),
+              canRequestUnisonLyrics: canRequest && currentTrack != null,
+              isRequestingUnisonLyrics: reqState.isSubmitting,
+              isUnisonLyricsRequested: reqState.isRequested,
+              unisonRequestCount: reqState.requestCount,
+              onRequestUnisonLyrics: (canRequest && currentTrack != null)
+                  ? () => unawaited(_handleUnisonRequestLyrics(currentTrack))
+                  : null,
             ),
           ),
         ],
       );
     }
 
-    final content = SmoothContentSwitcher(
+    return SmoothContentSwitcher(
       alignment: Alignment.topCenter,
       child: innerChild,
-    );
-    if (toolbarDoc == null && !includeHeaderActions) {
-      return content;
-    }
-
-    final toolbar = _buildLyricsIconToolbar(
-      context,
-      toolbarDoc,
-      settings,
-      playerState,
-      unisonLyricsId: toolbarUnisonLyricsId,
-      voteState: toolbarVoteState,
-      includeHeaderActions: includeHeaderActions,
-    );
-    return Column(
-      children: [
-        if (fadeToolbarWithControls)
-          IgnorePointer(
-            ignoring: !_lyricsControlsVisible,
-            child: AnimatedOpacity(
-              key: const Key('lyrics_toolbar_fade'),
-              opacity: _lyricsControlsVisible ? 1.0 : 0.0,
-              duration: AppMotion.medium,
-              curve: AppMotion.standard,
-              child: toolbar,
-            ),
-          )
-        else
-          toolbar,
-        Expanded(child: content),
-      ],
     );
   }
 
   Future<void> _handleSelectLyricsProvider(
     LyricsProviderType? providerType,
   ) async {
-    _revealLyricsControls();
     final messenger = ScaffoldMessenger.of(context);
     final found = await ref
         .read(playerControllerProvider.notifier)
@@ -4149,380 +3167,254 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
-  Widget _buildLyricsIconToolbar(
-    BuildContext context,
-    LyricsDocument? doc,
-    LyricsSettingsState settings,
-    PlayerQueueState playerState, {
-    int? unisonLyricsId,
-    UnisonVoteUiState? voteState,
-    bool includeHeaderActions = false,
-  }) {
-    final settingsNotifier = ref.read(lyricsSettingsProvider.notifier);
-    final controller = ref.read(playerControllerProvider.notifier);
-    final track = playerState.currentTrack;
-    // モバイルの没入型歌詞: 使用頻度の低い 5 アイコンは「…」の下の行にしまう
-    final useOverflow = includeHeaderActions && track != null;
-    final hasVotes = doc != null && unisonLyricsId != null;
-    final mainIconCount =
-        (hasVotes ? 2 : 0) +
-        (doc != null ? (useOverflow ? 2 : 4) : 0) +
-        (useOverflow ? 1 : 0);
-    final expanded = useOverflow && _lyricsToolbarExpanded;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final style = _LyricsToolbarStyle.resolve(
-          maxWidth: constraints.maxWidth,
-          iconCount: mainIconCount,
-          hasSourceChip: doc != null,
-        );
-
-        Widget toolIcon({
-          Key? buttonKey,
-          required IconData icon,
-          required String tooltip,
-          required bool active,
-          Color? activeColor,
-          required VoidCallback? onPressed,
-        }) {
-          return _PlayerToolbarIcon(
-            buttonKey: buttonKey,
-            icon: icon,
-            tooltip: tooltip,
-            active: active,
-            activeColor: activeColor,
-            onPressed: onPressed,
-            size: style.iconSize,
-            gap: style.gap,
-          );
-        }
-
-        final leading = doc == null
-            ? const SizedBox.shrink()
-            : Row(
-                key: ValueKey<String>(
-                  'lyrics_toolbar_leading_${doc.videoId}_${doc.source.name}_${unisonLyricsId ?? ''}',
-                ),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: _LyricsSourceChip(
-                      doc: doc,
-                      height: style.iconSize,
-                      iconOnly: !style.chipShowsText,
-                      providerOrder: settings.providerOrder,
-                      disabledProviders: settings.disabledProviders,
-                      canSwitchProvider:
-                          !playerState.isLoadingLyrics &&
-                          doc.source != LyricsProviderType.sample &&
-                          track != null &&
-                          track.isPlayable,
-                      onMenuOpened: _revealLyricsControls,
-                      onSelectProvider: (selected) =>
-                          unawaited(_handleSelectLyricsProvider(selected)),
-                      onOpenOrderSettings: () {
-                        _revealLyricsControls();
-                        unawaited(
-                          showAccountSheet(
-                            context,
-                            openLyricsProviderOrder: true,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  if (hasVotes) ...[
-                    toolIcon(
-                      buttonKey: const Key('lyrics_unison_upvote_btn'),
-                      icon: voteState?.userVote == 1
-                          ? Icons.thumb_up_rounded
-                          : Icons.thumb_up_outlined,
-                      tooltip: voteState?.userVote == 1
-                          ? '高評価を取り消す'
-                          : 'Unison 歌詞を高評価',
-                      active: voteState?.userVote == 1,
-                      activeColor: const Color(0xFF4ADE80),
-                      onPressed: voteState?.isSubmitting == true
-                          ? null
-                          : () {
-                              _revealLyricsControls();
-                              unawaited(
-                                _handleUnisonVote(
-                                  lyricsId: unisonLyricsId,
-                                  vote: 1,
-                                  attribution: doc.attribution,
-                                ),
-                              );
-                            },
-                    ),
-                    toolIcon(
-                      buttonKey: const Key('lyrics_unison_downvote_btn'),
-                      icon: voteState?.userVote == -1
-                          ? Icons.thumb_down_rounded
-                          : Icons.thumb_down_outlined,
-                      tooltip: voteState?.userVote == -1
-                          ? '低評価を取り消す'
-                          : 'Unison 歌詞を低評価',
-                      active: voteState?.userVote == -1,
-                      activeColor: const Color(0xFFF87171),
-                      onPressed: voteState?.isSubmitting == true
-                          ? null
-                          : () {
-                              _revealLyricsControls();
-                              unawaited(
-                                _handleUnisonVote(
-                                  lyricsId: unisonLyricsId,
-                                  vote: -1,
-                                  attribution: doc.attribution,
-                                ),
-                              );
-                            },
-                    ),
-                  ],
-                ],
-              );
-
-        final translateIcon = toolIcon(
-          icon: Icons.translate_rounded,
-          tooltip: '対訳',
-          active: settings.showTranslation,
-          onPressed: () {
-            settingsNotifier.toggleTranslation();
-            unawaited(controller.refreshCurrentLyricsEnhancement());
-          },
-        );
-        final transliterationIcon = toolIcon(
-          icon: Icons.abc_rounded,
-          tooltip: '読み・ローマ字',
-          active: settings.showTransliteration,
-          onPressed: () {
-            settingsNotifier.toggleTransliteration();
-            unawaited(controller.refreshCurrentLyricsEnhancement());
-          },
-        );
-        final lowPowerIcon = toolIcon(
-          icon: Icons.eco_rounded,
-          tooltip: '省電力モード',
-          active: settings.lowPowerMode,
-          onPressed: settingsNotifier.toggleLowPowerMode,
-        );
-        final retryIcon = toolIcon(
-          icon: Icons.refresh_rounded,
-          tooltip: '再取得',
-          active: false,
-          onPressed: playerState.isLoadingLyrics
-              ? null
-              : () => unawaited(controller.retryCurrentLyrics()),
-        );
-
-        final mainRow = Padding(
-          padding: EdgeInsets.fromLTRB(
-            style.horizontalPadding,
-            2,
-            style.horizontalPadding,
-            2,
+  /// 歌詞ページの…シート。旧・丸アイコン群の全機能をここへ集約する。
+  ///
+  /// 切り替え系（プロバイダ切替・投票・対訳・省電力・再取得・
+  /// ダウンロード・高評価）はシート内で閉じず、Consumer 購読で即時
+  /// 反映する。遷移系（プロバイダ順設定・歌詞同期・表示設定）は
+  /// シートを閉じてから開く。有効／無効の条件は旧ツールバーのまま。
+  Future<void> _showLyricsMoreSheet(BuildContext context, YtmTrack track) {
+    return showPlayerMoreSheet(
+      context,
+      title: track.title,
+      subtitle: track.artist,
+      artworkUrl: track.artworkUrl,
+      itemsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final playerState = sheetRef.watch(playerControllerProvider);
+        // シート表示中に曲が変わったら、ダウンロード／高評価などの
+        // 対象も現在の曲へ追従させる（見出しは開いた時点のまま）。
+        final targetTrack = playerState.currentTrack ?? track;
+        final settings = sheetRef.watch(lyricsSettingsProvider);
+        final unisonState = sheetRef.watch(unisonCommunityProvider);
+        final controller = sheetRef.read(playerControllerProvider.notifier);
+        final settingsNotifier = sheetRef.read(lyricsSettingsProvider.notifier);
+        final outcome = playerState.lyricsOutcome;
+        final doc =
+            (playerState.isLoadingLyrics ||
+                outcome == null ||
+                outcome.document.syncLevel == LyricsSyncLevel.none ||
+                outcome.document.lines.isEmpty)
+            ? null
+            : outcome.document;
+        final unisonLyricsId = doc?.source == LyricsProviderType.unison
+            ? doc?.attribution?.unisonLyricsId
+            : null;
+        final voteState = unisonLyricsId != null
+            ? unisonState.voteStateFor(
+                unisonLyricsId,
+                attribution: doc?.attribution,
+              )
+            : null;
+        final hasVotes = doc != null && unisonLyricsId != null;
+        final canSwitchProvider =
+            doc != null &&
+            !playerState.isLoadingLyrics &&
+            doc.source != LyricsProviderType.sample &&
+            targetTrack.isPlayable;
+        final supported = supportedLyricsProviders();
+        final isDownloaded = sheetRef.watch(
+          downloadControllerProvider.select(
+            (s) => s.isDownloaded(targetTrack.videoId),
           ),
-          child: SizedBox(
-            height: style.iconSize,
-            child: Row(
-              children: [
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: AppMotion.medium,
-                    switchInCurve: AppMotion.standard,
-                    switchOutCurve: AppMotion.standard,
-                    layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.centerLeft,
-                      children: [...previous, ?current],
-                    ),
-                    child: leading,
-                  ),
-                ),
-                if (doc != null) ...[
-                  translateIcon,
-                  transliterationIcon,
-                  if (!useOverflow) ...[lowPowerIcon, retryIcon],
-                ],
-                if (useOverflow)
-                  _LyricsToolbarMoreButton(
-                    expanded: expanded,
-                    size: style.iconSize,
-                    gap: style.gap,
-                    onPressed: _toggleLyricsToolbarExpanded,
-                  ),
-              ],
+        );
+        final downloadTask = sheetRef.watch(
+          downloadControllerProvider.select(
+            (s) => s.taskFor(targetTrack.videoId),
+          ),
+        );
+        final isDownloading =
+            downloadTask != null &&
+            (downloadTask.status == DownloadTaskStatus.queued ||
+                downloadTask.status == DownloadTaskStatus.downloading);
+
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_source'),
+            icon: doc?.syncLevel == LyricsSyncLevel.syllable
+                ? Icons.graphic_eq_rounded
+                : Icons.subtitles_rounded,
+            label: l10n.playerLyricsSource,
+            subtitle: doc == null
+                ? (playerState.isLoadingLyrics
+                      ? l10n.playerLyricsSourceLoading
+                      : l10n.playerLyricsSourceNone)
+                : '${doc.source.displayName}・${doc.syncLevel.label}',
+            // ソースは表示専用（押しても何も起きない項目にしない）。
+            enabled: false,
+            closeOnTap: false,
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_provider_auto'),
+            icon: Icons.auto_awesome_rounded,
+            label: l10n.playerLyricsProviderAuto,
+            enabled: canSwitchProvider,
+            closeOnTap: false,
+            onTap: () => unawaited(_handleSelectLyricsProvider(null)),
+          ),
+          for (final provider in settings.providerOrder)
+            if (supported.contains(provider))
+              PlayerMoreSheetItem(
+                key: Key('lyrics_more_provider_${provider.name}'),
+                icon: Icons.subtitles_rounded,
+                label: provider.displayName,
+                trailingText: settings.disabledProviders.contains(provider)
+                    ? l10n.playerLyricsProviderOff
+                    : null,
+                selected: doc?.source == provider,
+                enabled: canSwitchProvider,
+                closeOnTap: false,
+                onTap: () => unawaited(_handleSelectLyricsProvider(provider)),
+              ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_provider_order'),
+            icon: Icons.tune_rounded,
+            label: l10n.playerLyricsProviderOrder,
+            onTap: () =>
+                showAccountSheet(context, openLyricsProviderOrder: true),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_unison_upvote'),
+            icon: voteState?.userVote == 1
+                ? Icons.thumb_up_rounded
+                : Icons.thumb_up_outlined,
+            label: voteState?.userVote == 1
+                ? l10n.playerLyricsVoteUpCancel
+                : l10n.playerLyricsVoteUp,
+            selected: voteState?.userVote == 1,
+            enabled: hasVotes && voteState?.isSubmitting != true,
+            closeOnTap: false,
+            onTap: () => unawaited(
+              _handleUnisonVote(
+                lyricsId: unisonLyricsId!,
+                vote: 1,
+                attribution: doc?.attribution,
+              ),
             ),
           ),
-        );
-
-        if (!useOverflow) {
-          return KeyedSubtree(
-            key: const Key('lyrics_icon_toolbar'),
-            child: mainRow,
-          );
-        }
-
-        // 「…」で開く 2 段目（省電力・再取得・ダウンロード・いいね・歌詞設定）
-        final overflowRow = Padding(
-          padding: EdgeInsets.fromLTRB(
-            style.horizontalPadding,
-            4,
-            style.horizontalPadding,
-            2,
-          ),
-          child: SizedBox(
-            key: const Key('lyrics_toolbar_more_row'),
-            height: style.iconSize,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (doc != null) ...[lowPowerIcon, retryIcon],
-                SizedBox(width: style.gap),
-                _buildPlayerDownloadButton(
-                  context,
-                  track,
-                  frostedCircle: true,
-                  circleSize: style.iconSize,
-                  buttonKey: const Key('lyrics_download_btn'),
-                ),
-                SizedBox(width: style.gap),
-                _buildLikeButton(
-                  playerState,
-                  controller,
-                  track,
-                  frostedCircle: true,
-                  circleSize: style.iconSize,
-                ),
-                SizedBox(width: style.gap),
-                _buildLyricsSettingsCircleButton(context, style.iconSize),
-              ],
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_unison_downvote'),
+            icon: voteState?.userVote == -1
+                ? Icons.thumb_down_rounded
+                : Icons.thumb_down_outlined,
+            label: voteState?.userVote == -1
+                ? l10n.playerLyricsVoteDownCancel
+                : l10n.playerLyricsVoteDown,
+            selected: voteState?.userVote == -1,
+            enabled: hasVotes && voteState?.isSubmitting != true,
+            closeOnTap: false,
+            onTap: () => unawaited(
+              _handleUnisonVote(
+                lyricsId: unisonLyricsId!,
+                vote: -1,
+                attribution: doc?.attribution,
+              ),
             ),
           ),
-        );
-
-        return Column(
-          key: const Key('lyrics_icon_toolbar'),
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            mainRow,
-            // 開閉は高さ・透明度・位置を同じ値で補間する（閉じている間は押せない）
-            TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: expanded ? 1.0 : 0.0),
-              duration: AppMotion.medium,
-              curve: AppMotion.standard,
-              child: overflowRow,
-              builder: (context, t, child) {
-                return IgnorePointer(
-                  ignoring: t < 0.5,
-                  child: ExcludeSemantics(
-                    excluding: t < 0.5,
-                    child: ClipRect(
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        heightFactor: t,
-                        child: Opacity(
-                          opacity: t,
-                          child: Transform.translate(
-                            offset: Offset(0, -10.0 * (1.0 - t)),
-                            child: child,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_translation'),
+            icon: Icons.translate_rounded,
+            label: l10n.playerLyricsTranslation,
+            toggleValue: settings.showTranslation,
+            enabled: doc != null,
+            closeOnTap: false,
+            onTap: () {
+              settingsNotifier.toggleTranslation();
+              unawaited(controller.refreshCurrentLyricsEnhancement());
+            },
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_low_power'),
+            icon: Icons.eco_rounded,
+            label: l10n.playerLyricsLowPower,
+            toggleValue: settings.lowPowerMode,
+            enabled: doc != null,
+            closeOnTap: false,
+            onTap: settingsNotifier.toggleLowPowerMode,
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_retry'),
+            icon: Icons.refresh_rounded,
+            label: l10n.playerLyricsRetry,
+            enabled: doc != null && !playerState.isLoadingLyrics,
+            closeOnTap: false,
+            onTap: () => unawaited(controller.retryCurrentLyrics()),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_download'),
+            icon: isDownloaded
+                ? Icons.download_done_rounded
+                : Icons.download_rounded,
+            label: isDownloaded
+                ? l10n.menuRemoveDownload
+                : isDownloading
+                ? l10n.menuCancelDownload
+                : l10n.menuDownload,
+            trailingText: isDownloading && downloadTask.progress > 0.02
+                ? '${(downloadTask.progress * 100).round()}%'
+                : null,
+            selected: isDownloaded,
+            enabled: targetTrack.isPlayable,
+            closeOnTap: false,
+            onTap: () => _toggleDownload(
+              targetTrack,
+              isDownloaded: isDownloaded,
+              isDownloading: isDownloading,
             ),
-          ],
-        );
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_like'),
+            icon: playerState.isCurrentLiked
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: playerState.isCurrentLiked ? l10n.menuUnlike : l10n.menuLike,
+            selected: playerState.isCurrentLiked,
+            closeOnTap: false,
+            onTap: () => unawaited(controller.toggleLike(targetTrack)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_lyrics_settings'),
+            icon: Icons.tune_rounded,
+            label: l10n.playerMoreLyricsSettings,
+            onTap: () => _showOffsetSheet(context),
+          ),
+        ];
       },
     );
   }
 
-  void _toggleLyricsToolbarExpanded() {
-    setState(() => _lyricsToolbarExpanded = !_lyricsToolbarExpanded);
-    _revealLyricsControls();
-  }
-
+  /// 下部の歌詞／キュー／おすすめ。シート内タブと同じ状態を持ち、
+  /// 歌詞は全展開、キュー／おすすめは半分（ワイドは全展開）で開く。
   Widget _buildBottomActionBar(PlayerOverlayController overlay) {
-    final speed = ref.watch(playbackSpeedProvider);
-    final hasCustomSpeed =
-        (speed - PlaybackSpeedNotifier.defaultSpeed).abs() > 0.001;
     return AnimatedBuilder(
       animation: _drawerController,
       builder: (context, _) {
-        final isQueueOpen =
-            _drawerController.value > 0.25 && _drawerTabIndex == 0;
-        final isRelatedOpen =
-            _drawerController.value > 0.25 && _drawerTabIndex == 1;
-
+        final drawerOpen = _drawerController.value > 0.25;
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             _BottomActionIcon(
               buttonKey: const Key('player_lyrics_toggle_btn'),
-              icon: overlay.showLyrics
+              icon: drawerOpen && _drawerTabIndex == _pageLyrics
                   ? Icons.lyrics_rounded
                   : Icons.lyrics_outlined,
               tooltip: context.l10n.playerTabLyrics,
-              active: overlay.showLyrics,
-              onPressed: overlay.toggleLyrics,
+              active: drawerOpen && _drawerTabIndex == _pageLyrics,
+              onPressed: () => _selectDrawerTab(_pageLyrics),
             ),
             _BottomActionIcon(
               buttonKey: const Key('player_queue_btn'),
               icon: Icons.queue_music_rounded,
               tooltip: context.l10n.playerTabUpNext,
-              active: isQueueOpen,
-              onPressed: () => _requestDrawer(0),
+              active: drawerOpen && _drawerTabIndex == _pageQueue,
+              onPressed: () => _selectDrawerTab(_pageQueue),
             ),
             _BottomActionIcon(
               buttonKey: const Key('player_related_btn'),
               icon: Icons.auto_awesome_rounded,
               tooltip: context.l10n.playerTabRelated,
-              active: isRelatedOpen,
-              onPressed: () => _requestDrawer(1),
-            ),
-            Tooltip(
-              message:
-                  '${context.l10n.settingsPlaybackSpeedTitle} (${formatPlaybackSpeed(speed)})',
-              child: SizedBox(
-                height: 36,
-                child: InkResponse(
-                  key: const Key('player_speed_btn'),
-                  onTap: () => unawaited(showPlaybackSpeedSheet(context)),
-                  radius: 22,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: hasCustomSpeed
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                formatPlaybackSpeed(speed),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            )
-                          : Icon(
-                              Icons.speed_rounded,
-                              size: 24,
-                              color: Colors.white.withValues(alpha: 0.62),
-                            ),
-                    ),
-                  ),
-                ),
-              ),
+              active: drawerOpen && _drawerTabIndex == _pageRelated,
+              onPressed: () => _selectDrawerTab(_pageRelated),
             ),
           ],
         );
@@ -4530,6 +3422,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  /// ワイド表示のキューシート（peek／full の 2 段階）。
+  ///
+  /// 歌詞ページではスクリムとガラス背景を出さず、背後のアンビエント
+  /// 背景とアートワークがそのまま見える形にする。
   Widget _buildQueueRelatedOverlay(
     BuildContext context, {
     required Size viewportSize,
@@ -4545,7 +3441,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       return const SizedBox.shrink();
     }
     return AnimatedBuilder(
-      animation: _drawerController,
+      animation: Listenable.merge([_drawerController, _drawerPageController]),
       builder: (context, _) {
         final v = _drawerController.value.clamp(0.0, 1.0);
         if (v <= 0.005) {
@@ -4553,17 +3449,40 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         }
 
         final controller = ref.read(playerControllerProvider.notifier);
-        final fullTop = safePadding.top + 64.0;
+        final fullTop = safePadding.top + QueueMiniBar.height;
         final sheetTop = lerpDouble(viewportSize.height, fullTop, v)!;
         final sheetOffsetY = sheetTop - fullTop;
         final extraBottomInset = sheetOffsetY.clamp(0.0, viewportSize.height);
-        final scrimAlpha = 0.58 * v;
+        final glassFactor = _drawerGlassFactor();
+        final scrimAlpha = 0.58 * v * glassFactor;
         final fullMiniOpacity = ((v - 0.45) / 0.55).clamp(0.0, 1.0);
 
-        final fullMiniBar = GestureDetector(
+        final fullMiniBar = QueueMiniBar(
           key: const Key('queue_full_mini_bar'),
-          behavior: HitTestBehavior.opaque,
+          track: track,
+          isPlaying: playerState.isPlaying,
+          isLoading: playerState.isLoadingStream,
+          durationMs: playerState.durationMs,
+          positionNotifier: ref.watch(playerPositionNotifierProvider),
+          likeButton: _buildLikeButton(
+            playerState,
+            controller,
+            track,
+            buttonKey: const Key('queue_mini_like_btn'),
+          ),
+          artwork: _buildAnimatedArtwork(
+            keyPrefix: 'drawer_art',
+            track: track,
+            size: 40,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          swipeKey: const Key('wide_queue_mini_bar_swipe'),
+          swipeOffset: _wideQueueSwipe,
+          onSwipe: _handleTrackSwipe,
+          willChangeTrack: _willTrackSwipeChangeTrack,
           onTap: _closeDrawer,
+          onTogglePlayPause: () => unawaited(controller.togglePlayPause()),
+          onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
           onVerticalDragStart: (_) => _beginDrawerDrag(isWide: true),
           onVerticalDragUpdate: (details) =>
               _updateDrawerDrag(details.delta.dy, drawerTravel, isWide: true),
@@ -4574,112 +3493,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ),
           onVerticalDragCancel: () =>
               _endDrawerDrag(0.0, drawerTravel, isWide: true),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                Expanded(
-                  child: HorizontalTrackSwipe(
-                    key: const Key('wide_queue_mini_bar_swipe'),
-                    offset: _wideQueueSwipe,
-                    onSwipe: _handleTrackSwipe,
-                    willChangeTrack: _willTrackSwipeChangeTrack,
-                    child: Row(
-                      children: [
-                        _buildAnimatedArtwork(
-                          keyPrefix: 'drawer_art',
-                          track: track,
-                          size: 40,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SmoothContentSwitcher(
-                            duration: const Duration(milliseconds: 220),
-                            beginOffset: const Offset(0.05, 0),
-                            alignment: Alignment.centerLeft,
-                            child: Column(
-                              key: ValueKey<String>(
-                                'drawer_meta_${track.videoId}:${track.title}',
-                              ),
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                Text(
-                                  track.artist.isEmpty
-                                      ? 'YouTube Music'
-                                      : track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white.withValues(alpha: 0.7),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                TactileScaleTap(
-                  pressedScale: 0.90,
-                  child: IconButton(
-                    tooltip: playerState.isPlaying ? '一時停止' : '再生',
-                    onPressed: () => unawaited(controller.togglePlayPause()),
-                    icon: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 160),
-                      switchInCurve: AppMotion.standard,
-                      switchOutCurve: const Threshold(1.0),
-                      transitionBuilder: (child, animation) {
-                        return FadeTransition(
-                          opacity: animation,
-                          child: ScaleTransition(
-                            scale: Tween<double>(
-                              begin: 0.78,
-                              end: 1.0,
-                            ).animate(animation),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: Icon(
-                        playerState.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        key: ValueKey<bool>(playerState.isPlaying),
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-                TactileScaleTap(
-                  pressedScale: 0.90,
-                  child: IconButton(
-                    tooltip: '次の曲',
-                    onPressed: () => unawaited(controller.skipToNext()),
-                    icon: const Icon(
-                      Icons.skip_next_rounded,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
         );
 
         // 条件付きの子（ミニバー）の出入りで後続の要素が作り直されると、
@@ -4688,22 +3501,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         return Stack(
           fit: StackFit.expand,
           children: [
-            Positioned.fill(
-              key: const ValueKey('wide_drawer_scrim'),
-              child: GestureDetector(
-                onTap: _closeDrawer,
-                child: ColoredBox(
-                  color: Colors.black.withValues(alpha: scrimAlpha),
+            if (scrimAlpha > 0.003)
+              Positioned.fill(
+                key: const ValueKey('wide_drawer_scrim'),
+                child: GestureDetector(
+                  onTap: _closeDrawer,
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: scrimAlpha),
+                  ),
                 ),
               ),
-            ),
             if (fullMiniOpacity > 0.01)
               Positioned(
                 key: const ValueKey('wide_drawer_full_mini'),
                 left: 0,
                 right: 0,
                 top: safePadding.top,
-                height: 60,
+                height: QueueMiniBar.height,
                 child: IgnorePointer(
                   ignoring: fullMiniOpacity < 0.25,
                   child: Opacity(opacity: fullMiniOpacity, child: fullMiniBar),
@@ -4717,17 +3531,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               bottom: 0,
               child: Transform.translate(
                 offset: Offset(0, sheetOffsetY),
-                child: FrostedGlassSurface(
-                  key: const Key('queue_glass_sheet'),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(26),
-                  ),
-                  blurSigma: 26,
-                  tintColor: const Color(0xFF101018)
-                      .withValues(alpha: settings.lowPowerMode ? 0.90 : 0.62),
-                  borderColor: Colors.white.withValues(alpha: 0.16),
-                  lowPowerMode: settings.lowPowerMode,
+                child: _buildDrawerSheetSurface(
+                  surfaceKey: const Key('queue_sheet_container'),
+                  settings: settings,
+                  glassFactor: glassFactor,
+                  tintAlpha: settings.lowPowerMode ? 0.90 : 0.62,
+                  borderAlpha: 0.16,
                   enableBlur: v >= 0.48 && !settings.lowPowerMode,
+                  showShadow: true,
                   child: Column(
                     children: [
                       GestureDetector(
@@ -4767,43 +3578,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   ),
                                   child: Row(
                                     children: [
-                                      _BottomActionIcon(
-                                        buttonKey: const Key(
-                                          'drawer_tab_lyrics_btn',
-                                        ),
-                                        icon: Icons.lyrics_outlined,
-                                        tooltip: context.l10n.playerTabLyrics,
-                                        active: false,
-                                        onPressed: _requestLyricsFromDrawer,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      _BottomActionIcon(
-                                        buttonKey: const Key(
-                                          'drawer_tab_queue_btn',
-                                        ),
-                                        icon: Icons.queue_music_rounded,
-                                        tooltip: context.l10n.playerTabUpNext,
-                                        active: _drawerTabIndex == 0,
-                                        onPressed: () => _selectDrawerTab(0),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      _BottomActionIcon(
-                                        buttonKey: const Key(
-                                          'drawer_tab_related_btn',
-                                        ),
-                                        icon: Icons.auto_awesome_rounded,
-                                        tooltip: context.l10n.playerTabRelated,
-                                        active: _drawerTabIndex == 1,
-                                        onPressed: () => _selectDrawerTab(1),
-                                      ),
+                                      _buildDrawerTabs(),
                                       const Spacer(),
-                                      IconButton(
-                                        tooltip: context.l10n.commonClose,
-                                        onPressed: _closeDrawer,
-                                        icon: const Icon(
-                                          Icons.keyboard_arrow_down_rounded,
-                                          color: Colors.white,
-                                        ),
+                                      ..._buildDrawerHeaderActions(
+                                        context,
+                                        playerState,
+                                        settings,
                                       ),
                                     ],
                                   ),
@@ -4813,28 +3593,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           ),
                         ),
                       ),
-                      const Divider(height: 1, color: Colors.white12),
+                      Divider(
+                        height: 1,
+                        color: Colors.white.withValues(
+                          alpha: 0.12 * glassFactor,
+                        ),
+                      ),
                       Expanded(
-                        child: PageView(
-                          controller: _drawerPageController,
-                          onPageChanged: (idx) {
-                            if (_isSyncingDrawerPage) return;
-                            setState(() => _drawerTabIndex = idx);
-                          },
-                          children: [
-                            _buildQueueList(
-                              context,
-                              playerState,
-                              safePadding: safePadding,
-                              extraBottomInset: extraBottomInset,
-                            ),
-                            _buildRelatedList(
-                              context,
-                              playerState,
-                              safePadding: safePadding,
-                              extraBottomInset: extraBottomInset,
-                            ),
-                          ],
+                        child: _buildDrawerPageView(
+                          context: context,
+                          playerState: playerState,
+                          settings: settings,
+                          safePadding: safePadding,
+                          extraBottomInset: extraBottomInset,
+                          v: v,
                         ),
                       ),
                     ],
@@ -5100,9 +3872,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final displayPosMs = hasDuration
             ? sliderVal.round()
             : (posMs < 0 ? 0 : posMs);
-        final progress = hasDuration
-            ? (sliderVal / maxMs).clamp(0.0, 1.0)
-            : 0.0;
+        final progress = scrubRatioForPosition(
+          positionMs: sliderVal.round(),
+          durationMs: durationMs,
+        );
         final remainingText = hasDuration
             ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
             : '0:00';
@@ -5120,28 +3893,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           onScrubStart: (ratio) {
             if (!hasDuration) return;
             _isDraggingScrub = true;
-            setState(() => _draggingSliderMs = ratio * maxMs);
-            _syncLyricsAutoFadeRule();
+            setState(
+              () => _draggingSliderMs = scrubSeekMsForRatio(
+                ratio,
+                durationMs,
+              ).toDouble(),
+            );
           },
           onScrubUpdate: (ratio) {
             if (!hasDuration) return;
-            setState(() => _draggingSliderMs = ratio * maxMs);
+            setState(
+              () => _draggingSliderMs = scrubSeekMsForRatio(
+                ratio,
+                durationMs,
+              ).toDouble(),
+            );
           },
           onScrubEnd: (ratio) {
             if (!hasDuration) return;
-            final targetMs = (_draggingSliderMs ?? (ratio * maxMs))
-                .clamp(0.0, maxMs)
-                .round();
+            final targetMs =
+                _draggingSliderMs?.round() ??
+                scrubSeekMsForRatio(ratio, durationMs);
             _isDraggingScrub = false;
             setState(() => _draggingSliderMs = null);
             unawaited(controller.seekToMs(targetMs));
-            _syncLyricsAutoFadeRule(forceRestart: true);
           },
           onScrubCancel: () {
             if (_isDraggingScrub) return;
             if (_draggingSliderMs != null) {
               setState(() => _draggingSliderMs = null);
-              _syncLyricsAutoFadeRule(forceRestart: true);
             }
           },
         );
@@ -5153,7 +3933,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState, {
     bool compact = false,
-    bool appleLyricsStyle = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final showLoading = playerState.isLoadingStream && !playerState.isPlaying;
@@ -5194,64 +3973,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 size: iconSize,
                 color: color,
               ),
-      );
-    }
-
-    if (appleLyricsStyle) {
-      return Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 296),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              SizedBox(
-                width: 52,
-                height: 52,
-                child: IconButton(
-                  tooltip: '前の曲',
-                  padding: EdgeInsets.zero,
-                  onPressed: () => unawaited(controller.skipToPrevious()),
-                  icon: const Icon(
-                    Icons.skip_previous_rounded,
-                    size: 40,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              TactileScaleTap(
-                pressedScale: 0.90,
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    tooltip: playerState.isPlaying ? '一時停止' : '再生',
-                    onPressed: () => unawaited(controller.togglePlayPause()),
-                    icon: buildPlayPauseSwitcher(
-                      iconSize: 52,
-                      spinnerSize: 30,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 52,
-                height: 52,
-                child: IconButton(
-                  tooltip: '次の曲',
-                  padding: EdgeInsets.zero,
-                  onPressed: () => unawaited(controller.skipToNext()),
-                  icon: const Icon(
-                    Icons.skip_next_rounded,
-                    size: 40,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       );
     }
 
@@ -5347,18 +4068,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       volume: volume,
       isDragging: _isDraggingVolume,
       onToggleMute: () {
-        _extendLyricsControlsIfVisible();
         unawaited(controller.toggleMute());
       },
       onStepUp: () {
-        _extendLyricsControlsIfVisible();
         final latest =
             (_draggingVolume ?? ref.read(playerControllerProvider).volume)
                 .clamp(0.0, 1.0);
         unawaited(controller.setVolume((latest + 0.1).clamp(0.0, 1.0)));
       },
       onStepByWheel: (delta) {
-        _extendLyricsControlsIfVisible();
         final latest =
             (_draggingVolume ?? ref.read(playerControllerProvider).volume)
                 .clamp(0.0, 1.0);
@@ -5370,7 +4088,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           _isDraggingVolume = true;
           _draggingVolume = clamped;
         });
-        _syncLyricsAutoFadeRule();
         unawaited(controller.setVolume(clamped, persist: false));
       },
       onVolumeUpdate: (next) {
@@ -5388,14 +4105,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           _draggingVolume = null;
         });
         unawaited(controller.setVolume(clamped, persist: true));
-        _syncLyricsAutoFadeRule(forceRestart: true);
       },
       onTapCancel: () {
         setState(() {
           _isDraggingVolume = false;
           _draggingVolume = null;
         });
-        _syncLyricsAutoFadeRule(forceRestart: true);
       },
       onVolumeCancel: () {
         final last = _draggingVolume;
@@ -5406,7 +4121,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         if (last != null) {
           unawaited(controller.setVolume(last, persist: true));
         }
-        _syncLyricsAutoFadeRule(forceRestart: true);
       },
     );
   }
@@ -5509,11 +4223,6 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
   final double timeLabelsHeightFactor;
   final double barRadius;
 
-  double _ratioFromDx(double dx, double width) {
-    if (width <= 0) return 0.0;
-    return (dx / width).clamp(0.0, 1.0);
-  }
-
   @override
   Widget build(BuildContext context) {
     final trackHeight = isScrubbing ? 10.0 : 5.5;
@@ -5533,18 +4242,37 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: enabled
-                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubStart(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onTapUp: enabled
-                  ? (d) => onScrubEnd(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubEnd(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onTapCancel: enabled ? onScrubCancel : null,
               onHorizontalDragStart: enabled
-                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubStart(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onHorizontalDragUpdate: enabled
-                  ? (d) =>
-                        onScrubUpdate(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubUpdate(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onHorizontalDragEnd: enabled ? (_) => onScrubEnd(progress) : null,
               onHorizontalDragCancel: enabled ? onScrubCancel : null,
@@ -5935,389 +4663,30 @@ class _BottomActionIcon extends StatelessWidget {
   }
 }
 
-/// 歌詞ツールバーの寸法。横幅が足りないときは段階的に縮める。
+/// キューシートのページ送り物理。
 ///
-/// 1. 出典チップを文字なしにする → 2. 間隔を 4→2px → 3. 余白 18→12px・アイコン 34→30px
-/// 歌詞ツールバーの「…」ボタン。2段目の開閉を切り替える。
-class _LyricsToolbarMoreButton extends StatelessWidget {
-  const _LyricsToolbarMoreButton({
-    required this.expanded,
-    required this.size,
-    required this.gap,
-    required this.onPressed,
-  });
+/// 半分の間（[lockLyrics]）は歌詞ページ（先頭）へ送れず、キュー
+/// ページの手前で止まる。全展開では通常のページ送りになる。
+class _DrawerPagePhysics extends PageScrollPhysics {
+  const _DrawerPagePhysics({required this.lockLyrics, super.parent});
 
-  final bool expanded;
-  final double size;
-  final double gap;
-  final VoidCallback onPressed;
+  final bool lockLyrics;
 
   @override
-  Widget build(BuildContext context) {
-    return _PlayerToolbarIcon(
-      buttonKey: const Key('lyrics_toolbar_more_btn'),
-      icon: expanded
-          ? Icons.keyboard_arrow_up_rounded
-          : Icons.more_horiz_rounded,
-      tooltip: expanded ? '閉じる' : 'その他の操作',
-      active: expanded,
-      onPressed: onPressed,
-      size: size,
-      gap: gap,
+  _DrawerPagePhysics applyTo(ScrollPhysics? ancestor) {
+    return _DrawerPagePhysics(
+      lockLyrics: lockLyrics,
+      parent: buildParent(ancestor),
     );
   }
-}
 
-class _LyricsToolbarStyle {
-  const _LyricsToolbarStyle({
-    required this.horizontalPadding,
-    required this.iconSize,
-    required this.gap,
-    required this.chipShowsText,
-  });
-
-  final double horizontalPadding;
-  final double iconSize;
-  final double gap;
-  final bool chipShowsText;
-
-  /// 文字付き出典チップを出すのに最低限ほしい幅。
-  static const double _chipWithTextMinWidth = 72.0;
-
-  static const List<_LyricsToolbarStyle> _levels = [
-    _LyricsToolbarStyle(
-      horizontalPadding: 18,
-      iconSize: 34,
-      gap: 4,
-      chipShowsText: true,
-    ),
-    _LyricsToolbarStyle(
-      horizontalPadding: 18,
-      iconSize: 34,
-      gap: 4,
-      chipShowsText: false,
-    ),
-    _LyricsToolbarStyle(
-      horizontalPadding: 18,
-      iconSize: 34,
-      gap: 2,
-      chipShowsText: false,
-    ),
-    _LyricsToolbarStyle(
-      horizontalPadding: 12,
-      iconSize: 30,
-      gap: 2,
-      chipShowsText: false,
-    ),
-  ];
-
-  double requiredWidth({required int iconCount, required bool hasSourceChip}) {
-    final chip = !hasSourceChip
-        ? 0.0
-        : (chipShowsText ? _chipWithTextMinWidth : iconSize);
-    return horizontalPadding * 2 + chip + iconCount * (iconSize + gap);
-  }
-
-  static _LyricsToolbarStyle resolve({
-    required double maxWidth,
-    required int iconCount,
-    required bool hasSourceChip,
-  }) {
-    for (final level in _levels) {
-      if (level.requiredWidth(
-            iconCount: iconCount,
-            hasSourceChip: hasSourceChip,
-          ) <=
-          maxWidth) {
-        return level;
-      }
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    if (lockLyrics && value < position.viewportDimension) {
+      // キューページ（1 ページ分）より手前へは進ませない。
+      return value - position.viewportDimension;
     }
-    return _levels.last;
-  }
-}
-
-class _LyricsProviderMenuChoice {
-  const _LyricsProviderMenuChoice.auto()
-    : provider = null,
-      openSettings = false;
-  const _LyricsProviderMenuChoice.provider(this.provider)
-    : openSettings = false;
-  const _LyricsProviderMenuChoice.settings()
-    : provider = null,
-      openSettings = true;
-
-  final LyricsProviderType? provider;
-  final bool openSettings;
-}
-
-/// 歌詞の出典（プロバイダ名・同期レベル）チップ。タップでプロバイダ切替リストを下に表示する。
-class _LyricsSourceChip extends StatelessWidget {
-  const _LyricsSourceChip({
-    required this.doc,
-    required this.height,
-    required this.iconOnly,
-    this.providerOrder = kDefaultLyricsProviderOrder,
-    this.disabledProviders = const {},
-    this.canSwitchProvider = false,
-    this.onMenuOpened,
-    this.onSelectProvider,
-    this.onOpenOrderSettings,
-  });
-
-  final LyricsDocument doc;
-  final double height;
-  final bool iconOnly;
-  final List<LyricsProviderType> providerOrder;
-  final Set<LyricsProviderType> disabledProviders;
-  final bool canSwitchProvider;
-  final VoidCallback? onMenuOpened;
-  final ValueChanged<LyricsProviderType?>? onSelectProvider;
-  final VoidCallback? onOpenOrderSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    // この実行環境で使えないプロバイダ（Web 版の AMLL など）は切替メニューに出さない
-    final supported = supportedLyricsProviders();
-    final icon = Icon(
-      doc.syncLevel == LyricsSyncLevel.syllable
-          ? Icons.graphic_eq_rounded
-          : Icons.subtitles_rounded,
-      size: height * 0.44,
-      color: Colors.white70,
-    );
-    final labelText = doc.source.displayName;
-    final chip = AnimatedContainer(
-      key: const Key('lyrics_source_chip'),
-      duration: AppMotion.fast,
-      curve: AppMotion.standard,
-      height: height,
-      constraints: BoxConstraints(minWidth: height),
-      padding: EdgeInsets.symmetric(
-        horizontal: iconOnly ? 0 : (canSwitchProvider ? 9 : 10),
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      alignment: Alignment.center,
-      child: iconOnly
-          ? icon
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                icon,
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    labelText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: height * 0.36,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white70,
-                    ),
-                  ),
-                ),
-                if (canSwitchProvider) ...[
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: height * 0.44,
-                    color: Colors.white60,
-                  ),
-                ],
-              ],
-            ),
-    );
-
-    if (!canSwitchProvider || onSelectProvider == null) {
-      return Tooltip(message: '$labelText・${doc.syncLevel.label}', child: chip);
-    }
-
-    return PopupMenuButton<_LyricsProviderMenuChoice>(
-      tooltip: '$labelText・${doc.syncLevel.label}（タップで切替）',
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 6),
-      color: const Color(0xFF1C1C26),
-      surfaceTintColor: Colors.transparent,
-      elevation: 10,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-      ),
-      onOpened: onMenuOpened,
-      onSelected: (choice) {
-        if (choice.openSettings) {
-          onOpenOrderSettings?.call();
-          return;
-        }
-        onSelectProvider?.call(choice.provider);
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem<_LyricsProviderMenuChoice>(
-          key: Key('lyrics_provider_menu_auto'),
-          value: _LyricsProviderMenuChoice.auto(),
-          height: 40,
-          child: Row(
-            children: [
-              Icon(Icons.auto_awesome_rounded, size: 16, color: Colors.white70),
-              SizedBox(width: 10),
-              Text(
-                '自動（設定の優先順）',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const PopupMenuDivider(height: 8),
-        for (final provider in providerOrder)
-          if (supported.contains(provider))
-            PopupMenuItem<_LyricsProviderMenuChoice>(
-              key: Key('lyrics_provider_menu_${provider.name}'),
-              value: _LyricsProviderMenuChoice.provider(provider),
-              height: 40,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 18,
-                    child: doc.source == provider
-                        ? const Icon(
-                            Icons.check_rounded,
-                            size: 16,
-                            color: Color(0xFF93C5FD),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      provider.displayName,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: doc.source == provider
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: disabledProviders.contains(provider)
-                            ? Colors.white54
-                            : Colors.white,
-                      ),
-                    ),
-                  ),
-                  if (disabledProviders.contains(provider))
-                    Container(
-                      margin: const EdgeInsets.only(left: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: const Text(
-                        'オフ',
-                        style: TextStyle(fontSize: 10.5, color: Colors.white54),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-        if (onOpenOrderSettings != null) ...[
-          const PopupMenuDivider(height: 8),
-          const PopupMenuItem<_LyricsProviderMenuChoice>(
-            key: Key('lyrics_provider_menu_settings'),
-            value: _LyricsProviderMenuChoice.settings(),
-            height: 40,
-            child: Row(
-              children: [
-                Icon(Icons.tune_rounded, size: 16, color: Colors.white70),
-                SizedBox(width: 10),
-                Text(
-                  '取得順序を設定…',
-                  style: TextStyle(fontSize: 13.5, color: Colors.white70),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-      child: chip,
-    );
-  }
-}
-
-class _PlayerToolbarIcon extends StatelessWidget {
-  const _PlayerToolbarIcon({
-    this.buttonKey,
-    required this.icon,
-    required this.tooltip,
-    required this.active,
-    this.activeColor,
-    required this.onPressed,
-    this.size = 34,
-    this.gap = 4,
-  });
-
-  final Key? buttonKey;
-  final IconData icon;
-  final String tooltip;
-  final bool active;
-  final Color? activeColor;
-  final VoidCallback? onPressed;
-
-  /// 円の直径（ダウンロード・いいね・歌詞設定のフロスト円と揃える）。
-  final double size;
-
-  /// 左隣との間隔。
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tint = activeColor ?? Colors.white;
-    return Padding(
-      padding: EdgeInsets.only(left: gap),
-      child: TactileScaleTap(
-        pressedScale: 0.90,
-        child: AnimatedContainer(
-          duration: AppMotion.fast,
-          curve: AppMotion.standard,
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: active
-                ? tint.withValues(alpha: activeColor != null ? 0.24 : 0.30)
-                : Colors.white.withValues(
-                    alpha: AppGlass.isLiquidGlass ? 0.16 : 0.14,
-                  ),
-            shape: BoxShape.circle,
-            border: AppGlass.isLiquidGlass
-                ? Border.all(
-                    color: Colors.white.withValues(alpha: 0.30),
-                    width: 0.9,
-                  )
-                : null,
-          ),
-          child: IconButton(
-            key: buttonKey,
-            padding: EdgeInsets.zero,
-            constraints: BoxConstraints.tightFor(width: size, height: size),
-            tooltip: tooltip,
-            onPressed: onPressed,
-            icon: Icon(
-              icon,
-              size: size * 0.53,
-              color: active ? tint : Colors.white.withValues(alpha: 0.86),
-            ),
-          ),
-        ),
-      ),
-    );
+    return super.applyBoundaryConditions(position, value);
   }
 }
 

@@ -46,6 +46,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
   final List<String> searchedQueries = [];
@@ -328,6 +329,22 @@ class _WidgetTestLyricsProvider implements LyricsProvider {
   }
 }
 
+class _PendingLyricsProvider implements LyricsProvider {
+  final Completer<LyricsDocument?> completer = Completer<LyricsDocument?>();
+
+  @override
+  LyricsProviderType get type => LyricsProviderType.unison;
+
+  @override
+  String get displayName => 'Unison';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) => completer.future;
+}
+
 class _NoOpWidgetTranslationService extends LyricsTranslationService {
   _NoOpWidgetTranslationService() : super(dio: Dio());
 
@@ -505,20 +522,27 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
   expect(find.byType(LyricsView), findsNothing);
 
-  // 歌詞アイコンで歌詞を表示（Better Lyrics ビュー + アイコンツールバー）
+  // 歌詞アイコンでキューシート全展開の歌詞ページを表示する。
+  // ヘッダー右はローマ字切り替え → …で、対訳・省電力は…シートの中。
   await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-  await _pumpFrames(tester, count: 8);
+  await _pumpFrames(tester, count: 10);
   expect(find.byType(LyricsView), findsOneWidget);
-  expect(find.byTooltip('対訳'), findsOneWidget);
-  expect(find.byTooltip('読み・ローマ字'), findsOneWidget);
-  expect(find.byTooltip('省電力モード'), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_transliteration_btn')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_more_btn')), findsOneWidget);
+  expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
   final lyricsWidget = tester.widget<LyricsView>(find.byType(LyricsView));
   expect(lyricsWidget.document.lines.first.text, 'Racing through neon nights');
   expect(find.text('TestCurator'), findsOneWidget);
-
-  // 歌詞アイコン再タップで通常プレイヤーへ戻す
-  await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+  await tester.tap(find.byKey(const Key('lyrics_more_btn')));
   await _pumpFrames(tester, count: 8);
+  expect(find.byKey(const Key('lyrics_more_translation')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_more_low_power')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+  await _pumpFrames(tester, count: 8);
+
+  // 上部ミニバータップでシートを閉じて通常プレイヤーへ戻す
+  await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+  await _pumpFrames(tester, count: 10);
   expect(find.byType(LyricsView), findsNothing);
 
   // 再生キュー・関連アイコンでドロワーを開き切り替え
@@ -531,8 +555,14 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   await _pumpFrames(tester, count: 8);
   expect(find.text('関連ピックアップ'), findsOneWidget);
 
-  await tester.tap(find.byTooltip('キューを閉じる'));
-  await _pumpFrames(tester, count: 8);
+  // 閉じるボタンは無く、シートヘッダーの下ドラッグで閉じる
+  expect(find.byTooltip('キューを閉じる'), findsNothing);
+  await tester.fling(
+    find.byKey(const Key('drawer_tab_related_btn')),
+    const Offset(0, 320),
+    900,
+  );
+  await _pumpFrames(tester, count: 10);
 
   // 全画面プレイヤーを格納するとミニプレイヤーが常駐する
   await tester.tap(find.byTooltip('閉じる'));
@@ -548,13 +578,13 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
 
   await tester.tap(find.byTooltip('設定・アカウント').last);
   await _pumpFrames(tester, count: 8);
-  expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+  expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
   expect(find.byType(MiniPlayer), findsOneWidget);
 
-  // アカウントシートを閉じてから、ミニプレイヤーをタップで再び全画面展開
+  // 設定シートを閉じてから、ミニプレイヤーをタップで再び全画面展開
   await tester.tap(find.byKey(const Key('account_sheet_close_btn')));
   await _pumpFrames(tester, count: 8);
-  expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+  expect(find.byKey(const Key('settings_top_page')), findsNothing);
   await tester.tap(find.byType(MiniPlayer));
   await _pumpFrames(tester, count: 10);
   expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
@@ -692,8 +722,12 @@ void main() {
       await tester.fling(artworkPager, const Offset(0, -280), 900);
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('drawer_tab_queue_btn')), findsOneWidget);
-      await tester.tap(find.byTooltip('キューを閉じる'));
-      await _pumpFrames(tester, count: 8);
+      await tester.fling(
+        find.byKey(const Key('drawer_tab_queue_btn')),
+        const Offset(0, 320),
+        900,
+      );
+      await _pumpFrames(tester, count: 10);
 
       // 下スワイプでミニプレイヤーへ収納
       await tester.fling(artworkPager, const Offset(0, 340), 900);
@@ -734,10 +768,8 @@ void main() {
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
 
-      // アカウント → 設定 → 歌詞と対訳
-      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('account_settings_tile')));
-      await _pumpFrames(tester, count: 8);
+      // 設定トップ → 歌詞と対訳
+      expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
       await tester.tap(find.byKey(const Key('settings_category_lyrics')));
       await _pumpFrames(tester, count: 8);
       expect(find.text('自動翻訳を有効化'), findsNothing);
@@ -833,7 +865,9 @@ void main() {
     await _pumpFrames(tester, count: 10);
     expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
 
-    await tester.tap(find.byTooltip('歌詞設定'));
+    await tester.tap(find.byKey(const Key('player_more_btn')));
+    await _pumpFrames(tester, count: 6);
+    await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
     await _pumpFrames(tester, count: 6);
 
     expect(find.text('歌詞同期・表示設定'), findsOneWidget);
@@ -879,6 +913,9 @@ void main() {
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
 
+      // ログイン操作はアカウント画面側にある
+      await tester.tap(find.byKey(const Key('settings_account_card')));
+      await _pumpFrames(tester, count: 8);
       await tester.tap(find.text('Google でログイン'));
       await _pumpFrames(tester, count: 8);
 
@@ -901,7 +938,7 @@ void main() {
   Future<void> exerciseFusedUiFlow(
     WidgetTester tester, {
     required Size viewport,
-    required bool expectLyricsAutoFade,
+    required bool expectLyricsPage,
   }) async {
     tester.view.physicalSize = viewport;
     tester.view.devicePixelRatio = 1.0;
@@ -955,7 +992,7 @@ void main() {
     expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byKey(const Key('queue_glass_sheet')),
+        of: find.byKey(const Key('queue_sheet_container')),
         matching: find.text('Dawn Horizon'),
       ),
       findsOneWidget,
@@ -965,7 +1002,7 @@ void main() {
     // キューからは消え、自動再生（初期値オン）の関連曲として薄く並ぶ
     expect(
       find.descendant(
-        of: find.byKey(const Key('queue_glass_sheet')),
+        of: find.byKey(const Key('queue_sheet_container')),
         matching: find.text('Dawn Horizon'),
       ),
       findsOneWidget,
@@ -978,29 +1015,31 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const Key('queue_autoplay_switch')), findsOneWidget);
-    await tester.tap(find.byTooltip('キューを閉じる'));
-    await _pumpFrames(tester, count: 8);
+    await tester.fling(
+      find.byKey(const Key('drawer_tab_queue_btn')),
+      const Offset(0, 320),
+      900,
+    );
+    await _pumpFrames(tester, count: 10);
 
-    // モバイル時: 歌詞表示モードで無操作 4 秒自動フェードアウト & タップ復帰
-    if (expectLyricsAutoFade) {
+    // モバイル時: 歌詞ページは全展開シートで、浮遊操作は無く
+    // 無操作でもミニバーが消えない
+    if (expectLyricsPage) {
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
-      final controlsFinder = find.byKey(const Key('lyrics_floating_controls'));
-      expect(controlsFinder, findsOneWidget);
-      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 1.0);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_floating_controls')), findsNothing);
 
       await tester.pump(const Duration(seconds: 4));
       await _pumpFrames(tester, count: 6);
-      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 0.0);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
 
-      await tester.tap(find.byType(LyricsView));
-      await _pumpFrames(tester, count: 6);
-      expect(tester.widget<AnimatedOpacity>(controlsFinder).opacity, 1.0);
-
-      // 歌詞表示中は下矢印（閉じる）を出さない。歌詞を閉じてから格納する
-      expect(find.byTooltip('閉じる'), findsNothing);
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      // 歌詞表示中はシート下の閉じるボタンに触れない。ミニバーで閉じてから格納する
+      expect(find.byTooltip('閉じる').hitTestable(), findsNothing);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsNothing);
     }
 
@@ -1035,12 +1074,12 @@ void main() {
   }
 
   testWidgets(
-    'fused Apple x YTM UI works cleanly with lyrics auto-fade at mobile 390x844',
+    'fused Apple x YTM UI works cleanly with lyrics page at mobile 390x844',
     (tester) async {
       await exerciseFusedUiFlow(
         tester,
         viewport: const Size(390, 844),
-        expectLyricsAutoFade: true,
+        expectLyricsPage: true,
       );
     },
   );
@@ -1051,13 +1090,13 @@ void main() {
       await exerciseFusedUiFlow(
         tester,
         viewport: const Size(800, 600),
-        expectLyricsAutoFade: false,
+        expectLyricsPage: false,
       );
     },
   );
 
   testWidgets(
-    'player_related_btn opens related page on first tap and lyrics toggle unmounts LyricsView',
+    'player_related_btn opens related page on first tap and lyrics page unmounts on close',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -1076,28 +1115,32 @@ void main() {
       expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
       expect(find.byType(LyricsView), findsNothing);
 
-      // 関連ボタン初回タップで直接 関連ピックアップ（Page 1）が開くこと
+      // 関連ボタン初回タップで直接 関連ピックアップ（Page 2）が開くこと
       await tester.tap(find.byKey(const Key('player_related_btn')));
       await _pumpFrames(tester, count: 8);
       expect(find.text('関連ピックアップ'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('キューを閉じる'));
-      await _pumpFrames(tester, count: 8);
+      await tester.fling(
+        find.byKey(const Key('drawer_tab_related_btn')),
+        const Offset(0, 320),
+        900,
+      );
+      await _pumpFrames(tester, count: 10);
 
-      // 歌詞モード切替と再トグル時のアンマウント確認
+      // 歌詞ページを開き、ミニバータップで閉じるとアンマウントされる
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'artwork pager keeps swiped track after lyrics toggle and home track tap always opens artwork mode',
+    'artwork pager keeps swiped track after lyrics page and home track tap always opens artwork mode',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -1120,29 +1163,30 @@ void main() {
       await _pumpFrames(tester, count: 10);
       expect(find.text('Dawn Horizon'), findsWidgets);
 
-      // 歌詞ON -> 歌詞OFF 後も PageView は 2曲目（index 1）を指し続ける
+      // 歌詞ページを開いて閉じた後も PageView は 2曲目（index 1）を指し続ける
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsNothing);
       final restoredPager = tester.widget<PageView>(pagerFinder);
       expect(restoredPager.controller?.page?.round(), 1);
 
-      // 歌詞ON状態のままホームへ閉じ、別曲タップ時はジャケット画面（歌詞OFF）で開く
+      // 歌詞ページのままホームへ閉じ、別曲タップ時はジャケット画面で開く
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsOneWidget);
 
-      // 歌詞表示中は下矢印が無いので、下スワイプでメインへ戻ってから閉じる
-      expect(find.byTooltip('閉じる'), findsNothing);
+      // 歌詞表示中はシート下の閉じるボタンに触れないので、
+      // ミニバーの大きい下ドラッグでシートを閉じてから格納する
+      expect(find.byTooltip('閉じる').hitTestable(), findsNothing);
       await tester.dragFrom(
-        tester.getCenter(find.byKey(const Key('lyrics_compact_header_exit'))),
+        tester.getCenter(find.byKey(const Key('queue_full_mini_bar'))),
         const Offset(0, 360),
       );
-      await _pumpFrames(tester, count: 10);
+      await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsNothing);
       await tester.tap(find.byTooltip('閉じる'));
       await _pumpFrames(tester, count: 10);
@@ -1154,109 +1198,108 @@ void main() {
     },
   );
 
+  testWidgets('iPhone safe-area lyrics sheet extends to physical bottom edge, '
+      'small pull snaps back and large pull closes to peek', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(top: 59, bottom: 34);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPadding();
+      tester.view.resetViewPadding();
+    });
+
+    final backend = MockAudioBackend();
+    await tester.pumpWidget(_buildTestApp(backend));
+    await _pumpFrames(tester);
+
+    await tester.tap(find.text('Midnight Velocity').first);
+    await _pumpFrames(tester, count: 10);
+    expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byType(LyricsView), findsOneWidget);
+
+    // シートは物理下端まで届き、上部ミニバーはセーフエリア直下・高さ72
+    final sheetRect = tester.getRect(
+      find.byKey(const Key('queue_sheet_container')),
+    );
+    expect(sheetRect.bottom, closeTo(844.0, 0.5));
+    final miniRect = tester.getRect(
+      find.byKey(const Key('queue_full_mini_bar')),
+    );
+    expect(miniRect.top, closeTo(59.0, 0.5));
+    expect(miniRect.height, closeTo(72.0, 0.5));
+    expect(sheetRect.top, closeTo(miniRect.bottom, 0.5));
+
+    // 歌詞ページの背景は透明（ガラス度合い0）でスクリムも無い
+    final glassOpacity = tester.widget<Opacity>(
+      find
+          .ancestor(
+            of: find.byKey(const Key('queue_glass_sheet')),
+            matching: find.byType(Opacity),
+          )
+          .first,
+    );
+    expect(glassOpacity.opacity, closeTo(0.0, 0.01));
+    expect(
+      find.byKey(const ValueKey('mobile_stage_drawer_scrim')),
+      findsNothing,
+    );
+
+    // 小さい引きは全展開へ戻る（halfで止まらない）
+    await tester.dragFrom(
+      tester.getCenter(find.byKey(const Key('drawer_tab_lyrics_btn'))),
+      const Offset(0, 60),
+    );
+    await _pumpFrames(tester, count: 12);
+    expect(find.byType(LyricsView), findsOneWidget);
+    expect(
+      tester.getRect(find.byKey(const Key('queue_sheet_container'))).top,
+      closeTo(sheetRect.top, 1.0),
+    );
+
+    // 大きい引きは閉じて peek になり、ラベルはキュー表示（次に再生）
+    await tester.dragFrom(
+      tester.getCenter(find.byKey(const Key('drawer_tab_lyrics_btn'))),
+      const Offset(0, 420),
+    );
+    await _pumpFrames(tester, count: 14);
+    expect(find.byType(LyricsView), findsNothing);
+    expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+    expect(find.text('次に再生'), findsWidgets);
+
+    // peek タップでは前回歌詞でも常にキューリストが半分で開く
+    await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byType(LyricsView), findsNothing);
+    expect(find.text('Dawn Horizon'), findsWidgets);
+    expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
+
+    // 選択中タブ（キュー）の再押下で閉じる
+    await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+    await _pumpFrames(tester, count: 14);
+    expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+
+    // 歌詞⇔キューはタブで直通（遅延遷移なし）
+    await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byType(LyricsView), findsOneWidget);
+    await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.text('Dawn Horizon'), findsWidgets);
+    await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byType(LyricsView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
-    'iPhone safe-area lyrics floating controls extend to physical bottom edge without gap',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1.0;
-      tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-        tester.view.resetPadding();
-      });
-
-      final backend = MockAudioBackend();
-      await tester.pumpWidget(_buildTestApp(backend));
-      await _pumpFrames(tester);
-
-      await tester.tap(find.text('Midnight Velocity').first);
-      await _pumpFrames(tester, count: 10);
-      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
-      expect(find.byType(LyricsView), findsOneWidget);
-
-      final backdropRect = tester.getRect(
-        find.byKey(const Key('lyrics_floating_controls_backdrop')),
-      );
-      expect(backdropRect.bottom, closeTo(844.0, 0.5));
-
-      final toggleRect = tester.getRect(
-        find.byKey(const Key('player_lyrics_toggle_btn')),
-      );
-      expect(toggleRect.bottom, lessThanOrEqualTo(810.0));
-
-      // 歌詞表示中に再生ボタン付近を上スワイプしても「次に再生」は出ない
-      await tester.dragFrom(
-        Offset(195, backdropRect.top + 40),
-        const Offset(0, -320),
-      );
-      await _pumpFrames(tester, count: 10);
-      expect(find.byType(LyricsView), findsOneWidget);
-      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
-
-      // 指をゆっくり動かしても途中で追従が止まらない（細かい move を連続で送る）
-      final slowGesture = await tester.startGesture(
-        Offset(195, backdropRect.top + 40),
-      );
-      for (var i = 0; i < 6; i++) {
-        await slowGesture.moveBy(const Offset(0, 12));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      final flightFinder = find.byKey(
-        const ValueKey('lyrics_mode_flying_artwork'),
-      );
-      expect(flightFinder, findsOneWidget);
-      final rectEarly = tester.getRect(flightFinder);
-      for (var i = 0; i < 6; i++) {
-        await slowGesture.moveBy(const Offset(0, 12));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      final rectLater = tester.getRect(flightFinder);
-      expect(rectLater.width, greaterThan(rectEarly.width + 4));
-      // 途中で戻すと歌詞表示へスナップバックする
-      await slowGesture.moveBy(const Offset(0, -140));
-      await tester.pump(const Duration(milliseconds: 16));
-      await slowGesture.up();
-      await _pumpFrames(tester, count: 10);
-      expect(find.byType(LyricsView), findsOneWidget);
-      expect(flightFinder, findsNothing);
-
-      // 歌詞表示中の下スワイプはホームではなくメインプレイヤー（歌詞OFF）へ戻る
-      await tester.dragFrom(
-        Offset(195, backdropRect.top + 40),
-        const Offset(0, 360),
-      );
-      await _pumpFrames(tester, count: 10);
-      expect(find.byType(LyricsView), findsNothing);
-      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
-      expect(
-        find.byKey(const Key('player_controls_dock')).hitTestable(),
-        findsOneWidget,
-      );
-
-      // 再び歌詞を開いてキューボタンの遷移を検証
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
-      expect(find.byType(LyricsView), findsOneWidget);
-
-      // キューボタンは一瞬メインプレイヤー（歌詞OFF）へ戻ってからキューを開く
-      await tester.tap(find.byKey(const Key('player_queue_btn')));
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
-      await _pumpFrames(tester, count: 12);
-      expect(find.byType(LyricsView), findsNothing);
-      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'overlay flight, mobile lyrics flight, and wide lyrics layout transition smoothly mid-animation',
+    'overlay flight and lyrics sheet transition smoothly mid-animation',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -1285,35 +1328,32 @@ void main() {
         findsNothing,
       );
 
-      // 歌詞切替直後の中間フレームでも飛行アートワークが滑らかに遷移すること
+      // 歌詞シート展開の中間フレームでもモーフアートワークが存在すること
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pump(const Duration(milliseconds: 60));
-      expect(
-        find.byKey(const ValueKey('lyrics_mode_flying_artwork')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('queue_morph_artwork')), findsOneWidget);
+      expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
 
-      await _pumpFrames(tester, count: 8);
+      await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('lyrics_mode_flying_artwork')),
-        findsNothing,
-      );
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // ワイド画面 (1024x768) での歌詞パネル展開・格納アニメ中にオーバーフローしないこと
+      // ワイド画面 (1024x768) へ切り替えてもオーバーフローしないこと。
+      // レイアウト切替でシートは閉じ、保持ページは歌詞のまま。
       tester.view.physicalSize = const Size(1024, 768);
-      await _pumpFrames(tester, count: 2);
-      expect(find.byType(LyricsView), findsOneWidget);
+      await _pumpFrames(tester, count: 12);
+      expect(tester.takeException(), isNull);
 
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 120));
+      await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -1514,7 +1554,7 @@ void main() {
 
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
-      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+      expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
       expect(searchFieldFocus()?.hasFocus, isFalse);
       expect(tester.takeException(), isNull);
     },
@@ -1600,7 +1640,8 @@ void main() {
     expect(find.byKey(const Key('account_avatar_button')), findsOneWidget);
     await tester.tap(find.byKey(const Key('account_avatar_button')).first);
     await _pumpFrames(tester, count: 8);
-    expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+    // 先頭は設定トップで、先頭のアカウントカードに要約が出る
+    expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
     expect(find.text('Test Listener'), findsOneWidget);
     expect(find.text('@testlistener'), findsOneWidget);
 
@@ -1613,14 +1654,14 @@ void main() {
     );
     await _pumpFrames(tester, count: 8);
     expect(
-      find.byKey(const Key('account_sheet_page'), skipOffstage: false),
+      find.byKey(const Key('settings_top_page'), skipOffstage: false),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-    'Player places 3-icon row above seekbar and allows direct exit from faded lyrics without touching lyrics',
+    'Player places 3-icon row above seekbar and lyrics sheet closes from mini bar',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -1644,35 +1685,26 @@ void main() {
       );
       expect(toggleRectArtwork.bottom, lessThan(scrubRectArtwork.top));
 
-      // 歌詞モードでも 3アイコン列がシークバーより上にあること
+      // 歌詞ページではシート内タブが歌詞より上にあり、
+      // 上部ミニバーの下端スクラブでシークできる形になっている
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
-      final toggleRectLyrics = tester.getRect(
-        find.byKey(const Key('player_lyrics_toggle_btn')),
+      await _pumpFrames(tester, count: 12);
+      final tabRectLyrics = tester.getRect(
+        find.byKey(const Key('drawer_tab_lyrics_btn')),
       );
-      final scrubRectLyrics = tester.getRect(
-        find.byKey(const Key('player_capsule_scrub_bar')),
+      final lyricsRect = tester.getRect(find.byType(LyricsView));
+      expect(tabRectLyrics.bottom, lessThanOrEqualTo(lyricsRect.top + 1));
+      final miniScrubRect = tester.getRect(
+        find.byKey(const Key('queue_mini_scrub_bar')),
       );
-      expect(toggleRectLyrics.bottom, lessThan(scrubRectLyrics.top));
+      expect(miniScrubRect.height, closeTo(12.0, 0.5));
 
-      // 4秒後のフェードアウト後も歌詞に触れず歌詞ボタン直接タップで即戻れること
+      // 無操作でも消えず、ミニバータップで即戻れること
       await tester.pump(const Duration(seconds: 4));
       await _pumpFrames(tester, count: 6);
-      final fadedControls = tester.widget<AnimatedOpacity>(
-        find.byKey(const Key('lyrics_floating_controls')),
-      );
-      expect(fadedControls.opacity, 0.0);
-
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
-      expect(find.byType(LyricsView), findsNothing);
-
-      // コンパクトヘッダータップでも歌詞から戻れること
-      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 8);
       expect(find.byType(LyricsView), findsOneWidget);
-      await tester.tap(find.byKey(const Key('lyrics_compact_header_exit')));
-      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsNothing);
 
       // ワイド画面でも 3アイコン列がシークバーより上にあること
@@ -2324,7 +2356,7 @@ void main() {
         120,
         scrollable: find
             .descendant(
-              of: find.byKey(const Key('queue_glass_sheet')),
+              of: find.byKey(const Key('queue_sheet_container')),
               matching: find.byType(Scrollable),
             )
             .first,
@@ -2440,6 +2472,69 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byKey(const Key('mini_player_resume')), findsNothing);
       expect(find.byKey(const Key('mini_player_active')), findsNothing);
+    });
+    testWidgets('候補表示時は高評価が無効で、コンパクトでも高評価→再生の2つが出る', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([
+          _WidgetTestYtmClient._song2.toJson(),
+        ]),
+      });
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mini_player_resume')), findsOneWidget);
+
+      void expectLikeDisabledThenPlay() {
+        final like = tester.widget<IconButton>(
+          find.byKey(const Key('mini_player_like_btn')),
+        );
+        final play = tester.widget<IconButton>(
+          find.byKey(const Key('mini_player_play_btn')),
+        );
+        // 候補表示時は高評価状態を判定できないため無効、再生は有効。
+        expect(like.onPressed, isNull);
+        expect(play.onPressed, isNotNull);
+        final likeRect = tester.getRect(
+          find.byKey(const Key('mini_player_like_btn')),
+        );
+        final playRect = tester.getRect(
+          find.byKey(const Key('mini_player_play_btn')),
+        );
+        expect(likeRect.right, lessThanOrEqualTo(playRect.left + 1));
+        expect(
+          find.descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.byIcon(Icons.skip_next_rounded),
+          ),
+          findsNothing,
+        );
+      }
+
+      expectLikeDisabledThenPlay();
+
+      // アルバム画面（サブ画面）ではコンパクト表示になるが、
+      // 高評価→再生の2ボタンはそのまま出る。
+      await tester.scrollUntilVisible(
+        find.text('Neon Album'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.text('Neon Album'));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
+      expect(find.byKey(const Key('mini_player_resume')), findsOneWidget);
+      expect(
+        tester.widget<MiniPlayer>(find.byType(MiniPlayer)).compact,
+        isTrue,
+      );
+      expectLikeDisabledThenPlay();
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -2602,8 +2697,14 @@ void main() {
       expect(scrubRect.top + 14.0, closeTo(halfArtRect.bottom, 3.0));
       expect(dockRect.bottom, lessThanOrEqualTo(sheetContainerRect.top + 4.0));
 
-      // HALF -> FULL: 同一モーフアートワークが 40x40 へ縮小＋上部ミニバー表示＆操作ドック非表示
-      await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
+      // HALF -> FULL: 縮小拡大ボタンは無く、ヘッダーの上ドラッグで全展開。
+      // 同一モーフアートワークが 40x40 へ縮小＋上部ミニバー表示＆操作ドック非表示
+      expect(find.byKey(const Key('drawer_stage_toggle_btn')), findsNothing);
+      await tester.fling(
+        find.byKey(const Key('drawer_tab_queue_btn')),
+        const Offset(0, -320),
+        900,
+      );
       await _pumpFrames(tester, count: 16);
       expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(find.byKey(const Key('queue_half_artwork_hero')), findsNothing);
@@ -2629,8 +2730,9 @@ void main() {
       expect(find.byKey(const Key('queue_morph_artwork')), findsNothing);
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
-      expect(find.byKey(const Key('lyrics_floating_controls')), findsOneWidget);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2691,9 +2793,6 @@ void main() {
         const Key('queue_sheet_container'),
       );
       final sheetContainerRect = tester.getRect(sheetContainerFinder);
-      final sheetGlass = tester.widget<FrostedGlassSurface>(
-        sheetContainerFinder,
-      );
 
       expect(scrubRect.top, greaterThanOrEqualTo(toggleRect.bottom));
       expect(scrubRect.top - toggleRect.bottom, lessThanOrEqualTo(52.0));
@@ -2701,14 +2800,15 @@ void main() {
         sheetContainerRect.top - dockRect.bottom,
         greaterThanOrEqualTo(80.0),
       );
-      expect(sheetGlass.tintColor?.a ?? 1.0, closeTo(0.0, 0.001));
+      // peek ではガラス層自体を作らない
+      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
       expect(find.byKey(const Key('player_web_volume_bar')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
 
   testWidgets(
-    'Web-only volume bar renders on wide/mobile/lyrics, updates backend with mute & persistence, and stays hidden on native',
+    'Web-only volume bar renders on wide/mobile, updates backend with mute & persistence, and stays hidden on native',
     (tester) async {
       tester.view.physicalSize = const Size(1024, 768);
       tester.view.devicePixelRatio = 1.0;
@@ -2782,11 +2882,15 @@ void main() {
       );
       expect(dockRect.bottom, lessThanOrEqualTo(sheetRect.top));
 
-      // 歌詞表示時は歌詞フローティング操作側に音量バーが表示されドラッグ操作できること
+      // 歌詞ページには浮遊操作が無いため音量バーは出ない。
+      // シートを閉じてメインプレイヤー側でドラッグ操作できること
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
-      final lyricsSlider = find.byKey(const Key('lyrics_volume_slider'));
-      expect(find.byKey(const Key('lyrics_web_volume_bar')), findsOneWidget);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_web_volume_bar')), findsNothing);
+      await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+      await _pumpFrames(tester, count: 12);
+      final lyricsSlider = find.byKey(const Key('player_volume_slider'));
       expect(lyricsSlider, findsOneWidget);
       final lyricsSliderRect = tester.getRect(lyricsSlider);
       final drag = await tester.startGesture(lyricsSliderRect.center);
@@ -2891,7 +2995,7 @@ void main() {
       // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
       await _pumpFrames(tester, count: 6);
-      await tester.tap(find.byKey(const Key('account_downloads_tile')));
+      await tester.tap(find.byKey(const Key('settings_downloads_tile')));
       await _pumpFrames(tester, count: 8);
       final clearBtn = find.byKey(const Key('settings_clear_downloads_btn'));
       expect(find.textContaining('保存済み: 2 曲'), findsOneWidget);
@@ -2943,7 +3047,7 @@ void main() {
     Future<void> openSheet(WidgetTester tester) async {
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
       await _pumpFrames(tester, count: 10);
-      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+      expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
     }
 
     testWidgets(
@@ -2962,7 +3066,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 120));
         // 途中: シートは下から上がってくる途中で、後ろは縮み始めている
         final midTop = tester
-            .getTopLeft(find.byKey(const Key('account_sheet_page')))
+            .getTopLeft(find.byKey(const Key('settings_top_page')))
             .dy;
         expect(midTop, greaterThan(47 + 10 + 1));
         expect(midTop, lessThan(844));
@@ -2973,7 +3077,7 @@ void main() {
         await _pumpFrames(tester, count: 10);
         // 開ききると、上端はステータスバーの下 + 10px
         expect(
-          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          tester.getTopLeft(find.byKey(const Key('settings_top_page'))).dy,
           closeTo(47 + 10, 0.5),
         );
         expect(backdropOf(tester).value, closeTo(1.0, 0.001));
@@ -2981,7 +3085,7 @@ void main() {
         // × で閉じると、後ろの縮小も元に戻る
         await tester.tap(find.byKey(const Key('account_sheet_close_btn')));
         await _pumpFrames(tester, count: 10);
-        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+        expect(find.byKey(const Key('settings_top_page')), findsNothing);
         expect(backdropOf(tester).value, 0.0);
         expect(tester.takeException(), isNull);
       },
@@ -2995,20 +3099,22 @@ void main() {
         await _pumpFrames(tester);
         await openSheet(tester);
 
-        await tester.tap(find.byKey(const Key('account_settings_tile')));
+        await tester.tap(find.byKey(const Key('settings_category_lyrics')));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         // 右からスライドしてくる途中
         final midLeft = tester
-            .getTopLeft(find.byKey(const Key('settings_top_page')))
+            .getTopLeft(find.byKey(const Key('settings_lyrics_page')))
             .dx;
         expect(midLeft, greaterThan(0));
         expect(midLeft, lessThan(390));
         await _pumpFrames(tester, count: 10);
         expect(
-          tester.getTopLeft(find.byKey(const Key('settings_top_page'))).dx,
+          tester.getTopLeft(find.byKey(const Key('settings_lyrics_page'))).dx,
           closeTo(0, 0.5),
         );
+        await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+        await _pumpFrames(tester, count: 10);
 
         // 各カテゴリが開き、全項目がどこかにある
         for (final entry in const {
@@ -3026,14 +3132,10 @@ void main() {
           expect(find.byKey(Key(entry.value)), findsNothing);
         }
 
-        // Android の戻る操作: まず 1 段戻り、最初のページではシートを閉じる
+        // Android の戻る操作: 先頭ページ（設定トップ）ではシートを閉じる
         await tester.binding.handlePopRoute();
         await _pumpFrames(tester, count: 10);
         expect(find.byKey(const Key('settings_top_page')), findsNothing);
-        expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
-        await tester.binding.handlePopRoute();
-        await _pumpFrames(tester, count: 10);
-        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -3046,9 +3148,12 @@ void main() {
         await _pumpFrames(tester);
         await openSheet(tester);
 
-        final header = find.text('アカウント');
+        final header = find.descendant(
+          of: find.byKey(const Key('settings_top_page')),
+          matching: find.text('設定'),
+        );
         final startTop = tester
-            .getTopLeft(find.byKey(const Key('account_sheet_page')))
+            .getTopLeft(find.byKey(const Key('settings_top_page')))
             .dy;
 
         // 指を離さずに下げると、シートが指についてくる
@@ -3057,21 +3162,21 @@ void main() {
         await gesture.moveBy(const Offset(0, 80));
         await tester.pump();
         expect(
-          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          tester.getTopLeft(find.byKey(const Key('settings_top_page'))).dy,
           greaterThan(startTop + 60),
         );
         // ゆっくり少しだけなら元に戻る
         await gesture.up();
         await _pumpFrames(tester, count: 10);
         expect(
-          tester.getTopLeft(find.byKey(const Key('account_sheet_page'))).dy,
+          tester.getTopLeft(find.byKey(const Key('settings_top_page'))).dy,
           closeTo(startTop, 0.5),
         );
 
         // 大きく下げると閉じる
         await tester.drag(header, const Offset(0, 600));
         await _pumpFrames(tester, count: 12);
-        expect(find.byKey(const Key('account_sheet_page')), findsNothing);
+        expect(find.byKey(const Key('settings_top_page')), findsNothing);
         expect(backdropOf(tester).value, 0.0);
         expect(tester.takeException(), isNull);
       },
@@ -3085,6 +3190,9 @@ void main() {
         await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
         await _pumpFrames(tester);
         await openSheet(tester);
+        await tester.tap(find.byKey(const Key('settings_account_card')));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
 
         final accountTopBefore = tester
             .getTopLeft(find.byKey(const Key('account_sheet_page')))
@@ -3155,14 +3263,20 @@ void main() {
       await _pumpFrames(tester);
       await openSheet(tester);
 
-      await tester.tap(find.byKey(const Key('account_sign_out_tile')));
+      // ログアウトは設定トップ最下部にある
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_sign_out_tile')),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.byKey(const Key('settings_sign_out_tile')));
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('confirm_sheet')), findsOneWidget);
       await tester.tap(find.byKey(const Key('sheet_confirm_btn')));
       await _pumpFrames(tester, count: 10);
       expect(find.byKey(const Key('confirm_sheet')), findsNothing);
-      expect(find.byKey(const Key('account_sign_out_tile')), findsNothing);
-      expect(find.text('Google でログイン'), findsOneWidget);
+      expect(find.byKey(const Key('settings_sign_out_tile')), findsNothing);
+      expect(find.textContaining('ログインすると'), findsOneWidget);
       expect(await signedInStore.load(), isNull);
       expect(tester.takeException(), isNull);
     });
@@ -3180,10 +3294,9 @@ void main() {
       await _pumpFrames(tester, count: 12);
       expect(find.byType(HomeScreen), findsOneWidget);
       expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
-      // 1 段戻るとアカウント画面
-      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
-      await _pumpFrames(tester, count: 10);
-      expect(find.byKey(const Key('account_sheet_page')), findsOneWidget);
+      // 先頭ページなので戻るボタンは無く、アカウント画面は積まれていない
+      expect(find.byKey(const Key('sheet_page_back_btn')), findsNothing);
+      expect(find.byKey(const Key('account_sheet_page')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -3194,7 +3307,7 @@ void main() {
       await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
       await _pumpFrames(tester);
       await openSheet(tester);
-      final rect = tester.getRect(find.byKey(const Key('account_sheet_page')));
+      final rect = tester.getRect(find.byKey(const Key('settings_top_page')));
       expect(rect.width, closeTo(600, 0.5));
       expect(rect.center.dx, closeTo(640, 0.5));
       expect(tester.takeException(), isNull);
@@ -3211,8 +3324,13 @@ void main() {
       await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
       await _pumpFrames(tester);
       await openSheet(tester);
-      await tester.tap(find.byKey(const Key('account_settings_tile')));
-      await _pumpFrames(tester, count: 10);
+      // 横画面では設定トップのカテゴリが下に隠れるためスクロールしてから押す
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_category_unison')),
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await _pumpFrames(tester, count: 4);
       await tester.tap(find.byKey(const Key('settings_category_unison')));
       await _pumpFrames(tester, count: 10);
       final unisonImportBtn = find.byKey(
@@ -3271,25 +3389,6 @@ void main() {
           title;
     }
 
-    double headerTransportOpacity(WidgetTester tester) {
-      return tester
-          .widget<Opacity>(
-            find
-                .ancestor(
-                  of: find.byKey(const Key('lyrics_header_play_btn')),
-                  matching: find.byType(Opacity),
-                )
-                .first,
-          )
-          .opacity;
-    }
-
-    double floatingControlsOpacity(WidgetTester tester) => tester
-        .widget<AnimatedOpacity>(
-          find.byKey(const Key('lyrics_floating_controls')),
-        )
-        .opacity;
-
     testWidgets('header drag handle is centered on mobile and wide layouts', (
       tester,
     ) async {
@@ -3313,7 +3412,7 @@ void main() {
     });
 
     testWidgets(
-      'immersive lyrics shows play/next in the header only while controls are hidden',
+      'lyrics page mini bar shows like then play, no next, and stays visible',
       (tester) async {
         setViewport(tester, const Size(390, 844));
         await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
@@ -3321,36 +3420,50 @@ void main() {
         await openPlayer(tester);
         await openLyrics(tester);
 
-        // 操作が見えている間はヘッダーの再生ボタンは出ていない
-        expect(headerTransportOpacity(tester), closeTo(0.0, 0.01));
+        // 上部ミニバーの右側は高評価 → 再生／一時停止。次へは無い
+        final likeRect = tester.getRect(
+          find.byKey(const Key('queue_mini_like_btn')),
+        );
+        final playRect = tester.getRect(
+          find.byKey(const Key('queue_mini_play_btn')),
+        );
+        expect(likeRect.right, lessThanOrEqualTo(playRect.left + 1));
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('queue_full_mini_bar')),
+            matching: find.byIcon(Icons.skip_next_rounded),
+          ),
+          findsNothing,
+        );
 
-        // 4 秒で操作が消えると、ヘッダーに再生／次へが出る
+        // 無操作 4 秒でも消えない（自動フェード廃止）
         await tester.pump(const Duration(seconds: 4));
         await _pumpFrames(tester, count: 6);
-        expect(floatingControlsOpacity(tester), 0.0);
-        expect(headerTransportOpacity(tester), closeTo(1.0, 0.01));
+        expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+        expect(find.byType(LyricsView), findsOneWidget);
 
-        // 次へ: 曲が変わり、歌詞は閉じない
-        await tester.tap(find.byKey(const Key('lyrics_header_next_btn')));
-        await _pumpFrames(tester, count: 8);
+        // ミニバーの横スワイプで次曲へ。歌詞は閉じない
+        await tester.drag(
+          find.byKey(const Key('queue_full_mini_bar_swipe')),
+          const Offset(-140, 0),
+        );
+        await _pumpFrames(tester, count: 10);
         expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
         expect(find.byType(LyricsView), findsOneWidget);
 
-        // 再び消えたあと一時停止すると、下の操作が戻りヘッダーのボタンは消える
-        await tester.pump(const Duration(seconds: 4));
-        await _pumpFrames(tester, count: 6);
-        expect(headerTransportOpacity(tester), closeTo(1.0, 0.01));
-        await tester.tap(find.byKey(const Key('lyrics_header_play_btn')));
+        // 再生／一時停止ボタンで止められる
+        await tester.tap(find.byKey(const Key('queue_mini_play_btn')));
         await _pumpFrames(tester, count: 8);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(FullScreenPlayerScreen)),
+        );
+        expect(container.read(playerControllerProvider).isPlaying, isFalse);
         expect(find.byType(LyricsView), findsOneWidget);
-        expect(floatingControlsOpacity(tester), 1.0);
-        expect(headerTransportOpacity(tester), closeTo(0.0, 0.01));
         expect(tester.takeException(), isNull);
       },
     );
 
-    testWidgets('lyrics tap while controls hidden only reveals controls, '
-        'second tap seeks', (tester) async {
+    testWidgets('lyrics tap seeks directly', (tester) async {
       setViewport(tester, const Size(390, 844));
       final backend = MockAudioBackend();
       await tester.pumpWidget(
@@ -3363,20 +3476,10 @@ void main() {
       await openPlayer(tester);
       await openLyrics(tester);
 
-      // 操作が消えるまで待つ
-      await tester.pump(const Duration(seconds: 4));
-      await _pumpFrames(tester, count: 6);
-      expect(floatingControlsOpacity(tester), 0.0);
       backend.simulatePosition(2000);
       final lyricsCenter = tester.getCenter(find.byType(LyricsView));
 
-      // 1回目の歌詞タップ: 操作UIが出るだけでシークしない
-      await tester.tapAt(lyricsCenter);
-      await _pumpFrames(tester, count: 8);
-      expect(floatingControlsOpacity(tester), 1.0);
-      expect(backend.currentPositionMs, 2000);
-
-      // 操作UI表示中のタップではシークする
+      // 浮遊操作が無いため、歌詞タップはそのままシークする
       await tester.tapAt(lyricsCenter);
       await _pumpFrames(tester, count: 8);
       expect(backend.currentPositionMs, greaterThan(50000));
@@ -3384,13 +3487,13 @@ void main() {
     });
 
     for (final scenario in const [
-      (width: 390.0, height: 844.0, votes: false, iconSize: 34.0),
-      (width: 412.0, height: 915.0, votes: true, iconSize: 34.0),
-      (width: 360.0, height: 780.0, votes: true, iconSize: 34.0),
-      (width: 360.0, height: 780.0, votes: false, iconSize: 34.0),
+      (width: 390.0, height: 844.0, votes: false),
+      (width: 412.0, height: 915.0, votes: true),
+      (width: 360.0, height: 780.0, votes: true),
+      (width: 360.0, height: 780.0, votes: false),
     ]) {
       testWidgets(
-        'lyrics toolbar holds the moved header icons without overflow '
+        'lyrics header and more sheet hold all actions without overflow '
         'at ${scenario.width.toInt()}dp (votes: ${scenario.votes})',
         (tester) async {
           setViewport(tester, Size(scenario.width, scenario.height));
@@ -3406,49 +3509,48 @@ void main() {
           await openPlayer(tester);
           await openLyrics(tester);
 
-          final toolbar = find.byKey(const Key('lyrics_icon_toolbar'));
-          expect(toolbar, findsOneWidget);
-          // 使用頻度の低いアイコンは「…」の2段目にしまう
-          await tester.tap(find.byKey(const Key('lyrics_toolbar_more_btn')));
+          // ヘッダー右はローマ字切り替え → …の順で画面内に収まる
+          final translitRect = tester.getRect(
+            find.byKey(const Key('lyrics_transliteration_btn')),
+          );
+          final moreRect = tester.getRect(
+            find.byKey(const Key('lyrics_more_btn')),
+          );
+          expect(translitRect.right, lessThanOrEqualTo(moreRect.left + 1));
+          expect(moreRect.right, lessThanOrEqualTo(scenario.width));
+
+          // 旧・丸アイコン群の全機能が…シートに集約されている
+          await tester.tap(find.byKey(const Key('lyrics_more_btn')));
           await _pumpFrames(tester, count: 8);
           for (final key in const [
-            'lyrics_download_btn',
-            'lyrics_like_btn',
-            'lyrics_settings_btn',
+            'lyrics_more_source',
+            'lyrics_more_provider_auto',
+            'lyrics_more_provider_order',
+            'lyrics_more_unison_upvote',
+            'lyrics_more_unison_downvote',
+            'lyrics_more_translation',
+            'lyrics_more_low_power',
+            'lyrics_more_retry',
+            'lyrics_more_download',
+            'lyrics_more_like',
+            'lyrics_more_lyrics_settings',
           ]) {
-            expect(
-              find.descendant(of: toolbar, matching: find.byKey(Key(key))),
-              findsOneWidget,
-              reason: '$key should live in the lyrics toolbar',
-            );
+            expect(find.byKey(Key(key)), findsOneWidget, reason: key);
           }
-          expect(
-            find.descendant(
-              of: toolbar,
-              matching: find.byKey(const Key('lyrics_unison_upvote_btn')),
-            ),
-            scenario.votes ? findsOneWidget : findsNothing,
+          // Unison 投票は投票可能なときだけ有効
+          final upvoteTile = tester.widget<ListTile>(
+            find.byKey(const Key('lyrics_more_unison_upvote')),
           );
-          // 旧位置（コンパクトヘッダー）には残っていない
-          final headerRect = tester.getRect(
-            find.byKey(const Key('lyrics_compact_header_exit')),
-          );
-          final settingsRect = tester.getRect(
-            find.byKey(const Key('lyrics_settings_btn')),
-          );
-          expect(settingsRect.top, greaterThanOrEqualTo(headerRect.bottom));
-          expect(settingsRect.width, closeTo(scenario.iconSize, 0.5));
-          expect(
-            tester.getRect(toolbar).right,
-            lessThanOrEqualTo(scenario.width),
-          );
+          expect(upvoteTile.enabled, scenario.votes);
+          await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+          await _pumpFrames(tester, count: 8);
           expect(tester.takeException(), isNull);
         },
       );
     }
 
     testWidgets(
-      'compact lyrics header swipes tracks without breaking tap/vertical exit',
+      'lyrics mini bar swipes tracks without breaking vertical exit',
       (tester) async {
         setViewport(tester, const Size(390, 844));
         final backend = MockAudioBackend();
@@ -3456,7 +3558,7 @@ void main() {
         await _pumpFrames(tester);
         await openPlayer(tester);
         await openLyrics(tester);
-        final header = find.byKey(const Key('lyrics_compact_header_exit'));
+        final header = find.byKey(const Key('queue_full_mini_bar_swipe'));
 
         // 先頭曲で右スワイプ（前の曲なし）→ 曲は変わらず戻る
         await tester.drag(header, const Offset(120, 0));
@@ -3486,8 +3588,11 @@ void main() {
         await _pumpFrames(tester, count: 10);
         expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
 
-        // 縦の下スワイプで歌詞を閉じる操作は今まで通り効く
-        await tester.dragFrom(tester.getCenter(header), const Offset(0, 360));
+        // ミニバーの大きい下ドラッグでシートを閉じる（半分では止まらない）
+        await tester.dragFrom(
+          tester.getCenter(find.byKey(const Key('queue_full_mini_bar'))),
+          const Offset(0, 360),
+        );
         await _pumpFrames(tester, count: 10);
         expect(find.byType(LyricsView), findsNothing);
         expect(tester.takeException(), isNull);
@@ -3517,7 +3622,12 @@ void main() {
           closeTo(0.0, 0.5),
         );
 
-        await tester.tap(find.byKey(const Key('drawer_stage_toggle_btn')));
+        expect(find.byKey(const Key('drawer_stage_toggle_btn')), findsNothing);
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_queue_btn')),
+          const Offset(0, -320),
+          900,
+        );
         await _pumpFrames(tester, count: 16);
         final miniBar = find.byKey(const Key('queue_full_mini_bar_swipe'));
         expect(miniBar, findsOneWidget);
@@ -3534,7 +3644,7 @@ void main() {
     );
 
     testWidgets(
-      'queue sheet lyrics button closes the sheet first, then opens lyrics',
+      'queue sheet lyrics tab opens lyrics page full directly from half',
       (tester) async {
         setViewport(tester, const Size(390, 844));
         await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
@@ -3555,31 +3665,59 @@ void main() {
         );
         expect(lyricsTab.left, lessThan(queueTab.left));
         expect(queueTab.left, lessThan(relatedTab.left));
+        // 半分では歌詞ページの中身は作られない
+        expect(find.byType(LyricsView), findsNothing);
 
+        // 半分で歌詞タブを押すと全展開して歌詞ページを表示する。
+        // シートは途中で消えない（遅延遷移の廃止）。
         await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
-        int? sheetGoneAt;
-        int? lyricsShownAt;
-        for (var frame = 0; frame < 120; frame++) {
+        for (var frame = 0; frame < 40; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
-          if (sheetGoneAt == null &&
-              find.byKey(const Key('queue_glass_sheet')).evaluate().isEmpty) {
-            sheetGoneAt = frame;
-          }
-          if (lyricsShownAt == null &&
-              find.byType(LyricsView).evaluate().isNotEmpty) {
-            lyricsShownAt = frame;
-          }
+          expect(
+            find.byKey(const Key('queue_sheet_container')),
+            findsOneWidget,
+            reason: 'frame $frame',
+          );
         }
-        expect(sheetGoneAt, isNotNull);
-        expect(lyricsShownAt, isNotNull);
-        // シートが閉じきってから（メインプレイヤーを経由して）歌詞が開く
-        expect(sheetGoneAt!, lessThan(lyricsShownAt!));
+        expect(find.byType(LyricsView), findsOneWidget);
+        expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
 
+    testWidgets('half sheet horizontal swipe stops before lyrics page', (
+      tester,
+    ) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsNothing);
+
+      // 半分のまま右へ送っても歌詞ページへは行けず、キューに留まる
+      // （PageView は画面下へはみ出すため見えている位置から送る）
+      await tester.timedDragFrom(
+        const Offset(195, 700),
+        const Offset(280, 0),
+        const Duration(milliseconds: 100),
+        frequency: 60,
+      );
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.text('Dawn Horizon'), findsWidgets);
+
+      // おすすめへは送れる
+      await tester.dragFrom(const Offset(195, 700), const Offset(-280, 0));
+      await _pumpFrames(tester, count: 12);
+      expect(find.text('関連ピックアップ'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
-      'pending lyrics request is cancelled when the queue is reopened',
+      'lyrics swipe during snap back to half does not show lyrics at half',
       (tester) async {
         setViewport(tester, const Size(390, 844));
         await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
@@ -3588,47 +3726,205 @@ void main() {
 
         await tester.tap(find.byKey(const Key('player_queue_btn')));
         await _pumpFrames(tester, count: 12);
-        await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
-        // シートが閉じきった直後（歌詞を開く前の「間」）にキューを開き直す
-        for (var frame = 0; frame < 120; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          if (find.byKey(const Key('queue_glass_sheet')).evaluate().isEmpty) {
-            break;
-          }
-        }
-        expect(find.byType(LyricsView), findsNothing);
-        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_queue_btn')),
+          const Offset(0, -320),
+          900,
+        );
         await _pumpFrames(tester, count: 16);
-        expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+        expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+
+        // Drag down a little so the sheet sits between half and full
+        // (the range that used to leave lyrics shown at half), then tap
+        // toward lyrics while it snaps back toward half.
+        await tester.timedDragFrom(
+          tester.getCenter(find.byKey(const Key('drawer_tab_queue_btn'))),
+          const Offset(0, 60),
+          const Duration(milliseconds: 100),
+          frequency: 60,
+        );
+        final swipe = await tester.startGesture(const Offset(195, 700));
+        await swipe.moveBy(const Offset(280, 0));
+        await swipe.up();
+        await _pumpFrames(tester, count: 24);
         expect(find.byType(LyricsView), findsNothing);
+        expect(
+          find.byKey(const Key('queue_half_artwork_hero')),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );
 
-    testWidgets('wide queue lyrics button opens lyrics while closing queue', (
-      tester,
-    ) async {
-      setViewport(tester, const Size(1024, 768));
-      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    testWidgets(
+      'wide queue lyrics tab opens transparent lyrics page in sheet',
+      (tester) async {
+        setViewport(tester, const Size(1024, 768));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
+
+        // ワイドのキュー全画面ミニバーでも横スワイプで曲送り
+        await tester.drag(
+          find.byKey(const Key('wide_queue_mini_bar_swipe')),
+          const Offset(-140, 0),
+        );
+        await _pumpFrames(tester, count: 10);
+        expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+
+        await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+        await _pumpFrames(tester, count: 16);
+        // シートは閉じず、歌詞ページが透明背景で表示される
+        expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
+        expect(find.byType(LyricsView), findsOneWidget);
+        final glassOpacity = tester.widget<Opacity>(
+          find
+              .ancestor(
+                of: find.byKey(const Key('queue_glass_sheet')),
+                matching: find.byType(Opacity),
+              )
+              .first,
+        );
+        expect(glassOpacity.opacity, closeTo(0.0, 0.01));
+        expect(find.byKey(const ValueKey('wide_drawer_scrim')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'header actions switch per page and bottom mini player is like then play',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        // キュー（半分）: 編集不可の環境ではプレイリスト追加は出ない。
+        // 歌詞用ボタンも出ない
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        expect(
+          find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
+        expect(
+          find.byKey(const Key('lyrics_transliteration_btn')),
+          findsNothing,
+        );
+
+        // 歌詞ページ: ローマ字切り替え → …の順で両方出る
+        await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
+        await _pumpFrames(tester, count: 12);
+        final translit = tester.getRect(
+          find.byKey(const Key('lyrics_transliteration_btn')),
+        );
+        final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
+        expect(translit.right, lessThanOrEqualTo(more.left + 1));
+        expect(
+          find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+          findsNothing,
+        );
+
+        // シートとプレイヤーを閉じると下部ミニプレイヤーは高評価 → 再生。
+        // 次へは無い
+        await tester.tap(find.byKey(const Key('queue_full_mini_bar')));
+        await _pumpFrames(tester, count: 10);
+        await tester.tap(find.byTooltip('閉じる'));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byType(MiniPlayer), findsOneWidget);
+        final like = tester.getRect(
+          find.byKey(const Key('mini_player_like_btn')),
+        );
+        final play = tester.getRect(
+          find.byKey(const Key('mini_player_play_btn')),
+        );
+        expect(like.right, lessThanOrEqualTo(play.left + 1));
+        expect(
+          find.descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.byIcon(Icons.skip_next_rounded),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets('ログイン済みではキュー／おすすめヘッダーにプレイリスト追加が出る', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: _MemoryAuthCredentialStore(
+            YtmAuthCredentials(
+              rawCookie: 'SAPISID=wt',
+              sapisid: 'wt',
+              savedAt: DateTime.utc(2026, 12, 15),
+            ),
+          ),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
       await _pumpFrames(tester);
       await openPlayer(tester);
 
+      // キュー: プレイリスト追加が出て、歌詞用ボタンは出ない。
       await tester.tap(find.byKey(const Key('player_queue_btn')));
       await _pumpFrames(tester, count: 12);
-      expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
-
-      // ワイドのキュー全画面ミニバーでも横スワイプで曲送り
-      await tester.drag(
-        find.byKey(const Key('wide_queue_mini_bar_swipe')),
-        const Offset(-140, 0),
+      expect(
+        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+        findsOneWidget,
       );
-      await _pumpFrames(tester, count: 10);
-      expect(isCurrentTrack(tester, 'Dawn Horizon'), isTrue);
+      expect(find.byKey(const Key('lyrics_transliteration_btn')), findsNothing);
+      expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
 
-      await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
-      await _pumpFrames(tester, count: 16);
-      expect(find.byKey(const Key('queue_glass_sheet')), findsNothing);
-      expect(find.byType(LyricsView), findsOneWidget);
+      // おすすめでも同じくプレイリスト追加が出る。
+      await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.text('関連ピックアップ'), findsOneWidget);
+      expect(
+        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('歌詞取得中／歌詞なしでもヘッダーにローマ字→…が両方出る', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final lyricsProvider = _PendingLyricsProvider();
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), lyricsProvider: lyricsProvider),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 12);
+
+      void expectTransliterationThenMore() {
+        final translit = tester.getRect(
+          find.byKey(const Key('lyrics_transliteration_btn')),
+        );
+        final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
+        expect(translit.right, lessThanOrEqualTo(more.left + 1));
+      }
+
+      // 取得中でも両方出る。
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      expect(container.read(playerControllerProvider).isLoadingLyrics, isTrue);
+      expectTransliterationThenMore();
+
+      // 歌詞なしで確定しても両方出たまま。
+      lyricsProvider.completer.complete(null);
+      await _pumpFrames(tester, count: 12);
+      expect(container.read(playerControllerProvider).isLoadingLyrics, isFalse);
+      expect(find.byType(LyricsView), findsNothing);
+      expectTransliterationThenMore();
       expect(tester.takeException(), isNull);
     });
   });
@@ -3762,22 +4058,17 @@ void main() {
       final tablet = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(1280, 800),
         safePadding: EdgeInsets.zero,
-        showLyrics: false,
       );
-      // タブレットでは今までと同じ大きさ・スクロールなし
+      // タブレットでは今までと同じ大きさ・スクロールなし。
+      // 歌詞はキューシート内のページに統一したため右側ペインは無く、
+      // 左ペインは全幅になる。
       expect(tablet.artSize, closeTo(288, 0.5));
       expect(tablet.needsScroll, isFalse);
-      final tabletLyrics = PlayerArtworkLayout.wideMetrics(
-        viewportSize: const Size(1280, 800),
-        safePadding: EdgeInsets.zero,
-        showLyrics: true,
-      );
-      expect(tabletLyrics.artSize, closeTo(280, 0.5));
+      expect(tablet.leftPaneWidth, 1280);
 
       final phone = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(915, 412),
         safePadding: EdgeInsets.zero,
-        showLyrics: false,
       );
       expect(phone.compact, isTrue);
       expect(phone.needsScroll, isFalse);
@@ -3787,7 +4078,6 @@ void main() {
       final withError = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(915, 412),
         safePadding: EdgeInsets.zero,
-        showLyrics: false,
         hasErrorBanner: true,
       );
       expect(withError.artSize, lessThan(phone.artSize));
@@ -3795,7 +4085,6 @@ void main() {
       final withVolume = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(915, 412),
         safePadding: EdgeInsets.zero,
-        showLyrics: true,
         showWebVolumeBar: true,
       );
       expect(withVolume.totalHeight, lessThanOrEqualTo(412));
@@ -3804,7 +4093,6 @@ void main() {
       final short = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(800, 340),
         safePadding: EdgeInsets.zero,
-        showLyrics: false,
       );
       expect(short.artSize, 96);
       expect(short.needsScroll, isTrue);
@@ -3828,23 +4116,23 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      // 歌詞は右ペイン、操作部は左ペインに収まる
+      // 歌詞はキューシート内のページとして全幅に収まる（右ペイン廃止）
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
+      await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
       expect(
         tester.getRect(find.byType(LyricsView)).left,
-        greaterThan(915 * 5 / 11 - 1),
+        lessThan(915 * 5 / 11),
       );
       expectWithin(
         tester,
-        find.byKey(const Key('player_capsule_scrub_bar')),
+        find.byKey(const Key('queue_full_mini_bar')),
         const Size(915, 412),
       );
       expect(tester.takeException(), isNull);
 
       // キューシートのヘッダーと最初の行が画面内に入る
-      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
       await _pumpFrames(tester, count: 12);
       expect(find.byKey(const Key('queue_glass_sheet')), findsOneWidget);
       expectWithin(
@@ -4012,16 +4300,16 @@ void main() {
       );
       await openPlayer(tester);
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
-      // wide なので歌詞は右ペインに出る
+      await _pumpFrames(tester, count: 12);
+      // wide でも歌詞はキューシート内のページに出る
       expect(find.byType(LyricsView), findsOneWidget);
       expect(
         tester.getRect(find.byType(LyricsView)).left,
-        greaterThan(900 * 5 / 11 - 1),
+        lessThan(900 * 5 / 11),
       );
       expectWithin(
         tester,
-        find.byKey(const Key('player_capsule_scrub_bar')),
+        find.byKey(const Key('queue_full_mini_bar')),
         const Size(900, 450),
       );
       expect(tester.takeException(), isNull);
@@ -4049,18 +4337,24 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      // 歌詞を開いて縦に戻しても、歌詞表示は引き継がれる
+      // 歌詞を開いて縦に戻すとシートは閉じる。
+      // peek から開くときは常にキューリスト表示になる
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
-      await _pumpFrames(tester, count: 10);
-      expect(find.byType(LyricsView), findsOneWidget);
-      tester.view.physicalSize = const Size(412, 915);
       await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
+      tester.view.physicalSize = const Size(412, 915);
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
+      expect(find.text('次に再生'), findsWidgets);
+      await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
     testWidgets('vertical hinge keeps player on the left screen, '
-        'lyrics on the right', (tester) async {
+        'lyrics sheet overlays full width', (tester) async {
       setViewport(tester, const Size(1350, 900));
       tester.view.displayFeatures = const [
         DisplayFeature(
@@ -4081,11 +4375,9 @@ void main() {
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
       await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
-      // 歌詞はヒンジ右端（690）から始まる右画面に出る
-      expect(
-        tester.getRect(find.byType(LyricsView)).left,
-        greaterThanOrEqualTo(690 - 1),
-      );
+      // 歌詞はキューシート内のページとして全幅に出る（右ペイン廃止）
+      expect(tester.getRect(find.byType(LyricsView)).left, lessThan(690 - 1));
+      expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -4094,7 +4386,7 @@ void main() {
       await pumpApp(tester, landscapeLayout: true);
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
       await _pumpFrames(tester, count: 10);
-      final rect = tester.getRect(find.byKey(const Key('account_sheet_page')));
+      final rect = tester.getRect(find.byKey(const Key('settings_top_page')));
       expect(rect.width, lessThanOrEqualTo(600.5));
       expect(rect.center.dx, closeTo(915 / 2, 1));
       expect(tester.takeException(), isNull);
@@ -4107,8 +4399,6 @@ void main() {
         AppLayout.debugOverrideDisplayShortSide = 412;
         await pumpApp(tester);
         await tester.tap(find.byKey(const Key('account_avatar_button')).first);
-        await _pumpFrames(tester, count: 10);
-        await tester.tap(find.byKey(const Key('account_settings_tile')));
         await _pumpFrames(tester, count: 10);
         await tester.tap(find.byKey(const Key('settings_category_display')));
         await _pumpFrames(tester, count: 10);
@@ -4193,6 +4483,195 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  group('プレイヤーの…シートとボタン再配置', () {
+    void setViewport(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+    }
+
+    _MemoryAuthCredentialStore signedIn() => _MemoryAuthCredentialStore(
+      YtmAuthCredentials(
+        rawCookie: 'SAPISID=wt',
+        sapisid: 'wt',
+        savedAt: DateTime.utc(2026, 12, 15),
+      ),
+    );
+
+    Future<void> openPlayer(WidgetTester tester) async {
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    }
+
+    Rect likeRectNear(WidgetTester tester, Rect anchor) {
+      final candidates = find.byTooltip('いいね').evaluate().toList();
+      expect(candidates, isNotEmpty);
+      Rect? best;
+      for (final element in candidates) {
+        final rect = tester.getRect(find.byWidget(element.widget));
+        if (best == null ||
+            (rect.center.dy - anchor.center.dy).abs() <
+                (best.center.dy - anchor.center.dy).abs()) {
+          best = rect;
+        }
+      }
+      return best!;
+    }
+
+    testWidgets('右上は…だけ、下部に速度は無く、ダウンロードは中央の並びの左', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // 速度が既定以外でも下部に常時表示しない。
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      await container.read(playbackSpeedProvider.notifier).setSpeed(1.5);
+      await _pumpFrames(tester, count: 4);
+
+      expect(find.byKey(const Key('player_more_btn')), findsOneWidget);
+      expect(find.byIcon(Icons.more_vert_rounded), findsOneWidget);
+      expect(find.byKey(const Key('player_speed_btn')), findsNothing);
+      expect(find.byKey(const Key('player_lyrics_toggle_btn')), findsOneWidget);
+      expect(find.byKey(const Key('player_queue_btn')), findsOneWidget);
+      expect(find.byKey(const Key('player_related_btn')), findsOneWidget);
+
+      // ダウンロード／プレイリストに追加／高評価の並びで、右上には無い。
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final playlistRect = tester.getRect(
+        find.byKey(const Key('player_add_to_playlist_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dy, greaterThan(200));
+      expect(downloadRect.center.dy, closeTo(playlistRect.center.dy, 1));
+      expect(downloadRect.center.dx, lessThan(playlistRect.center.dx));
+      expect(playlistRect.center.dx, lessThan(likeRect.center.dx));
+
+      // …シートから再生速度へ（現在値つき、シートは重ならない）。
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+      expect(
+        find.byKey(const Key('player_more_lyrics_settings')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('player_more_playback_speed')),
+        findsOneWidget,
+      );
+      expect(find.text('1.5x'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_more_playback_speed')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+      expect(find.byKey(const Key('playback_speed_sheet')), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('playback_speed_sheet')), findsNothing);
+
+      // …シートから歌詞同期・表示設定へ。
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+      expect(find.text('歌詞同期・表示設定'), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('プレイリスト追加が出ない条件でもダウンロードと高評価は隣り合う', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      expect(find.byKey(const Key('player_add_to_playlist_btn')), findsNothing);
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dx, lessThan(likeRect.center.dx));
+      expect(likeRect.left - downloadRect.right, closeTo(0, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ワイドの中央揃えでもタイトルが中央からずれない', (tester) async {
+      setViewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // 右ボタン群 3 つ（各 40）の合計と左の釣り合い余白が一致する。
+      final balanceRect = tester.getRect(
+        find.byKey(const Key('player_title_center_balance')),
+      );
+      expect(balanceRect.width, closeTo(120, 0.5));
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final playlistRect = tester.getRect(
+        find.byKey(const Key('player_add_to_playlist_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dx, lessThan(playlistRect.center.dx));
+      expect(playlistRect.center.dx, lessThan(likeRect.center.dx));
+
+      final titleRect = tester.getRect(
+        find.byKey(const Key('player_track_title')),
+      );
+      final rowCenter = (balanceRect.left + likeRect.right) / 2;
+      expect(titleRect.center.dx, closeTo(rowCenter, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ワイドでプレイリスト追加が無いとき釣り合い余白も狭まる', (tester) async {
+      setViewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      expect(find.byKey(const Key('player_add_to_playlist_btn')), findsNothing);
+      final balanceRect = tester.getRect(
+        find.byKey(const Key('player_title_center_balance')),
+      );
+      expect(balanceRect.width, closeTo(80, 0.5));
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      final titleRect = tester.getRect(
+        find.byKey(const Key('player_track_title')),
+      );
+      final rowCenter = (balanceRect.left + likeRect.right) / 2;
+      expect(titleRect.center.dx, closeTo(rowCenter, 1));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
