@@ -2723,7 +2723,14 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            // In Compact a long heading elides on one line instead of
+            // wrapping into the shelf below it.
+            let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+            if compact {
+                ui.add(egui::Label::new(heading).truncate());
+            } else {
+                ui.label(heading);
+            }
         });
         if arrows.is_some() || action.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

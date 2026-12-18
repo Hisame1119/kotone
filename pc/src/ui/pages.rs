@@ -67,6 +67,86 @@ fn compact_tile_scrim(tile: Rect) -> (egui::Rangef, f32) {
     (egui::Rangef::new(tile.top() + tile.height() * 0.48, tile.bottom()), 195.0 / 255.0)
 }
 
+/// The dice tile's three dots, as the phone draws them (`_DiceThreeDotsPainter`):
+/// on the diagonal at 0.26 / 0.50 / 0.74 of the side, radius side x 0.105.
+fn dice_dots(r: Rect) -> [(egui::Pos2, f32); 3] {
+    let side = r.width().min(r.height());
+    [0.26, 0.50, 0.74].map(|f| (pos2(r.left() + r.width() * f, r.top() + r.height() * f), side * 0.105))
+}
+
+/// The dice tile's face: the phone's radial gradient (centre at alignment
+/// (0.75, -0.75), i.e. toward the top right) with the three dots on it.
+/// No label, no shuffle icon. The gradient is a vertex-coloured grid
+/// whose corners fade out at the tile's rounded corners.
+fn paint_dice_tile(ui: &Ui, r: Rect) {
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let (stops, dot) = if theme::light() {
+        (
+            [
+                theme::lerp_color(theme::surface_fill(), accent, 0.16),
+                theme::glass_panel(0.10),
+                theme::surface_fill(),
+            ],
+            theme::with_alpha(theme::text(), 0.76),
+        )
+    } else {
+        (
+            [Color32::from_rgb(0x2B, 0x18, 0x22), Color32::from_rgb(0x14, 0x13, 0x1E), Color32::from_rgb(0x0A, 0x0A, 0x10)],
+            Color32::from_rgb(0xD6, 0xD5, 0xEC),
+        )
+    };
+    ui.painter().rect_filled(r, COMPACT_TILE_RADIUS, stops[2]);
+    let center = pos2(r.left() + r.width() * 0.875, r.top() + r.height() * 0.125);
+    let side = r.width().min(r.height()).max(1.0);
+    const N: usize = 16;
+    let mut mesh = egui::Mesh::default();
+    for iy in 0..=N {
+        for ix in 0..=N {
+            let p = pos2(r.left() + r.width() * ix as f32 / N as f32, r.top() + r.height() * iy as f32 / N as f32);
+            let t = (p.distance(center) / (side * 0.95)).clamp(0.0, 1.0);
+            let c = if t < 0.5 { theme::lerp_color(stops[0], stops[1], t * 2.0) } else { theme::lerp_color(stops[1], stops[2], (t - 0.5) * 2.0) };
+            // Fade the square grid out at the rounded corners.
+            let q = vec2((p.x - r.center().x).abs() - (r.width() * 0.5 - COMPACT_TILE_RADIUS), (p.y - r.center().y).abs() - (r.height() * 0.5 - COMPACT_TILE_RADIUS));
+            let d = q.x.max(q.y).max(0.0) + q.length().min(COMPACT_TILE_RADIUS) - COMPACT_TILE_RADIUS;
+            let a = (1.0 - (d / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            mesh.colored_vertex(p, theme::with_alpha(c, a));
+        }
+    }
+    for iy in 0..N {
+        for ix in 0..N {
+            let a = (iy * (N + 1) + ix) as u32;
+            let b = a + 1;
+            let c = a + (N + 1) as u32;
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(b, c + 1, c);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+    for (c, radius) in dice_dots(r) {
+        ui.painter().circle_filled(c, radius, dot);
+    }
+}
+
+/// Compact artist page geometry: 14pt margins below the hero, the name
+/// wrapping within them, and shelf cards at the Home shelf side for the
+/// same content width. Non-Compact keeps the page's own margins and
+/// `CARD` shelves, unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CompactArtistGeom {
+    pad: f32,
+    content_w: f32,
+    shelf_side: f32,
+}
+
+fn compact_artist_geom(w: f32, compact: bool) -> CompactArtistGeom {
+    if compact {
+        let content_w = (w - 28.0).max(0.0);
+        CompactArtistGeom { pad: 14.0, content_w, shelf_side: compact_home_layout(content_w).shelf_side }
+    } else {
+        CompactArtistGeom { pad: 0.0, content_w: w, shelf_side: CARD }
+    }
+}
+
 /// Compact tab-swipe (root tabs only): horizontal travel that locks the drag
 /// to a tab swipe when it also beats the vertical travel by the ratio below.
 /// The lock distance deliberately exceeds egui's default click distance
@@ -884,6 +964,10 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     release_card_row(ui, id, title, cards, acts, false);
 }
 
+fn card_row_sized(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, side: f32) {
+    release_card_row_sized(ui, id, title, cards, acts, false, side);
+}
+
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
 fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) -> bool {
     if cards.is_empty() {
@@ -902,16 +986,20 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
 }
 
 fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
+    release_card_row_sized(ui, id, title, cards, acts, more, CARD)
+}
+
+fn release_card_row_sized(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool, side: f32) -> bool {
     if cards.is_empty() {
         return false;
     }
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    h_scroll(ui, id, nudge, cards.len(), side, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     }).1
 }
@@ -1593,11 +1681,11 @@ fn compact_speed_dial_3x3(
                 .interact(r, grid_ui.scope_id().with(("sd-tile", id, idx)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if is_shuffle {
-                grid_ui.painter().rect_filled(r, COMPACT_TILE_RADIUS, theme::glass(0.14));
+                // The phone's dice face: radial gradient and three dots,
+                // no label or shuffle icon; the name lives on hover.
+                let resp = named(resp, crate::tr!("ui-dice")).on_hover_text(crate::tr!("ui-dice"));
+                paint_dice_tile(&grid_ui, r);
                 grid_ui.painter().rect_stroke(r, COMPACT_TILE_RADIUS, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
-                widgets::icon_at(&grid_ui, pos2(r.center().x, r.center().y - 8.0), icon::SHUFFLE, 24.0, theme::text());
-                let lbl = widgets::galley(&grid_ui, crate::tr!("ui-dice"), theme::semibold(11.5), theme::text(), (tile - 12.0).max(24.0));
-                grid_ui.painter().galley(pos2(r.center().x - lbl.size().x * 0.5, r.center().y + 12.0), lbl, theme::text());
                 if resp.clicked() && drag_x.abs() < 8.0 {
                     // One of the shown songs, not the one playing, at once.
                     let roll = (grid_ui.ctx().input(|i| i.time) * 1000.0) as usize + grid_ui.ctx().cumulative_pass_nr() as usize;
@@ -3120,7 +3208,16 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(egui::lerp(58.0..=34.0, compact_t)), Color32::WHITE);
+    let ageom = compact_artist_geom(w, compact);
+    if compact {
+        // The name wraps to at most two lines within the 14pt margins
+        // instead of running off the hero at the minimum width.
+        let name_g = widgets::galley_wrapped(ui, &a.name, theme::bold(34.0), Color32::WHITE, ageom.content_w, 2);
+        let name_pos = pos2(base.x, base.y - 44.0 - name_g.size().y);
+        ui.painter().galley(name_pos, name_g, Color32::WHITE);
+    } else {
+        ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(egui::lerp(58.0..=34.0, compact_t)), Color32::WHITE);
+    }
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -3129,10 +3226,33 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     .flatten()
     .collect();
     if !numbers.is_empty() {
-        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        if compact {
+            let g = widgets::galley(ui, &numbers.join(" • "), theme::regular(14.0), theme::text_dim(), ageom.content_w);
+            ui.painter().galley(pos2(base.x, base.y - 18.0 - g.size().y), g, theme::text_dim());
+        } else {
+            ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        }
     }
-    ui.add_space(18.0);
-    ui.horizontal(|ui| {
+    // Below the hero, Compact keeps 14pt margins on both sides (the
+    // bleed page otherwise runs flush to the window edge). The rest of
+    // the page draws in a child inset by them; the parent cursor is
+    // advanced past it at the end so scrolling measures the whole page.
+    let mut compact_child = compact.then(|| {
+        let rect = ui.max_rect();
+        let top = ui.cursor().top();
+        ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(pos2(rect.left() + ageom.pad, top), pos2(rect.right() - ageom.pad, rect.bottom())))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        )
+    });
+    let parent_ui = ui;
+    let ui = match &mut compact_child {
+        Some(child) => child,
+        None => &mut *parent_ui,
+    };
+    ui.add_space(if compact { 14.0 } else { 18.0 });
+    let button_row = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let first = songs().next();
         play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
@@ -3151,7 +3271,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             acts.push(Action::Subscribe(!a.subscribed));
         }
-    });
+    };
+    // The button row wraps in Compact instead of running off the edge.
+    if compact {
+        ui.horizontal_wrapped(button_row);
+    } else {
+        ui.horizontal(button_row);
+    }
     if !top.is_empty() {
         ui.add_space(26.0);
         ui.horizontal(|ui| {
@@ -3212,7 +3338,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             widgets::shelf_reveal(ui.ctx(), &row_id, had);
         }
-        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
+        let reached_end = release_card_row_sized(ui, &row_id, title, &shelf.cards, acts, more, ageom.shelf_side);
         let pressed = ui.push_id(&row_id, |ui| match shelf.load {
             ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked(),
             ArtistReleaseLoad::Loading(_) => {
@@ -3231,12 +3357,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
     }
     if !videos.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, CARD, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, ageom.shelf_side, None);
     }
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, CARD, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, ageom.shelf_side, None);
         // The shelf's songs as one queue: the cards only play one each.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
@@ -3251,8 +3377,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }));
         }
     }
-    card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);
-    card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);
+    card_row_sized(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts, ageom.shelf_side);
+    card_row_sized(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts, ageom.shelf_side);
     if let Some(d) = a.description.as_deref().filter(|d| !d.trim().is_empty()) {
         shelf_header(ui, crate::tr!("settings-about"), None, None, None);
         // Wikipedia's credit is a line of its own under the text, so cutting the text
@@ -3275,6 +3401,10 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         }
         widgets::credit_line(ui, &credit);
+    }
+    if let Some(child) = &compact_child {
+        let child_rect = child.min_rect();
+        parent_ui.advance_cursor_after_rect(child_rect);
     }
 }
 
@@ -8297,6 +8427,35 @@ mod pinned_device_tests {
         assert_eq!(super::compact_speed_dial_pages(18, 3), 3); // 18 + shuffle = 19 -> 3 pages
         assert_eq!(super::compact_speed_dial_pages(26, 3), 3); // 26 + shuffle = 27
         assert_eq!(super::compact_speed_dial_pages(40, 3), 3); // capped at 26 + shuffle = 27
+    }
+
+    #[test]
+    fn dice_dots_sit_on_the_diagonal_at_the_phone_ratios() {
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(100.0));
+        let dots = super::dice_dots(r);
+        assert_eq!(dots[0].0, egui::pos2(36.0, 46.0));
+        assert_eq!(dots[1].0, egui::pos2(60.0, 70.0));
+        assert_eq!(dots[2].0, egui::pos2(84.0, 94.0));
+        for (_, radius) in dots {
+            assert!((radius - 10.5).abs() < 0.001);
+        }
+        // The ratios hold at another tile size.
+        let small = super::dice_dots(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(40.0)));
+        assert!((small[1].1 - 4.2).abs() < 0.001);
+    }
+
+    #[test]
+    fn compact_artist_geom_keeps_margins_and_shelf_side_at_every_width() {
+        for w in [360.0, 440.0, 600.0, 900.0] {
+            let g = super::compact_artist_geom(w, true);
+            assert_eq!(g.pad, 14.0);
+            assert_eq!(g.content_w, w - 28.0);
+            assert_eq!(g.shelf_side, super::compact_home_layout(g.content_w).shelf_side);
+            assert!(g.shelf_side > 0.0 && g.shelf_side <= g.content_w);
+        }
+        // Non-Compact is unchanged: no added margin, CARD shelves.
+        let g = super::compact_artist_geom(900.0, false);
+        assert_eq!((g.pad, g.content_w, g.shelf_side), (0.0, 900.0, super::CARD));
     }
 
     #[test]
