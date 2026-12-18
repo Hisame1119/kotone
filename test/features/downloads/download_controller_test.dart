@@ -1779,6 +1779,112 @@ void main() {
       gate.complete();
     });
 
+    test('new persisted queue format round-trips priority and order', () async {
+      YtmTrack tr(String id) => YtmTrack(videoId: id, title: id, artist: 'A');
+      final gate = Completer<void>();
+      DownloadBytesFetcher gatedFetcher() =>
+          (
+            String url, {
+            Map<String, String> headers = const {},
+            CancelToken? cancelToken,
+            void Function(int, int)? onReceiveProgress,
+          }) async {
+            await gate.future;
+            return (
+              bytes: Uint8List.fromList([1, 2, 3]),
+              contentType: 'audio/mp4',
+            );
+          };
+
+      // 1つ目のコンテナでスマート実行中＋待機（スマート/手動/スマート）を
+      // 作り、新形式で永続化されるまで待つ。
+      final first = _lyricsQueueContainer(
+        store: InMemoryOfflineMediaStore(),
+        lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+        fetcher: gatedFetcher(),
+      );
+      final dl = first.read(downloadControllerProvider.notifier);
+      await dl.downloadTracks([
+        tr('smart_a'),
+        tr('smart_b'),
+      ], priority: DownloadPriority.smart);
+      await dl.downloadTracks([tr('manual_c')]);
+      await dl.downloadTracks([
+        tr('smart_d'),
+      ], priority: DownloadPriority.smart);
+
+      List<dynamic>? persisted;
+      for (var i = 0; i < 200; i++) {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString('download_pending_queue_v1');
+        if (raw != null) {
+          final decoded = jsonDecode(raw) as List<dynamic>;
+          if (decoded.length == 4) {
+            persisted = decoded;
+            break;
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(persisted, isNotNull, reason: 'pending queue persisted');
+      final persistedEntries = [
+        for (final e in persisted!)
+          ((e as Map)['track']['videoId'] as String, e['priority'] as String),
+      ];
+      expect(persistedEntries, [
+        ('smart_a', 'smart'),
+        ('smart_b', 'smart'),
+        ('manual_c', 'manual'),
+        ('smart_d', 'smart'),
+      ]);
+      first.dispose();
+
+      // 2つ目のコンテナ（再起動相当）で復元し、順序と優先度が
+      // そのまま戻ること、手動が先に実行されることを確認する。
+      final started = <String>[];
+      final secondGate = Completer<void>();
+      final second = _lyricsQueueContainer(
+        store: InMemoryOfflineMediaStore(),
+        lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async {
+              started.add(url.split('/').last.replaceAll('.m4a', ''));
+              await secondGate.future;
+              return (
+                bytes: Uint8List.fromList([1, 2, 3]),
+                contentType: 'audio/mp4',
+              );
+            },
+      );
+      addTearDown(second.dispose);
+      second.read(downloadControllerProvider);
+      await _waitFor(
+        () => second.read(downloadControllerProvider).isLoaded,
+        label: 'restored loaded',
+      );
+      final tasks = second.read(downloadControllerProvider).activeTasks;
+      expect(tasks.keys.toList(), [
+        'smart_a',
+        'smart_b',
+        'manual_c',
+        'smart_d',
+      ]);
+      expect(tasks['smart_a']?.priority, DownloadPriority.smart);
+      expect(tasks['smart_b']?.priority, DownloadPriority.smart);
+      expect(tasks['manual_c']?.priority, DownloadPriority.manual);
+      expect(tasks['smart_d']?.priority, DownloadPriority.smart);
+      await _waitFor(() => started.isNotEmpty, label: 'restored started');
+      expect(started.first, 'manual_c');
+      secondGate.complete();
+      // 1つ目の実行中ダウンロードは破棄済みコンテナのものなので、
+      // ゲートは開けずに残す（再起動で消えたプロセス相当）。
+    });
+
     test('offline mix artwork always resolves to generated tile', () {
       const state = DownloadsState(
         offlineImageUrls: {

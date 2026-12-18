@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,40 @@ void main() {
         isTrue,
         reason: 'Missing preview asset: ${variant.previewAssetPath}',
       );
+      final inApp = File(variant.inAppAssetPath);
+      expect(
+        inApp.existsSync(),
+        isTrue,
+        reason: 'Missing in-app asset: ${variant.inAppAssetPath}',
+      );
+    }
+  });
+
+  test('アプリ内表示用アイコンは背景が透過になっている', () async {
+    for (final variant in AppIconVariant.all) {
+      final bytes = await File(variant.inAppAssetPath).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      // 四隅（背景）は完全透過。
+      final width = frame.image.width;
+      final height = frame.image.height;
+      for (final (x, y) in [
+        (0, 0),
+        (width - 1, 0),
+        (0, height - 1),
+        (width - 1, height - 1),
+      ]) {
+        expect(
+          data!.getUint8((y * width + x) * 4 + 3),
+          0,
+          reason: '${variant.inAppAssetPath} corner ($x, $y)',
+        );
+      }
+      frame.image.dispose();
+      codec.dispose();
     }
   });
 
@@ -80,7 +115,7 @@ void main() {
 
     expect(
       currentImageAsset(const Key('badge_live')),
-      AppIconVariant.defaultVariant.previewAssetPath,
+      AppIconVariant.defaultVariant.inAppAssetPath,
     );
 
     const ocean = AppIconVariant(
@@ -93,7 +128,7 @@ void main() {
     expect(ok, isTrue);
     await tester.pumpAndSettle();
 
-    expect(currentImageAsset(const Key('badge_live')), ocean.previewAssetPath);
+    expect(currentImageAsset(const Key('badge_live')), ocean.inAppAssetPath);
 
     await container
         .read(appIconProvider.notifier)
@@ -102,7 +137,7 @@ void main() {
 
     expect(
       currentImageAsset(const Key('badge_live')),
-      AppIconVariant.defaultVariant.previewAssetPath,
+      AppIconVariant.defaultVariant.inAppAssetPath,
     );
     expect(tester.takeException(), isNull);
   });
@@ -140,7 +175,7 @@ void main() {
           )
           .first,
     );
-    expect((homeImg.image as AssetImage).assetName, violet.previewAssetPath);
+    expect((homeImg.image as AssetImage).assetName, violet.inAppAssetPath);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -157,7 +192,7 @@ void main() {
           )
           .first,
     );
-    expect((aboutImg.image as AssetImage).assetName, violet.previewAssetPath);
+    expect((aboutImg.image as AssetImage).assetName, violet.inAppAssetPath);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -174,9 +209,6 @@ void main() {
           )
           .first,
     );
-    expect(
-      (settingsImg.image as AssetImage).assetName,
-      violet.previewAssetPath,
-    );
+    expect((settingsImg.image as AssetImage).assetName, violet.inAppAssetPath);
   });
 }

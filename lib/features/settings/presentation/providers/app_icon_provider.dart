@@ -68,9 +68,14 @@ class AppIconVariant {
   /// ネイティブ API へ渡すアイコン名（既定アイコンは `null`）。
   String? get nativeIconName => isDefault ? null : id;
 
-  /// 設定画面のプレビュー表示に使うアセットパス。
+  /// 設定画面のプレビュー表示に使うアセットパス（背景つき）。
   String get previewAssetPath =>
       'assets/icons/previews/${style.assetKey}_${color.name}.png';
+
+  /// アプリ内表示（ホーム・設定・About のバッジ）に使う、背景を
+  /// 透過にしたアセットパス。ランチャー用アイコンとは別物。
+  String get inAppAssetPath =>
+      'assets/icons/in_app/${style.assetKey}_${color.name}.png';
 
   String get displayName => '${style.label} / ${color.label}';
 

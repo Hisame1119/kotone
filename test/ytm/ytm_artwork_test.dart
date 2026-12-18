@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 
 void main() {
@@ -27,4 +28,27 @@ void main() {
       expect(large, equals(small));
     },
   );
+
+  test('同梱アセットは AssetImage として解決する（Offline Mix ヘッダー）', () {
+    final provider = resolveArtworkImageProvider(offlineMixArtworkAsset);
+    expect(provider, isA<AssetImage>());
+    expect((provider! as AssetImage).assetName, offlineMixArtworkAsset);
+    expect(resolveArtworkImageProvider(null), isNull);
+    expect(resolveArtworkImageProvider('  '), isNull);
+  });
+
+  testWidgets('YtmArtwork でも同梱アセットは AssetImage で描く', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: YtmArtwork(artworkUrl: offlineMixArtworkAsset, size: 52),
+        ),
+      ),
+    );
+    final image = tester.widget<Image>(find.byType(Image)).image;
+    final delegate = image is ResizeImage ? image.imageProvider : image;
+    expect(delegate, isA<AssetImage>());
+    expect((delegate as AssetImage).assetName, offlineMixArtworkAsset);
+  });
 }

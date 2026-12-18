@@ -50,6 +50,7 @@ class LibraryCollectionTarget {
     this.header,
     this.knownTracks,
     this.artistSubscribed,
+    this.artistSubscriptionEnabled = true,
     this.onToggleArtistSubscription,
     this.onPlaylistChanged,
   });
@@ -116,6 +117,10 @@ class LibraryCollectionTarget {
 
   /// アーティストページ右上入口での登録状態（null は入口でない）。
   final bool? artistSubscribed;
+
+  /// 登録・解除を実行できるか。アーティストページの読み込み中や
+  /// 登録情報が無いときは false にして無効表示にする。
+  final bool artistSubscriptionEnabled;
   final Future<void> Function()? onToggleArtistSubscription;
 
   /// 編集・削除が完了したときの通知（ページ側の再読み込み・戻る用）。
@@ -141,6 +146,7 @@ class LibraryCollectionTarget {
       header: header ?? this.header,
       knownTracks: knownTracks,
       artistSubscribed: artistSubscribed,
+      artistSubscriptionEnabled: artistSubscriptionEnabled,
       onToggleArtistSubscription: onToggleArtistSubscription,
       onPlaylistChanged: onPlaylistChanged,
     );
@@ -396,7 +402,9 @@ _buildItems(
             target.artistSubscribed!
                 ? l10n.menuUnregister
                 : l10n.artistSubscribe,
-            enabled: ref.read(authControllerProvider).isSignedIn,
+            enabled:
+                target.artistSubscriptionEnabled &&
+                ref.read(authControllerProvider).isSignedIn,
           ),
         if (hasBrowseId) pinItem(),
       ],
@@ -588,6 +596,7 @@ Future<void> _runAction(
   Rect? shareOrigin,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final pinSyncFailed = context.l10n.menuPinSyncFailed;
   final container = ProviderScope.containerOf(context, listen: false);
   void notify(String? text) {
     // await の後で画面が閉じていたら、古い画面には出さない
@@ -687,7 +696,7 @@ Future<void> _runAction(
       final wasPinned = notifier.isPinned(target.pinItem);
       final nowPinned = await notifier.togglePin(target.pinItem);
       if (nowPinned == wasPinned) {
-        notify('クイックアクセスへの固定の同期に失敗しました');
+        notify(pinSyncFailed);
         return;
       }
       notify(

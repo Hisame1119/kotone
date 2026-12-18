@@ -29,6 +29,7 @@ import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../../ytm/presentation/widgets/library_collection_menu.dart';
+import '../../../ytm/presentation/widgets/ytm_menu_sheet.dart';
 import '../../../ytm/presentation/widgets/ytm_track_navigation.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
@@ -234,6 +235,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _drawerAnimGen = 0;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
+
+  /// クレジット取得・表示中か（連打でシートを重ねない）。
+  bool _creditsSheetOpen = false;
 
   /// フェードスルー中も描画し続ける現在のレイアウト区分と、切替先。
   AppLayoutClass? _displayedLayout;
@@ -1733,8 +1737,29 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? lerpDouble(geom.peekDockTop, geom.halfDockTop, tHalfIn)!
             : geom.halfDockTop - (48.0 * tHalfToFull);
         final dockOpacity = (1.0 - (tHalfToFull / 0.52)).clamp(0.0, 1.0);
-        final scrubHPad = lerpDouble(24.0, 0.0, tHalfIn)!;
-        final scrubRadius = lerpDouble(999.0, 0.0, tHalfIn)!;
+        // シークバーはドックから切り離した独立レイヤーで、展開率の
+        // 区分線形関数で位置・余白・太さを決める。
+        // peek: ドック位置 / half: 全面ジャケ写の下端 /
+        // full: ミニバー下端（safe top + 66）のスクラブ帯中心。
+        final scrubCenterY = v <= _drawerHalf
+            ? lerpDouble(geom.peekDockTop + 14.0, geom.halfArtHeight, tHalfIn)!
+            : lerpDouble(
+                geom.halfArtHeight,
+                safePadding.top + 66.0,
+                tHalfToFull,
+              )!;
+        final scrubHPad = v <= _drawerHalf
+            ? lerpDouble(24.0, 0.0, tHalfIn)!
+            : lerpDouble(0.0, 14.0, tHalfToFull)!;
+        final scrubRadius = v <= _drawerHalf
+            ? lerpDouble(999.0, 0.0, tHalfIn)!
+            : lerpDouble(0.0, 999.0, tHalfToFull)!;
+        final scrubThickness = v <= _drawerHalf
+            ? 5.5
+            : lerpDouble(5.5, 3.0, tHalfToFull)!;
+        // 遷移中は誤シークを防ぐため触れない。静止位置でのみ有効。
+        final scrubAtRest =
+            v < 0.02 || (v - _drawerHalf).abs() < 0.02 || v > 0.98;
         final timeLabelsOpacity = (1.0 - (v / 0.25)).clamp(0.0, 1.0);
         final timeLabelsHeightFactor = (1.0 - tHalfIn).clamp(0.0, 1.0);
         final gapBetweenScrubAndTransport = lerpDouble(
@@ -2015,18 +2040,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                               key: const Key('player_controls_dock'),
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: scrubHPad,
-                                  ),
-                                  child: _buildScrubBar(
-                                    context,
-                                    playerState,
-                                    timeLabelsOpacity: timeLabelsOpacity,
-                                    timeLabelsHeightFactor:
-                                        timeLabelsHeightFactor,
-                                    barRadius: scrubRadius,
-                                  ),
+                                // シークバー本体は独立レイヤー。ここは
+                                // 操作系の位置を保つための空きだけ置く。
+                                SizedBox(
+                                  height: 28.0 + 16.0 * timeLabelsHeightFactor,
                                 ),
                                 SizedBox(height: gapBetweenScrubAndTransport),
                                 Padding(
@@ -2114,11 +2131,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                   unawaited(controller.togglePlayPause()),
                               onSeekToMs: (ms) =>
                                   unawaited(controller.seekToMs(ms)),
+                              showScrubStrip: false,
                             ),
                           ),
                         ),
                       ),
                   ],
+                ),
+              ),
+            ),
+            Positioned(
+              key: const ValueKey('mobile_stage_seekbar'),
+              left: scrubHPad,
+              right: scrubHPad,
+              top: scrubCenterY - 14.0,
+              child: IgnorePointer(
+                ignoring: !scrubAtRest,
+                child: _buildScrubBar(
+                  context,
+                  playerState,
+                  timeLabelsOpacity: timeLabelsOpacity,
+                  timeLabelsHeightFactor: timeLabelsHeightFactor,
+                  barRadius: scrubRadius,
+                  trackThickness: scrubThickness,
+                  pointerEnabled: scrubAtRest,
                 ),
               ),
             ),
@@ -2485,7 +2521,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? l10n.menuSleepTimerEndOfTrack
             : playerState.sleepTimerEndsAt == null
             ? null
-            : _sleepTimerRemainingLabel(playerState.sleepTimerEndsAt!);
+            : _sleepTimerRemainingLabel(l10n, playerState.sleepTimerEndsAt!);
 
         return [
           PlayerMoreSheetItem(
@@ -2621,7 +2657,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   .togglePin(target)
                   .then((nowPinned) {
                     if (nowPinned == isPinned) {
-                      notify('クイックアクセスへの固定の同期に失敗しました');
+                      notify(l10n.menuPinSyncFailed);
                     }
                   }),
             ),
@@ -2649,11 +2685,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  String _sleepTimerRemainingLabel(DateTime endsAt) {
+  String _sleepTimerRemainingLabel(AppLocalizations l10n, DateTime endsAt) {
     final remaining = endsAt.difference(DateTime.now());
-    if (remaining.inMinutes >= 1) return '残り${remaining.inMinutes}分';
+    if (remaining.inMinutes >= 1) {
+      return l10n.menuSleepTimerRemainingMinutes(remaining.inMinutes);
+    }
     final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
-    return '残り$seconds秒';
+    return l10n.menuSleepTimerRemainingSeconds(seconds);
   }
 
   /// スリープタイマーの選択シート。
@@ -2670,7 +2708,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             PlayerMoreSheetItem(
               key: Key('sleep_timer_$minutes'),
               icon: Icons.timer_outlined,
-              label: '$minutes分',
+              label: l10n.menuSleepTimerMinutes(minutes),
               onTap: () => controller.setSleepTimer(Duration(minutes: minutes)),
             ),
           PlayerMoreSheetItem(
@@ -2692,60 +2730,97 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// クレジット表示。取れる範囲で役割と名前を出し、取れない場合は
-  /// 曲・アーティスト・アルバムと取得できなかった旨を出す。
+  /// クレジット表示。取得中はローディング行を出し、取れる範囲で役割と
+  /// 名前を表示する。取れない場合は曲・アーティスト・アルバムと
+  /// 取得できなかった旨を出す。連打してもシートは重ならない。
   Future<void> _showCreditsSheet(BuildContext context, YtmTrack track) async {
-    final l10n = context.l10n;
-    List<YtmSongCredit> credits = const [];
-    final api = ref.read(ytmInnerTubeClientProvider);
-    if (api is YtmCreditsApi) {
-      try {
-        credits = await (api as YtmCreditsApi).fetchSongCredits(track.videoId);
-      } catch (e) {
-        DeviceLog.write('credits', 'fetch failed kind=${e.runtimeType}');
-      }
-    }
-    if (!context.mounted) return;
-    await showPlayerMoreSheet(
-      context,
-      title: l10n.menuCredits,
-      subtitle: track.title,
-      artworkUrl: track.artworkUrl,
-      itemsBuilder: (sheetContext, sheetRef) {
-        if (credits.isEmpty) {
-          return [
-            PlayerMoreSheetItem(
-              key: const Key('credits_unavailable'),
-              icon: Icons.info_outline_rounded,
-              label: l10n.menuCreditsUnavailable,
-              subtitle: [
-                track.title,
-                if (track.artist.isNotEmpty) track.artist,
-                if (track.album != null && track.album!.isNotEmpty)
-                  track.album!,
-              ].join(' • '),
-              enabled: false,
-              closeOnTap: false,
-            ),
-          ];
+    if (_creditsSheetOpen) return;
+    _creditsSheetOpen = true;
+    try {
+      final api = ref.read(ytmInnerTubeClientProvider);
+      final creditsFuture = () async {
+        if (api is! YtmCreditsApi) return const <YtmSongCredit>[];
+        try {
+          return await (api as YtmCreditsApi).fetchSongCredits(track.videoId);
+        } catch (e) {
+          DeviceLog.write('credits', 'fetch failed kind=${e.runtimeType}');
+          return const <YtmSongCredit>[];
         }
-        return [
-          for (var i = 0; i < credits.length; i++)
-            PlayerMoreSheetItem(
-              key: Key('credits_row_$i'),
-              icon: Icons.person_outline_rounded,
-              label: credits[i].role.isEmpty
-                  ? credits[i].names.join('\n')
-                  : credits[i].role,
-              subtitle: credits[i].role.isEmpty
-                  ? null
-                  : credits[i].names.join('\n'),
-              enabled: false,
-              closeOnTap: false,
-            ),
-        ];
-      },
-    );
+      }();
+      if (!context.mounted) return;
+      await showSpringBottomSheet<void>(
+        context: context,
+        builder: (sheetContext) {
+          final l10n = sheetContext.l10n;
+          return FutureBuilder<List<YtmSongCredit>>(
+            future: creditsFuture,
+            builder: (context, snapshot) {
+              final credits = snapshot.data;
+              return YtmMenuSheetFrame(
+                key: const Key('player_more_sheet'),
+                title: l10n.menuCredits,
+                subtitle: track.title,
+                artworkUrl: track.artworkUrl,
+                headerActions: [
+                  IconButton(
+                    key: const Key('player_more_sheet_close'),
+                    tooltip: l10n.commonClose,
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+                children: [
+                  if (credits == null)
+                    YtmMenuSheetTile(
+                      action: PlayerMoreSheetItem(
+                        key: const Key('credits_loading'),
+                        icon: Icons.hourglass_empty_rounded,
+                        label: l10n.menuCreditsLoading,
+                        enabled: false,
+                        closeOnTap: false,
+                      ),
+                    )
+                  else if (credits.isEmpty)
+                    YtmMenuSheetTile(
+                      action: PlayerMoreSheetItem(
+                        key: const Key('credits_unavailable'),
+                        icon: Icons.info_outline_rounded,
+                        label: l10n.menuCreditsUnavailable,
+                        subtitle: [
+                          track.title,
+                          if (track.artist.isNotEmpty) track.artist,
+                          if (track.album != null && track.album!.isNotEmpty)
+                            track.album!,
+                        ].join(' • '),
+                        enabled: false,
+                        closeOnTap: false,
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < credits.length; i++)
+                      YtmMenuSheetTile(
+                        action: PlayerMoreSheetItem(
+                          key: Key('credits_row_$i'),
+                          icon: Icons.person_outline_rounded,
+                          label: credits[i].role.isEmpty
+                              ? credits[i].names.join('\n')
+                              : credits[i].role,
+                          subtitle: credits[i].role.isEmpty
+                              ? null
+                              : credits[i].names.join('\n'),
+                          enabled: false,
+                          closeOnTap: false,
+                        ),
+                      ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      _creditsSheetOpen = false;
+    }
   }
 
   Widget _buildTopHeaderBar(
@@ -4065,6 +4140,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double timeLabelsOpacity = 1.0,
     double timeLabelsHeightFactor = 1.0,
     double barRadius = 999.0,
+    double trackThickness = 5.5,
+    bool pointerEnabled = true,
   }) {
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final controller = ref.read(playerControllerProvider.notifier);
@@ -4093,12 +4170,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           key: const Key('player_capsule_scrub_bar'),
           progress: progress,
           isScrubbing: _draggingSliderMs != null,
-          enabled: hasDuration,
+          enabled: hasDuration && pointerEnabled,
           elapsedText: _formatTimeMs(displayPosMs),
           remainingText: remainingText,
           timeLabelsOpacity: timeLabelsOpacity,
           timeLabelsHeightFactor: timeLabelsHeightFactor,
           barRadius: barRadius,
+          trackThickness: trackThickness,
           onScrubStart: (ratio) {
             if (!hasDuration) return;
             _isDraggingScrub = true;
@@ -4417,6 +4495,7 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
     this.timeLabelsOpacity = 1.0,
     this.timeLabelsHeightFactor = 1.0,
     this.barRadius = 999.0,
+    this.trackThickness = 5.5,
   });
 
   final double progress;
@@ -4432,9 +4511,12 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
   final double timeLabelsHeightFactor;
   final double barRadius;
 
+  /// 通常時のトラックの太さ（全展開では 3 まで細くなる）。
+  final double trackThickness;
+
   @override
   Widget build(BuildContext context) {
-    final trackHeight = isScrubbing ? 10.0 : 5.5;
+    final trackHeight = isScrubbing ? trackThickness * 1.8 : trackThickness;
     final labelStyle = TextStyle(
       fontSize: 11.5,
       fontFeatures: const [FontFeature.tabularFigures()],

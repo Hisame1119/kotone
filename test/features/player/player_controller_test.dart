@@ -561,11 +561,56 @@ void main() {
     },
   );
 
+  test('sleep timer is cancelled by queue and autoplay index picks, '
+      'but not by natural completion into autoplay', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+    await _flushMicrotasks();
+    expect(container.read(playerControllerProvider).autoplayTracks, isNotEmpty);
+
+    controller.setSleepTimer(const Duration(minutes: 5));
+    await controller.playQueueIndex(1);
+    await _flushMicrotasks();
+    var state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, 'track_b');
+    expect(state.hasSleepTimer, isFalse);
+
+    controller.setSleepTimer(const Duration(minutes: 5));
+    await controller.playAutoplayIndex(0);
+    await _flushMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, 'auto_c');
+    expect(state.hasSleepTimer, isFalse);
+  });
+
+  test('timed sleep timer survives natural completion into autoplay', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+    await _flushMicrotasks();
+    await controller.skipToNext();
+    await _flushMicrotasks();
+    controller.setSleepTimer(const Duration(minutes: 5));
+
+    mockBackend.simulateCompleted();
+    await _flushMicrotasks();
+
+    final state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, 'auto_c');
+    expect(state.hasSleepTimer, isTrue);
+    controller.clearSleepTimer();
+  });
+
   test('clearQueueAndStop clears current and upcoming playback', () async {
     final controller = container.read(playerControllerProvider.notifier);
     await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
     await _flushMicrotasks();
     controller.setSleepTimer(const Duration(minutes: 5));
+    // 1回目は自動回復するので、2回目でエラー表示が残る状態にする。
+    mockBackend.simulateError('HTTP 403 Forbidden');
+    await _flushMicrotasks();
+    mockBackend.simulateError('HTTP 403 Forbidden again');
+    await _flushMicrotasks();
+    expect(container.read(playerControllerProvider).errorMessage, isNotNull);
 
     await controller.clearQueueAndStop();
     await _flushMicrotasks();
@@ -577,6 +622,26 @@ void main() {
     expect(state.autoplayTracks, isEmpty);
     expect(state.hasSleepTimer, isFalse);
     expect(state.isPlaying, isFalse);
+    // 履歴は消さないが、再開候補としてミニプレイヤーは復活しない。
+    expect(state.recentTracks.map((t) => t.videoId), contains('track_a'));
+    expect(state.resumeCandidate, isNull);
+    expect(state.hasMiniPlayerContent, isFalse);
+    expect(state.errorMessage, isNull);
+
+    // 新しい曲を再生したら候補表示は通常に戻る。
+    await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+    await _flushMicrotasks();
+    await controller.clearQueueAndStop();
+    await _flushMicrotasks();
+    // 閉じた直後は候補を出さないが、再生で解除された状態から
+    // 再び閉じた分だけが効いていることを確認する。
+    expect(container.read(playerControllerProvider).resumeCandidate, isNull);
+    await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+    await _flushMicrotasks();
+    final replayed = container.read(playerControllerProvider);
+    expect(replayed.currentTrack?.videoId, 'track_a');
+    expect(replayed.resumeCandidateDismissed, isFalse);
+    expect(replayed.hasMiniPlayerContent, isTrue);
   });
 
   test('song credits parse dismissable dialog sections', () {
@@ -1152,7 +1217,7 @@ void main() {
 
       // 次に再生: 現在の曲の直後へ、順番どおりに入る（逆順にならない）
       controller.enqueueNextAll([c, d]);
-      // キューに入れる: 末尾へ順番どおり。再生できない項目は入れない
+      // キューに追加: 末尾へ順番どおり。再生できない項目は入れない
       controller.addAllToQueue([
         e,
         const YtmTrack(

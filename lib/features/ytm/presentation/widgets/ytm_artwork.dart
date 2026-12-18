@@ -53,10 +53,19 @@ bool isLetterboxedYtimgThumbnail(String? rawUrl) {
 }
 
 /// 背景シェーダ等向けの [ImageProvider] を返す。
-ImageProvider? resolveArtworkImageProvider(String? rawUrl) {
-  final effective = resolveEffectiveArtworkUrl(rawUrl);
+///
+/// Offline Mix の生成タイルなど同梱アセット（`assets/`）は
+/// [AssetImage]、それ以外はネットワーク画像として解決する。
+ImageProvider? resolveArtworkImageProvider(
+  String? rawUrl, {
+  double? targetSize,
+}) {
+  final effective = resolveSizedArtworkUrl(rawUrl, targetSize: targetSize);
   if (effective == null) {
     return null;
+  }
+  if (effective.startsWith('assets/')) {
+    return AssetImage(effective);
   }
   return buildArtworkImageProvider(effective);
 }
@@ -121,9 +130,10 @@ class _YtmArtworkState extends State<YtmArtwork> {
                   image: ResizeImage.resizeIfNeeded(
                     null,
                     artworkBucketFor(targetSize),
-                    effective.startsWith('assets/')
-                        ? AssetImage(effective)
-                        : buildArtworkImageProvider(effective),
+                    resolveArtworkImageProvider(
+                      widget.artworkUrl,
+                      targetSize: targetSize,
+                    )!,
                   ),
                   width: size,
                   height: size,

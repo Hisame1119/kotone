@@ -22,6 +22,7 @@ import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this._handler);
@@ -237,8 +238,11 @@ class _TestPlayerController extends PlayerController {
 }
 
 class _TestDownloadController extends DownloadController {
+  _TestDownloadController([this.initial = const DownloadsState()]);
+  final DownloadsState initial;
+
   @override
-  DownloadsState build() => const DownloadsState();
+  DownloadsState build() => initial;
 }
 
 class _FakeLibraryClient implements YtmApiClient {
@@ -569,6 +573,133 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('library_history_list')), findsOneWidget);
       expect(find.text('History Track'), findsOneWidget);
+    });
+
+    testWidgets('リスト表示のアーティストアイコンだけ半径26で丸い', (tester) async {
+      final fakeClient = _FakeLibraryClient()
+        ..onFetchLibraryPage = (browseId, continuation) => const YtmLibraryPage(
+          items: [
+            YtmTrack(
+              videoId: '',
+              title: 'Singer',
+              artist: '',
+              browseId: 'UCsinger',
+              itemType: YtmItemType.artist,
+            ),
+            YtmTrack(
+              videoId: '',
+              title: 'Big Album',
+              artist: 'Band',
+              browseId: 'MPREb_album',
+              itemType: YtmItemType.album,
+            ),
+          ],
+        );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+            authControllerProvider.overrideWith(
+              () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+            ),
+            playerControllerProvider.overrideWith(_TestPlayerController.new),
+            downloadControllerProvider.overrideWith(
+              _TestDownloadController.new,
+            ),
+            playerOverlayControllerProvider.overrideWithValue(
+              PlayerOverlayController(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: const LibraryScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Singer'), findsOneWidget);
+      expect(find.text('Big Album'), findsOneWidget);
+      final artworks = tester
+          .widgetList<YtmArtwork>(find.byType(YtmArtwork))
+          .where((a) => a.size == 52)
+          .toList();
+      expect(artworks, hasLength(2));
+      expect(
+        artworks.first.borderRadius,
+        BorderRadius.circular(26),
+        reason: 'アーティストは 52÷2=26 で円形',
+      );
+      expect(artworks.last.borderRadius, BorderRadius.circular(8));
+    });
+
+    testWidgets('ダウンロード画面は手動失敗だけ出し、スマート・歌詞失敗は出さない', (tester) async {
+      YtmTrack tr(String id, String title) =>
+          YtmTrack(videoId: id, title: title, artist: 'A');
+      final downloads = DownloadsState(
+        isLoaded: true,
+        smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+        activeTasks: {
+          'manual_fail': DownloadProgress(
+            track: tr('manual_fail', 'Manual Fail'),
+            status: DownloadTaskStatus.failed,
+            priority: DownloadPriority.manual,
+          ),
+          'smart_fail': DownloadProgress(
+            track: tr('smart_fail', 'Smart Fail'),
+            status: DownloadTaskStatus.failed,
+            priority: DownloadPriority.smart,
+          ),
+          'manual_busy': DownloadProgress(
+            track: tr('manual_busy', 'Manual Busy'),
+            status: DownloadTaskStatus.downloading,
+            priority: DownloadPriority.manual,
+          ),
+        },
+        lyricsTasks: {
+          'lyrics_fail': LyricsDownloadTask(
+            track: tr('lyrics_fail', 'Lyrics Fail'),
+            status: LyricsTaskStatus.failed,
+          ),
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(_FakeLibraryClient()),
+            authControllerProvider.overrideWith(
+              () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+            ),
+            playerControllerProvider.overrideWith(_TestPlayerController.new),
+            downloadControllerProvider.overrideWith(
+              () => _TestDownloadController(downloads),
+            ),
+            playerOverlayControllerProvider.overrideWithValue(
+              PlayerOverlayController(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: const LibraryScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library_filter_downloads')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('download_failed_manual_fail')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('download_retry_manual_fail')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('download_failed_smart_fail')), findsNothing);
+      expect(find.textContaining('Smart Fail'), findsNothing);
+      expect(find.textContaining('Lyrics Fail'), findsNothing);
+      expect(find.textContaining('Manual Busy'), findsNothing);
     });
   });
 

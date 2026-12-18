@@ -77,6 +77,7 @@ class PlayerQueueState {
     this.autoplayTracks = const [],
     this.sleepTimerEndsAt,
     this.sleepTimerAtTrackEnd = false,
+    this.resumeCandidateDismissed = false,
   });
 
   final List<YtmTrack> queue;
@@ -114,6 +115,10 @@ class PlayerQueueState {
   /// スリープタイマーが「この曲の終了時」か。
   final bool sleepTimerAtTrackEnd;
 
+  /// 「キューを閉じる」で再開候補を閉じたか。履歴自体は消さず、
+  /// 次に曲を再生するまでミニプレイヤーの候補として出さない。
+  final bool resumeCandidateDismissed;
+
   bool get hasSleepTimer => sleepTimerEndsAt != null || sleepTimerAtTrackEnd;
 
   YtmTrack? get currentTrack =>
@@ -125,7 +130,9 @@ class PlayerQueueState {
 
   /// 何も再生していない時にミニプレイヤーへ出す、最後に再生した曲。
   YtmTrack? get resumeCandidate =>
-      currentTrack == null ? recentTracks.firstOrNull : null;
+      currentTrack == null && !resumeCandidateDismissed
+      ? recentTracks.firstOrNull
+      : null;
 
   /// 候補が公式履歴から来た、この端末の最後の再生とは違う曲か。
   bool get resumeFromOtherDevice {
@@ -137,7 +144,7 @@ class PlayerQueueState {
 
   /// ミニプレイヤーを出すか（再生中の曲または候補がある）。
   bool get hasMiniPlayerContent =>
-      currentTrack != null || recentTracks.isNotEmpty;
+      currentTrack != null || resumeCandidate != null;
 
   bool get isCurrentLiked {
     final track = currentTrack;
@@ -178,6 +185,7 @@ class PlayerQueueState {
     DateTime? sleepTimerEndsAt,
     bool clearSleepTimerEndsAt = false,
     bool? sleepTimerAtTrackEnd,
+    bool? resumeCandidateDismissed,
   }) {
     return PlayerQueueState(
       queue: queue ?? this.queue,
@@ -208,6 +216,8 @@ class PlayerQueueState {
           ? null
           : (sleepTimerEndsAt ?? this.sleepTimerEndsAt),
       sleepTimerAtTrackEnd: sleepTimerAtTrackEnd ?? this.sleepTimerAtTrackEnd,
+      resumeCandidateDismissed:
+          resumeCandidateDismissed ?? this.resumeCandidateDismissed,
     );
   }
 }
