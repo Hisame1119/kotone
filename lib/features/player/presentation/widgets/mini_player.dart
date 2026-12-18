@@ -12,6 +12,7 @@ import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import 'scrub_seek.dart';
 
 /// ボトムナビゲーションバー上部に浮遊するグラスピル型ミニプレイヤー。
 class MiniPlayer extends ConsumerStatefulWidget {
@@ -54,6 +55,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
 
     final isPlaying = ref.watch(
       playerControllerProvider.select((s) => s.isPlaying),
+    );
+    final isCurrentLiked = ref.watch(
+      playerControllerProvider.select((s) => s.isCurrentLiked),
     );
     final isLoading = ref.watch(
       playerControllerProvider.select((s) => s.isLoadingStream),
@@ -255,9 +259,41 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             ),
                           ),
                         ),
+                        // 右側は高評価 → 再生／一時停止（次へは置かない）。
+                        // 候補表示時は高評価状態を判定できないため無効表示。
+                        // コンパクト表示でも 2 つとも出す。
                         TactileScaleTap(
                           pressedScale: 0.90,
                           child: IconButton(
+                            key: const Key('mini_player_like_btn'),
+                            tooltip: isCurrentLiked && !isCandidate
+                                ? l10n.menuUnlike
+                                : l10n.menuLike,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 40,
+                              height: 40,
+                            ),
+                            padding: EdgeInsets.zero,
+                            onPressed: isCandidate
+                                ? null
+                                : () => unawaited(controller.toggleLike(track)),
+                            icon: Icon(
+                              isCurrentLiked && !isCandidate
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              size: 22,
+                              color: isCandidate
+                                  ? surface.fg(0.32)
+                                  : isCurrentLiked
+                                  ? const Color(0xFFFF4D6D)
+                                  : surface.foreground,
+                            ),
+                          ),
+                        ),
+                        TactileScaleTap(
+                          pressedScale: 0.90,
+                          child: IconButton(
+                            key: const Key('mini_player_play_btn'),
                             tooltip: !isCandidate && isPlaying
                                 ? l10n.commonPause
                                 : l10n.commonPlay,
@@ -307,25 +343,6 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             ),
                           ),
                         ),
-                        if (!isCandidate && !widget.compact)
-                          TactileScaleTap(
-                            pressedScale: 0.90,
-                            child: IconButton(
-                              tooltip: l10n.commonNext,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 40,
-                                height: 40,
-                              ),
-                              padding: EdgeInsets.zero,
-                              onPressed: () =>
-                                  unawaited(controller.skipToNext()),
-                              icon: Icon(
-                                Icons.skip_next_rounded,
-                                size: 24,
-                                color: surface.foreground,
-                              ),
-                            ),
-                          ),
                       ],
                     ),
                   ),
@@ -340,9 +357,10 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                       child: ValueListenableBuilder<int>(
                         valueListenable: positionNotifier,
                         builder: (context, posMs, _) {
-                          final progress = durationMs > 0
-                              ? (posMs / durationMs).clamp(0.0, 1.0)
-                              : 0.0;
+                          final progress = scrubRatioForPosition(
+                            positionMs: posMs,
+                            durationMs: durationMs,
+                          );
                           return LinearProgressIndicator(
                             value: isLoading ? null : progress,
                             minHeight: 2.0,

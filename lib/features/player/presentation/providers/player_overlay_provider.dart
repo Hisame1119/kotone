@@ -23,9 +23,10 @@ class PlayerArtworkLayout {
       floatingNavHeight + floatingNavBottomMargin;
   static const double artworkHeaderHeight = 52.0;
 
-  /// モバイル歌詞表示ヘッダーのアートワーク左端（safePadding.left からの距離）。
-  static const double lyricsHeaderArtLeft = 16.0;
-  static const double headerHeight = 60.0;
+  /// キューシートのページ番号（左から歌詞・キュー・おすすめ）。
+  static const int drawerLyricsPage = 0;
+  static const int drawerQueuePage = 1;
+  static const int drawerRelatedPage = 2;
 
   static double floatingBottomInset({
     required bool isMainTabRoute,
@@ -102,7 +103,6 @@ class PlayerArtworkLayout {
   static WidePlayerMetrics wideMetrics({
     required Size viewportSize,
     required EdgeInsets safePadding,
-    required bool showLyrics,
     bool hasErrorBanner = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
@@ -112,12 +112,11 @@ class PlayerArtworkLayout {
       0.0,
       viewportSize.width - safePadding.horizontal,
     );
-    // 左ペイン幅: ヒンジがあれば左画面まで、歌詞ありは 5/11、なしは全幅
+    // 左ペイン幅: ヒンジがあれば左画面まで、それ以外は全幅。
+    // 歌詞はキューシート内のページに統一したため、右側ペインは持たない。
     final double leftPaneWidth;
     if (hinge != null) {
       leftPaneWidth = math.max(0.0, hinge.left - safePadding.left);
-    } else if (showLyrics) {
-      leftPaneWidth = math.max(0.0, totalWidth - 1.0) * 5 / 11;
     } else {
       leftPaneWidth = totalWidth;
     }
@@ -141,15 +140,6 @@ class PlayerArtworkLayout {
       transportHeight = 58.0;
       volumeGap = 4.0;
       bottomGap = 4.0;
-    } else if (showLyrics) {
-      topGap = 20.0;
-      titleHeight = 80.0; // 曲名 2 行＋アーティスト
-      titleGap = 6.0;
-      actionGap = 6.0;
-      scrubGap = 0.0;
-      transportHeight = 72.0;
-      volumeGap = 6.0;
-      bottomGap = 8.0;
     } else {
       topGap = 16.0;
       titleHeight = 80.0;
@@ -182,11 +172,7 @@ class PlayerArtworkLayout {
 
     // 今までの大きさ（上限つき）を、高さに収まる大きさで頭打ちにする
     final double currentSize;
-    if (showLyrics) {
-      currentSize = math
-          .min(leftPaneWidth - 56, viewportSize.height * 0.36)
-          .clamp(150.0, 280.0);
-    } else if (hinge != null) {
+    if (hinge != null) {
       currentSize = math
           .min(leftPaneWidth - 64, viewportSize.height * 0.36)
           .clamp(170.0, 290.0);
@@ -219,16 +205,12 @@ class PlayerArtworkLayout {
   static double computeExpandedArtworkSize(
     Size viewportSize, {
     required bool isWide,
-    required bool showLyrics,
     EdgeInsets safePadding = EdgeInsets.zero,
     bool hasErrorBanner = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
   }) {
     if (!isWide) {
-      if (showLyrics) {
-        return 48.0;
-      }
       final heightRatio = viewportSize.height < 680 ? 0.33 : 0.38;
       final minClamp = viewportSize.height < 680 ? 156.0 : 200.0;
       return math
@@ -238,7 +220,6 @@ class PlayerArtworkLayout {
     return wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      showLyrics: showLyrics,
       hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
@@ -248,7 +229,6 @@ class PlayerArtworkLayout {
   static Rect computeExpandedArtworkRect({
     required Size viewportSize,
     required EdgeInsets safePadding,
-    required bool showLyrics,
     AppLayoutClass? layoutClass,
     LyricsSettingsState? settings,
     bool canLockOrientation = true,
@@ -265,19 +245,7 @@ class PlayerArtworkLayout {
                   : AppLayoutClass.portrait));
     final isWide = resolvedLayout.isWide;
     if (!isWide) {
-      if (showLyrics) {
-        return Rect.fromLTWH(
-          safePadding.left + lyricsHeaderArtLeft,
-          safePadding.top + 6.0,
-          48.0,
-          48.0,
-        );
-      }
-      final artSize = computeExpandedArtworkSize(
-        viewportSize,
-        isWide: false,
-        showLyrics: false,
-      );
+      final artSize = computeExpandedArtworkSize(viewportSize, isWide: false);
       final topGap = computeExpandedArtworkTopGap(
         viewportSize: viewportSize,
         safePadding: safePadding,
@@ -294,7 +262,6 @@ class PlayerArtworkLayout {
     final metrics = wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      showLyrics: showLyrics,
       hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
@@ -367,14 +334,19 @@ class WidePlayerMetrics {
   double get totalHeight => nonArtworkHeight + artSize;
 }
 
-/// ミニプレイヤーと全画面プレイヤー間のインタラクティブ開閉・歌詞表示状態を管理するコントローラ。
+/// ミニプレイヤーと全画面プレイヤー間のインタラクティブ開閉を管理するコントローラ。
+///
+/// 歌詞はキューシート内のページ（[PlayerArtworkLayout.drawerLyricsPage]）に
+/// 統一したため、歌詞専用の表示状態は持たない。外部から歌詞を開く導線は
+/// [PlayerOverlayController.expand] の `showLyrics: true` を「シートを
+/// 全展開して歌詞ページを表示する」要求として解釈する互換層で受ける。
 class PlayerOverlayController extends ChangeNotifier {
   AnimationController? _controller;
   final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
-  bool _showLyrics = false;
   Rect? _flightSourceRect;
   double _flightSourceRadius = 8.0;
   int? _pendingDrawerTab;
+  bool _pendingDrawerClose = false;
 
   double get progress => _controller?.value ?? 0.0;
 
@@ -384,13 +356,13 @@ class PlayerOverlayController extends ChangeNotifier {
 
   bool get isVisible => progress > 0.0;
 
-  bool get showLyrics => _showLyrics;
-
   Rect? get flightSourceRect => _flightSourceRect;
 
   double get flightSourceRadius => _flightSourceRadius;
 
   int? get pendingDrawerTab => _pendingDrawerTab;
+
+  bool get pendingDrawerClose => _pendingDrawerClose;
 
   void attach(AnimationController controller) {
     if (_controller == controller) return;
@@ -427,6 +399,11 @@ class PlayerOverlayController extends ChangeNotifier {
   }
 
   /// 全画面プレイヤーを開く（タップ元サムネイル矩形が渡された場合はそこから飛行遷移する）。
+  ///
+  /// [showLyrics] は旧・別レイヤー歌詞表示との互換層。true は「キュー
+  /// シートを全展開して歌詞ページを表示する」、false は「シートを閉じて
+  /// メインプレイヤーを表示する」要求として解釈する。[openDrawerTab] は
+  /// シートのページ番号（0=歌詞、1=キュー、2=おすすめ）。
   void expand({
     Rect? fromArtworkRect,
     double fromRadius = 8.0,
@@ -436,11 +413,19 @@ class PlayerOverlayController extends ChangeNotifier {
     FocusManager.instance.primaryFocus?.unfocus();
     _flightSourceRect = fromArtworkRect;
     _flightSourceRadius = fromRadius;
-    if (showLyrics != null) {
-      _showLyrics = showLyrics;
+    if (showLyrics == true) {
+      _pendingDrawerTab = PlayerArtworkLayout.drawerLyricsPage;
+      _pendingDrawerClose = false;
+    } else if (showLyrics == false) {
+      _pendingDrawerTab = null;
+      _pendingDrawerClose = true;
     }
     if (openDrawerTab != null) {
-      _pendingDrawerTab = openDrawerTab;
+      _pendingDrawerTab = openDrawerTab.clamp(
+        PlayerArtworkLayout.drawerLyricsPage,
+        PlayerArtworkLayout.drawerRelatedPage,
+      );
+      _pendingDrawerClose = false;
     }
     notifyListeners();
     _controller?.animateTo(
@@ -454,6 +439,7 @@ class PlayerOverlayController extends ChangeNotifier {
   void collapse() {
     _flightSourceRect = null;
     _pendingDrawerTab = null;
+    _pendingDrawerClose = false;
     notifyListeners();
     _controller?.animateTo(
       0.0,
@@ -462,21 +448,16 @@ class PlayerOverlayController extends ChangeNotifier {
     );
   }
 
-  void toggleLyrics() {
-    _showLyrics = !_showLyrics;
-    notifyListeners();
-  }
-
-  void setShowLyrics(bool value) {
-    if (_showLyrics == value) return;
-    _showLyrics = value;
-    notifyListeners();
-  }
-
   int? consumePendingDrawerTab() {
     final tab = _pendingDrawerTab;
     _pendingDrawerTab = null;
     return tab;
+  }
+
+  bool consumePendingDrawerClose() {
+    final close = _pendingDrawerClose;
+    _pendingDrawerClose = false;
+    return close;
   }
 
   void dragUpdate(double deltaDy, double viewportHeight) {
@@ -503,6 +484,7 @@ class PlayerOverlayController extends ChangeNotifier {
       );
     } else {
       _pendingDrawerTab = null;
+      _pendingDrawerClose = false;
       final remaining = progress.clamp(0.15, 1.0);
       final durationMs = (240 * remaining).clamp(160, 240).round();
       c.animateTo(

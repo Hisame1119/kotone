@@ -307,7 +307,9 @@ class _TactileScaleTapState extends State<TactileScaleTap> {
   bool _pressed = false;
 
   void _setPressed(bool value) {
-    if (_pressed == value) return;
+    // タップで自身がツリーから外れるボタン（シートを閉じる等）では
+    // pointer up が dispose 後に届くことがある
+    if (!mounted || _pressed == value) return;
     setState(() => _pressed = value);
   }
 

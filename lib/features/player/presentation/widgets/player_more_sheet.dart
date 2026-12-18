@@ -18,7 +18,10 @@ class PlayerMoreSheetItem {
     required this.icon,
     required this.label,
     this.key,
+    this.subtitle,
     this.trailingText,
+    this.toggleValue,
+    this.selected = false,
     this.enabled = true,
     this.closeOnTap = true,
     this.onTap,
@@ -28,8 +31,17 @@ class PlayerMoreSheetItem {
   final IconData icon;
   final String label;
 
+  /// 項目名の下に出す補足（出典・同期レベルなど）。
+  final String? subtitle;
+
   /// 項目の右側に出す現在値などの短い文字列。
   final String? trailingText;
+
+  /// null でなければ右側にスイッチを出す（切り替え系項目）。
+  final bool? toggleValue;
+
+  /// 選択中なら右側にチェックを出す（プロバイダ・投票など）。
+  final bool selected;
   final bool enabled;
   final bool closeOnTap;
   final FutureOr<void> Function()? onTap;
@@ -105,35 +117,51 @@ class _PlayerMoreSheetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
     final trailingText = item.trailingText;
+    // 無効な項目は減光して、押せないことが見た目でも分かるようにする。
+    final fg = item.enabled ? surface.foreground : surface.fg(0.38);
+    final subFg = item.enabled ? surface.fg(0.66) : surface.fg(0.32);
+    final trailingChildren = <Widget>[
+      if (trailingText != null)
+        Text(
+          trailingText,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: subFg,
+          ),
+        ),
+      if (item.selected) Icon(Icons.check_rounded, size: 20, color: fg),
+      if (item.toggleValue != null)
+        Switch(
+          value: item.toggleValue!,
+          onChanged: onTap == null ? null : (_) => onTap!(),
+        ),
+      if (item.closeOnTap)
+        Icon(Icons.chevron_right_rounded, size: 20, color: surface.fg(0.5)),
+    ];
     return ListTile(
       key: item.key,
       enabled: item.enabled,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: Icon(item.icon, color: surface.foreground),
-      title: Text(
-        item.label,
-        style: TextStyle(fontSize: 15, color: surface.foreground),
-      ),
-      trailing: trailingText == null && !item.closeOnTap
+      leading: Icon(item.icon, color: fg),
+      title: Text(item.label, style: TextStyle(fontSize: 15, color: fg)),
+      subtitle: item.subtitle == null
+          ? null
+          : Text(
+              item.subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: subFg),
+            ),
+      trailing: trailingChildren.isEmpty
           ? null
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (trailingText != null)
-                  Text(
-                    trailingText,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: surface.fg(0.66),
-                    ),
-                  ),
-                if (item.closeOnTap)
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 20,
-                    color: surface.fg(0.5),
-                  ),
+                for (var i = 0; i < trailingChildren.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  trailingChildren[i],
+                ],
               ],
             ),
       onTap: onTap,
