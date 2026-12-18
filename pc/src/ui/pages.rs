@@ -309,8 +309,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Compact page drags: vertical pseudo-swipe + inertia coast + pull-to-refresh
     // (`raw pull >= 64pt` at top), and horizontal tab swipe between the root tabs.
-    // The mouse wheel alone drives the bottom-nav collapse/expand accumulation;
-    // keyboard arrows and horizontal wheel input never switch tabs.
+    // The wheel, vertical drags, their inertia coast and a shelf's vertical
+    // drag all drive the bottom-nav collapse/expand accumulation (the wheel
+    // wins a frame they share, so nothing counts twice); keyboard arrows
+    // and horizontal wheel input never switch tabs.
     let ptr_id = egui::Id::unique("compact-ptr-raw-dy");
     let vdrag_id = egui::Id::unique("compact-page-vdrag");
     let vcoast_id = egui::Id::unique("compact-page-vcoast");
@@ -320,6 +322,12 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let mut held_scroll_y: Option<f32> = None;
     let mut upward_overscroll = false;
     let mut wheel_dy_for_nav = 0.0;
+    // This frame's scroll movement came from a vertical drag or its
+    // inertia coast (the shelf's own vertical drag marks itself in
+    // `widgets`), so its `scroll_y` difference may feed the nav tracker.
+    let mut drag_scroll_for_nav = false;
+    let mut modal_open_for_nav = false;
+    let prev_scroll_y = app.page_scroll_y;
     let mut tab_display_dx = 0.0;
     let mut tab_locked = false;
     let active_root_tab = match &page {
@@ -334,6 +342,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             widgets::set_nested_drag_active(ui.ctx(), false);
         }
         let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx()) || app.settings_open || app.np_open;
+        modal_open_for_nav = modal_open;
         let nested_drag = widgets::nested_drag_active(ui.ctx());
         let (last_rect, last_max_y) = ui
             .ctx()
@@ -401,6 +410,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     st.samples.retain(|(t, _)| *t >= now - 0.2);
                     match st.axis {
                         CompactDragAxis::Vertical => {
+                            drag_scroll_for_nav = true;
                             ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
                             if st.start_scroll_y <= 0.5 && d.y > 0.0 {
                                 ptr_raw_dy = d.y.min(128.0);
@@ -527,6 +537,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         if let Some(y) = held_scroll_y {
             area = area.vertical_scroll_offset(y);
         } else if let Some(target) = ui.ctx().data(|d| d.get_temp::<f32>(vcoast_id)) {
+            drag_scroll_for_nav = true;
             let v = ui.ctx().animate_value_with_time(vanim_id, target, 0.42 * theme::speed());
             area = area.vertical_scroll_offset(v);
             if (v - target).abs() < 0.5 {
@@ -541,6 +552,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     // from before the click, and a Compact drag or tab swipe already holding
     // the offset cancels it too.
     let mut scroll_top_arrived = false;
+    let mut scroll_top_driving = false;
     if app.scroll_to_top.is_some() {
         let page_rect = ui.max_rect();
         let body = Rect::from_min_max(
@@ -558,6 +570,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                 (wheel && over_page) || drag
             });
         if let Some((offset, arrived)) = app.scroll_to_top_step(now, cancel) {
+            scroll_top_driving = true;
             area = area.vertical_scroll_offset(offset);
             scroll_top_arrived = arrived;
             if !arrived {
@@ -570,7 +583,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
-    if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+    let dev_scroll_pin = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok());
+    if let Some(y) = dev_scroll_pin {
         area = area.vertical_scroll_offset(y);
     }
 
@@ -606,10 +620,20 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             });
         }
         let is_sub_route = active_root_tab.is_none();
-        app.mobile_nav_tracker.update(scroll_y, wheel_dy_for_nav, upward_overscroll, page_changed, is_sub_route, active_root_tab);
+        // Drag/coast scroll movement counts only when it really drove
+        // this frame's offset: not under a modal, not while the header
+        // return or a dev pin owns the offset, and not across a page
+        // change (where the difference is another page's position).
+        let drag_scroll = (drag_scroll_for_nav || widgets::shelf_vertical_scroll_active(ui.ctx(), now))
+            && !modal_open_for_nav
+            && !scroll_top_driving
+            && dev_scroll_pin.is_none()
+            && !page_changed;
+        let dy = super::shell::nav_dy(wheel_dy_for_nav, scroll_y - prev_scroll_y, drag_scroll);
+        app.mobile_nav_tracker.update(scroll_y, dy, upward_overscroll, page_changed, is_sub_route, active_root_tab);
         // Arriving at the top by a header click expands the nav, as reaching
-        // it by scrolling up does; the tracker only hears the wheel, so the
-        // return says so itself, after it.
+        // it by scrolling up does; the return is not drag scroll, so it
+        // says so itself, after the tracker.
         if scroll_top_arrived {
             app.mobile_nav_tracker.expand();
         }
@@ -896,7 +920,7 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
 /// song starts its radio. Returns whether the arrows reached the end, where there can be
 /// `more` to bring in.
 #[allow(clippy::too_many_arguments)]
-fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, play_all: bool, more: bool, hide: Option<&mut bool>) -> bool {
+fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, play_all: bool, more: bool, hide: Option<widgets::ShelfHide<'_>>) -> bool {
     let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let g = arrive::group(ui, id);
     let action = (play_all && !tracks.is_empty()).then_some(crate::tr!("ui-play-all"));
@@ -1363,17 +1387,17 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                         let listen: Vec<Card> = cards.iter().map(|c| (*c).clone()).collect();
                         let tiles = app.pin_tiles(&listen, &tile_candidates);
                         let playing = app.playing_id().map(str::to_owned);
-                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &tiles, &pinned_keys, playing.as_deref(), layout, Some(&mut hide));
+                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &tiles, &pinned_keys, playing.as_deref(), layout, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
                     } else {
-                        speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                        speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
                     }
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, shelf_side, Some(&mut hide));
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, shelf_side, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
-                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
+                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide })) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
                 }
             }
@@ -1424,7 +1448,7 @@ fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g
 /// Cards scrolling sideways under a shelf's title. When `widescreen` is true, video
 /// cards render in 16:9 alongside square cards, both `shelf_side` tall.
 #[allow(clippy::too_many_arguments)]
-fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, shelf_side: f32, hide: Option<&mut bool>) {
+fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, shelf_side: f32, hide: Option<widgets::ShelfHide<'_>>) {
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
     let nudge = r as i32 - l as i32;
@@ -1448,7 +1472,7 @@ fn compact_speed_dial_3x3(
     pinned_keys: &HashSet<String>,
     playing_id: Option<&str>,
     layout: CompactHomeLayout,
-    hide: Option<&mut bool>,
+    hide: Option<widgets::ShelfHide<'_>>,
 ) {
     let g = arrive::group(ui, id);
     let (_, history) = arrive::item(ui, g, 0, 10.0, |ui| {
@@ -1655,7 +1679,7 @@ fn compact_pull_refresh_triggered(raw_pull_dy: f32) -> bool {
 /// holds two videos or two square cards, so both rows share one scroll position and every
 /// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
-fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<widgets::ShelfHide<'_>>) {
     let g = arrive::group(ui, id);
     let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
         shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
@@ -4015,6 +4039,9 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, screen: Rect, b
         // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
         settings_sheet_gone(ctx, drag_id, nav_id);
+        // Gone: the remembered area must not keep owning the pointer, or
+        // the page's wheel dies behind it (see `layers`).
+        super::layers::retire_closed_overlay(ctx, super::layers::settings_sheet());
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -4088,7 +4115,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, screen: Rect, b
         ctx.data_mut(|d| d.insert_temp(refocus_id, false));
         ctx.memory_mut(|m| m.request_focus(search_id));
     }
-    egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+    egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).interactable(app.settings_open).show(ctx, |ui| {
         ui.set_clip_rect(screen);
         // The app shows through, dimmed, and a click on it closes Settings.
         // The clickable scrim stops above the player bar on PC (the bar

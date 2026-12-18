@@ -32,6 +32,17 @@
 //!   so the window buttons stay undimmed and reachable. Backdrop input is
 //!   therefore blocked below that band, not over the whole window.
 //!
+//! Invariant: a closed overlay leaves no input behind. An overlay that is
+//! closing or gone must not keep owning the pointer: its `Area` is shown
+//! with `.interactable(open)` while it animates out, and once it is gone
+//! [`retire_closed_overlay`] disables its remembered area state. Without
+//! that, the area state outlives the overlay (this module's `apply` keeps
+//! re-asserting its rank, so egui never expires it), `layer_id_at` keeps
+//! returning the closed overlay's layer, the page's `ScrollArea` loses
+//! `rect_contains_pointer`, and the mouse wheel stops scrolling the page
+//! after the overlay closes. Every overlay added here must follow this:
+//! interactable only while open, retired once gone.
+//!
 //! `apply` re-asserts this order every frame, so a layer that egui brought to
 //! the front because it was clicked cannot drift out of its rank. That
 //! rests on two premises, both load-bearing: egui's memory is not persisted
@@ -127,6 +138,26 @@ fn table() -> [(u8, LayerId); 11] {
         (5, window_buttons()),
         (5, notch_items()),
     ]
+}
+
+/// Disable a gone overlay's remembered area state, keeping its geometry:
+/// the layer keeps its rank (see the module invariant) but stops owning
+/// the pointer, so input falls through to the page underneath. Called
+/// every frame the overlay is gone; reopening shows the `Area` again,
+/// which re-enables it.
+pub(super) fn retire_closed_overlay(ctx: &egui::Context, layer: LayerId) {
+    let rect = ctx.memory(|m| m.area_rect(layer.id));
+    ctx.memory_mut(|m| {
+        m.areas_mut().set_state(
+            layer,
+            egui::AreaState {
+                pivot_pos: rect.map(|r| r.min),
+                size: rect.map(|r| r.size()),
+                interactable: false,
+                ..Default::default()
+            },
+        );
+    });
 }
 
 /// Re-assert the stacking order for this frame. Called once per frame before
@@ -233,5 +264,55 @@ mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(actual(&ctx), ranked, "a clicked layer drifted out of its rank");
+    }
+
+    #[test]
+    fn closed_overlay_leaves_no_input_layer() {
+        // The wheel-dead-after-settings bug, for both overlays that follow
+        // the module invariant (settings sheet, floating queue): shown
+        // full-screen, then closing (`.interactable(false)`), then gone
+        // (not shown, retired) while `apply` keeps re-asserting the rank.
+        // The page underneath must get the pointer back at each step.
+        for layer in [settings_sheet(), queue_float()] {
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            // Open: a few frames, as egui only knows an area's size from
+            // the frame after it was first shown.
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    apply(ui.ctx());
+                    egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).interactable(true).show(ui.ctx(), |ui| {
+                        ui.allocate_rect(screen, egui::Sense::click());
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            assert_eq!(ctx.layer_id_at(screen.center()), Some(layer), "open overlay owns the pointer");
+            // Closing: still drawn, no longer interactable.
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                apply(ui.ctx());
+                egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).interactable(false).show(ui.ctx(), |ui| {
+                    ui.allocate_rect(screen, egui::Sense::click());
+                });
+            });
+            out.textures_delta.clear();
+            assert_ne!(ctx.layer_id_at(screen.center()), Some(layer), "closing overlay still owns the pointer");
+            // Gone: no Area this frame, only the rank assertion and the
+            // retirement of the remembered area state.
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                apply(ui.ctx());
+                retire_closed_overlay(ui.ctx(), layer);
+            });
+            out.textures_delta.clear();
+            assert_ne!(ctx.layer_id_at(screen.center()), Some(layer), "closed overlay still owns the pointer");
+            // And it stays retired on later frames.
+            let mut out = ctx.run_ui(input, |ui| {
+                apply(ui.ctx());
+                retire_closed_overlay(ui.ctx(), layer);
+            });
+            out.textures_delta.clear();
+            assert_ne!(ctx.layer_id_at(screen.center()), Some(layer), "retired overlay came back");
+        }
     }
 }

@@ -3492,6 +3492,7 @@ impl eframe::App for App {
             }
         }
         self.queue_float = None;
+        let mut queue_float_shown = false;
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);
         }
@@ -3572,7 +3573,8 @@ impl eframe::App for App {
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_reserve).max(120.0)));
                 self.queue_float = Some(r);
                 queue_left = r.left();
-                egui::Area::new(queue_float_layer().id).order(queue_float_layer().order).fixed_pos(r.min).show(&ctx, |ui| {
+                queue_float_shown = true;
+                egui::Area::new(queue_float_layer().id).order(queue_float_layer().order).fixed_pos(r.min).interactable(self.queue_open && !self.np_open).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
@@ -3660,6 +3662,12 @@ impl eframe::App for App {
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }
+        }
+        if !queue_float_shown {
+            // Gone (closed, docked as a panel, or covered): the floating
+            // queue's remembered area must not keep owning the pointer
+            // over the page (see `layers`).
+            layers::retire_closed_overlay(&ctx, queue_float_layer());
         }
         if compact_t > 0.001 && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);

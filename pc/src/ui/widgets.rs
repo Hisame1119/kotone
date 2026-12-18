@@ -1308,6 +1308,40 @@ pub(super) fn download_state(ctx: &egui::Context, t: &Track) -> super::menu_mode
     }
 }
 
+/// [`download_state`] held for as long as a mobile sheet is showing it:
+/// computed once when the sheet opens, then read from egui temp data, so
+/// showing the sheet does no per-frame `is_file` check or `RwLock` read.
+/// The sheet clears the held value when it closes or a new sheet opens
+/// ([`clear_held_download_state`]), so the next opening re-reads it. A
+/// download finishing while the sheet is up is therefore only reflected
+/// on the next opening.
+pub(super) fn download_state_held(ctx: &egui::Context, t: &Track) -> super::menu_model::DownloadState {
+    held_download_state_with(ctx, &t.id, || download_state(ctx, t))
+}
+
+fn held_download_state_id() -> egui::Id {
+    egui::Id::unique("mobile-sheet-download-state")
+}
+
+pub(super) fn held_download_state_with(
+    ctx: &egui::Context,
+    track_id: &str,
+    compute: impl FnOnce() -> super::menu_model::DownloadState,
+) -> super::menu_model::DownloadState {
+    if let Some((held_id, state)) = ctx.data(|d| d.get_temp::<(String, super::menu_model::DownloadState)>(held_download_state_id()))
+        && held_id == track_id
+    {
+        return state;
+    }
+    let state = compute();
+    ctx.data_mut(|d| d.insert_temp(held_download_state_id(), (track_id.to_owned(), state)));
+    state
+}
+
+pub(super) fn clear_held_download_state(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<(String, super::menu_model::DownloadState)>(held_download_state_id()));
+}
+
 pub(super) fn pin_state_of(ctx: &egui::Context, key: &str) -> super::menu_model::PinState {
     let state = super::pins::PinMenuState::get(ctx);
     if !state.scope_ready {
@@ -2645,17 +2679,27 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
     shelf_header_menu(ui, title, strap, strap_thumb, arrows, None)
 }
 
-/// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section
-/// (sets `hide`).
-pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> (bool, bool) {
+/// Hiding a Home shelf from its heading ⋮: `raw_title` is the shelf's
+/// title before display localisation (what hiding keys on), and `flag`
+/// is set by the desktop menu in the frame it is picked. In Compact the
+/// ⋮ opens a bottom sheet instead, which carries `raw_title` itself and
+/// hides by it when picked there, so the flag is only the desktop path.
+pub struct ShelfHide<'a> {
+    pub raw_title: &'a str,
+    pub flag: &'a mut bool,
+}
+
+/// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section.
+pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<ShelfHide<'_>>) -> (bool, bool) {
     shelf_header_action(ui, title, strap, strap_thumb, arrows, None, hide).0
 }
 
 /// [`shelf_header`] with a labelled action at its end, such as History on the Listen again
 /// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
 /// was clicked.
-pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
-    let arrows = if compact_touch_mode(ui.ctx()) { None } else { arrows };
+pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<ShelfHide<'_>>) -> ((bool, bool), bool) {
+    let compact = compact_touch_mode(ui.ctx());
+    let arrows = if compact { None } else { arrows };
     let mut res = (false, false);
     let mut clicked = false;
     let look = &crate::preset::active().app;
@@ -2688,13 +2732,25 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
                     // another section here, rather than hiding that one.
                     ui.push_id(("shelf-menu", title), |ui| {
                         let more = icon_button(ui, icon::ELLIPSIS_VERTICAL, 18.0, &crate::tr!("home-section-options", title = title), false);
-                        menu_popup(&more).show(|ui| {
-                            menu_body(ui, 200.0);
-                            if menu_action(ui, Some(icon::X), crate::tr!("home-hide-section")) {
-                                *hide = true;
-                                ui.close();
+                        if compact {
+                            // Compact opens the bottom sheet, like the tile
+                            // and card `...`s: the full shown title for the
+                            // heading, the raw title as the hide key.
+                            if more.clicked() {
+                                super::mobile_sheet::open(
+                                    ui.ctx(),
+                                    super::mobile_sheet::MobileSheet::shelf(title.to_owned(), hide.raw_title.to_owned()),
+                                );
                             }
-                        });
+                        } else {
+                            menu_popup(&more).show(|ui| {
+                                menu_body(ui, 200.0);
+                                if menu_action(ui, Some(icon::X), crate::tr!("home-hide-section")) {
+                                    *hide.flag = true;
+                                    ui.close();
+                                }
+                            });
+                        }
                     });
                 }
                 if let Some((left, right)) = arrows {
@@ -2899,6 +2955,18 @@ pub fn set_nested_drag_active(ctx: &egui::Context, active: bool) {
 
 pub fn nested_drag_active(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-nested-drag-active")).unwrap_or(false))
+}
+
+/// Mark that a shelf's vertical drag (or its inertia coast) is moving the
+/// page until `until` (egui input time), so the page controller can tell
+/// that scroll movement from the wheel's, a keyboard's, or its own
+/// programmatic returns when feeding the bottom-nav collapse tracker.
+pub fn mark_shelf_vertical_scroll(ctx: &egui::Context, until: f64) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-shelf-vscroll-until"), until));
+}
+
+pub fn shelf_vertical_scroll_active(ctx: &egui::Context, now: f64) -> bool {
+    ctx.data(|d| d.get_temp::<f64>(egui::Id::unique("compact-shelf-vscroll-until"))).is_some_and(|until| now <= until)
 }
 
 /// The Compact page's current tab-swipe sideways offset. Exclusion rects are
@@ -3235,6 +3303,7 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
             }
             Some(_) => {
                 set_nested_drag_active(ui.ctx(), true);
+                mark_shelf_vertical_scroll(ui.ctx(), ui.input(|i| i.time) + 0.1);
                 ui.scroll_with_delta_animation(vec2(0.0, step.y), ScrollAnimation::none());
             }
             None => {}
@@ -3251,6 +3320,7 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
                 // With the last move, when it came in with the letting go.
                 out = ShelfDrag::Coast(speed + ui.input(|i| i.pointer.delta().x));
             } else if speed.abs() > 1.0 {
+                mark_shelf_vertical_scroll(ui.ctx(), ui.input(|i| i.time) + theme::secs(0.6) + 0.1);
                 ui.scroll_with_delta_animation(vec2(0.0, speed), ScrollAnimation::duration(theme::secs(0.6) as f32));
             }
         }
@@ -4629,5 +4699,44 @@ mod artist_column_tests {
         assert!((a1 - 1.0).abs() < 1e-5, "a1={a1}");
         assert_eq!(super::thumbnail_fade_alpha(0.0, 0.08, true), 1.0);
         assert_eq!(super::thumbnail_fade_alpha(0.0, 0.0, false), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod held_download_state_tests {
+    use std::cell::Cell;
+
+    use super::super::menu_model::DownloadState;
+
+    #[test]
+    fn held_download_state_computes_once_until_cleared_or_track_changes() {
+        let ctx = egui::Context::default();
+        let calls = Cell::new(0);
+        let compute = |state| {
+            calls.set(calls.get() + 1);
+            state
+        };
+        // First read computes; later reads of the same track are held,
+        // however the underlying state would answer now.
+        assert_eq!(super::held_download_state_with(&ctx, "a", || compute(DownloadState::Running)), DownloadState::Running);
+        assert_eq!(super::held_download_state_with(&ctx, "a", || compute(DownloadState::Downloaded)), DownloadState::Running);
+        assert_eq!(calls.get(), 1, "showing a sheet must not re-read the download state per frame");
+        // A different track recomputes.
+        assert_eq!(super::held_download_state_with(&ctx, "b", || compute(DownloadState::None)), DownloadState::None);
+        assert_eq!(calls.get(), 2);
+        // Clearing (sheet closed / new sheet) recomputes on next read.
+        super::clear_held_download_state(&ctx);
+        assert_eq!(super::held_download_state_with(&ctx, "b", || compute(DownloadState::Downloaded)), DownloadState::Downloaded);
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn shelf_vertical_scroll_mark_expires() {
+        let ctx = egui::Context::default();
+        assert!(!super::shelf_vertical_scroll_active(&ctx, 10.0));
+        super::mark_shelf_vertical_scroll(&ctx, 10.6);
+        assert!(super::shelf_vertical_scroll_active(&ctx, 10.0));
+        assert!(super::shelf_vertical_scroll_active(&ctx, 10.6));
+        assert!(!super::shelf_vertical_scroll_active(&ctx, 10.7));
     }
 }

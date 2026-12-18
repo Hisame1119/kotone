@@ -1295,19 +1295,37 @@ pub fn compact_topbar_extra_h_for(app: &App, ctx: &egui::Context, bar_r: Rect) -
     compact_topbar_layout(bar_r.width(), left_w, right_gap).extra_row_h
 }
 
-/// Wheel travel (points) that collapses the Compact bottom nav, once the page is
+/// Scroll travel (points) that collapses the Compact bottom nav, once the page is
 /// scrolled past the top. Adjustable in 8pt steps within 16..=48 if the feel is off.
 pub const NAV_COLLAPSE_ACCUM_PT: f32 = 28.0;
-/// Wheel travel (points) back up that expands it again, symmetric with collapsing.
+/// Scroll travel (points) back up that expands it again, symmetric with collapsing.
 pub const NAV_EXPAND_ACCUM_PT: f32 = 28.0;
-/// Per-frame wheel travel at or below this is noise and counts for neither direction.
+/// Per-frame scroll travel at or below this is noise and counts for neither direction.
 const NAV_WHEEL_NOISE_PT: f32 = 0.5;
+
+/// This frame's nav travel, positive scrolling down: the wheel's own
+/// travel when the wheel moved, else the page offset's difference when a
+/// vertical drag, its inertia coast, or a shelf's vertical drag drove
+/// it (`drag_scroll`), else nothing. The wheel wins a shared frame so
+/// the same movement is never counted twice (the offset difference
+/// already includes the wheel's part), and movement from anything else
+/// (keyboard, a programmatic return, a page change) counts for neither
+/// direction.
+pub fn nav_dy(wheel_dy: f32, scroll_delta_y: f32, drag_scroll: bool) -> f32 {
+    if wheel_dy.abs() > NAV_WHEEL_NOISE_PT {
+        wheel_dy
+    } else if drag_scroll {
+        scroll_delta_y
+    } else {
+        0.0
+    }
+}
 
 /// Scroll-driven collapse tracker for the mobile floating bottom navigation bar,
 /// ported from Kotone mobile's `nav_bar_scroll_tracker.dart` and extended so an
-/// upward mouse-wheel scroll expands it again without returning to the top.
-/// Only the mouse wheel drives the accumulation: cursor pseudo-swipe drags and
-/// their inertia coast never collapse or expand the nav.
+/// upward scroll expands it again without returning to the top. The wheel,
+/// vertical pseudo-swipe drags, their inertia coast and a shelf's vertical
+/// drag all drive the accumulation alike (see [`nav_dy`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MobileNavScrollTracker {
     pub collapsed: bool,
@@ -1317,10 +1335,10 @@ pub struct MobileNavScrollTracker {
 }
 
 impl MobileNavScrollTracker {
-    /// Update collapse state. `wheel_dy` is this frame's mouse-wheel travel in
-    /// points, positive when scrolling down (the offset grows), and 0 when the
-    /// frame's scroll movement came from anything else (drag, coast, keyboard).
-    pub fn update(&mut self, scroll_y: f32, wheel_dy: f32, upward_overscroll: bool, page_changed: bool, is_sub_route: bool, active_root_tab: Option<usize>) {
+    /// Update collapse state. `dy` is this frame's nav travel in points
+    /// (see [`nav_dy`]), positive when scrolling down (the offset grows),
+    /// and 0 when the frame's scroll movement came from anything else.
+    pub fn update(&mut self, scroll_y: f32, dy: f32, upward_overscroll: bool, page_changed: bool, is_sub_route: bool, active_root_tab: Option<usize>) {
         if let Some(idx) = active_root_tab {
             self.last_tab_idx = idx;
         }
@@ -1330,16 +1348,16 @@ impl MobileNavScrollTracker {
             self.collapsed = is_sub_route;
             return;
         }
-        if wheel_dy > NAV_WHEEL_NOISE_PT {
+        if dy > NAV_WHEEL_NOISE_PT {
             self.accum_up = 0.0;
-            self.accum_down += wheel_dy;
+            self.accum_down += dy;
             if self.accum_down >= NAV_COLLAPSE_ACCUM_PT && scroll_y > 36.0 {
                 self.collapsed = true;
                 self.accum_down = 0.0;
             }
-        } else if wheel_dy < -NAV_WHEEL_NOISE_PT {
+        } else if dy < -NAV_WHEEL_NOISE_PT {
             self.accum_down = 0.0;
-            self.accum_up += -wheel_dy;
+            self.accum_up += -dy;
             if self.accum_up >= NAV_EXPAND_ACCUM_PT {
                 self.collapsed = false;
                 self.accum_up = 0.0;
@@ -4831,11 +4849,64 @@ mod tests {
         assert!(!tr.collapsed);
         tr.update(424.0, 20.0, false, false, false, Some(1));
         assert!(!tr.collapsed);
-        // Drag/coast frames carry no wheel travel and never move the judgement,
-        // however far the offset itself travelled.
-        tr.update(900.0, 0.0, false, false, false, Some(1));
+        // A frame whose movement came from neither wheel nor drag carries
+        // no travel and never moves the judgement, however far the offset
+        // itself travelled.
+        tr.update(900.0, super::nav_dy(0.0, 476.0, false), false, false, false, Some(1));
         assert!(!tr.collapsed);
-        tr.update(100.0, 0.0, false, false, false, Some(1));
+        tr.update(100.0, super::nav_dy(0.0, -800.0, false), false, false, false, Some(1));
         assert!(!tr.collapsed);
+    }
+
+    #[test]
+    fn nav_dy_prefers_the_wheel_and_ignores_non_drag_movement() {
+        // Wheel only.
+        assert_eq!(super::nav_dy(12.0, 12.0, false), 12.0);
+        // Drag/coast/shelf movement only: the offset difference.
+        assert_eq!(super::nav_dy(0.0, 12.0, true), 12.0);
+        assert_eq!(super::nav_dy(0.0, -12.0, true), -12.0);
+        // Both in one frame: the wheel alone, never the sum (the offset
+        // difference already includes the wheel's part).
+        assert_eq!(super::nav_dy(12.0, 40.0, true), 12.0);
+        assert_eq!(super::nav_dy(-12.0, -40.0, true), -12.0);
+        // Wheel noise does not block a drag's travel.
+        assert_eq!(super::nav_dy(0.5, 12.0, true), 12.0);
+        assert_eq!(super::nav_dy(-0.5, -12.0, true), -12.0);
+        // Neither: keyboard / programmatic / page-change movement.
+        assert_eq!(super::nav_dy(0.0, 40.0, false), 0.0);
+        assert_eq!(super::nav_dy(0.0, -40.0, false), 0.0);
+    }
+
+    #[test]
+    fn mobile_nav_tracker_collapses_and_expands_on_drag_scroll_like_the_wheel() {
+        // Vertical drag, inertia coast and shelf vertical drag all reach
+        // the tracker as `nav_dy(0.0, delta, true)`; the judgement is the
+        // wheel's: 28pt accumulated, and collapse only past scroll_y 36.
+        let drag = |delta: f32| super::nav_dy(0.0, delta, true);
+        let mut tr = super::MobileNavScrollTracker::default();
+        tr.update(0.0, 0.0, false, true, false, Some(0));
+        // 28pt of drag travel landing exactly at scroll_y 36: not past it.
+        tr.update(36.0, drag(28.0), false, false, false, Some(0));
+        assert!(!tr.collapsed, "collapse needs scroll_y > 36, not >=");
+        // A little further down crosses both and collapses.
+        tr.update(40.0, drag(4.0), false, false, false, Some(0));
+        assert!(tr.collapsed);
+        // Dragging back up: 20pt is not enough, direction change resets,
+        // then a full 28pt up expands without reaching the top.
+        tr.update(300.0, drag(260.0), false, false, false, Some(0));
+        assert!(tr.collapsed);
+        tr.update(280.0, drag(-20.0), false, false, false, Some(0));
+        assert!(tr.collapsed);
+        tr.update(284.0, drag(4.0), false, false, false, Some(0));
+        tr.update(264.0, drag(-20.0), false, false, false, Some(0));
+        assert!(tr.collapsed, "the down frame reset the up accumulation");
+        tr.update(256.0, drag(-8.0), false, false, false, Some(0));
+        assert!(!tr.collapsed, "28pt up accumulated expands");
+        // A wheel frame shared with drag movement counts once: 20pt of
+        // wheel over a 60pt offset jump does not reach 28.
+        tr.update(316.0, super::nav_dy(20.0, 60.0, true), false, false, false, Some(0));
+        assert!(!tr.collapsed, "wheel and drag must not double-count");
+        tr.update(324.0, super::nav_dy(8.0, 8.0, true), false, false, false, Some(0));
+        assert!(tr.collapsed);
     }
 }

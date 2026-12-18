@@ -52,6 +52,48 @@ pub enum MobileSheet {
         track: Track,
         show_comments: bool,
     },
+    /// A Home shelf heading's own menu: the shelf itself is the target,
+    /// never a song or collection in it. `title` is the heading as shown
+    /// (the full, un-elided string); `raw_title` is the shelf's title
+    /// before display localisation, which is what hiding keys on, so the
+    /// two are carried separately and never substituted for each other.
+    Shelf {
+        title: String,
+        raw_title: String,
+    },
+}
+
+impl MobileSheet {
+    /// The variant's name, for the open/show log line. No titles or ids:
+    /// the log only needs to say which kind of sheet opened.
+    pub fn variant_name(&self) -> &'static str {
+        match self {
+            MobileSheet::Song { .. } => "song",
+            MobileSheet::Collection { .. } => "collection",
+            MobileSheet::Artist { .. } => "artist",
+            MobileSheet::Account => "account",
+            MobileSheet::NowPlayingOptions { .. } => "now-playing-options",
+            MobileSheet::Tile { .. } => "tile",
+            MobileSheet::LyricSource { .. } => "lyric-source",
+            MobileSheet::LyricsSettings { .. } => "lyrics-settings",
+            MobileSheet::Shelf { .. } => "shelf",
+        }
+    }
+
+    /// A shelf heading's sheet, from its shown title and its raw title.
+    pub fn shelf(title: String, raw_title: String) -> Self {
+        MobileSheet::Shelf { title, raw_title }
+    }
+
+    /// What hiding from this sheet hides: a shelf sheet hides its shelf
+    /// (by raw title), and no other sheet hides anything.
+    #[cfg(test)]
+    pub fn shelf_hide_key(&self) -> Option<&str> {
+        match self {
+            MobileSheet::Shelf { raw_title, .. } => Some(raw_title),
+            _ => None,
+        }
+    }
 }
 
 /// Apply 1:1 downward drag and 0.15 upward rubber-band resistance (matching Kotone mobile).
@@ -237,6 +279,9 @@ fn sheet_switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
 /// Queue a [`MobileSheet`] to open on the current frame (used by stateless widget helpers
 /// like `widgets::track_row` and `widgets::card_sized` when in Compact mode).
 pub fn open(ctx: &egui::Context, sheet: MobileSheet) {
+    // Which kind of sheet a `...` opened, for telling the home `...`
+    // reports apart next time; no title or id goes in the log.
+    log::info!("mobile sheet open: variant={}", sheet.variant_name());
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-pending"), sheet));
 }
 
@@ -311,6 +356,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             _ => {}
         }
         app.mobile_sheet = Some(sheet);
+        // A new sheet re-reads its download state and logs its first show.
+        widgets::clear_held_download_state(ctx);
+        ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("mobile-sheet-show-logged")));
         // A sheet opening starts at rest, whatever the last one was dragged to.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-drag-y"), SheetDragState::default()));
         // The click that opened it must not close it through the scrim.
@@ -331,9 +379,11 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     }
     let t = theme::ease_out(ctx.animate_bool_with_time(anim_id, open, 0.24 * theme::speed()));
     if t <= 0.005 {
+        widgets::clear_held_download_state(ctx);
         ctx.data_mut(|d| {
             d.insert_temp(drag_id, SheetDragState::default());
             d.remove::<MobileSheet>(last_id);
+            d.remove::<String>(egui::Id::unique("mobile-sheet-show-logged"));
         });
         return;
     }
@@ -386,6 +436,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                 MobileSheet::Tile { .. } => 420.0,
                 MobileSheet::LyricSource { .. } => 420.0,
                 MobileSheet::LyricsSettings { .. } => 460.0,
+                MobileSheet::Shelf { .. } => 220.0,
             }
             .min(max_h);
 
@@ -402,6 +453,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             let glass = look.app.glass.bar.or(look.app.glass.menu).filter(|_| crate::shader::glass_ready() && !theme::light() && !app.low_power_mode);
             if let Some(g) = glass {
                 crate::shader::frost(ui.painter(), sheet_r, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
+            }
+            // First show of this sheet (and of each sub-page it swaps to):
+            // which variant, and whether frosted glass backed it.
+            let logged_id = egui::Id::unique("mobile-sheet-show-logged");
+            if ctx.data(|d| d.get_temp::<String>(logged_id)).as_deref() != Some(sheet.variant_name()) {
+                log::info!("mobile sheet show: variant={} frost={}", sheet.variant_name(), glass.is_some());
+                ctx.data_mut(|d| d.insert_temp(logged_id, sheet.variant_name().to_owned()));
             }
             let fill = if theme::light() {
                 Color32::from_rgba_unmultiplied(248, 248, 252, if glass.is_some() { 226 } else { 246 })
@@ -515,7 +573,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                     }
                     let ctx = Ctx {
                         liked,
-                        download: widgets::download_state(ctx, &track),
+                        download: widgets::download_state_held(ctx, &track),
                         album: track.album.as_ref().and_then(|a| a.id.as_ref()).is_some_and(|aid| album.as_deref() != Some(aid.as_str())),
                         artist: track.artists.iter().any(|a| a.id.is_some()),
                         remove_playlist: remove.is_some(),
@@ -701,7 +759,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                             Kind::TileSong,
                             Ctx {
                                 liked: app.liked.contains(&t.id),
-                                download: widgets::download_state(ctx, t),
+                                download: widgets::download_state_held(ctx, t),
                                 pin: app.pin_state_of(&crate::quick_access::card_key(&card)),
                                 ..Default::default()
                             },
@@ -856,21 +914,25 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                             app.actions.push(Action::Go(Page::Artist(aid.clone())));
                             close_now = true;
                         }
-                        match widgets::download_state(ctx, &track) {
+                        match widgets::download_state_held(ctx, &track) {
                             super::menu_model::DownloadState::Running => {
                                 if sheet_row(ui, icon::X, crate::tr!("widget-cancel-download")) {
                                     app.actions.push(Action::CancelSongDownload(track.id.clone()));
                                     close_now = true;
                                 }
                             }
-                            super::menu_model::DownloadState::Downloaded | super::menu_model::DownloadState::FolderOnly => {
-                                if let Some(path) = crate::downloads::file_for(&track)
-                                    && sheet_row(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder"))
-                                {
-                                    crate::downloads::show_file(&path);
+                            state @ (super::menu_model::DownloadState::Downloaded | super::menu_model::DownloadState::FolderOnly) => {
+                                // The held state already says a file is there;
+                                // resolving its path waits for the click, so
+                                // showing the sheet does no per-frame file
+                                // or lock work.
+                                if sheet_row(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
+                                    if let Some(path) = crate::downloads::file_for(&track) {
+                                        crate::downloads::show_file(&path);
+                                    }
                                     close_now = true;
                                 }
-                                if crate::downloads::path(&track.id).is_some() && sheet_row(ui, icon::TRASH_2, crate::tr!("widget-delete-download")) {
+                                if state == super::menu_model::DownloadState::Downloaded && sheet_row(ui, icon::TRASH_2, crate::tr!("widget-delete-download")) {
                                     app.actions.push(Action::DeleteDownload(track.clone()));
                                     close_now = true;
                                 }
@@ -954,17 +1016,52 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         }
                     });
                 }
+                MobileSheet::Shelf { title, raw_title } => {
+                    let (closed, _) = header(&mut body, &[], false, &title, "", None);
+                    if closed {
+                        close_now = true;
+                    }
+                    if sheet_row(&mut body, icon::X, crate::tr!("home-hide-section")) {
+                        // The shelf itself, by its raw title: the same key
+                        // the desktop heading menu hides by.
+                        if !app.hidden_home.contains(&raw_title) {
+                            app.hidden_home.push(raw_title.clone());
+                        }
+                        close_now = true;
+                    }
+                }
             }
         });
 
     if close_now {
         app.mobile_sheet = None;
+        widgets::clear_held_download_state(ctx);
+        ctx.data_mut(|d| d.remove::<String>(egui::Id::unique("mobile-sheet-show-logged")));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shelf_sheet_carries_full_title_and_raw_hide_key_separately() {
+        // The shown title is the full un-elided heading; the hide key is
+        // the shelf's raw (pre-localisation) title. Substituting one for
+        // the other would hide the wrong shelf or none at all.
+        let sheet = MobileSheet::shelf("Listen again".to_owned(), "Listen again (raw)".to_owned());
+        assert_eq!(sheet.variant_name(), "shelf");
+        assert_eq!(sheet.shelf_hide_key(), Some("Listen again (raw)"));
+        match &sheet {
+            MobileSheet::Shelf { title, raw_title } => {
+                assert_eq!(title, "Listen again");
+                assert_eq!(raw_title, "Listen again (raw)");
+            }
+            _ => panic!("shelf sheet must stay a shelf sheet"),
+        }
+        // No other sheet hides a shelf.
+        assert_eq!(MobileSheet::Account.shelf_hide_key(), None);
+    }
 
     #[test]
     fn sheet_counts_open_only_toward_compact() {
