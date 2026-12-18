@@ -44,6 +44,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod unison;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -58,6 +59,7 @@ mod open;
 mod opus;
 mod playlist_export;
 mod preset;
+mod quick_access;
 mod recognize;
 mod remote;
 mod shader;

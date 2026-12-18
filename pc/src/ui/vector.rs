@@ -386,6 +386,18 @@ pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M1
 /// Lucide's wifi-off (ISC): over a page that can't load while offline.
 pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20";
 
+/// Lucide's thumbs-up (ISC): Unison lyrics upvote icon.
+pub const THUMBS_UP: &str = "M7 10v12M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z";
+
+/// Lucide's thumbs-down (ISC): Unison lyrics downvote icon.
+pub const THUMBS_DOWN: &str = "M17 14V2M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z";
+
+/// Lucide's flag (ISC): Unison lyrics report icon.
+pub const FLAG: &str = "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7";
+
+/// Lucide's message-square-plus (ISC): Unison lyrics request icon.
+pub const MESSAGE_PLUS: &str = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM12 7v6M9 10h6";
+
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
     use std::collections::HashMap;

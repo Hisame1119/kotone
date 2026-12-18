@@ -716,6 +716,10 @@ struct Block {
     decos: Vec<Deco>,
     /// Songwriter credits text.
     credits: Option<(String, FontId)>,
+    /// The attribution footer drawn in the credits block itself (the main
+    /// panel), or `None` in the mini views, whose credits keep their old
+    /// height and carry no action row.
+    footer: Option<Footer>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1057,9 +1061,43 @@ fn balanced(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32
 /// A piece of Unison's credit: its text, place and link.
 type CreditPart = (Arc<Galley>, Pos2, Option<String>);
 
-/// Space between the songwriters and Unison's credit under them.
-fn credit_gap(writers: &str, font: &FontId) -> f32 {
-    if writers.is_empty() { 0.0 } else { font.size * 0.4 }
+/// Where the credits block's parts sit under each other — songwriters,
+/// Unison's credit, the footer — each separated by one `gap`, and the
+/// block's height. The height the scroll layout reserves and the places
+/// the paint puts them both come from here, so a part that is absent
+/// (no Unison credit under the songwriters, say) cannot leave its gap
+/// behind to be added a second time before the footer.
+struct CreditsStack {
+    credit_y: f32,
+    footer_y: f32,
+    height: f32,
+}
+
+fn credits_stack(writers_h: f32, credit_h: Option<f32>, footer_h: Option<f32>, gap: f32) -> CreditsStack {
+    let mut y = writers_h;
+    let credit_y = match credit_h {
+        Some(h) => {
+            if y > 0.0 {
+                y += gap;
+            }
+            let at = y;
+            y += h;
+            at
+        }
+        None => y,
+    };
+    let footer_y = match footer_h {
+        Some(h) => {
+            if y > 0.0 {
+                y += gap;
+            }
+            let at = y;
+            y += h;
+            at
+        }
+        None => y,
+    };
+    CreditsStack { credit_y, footer_y, height: y }
 }
 
 /// Unison's credit, a footnote to the songwriters: smaller and lighter than them.
@@ -1171,6 +1209,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         groups: vec![],
         decos: vec![],
         credits: None,
+        footer: None,
     };
     if l.instrumental {
         block.height = cfg.padding * 2.0 + line_h;
@@ -1451,6 +1490,224 @@ pub struct Frame<'a> {
     pub soft: bool,
     /// A right-click on a line offers to copy it or the whole lyrics.
     pub copy_menu: bool,
+    /// Attribution, licence and vote/request chips in the credits block at
+    /// the lyrics' end, drawn with the lyrics' own transform, opacity and
+    /// alignment. `None` (mini/pill) leaves the credits as they were.
+    pub footer: Option<Footer>,
+}
+
+/// The lyrics-end footer as the caller resolved it this frame: who provided
+/// the lyrics, and the vote or request state to show. The view only lays
+/// it out and reports clicks back as [`FooterAction`]; running them (the
+/// signed request, the report dialog) stays with the caller.
+#[derive(Clone, PartialEq)]
+pub struct Footer {
+    /// Provider name for the attribution row of non-Unison lyrics.
+    pub provider: String,
+    /// The lyrics are Unison's: licence row, and no request chip.
+    pub unison: bool,
+    pub confidence: Option<String>,
+    /// Vote/report chips, when the displayed Unison lyrics carry their id.
+    pub vote: Option<FooterVote>,
+    /// The request chip, for lyrics Unison doesn't have yet.
+    pub request: Option<FooterRequest>,
+    /// Why voting/sending is impossible (a broken or unsavable identity):
+    /// shown at the chips, which are disabled. Never a silent substitute.
+    pub identity_error: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct FooterVote {
+    pub user_vote: Option<i8>,
+    pub score: Option<i32>,
+    pub reported: bool,
+    pub submitting: bool,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct FooterRequest {
+    pub label: String,
+    pub active: bool,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FooterAction {
+    VoteUp,
+    VoteDown,
+    Report,
+    Request,
+}
+
+/// One footer chip as drawn, shared by the synced credits block and the
+/// plain/no-lyrics flow so both show the same row.
+pub struct FooterChip {
+    pub action: FooterAction,
+    pub label: String,
+    pub icon: &'static str,
+    pub active: bool,
+    pub active_col: Color32,
+    pub disabled: bool,
+}
+
+impl Footer {
+    /// What the layout depends on: a changed vote, score or request state
+    /// re-lays the credits block instead of painting over the old height.
+    fn signature(&self) -> u64 {
+        hash((
+            &self.provider,
+            self.unison,
+            &self.confidence,
+            self.vote.map(|v| (v.user_vote, v.score, v.reported, v.submitting)),
+            self.request.as_ref().map(|r| (&r.label, r.active, r.disabled)),
+            &self.identity_error,
+        ))
+    }
+
+    pub fn chips(&self) -> Vec<FooterChip> {
+        let blocked = self.identity_error.is_some();
+        if let Some(v) = &self.vote {
+            let up_label = match v.score {
+                Some(sc) => format!("高評価 ({sc})"),
+                None => "高評価".to_owned(),
+            };
+            return vec![
+                FooterChip { action: FooterAction::VoteUp, label: up_label, icon: super::vector::THUMBS_UP, active: v.user_vote == Some(1), active_col: Color32::from_rgb(0x4A, 0xDE, 0x80), disabled: v.submitting || blocked },
+                FooterChip { action: FooterAction::VoteDown, label: "低評価".to_owned(), icon: super::vector::THUMBS_DOWN, active: v.user_vote == Some(-1), active_col: Color32::from_rgb(0xF8, 0x71, 0x71), disabled: v.submitting || blocked },
+                FooterChip {
+                    action: FooterAction::Report,
+                    label: if v.reported { "報告済み".to_owned() } else { "問題を報告".to_owned() },
+                    icon: super::vector::FLAG,
+                    active: v.reported,
+                    active_col: Color32::from_rgb(0xFB, 0xBF, 0x24),
+                    disabled: v.reported || blocked,
+                },
+            ];
+        }
+        if let Some(r) = &self.request {
+            return vec![FooterChip {
+                action: FooterAction::Request,
+                label: r.label.clone(),
+                icon: super::vector::MESSAGE_PLUS,
+                active: r.active,
+                active_col: Color32::from_rgb(0x93, 0xC5, 0xFD),
+                disabled: r.disabled || blocked,
+            }];
+        }
+        Vec::new()
+    }
+
+    /// The identity-error row, or `None`: "cannot vote" where there are
+    /// vote chips, "cannot send" at the request chip, and nothing where
+    /// there is no chip to block (custom lyrics, Unison lyrics without
+    /// their id, no track to request for).
+    pub fn blocked_line(&self) -> Option<String> {
+        let e = self.identity_error.as_ref()?;
+        if self.vote.is_some() {
+            Some(format!("投票できません: {e}"))
+        } else if self.request.is_some() {
+            Some(format!("Unison へ送信できません: {e}"))
+        } else {
+            None
+        }
+    }
+}
+
+/// Footer chip geometry, as the old card had it.
+pub const FOOTER_CHIP_H: f32 = 28.0;
+const FOOTER_CHIP_GAP: f32 = 8.0;
+const FOOTER_ROW_GAP: f32 = 6.0;
+
+/// Chip widths into rows within `wrap`, each row set to `align`: the pure
+/// layout the credits block's height and the chips' places both come from.
+/// Returns each row's `(chip index, x)` and the rows' total height.
+fn chip_rows(widths: &[f32], wrap: f32, align: Align) -> (Vec<Vec<(usize, f32)>>, f32) {
+    let mut rows: Vec<Vec<(usize, f32)>> = Vec::new();
+    let mut row: Vec<(usize, f32)> = Vec::new();
+    let mut x = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        let w = (*w).min(wrap.max(0.0));
+        if !row.is_empty() && x + w > wrap {
+            rows.push(std::mem::take(&mut row));
+            x = 0.0;
+        }
+        row.push((i, x));
+        x += w + FOOTER_CHIP_GAP;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    for row in &mut rows {
+        let used = row.iter().map(|(i, x)| x + widths[*i].min(wrap.max(0.0))).fold(0.0, f32::max);
+        let dx = match align {
+            Align::Left => 0.0,
+            Align::Center => (wrap - used).max(0.0) * 0.5,
+            Align::Right => (wrap - used).max(0.0),
+        };
+        for (_, x) in row.iter_mut() {
+            *x += dx;
+        }
+    }
+    let h = if rows.is_empty() { 0.0 } else { rows.len() as f32 * FOOTER_CHIP_H + (rows.len() - 1) as f32 * FOOTER_ROW_GAP };
+    (rows, h)
+}
+
+/// A footer row under the credits: text, or the chip row(s).
+enum FooterRow {
+    Text(Arc<Galley>, Pos2, f32),
+    Chips(Vec<(usize, Rect, Arc<Galley>)>),
+}
+
+/// The footer's rows and height at `wrap`, under the songwriters and
+/// Unison's credit (which the credits block already draws): attribution
+/// for other providers, confidence, the licence, the blocked reason, then
+/// the chips. One layout for height and paint, so they cannot disagree.
+fn footer_layout(fonts: &mut FontsView<'_>, f: &Footer, font: &FontId, wrap: f32, align: Align) -> (Vec<FooterRow>, f32) {
+    let small = unison_font(font);
+    let mut rows: Vec<FooterRow> = Vec::new();
+    let mut y = 0.0;
+    let mut text_row = |rows: &mut Vec<FooterRow>, y: &mut f32, text: String, alpha: f32| {
+        let g = deco_galley(fonts, text, small.clone(), wrap, align);
+        let at_x = if align == Align::Center { (wrap - g.size().x).max(0.0) * 0.5 } else { 0.0 };
+        let h = g.size().y;
+        rows.push(FooterRow::Text(g, pos2(at_x, *y), alpha));
+        *y += h + 4.0;
+    };
+    if !f.unison {
+        text_row(&mut rows, &mut y, format!("Lyrics provided by {}", f.provider), 0.85);
+    }
+    if let Some(conf) = &f.confidence {
+        text_row(&mut rows, &mut y, format!("confidence: {}", conf.trim()), 0.7);
+    }
+    if f.unison {
+        text_row(&mut rows, &mut y, "Unison Community License（非営利・オープンソース向け無料提供）".to_owned(), 0.6);
+    }
+    if let Some(line) = f.blocked_line() {
+        text_row(&mut rows, &mut y, line, 0.9);
+    }
+    let chips = f.chips();
+    if !chips.is_empty() {
+        y += 4.0;
+        let label_font = theme::semibold(11.5);
+        let galleys: Vec<Arc<Galley>> = chips.iter().map(|c| fonts.layout_no_wrap(c.label.clone(), label_font.clone(), Color32::WHITE)).collect();
+        let widths: Vec<f32> = galleys.iter().map(|g| 14.0 + 6.0 + g.size().x + 20.0).collect();
+        let (placed, h) = chip_rows(&widths, wrap, align);
+        for (r, row) in placed.iter().enumerate() {
+            let row_y = y + r as f32 * (FOOTER_CHIP_H + FOOTER_ROW_GAP);
+            rows.push(FooterRow::Chips(
+                row.iter()
+                    .map(|(i, x)| {
+                        let w = widths[*i].min(wrap.max(0.0));
+                        (*i, Rect::from_min_size(pos2(*x, row_y), vec2(w, FOOTER_CHIP_H)), galleys[*i].clone())
+                    })
+                    .collect(),
+            ));
+        }
+        y += h;
+    } else if y > 0.0 {
+        y -= 4.0;
+    }
+    (rows, y)
 }
 
 /// Settings › Lyrics over the theme's own look.
@@ -1493,6 +1750,8 @@ pub struct Out {
     pub active_h: f32,
     /// Something was copied from a line's right-click menu.
     pub copied: Option<Copied>,
+    /// A footer chip clicked in the credits block, for the caller to run.
+    pub footer_action: Option<FooterAction>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1613,7 +1872,7 @@ impl View {
         // The mini card's lyrics area changes height as its chrome slides. In soft mode the
         // view simply centres the line being sung, so the height isn't part of its layout:
         // rebuilding the lines for every step of the slide only made them jitter.
-        let layout_key = hash((image_key, if f.soft { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
+        let layout_key = hash((image_key, if f.soft { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits(), f.footer.as_ref().map_or(0, Footer::signature)));
         if self.layout.as_ref().is_none_or(|l| l.key != layout_key) {
             self.relayout(ui, &cfg, &f, layout_key, rect);
         }
@@ -1867,6 +2126,7 @@ impl View {
         let atlas = ctx.fonts(|fv| fv.font_image_size());
         let ppp = ctx.pixels_per_point();
         let mut seek = None;
+        let mut footer_action = None;
         let mut copied = None;
         let mut menu_open = false;
         let first_active = active.first().copied().filter(|_| active_real);
@@ -1910,11 +2170,12 @@ impl View {
             if let Some((text, font)) = &b.credits {
                 let focus = usize::from(credits_focused);
                 let theme_a = cfg.credits_alpha[focus];
-                // A theme can hide the songwriters, never Unison's credit: that dims as the default theme's.
-                let a = match (theme_a < 0.0, &f.lyrics.unison) {
-                    (false, _) => theme_a,
-                    (true, Some(_)) => [0.2, 0.85][focus],
-                    (true, None) => continue,
+                // A theme can hide the songwriters, never Unison's credit or
+                // the footer: those dim as the default theme's.
+                let a = match (theme_a < 0.0, &f.lyrics.unison, &b.footer) {
+                    (false, _, _) => theme_a,
+                    (true, Some(_), _) | (true, _, Some(_)) => [0.2, 0.85][focus],
+                    (true, None, None) => continue,
                 };
                 let a = theme::anim_song(&ctx, ("lyr-credits", f.key), a, 0.35);
                 // The mini card's own ink (black on a light card); white everywhere else.
@@ -1923,15 +2184,29 @@ impl View {
                 let o = transform_origin(block_rect, b.align, content.x);
                 let wrap = line_w - cfg.size * 0.5;
                 let xf = Xf { origin: o, scale: cfg.scale, content };
-                let mut y = cfg.padding + cfg.credits_margin;
-                if !text.is_empty() && theme_a >= 0.0 {
-                    let g = ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), wrap, b.align));
+                // The same stack the layout reserved the height from: each
+                // part present sits one gap under the part above it, and an
+                // absent part leaves no gap of its own behind.
+                let base_y = cfg.padding + cfg.credits_margin;
+                let writers = if !text.is_empty() && theme_a >= 0.0 {
+                    Some(ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), wrap, b.align)))
+                } else {
+                    None
+                };
+                let credit = f.lyrics.unison.as_ref().map(|c| ctx.fonts_mut(|fv| unison_credit(fv, c, font, wrap, b.align)));
+                let foot_rows = b.footer.as_ref().map(|foot| ctx.fonts_mut(|fv| footer_layout(fv, foot, font, wrap, b.align)));
+                let stack = credits_stack(
+                    writers.as_ref().map_or(0.0, |g| g.size().y),
+                    credit.as_ref().map(|(_, h)| *h),
+                    foot_rows.as_ref().map(|(_, h)| *h),
+                    font.size * 0.4,
+                );
+                if let Some(g) = &writers {
                     let at_x = if b.align == Align::Center { (wrap - g.size().x).max(0.0) * 0.5 } else { 0.0 };
-                    paint_galley(&painter, &g, pos2(at_x, y), &xf, color, atlas);
-                    y += g.size().y + credit_gap(text, font);
+                    paint_galley(&painter, g, pos2(at_x, base_y), &xf, color, atlas);
                 }
-                if let Some(c) = &f.lyrics.unison {
-                    let (parts, _) = ctx.fonts_mut(|fv| unison_credit(fv, c, font, wrap, b.align));
+                if let Some((parts, _)) = credit {
+                    let y = base_y + stack.credit_y;
                     for (n, (g, at, url)) in parts.iter().enumerate() {
                         let at = pos2(at.x, y + at.y);
                         let dim = theme::with_alpha(ink, a * UNISON_DIM);
@@ -1950,6 +2225,56 @@ impl View {
                         }
                         if resp.clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    }
+                }
+                // The footer in the same block: same transform, opacity,
+                // alignment and clip as the lines above it. Chips report
+                // their click back; nothing is sent from here.
+                if let (Some(foot), Some((rows, _))) = (&b.footer, foot_rows) {
+                    let y = base_y + stack.footer_y;
+                    let chips = foot.chips();
+                    for row in rows {
+                        match row {
+                            FooterRow::Text(g, at, alpha) => {
+                                paint_galley(&painter, &g, pos2(at.x, y + at.y), &xf, theme::with_alpha(ink, a * alpha), atlas);
+                            }
+                            FooterRow::Chips(placed) => {
+                                for (i, r, g) in placed {
+                                    let chip = &chips[i];
+                                    let local = Rect::from_min_size(pos2(r.left(), y + r.top()), r.size());
+                                    let screen = xf.rect(local).intersect(rect);
+                                    let fg = if chip.active { chip.active_col } else { ink };
+                                    let fg = theme::with_alpha(fg, a * if chip.disabled { 0.55 } else { 0.92 });
+                                    let bg_a = if chip.active { 0.18 } else { 0.08 };
+                                    let resp = if screen.is_positive() {
+                                        let sense = if chip.disabled { egui::Sense::hover() } else { egui::Sense::click() };
+                                        let resp = ui.interact(screen, ui.scope_id().with(("lyr-footer-chip", f.key, i)), sense);
+                                        let resp = super::widgets::named(resp, &chip.label);
+                                        if chip.disabled {
+                                            match foot.blocked_line() {
+                                                Some(tip) => resp.on_hover_text(tip),
+                                                None => resp,
+                                            }
+                                        } else {
+                                            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        }
+                                    } else {
+                                        ui.interact(Rect::NOTHING, ui.scope_id().with(("lyr-footer-chip", f.key, i)), egui::Sense::hover())
+                                    };
+                                    let hover = if chip.disabled { 0.0 } else { theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.14) };
+                                    let bg = theme::with_alpha(if chip.active { chip.active_col } else { ink }, a * bg_a * (1.0 + 0.6 * hover));
+                                    let bd = theme::with_alpha(if chip.active { chip.active_col } else { ink }, a * if chip.active { 0.5 } else { 0.16 });
+                                    let drawn = xf.rect(local);
+                                    painter.rect_filled(drawn, 14.0 * cfg.scale, bg);
+                                    painter.rect_stroke(drawn, 14.0 * cfg.scale, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
+                                    super::vector::lucide(ui, chip.icon, xf.point(pos2(local.left() + 16.0, local.center().y)), 13.0 * cfg.scale, fg);
+                                    paint_galley(&painter, &g, pos2(local.left() + 27.0, local.center().y - g.size().y / 2.0), &xf, fg, atlas);
+                                    if !chip.disabled && resp.clicked() {
+                                        footer_action = Some(chip.action);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2330,7 +2655,7 @@ impl View {
         self.word_scratch = word_scratch;
         self.active_scratch = active;
         self.menu_open = menu_open;
-        Out { seek, animating, user_scrolling: user, active_h, copied }
+        Out { seek, animating, user_scrolling: user, active_h, copied, footer_action }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -2353,7 +2678,12 @@ impl View {
                 })
                 .collect()
         });
-        if !lyrics.songwriters.is_empty() || lyrics.unison.is_some() {
+        // The credits block ends the lyrics: songwriters, Unison's credit,
+        // and in the main panel the footer (attribution, licence, chips)
+        // in the same block, so its height is in the scroll layout and it
+        // moves, fades and aligns with the lines. Without a footer (mini/
+        // pill) the block is generated exactly as before.
+        if !lyrics.songwriters.is_empty() || lyrics.unison.is_some() || f.footer.is_some() {
             let names = &lyrics.songwriters;
             let text = match names.len() {
                 0 => String::new(),
@@ -2362,16 +2692,19 @@ impl View {
             };
             let font = theme::weighted(cfg.credits_weight, (cfg.size * 0.4).max(12.0));
             let wrap = width - cfg.size * 0.5;
+            let align = if cfg.centered || cfg.credits_center { Align::Center } else { Align::Left };
             let h = ui.ctx().fonts_mut(|fv| {
                 let writers = if text.is_empty() { 0.0 } else { deco_galley(fv, text.clone(), font.clone(), wrap, Align::Left).size().y };
-                writers + lyrics.unison.as_ref().map_or(0.0, |c| credit_gap(&text, &font) + unison_credit(fv, c, &font, wrap, Align::Left).1)
+                let credit = lyrics.unison.as_ref().map(|c| unison_credit(fv, c, &font, wrap, Align::Left).1);
+                let foot = f.footer.as_ref().map(|foot| footer_layout(fv, foot, &font, wrap, align).1);
+                credits_stack(writers, credit, foot, font.size * 0.4).height
             }) + cfg.credits_margin;
             blocks.push(Block {
                 line: None,
                 start: 0.0,
                 dur: 0.0,
                 instrumental: false,
-                align: if cfg.centered || cfg.credits_center { Align::Center } else { Align::Left },
+                align,
                 colors: (cfg.active, Color32::WHITE),
                 top: 0.0,
                 height: h + cfg.padding * 2.0,
@@ -2379,6 +2712,7 @@ impl View {
                 groups: vec![],
                 decos: vec![],
                 credits: Some((text, font)),
+                footer: f.footer.clone(),
             });
         }
         let mut y = 0.0;
@@ -2395,7 +2729,7 @@ impl View {
         let content = y;
         let trailing = blocks.last().filter(|b| b.credits.is_some()).map_or(0.0, |b| b.height) + last_h / 2.0;
         let want = last_centre.map_or(view_h, |c| c + view_h * (1.0 - cfg.target_ratio));
-        let pad_bottom = (want - content).max(view_h - content).max(view_h * (1.0 - cfg.target_ratio) - trailing).max(0.0);
+        let pad_bottom = (want - content).max(view_h - content).max(view_h * (1.0 - cfg.target_ratio) - trailing).max(200.0);
         let richsync = lyrics.sync == Sync::Word;
         let same_song = self.layout.as_ref().is_some_and(|l| l.blocks.len() == blocks.len() && self.states.len() == blocks.len() && l.richsync == richsync && same_lines(l, &blocks));
         if same_song {
@@ -4496,6 +4830,101 @@ mod tests {
         assert_eq!((middle([0.8, 0.0]), middle([0.0, 0.5])), (204, 0));
     }
 
+    fn footer(unison: bool, vote: bool, request: bool, blocked: bool) -> Footer {
+        Footer {
+            provider: "LRCLIB".into(),
+            unison,
+            confidence: None,
+            vote: vote.then_some(FooterVote { user_vote: Some(1), score: Some(12), reported: false, submitting: false }),
+            request: request.then(|| FooterRequest { label: "Unison に同期歌詞をリクエスト".into(), active: false, disabled: false }),
+            identity_error: blocked.then(|| "身元ファイルが壊れています".to_owned()),
+        }
+    }
+
+    /// The footer is part of the credits block: licence and chips add
+    /// their height, a non-Unison footer still has attribution + request,
+    /// and a blocked identity disables every chip with its reason.
+    #[test]
+    fn footer_layout_carries_licence_chips_and_blocked_state() {
+        let ctx = shot_ctx();
+        let font = theme::regular(16.0);
+        let height = |f: &Footer, wrap: f32, align: Align| ctx.fonts_mut(|fv| footer_layout(fv, f, &font, wrap, align).1);
+        let vote = footer(true, true, false, false);
+        let bare = Footer { vote: None, ..footer(true, false, false, false) };
+        assert!(height(&vote, 480.0, Align::Left) > height(&bare, 480.0, Align::Left) + FOOTER_CHIP_H, "chips add their row to the block");
+        assert_eq!(vote.chips().len(), 3);
+        assert!(vote.chips()[0].active && vote.chips()[0].label.contains("12"));
+        let req = footer(false, false, true, false);
+        assert!(height(&req, 480.0, Align::Left) > FOOTER_CHIP_H, "attribution plus request chip");
+        assert_eq!(req.chips()[0].action, FooterAction::Request);
+        let blocked = footer(true, true, false, true);
+        assert!(blocked.chips().iter().all(|c| c.disabled));
+        assert!(blocked.blocked_line().is_some_and(|l| l.starts_with("投票できません")));
+        assert!(height(&blocked, 480.0, Align::Left) > height(&vote, 480.0, Align::Left), "the reason takes its own row");
+        // At the request chip the same error reads as cannot-send...
+        let blocked_req = footer(false, false, true, true);
+        assert!(blocked_req.blocked_line().is_some_and(|l| l.starts_with("Unison へ送信できません")));
+        assert!(blocked_req.chips().iter().all(|c| c.disabled));
+        // ...but with no chip there is no error row at all: custom lyrics
+        // and Unison lyrics whose id is missing both arrive chipless, and
+        // the block keeps the height it has without the error.
+        for chipless in [footer(true, false, false, true), footer(false, false, false, true)] {
+            assert!(chipless.chips().is_empty());
+            assert_eq!(chipless.blocked_line(), None);
+            let clean = Footer { identity_error: None, ..chipless.clone() };
+            assert_eq!(height(&chipless, 480.0, Align::Left), height(&clean, 480.0, Align::Left));
+        }
+        // A changed score is a different layout, not a repaint.
+        let mut rescored = vote.clone();
+        rescored.vote.as_mut().unwrap().score = Some(13);
+        assert_ne!(vote.signature(), rescored.signature());
+    }
+
+    /// Each part of the credits block adds exactly one gap before it, in
+    /// the height and in the paint alike. Songwriters over a non-Unison
+    /// footer (no Unison credit between them) is the case that used to
+    /// count the songwriters' gap twice when painting.
+    #[test]
+    fn credits_stack_adds_each_gap_once() {
+        // Songwriters + footer only: one gap, not two.
+        let s = credits_stack(20.0, None, Some(30.0), 8.0);
+        assert_eq!((s.footer_y, s.height), (28.0, 58.0));
+        // All three parts: a gap before the credit and one before the footer.
+        let s = credits_stack(20.0, Some(10.0), Some(30.0), 8.0);
+        assert_eq!((s.credit_y, s.footer_y, s.height), (28.0, 46.0, 76.0));
+        // No songwriters: the credit starts at the top, one gap to the footer.
+        let s = credits_stack(0.0, Some(10.0), Some(30.0), 8.0);
+        assert_eq!((s.credit_y, s.footer_y, s.height), (0.0, 18.0, 48.0));
+        // Single parts carry no gap at all.
+        assert_eq!(credits_stack(0.0, None, Some(30.0), 8.0).height, 30.0);
+        assert_eq!(credits_stack(20.0, None, None, 8.0).height, 20.0);
+        assert_eq!(credits_stack(20.0, Some(10.0), None, 8.0).height, 38.0);
+    }
+
+    /// Chips wrap within the measure and follow its alignment, so the
+    /// whole row is inside the block at the scroll's end.
+    #[test]
+    fn footer_chips_wrap_and_align() {
+        let widths = [110.0, 90.0, 110.0];
+        let (rows, h) = chip_rows(&widths, 480.0, Align::Left);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(h, FOOTER_CHIP_H);
+        let (rows, h) = chip_rows(&widths, 220.0, Align::Left);
+        assert_eq!(rows.len(), 2, "the third chip wraps");
+        assert_eq!(h, FOOTER_CHIP_H * 2.0 + FOOTER_ROW_GAP);
+        for row in &rows {
+            for (i, x) in row {
+                assert!(x + widths[*i] <= 220.0 + 0.01);
+            }
+        }
+        let (centered, _) = chip_rows(&widths, 480.0, Align::Center);
+        let used: f32 = widths.iter().sum::<f32>() + FOOTER_CHIP_GAP * 2.0;
+        assert!((centered[0][0].1 - (480.0 - used) / 2.0).abs() < 0.01);
+        let (right, _) = chip_rows(&widths, 480.0, Align::Right);
+        assert!((right[0][2].1 + widths[2] - 480.0).abs() < 0.01);
+        assert_eq!(chip_rows(&[], 480.0, Align::Left).1, 0.0);
+    }
+
     /// Paused, the view settles and then asks for no frames, however long the gaps
     /// between the frames something else wakes it for.
     #[test]
@@ -4512,7 +4941,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false, footer: None };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -4563,7 +4992,7 @@ mod tests {
                     let mut active_h = 0.0;
                     let mut out = ctx.run_ui(input, |ui| {
                         let n = lyrics.lines.len();
-                        let f = Frame { lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: true, t, playing: true, now, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                        let f = Frame { lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: true, t, playing: true, now, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false, footer: None };
                         active_h = view.show(ui, f).active_h;
                     });
                     out.textures_delta.clear();
@@ -4615,7 +5044,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false, footer: None };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();
@@ -4670,7 +5099,7 @@ mod tests {
             let (mut seek, mut copied) = (None, None);
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true, footer: None };
                 let out = view.show(ui, f);
                 (seek, copied) = (out.seek, out.copied);
             });

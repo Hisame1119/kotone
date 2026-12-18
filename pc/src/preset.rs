@@ -2867,8 +2867,8 @@ mod tests {
     #[test]
     fn kotone_ui_fields_round_trip_and_other_presets_keep_defaults() {
         let kotone = get("kotone");
-        assert_eq!(kotone.chrome.bar_max_px, Some(880.0));
-        assert_eq!(kotone.chrome.bar_margin, [32.0, 14.0]);
+        assert_eq!(kotone.chrome.bar_max_px, Some(1408.0));
+        assert_eq!(kotone.chrome.bar_margin, [20.0, 14.0]);
         assert!(kotone.chrome.bar_disable_swipe);
         assert!((kotone.now_playing.integrated_idle_secs - 3.0).abs() < 1e-6);
         assert!(kotone.now_playing.cursor_swipe);

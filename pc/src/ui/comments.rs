@@ -642,32 +642,43 @@ enum Act {
 }
 
 /// The panel: the count and Top / Newest, the comment box, then the comments.
-pub fn panel(app: &mut App, ui: &mut Ui) {
-    let Some(video) = app.playing_id().map(str::to_owned) else { return };
+/// `snapshot` is the tab-switch old panel (#31): draw-only at the saved
+/// scroll offset, starting no fetch and running no action. Returns the
+/// scroll offset the panel was drawn at.
+pub fn panel(app: &mut App, ui: &mut Ui, snapshot: Option<f32>) -> f32 {
+    let Some(video) = app.playing_id().map(str::to_owned) else { return snapshot.unwrap_or(0.0) };
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
     // Another song: its own comments, asked for only now that the panel shows.
-    if st.video.as_deref() != Some(video.as_str()) {
+    if snapshot.is_none() && st.video.as_deref() != Some(video.as_str()) {
         *st = State { video: Some(video.clone()), ..Default::default() };
         app.backend.request(Req::Comments { video_id: video });
     }
     let mut acts = Vec::new();
-    match st.load {
+    let offset = match st.load {
         Load::Loading => {
             ui.label(RichText::new(crate::tr!("comment-loading")).color(theme::text_dim()));
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if snapshot.is_none() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            snapshot.unwrap_or(0.0)
         }
         Load::Off => {
             ui.label(RichText::new(crate::tr!("comment-disabled")).color(theme::text_dim()));
+            snapshot.unwrap_or(0.0)
         }
         Load::Failed => {
             ui.label(RichText::new(crate::tr!("comment-load-failed")).color(theme::text_dim()));
             ui.add_space(4.0);
-            if link(ui, ui.cursor().min + vec2(6.0, 4.0), crate::tr!("ui-try-again"), None, "comments-retry") {
+            if snapshot.is_none() && link(ui, ui.cursor().min + vec2(6.0, 4.0), crate::tr!("ui-try-again"), None, "comments-retry") {
                 acts.push(Act::Retry);
             }
+            snapshot.unwrap_or(0.0)
         }
-        Load::Ready => list(app, ui, st, &mut acts),
+        Load::Ready => list(app, ui, st, &mut acts, snapshot),
+    };
+    if snapshot.is_some() {
+        return offset;
     }
     for a in acts {
         match a {
@@ -737,6 +748,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
             Act::FetchGif(url) => fetch_gif(app, url),
         }
     }
+    offset
 }
 
 /// Only the GIFs and the reply draft change while painting. Borrow them separately
@@ -753,7 +765,7 @@ struct RowState<'a> {
 }
 
 /// The loaded list: header, comment box, comments and their open replies.
-fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
+fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>, snapshot: Option<f32>) -> f32 {
     let signed_in = app.logged_in;
     let look = app.look();
     let row = look.app.row_look.clone();
@@ -772,11 +784,17 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         }
     });
     ui.add_space(10.0);
-    egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
+    let area = match snapshot {
+        Some(offset) => egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest, "snapshot")).auto_shrink(false).vertical_scroll_offset(offset),
+        None => egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false),
+    };
+    let out = area.show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
         if st.sorting.is_some() {
             text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-loading"), theme::regular(13.0), theme::text_dim(), 240.0);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            if snapshot.is_none() {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            }
             return;
         }
         if st.root.is_empty() {
@@ -810,6 +828,7 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         }
         ui.add_space(24.0);
     });
+    out.state.unclamped_offset().y
 }
 
 /// A rounded text field in `rect`.

@@ -18,6 +18,10 @@ pub struct HomePage {
     /// Parsed with music videos kept in (Show music videos on Home), so one asked for
     /// before the switch changed is told apart.
     pub videos: bool,
+    /// The order this fetch was issued in among home/library fetches, stamped
+    /// by the backend when the request was sent: a pin operation made after
+    /// it was issued is not undone by this answer's observations.
+    pub pin_fetch_seq: u64,
 }
 
 /// `videos`: Show music videos on Home as it was when Home was asked for, so the page is
@@ -65,7 +69,7 @@ fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
             Some(Chip { title: text(&c["text"])?, params: ep["browseEndpoint"]["params"].as_str().map(str::to_owned), selected })
         })
         .collect();
-    HomePage { chips, shelves: shelves(&sec["contents"], include_videos), continuation: continuation(sec), videos: include_videos }
+    HomePage { chips, shelves: shelves(&sec["contents"], include_videos), continuation: continuation(sec), videos: include_videos, pin_fetch_seq: 0 }
 }
 
 /// Home's Podcasts chip: by its title in English, and in any language by what it selects.
@@ -83,7 +87,7 @@ pub async fn home_more(api: &Api, token: &str, auth: bool, videos: bool) -> anyh
 
 fn parse_home_more(v: &Value, videos: bool) -> HomePage {
     let sec = &v["continuationContents"]["sectionListContinuation"];
-    HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos }
+    HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos, pin_fetch_seq: 0 }
 }
 
 // --------------------------------------------------------------- moods & genres
@@ -321,6 +325,7 @@ fn top_card(r: &Value) -> Option<Card> {
     let target = match nav["watchEndpoint"]["videoId"].as_str() {
         Some(id) => {
             note_library_toggle(id, &r["menu"]);
+            note_speed_dial(&Target::Song(Track { id: id.to_owned(), ..Default::default() }), &r["menu"]);
             Target::Song(Track {
                 id: id.to_owned(),
                 title: title.clone(),
@@ -338,6 +343,7 @@ fn top_card(r: &Value) -> Option<Card> {
     if let Target::Album(id) = &target {
         note_album_playlist(id, &r["menu"]);
     }
+    note_speed_dial(&target, &r["menu"]);
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
     let round = matches!(target, Target::Artist(_));
     Some(Card { title, subtitle: text(sub).unwrap_or_default(), thumbs, target, round, links: artist_links(sub), album })
@@ -1797,14 +1803,25 @@ fn grid_cards(sections: &[Value]) -> Vec<Card> {
         .collect()
 }
 
+/// A grid's cards and what their own menus said about pins.
+fn grid_cards_observed(sections: &[Value]) -> (Vec<Card>, Vec<(Card, bool)>) {
+    split_observed(
+        sections
+            .iter()
+            .flat_map(|s| arr(&s["gridRenderer"]["items"]))
+            .filter_map(|i| two_row_observed(&i["musicTwoRowItemRenderer"]))
+            .collect(),
+    )
+}
+
 // ------------------------------------------------------------------------ library
 
 /// Saved playlists or albums: a library page, opened with its fixed continuation token
 /// (that's how music.youtube.com sorts it by recent activity), then every following page.
-async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
+async fn saved(api: &Api, token: &str) -> anyhow::Result<(Vec<Card>, Vec<(Card, bool)>)> {
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
     let sections = arr(&v["continuationContents"]["sectionListContinuation"]["contents"]);
-    let mut cards = grid_cards(sections);
+    let (mut cards, mut observed) = grid_cards_observed(sections);
     let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
@@ -1816,19 +1833,33 @@ async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
                 break;
             }
         };
-        let (more, next) = grid_continuation(&v);
+        let ((more, more_observed), next) = grid_continuation_observed(&v);
         if more.is_empty() {
             break;
         }
         cards.extend(more);
+        observed.extend(more_observed);
         token = next;
     }
-    Ok(cards)
+    Ok((cards, observed))
 }
 
 /// The cards of a grid's next page, and the token for the page after it.
 fn grid_continuation(v: &Value) -> (Vec<Card>, Option<String>) {
     grid_continuation_items(v).map(|(items, next)| (two_rows(items), next)).unwrap_or_default()
+}
+
+type ObservedCards = (Vec<Card>, Vec<(Card, bool)>);
+
+fn grid_continuation_observed(v: &Value) -> (ObservedCards, Option<String>) {
+    grid_continuation_items(v)
+        .map(|(items, next)| {
+            (
+                split_observed(items.iter().filter_map(|i| two_row_observed(&i["musicTwoRowItemRenderer"])).collect()),
+                next,
+            )
+        })
+        .unwrap_or_default()
 }
 
 fn grid_continuation_items(v: &Value) -> Option<(&[Value], Option<String>)> {
@@ -1854,7 +1885,7 @@ fn item_token(items: &[Value]) -> Option<String> {
     items.iter().find_map(|i| i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned))
 }
 
-pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
+pub async fn saved_playlists(api: &Api) -> anyhow::Result<(Vec<Card>, Vec<(Card, bool)>)> {
     saved(api, "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 
@@ -1878,17 +1909,17 @@ pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
     Ok(cards)
 }
 
-pub async fn saved_albums(api: &Api) -> anyhow::Result<Vec<Card>> {
+pub async fn saved_albums(api: &Api) -> anyhow::Result<(Vec<Card>, Vec<(Card, bool)>)> {
     saved(api, "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 
 /// The artists the account subscribes to, as Library › Artists lists them.
-pub async fn subscribed_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
+pub async fn subscribed_artists(api: &Api) -> anyhow::Result<(Vec<Card>, Vec<(Card, bool)>)> {
     let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_library_corpus_artists" })).await?;
     let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
     // None subscribed: a message stands where the list would.
-    let Some(shelf) = sections.iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) else { return Ok(Vec::new()) };
-    let mut cards = list_cards(arr(&shelf["contents"]));
+    let Some(shelf) = sections.iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) else { return Ok((Vec::new(), Vec::new())) };
+    let (mut cards, mut observed) = list_cards_observed(arr(&shelf["contents"]));
     let mut token = continuation(shelf).or_else(|| item_token(arr(&shelf["contents"])));
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
@@ -1900,28 +1931,30 @@ pub async fn subscribed_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
                 break;
             }
         };
-        let (more, next) = shelf_continuation(&v);
+        let ((more, more_observed), next) = shelf_continuation_observed(&v);
         if more.is_empty() {
             break;
         }
         cards.extend(more);
+        observed.extend(more_observed);
         token = next;
     }
-    Ok(cards)
+    Ok((cards, observed))
 }
 
-/// A following page of a list shelf: its rows, and the token for the page after.
-fn shelf_continuation(v: &Value) -> (Vec<Card>, Option<String>) {
+/// A following page of a list shelf: its rows, what their menus said about
+/// pins, and the token for the page after.
+fn shelf_continuation_observed(v: &Value) -> (ObservedCards, Option<String>) {
     let appended = arr(&v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"]);
     if !appended.is_empty() {
-        return (list_cards(appended), item_token(appended));
+        return (list_cards_observed(appended), item_token(appended));
     }
     let more = &v["continuationContents"]["musicShelfContinuation"];
-    (list_cards(arr(&more["contents"])), continuation(more))
+    (list_cards_observed(arr(&more["contents"])), continuation(more))
 }
 
-fn list_cards(items: &[Value]) -> Vec<Card> {
-    items.iter().filter_map(|i| list_card(&i["musicResponsiveListItemRenderer"])).collect()
+fn list_cards_observed(items: &[Value]) -> (Vec<Card>, Vec<(Card, bool)>) {
+    split_observed(items.iter().filter_map(|i| list_card_observed(&i["musicResponsiveListItemRenderer"])).collect())
 }
 
 /// The signed-in account's name and photo, as its account menu shows them (for a brand
@@ -1936,7 +1969,7 @@ pub async fn account(api: &Api) -> anyhow::Result<(Option<String>, Option<String
 }
 
 /// One of the signed-in Google account's channels: its own, or a brand channel it manages.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Channel {
     pub name: String,
     pub handle: Option<String>,
@@ -1945,6 +1978,46 @@ pub struct Channel {
     pub has_channel: bool,
     /// `None` for the Google account's own channel.
     pub page_id: Option<String>,
+    /// The quick-access pin scope for this channel: a hash of the sign-in and
+    /// the page id (see `pin_scope`), never the sign-in itself. `None` when
+    /// the switcher named no sign-in to hash, so no scope can be told apart.
+    pub scope: Option<String>,
+}
+
+impl std::fmt::Debug for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The scope is a stable pseudonymous id: it stays out of logs and
+        // debug output, as do the other channels' scopes beside it.
+        f.debug_struct("Channel")
+            .field("name", &self.name)
+            .field("handle", &self.handle)
+            .field("has_channel", &self.has_channel)
+            .field("page_id", &self.page_id)
+            .field("scope", &self.scope.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// Domain separation for the pin scope hash. Versioned: changing it makes
+/// every scope a different one, and old pins are not migrated.
+pub const PIN_SCOPE_DOMAIN: &str = "kotone-pc-quick-access-pin-scope-v1";
+
+/// The pin scope of one channel: SHA-256 over the domain string, a NUL, and
+/// the sign-in id and page id each as a big-endian u32 byte length followed
+/// by their UTF-8 bytes (the account's own channel's page id is empty). The
+/// full 64-character lowercase hex digest, never truncated. The sign-in id
+/// itself is hashed here and goes nowhere else.
+pub fn pin_scope(login: &str, page_id: Option<&str>) -> String {
+    use sha2::Digest;
+    let page_id = page_id.unwrap_or("");
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(PIN_SCOPE_DOMAIN.as_bytes());
+    hasher.update([0u8]);
+    hasher.update((login.len() as u32).to_be_bytes());
+    hasher.update(login.as_bytes());
+    hasher.update((page_id.len() as u32).to_be_bytes());
+    hasher.update(page_id.as_bytes());
+    hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The channels the app can act as, the Google account's own first, from its account
@@ -1980,7 +2053,7 @@ fn parse_channels(v: &Value) -> Vec<Channel> {
             let login = datasync.map(|(a, b)| if b.is_empty() { a } else { b }).filter(|l| !l.is_empty()).map(str::to_owned);
             let handle = plain(&i["channelHandle"]).or_else(|| plain(&i["accountByline"]).filter(|b| b.starts_with('@')));
             let has_channel = i["hasChannel"].as_bool().or_else(|| tokens.iter().find_map(|t| t["accountStateToken"]["hasChannel"].as_bool())).unwrap_or(true);
-            let channel = Channel { name: plain(&i["accountName"])?, handle, has_channel, page_id };
+            let channel = Channel { name: plain(&i["accountName"])?, handle, has_channel, page_id, scope: None };
             Some((i["isSelected"].as_bool().unwrap_or(false), login, channel))
         })
         .collect();
@@ -1994,14 +2067,20 @@ fn parse_channels(v: &Value) -> Vec<Channel> {
     };
     let login = listed[own].1.clone();
     let alone = listed.iter().filter(|(_, _, c)| c.page_id.is_none()).count() == 1;
-    let mut out = vec![listed[own].2.clone()];
+    // Each listed channel's pin scope is hashed here, from this sign-in and
+    // its page id; without a sign-in id there is no scope to tell apart.
+    let scoped = |mut c: Channel| {
+        c.scope = login.as_deref().map(|login| pin_scope(login, c.page_id.as_deref()));
+        c
+    };
+    let mut out = vec![scoped(listed[own].2.clone())];
     for (_, l, c) in listed {
         let theirs = match (&login, &l) {
             (Some(own), Some(l)) => own == l,
             _ => alone,
         };
         if c.page_id.is_some() && theirs && !out.iter().any(|o| o.page_id == c.page_id) {
-            out.push(c);
+            out.push(scoped(c));
         }
     }
     out
@@ -2580,14 +2659,44 @@ pub fn in_library(video_id: &str) -> Option<bool> {
     LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).map(|t| t.saved)
 }
 
+/// The account generation the toggle caches belong to. Forgetting them (a
+/// sign-in, sign-out or channel switch) moves it on, so an answer asked for
+/// as the previous account and parsed after the switch cannot put its
+/// tokens back into the new account's caches.
+static TOGGLE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+tokio::task_local! {
+    /// The toggle generation a backend request was sent in.
+    static TASK_TOGGLE_GENERATION: u64;
+}
+
+pub fn toggle_generation() -> u64 {
+    TOGGLE_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Run a backend request's work tagged with the toggle generation it was
+/// sent in: parsing its answer then notes no tokens once the account has
+/// changed meanwhile.
+pub async fn toggle_scoped<F: std::future::Future>(generation: u64, f: F) -> F::Output {
+    TASK_TOGGLE_GENERATION.scope(generation, f).await
+}
+
+fn toggle_generation_current() -> bool {
+    TASK_TOGGLE_GENERATION.try_with(|g| *g == toggle_generation()).unwrap_or(true)
+}
+
 /// Forget every toggle: they're the account's, and another one (or none) is signed in.
 pub fn forget_library_toggles() {
+    TOGGLE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     library_toggles().clear();
 }
 
 /// Keep a song row's toggle, if its menu carries one. One without leaves what an earlier
 /// list said: a signed-out answer carries none.
 fn note_library_toggle(video_id: &str, menu: &Value) {
+    if !toggle_generation_current() {
+        return;
+    }
     if let Some(t) = parse_library_toggle(menu) {
         library_toggles().insert(video_id.to_owned(), t);
     }
@@ -2666,25 +2775,54 @@ pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<
     Ok(())
 }
 
-/// A Listen again card's pin toggle, as its menu carries it: whether the item is pinned to
-/// Listen again, and the feedback tokens that pin it and unpin it.
+/// A card's pin toggle, as its menu carries it: whether the item is pinned,
+/// and the feedback tokens that pin it and unpin it. Either token may be the
+/// only one a menu carried; the pair is kept together and a later menu that
+/// carries one side updates only that side.
 #[derive(Clone, Debug, PartialEq)]
 struct SpeedDial {
     pinned: bool,
-    pin: String,
-    unpin: String,
+    pin: Option<String>,
+    unpin: Option<String>,
 }
 
-/// The pin toggles of the cards listed so far, by target, for the account signed in now.
-/// Only a Listen again card carries one; another card of the item leaves what it said.
+impl SpeedDial {
+    /// What this toggle says as a pin observation, if anything: pinned is
+    /// an observation as it stands, but explicitly unpinned counts only
+    /// when the menu carried both the pin and the unpin token. A menu
+    /// carrying one side only updates the token cache and observes
+    /// nothing, so a partial menu never drops a pin.
+    fn observed_pinned(&self) -> Option<bool> {
+        if self.pinned {
+            Some(true)
+        } else if self.pin.is_some() && self.unpin.is_some() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// The token to send for the state asked, whatever state this toggle
+    /// last said: an older answer parsed late may have overwritten that
+    /// state in the cache, so it is never trusted to skip a send.
+    fn send_token(&self, pinned: bool) -> Option<String> {
+        if pinned { self.pin.clone() } else { self.unpin.clone() }
+    }
+}
+
+/// The pin toggles of the items listed so far, by target, for the account
+/// signed in now. A Listen again card carries one; so may a home or library
+/// card, a song row, a queue panel row or a search result, when the answer
+/// includes the toggle in its menu. An item whose menu has none leaves what
+/// an earlier answer said.
 static SPEED_DIAL: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, SpeedDial>>> = std::sync::LazyLock::new(Default::default);
 
 fn speed_dials() -> std::sync::RwLockWriteGuard<'static, std::collections::HashMap<String, SpeedDial>> {
     SPEED_DIAL.write().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The key a card's pin toggle is kept under: its target, whose kind tells apart the ids
-/// that could repeat.
+/// The key an item's pin toggle is kept under: its target, whose kind tells
+/// apart the ids that could repeat.
 fn speed_dial_key(target: &Target) -> String {
     match target {
         Target::Song(t) => format!("v:{}", t.id),
@@ -2694,37 +2832,99 @@ fn speed_dial_key(target: &Target) -> String {
     }
 }
 
-/// Whether the item is pinned to the Speed dial, as the last Listen again card that showed
-/// it said; `None`: no card has carried a pin toggle for it, so its menu offers none.
-pub fn speed_dial(target: &Target) -> Option<bool> {
-    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&speed_dial_key(target)).map(|t| t.pinned)
+/// What is known of an item's server pin state and tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PinTokenState {
+    /// `Some(pinned)` when an answer's menu carried the toggle.
+    pub pinned: Option<bool>,
+    pub has_pin_token: bool,
+    pub has_unpin_token: bool,
 }
 
-/// [`speed_dial`] for a song's menu, which knows the song by its id.
-pub fn speed_dial_song(video_id: &str) -> Option<bool> {
-    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&format!("v:{video_id}")).map(|t| t.pinned)
+pub fn pin_token_state(target: &Target) -> PinTokenState {
+    SPEED_DIAL
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&speed_dial_key(target))
+        .map(|t| PinTokenState { pinned: Some(t.pinned), has_pin_token: t.pin.is_some(), has_unpin_token: t.unpin.is_some() })
+        .unwrap_or_default()
 }
 
-/// Forget every pin: they're the account's, and another one (or none) is signed in.
+/// [`pin_token_state`] for a song, known by its id.
+#[cfg(test)]
+pub fn pin_token_state_song(video_id: &str) -> PinTokenState {
+    pin_token_state(&Target::Song(Track { id: video_id.to_owned(), ..Default::default() }))
+}
+
+/// Forget every pin toggle: they're the account's, and another one (or none,
+/// or another channel) is signed in now.
 pub fn forget_speed_dial() {
+    TOGGLE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     speed_dials().clear();
 }
 
-/// Keep a card's pin toggle, if its menu carries one: only Listen again's do.
+/// A pin toggle in hand, for a test outside this module that needs a token
+/// present without a menu answer to carry it.
+#[cfg(test)]
+pub(crate) fn note_pin_toggle_for_test(target: &Target, pin: &str, unpin: &str) {
+    note_speed_dial_toggle(&speed_dial_key(target), SpeedDial { pinned: false, pin: Some(pin.into()), unpin: Some(unpin.into()) });
+}
+
+/// Forget one item's pin toggle, a test's own cleanup.
+#[cfg(test)]
+pub(crate) fn forget_pin_toggle_for_test(target: &Target) {
+    speed_dials().remove(&speed_dial_key(target));
+}
+
+/// Keep an item's pin toggle, if its menu carries one. A menu carrying only
+/// one token updates that side and keeps the other.
 fn note_speed_dial(target: &Target, menu: &Value) {
+    if !toggle_generation_current() {
+        // Asked as the previous account or channel: its tokens are not
+        // this one's, however late the answer is parsed.
+        return;
+    }
     if let Some(t) = parse_speed_dial(menu) {
-        speed_dials().insert(speed_dial_key(target), t);
+        note_speed_dial_toggle(&speed_dial_key(target), t);
     }
 }
 
-/// A card menu's Pin to Listen again toggle, which is the Speed dial's. YouTube Music marks
-/// it with `KEEP` (`KEEP_OFF` when the default action is Unpin), apart from the bookmark
-/// that saves a song or a list to the library.
+fn note_speed_dial_toggle(key: &str, t: SpeedDial) {
+    let mut dials = speed_dials();
+    match dials.get_mut(key) {
+        Some(known) => {
+            known.pinned = t.pinned;
+            if t.pin.is_some() {
+                known.pin = t.pin;
+            }
+            if t.unpin.is_some() {
+                known.unpin = t.unpin;
+            }
+        }
+        None => {
+            dials.insert(key.to_owned(), t);
+        }
+    }
+}
+
+/// An item menu's pin toggle. YouTube Music marks it with `KEEP`
+/// (`KEEP_OFF` when the default action is Unpin), apart from the bookmark
+/// that saves a song or a list to the library. A toggle carrying only one
+/// token still counts: that side is what can be sent.
 fn parse_speed_dial(menu: &Value) -> Option<SpeedDial> {
     arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
         let t = &i["toggleMenuServiceItemRenderer"];
-        let token = |endpoint: &str| t[endpoint]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
-        let (default, toggled) = (token("defaultServiceEndpoint")?, token("toggledServiceEndpoint")?);
+        let token = |endpoint: &str| {
+            t[endpoint]["feedbackEndpoint"]["feedbackToken"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let (default, toggled) = (token("defaultServiceEndpoint"), token("toggledServiceEndpoint"));
+        if default.is_none() && toggled.is_none() {
+            return None;
+        }
         match t["defaultIcon"]["iconType"].as_str()? {
             // The default action pins it; `isToggled` says it's pinned already.
             "KEEP" => Some(SpeedDial { pinned: t["isToggled"] == true, pin: default, unpin: toggled }),
@@ -2735,20 +2935,51 @@ fn parse_speed_dial(menu: &Value) -> Option<SpeedDial> {
     })
 }
 
-/// Pin a Listen again item to the Speed dial, or unpin it, by the toggle its card's menu
-/// carried. Already as asked: nothing to do.
-pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow::Result<()> {
+/// Pin an item, or unpin it, by the toggle an answer's menu carried, as the
+/// sign-in and channel of `epoch`, when the send was asked for. The cached
+/// state is never trusted to skip the send: an older answer parsed late can
+/// have overwritten it, so the direction's token is always sent when one is
+/// in hand. No token for the direction asked is an error the caller tells
+/// apart from a refusal (see `NoPinToken`), even when the cache already says
+/// the state asked for. The account having changed since `epoch` is another
+/// (see `PinAccountChanged`): nothing is sent then.
+pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool, epoch: u64) -> anyhow::Result<()> {
+    set_speed_dial_sending(api, target, pinned, epoch, |session, token| async move {
+        api.call_with("feedback", json!({ "feedbackTokens": [token] }), Some(&session)).await
+    })
+    .await
+}
+
+/// [`set_speed_dial`] with the feedback call itself given, so a test can see
+/// whether it went out, and as whom, without sending anything. An epoch
+/// that is already stale (or signed out) refuses before the token is even
+/// looked for: that is the account having changed, whatever the cache
+/// holds by then. Otherwise the token is read first and the session
+/// pinned at `epoch` only after (see
+/// [`pin_send_session`]): pinning first would leave a window where a switch
+/// clears the cache, the new account's answers refill it, and its token goes
+/// out as the previous account. Reading first, a switch in between moves the
+/// epoch and the toggle generation, so the pin refuses and nothing is sent;
+/// a switch after the pin cannot change who the send goes as, because the
+/// session is held and the token was already the pinned account's.
+async fn set_speed_dial_sending<F, Fut>(api: &Api, target: &Target, pinned: bool, epoch: u64, send: F) -> anyhow::Result<()>
+where
+    F: FnOnce(std::sync::Arc<Session>, String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Value>>,
+{
+    // Already stale at entry: refuse as an account change, even if the
+    // switch also cleared the token cache in the meantime.
+    pin_send_session(api, epoch)?;
     let key = speed_dial_key(target);
     let (toggle, token) = {
         let toggles = SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner());
-        let toggle = toggles.get(&key).ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Speed dial pin for this item"))?;
-        if toggle.pinned == pinned {
-            return Ok(());
-        }
-        (toggle.clone(), if pinned { toggle.pin.clone() } else { toggle.unpin.clone() })
+        let toggle = toggles.get(&key).ok_or(NoPinToken)?;
+        let token = toggle.send_token(pinned).ok_or(NoPinToken)?;
+        (toggle.clone(), token)
     };
-    let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
-    anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
+    let session = pin_send_session(api, epoch)?;
+    let v = send(session, token).await?;
+    feedback_outcome(&v)?;
     // Only the very toggle that was sent: signing out or switching channel meanwhile cleared
     // these, and another account's card of the same item may have taken its place since.
     if let Some(t) = speed_dials().get_mut(&key)
@@ -2758,6 +2989,75 @@ pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow:
     }
     Ok(())
 }
+
+/// The session a pin send asked as at `epoch` goes as, pinned after its token
+/// was read: only while the sign-in and channel are still `epoch`'s and the
+/// token cache is still the generation the request was sent in. Changed
+/// meanwhile, or signed out at `epoch`, nothing may go out — not as the
+/// account signed in by now, and not anonymously — so the send fails with
+/// [`PinAccountChanged`], a passing failure to retry as the account it was
+/// for, never a refusal.
+fn pin_send_session(api: &Api, epoch: u64) -> anyhow::Result<std::sync::Arc<Session>> {
+    if !toggle_generation_current() {
+        return Err(PinAccountChanged.into());
+    }
+    match api.account_at(epoch) {
+        Ok(Some(session)) => Ok(session),
+        Ok(None) | Err(_) => Err(PinAccountChanged.into()),
+    }
+}
+
+/// What a feedback answer says: taken, explicitly not taken
+/// (`isProcessed: false`, a refusal sending again won't fix), or unclear
+/// (no verdict in the answer, treated as a passing failure).
+fn feedback_outcome(v: &Value) -> anyhow::Result<()> {
+    match &v["feedbackResponses"][0]["isProcessed"] {
+        Value::Bool(true) => Ok(()),
+        Value::Bool(false) => Err(PinRefused.into()),
+        _ => Err(anyhow::anyhow!("YouTube Music didn't say whether it took the change")),
+    }
+}
+
+/// YouTube Music explicitly refused the pin change.
+#[derive(Debug)]
+pub struct PinRefused;
+
+impl std::fmt::Display for PinRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "YouTube Music refused the pin change")
+    }
+}
+
+impl std::error::Error for PinRefused {}
+
+/// No feedback token is in hand for the pin change asked: not a refusal, and
+/// nothing was sent.
+#[derive(Debug)]
+pub struct NoPinToken;
+
+impl std::fmt::Display for NoPinToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no pin feedback token for this item")
+    }
+}
+
+impl std::error::Error for NoPinToken {}
+
+/// The sign-in or channel changed since the pin change was asked for (or
+/// there was no session to send as at that point), so nothing was sent: the
+/// token in hand is the previous account's and must not go out as the one
+/// signed in by now, nor anonymously. Not a refusal: the change stays
+/// recorded for a later retry as its own account.
+#[derive(Debug)]
+pub struct PinAccountChanged;
+
+impl std::fmt::Display for PinAccountChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the signed-in account or channel changed before the pin change was sent")
+    }
+}
+
+impl std::error::Error for PinAccountChanged {}
 
 /// Each song in a `next` answer's panel, with its menu: the song itself and, on Premium,
 /// the other version paired with it.
@@ -2917,16 +3217,40 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     if items.is_empty() && speed_dial {
         items = raw.iter().collect();
     }
+    // What this answer's own menus say about pins, item by item: only an
+    // item whose menu observed anything (pinned, or unpinned with both
+    // tokens) is an observation, and it is the toggle as this answer
+    // carried it, not the token cache's later state.
+    let mut pin_observed: Vec<(Card, bool)> = Vec::new();
     let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
         ShelfKind::Songs { tracks, rows, episodes: true }
     } else if items.iter().any(|i| !i["musicResponsiveListItemRenderer"].is_null()) {
-        let tracks: Vec<Track> = items.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect();
+        let mut tracks: Vec<Track> = Vec::new();
+        for i in &items {
+            let row = &i["musicResponsiveListItemRenderer"];
+            if let Some(t) = list_item(row) {
+                if let Some(pinned) = parse_speed_dial(&row["menu"]).and_then(|d| d.observed_pinned()) {
+                    pin_observed.push((track_card(&t), pinned));
+                }
+                tracks.push(t);
+            }
+        }
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(4);
         ShelfKind::Songs { tracks, rows, episodes: false }
     } else {
-        ShelfKind::Cards(items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect())
+        let mut cards: Vec<Card> = Vec::new();
+        for i in &items {
+            let item = &i["musicTwoRowItemRenderer"];
+            if let Some(c) = two_row(item) {
+                if let Some(pinned) = parse_speed_dial(&item["menu"]).and_then(|d| d.observed_pinned()) {
+                    pin_observed.push((c.clone(), pinned));
+                }
+                cards.push(c);
+            }
+        }
+        ShelfKind::Cards(cards)
     };
     let empty = match &kind {
         ShelfKind::Cards(c) => c.is_empty(),
@@ -2934,7 +3258,7 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     };
     // Only a card shelf is drawn in two rows, so the flag says what is drawn.
     let speed_dial = speed_dial && matches!(&kind, ShelfKind::Cards(_));
-    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, kind })
+    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, kind, pin_observed })
 }
 
 /// The album a menu's Go to album opens: a song card's only mention of its album.
@@ -2946,6 +3270,46 @@ fn menu_album(menu: &Value) -> Option<String> {
         .map(|i| &i["menuNavigationItemRenderer"])
         .filter(|i| page_type(i) == Some("MUSIC_PAGE_TYPE_ALBUM"))
         .find_map(|i| browse_id(i).filter(|id| !id.is_empty()))
+}
+
+/// A song row as a card, for carrying its pin observation.
+fn track_card(t: &Track) -> Card {
+    Card {
+        title: t.title.clone(),
+        subtitle: t.artist_line(),
+        thumbs: t.thumbs.clone(),
+        target: Target::Song(t.clone()),
+        round: false,
+        links: Vec::new(),
+        album: None,
+    }
+}
+
+/// A card and what its own menu said about its pin (`None`: no toggle, so
+/// the answer says nothing about it).
+fn two_row_observed(r: &Value) -> Option<(Card, Option<bool>)> {
+    let card = two_row(r)?;
+    Some((card, parse_speed_dial(&r["menu"]).and_then(|d| d.observed_pinned())))
+}
+
+fn list_card_observed(r: &Value) -> Option<(Card, Option<bool>)> {
+    let card = list_card(r)?;
+    Some((card, parse_speed_dial(&r["menu"]).and_then(|d| d.observed_pinned())))
+}
+
+/// Split cards with their pin observations into the cards and the
+/// observations (only the items whose menu observed anything: pinned, or
+/// unpinned with both tokens — see `SpeedDial::observed_pinned`).
+fn split_observed(pairs: Vec<(Card, Option<bool>)>) -> (Vec<Card>, Vec<(Card, bool)>) {
+    let mut cards = Vec::new();
+    let mut observed = Vec::new();
+    for (card, pinned) in pairs {
+        if let Some(pinned) = pinned {
+            observed.push((card.clone(), pinned));
+        }
+        cards.push(card);
+    }
+    (cards, observed)
 }
 
 /// A square/round card (album, playlist, artist, or a song shown as a card).
@@ -3028,6 +3392,7 @@ fn list_card(r: &Value) -> Option<Card> {
         Target::Artist(_) if parts.is_empty() => "Artist".into(),
         _ => parts.join(" • "),
     };
+    note_speed_dial(&target, &r["menu"]);
     let round = matches!(target, Target::Artist(_));
     Some(Card { title, subtitle, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), target, round, links: artist_links(detail), album: None })
 }
@@ -3179,6 +3544,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
+    note_speed_dial(&Target::Song(Track { id: id.clone(), ..Default::default() }), &r["menu"]);
     Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
 }
 
@@ -3210,6 +3576,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         .find(|run| page_type(run) == Some("MUSIC_PAGE_TYPE_ALBUM"))
         .map(|run| Link { name: run["text"].as_str().unwrap_or_default().to_owned(), id: browse_id(run) });
     note_library_toggle(&id, &r["menu"]);
+    note_speed_dial(&Target::Song(Track { id: id.clone(), ..Default::default() }), &r["menu"]);
     Some(Track {
         id,
         title,
@@ -3594,6 +3961,109 @@ mod tests {
             let mark = if c.page_id == current { "*" } else { " " };
             println!("{mark} {} {:?} channel {} page {:?}", c.name, c.handle, c.has_channel, c.page_id);
         }
+    }
+
+    #[test]
+    fn pin_scope_is_a_full_length_hash_that_tells_channels_apart() {
+        // Test vector for the fixed encoding: domain, NUL, u32BE lengths.
+        let own = pin_scope("111", None);
+        assert_eq!(own.len(), 64);
+        assert!(own.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(own, pin_scope("111", Some("")));
+        assert_ne!(own, pin_scope("111", Some("900")));
+        assert_ne!(own, pin_scope("222", None));
+        // Length prefixes keep field boundaries unambiguous.
+        assert_ne!(pin_scope("11", Some("1")), pin_scope("111", None));
+        assert_ne!(pin_scope("1", Some("11")), pin_scope("11", Some("1")));
+        // The sign-in id itself is nowhere in the scope.
+        assert!(!own.contains("111") || own.len() == 64);
+        // Channels carry scopes; a switcher without a sign-in id has none.
+        let v = switcher(vec![vec![
+            account_item("Ada", Some("@ada"), true, None, "111||"),
+            account_item("Ada Records", None, false, Some("900"), "900||111"),
+        ]]);
+        let list = parse_channels(&v);
+        assert_eq!(list[0].scope.as_deref(), Some(pin_scope("111", None).as_str()));
+        assert_eq!(list[1].scope.as_deref(), Some(pin_scope("111", Some("900")).as_str()));
+        let mut no_login = account_item("Ada", None, true, None, "");
+        no_login["accountItem"]["serviceEndpoint"]["selectActiveIdentityEndpoint"]["supportedTokens"] = json!([{"accountStateToken": {"hasChannel": true}}]);
+        let list = parse_channels(&switcher(vec![vec![no_login]]));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].scope, None);
+        // Debug never shows the scope value.
+        let shown = format!("{:?}", list[0]);
+        assert!(!shown.contains(&pin_scope("111", None)));
+        let v = switcher(vec![vec![account_item("Ada", None, true, None, "111||")]]);
+        let shown = format!("{:?}", parse_channels(&v)[0]);
+        assert!(shown.contains("<redacted>") && !shown.contains(&pin_scope("111", None)));
+    }
+
+    #[test]
+    fn pin_tokens_are_kept_as_a_pair_and_updated_one_side_at_a_time() {
+        // A menu carrying only the pin token.
+        let only_pin = json!({"menuRenderer": {"items": [
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "KEEP"},
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "pin-only"}}}},
+        ]}});
+        assert_eq!(
+            parse_speed_dial(&only_pin),
+            Some(SpeedDial { pinned: false, pin: Some("pin-only".into()), unpin: None })
+        );
+        // Noting one side keeps the other.
+        note_speed_dial_toggle("v:pairtest01", SpeedDial { pinned: false, pin: Some("p1".into()), unpin: Some("u1".into()) });
+        note_speed_dial_toggle("v:pairtest01", SpeedDial { pinned: true, pin: None, unpin: Some("u2".into()) });
+        let state = pin_token_state_song("pairtest01");
+        assert_eq!(state, PinTokenState { pinned: Some(true), has_pin_token: true, has_unpin_token: true });
+        let known = SPEED_DIAL.read().unwrap().get("v:pairtest01").cloned().unwrap();
+        assert_eq!(known.pin.as_deref(), Some("p1"), "the side not carried is kept");
+        assert_eq!(known.unpin.as_deref(), Some("u2"));
+        speed_dials().remove("v:pairtest01");
+    }
+
+    #[test]
+    fn only_an_unpinned_menu_with_both_tokens_observes_unpinned() {
+        let menu = |icon: &str, toggled: Option<bool>, pin: Option<&str>, unpin: Option<&str>| {
+            let endpoint = |token: Option<&str>| match token {
+                Some(token) => json!({"feedbackEndpoint": {"feedbackToken": token}}),
+                None => Value::Null,
+            };
+            let mut item = json!({"toggleMenuServiceItemRenderer": {
+                "defaultIcon": {"iconType": icon},
+                "defaultServiceEndpoint": endpoint(pin),
+                "toggledServiceEndpoint": endpoint(unpin),
+            }});
+            if let Some(toggled) = toggled {
+                item["toggleMenuServiceItemRenderer"]["isToggled"] = json!(toggled);
+            }
+            json!({"menuRenderer": {"items": [item]}})
+        };
+        // Unpinned with both tokens: an explicit unpinned observation.
+        let both = parse_speed_dial(&menu("KEEP", Some(false), Some("p"), Some("u"))).unwrap();
+        assert_eq!(both.observed_pinned(), Some(false));
+        // One side only: the cache updates, nothing is observed.
+        let pin_only = parse_speed_dial(&menu("KEEP", Some(false), Some("p"), None)).unwrap();
+        assert_eq!(pin_only.observed_pinned(), None, "pin token only");
+        let unpin_only = parse_speed_dial(&menu("KEEP", Some(false), None, Some("u"))).unwrap();
+        assert_eq!(unpin_only.observed_pinned(), None, "unpin token only");
+        // Pinned observes as pinned however many tokens the menu carried.
+        let pinned = parse_speed_dial(&menu("KEEP", Some(true), Some("p"), None)).unwrap();
+        assert_eq!(pinned.observed_pinned(), Some(true));
+        let pinned_off = parse_speed_dial(&menu("KEEP_OFF", None, Some("u"), None)).unwrap();
+        assert_eq!(pinned_off.observed_pinned(), Some(true));
+    }
+
+    #[test]
+    fn a_send_never_trusts_the_cached_state_to_skip_its_token() {
+        // The cache already says pinned (an older answer parsed late may
+        // have put it there): the pin token is still the one sent.
+        let toggle = SpeedDial { pinned: true, pin: Some("p".into()), unpin: Some("u".into()) };
+        assert_eq!(toggle.send_token(true).as_deref(), Some("p"));
+        assert_eq!(toggle.send_token(false).as_deref(), Some("u"));
+        let toggle = SpeedDial { pinned: false, pin: Some("p".into()), unpin: Some("u".into()) };
+        assert_eq!(toggle.send_token(false).as_deref(), Some("u"));
+        // No token for the direction: nothing to send, cached state or not.
+        let toggle = SpeedDial { pinned: true, pin: None, unpin: Some("u".into()) };
+        assert_eq!(toggle.send_token(true), None);
     }
 
     #[test]
@@ -4744,7 +5214,7 @@ mod tests {
     fn subscribed_artist_pages() {
         let artist: Value = serde_json::from_str(ARTIST_ROW).unwrap();
         let old = json!({"continuationContents": {"musicShelfContinuation": {"contents": [artist], "continuations": [{"nextContinuationData": {"continuation": "P2"}}]}}});
-        let (cards, next) = shelf_continuation(&old);
+        let ((cards, _), next) = shelf_continuation_observed(&old);
         assert!(matches!(&cards[..], [Card { target: Target::Artist(id), .. }] if id == "UClYV6hHlupm_S_ObS1W-DYw"));
         assert_eq!(next.as_deref(), Some("P2"));
 
@@ -4752,11 +5222,11 @@ mod tests {
             artist,
             {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "P3"}}}}
         ]}}]});
-        let (cards, next) = shelf_continuation(&new);
+        let ((cards, _), next) = shelf_continuation_observed(&new);
         assert_eq!(cards.len(), 1);
         assert_eq!(next.as_deref(), Some("P3"));
 
-        assert_eq!(shelf_continuation(&json!({})), (Vec::new(), None));
+        assert_eq!(shelf_continuation_observed(&json!({})), ((Vec::new(), Vec::new()), None));
     }
 
     #[test]
@@ -5366,13 +5836,13 @@ mod tests {
 
     #[test]
     fn a_listen_again_cards_pin_toggle_is_read_from_its_menu() {
-        let toggle = |pinned: bool| Some(SpeedDial { pinned, pin: "pin".into(), unpin: "unpin".into() });
+        let toggle = |pinned: bool| Some(SpeedDial { pinned, pin: Some("pin".into()), unpin: Some("unpin".into()) });
         // Not pinned: the pin is the default action, and the menu doesn't say `isToggled`.
         assert_eq!(parse_speed_dial(&pin_menu("KEEP", Value::Null)), toggle(false));
         assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(false))), toggle(false));
         assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(true))), toggle(true));
         // Pinned already, with Unpin as the default action.
-        assert_eq!(parse_speed_dial(&pin_menu("KEEP_OFF", Value::Null)), Some(SpeedDial { pinned: true, pin: "unpin".into(), unpin: "pin".into() }));
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP_OFF", Value::Null)), Some(SpeedDial { pinned: true, pin: Some("unpin".into()), unpin: Some("pin".into()) }));
         // The bookmark that saves it to the library isn't the pin.
         let bookmark = json!({"menuRenderer": {"items": [{"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"},
             "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
@@ -5389,14 +5859,14 @@ mod tests {
             "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}});
         two_row(&card("Pinned song", song.clone(), pin_menu("KEEP", Value::Null))).unwrap();
         two_row(&card("Pinned artist", artist.clone(), pin_menu("KEEP", json!(true)))).unwrap();
-        assert_eq!(speed_dial(&Target::Song(Track { id: "speedpin001".into(), ..Default::default() })), Some(false));
-        assert_eq!(speed_dial(&Target::Artist("UCspeedpin01".into())), Some(true));
-        assert_eq!(speed_dial_song("speedpin001"), Some(false));
+        assert_eq!(pin_token_state(&Target::Song(Track { id: "speedpin001".into(), ..Default::default() })).pinned, Some(false));
+        assert_eq!(pin_token_state(&Target::Artist("UCspeedpin01".into())).pinned, Some(true));
+        assert_eq!(pin_token_state_song("speedpin001").pinned, Some(false));
         // A card without the toggle, or a song that never had one, offers no pin.
         two_row(&card("No pin", song, pin_menu("BOOKMARK_BORDER", json!(true)))).unwrap();
-        assert_eq!(speed_dial(&Target::Artist("UCspeedpin02".into())), None);
-        assert_eq!(speed_dial_song("speedpin002"), None);
-        assert_eq!(speed_dial(&Target::Album("MPREb_nopin".into())), None);
+        assert_eq!(pin_token_state(&Target::Artist("UCspeedpin02".into())).pinned, None);
+        assert_eq!(pin_token_state_song("speedpin002").pinned, None);
+        assert_eq!(pin_token_state(&Target::Album("MPREb_nopin".into())).pinned, None);
     }
 
     #[test]
@@ -5978,5 +6448,182 @@ mod podcast_tests {
         assert!(matches!(&mixed_hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
         let mixed_shown = super::parse_home_with(&mixed, true);
         assert!(matches!(&mixed_shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+    }
+}
+
+#[cfg(test)]
+mod pin_revise_tests {
+    use super::*;
+
+    fn pin_menu(pinned: Option<bool>) -> Value {
+        let Some(pinned) = pinned else {
+            return json!({"menuRenderer": {"items": []}});
+        };
+        json!({"menuRenderer": {"items": [
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "KEEP"}, "isToggled": pinned,
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "pin"}},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "unpin"}}}},
+        ]}})
+    }
+
+    fn card_item(title: &str, id: &str, pinned: Option<bool>) -> Value {
+        json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": title}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}},
+            "menu": pin_menu(pinned),
+        }})
+    }
+
+    #[test]
+    fn a_shelfs_observations_are_its_own_answers_toggles() {
+        let shelf = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}}},
+            "contents": [
+                card_item("Pinned", "UCobs0000001", Some(true)),
+                card_item("Not pinned", "UCobs0000002", Some(false)),
+                card_item("No toggle", "UCobs0000003", None),
+            ],
+        }});
+        let shelf = shelf_with(&shelf, true, false).unwrap();
+        let observed: Vec<(&str, bool)> = shelf.pin_observed.iter().map(|(c, p)| (c.title.as_str(), *p)).collect();
+        assert_eq!(observed, [("Pinned", true), ("Not pinned", false)], "an item with no toggle is not an observation");
+        // A later answer flipping the token cache does not rewrite this
+        // answer's observation: it travels with the shelf.
+        two_row(&card_item("Pinned", "UCobs0000001", Some(false))["musicTwoRowItemRenderer"]).unwrap();
+        assert!(shelf.pin_observed[0].1);
+    }
+
+    #[test]
+    fn library_grids_observe_only_items_with_a_toggle() {
+        let sections = vec![json!({"gridRenderer": {"items": [
+            card_item("Pinned", "UCobs0000011", Some(true)),
+            card_item("No toggle", "UCobs0000012", None),
+        ]}})];
+        let (cards, observed) = grid_cards_observed(&sections);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(observed.iter().map(|(c, p)| (c.title.as_str(), *p)).collect::<Vec<_>>(), [("Pinned", true)]);
+    }
+
+    #[tokio::test]
+    async fn an_old_accounts_answer_cannot_reinsert_its_tokens() {
+        // A fetch issued before the switch parses after it: its tokens
+        // belong to the old account and stay out of the new cache.
+        let old = toggle_generation();
+        forget_speed_dial();
+        let target = Target::Artist("UCepoch00001".into());
+        toggle_scoped(old, async {
+            note_speed_dial(&target, &pin_menu(Some(true)));
+        })
+        .await;
+        assert_eq!(pin_token_state(&target).pinned, None, "the old answer's token was not reinserted");
+        // The new account's own answer still lands.
+        let now = toggle_generation();
+        toggle_scoped(now, async {
+            note_speed_dial(&target, &pin_menu(Some(true)));
+        })
+        .await;
+        assert_eq!(pin_token_state(&target).pinned, Some(true));
+        forget_speed_dial();
+    }
+
+    #[test]
+    fn a_feedback_answer_says_taken_refused_or_nothing() {
+        assert!(feedback_outcome(&json!({"feedbackResponses": [{"isProcessed": true}]})).is_ok());
+        let refused = feedback_outcome(&json!({"feedbackResponses": [{"isProcessed": false}]})).unwrap_err();
+        assert!(refused.downcast_ref::<PinRefused>().is_some(), "isProcessed false is a clear refusal");
+        let unclear = feedback_outcome(&json!({"feedbackResponses": [{}]})).unwrap_err();
+        assert!(unclear.downcast_ref::<PinRefused>().is_none(), "no verdict is a passing failure, retried");
+        assert!(feedback_outcome(&json!({})).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pin_send_asked_as_a_previous_account_sends_nothing() {
+        // Asked as one account, executed after a switch: the token in hand
+        // is the previous account's, so no feedback goes out at all — not
+        // as the account signed in by now, and not anonymously once signed
+        // out — and the failure is the passing kind, not a refusal.
+        let dir = std::env::temp_dir().join(format!("ytm-rs-pin-epoch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        let asked_epoch = api.epoch();
+        let target = Target::Artist("UCpinepoch01".into());
+        note_speed_dial_toggle(&speed_dial_key(&target), SpeedDial { pinned: false, pin: Some("pin-a".into()), unpin: Some("unpin-a".into()) });
+        // The switch: in the app this also clears the token cache, but the
+        // send must refuse on the epoch alone, token still in hand or not.
+        api.sign_out();
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = sent.clone();
+        let err = set_speed_dial_sending(&api, &target, true, asked_epoch, move |session, token| {
+            recorded.lock().unwrap().push((session, token));
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap_err();
+        assert!(err.downcast_ref::<PinAccountChanged>().is_some(), "{err:#}");
+        assert!(sent.lock().unwrap().is_empty(), "no feedback was sent");
+        // Signed out at the epoch asked as: still nothing, never anonymous.
+        let recorded = sent.clone();
+        let err = set_speed_dial_sending(&api, &target, true, api.epoch(), move |session, token| {
+            recorded.lock().unwrap().push((session, token));
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap_err();
+        assert!(err.downcast_ref::<PinAccountChanged>().is_some(), "{err:#}");
+        assert!(sent.lock().unwrap().is_empty(), "no feedback was sent anonymously either");
+        speed_dials().remove(&speed_dial_key(&target));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_pin_send_at_its_own_epoch_goes_as_the_pinned_session() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-pin-epoch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        let epoch = api.epoch();
+        let pinned_session = api.account().unwrap();
+        let target = Target::Artist("UCpinepoch02".into());
+        note_speed_dial_toggle(&speed_dial_key(&target), SpeedDial { pinned: false, pin: Some("pin-a".into()), unpin: Some("unpin-a".into()) });
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = sent.clone();
+        set_speed_dial_sending(&api, &target, true, epoch, move |session, token| {
+            recorded.lock().unwrap().push((session, token));
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap();
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "the feedback went out once");
+        assert!(std::sync::Arc::ptr_eq(&sent[0].0, &pinned_session), "as the session pinned at the epoch asked as");
+        assert_eq!(sent[0].1, "pin-a");
+        drop(sent);
+        assert_eq!(pin_token_state(&target).pinned, Some(true), "the sent toggle now says pinned");
+        speed_dials().remove(&speed_dial_key(&target));
+        api.sign_out();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_pin_send_from_a_stale_toggle_generation_is_refused_before_sending() {
+        // The token cache was forgotten and refilled by another account
+        // since this request was sent: its generation no longer matches,
+        // so the session is not even pinned, whatever the epoch says.
+        let dir = std::env::temp_dir().join(format!("ytm-rs-pin-epoch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        let epoch = api.epoch();
+        let stale = toggle_generation().wrapping_sub(1);
+        let err = toggle_scoped(stale, async { pin_send_session(&api, epoch) }).await.err().unwrap();
+        assert!(err.downcast_ref::<PinAccountChanged>().is_some(), "{err:#}");
+        // The current generation pins the session as usual.
+        let now = toggle_generation();
+        let session = toggle_scoped(now, async { pin_send_session(&api, epoch) }).await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&session, &api.account().unwrap()));
+        api.sign_out();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -292,6 +292,12 @@ pub struct Shelf {
     #[serde(default)]
     pub speed_dial: bool,
     pub kind: ShelfKind,
+    /// What this answer's own menus said about quick-access pins, per item:
+    /// the card and whether its toggle showed it pinned. Only items whose
+    /// menu carried the toggle appear; an item without one says nothing.
+    /// Response-specific, so it is never cached with the shelf.
+    #[serde(default, skip_serializing)]
+    pub pin_observed: Vec<(Card, bool)>,
 }
 
 /// Which of Home's shelves is Quick picks: by its title in English (`hl`, Settings › Song
@@ -310,7 +316,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind, pin_observed: Vec::new() }
     }
 
     #[test]

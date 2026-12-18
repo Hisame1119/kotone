@@ -13,6 +13,26 @@ use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
+/// The Compact sheet's closing-display tab after an explicit lyrics
+/// ON/OFF. Only a Compact-side ON, which opens the lyrics sheet to
+/// Full, clears it. A PC-side ON reserves the sheet to close to Peek
+/// with lyrics picked there, so the tab that was showing is kept as
+/// the closing tab and keeps drawing until Peek instead of swapping
+/// to lyrics mid-close; with no tab showing (Art) an earlier closing
+/// tab is kept as it is. An OFF from lyrics closes drawing as lyrics;
+/// any other OFF leaves the closing tab alone.
+fn lyrics_closing_tab_after_explicit(current: Option<NpTab>, previous_compact_tab: NpTab, on: bool, from_pc: bool) -> Option<NpTab> {
+    if on && !from_pc {
+        None
+    } else if on {
+        if previous_compact_tab != NpTab::Art { Some(previous_compact_tab) } else { current }
+    } else if previous_compact_tab == NpTab::Lyrics {
+        Some(NpTab::Lyrics)
+    } else {
+        current
+    }
+}
+
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
@@ -370,6 +390,9 @@ impl App {
                 }
             }
             Action::Download(track) => {
+                if self.song_downloads.contains(&track.id) {
+                    return;
+                }
                 self.toast(crate::tr!("status-downloading", title = track.title.as_str()));
                 // The song version playing for a music video: that video plays the file too.
                 let for_video = if self.playing_as().is_some_and(|s| s.id == track.id && !s.has_video()) { self.current_id().map(str::to_owned) } else { None };
@@ -514,7 +537,19 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
-            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
+            Action::TogglePin(item, target) => self.toggle_pin(item, target),
+            Action::ArtistMix(id) => {
+                self.pending_artist_mix = Some(id.clone());
+                self.backend.request(Req::Artist(id));
+            }
+            Action::EditPlaylistTarget(id) => {
+                self.pending_edit_playlist = Some(id.clone());
+                self.apply(Action::Open(Target::Playlist(id)));
+            }
+            Action::CancelSongDownload(video_id) => {
+                self.backend.request(Req::CancelSongDownload { video_id });
+            }
+            Action::RefreshLyrics => self.refetch_lyrics(),
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));
@@ -897,17 +932,47 @@ impl App {
         });
     }
 
+    /// An explicit lyrics ON/OFF from either display, synced to the
+    /// other (see `nowplaying::sync_lyrics_toggle`). A PC-side ON also
+    /// asks for the Compact sheet to close.
+    pub(super) fn set_lyrics_explicit(&mut self, on: bool, from_pc: bool) {
+        // An explicit lyrics entry discards any pending queue-history
+        // reset (#30), whichever display it came from.
+        self.compact_queue_reset.clear();
+        let was_compact_lyrics = self.compact_np_tab == NpTab::Lyrics;
+        self.compact_closing_tab = lyrics_closing_tab_after_explicit(self.compact_closing_tab, self.compact_np_tab, on, from_pc);
+        let (np_tab, compact_np_tab, close_sheet) = super::nowplaying::sync_lyrics_toggle(self.np_tab, self.compact_np_tab, on, from_pc);
+        self.np_tab = np_tab;
+        self.compact_np_tab = compact_np_tab;
+        if close_sheet || (!on && was_compact_lyrics) {
+            // A PC-side ON leaves the Compact lyrics tab picked at Peek;
+            // an explicit OFF closes the lyrics sheet (#30).
+            self.compact_sheet_close_pending = true;
+            self.compact_sheet_open_full_pending = false;
+        } else if on && !from_pc {
+            // Compact-side ON expands the lyrics sheet to Full.
+            self.compact_sheet_open_full_pending = true;
+            self.compact_sheet_close_pending = false;
+        }
+    }
+
     /// Now playing on its lyrics, or, on them already, on its art (L and the lyrics button).
     /// It stays open, as for Q, so full screen stays too.
     pub(super) fn toggle_lyrics(&mut self) {
         if self.current().is_none() {
             return;
         }
-        // Not on for a song without lyrics: now playing shows its artwork instead.
-        if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.np_tab = NpTab::Art;
+        // Judged on the showing display's tab (#30): in Compact, L opens
+        // the lyrics sheet to Full / closes it, without the PC-side
+        // close reservation. A song without lyrics still opens the
+        // empty state; pressing again turns it off.
+        let compact = self.compact_shown();
+        let basis = if compact { self.compact_np_tab } else { self.np_tab };
+        if self.np_open && basis == NpTab::Lyrics {
+            self.set_lyrics_explicit(false, !compact);
         } else {
-            (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
+            self.np_open = true;
+            self.set_lyrics_explicit(true, !compact);
         }
     }
 
@@ -1457,5 +1522,35 @@ mod pinned_device_tests {
         // The same card pinned twice, as saved by hand: nowhere to go either.
         assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(a.clone())), None);
         assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
+    }
+}
+
+#[cfg(test)]
+mod lyrics_closing_tab_tests {
+    use super::*;
+
+    /// A PC-side ON closing another tab's sheet keeps that tab drawing
+    /// until Peek; only a Compact-side ON opening to Full clears the
+    /// closing tab.
+    #[test]
+    fn pc_side_lyrics_on_keeps_the_closing_tab_until_peek() {
+        use NpTab::{Art, Comments, Lyrics, Related, UpNext};
+        // PC-side ON (close reservation): the showing tab is kept.
+        for tab in [UpNext, Related, Comments, Lyrics] {
+            assert_eq!(lyrics_closing_tab_after_explicit(None, tab, true, true), Some(tab), "{tab:?}");
+        }
+        // Nothing showing: an earlier closing tab is not cleared either.
+        assert_eq!(lyrics_closing_tab_after_explicit(Some(UpNext), Art, true, true), Some(UpNext));
+        assert_eq!(lyrics_closing_tab_after_explicit(None, Art, true, true), None);
+        // Compact-side ON opens the lyrics sheet to Full: cleared.
+        for tab in [Art, UpNext, Related, Lyrics] {
+            assert_eq!(lyrics_closing_tab_after_explicit(Some(UpNext), tab, true, false), None, "{tab:?}");
+        }
+        // OFF from lyrics draws as lyrics until Peek, from either side.
+        assert_eq!(lyrics_closing_tab_after_explicit(None, Lyrics, false, true), Some(Lyrics));
+        assert_eq!(lyrics_closing_tab_after_explicit(None, Lyrics, false, false), Some(Lyrics));
+        // Any other OFF leaves the closing tab alone.
+        assert_eq!(lyrics_closing_tab_after_explicit(Some(Related), UpNext, false, true), Some(Related));
+        assert_eq!(lyrics_closing_tab_after_explicit(None, Art, false, false), None);
     }
 }
