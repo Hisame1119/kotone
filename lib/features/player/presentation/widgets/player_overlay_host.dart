@@ -220,7 +220,6 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                 PlayerArtworkLayout.computeExpandedArtworkRect(
                   viewportSize: viewportSize,
                   safePadding: safePadding,
-                  showLyrics: overlay.showLyrics,
                   layoutClass: layoutClass,
                   hasErrorBanner: hasErrorBanner,
                   showWebVolumeBar: FullScreenPlayerScreen.showWebVolumeBar,
@@ -235,9 +234,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             final startRadius = sourceRect != null
                 ? overlay.flightSourceRadius
                 : 10.0;
-            final endRadius = (!overlay.showLyrics || layoutClass.isWide)
-                ? 16.0
-                : 9.0;
+            const endRadius = 16.0;
 
             late final Rect flyingRect;
             late final double flyingRadius;

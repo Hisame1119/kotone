@@ -741,7 +741,7 @@ void main() {
         ),
       ])
       ..browseTracks = {
-        for (var i = 1; i <= 7; i++) 'VLPL_$i': [_t('c\${i}a'), _t('c\${i}b')],
+        for (var i = 1; i <= 7; i++) 'VLPL_$i': [_t('c${i}a'), _t('c${i}b')],
       };
     final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
     addTearDown(c.dispose);
@@ -749,9 +749,9 @@ void main() {
     await _enableSmart(c);
     final s = _state(c);
     for (var i = 1; i <= 7; i++) {
-      expect(s.collections['VLPL_$i']?.trackIds, ['c\${i}a', 'c\${i}b']);
+      expect(s.collections['VLPL_$i']?.trackIds, ['c${i}a', 'c${i}b']);
       expect(s.collections['VLPL_$i']?.isSmart, isTrue);
-      expect(s.isDownloaded('c\${i}b'), isTrue);
+      expect(s.isDownloaded('c${i}b'), isTrue);
     }
     expect(
       s.collections.containsKey('UCsinger'),

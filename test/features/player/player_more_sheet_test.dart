@@ -172,4 +172,60 @@ void main() {
     expect(called, isFalse);
     expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
   });
+
+  testWidgets('副題・トグル・選択チェック・無効の減光が出る', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        items: const [
+          PlayerMoreSheetItem(
+            key: Key('item_source'),
+            icon: Icons.lyrics_rounded,
+            label: '歌詞ソース',
+            subtitle: 'Unison・単語同期',
+            enabled: false,
+          ),
+          PlayerMoreSheetItem(
+            key: Key('item_translation'),
+            icon: Icons.translate_rounded,
+            label: '対訳を表示',
+            toggleValue: true,
+            closeOnTap: false,
+          ),
+          PlayerMoreSheetItem(
+            key: Key('item_provider'),
+            icon: Icons.check_rounded,
+            label: '自動',
+            selected: true,
+            closeOnTap: false,
+          ),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_more')));
+    await _pumpFrames(tester);
+
+    expect(find.text('Unison・単語同期'), findsOneWidget);
+    final toggle = tester.widget<Switch>(
+      find.descendant(
+        of: find.byKey(const Key('item_translation')),
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(toggle.value, isTrue);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('item_provider')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsWidgets,
+    );
+    // 無効項目はタイル自体が無効で、文字色が減光される
+    final sourceTile = tester.widget<ListTile>(
+      find.byKey(const Key('item_source')),
+    );
+    expect(sourceTile.enabled, isFalse);
+    final sourceLabel = tester.widget<Text>(find.text('歌詞ソース'));
+    final enabledLabel = tester.widget<Text>(find.text('対訳を表示'));
+    expect(sourceLabel.style!.color!.a, lessThan(enabledLabel.style!.color!.a));
+  });
 }
