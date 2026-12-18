@@ -1320,7 +1320,11 @@ struct HalfStageGeom {
     /// whole cover); interpolated by the rect's aspect, like `BoxFit.cover`.
     #[allow(dead_code)]
     morph_crop: Vec2,
+    // The dock's Half landing is derived from `half_art_r`; these stay
+    // for the morph geometry tests.
+    #[allow(dead_code)]
     seek_rect: Rect,
+    #[allow(dead_code)]
     transport_cy: f32,
     t_peek_to_half: f32,
     t_half_to_full: f32,
@@ -2531,6 +2535,93 @@ fn integrated_body(
     })
 }
 
+/// The queue sheet's playback dock (seek bar + transport, one unit) as
+/// the sheet travels: Peek -> Half interpolates its centre Y from the
+/// player stage's to the Half band's and scales it 1.0 -> 0.84 with no
+/// fade and all five buttons; Half -> Full rises it 48pt while fading
+/// out, as the Full header's play button fades in.
+/// Returns `(centre_y, scale, alpha)`.
+fn dock_geom(peek_center_y: f32, half_center_y: f32, sheet_v: f32) -> (f32, f32, f32) {
+    let v = sheet_v.clamp(0.0, 1.0);
+    if v <= 0.5 {
+        let t = v * 2.0;
+        (egui::lerp(peek_center_y..=half_center_y, t), egui::lerp(1.0..=0.84, t), 1.0)
+    } else {
+        let t = (v - 0.5) * 2.0;
+        (half_center_y - 48.0 * t, 0.84, 1.0 - t)
+    }
+}
+
+/// The Compact transport row, one drawing for the player stage and the
+/// queue sheet's dock: shuffle / previous / play / next / repeat around
+/// `(cx, cy)`, every offset and size multiplied by `scale` (the dock's
+/// Peek -> Half shrink). Returns the row's rect for gesture exclusion.
+#[allow(clippy::too_many_arguments)]
+fn compact_transport(app: &mut App, ui: &mut Ui, cx: f32, cy: f32, scale: f32, interactive: bool, accent: Color32, controls_w: f32, play_rad: f32) -> Rect {
+    let dx_outer = (controls_w * 0.43).clamp(88.0, 152.0) * scale;
+    let dx_inner = (controls_w * 0.22).clamp(48.0, 82.0) * scale;
+    let (rep_glyph, rep_on) = match app.queue.repeat {
+        super::Repeat::Off => (icon::REPEAT, false),
+        super::Repeat::All => (icon::REPEAT, true),
+        super::Repeat::One => (icon::REPEAT_1, true),
+    };
+    let btn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str, label: &str, active: bool| -> bool {
+        let c = pos2(x, cy);
+        let sz = sz * scale;
+        let r = Rect::from_center_size(c, Vec2::splat(sz + 16.0 * scale));
+        if !interactive {
+            widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(180) });
+            return false;
+        }
+        let resp = named(ui.interact(r, ui.scope_id().with(("cmp-ctl", key)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+        if h > 0.0 {
+            ui.painter().circle_filled(c, (sz + 14.0 * scale) / 2.0, Color32::from_white_alpha((0.12 * h * 255.0) as u8));
+        }
+        widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
+        resp.clicked()
+    };
+    if btn(ui, cx - dx_outer, icon::SHUFFLE, 17.5, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+        app.toggle_shuffle();
+    }
+    if app.queue.shuffled() {
+        ui.painter().circle_filled(pos2(cx - dx_outer, cy + 16.0 * scale), 2.0 * scale, accent);
+    }
+    if btn(ui, cx - dx_inner, icon::SKIP_BACK, 22.0, "prev", crate::tr!("ui-previous"), true) {
+        app.prev();
+    }
+    let play_c = pos2(cx, cy);
+    let play_r = Rect::from_center_size(play_c, Vec2::splat((play_rad * 2.0 + 4.0) * scale));
+    let playing = app.playing();
+    let clicked_play = if interactive {
+        named(ui.interact(play_r, ui.scope_id().with("cmp-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") })
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    } else {
+        false
+    };
+    ui.painter().circle_filled(play_c, play_rad * scale, Color32::WHITE);
+    let glyph_c = Color32::from_gray(16);
+    if playing || app.buffering {
+        widgets::pause_bars(ui, play_c, 8.5 * scale, glyph_c);
+    } else {
+        widgets::play_triangle(ui, play_c, 9.5 * scale, glyph_c);
+    }
+    if clicked_play {
+        app.toggle();
+    }
+    if btn(ui, cx + dx_inner, icon::SKIP_FORWARD, 22.0, "next", crate::tr!("ui-next"), true) {
+        app.next();
+    }
+    if btn(ui, cx + dx_outer, rep_glyph, 17.5, "repeat", crate::tr!("ui-repeat"), rep_on) {
+        app.queue.repeat = app.queue.repeat.next();
+    }
+    if rep_on {
+        ui.painter().circle_filled(pos2(cx + dx_outer, cy + 16.0 * scale), 2.0 * scale, accent);
+    }
+    Rect::from_min_max(pos2(cx - dx_outer - 26.0 * scale, cy - 26.0 * scale), pos2(cx + dx_outer + 26.0 * scale, cy + 26.0 * scale))
+}
+
 /// Mobile-faithful 1-column Now Playing layout modeled after Kotone mobile
 /// (`full_screen_player_screen.dart`), active whenever responsive mode switches to Compact:
 /// - Artwork stage: PageView 3-card artwork carousel, left-aligned title + download/heart,
@@ -2790,27 +2881,8 @@ fn compact_integrated_body(
                 mui.painter().rect_filled(Rect::from_center_size(c, vec2(44.0, 32.0)), 11.0, Color32::from_white_alpha(20));
                 widgets::icon_at(&mui, c, glyph, 17.5, Color32::from_white_alpha(200));
             }
-            if times.1 > 0.0 {
-                let frac = (times.0 / times.1).clamp(0.0, 1.0);
-                mui.painter().line_segment([pos2(left_x, seek_cy), pos2(right_x, seek_cy)], egui::Stroke::new(4.0, Color32::from_white_alpha(64)));
-                mui.painter().line_segment([pos2(left_x, seek_cy), pos2(left_x + controls_w * frac, seek_cy)], egui::Stroke::new(4.0, Color32::WHITE));
-            }
-            let dx_outer = (controls_w * 0.43).clamp(88.0, 152.0);
-            let dx_inner = (controls_w * 0.22).clamp(48.0, 82.0);
-            for (x, glyph, sz) in [
-                (cx - dx_outer, icon::SHUFFLE, 17.5),
-                (cx - dx_inner, icon::SKIP_BACK, 22.0),
-                (cx + dx_inner, icon::SKIP_FORWARD, 22.0),
-                (cx + dx_outer, icon::REPEAT, 17.5),
-            ] {
-                widgets::icon_at(&mui, pos2(x, transport_cy), glyph, sz, Color32::from_white_alpha(200));
-            }
-            mui.painter().circle_filled(pos2(cx, transport_cy), 25.0, Color32::WHITE);
-            if app.playing() || app.buffering {
-                widgets::pause_bars(&mui, pos2(cx, transport_cy), 8.5, Color32::from_gray(16));
-            } else {
-                widgets::play_triangle(&mui, pos2(cx, transport_cy), 9.5, Color32::from_gray(16));
-            }
+            // The seek bar and transport are not part of this fade: the
+            // dock below carries them from Peek to Half without fading.
             widgets::icon_at(&mui, pos2(left_x + 12.0, volume_cy), icon::VOLUME_1, 14.0, Color32::from_white_alpha(165));
             widgets::icon_at(&mui, pos2(right_x - 12.0, volume_cy), icon::VOLUME_2, 14.0, Color32::from_white_alpha(165));
         }
@@ -2860,10 +2932,10 @@ fn compact_integrated_body(
             }
         }
 
-        // Half-stage controls band: title/artist cleanly above `morph_art.bottom() - 16`,
-        // full-width flush seek bar strictly centered on `morph_art.bottom()`, transport directly below.
-        // Half controls arrive late in the Peek -> Half leg, once the player
-        // meta above has faded and the banner has room for them.
+        // Half-stage meta: title/artist cleanly above `morph_art.bottom() - 16`.
+        // It arrives late in the Peek -> Half leg, once the player meta
+        // above has faded and the banner has room for it (`meta_fade`'s
+        // counterpart; the dock below does not fade with either).
         let half_ctl_a = (((sheet_v - 0.18) / 0.32).clamp(0.0, 1.0) * (1.0 - full_t * 1.65)).clamp(0.0, 1.0) * content_fade;
         if half_ctl_a > 0.02 && g.morph_art.bottom() < g.half_sheet_top - 24.0 {
             let meta_w = (area.width() - 32.0).max(80.0);
@@ -2876,44 +2948,41 @@ fn compact_integrated_body(
             let sub_c = theme::with_alpha(sub_color, half_ctl_a);
             ui.painter().galley(pos2(area.left() + 16.0, tg_y), tg, meta_c);
             ui.painter().galley(pos2(area.left() + 16.0, ag_y), ag, sub_c);
+        }
 
-            // Flush seek bar strictly centered on `morph_art.bottom()` regardless of window ratio.
-            excluded_rects.push(g.seek_rect);
-            let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-half-seek-ui")).max_rect(g.seek_rect));
-            sui.multiply_opacity(half_ctl_a);
-            let seek_id = sui.scope_id().with("cmp-half-seek");
-            seek_line(app, &mut sui, g.seek_rect, seek_id, times, Color32::WHITE);
-
-            // Compact transport directly below the seek bar.
-            let tcy = g.transport_cy;
-            let hcx = area.center().x;
-            let trans_r = Rect::from_min_max(pos2(area.left() + 16.0, g.morph_art.bottom() + 12.0), pos2(area.right() - 16.0, g.half_sheet_top - 2.0));
-            excluded_rects.push(trans_r);
-            let mut bui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-half-trans")).max_rect(trans_r));
-            bui.multiply_opacity(half_ctl_a);
-            let playing = app.playing();
-            let pbtn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str| -> bool {
-                let r = Rect::from_center_size(pos2(x, tcy), Vec2::splat(34.0));
-                let resp = ui.interact(r, ui.scope_id().with(("half-ctl", key)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                widgets::icon_at(ui, r.center(), glyph, sz, Color32::WHITE);
-                resp.clicked()
-            };
-            if pbtn(&mut bui, hcx - 56.0, icon::SKIP_BACK, 20.0, "prev") {
-                app.prev();
-            }
-            let pr = Rect::from_center_size(pos2(hcx, tcy), Vec2::splat(38.0));
-            let presp = bui.interact(pr, bui.scope_id().with("half-play"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            bui.painter().circle_filled(pr.center(), 18.0, Color32::WHITE);
-            if playing || app.buffering {
-                widgets::pause_bars(&bui, pr.center(), 7.0, Color32::from_gray(16));
-            } else {
-                widgets::play_triangle(&bui, pr.center(), 7.5, Color32::from_gray(16));
-            }
-            if presp.clicked() {
-                app.toggle();
-            }
-            if pbtn(&mut bui, hcx + 56.0, icon::SKIP_FORWARD, 20.0, "next") {
-                app.next();
+        // The playback dock: seek bar and the five-button transport as
+        // one unit travelling Peek -> Half (centre Y interpolated, scale
+        // 1.0 -> 0.84, no fade, no button swap) and Half -> Full (48pt
+        // rise while fading out). Its Half landing is the old Half band:
+        // seek flush on the banner's bottom edge, transport below it.
+        {
+            let peek_center = (seek_cy + transport_cy) * 0.5;
+            let half_seek_cy = g.half_art_r.bottom();
+            let half_transport_cy = ((half_seek_cy + 12.0) + (g.half_sheet_top - 4.0)) * 0.5;
+            let half_center = (half_seek_cy + half_transport_cy) * 0.5;
+            let (dock_center, dock_scale, dock_alpha) = dock_geom(peek_center, half_center, sheet_v);
+            let dock_a = dock_alpha * content_fade;
+            if dock_a > 0.02 && !hero_active {
+                let half_gap = (transport_cy - seek_cy) * 0.5 * dock_scale;
+                let dock_seek_cy = dock_center - half_gap;
+                let dock_transport_cy = dock_center + half_gap;
+                let seek_w = egui::lerp(controls_w..=area.width(), g.t_peek_to_half);
+                let dock_seek_r = Rect::from_center_size(pos2(area.center().x, dock_seek_cy), vec2(seek_w, 24.0));
+                excluded_rects.push(dock_seek_r);
+                let interactive = dock_alpha > 0.5;
+                let mut dui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-dock")).max_rect(area));
+                dui.multiply_opacity(dock_a);
+                if interactive {
+                    let seek_id = dui.scope_id().with("cmp-dock-seek");
+                    seek_line(app, &mut dui, dock_seek_r, seek_id, times, Color32::WHITE);
+                } else if times.1 > 0.0 {
+                    let frac = (times.0 / times.1).clamp(0.0, 1.0);
+                    dui.painter().line_segment([pos2(dock_seek_r.left(), dock_seek_cy), pos2(dock_seek_r.right(), dock_seek_cy)], egui::Stroke::new(4.0, Color32::from_white_alpha(64)));
+                    dui.painter().line_segment([pos2(dock_seek_r.left(), dock_seek_cy), pos2(dock_seek_r.left() + seek_w * frac, dock_seek_cy)], egui::Stroke::new(4.0, Color32::WHITE));
+                }
+                let play_rad = if body_rect.height() < 430.0 { 22.0 } else { 25.0 };
+                let trans_r = compact_transport(app, &mut dui, area.center().x, dock_transport_cy, dock_scale, interactive, accent, controls_w, play_rad);
+                excluded_rects.push(trans_r);
             }
         }
 
@@ -3446,71 +3515,14 @@ fn compact_integrated_body(
                 }
             }
 
-            // Transport row.
+            // Transport row: the same drawing the queue sheet's dock
+            // carries away from here, at scale 1.
             let tcy = transport_cy + dy;
-            let dx_outer = (controls_w * 0.43).clamp(88.0, 152.0);
-            let dx_inner = (controls_w * 0.22).clamp(48.0, 82.0);
-            let (rep_glyph, rep_on) = match app.queue.repeat {
-                super::Repeat::Off => (icon::REPEAT, false),
-                super::Repeat::All => (icon::REPEAT, true),
-                super::Repeat::One => (icon::REPEAT_1, true),
-            };
             if interactive_controls {
                 excluded_rects.push(Rect::from_min_max(pos2(left_x - 6.0, tcy - 26.0), pos2(right_x + 6.0, tcy + 26.0)));
             }
-            let c_btn = |ui: &mut Ui, x: f32, glyph: char, sz: f32, key: &str, label: &str, active: bool| -> bool {
-                let c = pos2(x, tcy);
-                let r = Rect::from_center_size(c, Vec2::splat(sz + 16.0));
-                if !interactive_controls {
-                    widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(180) });
-                    return false;
-                }
-                let resp = named(ui.interact(r, ui.scope_id().with(("cmp-ctl", key)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
-                if h > 0.0 {
-                    ui.painter().circle_filled(c, (sz + 14.0) / 2.0, Color32::from_white_alpha((0.12 * h * 255.0) as u8));
-                }
-                widgets::icon_at(ui, c, glyph, sz, if active { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
-                resp.clicked()
-            };
-            if c_btn(&mut fade_ui, cx - dx_outer, icon::SHUFFLE, 17.5, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()) {
-                app.toggle_shuffle();
-            }
-            if app.queue.shuffled() {
-                fade_ui.painter().circle_filled(pos2(cx - dx_outer, tcy + 16.0), 2.0, accent);
-            }
-            if c_btn(&mut fade_ui, cx - dx_inner, icon::SKIP_BACK, 22.0, "prev", crate::tr!("ui-previous"), true) {
-                app.prev();
-            }
-            let play_c = pos2(cx, tcy);
-            let play_r_rad = if body_rect.height() < 430.0 { 22.0 } else { 25.0 };
-            let play_r = Rect::from_center_size(play_c, Vec2::splat(play_r_rad * 2.0 + 4.0));
-            let playing = app.playing();
-            let clicked_play = if interactive_controls {
-                let presp = named(fade_ui.interact(play_r, fade_ui.scope_id().with("cmp-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
-                presp.clicked()
-            } else {
-                false
-            };
-            fade_ui.painter().circle_filled(play_c, play_r_rad, Color32::WHITE);
-            let glyph_c = Color32::from_gray(16);
-            if playing || app.buffering {
-                widgets::pause_bars(&fade_ui, play_c, 8.5, glyph_c);
-            } else {
-                widgets::play_triangle(&fade_ui, play_c, 9.5, glyph_c);
-            }
-            if clicked_play {
-                app.toggle();
-            }
-            if c_btn(&mut fade_ui, cx + dx_inner, icon::SKIP_FORWARD, 22.0, "next", crate::tr!("ui-next"), true) {
-                app.next();
-            }
-            if c_btn(&mut fade_ui, cx + dx_outer, rep_glyph, 17.5, "repeat", crate::tr!("ui-repeat"), rep_on) {
-                app.queue.repeat = app.queue.repeat.next();
-            }
-            if rep_on {
-                fade_ui.painter().circle_filled(pos2(cx + dx_outer, tcy + 16.0), 2.0, accent);
-            }
+            let play_rad = if body_rect.height() < 430.0 { 22.0 } else { 25.0 };
+            compact_transport(app, &mut fade_ui, cx, tcy, 1.0, interactive_controls, accent, controls_w, play_rad);
 
             // Volume bar with clean clearance above the bottom "次の曲" drag handle bar.
             let vcy = volume_cy + dy;
@@ -6411,6 +6423,27 @@ mod tests {
         assert_eq!(super::sync_lyrics_toggle(Lyrics, UpNext, false, true), (Art, UpNext, false));
         assert_eq!(super::sync_lyrics_toggle(Related, Lyrics, false, false), (Related, Art, false));
         assert_eq!(super::sync_lyrics_toggle(Lyrics, Lyrics, false, false), (Art, Art, false));
+    }
+
+    /// The dock's Peek -> Half centre/scale interpolation with no fade,
+    /// and its Half -> Full 48pt rise while fading out.
+    #[test]
+    fn dock_geom_interpolates_centre_and_scale_then_rises_and_fades() {
+        let (cy, scale, alpha) = super::dock_geom(600.0, 300.0, 0.0);
+        assert_eq!((cy, scale, alpha), (600.0, 1.0, 1.0));
+        let (cy, scale, alpha) = super::dock_geom(600.0, 300.0, 0.25);
+        assert_eq!(cy, 450.0);
+        assert!((scale - 0.92).abs() < 0.001 && alpha == 1.0);
+        let (cy, scale, alpha) = super::dock_geom(600.0, 300.0, 0.5);
+        assert_eq!((cy, alpha), (300.0, 1.0));
+        assert!((scale - 0.84).abs() < 0.001);
+        let (cy, scale, alpha) = super::dock_geom(600.0, 300.0, 0.75);
+        assert_eq!((cy, alpha), (276.0, 0.5));
+        assert!((scale - 0.84).abs() < 0.001);
+        let (cy, _, alpha) = super::dock_geom(600.0, 300.0, 1.0);
+        assert_eq!((cy, alpha), (252.0, 0.0));
+        // Reverse travel retraces the same path (no jump either way).
+        assert_eq!(super::dock_geom(600.0, 300.0, 0.25), super::dock_geom(600.0, 300.0, 0.25));
     }
 
     /// The lyrics bar's axis lock, swipe commit thresholds and follow
