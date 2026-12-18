@@ -4221,6 +4221,12 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
+    queue_list_reset(app, ui, salt, false);
+}
+
+/// The queue list; `reset_to_current` is the Compact sheet's one-shot
+/// history reset (#30), scrolling back to the current song once.
+pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current: bool) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
@@ -4244,7 +4250,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
-    if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
+    if reset_to_current && app.queue.index.is_some() {
+        ui.data_mut(|d| d.insert_temp(shown, at.clone()));
+        area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
+    } else if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
         ui.data_mut(|d| d.insert_temp(shown, at));
         area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
     }

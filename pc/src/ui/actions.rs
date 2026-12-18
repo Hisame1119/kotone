@@ -916,11 +916,19 @@ impl App {
     /// other (see `nowplaying::sync_lyrics_toggle`). A PC-side ON also
     /// asks for the Compact sheet to close.
     pub(super) fn set_lyrics_explicit(&mut self, on: bool, from_pc: bool) {
+        let was_compact_lyrics = self.compact_np_tab == NpTab::Lyrics;
         let (np_tab, compact_np_tab, close_sheet) = super::nowplaying::sync_lyrics_toggle(self.np_tab, self.compact_np_tab, on, from_pc);
         self.np_tab = np_tab;
         self.compact_np_tab = compact_np_tab;
-        if close_sheet {
+        if close_sheet || (!on && was_compact_lyrics) {
+            // A PC-side ON leaves the Compact lyrics tab picked at Peek;
+            // an explicit OFF closes the lyrics sheet (#30).
             self.compact_sheet_close_pending = true;
+            self.compact_sheet_open_full_pending = false;
+        } else if on && !from_pc {
+            // Compact-side ON expands the lyrics sheet to Full.
+            self.compact_sheet_open_full_pending = true;
+            self.compact_sheet_close_pending = false;
         }
     }
 
@@ -930,12 +938,17 @@ impl App {
         if self.current().is_none() {
             return;
         }
-        // Not on for a song without lyrics: now playing shows its artwork instead.
-        if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.set_lyrics_explicit(false, true);
+        // Judged on the showing display's tab (#30): in Compact, L opens
+        // the lyrics sheet to Full / closes it, without the PC-side
+        // close reservation. A song without lyrics still opens the
+        // empty state; pressing again turns it off.
+        let compact = self.compact_shown();
+        let basis = if compact { self.compact_np_tab } else { self.np_tab };
+        if self.np_open && basis == NpTab::Lyrics {
+            self.set_lyrics_explicit(false, !compact);
         } else {
             self.np_open = true;
-            self.set_lyrics_explicit(true, true);
+            self.set_lyrics_explicit(true, !compact);
         }
     }
 

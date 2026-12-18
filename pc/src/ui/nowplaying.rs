@@ -489,6 +489,79 @@ fn snap_sheet_stage(v: f32, vel_y: f32, start_stage: f32) -> f32 {
     }
 }
 
+/// Snap target for the lyrics sheet (#30): Full or Peek only, never Half.
+/// A decisive flick (±240pt/s, the queue sheet's threshold) wins over
+/// position; otherwise the nearer of Peek/Full wins.
+fn snap_lyrics_sheet_stage(v: f32, vel_y: f32) -> f32 {
+    if vel_y > 240.0 {
+        0.0
+    } else if vel_y < -240.0 || v >= 0.5 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// The snap target for whichever tab the sheet is showing: lyrics snap
+/// Peek/Full only, the queue/related/comments stages keep Half.
+fn snap_compact_sheet(tab: NpTab, v: f32, vel_y: f32, start_stage: f32) -> f32 {
+    if tab == NpTab::Lyrics {
+        snap_lyrics_sheet_stage(v, vel_y)
+    } else {
+        snap_sheet_stage(v, vel_y, start_stage)
+    }
+}
+
+/// Sheet tint strength (#30): the lyrics sheet is fully transparent
+/// (tint, frost, border and scrim all zero, the player backdrop shows
+/// through); every other tab is opaque. `opaque_t` is the animated
+/// 0..1 blend toward opaque, so switching tabs fades the tint.
+fn sheet_tint_alpha(tab: NpTab, opaque_t: f32, open_blend: f32, content_fade: f32) -> f32 {
+    let _ = tab;
+    opaque_t.clamp(0.0, 1.0) * open_blend.clamp(0.0, 1.0) * content_fade.clamp(0.0, 1.0)
+}
+
+fn compact_queue_reset_id() -> egui::Id {
+    egui::Id::unique("cmp-queue-reset-pending")
+}
+
+/// Arm the one-shot queue-history reset (#30): the next Compact queue
+/// draw scrolls to the current song. Armed only once a history-reset
+/// expansion (peek tap / peek drag / up-swipe) has settled on Half or
+/// above; the track id is kept so a song change discards it.
+pub(super) fn arm_compact_queue_reset(ctx: &egui::Context, track_id: &str) {
+    ctx.data_mut(|d| d.insert_temp(compact_queue_reset_id(), track_id.to_owned()));
+}
+
+pub(super) fn clear_compact_queue_reset(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<String>(compact_queue_reset_id()));
+}
+
+/// Consume the reset in the Compact queue draw. Returns true exactly
+/// once, for the track it was armed on; a different track discards it.
+fn take_compact_queue_reset(ctx: &egui::Context, track_id: &str) -> bool {
+    let armed = ctx.data(|d| d.get_temp::<String>(compact_queue_reset_id()));
+    match armed {
+        Some(id) => {
+            clear_compact_queue_reset(ctx);
+            id == track_id
+        }
+        None => false,
+    }
+}
+
+/// Close the Compact sheet to Peek. Closing from lyrics is an explicit
+/// lyrics OFF (synced, #24); from any other tab the PC tab is kept.
+fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
+    clear_compact_queue_reset(ctx);
+    if app.compact_np_tab == NpTab::Lyrics {
+        app.set_lyrics_explicit(false, false);
+    } else {
+        app.compact_np_tab = NpTab::Art;
+        set_compact_sheet_target(ctx, 0.0);
+    }
+}
+
 /// The three widgets a queue-sheet drag can start on. Each stage draws only
 /// some of them: the player (Peek) stage draws the peek bar and returns
 /// before the drawer widgets, the drawer (Half/Full) stage draws the morph
@@ -774,6 +847,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     }
                     if out.open_drawer_up {
                         app.compact_np_tab = NpTab::UpNext;
+                        if let Some(t) = app.current() {
+                            arm_compact_queue_reset(ctx, &t.id.clone());
+                        }
                         open_compact_sheet_half(ctx);
                     }
                 } else {
@@ -1343,6 +1419,13 @@ fn lerp_rect(from: Rect, to: Rect, t: f32) -> Rect {
 }
 
 fn compact_half_stage_geom(area: Rect, header_bottom: f32, peek_art: Rect, peek_radius: f32, sheet_v: f32) -> HalfStageGeom {
+    compact_sheet_geom(area, header_bottom, peek_art, peek_radius, sheet_v, false)
+}
+
+/// Sheet geometry; for lyrics the artwork morphs straight from the
+/// player square to the 40x40 mini-player thumb with no Half banner
+/// (#30), while the sheet top follows the same piecewise path.
+fn compact_sheet_geom(area: Rect, header_bottom: f32, peek_art: Rect, peek_radius: f32, sheet_v: f32, lyrics: bool) -> HalfStageGeom {
     let v = sheet_v.clamp(0.0, 1.0);
     let peek_sheet_top = (area.bottom() - 48.0).max(area.top() + 180.0);
     let half_controls_band_h = if area.height() < 700.0 { 68.0 } else { 78.0 };
@@ -1359,7 +1442,9 @@ fn compact_half_stage_geom(area: Rect, header_bottom: f32, peek_art: Rect, peek_
     let full_art_r = Rect::from_min_size(pos2(area.left() + 16.0, header_bottom + 6.0), Vec2::splat(40.0));
     let t_peek_to_half = (v * 2.0).clamp(0.0, 1.0);
     let t_half_to_full = ((v - 0.5) * 2.0).clamp(0.0, 1.0);
-    let (morph_art, morph_radius) = if v <= 0.5 {
+    let (morph_art, morph_radius) = if lyrics {
+        (lerp_rect(peek_art, full_art_r, v), egui::lerp(peek_radius..=8.0, v))
+    } else if v <= 0.5 {
         (lerp_rect(peek_art, half_art_r, t_peek_to_half), egui::lerp(peek_radius..=0.0, t_peek_to_half))
     } else {
         (lerp_rect(half_art_r, full_art_r, t_half_to_full), egui::lerp(0.0..=8.0, t_half_to_full))
@@ -2652,6 +2737,9 @@ fn compact_integrated_body(
     if std::mem::take(&mut app.compact_sheet_close_pending) {
         set_compact_sheet_target(ui.ctx(), 0.0);
     }
+    if std::mem::take(&mut app.compact_sheet_open_full_pending) {
+        set_compact_sheet_target(ui.ctx(), 1.0);
+    }
 
     // Unified titlebar vertical rhythm matching Desktop (`titlebar::HEIGHT = 56pt`).
     let top_pad = if notch { 40.0 } else { 14.0 };
@@ -2683,17 +2771,14 @@ fn compact_integrated_body(
     ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
     let mut sheet_v = spring.v;
 
-    // Advance continuous immersive lyrics transition (`0.0 = Player`, `1.0 = Lyrics`) with downward swipe dismiss.
-    let lyr_drag_id = egui::Id::unique("cmp-lyrics-drag-t");
-    let lyr_dragging = ui.ctx().data(|d| d.get_temp::<Option<f32>>(lyr_drag_id)).flatten();
-    let want_lyrics = app.compact_np_tab == NpTab::Lyrics && sheet_v <= 0.02;
-    let anim_lyr = theme::ease_out(ui.ctx().animate_bool_with_time(egui::Id::unique("cmp-lyrics-t"), want_lyrics, 0.34 * theme::speed()));
-    let lyrics_t = lyr_dragging.unwrap_or(anim_lyr).clamp(0.0, 1.0);
-
+    // Lyrics is a sheet tab like the queue (#30): the same spring opens
+    // it, to Full only. At Peek with the lyrics tab picked (a PC-side ON
+    // reservation, or a display switch) the player stage shows and the
+    // sheet stays shut until the lyrics button or an up-swipe opens it.
     let active_tab = app.compact_np_tab;
+    let is_lyrics_tab = active_tab == NpTab::Lyrics;
     let mut is_drawer = sheet_v > 0.02;
-    let mut is_lyrics = !is_drawer && lyrics_t > 0.02;
-    let mut is_player = !is_drawer && lyrics_t <= 0.5;
+    let mut is_player = !is_drawer;
 
     let artist_line = track.artist_line();
     let subtitle = match track.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
@@ -2766,12 +2851,14 @@ fn compact_integrated_body(
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        let follow = sheet_drag_follow(dragged, sheet_stage_widgets(is_drawer, is_lyrics, hero_active), escape);
+        let follow = sheet_drag_follow(dragged, sheet_stage_widgets(is_drawer, false, hero_active), escape);
         if released {
             spring.dragging = false;
-            spring.target = snap_sheet_stage(spring.v, vy, spring.start_stage);
+            spring.target = snap_compact_sheet(app.compact_np_tab, spring.v, vy, spring.start_stage);
             if spring.target <= 0.01 {
-                app.compact_np_tab = NpTab::Art;
+                close_compact_sheet(app, ui.ctx());
+            } else if spring.start_stage < 0.25 && app.compact_np_tab == NpTab::UpNext {
+                arm_compact_queue_reset(ui.ctx(), &track.id);
             }
             ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
             ui.ctx().request_repaint();
@@ -2779,24 +2866,23 @@ fn compact_integrated_body(
             // Aborted drag: do not keep following the still-down pointer.
             // Settle on the nearest stage from where the sheet is now.
             spring.dragging = false;
-            spring.target = snap_sheet_stage(spring.v, 0.0, spring.start_stage);
+            spring.target = snap_compact_sheet(app.compact_np_tab, spring.v, 0.0, spring.start_stage);
             if spring.target <= 0.01 {
-                app.compact_np_tab = NpTab::Art;
+                close_compact_sheet(app, ui.ctx());
             }
             ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
             ui.ctx().request_repaint();
         } else if down && dy != 0.0 && follow == SheetDragFollow::Supplement {
-            let g = compact_half_stage_geom(area, header_row.bottom(), art, radius, spring.v);
+            let g = compact_sheet_geom(area, header_row.bottom(), art, radius, spring.v, is_lyrics_tab);
             spring.v = apply_sheet_drag_dy(spring.v, dy, g.peek_sheet_top, g.half_sheet_top, g.full_sheet_top);
             sheet_v = spring.v;
             is_drawer = sheet_v > 0.02;
-            is_lyrics = !is_drawer && lyrics_t > 0.02;
-            is_player = !is_drawer && lyrics_t <= 0.5;
+            is_player = !is_drawer;
             ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), spring));
             ui.ctx().request_repaint();
         }
     }
-    if is_player && !is_lyrics {
+    if is_player {
         set_hero_target(ui.ctx(), art, radius, px);
     }
 
@@ -2811,7 +2897,7 @@ fn compact_integrated_body(
     let controls_zone = Rect::from_min_max(pos2(left_x - 6.0, lay.title_y - 6.0), pos2(right_x + 6.0, volume_cy + 18.0));
 
     let idle_dragging = ui.ctx().dragged_id().is_some() || art_dx.abs() > 0.5;
-    let idle_step = if is_player && !is_lyrics && !hero_active && look.now_playing.integrated_idle_secs > 0.0 {
+    let idle_step = if is_player && !hero_active && look.now_playing.integrated_idle_secs > 0.0 {
         update_idle_state(
             ui.ctx(),
             now,
@@ -2832,7 +2918,7 @@ fn compact_integrated_body(
 
     // Top-right notch controls: ([👍] -> [👎]) -> [⋯] — NO fullscreen button in Compact mode.
     // Allocated right to left, so in reverse visual order.
-    if notch && app.np_open && !ui.is_sizing_pass() && ctl_opacity > 0.02 {
+    if notch && app.np_open && !ui.is_sizing_pass() && ctl_opacity > 0.02 && !(is_drawer && sheet_v >= 0.75) {
         use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
         let vote_extra = if unison_credit_hdr.is_some() { NOTCH_BUTTON.x * 2.0 + 6.0 } else { 0.0 };
         if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + vote_extra) {
@@ -2861,7 +2947,7 @@ fn compact_integrated_body(
     if is_drawer {
         // The morph starts from the measured player artwork square (`art`),
         // so Peek -> Half -> Full is one image on one interpolation path.
-        let g = compact_half_stage_geom(area, header_row.bottom(), art, radius, sheet_v);
+        let g = compact_sheet_geom(area, header_row.bottom(), art, radius, sheet_v, is_lyrics_tab);
         let sheet_open_blend = g.t_peek_to_half;
         let full_t = g.t_half_to_full;
 
@@ -2921,14 +3007,13 @@ fn compact_integrated_body(
                 let vy = ui.input(|i| i.pointer.velocity().y);
                 let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
                 sp.dragging = false;
-                sp.target = snap_sheet_stage(sp.v, vy, sp.start_stage);
+                sp.target = snap_compact_sheet(app.compact_np_tab, sp.v, vy, sp.start_stage);
                 ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
                 if sp.target <= 0.01 {
-                    app.compact_np_tab = NpTab::Art;
+                    close_compact_sheet(app, ui.ctx());
                 }
             } else if art_resp.clicked() {
-                set_compact_sheet_target(ui.ctx(), 0.0);
-                app.compact_np_tab = NpTab::Art;
+                close_compact_sheet(app, ui.ctx());
             }
         }
 
@@ -2937,7 +3022,7 @@ fn compact_integrated_body(
         // above has faded and the banner has room for it (`meta_fade`'s
         // counterpart; the dock below does not fade with either).
         let half_ctl_a = (((sheet_v - 0.18) / 0.32).clamp(0.0, 1.0) * (1.0 - full_t * 1.65)).clamp(0.0, 1.0) * content_fade;
-        if half_ctl_a > 0.02 && g.morph_art.bottom() < g.half_sheet_top - 24.0 {
+        if half_ctl_a > 0.02 && !is_lyrics_tab && g.morph_art.bottom() < g.half_sheet_top - 24.0 {
             let meta_w = (area.width() - 32.0).max(80.0);
             let tg = widgets::galley(ui, &track.title, theme::bold(15.5), Color32::WHITE, meta_w);
             let ag = widgets::galley(ui, &artist_line, theme::regular(12.5), sub_color, meta_w);
@@ -2986,40 +3071,129 @@ fn compact_integrated_body(
             }
         }
 
-        // Full-stage mini header title + play button fading in as sheet reaches Full.
+        // Full-stage top mini player, one part for every tab (#30): the
+        // 40x40 thumb the artwork morphs into, semibold 14 title + 12
+        // artist, and fixed right slots [vote up][vote down][...][play].
+        // Votes show only on the lyrics tab; their slot stays reserved
+        // so the other buttons never shift. A horizontal swipe skips
+        // tracks, a vertical drag drags the sheet, a click closes it.
         let full_hdr_a = ((full_t - 0.45) / 0.55).clamp(0.0, 1.0) * content_fade;
         if full_hdr_a > 0.02 {
-            let hdr_r = Rect::from_min_max(pos2(g.full_art_r.right() + 10.0, g.full_art_r.top()), pos2(area.right() - 16.0, g.full_art_r.bottom()));
-            let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-full-hdr")).max_rect(hdr_r));
+            let mini_r = Rect::from_min_max(
+                pos2(area.left() + 14.0, g.full_art_r.top() - 8.0),
+                pos2(top_right_end, g.full_art_r.bottom() + 8.0),
+            );
+            let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-full-mini")).max_rect(mini_r));
             hui.multiply_opacity(full_hdr_a);
-            let play_r = Rect::from_center_size(pos2(hdr_r.right() - 18.0, hdr_r.center().y), Vec2::splat(34.0));
-            let presp = hui.interact(play_r, hui.scope_id().with("full-play"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            widgets::icon_at(&hui, play_r.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, 19.0, Color32::WHITE);
-            if presp.clicked() {
+            let cy = mini_r.center().y;
+            let end = mini_r.right();
+            let (opt_r, vote_rs) = compact_header_rects(end - 38.0, cy, has_votes);
+            let play_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(34.0));
+            excluded_rects.push(opt_r);
+            excluded_rects.push(play_r);
+            if let Some((up_r, down_r)) = vote_rs {
+                excluded_rects.push(up_r);
+                excluded_rects.push(down_r);
+            }
+            if compact_header_icon(&mut hui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
+                app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
+                    track: heard.clone(),
+                    show_comments: app.show_comments,
+                });
+            }
+            if is_lyrics_tab
+                && let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs)
+            {
+                paint_unison_header_votes(app, &mut hui, up_r, down_r, true, uc);
+            }
+            let playing = app.playing();
+            if compact_header_icon(&mut hui, play_r, if playing || app.buffering { icon::PAUSE } else { icon::PLAY }, 19.0, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).clicked() {
                 app.toggle();
             }
-            let tw = (play_r.left() - hdr_r.left() - 8.0).max(40.0);
-            let tg = widgets::galley(&hui, &track.title, theme::semibold(14.0), Color32::WHITE, tw);
-            let ag = widgets::galley(&hui, &artist_line, theme::regular(12.0), sub_color, tw);
-            hui.painter().galley(pos2(hdr_r.left(), hdr_r.center().y - 16.0), tg, Color32::WHITE);
-            hui.painter().galley(pos2(hdr_r.left(), hdr_r.center().y + 2.0), ag, sub_color);
+            // Thumb + meta: swipe / drag / click, as the old lyrics bar.
+            let swipe_id = egui::Id::unique("cmp-full-mini-swipe");
+            let (swipe_dx, swipe_dy, swipe_axis) = ui.ctx().data(|d| d.get_temp::<(f32, f32, u8)>(swipe_id)).unwrap_or_default();
+            let (visual_dx, visual_fade) = if swipe_axis == 1 { lyrics_swipe_visual(swipe_dx) } else { (0.0, 1.0) };
+            let reserve = if has_votes { 152.0 } else { 80.0 };
+            let info_r = Rect::from_min_max(g.full_art_r.min, pos2((end - reserve).max(g.full_art_r.right() + 40.0), g.full_art_r.bottom()));
+            excluded_rects.push(info_r);
+            let info_resp = hui.interact(info_r, hui.scope_id().with("cmp-full-mini-info"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let tw = (info_r.right() - g.full_art_r.right() - 12.0).max(40.0);
+            let title_c = Color32::WHITE.gamma_multiply(visual_fade);
+            let sub_c = sub_color.gamma_multiply(visual_fade);
+            let tg = widgets::galley(&hui, &track.title, theme::semibold(14.0), title_c, tw);
+            let ag = widgets::galley(&hui, &artist_line, theme::regular(12.0), sub_c, tw);
+            hui.painter().galley(pos2(g.full_art_r.right() + 10.0 + visual_dx, cy - 17.0), tg, title_c);
+            hui.painter().galley(pos2(g.full_art_r.right() + 10.0 + visual_dx, cy + 2.0), ag, sub_c);
+            if info_resp.drag_started_by(egui::PointerButton::Primary) {
+                let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                sp.start_stage = if sp.v >= 0.75 { 1.0 } else if sp.v >= 0.25 { 0.5 } else { 0.0 };
+                ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+            } else if info_resp.dragged_by(egui::PointerButton::Primary) {
+                let d = hui.input(|i| i.pointer.delta());
+                let (dx, dy, mut axis) = (swipe_dx + d.x, swipe_dy + d.y, swipe_axis);
+                if axis == 0 {
+                    axis = match lyrics_bar_axis(dx, dy) {
+                        Some(true) => 1,
+                        Some(false) => 2,
+                        None => 0,
+                    };
+                }
+                if axis == 2 {
+                    let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                    sp.dragging = true;
+                    sp.v = apply_sheet_drag_dy(sp.v, d.y, g.peek_sheet_top, g.half_sheet_top, g.full_sheet_top);
+                    ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                }
+                ui.ctx().data_mut(|d| d.insert_temp(swipe_id, (dx, dy, axis)));
+                ui.ctx().request_repaint();
+            } else if info_resp.drag_stopped_by(egui::PointerButton::Primary) {
+                let vel = hui.input(|i| i.pointer.velocity());
+                ui.ctx().data_mut(|d| d.insert_temp(swipe_id, (0.0f32, 0.0f32, 0u8)));
+                if swipe_axis == 1 {
+                    match lyrics_swipe_commit(swipe_dx, vel.x) {
+                        Some(true) => app.next(),
+                        Some(false) => app.prev(),
+                        None => {}
+                    }
+                } else if swipe_axis == 2 {
+                    let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+                    sp.dragging = false;
+                    sp.target = snap_compact_sheet(app.compact_np_tab, sp.v, vel.y, sp.start_stage);
+                    ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
+                    if sp.target <= 0.01 {
+                        close_compact_sheet(app, ui.ctx());
+                    }
+                }
+            } else if info_resp.clicked() {
+                close_compact_sheet(app, ui.ctx());
+            }
         }
 
         // Rounded frosted glass bottom sheet (Queue / Related [/ Comments via ⋯]).
         let sheet_r = Rect::from_min_max(pos2(area.left(), g.sheet_top), area.max);
         excluded_rects.push(sheet_r);
         let sheet_cr = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
-        if sheet_v >= 0.45 && crate::shader::glass_ready() && !theme::light()
+        // Lyrics sheet is transparent (#30): tint/frost/border fade to
+        // zero on the lyrics tab and back on the others.
+        let opaque_t = theme::anim_bool(ui.ctx(), "cmp-sheet-opaque", !is_lyrics_tab, 0.24);
+        let tint_a = sheet_tint_alpha(active_tab, opaque_t, sheet_open_blend, content_fade);
+        if tint_a > 0.01 && sheet_v >= 0.45 && crate::shader::glass_ready() && !theme::light()
             && let Some(gl) = look.app.glass.bar.or(look.app.glass.menu)
         {
-            crate::shader::frost(ui.painter(), sheet_r, crate::shader::Frost { look: gl, radius: 22.0, opacity: content_fade * sheet_open_blend, fade: 0.0 });
+            crate::shader::frost(ui.painter(), sheet_r, crate::shader::Frost { look: gl, radius: 22.0, opacity: tint_a, fade: 0.0 });
         }
-        ui.painter().rect_filled(sheet_r, sheet_cr, Color32::from_rgba_unmultiplied(20, 20, 26, (226.0 * content_fade * sheet_open_blend) as u8));
-        ui.painter().rect_stroke(sheet_r, sheet_cr, egui::Stroke::new(1.0, Color32::from_white_alpha((32.0 * content_fade * sheet_open_blend) as u8)), egui::StrokeKind::Inside);
+        if tint_a > 0.01 {
+            ui.painter().rect_filled(sheet_r, sheet_cr, Color32::from_rgba_unmultiplied(20, 20, 26, (226.0 * tint_a) as u8));
+            ui.painter().rect_stroke(sheet_r, sheet_cr, egui::Stroke::new(1.0, Color32::from_white_alpha((32.0 * tint_a) as u8)), egui::StrokeKind::Inside);
+        }
 
         let mut sui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-sheet")).max_rect(sheet_r));
         sui.set_clip_rect(sheet_r.intersect(ui.clip_rect()));
         sui.multiply_opacity(content_fade);
+        // The sheet takes input over its whole rect, transparent lyrics
+        // included, so nothing reaches the player behind it (#30).
+        let _ = sui.interact(sheet_r, sui.scope_id().with("sh-block"), Sense::click());
 
         // 1:1 finger-tracked draggable sheet handle (Peek <-> Half <-> Full).
         let sh_hit = Rect::from_min_size(sheet_r.min, vec2(sheet_r.width(), 26.0));
@@ -3041,14 +3215,18 @@ fn compact_integrated_body(
             let vy = sui.input(|i| i.pointer.velocity().y);
             let mut sp = ui.ctx().data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
             sp.dragging = false;
-            sp.target = snap_sheet_stage(sp.v, vy, sp.start_stage);
+            sp.target = snap_compact_sheet(app.compact_np_tab, sp.v, vy, sp.start_stage);
             ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
             if sp.target <= 0.01 {
-                app.compact_np_tab = NpTab::Art;
+                close_compact_sheet(app, ui.ctx());
             }
         } else if sh_resp.clicked() {
-            let next_target = if sheet_v >= 0.75 { 0.5 } else { 1.0 };
-            set_compact_sheet_target(ui.ctx(), next_target);
+            if is_lyrics_tab {
+                close_compact_sheet(app, ui.ctx());
+            } else {
+                let next_target = if sheet_v >= 0.75 { 0.5 } else { 1.0 };
+                set_compact_sheet_target(ui.ctx(), next_target);
+            }
         }
 
         // Sheet top tab row (Kotone mobile exact order, icons only):
@@ -3076,8 +3254,8 @@ fn compact_integrated_body(
             }
             widgets::icon_at(&sui, r.center(), glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
             if resp.clicked() {
+                clear_compact_queue_reset(ui.ctx());
                 if tab == NpTab::Lyrics {
-                    set_compact_sheet_target(ui.ctx(), 0.0);
                     app.set_lyrics_explicit(true, false);
                 } else {
                     app.compact_np_tab = tab;
@@ -3088,23 +3266,35 @@ fn compact_integrated_body(
         let close_drw_r = Rect::from_center_size(pos2(tab_row.right() - 16.0, tab_row.center().y), Vec2::splat(32.0));
         let exp_drw_r = Rect::from_center_size(pos2(close_drw_r.left() - 22.0, tab_row.center().y), Vec2::splat(32.0));
         let is_full = sheet_v >= 0.75;
-        if named(sui.interact(exp_drw_r, sui.scope_id().with("drw-exp"), Sense::click()), if is_full { crate::tr!("player-less") } else { crate::tr!("player-more") }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            set_compact_sheet_target(ui.ctx(), if is_full { 0.5 } else { 1.0 });
+        // Lyrics has no expand button (Full only); the single close
+        // chevron is the way down (#30).
+        if !is_lyrics_tab {
+            if named(sui.interact(exp_drw_r, sui.scope_id().with("drw-exp"), Sense::click()), if is_full { crate::tr!("player-less") } else { crate::tr!("player-more") }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                set_compact_sheet_target(ui.ctx(), if is_full { 0.5 } else { 1.0 });
+            }
+            widgets::icon_at(&sui, exp_drw_r.center(), if is_full { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 17.0, Color32::from_white_alpha(195));
         }
-        widgets::icon_at(&sui, exp_drw_r.center(), if is_full { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 17.0, Color32::from_white_alpha(195));
         if named(sui.interact(close_drw_r, sui.scope_id().with("drw-cls"), Sense::click()), crate::tr!("ui-close")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            set_compact_sheet_target(ui.ctx(), 0.0);
-            app.compact_np_tab = NpTab::Art;
+            close_compact_sheet(app, ui.ctx());
         }
         widgets::icon_at(&sui, close_drw_r.center(), icon::CHEVRON_DOWN, 18.0, Color32::from_white_alpha(195));
 
         let list_r = Rect::from_min_max(pos2(sheet_r.left() + 12.0, tab_row.bottom() + 8.0), pos2(sheet_r.right() - 12.0, sheet_r.bottom() - 8.0));
         let mut lui = sui.new_child(egui::UiBuilder::new().max_rect(list_r));
         lui.set_clip_rect(list_r.intersect(sui.clip_rect()));
+        if sheet_v <= 0.22 {
+            // Mid-expansion only the handle and tab row take input.
+            lui.disable();
+            lui.visuals_mut().disabled_alpha = 1.0;
+        }
         match active_tab {
+            NpTab::Lyrics => lyrics_panel(app, &mut lui, list_r, now, false),
             NpTab::Related => super::related::panel(app, &mut lui, now),
             NpTab::Comments => super::comments::panel(app, &mut lui),
-            _ => super::shell::queue_list(app, &mut lui, "np"),
+            _ => {
+                let reset = take_compact_queue_reset(ui.ctx(), &track.id);
+                super::shell::queue_list_reset(app, &mut lui, "np", reset);
+            }
         }
 
         // Header controls last, over the morph artwork and the sheet (rank 4
@@ -3115,12 +3305,16 @@ fn compact_integrated_body(
         // of the classic window buttons by `top_right_end`.
         {
             let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-drw-top")).max_rect(header_row));
-            tui.multiply_opacity(content_fade);
+            // At Full these live in the unified mini player instead.
+            tui.multiply_opacity(content_fade * (1.0 - full_hdr_a));
+            if sheet_v >= 0.75 {
+                tui.disable();
+                tui.visuals_mut().disabled_alpha = 1.0;
+            }
             let close_r = Rect::from_center_size(pos2(header_row.left() + 17.0, header_row.center().y), Vec2::splat(34.0));
             excluded_rects.push(close_r);
             if compact_header_icon(&mut tui, close_r, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing")).clicked() {
-                set_compact_sheet_target(ui.ctx(), 0.0);
-                app.compact_np_tab = NpTab::Art;
+                close_compact_sheet(app, ui.ctx());
             }
             if !notch {
                 let cy = header_row.center().y;
@@ -3140,158 +3334,6 @@ fn compact_integrated_body(
                 }
             }
         }
-        return Some(super::np_gesture::GestureZones {
-            sheet_rect: area,
-            art_rect: Rect::NOTHING,
-            handle_rect,
-            fullscreen: app.fullscreen,
-            allow_up_drawer: false,
-            excluded: excluded_rects,
-            sheet_id,
-            cover_id: None,
-        });
-    }
-
-    // ------------------------------------------------------------------ Immersive Mobile Lyrics Stage (flying art + downward swipe dismiss)
-    if is_lyrics {
-        // The top bar is the full mini player's shape in one row: a 40x40
-        // thumbnail at radius 8 and semibold 14 title, with the button
-        // column [up] -> [down] -> [⋯] -> [play] at its right.
-        let mini_h = 56.0;
-        let mini_r = Rect::from_min_size(pos2(area.left() + 14.0, header_row.top()), vec2((area.width() - 28.0).max(180.0), mini_h)).translate(vec2(0.0, content_rise * 0.5));
-        // A horizontal swipe on the bar skips tracks (the Compact mini
-        // bar's way); a vertical one dismisses the lyrics. The axis locks
-        // at 8pt so the two never fight: state is (dx, dy, axis) with
-        // axis 0 = unlocked, 1 = horizontal, 2 = vertical.
-        let swipe_id = egui::Id::unique("cmp-lyr-bar-swipe");
-        let (swipe_dx, _swipe_dy, swipe_axis) = ui.ctx().data(|d| d.get_temp::<(f32, f32, u8)>(swipe_id)).unwrap_or_default();
-        let (visual_dx, visual_fade) = if swipe_axis == 1 { lyrics_swipe_visual(swipe_dx) } else { (0.0, 1.0) };
-        let target_thumb = Rect::from_center_size(pos2(mini_r.left() + 23.0, mini_r.center().y), Vec2::splat(40.0));
-        let fly_art = Rect::from_min_max(art.min.lerp(target_thumb.min, lyrics_t), art.max.lerp(target_thumb.max, lyrics_t))
-            .translate(vec2(visual_dx * lyrics_t, 0.0));
-        let fly_r = egui::lerp(radius..=8.0, lyrics_t);
-        if !hero_active {
-            widgets::paint_cover_fill_rounded(ui, fly_art, &track.thumbs, fly_r, content_fade * visual_fade, 0.0);
-        }
-
-        let lyr_layer_a = ((lyrics_t - 0.18) / 0.68).clamp(0.0, 1.0) * content_fade;
-        let lyr_rise = (1.0 - lyr_layer_a) * 16.0;
-        let mut mui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-lyr-hdr")).max_rect(mini_r));
-        mui.multiply_opacity(lyr_layer_a);
-
-        // Right buttons: ([👍] -> [👎]) -> [⋯] -> [▶] — NO fullscreen button
-        // in the Compact lyrics stage. In the notch form the votes and ⋯
-        // live in the notch and only play stays in the bar. The column
-        // never follows the swipe; only the thumbnail and meta do.
-        let right_reserve = if notch { 42.0 } else if has_votes { 152.0 } else { 80.0 };
-        let cy = mini_r.center().y;
-        let end = top_right_end;
-        if !notch {
-            let (opt_r, vote_rs) = compact_header_rects(end - 38.0, cy, has_votes);
-            if compact_header_icon(&mut mui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
-                app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
-                    track: heard.clone(),
-                    show_comments: app.show_comments,
-                });
-            }
-            if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
-                paint_unison_header_votes(app, &mut mui, up_r, down_r, true, uc);
-            }
-        }
-        let play_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(34.0));
-        let playing = app.playing();
-        if compact_header_icon(&mut mui, play_r, if playing || app.buffering { icon::PAUSE } else { icon::PLAY }, 19.0, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).clicked() {
-            app.toggle();
-        }
-        let info_r = Rect::from_min_max(target_thumb.min, pos2((top_right_end - right_reserve).max(target_thumb.right() + 40.0), target_thumb.bottom()));
-        let info_resp = mui.interact(info_r, mui.scope_id().with("cmp-lyr-back"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let tw = (info_r.right() - target_thumb.right() - 12.0).max(40.0);
-        let title_c = Color32::WHITE.gamma_multiply(visual_fade);
-        let sub_c = sub_color.gamma_multiply(visual_fade);
-        let tg = widgets::galley(&mui, &track.title, theme::semibold(14.0), title_c, tw);
-        let ag = widgets::galley(&mui, &artist_line, theme::regular(12.0), sub_c, tw);
-        mui.painter().galley(pos2(target_thumb.right() + 10.0 + visual_dx, cy - 17.0), tg, title_c);
-        mui.painter().galley(pos2(target_thumb.right() + 10.0 + visual_dx, cy + 2.0), ag, sub_c);
-
-        // Dragging the bar: horizontal (locked) follows the finger and
-        // skips on release; vertical is the downward finger-tracked
-        // lyrics dismiss. A plain click returns to the artwork.
-        let travel = (area.height() * 0.42).max(160.0);
-        if info_resp.dragged_by(egui::PointerButton::Primary) {
-            let d = mui.input(|i| i.pointer.delta());
-            let (dx, dy, mut axis) = (swipe_dx + d.x, _swipe_dy + d.y, swipe_axis);
-            if axis == 0 {
-                axis = match lyrics_bar_axis(dx, dy) {
-                    Some(true) => 1,
-                    Some(false) => 2,
-                    None => 0,
-                };
-            }
-            if axis == 2 {
-                let next = (lyrics_t - d.y / travel).clamp(0.02, 1.0);
-                ui.ctx().data_mut(|data| data.insert_temp(lyr_drag_id, Some(next)));
-            }
-            ui.ctx().data_mut(|data| data.insert_temp(swipe_id, (dx, dy, axis)));
-            ui.ctx().request_repaint();
-        } else if info_resp.drag_stopped_by(egui::PointerButton::Primary) {
-            let vel = mui.input(|i| i.pointer.velocity());
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(lyr_drag_id, Option::<f32>::None);
-                data.insert_temp(swipe_id, (0.0f32, 0.0f32, 0u8));
-            });
-            if swipe_axis == 1 {
-                match lyrics_swipe_commit(swipe_dx, vel.x) {
-                    Some(true) => app.next(),
-                    Some(false) => app.prev(),
-                    None => {}
-                }
-            } else if vel.y > 480.0 || (vel.y >= -480.0 && lyrics_t < 0.7) {
-                app.compact_np_tab = NpTab::Art;
-            }
-        } else if info_resp.clicked() {
-            app.compact_np_tab = NpTab::Art;
-        }
-
-        // Bottom floating action bar.
-        let dock_h = 44.0;
-        let dock_r = Rect::from_min_size(pos2(area.left() + 18.0, area.bottom() - dock_h - 10.0), vec2((area.width() - 36.0).max(180.0), dock_h));
-        let panel_r = Rect::from_min_max(pos2(area.left() + 14.0, mini_r.bottom() + 8.0), pos2(area.right() - 14.0, dock_r.top() - 6.0)).translate(vec2(0.0, content_rise + lyr_rise));
-        excluded_rects.push(panel_r);
-        excluded_rects.push(dock_r);
-        let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(panel_r));
-        rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
-        rui.multiply_opacity(lyr_layer_a);
-        lyrics_panel(app, &mut rui, panel_r, now, false);
-
-        // Quick action icon bar at bottom of lyrics stage: [🎤 Lyrics] [≡ Up Next] [✨ Related].
-        let mut dui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-cmp-lyr-dock")).max_rect(dock_r));
-        dui.multiply_opacity(lyr_layer_a);
-        let actions = [
-            (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
-            (NpTab::UpNext, icon::LIST_MUSIC, crate::tr!("ui-up-next")),
-            (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
-        ];
-        let step = (dock_r.width() / actions.len() as f32).clamp(52.0, 96.0);
-        let sx = dock_r.center().x - ((actions.len() as f32 - 1.0) * step) * 0.5;
-        for (i, (tab, glyph, label)) in actions.into_iter().enumerate() {
-            let c = pos2(sx + i as f32 * step, dock_r.center().y);
-            let r = Rect::from_center_size(c, vec2(44.0, 34.0));
-            let on = tab == NpTab::Lyrics;
-            let resp = named(dui.interact(r, dui.scope_id().with(("lyr-dock", i)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if on {
-                dui.painter().rect_filled(r, 12.0, Color32::from_white_alpha(48));
-            }
-            widgets::icon_at(&dui, c, glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(175) });
-            if resp.clicked() {
-                if tab == NpTab::Lyrics {
-                    app.set_lyrics_explicit(false, false);
-                } else {
-                    app.compact_np_tab = tab;
-                    open_compact_sheet_half(ui.ctx());
-                }
-            }
-        }
-
         return Some(super::np_gesture::GestureZones {
             sheet_rect: area,
             art_rect: Rect::NOTHING,
@@ -3479,6 +3521,7 @@ fn compact_integrated_body(
                     let fg = if on { Color32::WHITE } else { Color32::from_white_alpha(((0.78 + 0.22 * h) * 255.0) as u8) };
                     widgets::icon_at(&fade_ui, c, glyph, 17.5, fg);
                     if resp.clicked() {
+                        clear_compact_queue_reset(ui.ctx());
                         match kind {
                             0 => app.set_lyrics_explicit(true, false),
                             1 => {
@@ -3602,9 +3645,13 @@ fn compact_integrated_body(
                 ui.ctx().data_mut(|d| d.insert_temp(sheet_spring_id(), sp));
                 if sp.target <= 0.01 {
                     app.compact_np_tab = NpTab::Art;
+                    clear_compact_queue_reset(ui.ctx());
+                } else {
+                    arm_compact_queue_reset(ui.ctx(), &track.id);
                 }
             } else if resp.clicked() {
                 app.compact_np_tab = NpTab::UpNext;
+                arm_compact_queue_reset(ui.ctx(), &track.id);
                 open_compact_sheet_half(ui.ctx());
             }
         } else {
@@ -6733,6 +6780,61 @@ mod tests {
             assert!((cur.max - prev.max).length() < 40.0, "morph jumps at step {i}: {prev:?} -> {cur:?}");
             prev = cur;
         }
+    }
+
+    #[test]
+    fn lyrics_sheet_snaps_only_to_peek_or_full_and_is_transparent() {
+        use super::NpTab;
+        // Position alone: nearer of Peek/Full, never Half.
+        assert_eq!(super::snap_lyrics_sheet_stage(0.49, 0.0), 0.0);
+        assert_eq!(super::snap_lyrics_sheet_stage(0.5, 0.0), 1.0);
+        assert_eq!(super::snap_lyrics_sheet_stage(0.75, 0.0), 1.0);
+        // A decisive flick wins over position, both ways.
+        assert_eq!(super::snap_lyrics_sheet_stage(0.9, 300.0), 0.0);
+        assert_eq!(super::snap_lyrics_sheet_stage(0.1, -300.0), 1.0);
+        // The queue stages keep Half; lyrics never lands there.
+        assert_eq!(super::snap_compact_sheet(NpTab::UpNext, 0.5, 0.0, 0.5), 0.5);
+        for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            assert_ne!(super::snap_compact_sheet(NpTab::Lyrics, v, 0.0, 0.5), 0.5);
+        }
+        // Tint: zero while the blend is at lyrics, full when opaque.
+        assert_eq!(super::sheet_tint_alpha(NpTab::Lyrics, 0.0, 1.0, 1.0), 0.0);
+        assert_eq!(super::sheet_tint_alpha(NpTab::UpNext, 1.0, 1.0, 1.0), 1.0);
+        assert_eq!(super::sheet_tint_alpha(NpTab::Related, 0.5, 1.0, 1.0), 0.5);
+    }
+
+    #[test]
+    fn lyrics_morph_skips_the_half_banner_and_lands_on_the_mini_thumb() {
+        use egui::{Rect, pos2, vec2};
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 840.0));
+        let peek = Rect::from_min_size(pos2(32.0, 72.0), vec2(356.0, 356.0));
+        let g_half = super::compact_sheet_geom(area, 56.0, peek, 16.0, 0.5, true);
+        // Passing Half, the art is between square and thumb, not the
+        // full-width banner the queue morph uses there.
+        assert!(g_half.morph_art.width() < area.width());
+        assert!(g_half.morph_art.width() > 40.0);
+        let g_full = super::compact_sheet_geom(area, 56.0, peek, 16.0, 1.0, true);
+        assert_eq!(g_full.morph_art.size(), vec2(40.0, 40.0));
+        assert_eq!(g_full.morph_radius, 8.0);
+        // Same sheet top path as the queue sheet at every stage.
+        for v in [0.0, 0.5, 1.0] {
+            assert_eq!(
+                super::compact_sheet_geom(area, 56.0, peek, 16.0, v, true).sheet_top,
+                super::compact_half_stage_geom(area, 56.0, peek, 16.0, v).sheet_top
+            );
+        }
+    }
+
+    #[test]
+    fn queue_reset_is_one_shot_and_discarded_on_song_change() {
+        let ctx = egui::Context::default();
+        assert!(!super::take_compact_queue_reset(&ctx, "a"));
+        super::arm_compact_queue_reset(&ctx, "a");
+        assert!(super::take_compact_queue_reset(&ctx, "a"));
+        assert!(!super::take_compact_queue_reset(&ctx, "a"));
+        super::arm_compact_queue_reset(&ctx, "a");
+        assert!(!super::take_compact_queue_reset(&ctx, "b"));
+        assert!(!super::take_compact_queue_reset(&ctx, "a"));
     }
 
     #[test]

@@ -1323,6 +1323,7 @@ pub struct App {
     /// A PC-side explicit lyrics ON asked for the Compact sheet to close;
     /// consumed by the Compact body, which owns the sheet spring.
     compact_sheet_close_pending: bool,
+    compact_sheet_open_full_pending: bool,
     /// Active mobile frosted-glass bottom sheet (`MobileSheet`) in Compact mode.
     mobile_sheet: Option<mobile_sheet::MobileSheet>,
     /// Scroll-driven collapse tracker for the Compact floating bottom nav bar.
@@ -1878,6 +1879,7 @@ impl App {
             medium_expand_override: false,
             compact_np_tab: NpTab::Art,
             compact_sheet_close_pending: false,
+            compact_sheet_open_full_pending: false,
             mobile_sheet: None,
             mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
             library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),
