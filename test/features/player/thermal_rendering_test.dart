@@ -79,6 +79,31 @@ void main() {
       await tester.pump();
       expect(await _countFrames(tester, 60), greaterThan(10));
     });
+
+    testWidgets('バックグラウンドでは止まり、前面に戻ると再開する', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AmbientBackgroundWidget(
+            palette: [Colors.red, Colors.blue, Colors.green],
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(await _countFrames(tester, 30), greaterThan(5));
+
+      // Timer はバックグラウンドでも発火するため、ライフサイクルで止める。
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(await _countFrames(tester, 60), 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(await _countFrames(tester, 60), greaterThan(10));
+    });
   });
 
   group('ガラスの BackdropFilter', () {

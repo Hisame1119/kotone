@@ -31,7 +31,8 @@ class AmbientBackgroundWidget extends StatefulWidget {
       _AmbientBackgroundWidgetState();
 }
 
-class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
+class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
+    with WidgetsBindingObserver {
   static const String _shaderAsset = 'shaders/ambient_blur.frag';
   static const int _artworkTexSize = 128;
 
@@ -43,6 +44,10 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
   int _artworkLoadGeneration = 0;
 
   Timer? _timer;
+
+  /// アプリが前面にあるか。Timer は Ticker と違いバックグラウンドでも
+  /// 発火し続けるため、前面でない間は止めて発熱対策を損なわない。
+  bool _appResumed = true;
   final ValueNotifier<double> _timeNotifier = ValueNotifier<double>(0.0);
   double _accumulatedSec = 0.0;
   bool _disposed = false;
@@ -55,6 +60,10 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed =
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
     _currentPalette = _normalizePalette(widget.palette);
     _fromPalette = _currentPalette;
     _targetPalette = _currentPalette;
@@ -200,7 +209,14 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
     _imageStreamListener = null;
   }
 
-  bool get _shouldAnimate => !widget.lowPowerMode && !widget.paused;
+  bool get _shouldAnimate =>
+      _appResumed && !widget.lowPowerMode && !widget.paused;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    _syncTimer();
+  }
 
   void _syncTimer() {
     if (_shouldAnimate) {
@@ -261,6 +277,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _disposed = true;
     _artworkLoadGeneration++;
     _timer?.cancel();
@@ -297,7 +314,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
         painter: _AmbientShaderPainter(
           program: program,
           timeNotifier: _timeNotifier,
-          paletteProvider: () => _currentPalette,
+          palette: List<Color>.of(_currentPalette),
           dummyTexture: dummy,
           artworkTexture: _artworkTexture,
           lowPowerMode: widget.lowPowerMode,
@@ -334,7 +351,7 @@ class _AmbientShaderPainter extends CustomPainter {
   _AmbientShaderPainter({
     required this.program,
     required this.timeNotifier,
-    required this.paletteProvider,
+    required this.palette,
     required this.dummyTexture,
     required this.artworkTexture,
     required this.lowPowerMode,
@@ -342,7 +359,7 @@ class _AmbientShaderPainter extends CustomPainter {
 
   final ui.FragmentProgram program;
   final ValueNotifier<double> timeNotifier;
-  final List<Color> Function() paletteProvider;
+  final List<Color> palette;
   final ui.Image dummyTexture;
   final ui.Image? artworkTexture;
   final bool lowPowerMode;
@@ -350,7 +367,6 @@ class _AmbientShaderPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final shader = program.fragmentShader();
-    final palette = paletteProvider();
     final cA = palette[0];
     final cB = palette[1];
     final cC = palette[2];
@@ -377,8 +393,19 @@ class _AmbientShaderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _AmbientShaderPainter oldDelegate) {
+    // 一時停止中にパレットだけ変わった場合も再描画する
+    // （timeNotifier が進まないため shouldRepaint で拾う必要がある）。
     return oldDelegate.program != program ||
         oldDelegate.artworkTexture != artworkTexture ||
-        oldDelegate.lowPowerMode != lowPowerMode;
+        oldDelegate.lowPowerMode != lowPowerMode ||
+        !_samePalette(oldDelegate.palette, palette);
+  }
+
+  static bool _samePalette(List<Color> a, List<Color> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

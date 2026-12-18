@@ -38,7 +38,8 @@ class AutoScrollText extends StatefulWidget {
   State<AutoScrollText> createState() => _AutoScrollTextState();
 }
 
-class _AutoScrollTextState extends State<AutoScrollText> {
+class _AutoScrollTextState extends State<AutoScrollText>
+    with WidgetsBindingObserver {
   /// スクロール更新間隔。40px/秒では約 30Hz で十分滑らかで、
   /// 60/120Hz のフレーム描画を常時発生させない。
   static const Duration _scrollInterval = Duration(milliseconds: 33);
@@ -52,9 +53,35 @@ class _AutoScrollTextState extends State<AutoScrollText> {
   /// 現在設定済みのスクロール距離（px）。0 は未設定・静止。
   double _configuredDistance = 0;
 
+  /// アプリが前面にあるか。Timer はバックグラウンドでも発火し続けるため、
+  /// 前面でない間は止める（発熱対策）。
+  bool _appResumed = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed =
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed == _appResumed) return;
+    _appResumed = resumed;
+    if (!resumed) {
+      _stopAll();
+    } else if (_configuredDistance > 0) {
+      _offsetNotifier.value = 0;
+      _scheduleStartPause();
+    }
+  }
+
   void _scheduleStartPause() {
     _pauseTimer?.cancel();
-    if (_configuredDistance <= 0) return;
+    if (!_appResumed || _configuredDistance <= 0) return;
     _pauseTimer = Timer(AutoScrollText.startPause, () {
       _pauseTimer = null;
       if (!mounted || _configuredDistance <= 0) return;
@@ -102,6 +129,7 @@ class _AutoScrollTextState extends State<AutoScrollText> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _stopAll();
     _offsetNotifier.dispose();
     super.dispose();
@@ -110,7 +138,10 @@ class _AutoScrollTextState extends State<AutoScrollText> {
   /// 測った距離に合わせて周期を設定する（build 中には触らない）。
   bool _isConfiguredFor(double distance) =>
       (distance - _configuredDistance).abs() < 0.5 &&
-      (distance <= 0 || _pauseTimer != null || _scrollTimer != null);
+      (distance <= 0 ||
+          !_appResumed ||
+          _pauseTimer != null ||
+          _scrollTimer != null);
 
   void _scheduleConfigure(double distance) {
     if (_isConfiguredFor(distance)) {

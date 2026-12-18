@@ -7,14 +7,16 @@ import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_pro
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 
 class _FakeDevicePowerService implements DevicePowerService {
-  _FakeDevicePowerService(this.initial);
+  _FakeDevicePowerService(this.initial, {this.initialFuture});
 
   DevicePowerState initial;
+  final Future<DevicePowerState>? initialFuture;
   final StreamController<DevicePowerState> controller =
       StreamController<DevicePowerState>.broadcast();
 
   @override
-  Future<DevicePowerState> currentState() async => initial;
+  Future<DevicePowerState> currentState() =>
+      initialFuture ?? Future.value(initial);
 
   @override
   Stream<DevicePowerState> get states => controller.stream;
@@ -171,6 +173,38 @@ void main() {
       service.controller.add(_power(charging: true, level: ThermalLevel.fair));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(effectiveLowPowerProvider), isFalse);
+    });
+
+    test('初期取得が遅れてもストリームの新しい状態を上書きしない', () async {
+      SharedPreferences.setMockInitialValues({});
+      final initialCompleter = Completer<DevicePowerState>();
+      final service = _FakeDevicePowerService(
+        DevicePowerState.unknown,
+        initialFuture: initialCompleter.future,
+      );
+      addTearDown(service.controller.close);
+      final container = ProviderContainer(
+        overrides: [devicePowerServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+
+      container.read(devicePowerStateProvider);
+      service.controller.add(
+        _power(charging: true, level: ThermalLevel.serious),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(thermalAutoLowPowerProvider), isTrue);
+
+      // 古い初期状態が後から返っても巻き戻らない。
+      initialCompleter.complete(
+        _power(charging: true, level: ThermalLevel.nominal),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(devicePowerStateProvider).thermalLevel,
+        ThermalLevel.serious,
+      );
+      expect(container.read(thermalAutoLowPowerProvider), isTrue);
     });
 
     test('自動省電力を OFF にすると発熱中でも働かない', () async {

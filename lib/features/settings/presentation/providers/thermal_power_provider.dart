@@ -202,17 +202,25 @@ final devicePowerStateProvider =
 class DevicePowerStateNotifier extends Notifier<DevicePowerState> {
   StreamSubscription<DevicePowerState>? _sub;
 
+  /// ストリームから新しい状態を受け取ったか。初期取得（currentState）が
+  /// ストリームの新しい状態より遅れて返っても上書きしないための印。
+  bool _streamReceived = false;
+
   @override
   DevicePowerState build() {
     final service = ref.watch(devicePowerServiceProvider);
     _sub?.cancel();
+    _streamReceived = false;
     _sub = service.states.listen((next) {
+      _streamReceived = true;
       if (ref.mounted && next != state) state = next;
     });
     ref.onDispose(() => unawaited(_sub?.cancel()));
     unawaited(
       service.currentState().then((initial) {
-        if (ref.mounted && initial != state) state = initial;
+        if (ref.mounted && !_streamReceived && initial != state) {
+          state = initial;
+        }
       }),
     );
     return DevicePowerState.unknown;

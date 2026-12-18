@@ -203,7 +203,7 @@ class FullScreenPlayerScreen extends ConsumerStatefulWidget {
 }
 
 class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const List<Color> _fallbackPalette = [
     Color(0xFF421526),
     Color(0xFF1F223D),
@@ -221,6 +221,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   Timer? _positionSyncTimer;
   PlayerPositionNotifier? _positionNotifier;
+
+  /// アプリが前面にあるか。位置同期 Timer はバックグラウンドでも
+  /// 発火し続けるため、前面でない間は止める（発熱対策。画面が
+  /// 見えていない間は位置ストリームの間引き書き込みで足りる）。
+  bool _appResumed = true;
   bool _effectiveLowPower = false;
   late final AnimationController _drawerController;
   late final AnimationController _layoutFadeController;
@@ -260,6 +265,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed =
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
     _drawerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 300),
@@ -277,6 +286,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _positionSyncTimer?.cancel();
     _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     _drawerController.dispose();
@@ -354,9 +364,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         : controller.willSkipToPreviousTrack;
   }
 
-  /// 位置同期タイマーの開始・停止。再生中だけ回し、一時停止中は止める。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    if (!mounted) return;
+    _syncPositionTimerState(ref.read(playerControllerProvider).isPlaying);
+  }
+
+  /// 位置同期タイマーの開始・停止。再生中かつ前面のときだけ回し、
+  /// 一時停止中・バックグラウンドでは止める。
   void _syncPositionTimerState(bool isPlaying) {
-    if (isPlaying) {
+    if (isPlaying && _appResumed) {
       _positionSyncTimer ??= Timer(Duration.zero, _onPositionSyncTick);
     } else {
       _positionSyncTimer?.cancel();
@@ -376,7 +394,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _positionSyncTimer = null;
     if (!mounted) return;
     final playerState = ref.read(playerControllerProvider);
-    if (!playerState.isPlaying) return;
+    if (!playerState.isPlaying || !_appResumed) return;
     final interval = _positionSyncInterval;
     final notifier = ref.read(playerPositionNotifierProvider);
     _positionNotifier = notifier;
