@@ -628,7 +628,8 @@ void main() {
     await tester.longPress(find.text('My List'));
     await _settle(tester);
     expect(find.byType(YtmMenuSheetFrame), findsOneWidget);
-    expect(_menuItems(), containsAll(['shuffle', 'edit']));
+    expect(_menuItems(), containsAll(['shuffle', 'pin']));
+    expect(_menuItems(), isNot(contains('edit')));
   });
 
   testWidgets('menu items follow the kind, download, library and pin state, '
@@ -637,16 +638,16 @@ void main() {
 
     await _filter(tester, 'playlists');
     await _openMenuOf(tester, 'My List');
-    // 上の大きなボタン（シャッフル・次に再生・共有）、その下に一覧
+    // 上の大きなボタン（次に再生・保存済み・共有）、その下に一覧。
+    // 自作でないプレイリストに編集・削除は出ない
     expect(_menuItems(), [
-      'shuffle',
       'playNext',
+      'removeFromLibrary',
       'share',
+      'shuffle',
       'addToQueue',
       'download',
-      'removeFromLibrary',
       'pin',
-      'edit',
     ]);
     await _tapMenu(tester, 'share');
     expect(h.shared.last, 'https://music.youtube.com/playlist?list=PL_MY');
@@ -654,12 +655,12 @@ void main() {
     await _filter(tester, 'albums');
     await _openMenuOf(tester, 'Big Album');
     expect(_menuItems(), [
-      'shuffle',
       'playNext',
+      'removeFromLibrary',
       'share',
+      'shuffle',
       'addToQueue',
       'download',
-      'removeFromLibrary',
       'pin',
     ]);
     await tester.tapAt(const Offset(5, 5));
@@ -667,7 +668,7 @@ void main() {
 
     await _filter(tester, 'artists');
     await _openMenuOf(tester, 'Singer');
-    expect(_menuItems(), ['artistShuffle', 'artistMix', 'share']);
+    expect(_menuItems(), ['artistShuffle', 'artistMix', 'share', 'pin']);
     await tester.tapAt(const Offset(5, 5));
     await _settle(tester);
 
@@ -679,14 +680,13 @@ void main() {
     await _filter(tester, 'downloads');
     await _openMenuOf(tester, 'My List');
     expect(_menuItems(), [
-      'shuffle',
       'playNext',
+      'saveToLibrary',
       'share',
+      'shuffle',
       'addToQueue',
       'deleteDownload',
-      'saveToLibrary',
       'pin',
-      'edit',
     ]);
     await tester.tapAt(const Offset(5, 5));
     await _settle(tester);
@@ -694,8 +694,8 @@ void main() {
     // 自動のまとまり（「ダウンロードした曲」）
     await _openMenuOf(tester, 'ダウンロードした曲');
     expect(_menuItems(), [
-      'shuffle',
       'playNext',
+      'shuffle',
       'addToQueue',
       'deleteDownload',
     ]);
@@ -855,8 +855,8 @@ void main() {
     expect(find.text('プレイリストを編集'), findsOneWidget);
   });
 
-  testWidgets('edit on a playlist that is not mine or cannot load shows a '
-      'notice', (tester) async {
+  testWidgets('edit and delete are hidden on a playlist that is not mine '
+      'or cannot load', (tester) async {
     for (final failing in [false, true]) {
       SharedPreferences.setMockInitialValues({});
       final client = _Client();
@@ -868,13 +868,9 @@ void main() {
       await _pump(tester, client: client);
       await _filter(tester, 'playlists');
       await _openMenuOf(tester, 'My List');
-      await _tapMenu(tester, 'edit');
-      await _settle(tester, 20);
+      expect(_menuItems(), isNot(contains('edit')));
+      expect(_menuItems(), isNot(contains('deletePlaylist')));
       expect(find.text('プレイリストを編集'), findsNothing);
-      expect(
-        find.text(failing ? 'プレイリストを読み込めないため編集できません' : '自分のプレイリストだけ編集できます'),
-        findsOneWidget,
-      );
       await tester.pumpWidget(const SizedBox.shrink());
       await _settle(tester, 2);
     }

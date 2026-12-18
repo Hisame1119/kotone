@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
@@ -136,100 +139,225 @@ class YtmMenuSheetFrame extends StatelessWidget {
   }
 }
 
-/// メニューのシートの 1 項目。
+/// メニューのシートの 1 項目（全メニュー共通モデル）。
+///
+/// [closeOnTap] が true の遷移系項目は、シートを閉じてから [onTap] を呼ぶ
+/// （シートの重なりを作らない）。false の切り替え系項目はシートを開いたまま
+/// [onTap] を呼び、組み立て側が状態を購読してその場で反映する。
+/// [onTap] が無い項目は選んだ [value] を呼び出し元へ返す。
 class YtmMenuSheetAction<T> {
   const YtmMenuSheetAction({
-    required this.value,
+    this.value,
     required this.icon,
     required this.label,
     this.key,
-    this.iconColor,
+    this.subtitle,
+    this.trailingText,
+    this.toggleValue,
+    this.selected = false,
     this.enabled = true,
+    this.closeOnTap = true,
+    this.iconColor,
+    this.onTap,
   });
 
-  final T value;
+  final T? value;
   final IconData icon;
   final String label;
   final Key? key;
-  final Color? iconColor;
+
+  /// 項目名の下に出す補足（出典・同期レベルなど）。
+  final String? subtitle;
+
+  /// 項目の右側に出す現在値などの短い文字列。
+  final String? trailingText;
+
+  /// null でなければ右側にスイッチを出す（切り替え系項目）。
+  final bool? toggleValue;
+
+  /// 選択中なら右側にチェックを出す。
+  final bool selected;
   final bool enabled;
+  final bool closeOnTap;
+  final Color? iconColor;
+  final FutureOr<void> Function()? onTap;
 }
 
+/// 項目リストを組み立てる関数。シート内は Consumer なので、ここで
+/// `ref.watch` すれば切り替え結果がシートを開いたまま反映される。
+typedef YtmMenuSheetActionsBuilder<T> = List<YtmMenuSheetAction<T>> Function(
+  BuildContext context,
+  WidgetRef ref,
+);
+
 /// ホームの長押しと同じ形のシートで項目を出し、選んだ項目を返す
-/// （閉じただけなら null）。
+/// （閉じただけなら null）。大きな3つ（[quickActions]）が欠ける場合は
+/// 省略し、残りのタイルで横幅を分ける。
 Future<T?> showYtmMenuSheet<T>(
   BuildContext context, {
   required String title,
-  required List<YtmMenuSheetAction<T>> actions,
+  List<YtmMenuSheetAction<T>> actions = const [],
+  YtmMenuSheetActionsBuilder<T>? actionsBuilder,
   String? subtitle,
   String? artworkUrl,
   IconData fallbackIcon = Icons.music_note_rounded,
   BoxShape artworkShape = BoxShape.rectangle,
   List<YtmMenuSheetAction<T>> headerActions = const [],
+  YtmMenuSheetActionsBuilder<T>? headerActionsBuilder,
   List<YtmMenuSheetAction<T>> quickActions = const [],
-}) {
-  return showSpringBottomSheet<T>(
+  YtmMenuSheetActionsBuilder<T>? quickActionsBuilder,
+  Key? sheetKey,
+  Key closeButtonKey = const Key('menu_sheet_close'),
+}) async {
+  final selected = await showSpringBottomSheet<YtmMenuSheetAction<T>>(
     context: context,
-    builder: (sheetContext) => YtmMenuSheetFrame(
-      title: title,
-      subtitle: subtitle,
-      artworkUrl: artworkUrl,
-      fallbackIcon: fallbackIcon,
-      artworkShape: artworkShape,
-      headerActions: [
-        for (final action in headerActions)
-          IconButton(
-            key: action.key,
-            tooltip: action.label,
-            icon: Icon(action.icon, color: action.iconColor),
-            onPressed: action.enabled
-                ? () => Navigator.of(sheetContext).pop(action.value)
-                : null,
+    builder: (sheetContext) => Consumer(
+      builder: (context, ref, _) {
+        final resolvedQuick =
+            quickActionsBuilder?.call(context, ref) ?? quickActions;
+        final resolvedHeader =
+            headerActionsBuilder?.call(context, ref) ?? headerActions;
+        final resolvedActions = actionsBuilder?.call(context, ref) ?? actions;
+        void handleTap(YtmMenuSheetAction<T> action) {
+          if (!action.enabled) return;
+          if (action.closeOnTap) {
+            Navigator.of(context).pop(action);
+          } else {
+            unawaited(Future.sync(() => action.onTap?.call()));
+          }
+        }
+
+        return YtmMenuSheetFrame(
+          key: sheetKey,
+          title: title,
+          subtitle: subtitle,
+          artworkUrl: artworkUrl,
+          fallbackIcon: fallbackIcon,
+          artworkShape: artworkShape,
+          headerActions: [
+            for (final action in resolvedHeader)
+              IconButton(
+                key: action.key,
+                tooltip: action.label,
+                icon: Icon(action.icon, color: action.iconColor),
+                onPressed: action.enabled ? () => handleTap(action) : null,
+              ),
+            IconButton(
+              key: closeButtonKey,
+              tooltip: context.l10n.commonClose,
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+          topChildren: [
+            if (resolvedQuick.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < resolvedQuick.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 10),
+                      Expanded(
+                        child: YtmMenuQuickActionTile(
+                          action: resolvedQuick[i],
+                          onTap: () => handleTap(resolvedQuick[i]),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+          children: [
+            for (final action in resolvedActions)
+              YtmMenuSheetTile(
+                action: action,
+                onTap: action.enabled ? () => handleTap(action) : null,
+              ),
+          ],
+        );
+      },
+    ),
+  );
+  if (selected == null) return null;
+  // 遷移系項目はシートが閉じ切ってから次を開く。
+  if (selected.onTap != null) {
+    await WidgetsBinding.instance.endOfFrame;
+    await selected.onTap!();
+  }
+  return selected.value;
+}
+
+/// 統一メニューのリスト項目タイル。
+class YtmMenuSheetTile extends StatelessWidget {
+  const YtmMenuSheetTile({super.key, required this.action, this.onTap});
+
+  final YtmMenuSheetAction<Object?> action;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final trailingText = action.trailingText;
+    // 無効な項目は減光して、押せないことが見た目でも分かるようにする。
+    final fg = action.enabled ? surface.foreground : surface.fg(0.38);
+    final subFg = action.enabled ? surface.fg(0.66) : surface.fg(0.32);
+    final trailingChildren = <Widget>[
+      if (trailingText != null)
+        Text(
+          trailingText,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: subFg,
           ),
-        IconButton(
-          key: const Key('menu_sheet_close'),
-          tooltip: sheetContext.l10n.commonClose,
-          icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.of(sheetContext).pop(),
         ),
-      ],
-      topChildren: [
-        if (quickActions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-            child: Row(
+      if (action.selected) Icon(Icons.check_rounded, size: 20, color: fg),
+      if (action.toggleValue != null)
+        Switch(
+          value: action.toggleValue!,
+          onChanged: onTap == null ? null : (_) => onTap!(),
+        ),
+      if (action.closeOnTap && action.onTap != null)
+        Icon(Icons.chevron_right_rounded, size: 20, color: surface.fg(0.5)),
+    ];
+    return ListTile(
+      key: action.key,
+      enabled: action.enabled,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: Icon(action.icon, color: action.iconColor ?? fg),
+      title: Text(action.label, style: TextStyle(fontSize: 15, color: fg)),
+      subtitle: action.subtitle == null
+          ? null
+          : Text(
+              action.subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12.5, color: subFg),
+            ),
+      trailing: trailingChildren.isEmpty
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                for (var i = 0; i < quickActions.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 10),
-                  Expanded(
-                    child: _QuickActionTile(
-                      action: quickActions[i],
-                      onTap: () =>
-                          Navigator.of(sheetContext).pop(quickActions[i].value),
-                    ),
-                  ),
+                for (var i = 0; i < trailingChildren.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  trailingChildren[i],
                 ],
               ],
             ),
-          ),
-      ],
-      children: [
-        for (final action in actions)
-          ListTile(
-            key: action.key,
-            enabled: action.enabled,
-            leading: Icon(action.icon, color: action.iconColor),
-            title: Text(action.label),
-            onTap: () => Navigator.of(sheetContext).pop(action.value),
-          ),
-      ],
-    ),
-  );
+      onTap: onTap,
+    );
+  }
 }
 
-/// シートの上の大きなボタン（アイコンの箱と下の文字）。
-class _QuickActionTile extends StatelessWidget {
-  const _QuickActionTile({required this.action, required this.onTap});
+/// シートの上の大きなボタン（アイコンの面と下の文字）。
+class YtmMenuQuickActionTile extends StatelessWidget {
+  const YtmMenuQuickActionTile({
+    super.key,
+    required this.action,
+    required this.onTap,
+  });
 
   final YtmMenuSheetAction<Object?> action;
   final VoidCallback onTap;

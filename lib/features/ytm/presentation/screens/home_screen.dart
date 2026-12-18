@@ -11,7 +11,6 @@ import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
-import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
@@ -22,7 +21,7 @@ import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
-import '../widgets/ytm_menu_sheet.dart';
+import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
@@ -842,192 +841,14 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
+  /// 3×3タイル長押しは曲／まとまりの統一メニューを出す
+  /// （ピン止めは「クイックアクセスに固定」に一本化）。
   Future<void> _showQuickAccessMenu(
     BuildContext context,
     YtmTrack item,
     bool isPinned,
-  ) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    // シートの項目は、シートを閉じた後・このタイルが破棄された後でも
-    // 動くよう、先に取った container で操作する。
-    final container = ProviderScope.containerOf(context, listen: false);
-    await showSpringBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        return Consumer(
-          builder: (context, ref, _) {
-            final isLiked = ref.watch(
-              playerControllerProvider.select(
-                (s) => s.likedVideoIds.contains(item.videoId),
-              ),
-            );
-            final dlStatus = ref.watch(
-              downloadControllerProvider.select(
-                (s) => (
-                  downloaded: s.isDownloaded(item.videoId),
-                  downloading: s.isDownloading(item.videoId),
-                  offlineArt: s.offlineArtworkUrlFor(item.videoId),
-                ),
-              ),
-            );
-            final isDownloaded = dlStatus.downloaded;
-            final isDownloading = dlStatus.downloading;
-            final pinsAsync = ref.watch(ytmQuickAccessPinsProvider);
-            final currentPinned =
-                pinsAsync.asData?.value.any(
-                  (t) => quickAccessTrackKey(t) == quickAccessTrackKey(item),
-                ) ??
-                isPinned;
-            final controller = container.read(
-              playerControllerProvider.notifier,
-            );
-
-            return YtmMenuSheetFrame(
-              title: item.title,
-              subtitle: item.artist.isNotEmpty
-                  ? item.artist
-                  : (item.subtitle ?? 'YouTube Music'),
-              artworkUrl: dlStatus.offlineArt ?? item.artworkUrl,
-              fallbackIcon: item.isCollection
-                  ? Icons.album_rounded
-                  : Icons.music_note_rounded,
-              children: [
-                ListTile(
-                  key: const Key('quick_access_pin_action'),
-                  leading: Icon(
-                    currentPinned
-                        ? Icons.push_pin_rounded
-                        : Icons.push_pin_outlined,
-                    color: currentPinned
-                        ? context.kotoneTheme.accent
-                        : context.kotoneTheme.foreground,
-                  ),
-                  title: Text(
-                    currentPinned
-                        ? context.l10n.menuUnpin
-                        : context.l10n.menuPinQuickAccess,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  onTap: () async {
-                    Navigator.of(sheetContext).pop();
-                    final nowPinned = await container
-                        .read(ytmQuickAccessPinsProvider.notifier)
-                        .togglePin(item);
-                    messenger?.showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          nowPinned == currentPinned
-                              ? 'ピン止めの同期に失敗しました'
-                              : (nowPinned
-                                    ? '「${item.title}」をクイックアクセスにピン止めしました'
-                                    : '「${item.title}」のピン止めを解除しました'),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                if (item.isPlayable) ...[
-                  ListTile(
-                    leading: const Icon(Icons.play_arrow_rounded),
-                    title: Text(context.l10n.menuPlayNow),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      unawaited(
-                        controller.playTrack(item, queue: widget.queueContext),
-                      );
-                      container
-                          .read(playerOverlayControllerProvider)
-                          .expand(showLyrics: false);
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.playlist_play_rounded),
-                    title: Text(context.l10n.menuPlayNext),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      controller.enqueueNext(item);
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.queue_music_rounded),
-                    title: Text(context.l10n.menuAddToQueue),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      controller.addToQueue(item);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      color: isLiked ? context.kotoneTheme.accent : null,
-                    ),
-                    title: Text(
-                      isLiked ? context.l10n.menuUnlike : context.l10n.menuLike,
-                    ),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      unawaited(controller.toggleLike(item));
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      isDownloaded
-                          ? Icons.delete_outline_rounded
-                          : isDownloading
-                          ? Icons.cancel_outlined
-                          : Icons.download_rounded,
-                      color: isDownloaded ? context.kotoneTheme.accent : null,
-                    ),
-                    title: Text(
-                      isDownloaded
-                          ? context.l10n.menuRemoveDownload
-                          : isDownloading
-                          ? context.l10n.menuCancelDownload
-                          : context.l10n.menuDownload,
-                    ),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      final dl = container.read(
-                        downloadControllerProvider.notifier,
-                      );
-                      if (isDownloaded) {
-                        unawaited(dl.deleteDownload(item.videoId));
-                      } else if (isDownloading) {
-                        dl.cancelDownload(item.videoId);
-                      } else {
-                        unawaited(dl.downloadTrack(item));
-                      }
-                    },
-                  ),
-                ] else if (item.isCollection && item.browseId != null) ...[
-                  ListTile(
-                    leading: const Icon(Icons.open_in_new_rounded),
-                    title: Text(context.l10n.commonOpen),
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      // シートの context は閉じると使えないので、
-                      // タイルが残っているときだけその context で開く。
-                      if (!this.context.mounted) return;
-                      unawaited(
-                        showYtmBrowseSheet(
-                          this.context,
-                          title: item.title,
-                          browseId: item.browseId!,
-                          artworkUrl: item.artworkUrl,
-                          subtitle: item.artist,
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ],
-            );
-          },
-        );
-      },
-    );
+  ) {
+    return showYtmItemMenu(context, ref, item);
   }
 
   @override
