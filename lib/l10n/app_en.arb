@@ -288,6 +288,8 @@
   "playerTabUpNext": "Up next",
   "playerTabLyrics": "Lyrics",
   "playerTabRelated": "Related",
+  "playerMoreActions": "More actions",
+  "playerMoreLyricsSettings": "Lyrics sync & display",
 
   "menuPlayNow": "Play now",
   "menuPlayNext": "Play next",

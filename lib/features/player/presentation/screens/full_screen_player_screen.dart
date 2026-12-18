@@ -39,7 +39,9 @@ import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
+import '../widgets/player_more_sheet.dart';
 import '../widgets/track_artist_album_line.dart';
 
 enum _VerticalDragTarget { none, collapsePlayer, drawer, dismissLyrics }
@@ -1688,7 +1690,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           playerState,
                           track,
                           centered: true,
-                          compactHeight: compact,
                         ),
                         SizedBox(height: titleGap),
                         _buildBottomActionBar(overlay),
@@ -3057,6 +3058,34 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  /// 右上の「…」から開くシート。歌詞同期・表示設定と再生速度への入口。
+  /// 項目を選ぶとシートを閉じてから次のシートを開く（重なりを作らない）。
+  Future<void> _showPlayerMoreSheet(BuildContext context, YtmTrack track) {
+    return showPlayerMoreSheet(
+      context,
+      title: track.title,
+      subtitle: track.artist,
+      artworkUrl: track.artworkUrl,
+      itemsBuilder: (sheetContext, sheetRef) => [
+        PlayerMoreSheetItem(
+          key: const Key('player_more_lyrics_settings'),
+          icon: Icons.tune_rounded,
+          label: sheetContext.l10n.playerMoreLyricsSettings,
+          onTap: () => _showOffsetSheet(context),
+        ),
+        PlayerMoreSheetItem(
+          key: const Key('player_more_playback_speed'),
+          icon: Icons.speed_rounded,
+          label: sheetContext.l10n.settingsPlaybackSpeedTitle,
+          trailingText: formatPlaybackSpeed(
+            sheetRef.watch(playbackSpeedProvider),
+          ),
+          onTap: () => showPlaybackSpeedSheet(context),
+        ),
+      ],
+    );
+  }
+
   Widget _buildTopHeaderBar(
     BuildContext context,
     PlayerQueueState playerState,
@@ -3187,22 +3216,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
                 const Spacer(),
-                _buildPlayerDownloadButton(
-                  context,
-                  track,
-                  frostedCircle: false,
-                  buttonKey: const Key('player_download_btn'),
-                ),
                 SizedBox(
                   width: 40,
                   height: 40,
                   child: IconButton(
+                    key: const Key('player_more_btn'),
                     padding: EdgeInsets.zero,
-                    tooltip: '歌詞設定',
-                    onPressed: () => unawaited(_showOffsetSheet(context)),
+                    tooltip: context.l10n.playerMoreActions,
+                    onPressed: () =>
+                        unawaited(_showPlayerMoreSheet(context, track)),
                     icon: Icon(
-                      Icons.tune_rounded,
-                      size: 22,
+                      Icons.more_vert_rounded,
+                      size: 24,
                       color: Colors.white.withValues(alpha: 0.88),
                     ),
                   ),
@@ -3592,9 +3617,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState,
     YtmTrack track, {
     required bool centered,
-    bool compactHeight = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
+    final showPlaylistButton =
+        canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
+    final lowPowerMode = ref.watch(
+      lyricsSettingsProvider.select((s) => s.lowPowerMode),
+    );
+    // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 40）の合計幅。
+    // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
+    // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
+    final rightButtonsWidth =
+        (track.isPlayable ? 40.0 : 0.0) +
+        (showPlaylistButton ? 40.0 : 0.0) +
+        40.0;
 
     return SmoothContentSwitcher(
       duration: const Duration(milliseconds: 240),
@@ -3603,7 +3639,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       child: Row(
         key: ValueKey<String>('${track.videoId}:${track.title}'),
         children: [
-          if (centered) const SizedBox(width: 44),
+          if (centered)
+            SizedBox(
+              key: const Key('player_title_center_balance'),
+              width: rightButtonsWidth,
+            ),
           Expanded(
             child: Column(
               crossAxisAlignment: centered
@@ -3611,11 +3651,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   : CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  track.title,
-                  maxLines: compactHeight ? 1 : 2,
-                  overflow: TextOverflow.ellipsis,
+                AutoScrollText(
+                  key: const Key('player_track_title'),
+                  text: track.title,
                   textAlign: centered ? TextAlign.center : TextAlign.start,
+                  lowPowerMode: lowPowerMode,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     fontSize: 22,
                     height: 1.22,
@@ -3636,15 +3676,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ],
             ),
           ),
-          if (canEditYtmPlaylists(ref) && track.videoId.isNotEmpty)
-            IconButton(
-              key: const Key('player_add_to_playlist_btn'),
-              tooltip: 'プレイリストに追加',
-              onPressed: () =>
-                  unawaited(showAddToPlaylistSheet(context, ref, track)),
-              icon: Icon(
-                Icons.playlist_add_rounded,
-                color: Colors.white.withValues(alpha: 0.85),
+          _buildPlayerDownloadButton(
+            context,
+            track,
+            frostedCircle: false,
+            buttonKey: const Key('player_download_btn'),
+          ),
+          if (showPlaylistButton)
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: IconButton(
+                key: const Key('player_add_to_playlist_btn'),
+                tooltip: 'プレイリストに追加',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
+                onPressed: () =>
+                    unawaited(showAddToPlaylistSheet(context, ref, track)),
+                icon: Icon(
+                  Icons.playlist_add_rounded,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
               ),
             ),
           _buildLikeButton(playerState, controller, track),
@@ -4446,9 +4501,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Widget _buildBottomActionBar(PlayerOverlayController overlay) {
-    final speed = ref.watch(playbackSpeedProvider);
-    final hasCustomSpeed =
-        (speed - PlaybackSpeedNotifier.defaultSpeed).abs() > 0.001;
     return AnimatedBuilder(
       animation: _drawerController,
       builder: (context, _) {
@@ -4482,47 +4534,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               tooltip: context.l10n.playerTabRelated,
               active: isRelatedOpen,
               onPressed: () => _requestDrawer(1),
-            ),
-            Tooltip(
-              message:
-                  '${context.l10n.settingsPlaybackSpeedTitle} (${formatPlaybackSpeed(speed)})',
-              child: SizedBox(
-                height: 36,
-                child: InkResponse(
-                  key: const Key('player_speed_btn'),
-                  onTap: () => unawaited(showPlaybackSpeedSheet(context)),
-                  radius: 22,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: hasCustomSpeed
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                formatPlaybackSpeed(speed),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            )
-                          : Icon(
-                              Icons.speed_rounded,
-                              size: 24,
-                              color: Colors.white.withValues(alpha: 0.62),
-                            ),
-                    ),
-                  ),
-                ),
-              ),
             ),
           ],
         );

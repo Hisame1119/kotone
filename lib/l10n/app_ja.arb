@@ -373,6 +373,8 @@
   "playerTabUpNext": "次の曲",
   "playerTabLyrics": "歌詞",
   "playerTabRelated": "関連",
+  "playerMoreActions": "その他の操作",
+  "playerMoreLyricsSettings": "歌詞同期・表示設定",
 
   "menuPlayNow": "今すぐ再生",
   "menuPlayNext": "次に再生",
