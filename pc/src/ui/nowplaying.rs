@@ -562,6 +562,62 @@ fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Sheet tab order for the switch animation direction (#31). Comments
+/// is not in the tab row but switches the same way.
+fn compact_tab_order(tab: NpTab) -> Option<i32> {
+    match tab {
+        NpTab::Lyrics => Some(0),
+        NpTab::UpNext => Some(1),
+        NpTab::Related => Some(2),
+        NpTab::Comments => Some(3),
+        NpTab::Art => None,
+    }
+}
+
+/// Direction of a tab switch: +1 toward a right-hand tab (the new
+/// content enters from the right), -1 toward a left-hand one, 0 when
+/// either side is not a sheet tab.
+fn tab_switch_dir(from: NpTab, to: NpTab) -> f32 {
+    match (compact_tab_order(from), compact_tab_order(to)) {
+        (Some(a), Some(b)) if b > a => 1.0,
+        (Some(a), Some(b)) if b < a => -1.0,
+        _ => 0.0,
+    }
+}
+
+/// Slide distance for a tab switch: 12% of the sheet width, capped.
+fn tab_switch_shift(sheet_w: f32) -> f32 {
+    (sheet_w * 0.12).clamp(0.0, 48.0)
+}
+
+/// Offsets and alphas at eased progress `t`: the new panel enters from
+/// `dir` side, the old one leaves the opposite way and fades.
+fn tab_switch_geom(dir: f32, sheet_w: f32, t: f32) -> (f32, f32, f32, f32) {
+    let shift = tab_switch_shift(sheet_w);
+    let t = t.clamp(0.0, 1.0);
+    (dir * shift * (1.0 - t), t, -dir * shift * t, 1.0 - t)
+}
+
+/// Re-pressing the selected sheet tab closes the sheet (#32).
+fn tab_repress_closes(active: NpTab, pressed: NpTab) -> bool {
+    active == pressed && compact_tab_order(pressed).is_some()
+}
+
+#[derive(Clone, Debug)]
+struct TabTransition {
+    from: NpTab,
+    to: NpTab,
+    start: f64,
+    /// Eased progress already reached when a re-switch interrupted the
+    /// previous transition, so the motion continues without a jump.
+    phase0: f32,
+    track_id: String,
+}
+
+fn tab_transition_id() -> egui::Id {
+    egui::Id::unique("cmp-tab-transition")
+}
+
 /// The three widgets a queue-sheet drag can start on. Each stage draws only
 /// some of them: the player (Peek) stage draws the peek bar and returns
 /// before the drawer widgets, the drawer (Half/Full) stage draws the morph
@@ -3255,7 +3311,9 @@ fn compact_integrated_body(
             widgets::icon_at(&sui, r.center(), glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(((0.72 + 0.28 * h) * 255.0) as u8) });
             if resp.clicked() {
                 clear_compact_queue_reset(ui.ctx());
-                if tab == NpTab::Lyrics {
+                if tab_repress_closes(active_tab, tab) {
+                    close_compact_sheet(app, ui.ctx());
+                } else if tab == NpTab::Lyrics {
                     app.set_lyrics_explicit(true, false);
                 } else {
                     app.compact_np_tab = tab;
@@ -3287,14 +3345,73 @@ fn compact_integrated_body(
             lui.disable();
             lui.visuals_mut().disabled_alpha = 1.0;
         }
-        match active_tab {
-            NpTab::Lyrics => lyrics_panel(app, &mut lui, list_r, now, false),
-            NpTab::Related => super::related::panel(app, &mut lui, now),
-            NpTab::Comments => super::comments::panel(app, &mut lui),
+        // Tab switch animation (#31): detect the switch here, where the
+        // panel is drawn, so every entry (tab row, comments menu) gets
+        // the same motion. The old panel is drawn underneath, disabled
+        // and with its actions discarded; the new panel takes input.
+        let prev_id = egui::Id::unique("cmp-tab-prev");
+        let prev = ui.ctx().data(|d| d.get_temp::<(NpTab, String)>(prev_id));
+        let mut transition = ui.ctx().data(|d| d.get_temp::<TabTransition>(tab_transition_id()));
+        if let Some((prev_tab, prev_track)) = &prev
+            && *prev_tab != active_tab
+            && prev_track == &track.id
+            && sheet_v > 0.22
+            && !theme::anim_off()
+            && tab_switch_dir(*prev_tab, active_tab) != 0.0
+        {
+            let phase0 = transition
+                .as_ref()
+                .filter(|t| t.to == *prev_tab && t.track_id == track.id)
+                .map(|t| {
+                    let dur = 0.24 * theme::speed() as f64;
+                    let raw = ((now - t.start) / dur.max(0.001)).clamp(0.0, 1.0) as f32;
+                    t.phase0 + (1.0 - t.phase0) * theme::ease_out(raw)
+                })
+                .unwrap_or(0.0);
+            transition = Some(TabTransition { from: *prev_tab, to: active_tab, start: now, phase0, track_id: track.id.clone() });
+            ui.ctx().data_mut(|d| d.insert_temp(tab_transition_id(), transition.clone()));
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(prev_id, (active_tab, track.id.clone())));
+        let draw_panel = |app: &mut App, ui: &mut Ui, tab: NpTab, rect: Rect| match tab {
+            NpTab::Lyrics => lyrics_panel(app, ui, rect, now, false),
+            NpTab::Related => super::related::panel(app, ui, now),
+            NpTab::Comments => super::comments::panel(app, ui),
             _ => {
                 let reset = take_compact_queue_reset(ui.ctx(), &track.id);
-                super::shell::queue_list_reset(app, &mut lui, "np", reset);
+                super::shell::queue_list_reset(app, ui, "np", reset);
             }
+        };
+        let mut drawn = false;
+        if let Some(tr) = &transition {
+            let dur = 0.24 * theme::speed() as f64;
+            let raw = ((now - tr.start) / dur.max(0.001)).clamp(0.0, 1.0) as f32;
+            if tr.to != active_tab || tr.track_id != track.id || sheet_v <= 0.22 || raw >= 1.0 {
+                ui.ctx().data_mut(|d| d.remove::<TabTransition>(tab_transition_id()));
+            } else {
+                let t = tr.phase0 + (1.0 - tr.phase0) * theme::ease_out(raw);
+                let dir = tab_switch_dir(tr.from, tr.to);
+                let (new_dx, new_a, old_dx, old_a) = tab_switch_geom(dir, sheet_r.width(), t);
+                // Old panel first (underneath), read-only.
+                let old_r = list_r.translate(vec2(old_dx, 0.0));
+                let mut oui = sui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-tab-old")).max_rect(old_r));
+                oui.set_clip_rect(list_r.intersect(sui.clip_rect()));
+                oui.multiply_opacity(old_a);
+                oui.disable();
+                oui.visuals_mut().disabled_alpha = 1.0;
+                let acts_before = app.actions.len();
+                draw_panel(app, &mut oui, tr.from, old_r);
+                app.actions.truncate(acts_before);
+                // New panel on top, offset and fading in, taking input.
+                let new_r = list_r.translate(vec2(new_dx, 0.0));
+                lui.set_clip_rect(list_r.intersect(sui.clip_rect()));
+                lui.multiply_opacity(new_a);
+                draw_panel(app, &mut lui, active_tab, new_r);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+                drawn = true;
+            }
+        }
+        if !drawn {
+            draw_panel(app, &mut lui, active_tab, list_r);
         }
 
         // Header controls last, over the morph artwork and the sheet (rank 4
@@ -6835,6 +6952,25 @@ mod tests {
         super::arm_compact_queue_reset(&ctx, "a");
         assert!(!super::take_compact_queue_reset(&ctx, "b"));
         assert!(!super::take_compact_queue_reset(&ctx, "a"));
+    }
+
+    #[test]
+    fn tab_switch_direction_shift_and_repress() {
+        use super::NpTab;
+        assert_eq!(super::tab_switch_dir(NpTab::Lyrics, NpTab::UpNext), 1.0);
+        assert_eq!(super::tab_switch_dir(NpTab::Related, NpTab::Lyrics), -1.0);
+        assert_eq!(super::tab_switch_dir(NpTab::Art, NpTab::UpNext), 0.0);
+        assert_eq!(super::tab_switch_dir(NpTab::UpNext, NpTab::UpNext), 0.0);
+        assert_eq!(super::tab_switch_shift(300.0), 36.0);
+        assert_eq!(super::tab_switch_shift(800.0), 48.0);
+        let (new_dx, new_a, old_dx, old_a) = super::tab_switch_geom(1.0, 400.0, 0.0);
+        assert_eq!((new_dx, new_a, old_dx, old_a), (48.0, 0.0, 0.0, 1.0));
+        let (new_dx, new_a, old_dx, old_a) = super::tab_switch_geom(1.0, 400.0, 1.0);
+        assert_eq!((new_dx, new_a, old_dx, old_a), (0.0, 1.0, -48.0, 0.0));
+        assert!(super::tab_repress_closes(NpTab::Lyrics, NpTab::Lyrics));
+        assert!(super::tab_repress_closes(NpTab::Related, NpTab::Related));
+        assert!(!super::tab_repress_closes(NpTab::UpNext, NpTab::Related));
+        assert!(!super::tab_repress_closes(NpTab::Art, NpTab::Art));
     }
 
     #[test]
