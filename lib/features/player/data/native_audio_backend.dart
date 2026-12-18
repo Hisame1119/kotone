@@ -264,7 +264,9 @@ class NativeAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
-    _completedEmittedForTrack = false;
+    // 完了発行済みフラグはここでは戻さない。音源が実際に差し替わり
+    // 処理状態が completed を離れた時点で戻す（差し替え前の pause で
+    // 前曲の完了が再発行されても二重に流さないため）。
     _fallbackAttempted = false;
     final hasFallback =
         fallbackUrl != null && fallbackUrl.isNotEmpty && fallbackUrl != url;

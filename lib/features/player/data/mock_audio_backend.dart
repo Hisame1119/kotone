@@ -29,6 +29,9 @@ class MockAudioBackend implements AudioBackend {
   /// テスト用: この回数だけ play() が再生を開始せずに空振りする。
   int playStartFailuresRemaining = 0;
 
+  /// テスト用: 音源差し替え中に前曲の完了を再発行する。
+  bool emitCompletedDuringSetAudioSource = false;
+
   String? get lastLoadedUrl => _lastLoadedUrl;
   String? get lastFallbackUrl => _lastFallbackUrl;
   Map<String, String> get lastHeaders => _lastHeaders;
@@ -74,6 +77,10 @@ class MockAudioBackend implements AudioBackend {
     _status = PlayerPlaybackStatus.paused;
     _emitState();
     _positionController.add(_positionMs);
+    if (emitCompletedDuringSetAudioSource) {
+      emitCompletedDuringSetAudioSource = false;
+      _completedController.add(null);
+    }
   }
 
   @override

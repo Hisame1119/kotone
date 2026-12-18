@@ -828,10 +828,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
 
-    final playableResults = [
-      for (final r in visibleResults)
-        if (r.isPlayable) r,
-    ];
     return ListView.builder(
       key: ValueKey<String>(
         'search_results_${_filter.name}_${visibleResults.length}',
@@ -845,7 +841,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           beginOffset: const Offset(0, 0.04),
           child: YtmTrackTile(
             track: visibleResults[index],
-            queueContext: playableResults,
+            // 検索結果順のキューにせず単曲で再生し、続きは自動再生に任せる。
+            queueContext: [visibleResults[index]],
           ),
         );
       },

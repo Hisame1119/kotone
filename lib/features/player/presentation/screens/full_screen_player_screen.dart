@@ -484,12 +484,44 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     unawaited(_snapDrawerTo(_drawerPeek));
   }
 
+  /// peek から開く経路専用に、タブとページをキューへ同期する。
+  /// 前回歌詞／おすすめを表示して閉じていても、スワイプ／peekタップで
+  /// 開くときは常にキューリストを表示する（透明化の再発防止も兼ねる）。
+  void _resetDrawerToQueue() {
+    if (_drawerTabIndex == _pageQueue &&
+        (!_drawerPageController.hasClients ||
+            (_drawerPageController.page?.round() ?? _pageQueue) ==
+                _pageQueue)) {
+      return;
+    }
+    setState(() {
+      _drawerTabIndex = _pageQueue;
+      if (!_drawerPageController.hasClients) {
+        _drawerPageController.dispose();
+        _drawerPageController = PageController(initialPage: _pageQueue);
+      }
+    });
+    if (_drawerPageController.hasClients) {
+      _isSyncingDrawerPage = true;
+      _drawerPageController.jumpToPage(_pageQueue);
+      _isSyncingDrawerPage = false;
+    }
+  }
+
   /// シート内タブ／下部ボタンの選択。状態はどちらも同じ [_drawerTabIndex]。
   ///
   /// 歌詞ページは全展開でのみ表示するため、半分（以下）で歌詞を選んだら
   /// 全展開へ開いてから表示する。歌詞⇔キューの遷移はページ送りで直通。
-  void _selectDrawerTab(int tabIndex) {
+  void _selectDrawerTab(int tabIndex, {bool fromSheetTab = false}) {
     final clamped = tabIndex.clamp(_pageLyrics, _pageRelated);
+    // シート内タブで選択中タブを再押下したら閉じる。下部ボタンは
+    // シートが上のレイヤーにある間は押せないため対象にしない。
+    if (fromSheetTab &&
+        clamped == _drawerTabIndex &&
+        _drawerController.value >= 0.25) {
+      _closeDrawer();
+      return;
+    }
     if (clamped == _pageLyrics && _drawerController.value < 0.99) {
       _openDrawer(clamped, targetStage: _drawerFull);
       return;
@@ -582,7 +614,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               : Icons.lyrics_outlined,
           tooltip: context.l10n.playerTabLyrics,
           active: _drawerTabIndex == _pageLyrics,
-          onPressed: () => _selectDrawerTab(_pageLyrics),
+          onPressed: () => _selectDrawerTab(_pageLyrics, fromSheetTab: true),
         ),
         const SizedBox(width: 8),
         _BottomActionIcon(
@@ -590,7 +622,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           icon: Icons.queue_music_rounded,
           tooltip: context.l10n.playerTabUpNext,
           active: _drawerTabIndex == _pageQueue,
-          onPressed: () => _selectDrawerTab(_pageQueue),
+          onPressed: () => _selectDrawerTab(_pageQueue, fromSheetTab: true),
         ),
         const SizedBox(width: 8),
         _BottomActionIcon(
@@ -598,7 +630,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           icon: Icons.auto_awesome_rounded,
           tooltip: context.l10n.playerTabRelated,
           active: _drawerTabIndex == _pageRelated,
-          onPressed: () => _selectDrawerTab(_pageRelated),
+          onPressed: () => _selectDrawerTab(_pageRelated, fromSheetTab: true),
         ),
       ],
     );
@@ -680,6 +712,25 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required double extraBottomInset,
     required double v,
   }) {
+    // PageView 再マウント時にタブと実ページがずれていたら同期する
+    // （歌詞ページ位置のままキュー選択中になり透明化する経路の堅牢化）。
+    if (_drawerPageController.hasClients &&
+        _drawerPageController.position.haveDimensions &&
+        !_isSyncingDrawerPage) {
+      final page = _drawerPageController.page?.round();
+      if (page != null && page != _drawerTabIndex) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_drawerPageController.hasClients) return;
+          if ((_drawerPageController.page?.round() ?? _drawerTabIndex) ==
+              _drawerTabIndex) {
+            return;
+          }
+          _isSyncingDrawerPage = true;
+          _drawerPageController.jumpToPage(_drawerTabIndex);
+          _isSyncingDrawerPage = false;
+        });
+      }
+    }
     return PageView.builder(
       key: const Key('queue_sheet_pageview'),
       controller: _drawerPageController,
@@ -723,6 +774,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   void _beginDrawerDrag({required bool isWide}) {
     ++_drawerAnimGen;
     final v = _drawerController.value;
+    // peek（閉じた状態）からのドラッグで開くときは常にキュー表示にする。
+    // すでに開いている状態からのドラッグではリセットしない。
+    if (v <= 0.02) {
+      _resetDrawerToQueue();
+    }
     if (isWide) {
       _drawerDragStartStage = v >= 0.5 ? _drawerFull : _drawerPeek;
       return;
@@ -2092,10 +2148,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final peekOpacity = (1.0 - (v / 0.20)).clamp(0.0, 1.0);
     final sheetTravel = math.max(1.0, geom.peekSheetTop - geom.fullTop);
     final glassFactor = _drawerGlassFactor();
-    // peek から再度開く段階は保持ページで決める（歌詞は全展開へ直接）。
-    final peekLabel = _drawerTabIndex == _pageLyrics
-        ? context.l10n.playerTabLyrics
-        : context.l10n.menuPlayNext;
+    // peek から開くときは常にキューリスト表示のため、ラベルもキューに揃える。
+    final peekLabel = context.l10n.menuPlayNext;
 
     return Positioned(
       left: 0,
@@ -2118,12 +2172,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: v < 0.15
-                    ? () => _openDrawer(
-                        _drawerTabIndex,
-                        targetStage: _drawerTabIndex == _pageLyrics
-                            ? _drawerFull
-                            : _drawerHalf,
-                      )
+                    ? () => _openDrawer(_pageQueue, targetStage: _drawerHalf)
                     : null,
                 onVerticalDragStart: (_) => _beginDrawerDrag(isWide: false),
                 onVerticalDragUpdate: (details) => _updateDrawerDrag(

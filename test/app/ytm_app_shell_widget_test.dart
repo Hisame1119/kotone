@@ -1263,7 +1263,7 @@ void main() {
       closeTo(sheetRect.top, 1.0),
     );
 
-    // 大きい引きは閉じて peek になり、ラベルは「歌詞」
+    // 大きい引きは閉じて peek になり、ラベルはキュー表示（次に再生）
     await tester.dragFrom(
       tester.getCenter(find.byKey(const Key('drawer_tab_lyrics_btn'))),
       const Offset(0, 420),
@@ -1271,22 +1271,27 @@ void main() {
     await _pumpFrames(tester, count: 14);
     expect(find.byType(LyricsView), findsNothing);
     expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
-    expect(find.text('歌詞'), findsWidgets);
+    expect(find.text('次に再生'), findsWidgets);
 
-    // peek タップで歌詞ページのまま全展開へ直接開く
+    // peek タップでは前回歌詞でも常にキューリストが半分で開く
     await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
     await _pumpFrames(tester, count: 12);
-    expect(find.byType(LyricsView), findsOneWidget);
-    expect(
-      tester.getRect(find.byKey(const Key('queue_sheet_container'))).top,
-      closeTo(sheetRect.top, 1.0),
-    );
+    expect(find.byType(LyricsView), findsNothing);
+    expect(find.text('Dawn Horizon'), findsWidgets);
+    expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
+
+    // 選択中タブ（キュー）の再押下で閉じる
+    await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+    await _pumpFrames(tester, count: 14);
+    expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
 
     // 歌詞⇔キューはタブで直通（遅延遷移なし）
+    await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byType(LyricsView), findsOneWidget);
     await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
     await _pumpFrames(tester, count: 8);
     expect(find.text('Dawn Horizon'), findsWidgets);
-    expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
     await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
     await _pumpFrames(tester, count: 8);
     expect(find.byType(LyricsView), findsOneWidget);
@@ -4332,18 +4337,19 @@ void main() {
       );
       expect(tester.takeException(), isNull);
 
-      // 歌詞を開いて縦に戻すとシートは閉じるが、保持ページは歌詞のまま。
-      // peek ラベルが「歌詞」になり、タップで全展開へ直接戻れる
+      // 歌詞を開いて縦に戻すとシートは閉じる。
+      // peek から開くときは常にキューリスト表示になる
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
       await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsOneWidget);
       tester.view.physicalSize = const Size(412, 915);
       await _pumpFrames(tester, count: 14);
       expect(find.byKey(const Key('player_queue_peek_bar')), findsOneWidget);
-      expect(find.text('歌詞'), findsWidgets);
+      expect(find.text('次に再生'), findsWidgets);
       await tester.tap(find.byKey(const Key('player_queue_peek_bar')));
       await _pumpFrames(tester, count: 12);
-      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.byKey(const Key('queue_sheet_container')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
