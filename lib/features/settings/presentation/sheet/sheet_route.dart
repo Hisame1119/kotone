@@ -449,6 +449,7 @@ class StackedSheetPage extends StatelessWidget {
               SheetHeaderBar(
                 title: title,
                 leading: SheetCircleButton(
+                  buttonKey: const Key('stacked_sheet_close_btn'),
                   icon: Icons.close_rounded,
                   tooltip: context.l10n.commonClose,
                   onPressed: () => Navigator.of(context).maybePop(),
@@ -489,17 +490,28 @@ class StackedSheetPage extends StatelessWidget {
   }
 }
 
-/// シート内ヘッダー（左に閉じる／戻る、中央にタイトル）。
+/// シート内ヘッダー（左端に戻る／閉じる、中央にタイトル、右端に閉じる）。
+///
+/// 左右のボタンは端から同じ余白で固定し、タイトルの長さで動かない。
 class SheetHeaderBar extends StatelessWidget {
-  const SheetHeaderBar({super.key, required this.title, this.leading});
+  const SheetHeaderBar({
+    super.key,
+    required this.title,
+    this.leading,
+    this.trailing,
+  });
 
   final String title;
   final Widget? leading;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
+    // 幅を全幅に固定しないとタイトル幅まで縮んで中央に寄り、
+    // 左右のボタンが端に付かない。
     return SizedBox(
+      width: double.infinity,
       height: 52,
       child: Stack(
         alignment: Alignment.center,
@@ -522,7 +534,22 @@ class SheetHeaderBar extends StatelessWidget {
               left: 12,
               top: 0,
               bottom: 0,
-              child: Center(child: leading),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1.0,
+                child: leading,
+              ),
+            ),
+          if (trailing != null)
+            Positioned(
+              right: 12,
+              top: 0,
+              bottom: 0,
+              child: Align(
+                alignment: Alignment.centerRight,
+                widthFactor: 1.0,
+                child: trailing,
+              ),
             ),
         ],
       ),
