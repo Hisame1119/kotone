@@ -1324,6 +1324,12 @@ pub struct App {
     /// consumed by the Compact body, which owns the sheet spring.
     compact_sheet_close_pending: bool,
     compact_sheet_open_full_pending: bool,
+    /// The Compact sheet tab being closed from, drawn until Peek even
+    /// though `compact_np_tab` already reset; cleared at Peek.
+    compact_closing_tab: Option<NpTab>,
+    /// One-shot Compact queue-history reset (#30); see
+    /// `nowplaying::CompactQueueReset`.
+    compact_queue_reset: nowplaying::CompactQueueReset,
     /// Active mobile frosted-glass bottom sheet (`MobileSheet`) in Compact mode.
     mobile_sheet: Option<mobile_sheet::MobileSheet>,
     /// Scroll-driven collapse tracker for the Compact floating bottom nav bar.
@@ -1880,6 +1886,8 @@ impl App {
             compact_np_tab: NpTab::Art,
             compact_sheet_close_pending: false,
             compact_sheet_open_full_pending: false,
+            compact_closing_tab: None,
+            compact_queue_reset: nowplaying::CompactQueueReset::default(),
             mobile_sheet: None,
             mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
             library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),

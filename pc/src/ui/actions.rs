@@ -916,7 +916,16 @@ impl App {
     /// other (see `nowplaying::sync_lyrics_toggle`). A PC-side ON also
     /// asks for the Compact sheet to close.
     pub(super) fn set_lyrics_explicit(&mut self, on: bool, from_pc: bool) {
+        // An explicit lyrics entry discards any pending queue-history
+        // reset (#30), whichever display it came from.
+        self.compact_queue_reset.clear();
         let was_compact_lyrics = self.compact_np_tab == NpTab::Lyrics;
+        if on {
+            self.compact_closing_tab = None;
+        } else if was_compact_lyrics {
+            // Drawn as lyrics until Peek, though the tab resets now.
+            self.compact_closing_tab = Some(NpTab::Lyrics);
+        }
         let (np_tab, compact_np_tab, close_sheet) = super::nowplaying::sync_lyrics_toggle(self.np_tab, self.compact_np_tab, on, from_pc);
         self.np_tab = np_tab;
         self.compact_np_tab = compact_np_tab;

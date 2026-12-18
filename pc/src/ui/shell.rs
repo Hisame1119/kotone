@@ -4220,20 +4220,26 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
 
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
-pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
-    queue_list_reset(app, ui, salt, false);
+pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) -> f32 {
+    queue_list_reset(app, ui, salt, false, None)
 }
 
 /// The queue list; `reset_to_current` is the Compact sheet's one-shot
 /// history reset (#30), scrolling back to the current song once.
-pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current: bool) {
+/// `snapshot` is the tab-switch old panel (#31): draw-only at the saved
+/// scroll offset under a transition-only scroll id, with no selection,
+/// drag, pick-bar, or scroll-state side effects. Returns the scroll
+/// offset the list was drawn at.
+pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current: bool, snapshot: Option<f32>) -> f32 {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
     if app.queue.entries.is_empty() {
-        app.queue.sel.clear();
+        if snapshot.is_none() {
+            app.queue.sel.clear();
+        }
         ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
-        return;
+        return snapshot.unwrap_or(0.0);
     }
     // Picking songs out of the queue: checkboxes lead the rows, clicks pick (Shift-click a
     // run of them), and a bar below takes what the picks are for.
@@ -4247,21 +4253,26 @@ pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current
     }
     ui.add_space(6.0);
     // A new current song (or a new queue) brings it back to the top of the list.
-    let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
-    let shown = egui::Id::unique(("queue-at", salt));
-    let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
-    if reset_to_current && app.queue.index.is_some() {
-        ui.data_mut(|d| d.insert_temp(shown, at.clone()));
-        area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
-    } else if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
-        ui.data_mut(|d| d.insert_temp(shown, at));
-        area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
+    let mut area = match snapshot {
+        Some(offset) => egui::ScrollArea::vertical().id_salt(("queue", salt, "snapshot")).auto_shrink(false).vertical_scroll_offset(offset),
+        None => egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false),
+    };
+    if snapshot.is_none() {
+        let shown = egui::Id::unique(("queue-at", salt));
+        let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
+        if reset_to_current && app.queue.index.is_some() {
+            ui.data_mut(|d| d.insert_temp(shown, at.clone()));
+            area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
+        } else if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {
+            ui.data_mut(|d| d.insert_temp(shown, at));
+            area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
+        }
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     }
-    ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
     let mut picked_click = None;
-    area.show(ui, |ui| {
+    let out = area.show(ui, |ui| {
         let accent = app.accent_color();
         // Songs played from your own playlist can come out of it, by their row.
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
@@ -4272,7 +4283,7 @@ pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
         // by the host. Not while picking: the picks go by place, so nothing moves.
-        let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
+        let (list, movable) = (egui::Id::unique(("queue", salt)), snapshot.is_none() && !app.jam.guest());
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
@@ -4316,13 +4327,16 @@ pub fn queue_list_reset(app: &mut App, ui: &mut Ui, salt: &str, reset_to_current
             ui.add_space(64.0);
         }
     });
-    if let Some((i, pick)) = picked_click {
-        app.queue.sel.click(i, pick);
+    if snapshot.is_none() {
+        if let Some((i, pick)) = picked_click {
+            app.queue.sel.click(i, pick);
+        }
+        if picking {
+            pick_bar(app, ui.ctx(), ui.max_rect(), salt);
+        }
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
     }
-    if picking {
-        pick_bar(app, ui.ctx(), ui.max_rect(), salt);
-    }
-    ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
+    out.state.unclamped_offset().y
 }
 
 /// While picking songs out of the queue (#754): what to do with the picks, floating over

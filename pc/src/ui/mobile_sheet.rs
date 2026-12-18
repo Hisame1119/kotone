@@ -881,6 +881,11 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                     let source_name = app.lyrics.as_ref().and_then(|(id, set)| app.lyric_prefs.choose(id, set)).map(|p| p.name()).unwrap_or("");
                     egui::ScrollArea::vertical().id_salt("ms-np-list").auto_shrink(false).show(&mut body, |ui| {
                         if show_comments && sheet_row(ui, icon::USERS, crate::tr!("player-comments")) {
+                            // An explicit entry: discard any pending
+                            // queue-history reset (#30).
+                            app.compact_queue_reset.clear();
+                            app.compact_closing_tab = None;
+                            app.compact_sheet_close_pending = false;
                             app.compact_np_tab = NpTab::Comments;
                             super::nowplaying::open_compact_sheet_half(ctx);
                             close_now = true;

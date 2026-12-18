@@ -64,31 +64,45 @@ impl State {
 }
 
 /// Renders the Related panel for the currently playing song.
-pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
-    app.related.sync_account(app.backend.api().epoch());
-    let Some(video) = app.playing_id().map(str::to_owned) else { return };
-    if app.related.video.as_ref() != Some(&video) {
+/// `snapshot` is the tab-switch old panel (#31): draw-only at the saved
+/// scroll offset, starting no fetch and syncing no account state.
+/// Returns the scroll offset the panel was drawn at.
+pub fn panel(app: &mut App, ui: &mut Ui, now: f64, snapshot: Option<f32>) -> f32 {
+    if snapshot.is_none() {
+        app.related.sync_account(app.backend.api().epoch());
+    }
+    let Some(video) = app.playing_id().map(str::to_owned) else { return snapshot.unwrap_or(0.0) };
+    if snapshot.is_none() && app.related.video.as_ref() != Some(&video) {
         app.backend.request(app.related.request(video.clone()));
     }
     match app.related.load {
         Load::Loading => {
             ui.label(RichText::new(crate::tr!("player-loading-related")).color(theme::text_dim()));
-            ui.ctx().request_repaint_after(Duration::from_millis(100));
+            if snapshot.is_none() {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+            }
+            snapshot.unwrap_or(0.0)
         }
         Load::Empty => {
             ui.label(RichText::new(crate::tr!("player-no-related")).color(theme::text_dim()));
+            snapshot.unwrap_or(0.0)
         }
         Load::Failed => {
             ui.label(RichText::new(crate::tr!("player-related-load-failed")).color(theme::text_dim()));
             ui.add_space(6.0);
-            if widgets::default_chip(ui, crate::tr!("ui-try-again"), false).clicked() {
+            if snapshot.is_none() && widgets::default_chip(ui, crate::tr!("ui-try-again"), false).clicked() {
                 app.backend.request(app.related.request(video));
             }
+            snapshot.unwrap_or(0.0)
         }
         Load::Ready => {
             let rows = Rows::new(app, now).without_replay();
             let mut picked = None;
-            egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false).show(ui, |ui| {
+            let area = match snapshot {
+                Some(offset) => egui::ScrollArea::vertical().id_salt(("np-related", &video, "snapshot")).auto_shrink(false).vertical_scroll_offset(offset),
+                None => egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false),
+            };
+            let out = area.show(ui, |ui| {
                 for (i, s) in app.related.shelves.iter().enumerate() {
                     let title = browse_label(&s.title);
                     match &s.kind {
@@ -129,9 +143,12 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 ui.add_space(12.0);
             });
-            if let Some(t) = picked {
+            if snapshot.is_none()
+                && let Some(t) = picked
+            {
                 app.actions.push(rows.open_song(t));
             }
+            out.state.unclamped_offset().y
         }
     }
 }
