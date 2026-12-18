@@ -276,6 +276,13 @@ pub fn from_card(c: &crate::model::Card) -> MobileSheet {
 
 /// Render the active [`MobileSheet`] over the entire window, on the rank-4
 /// layer from `layers` (below the `Order::Foreground` window buttons).
+/// Whether the sheet counts as open: only while Compact is the
+/// destination display. Leaving Compact fades it out (it is not converted
+/// into a PC menu), and reversing back before it lands brings it back.
+pub(super) fn sheet_open(has_sheet: bool, dest_compact: bool) -> bool {
+    has_sheet && dest_compact
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let pending_id = egui::Id::unique("mobile-sheet-pending");
     let pending = ctx.data_mut(|d| {
@@ -309,8 +316,12 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
         // The click that opened it must not close it through the scrim.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-opened-at"), ctx.input(|i| i.time)));
     }
-    let open = app.mobile_sheet.is_some();
+    let open = sheet_open(app.mobile_sheet.is_some(), app.compact_dest());
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-open"), open));
+    // The switch has landed on the PC display: the sheet is gone for good.
+    if !app.compact_dest() && app.compact_t() <= 0.001 {
+        app.mobile_sheet = None;
+    }
 
     let anim_id = egui::Id::unique("mobile-sheet-anim");
     let drag_id = egui::Id::unique("mobile-sheet-drag-y");
@@ -344,7 +355,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     }
     let scrim_top = screen.top() + super::titlebar::HEIGHT;
     let scrim_rect = Rect::from_min_max(pos2(screen.left(), scrim_top), screen.max);
-    let scrim_alpha = (0.56 * t * (1.0 - (drag_y / 320.0).clamp(0.0, 0.8))).clamp(0.0, 0.56);
+    let scrim_alpha = (0.56 * t * app.compact_t() * (1.0 - (drag_y / 320.0).clamp(0.0, 0.8))).clamp(0.0, 0.56);
 
     let layer = super::layers::mobile_bottom_sheet();
     egui::Area::new(layer.id)
@@ -378,7 +389,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             }
             .min(max_h);
 
-            let slide_y = (est_h + 40.0) * (1.0 - t) + apply_sheet_drag(drag_y);
+            let slide_y = (est_h + 40.0) * (1.0 - t) + 48.0 * (1.0 - app.compact_t()) + apply_sheet_drag(drag_y);
             let sheet_r = Rect::from_min_size(
                 pos2(screen.center().x - sheet_w / 2.0, screen.bottom() - margin - est_h + slide_y),
                 vec2(sheet_w, est_h),
@@ -405,7 +416,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
 
             let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(sheet_r));
             sui.set_clip_rect(sheet_r.intersect(screen));
-            sui.multiply_opacity(t);
+            sui.multiply_opacity(t * app.compact_t());
 
             // The whole header drags the sheet (1:1 downward, 0.15 upward
             // rubber-band), registered before the header's buttons so their
@@ -954,6 +965,15 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheet_counts_open_only_toward_compact() {
+        assert!(sheet_open(true, true));
+        // Leaving Compact: fading out, not open, and not converted.
+        assert!(!sheet_open(true, false));
+        assert!(!sheet_open(false, true));
+        assert!(!sheet_open(false, false));
+    }
 
     #[test]
     fn sheet_drag_applies_1to1_downward_and_rubber_band_upward() {

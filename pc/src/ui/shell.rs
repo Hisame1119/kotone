@@ -1371,7 +1371,27 @@ pub fn compact_bottom_reserve(has_track: bool, collapsed_t: f32) -> f32 {
 }
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    // The structure on screen (#18): the source display's top bar fades
+    // out, then the destination's fades in, switching at the fade-through
+    // point. The source draws only; input starts with the destination.
+    let compact = app.compact_shown();
+    let tier_alpha = super::tier_fade_through(app.tier_progress());
+    let tier_source = app.tier_transitioning() && compact != app.compact_dest();
+    // In a child, so the fade and the source phase's disabled input do
+    // not leak into the page the caller draws next in the same ui.
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(ui.max_rect()));
+    row.multiply_opacity(tier_alpha);
+    if tier_source {
+        row.visuals_mut().disabled_alpha = 1.0;
+        row.disable();
+    }
+    let back = top_bar_inner(app, &mut row, compact);
+    // Advance the caller past the row, as drawing in it directly did.
+    ui.allocate_space(vec2(ui.available_width(), row.min_rect().height()));
+    back
+}
+
+fn top_bar_inner(app: &mut App, ui: &mut Ui, compact: bool) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch on Desktop.
     // In Compact (mobile) mode, `[🔍 Search]` and `[👤 Account]` are rendered directly in the mobile
     // titlebar row left of the window buttons (with 2-row fallback), and Settings lives inside Account.
@@ -1384,6 +1404,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             super::titlebar::NOTCH_BUTTON.x
         };
         if let Some(mut n) = super::titlebar::notch_ui(ui, super::titlebar::Side::End, notch_w) {
+            // The notch keeps its own opacity: fade with the switch anyway.
+            n.multiply_opacity(super::tier_fade_through(app.tier_progress()));
+            if app.tier_transitioning() && compact != app.compact_dest() {
+                n.visuals_mut().disabled_alpha = 1.0;
+                n.disable();
+            }
             if settings_in_topbar {
                 let (sr, sresp) = n.allocate_exact_size(super::titlebar::NOTCH_BUTTON, Sense::click());
                 let sh = theme::anim_bool(n.ctx(), sresp.id.with("h"), sresp.hovered() || app.settings_open, 0.12);
@@ -1493,7 +1519,6 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
-        let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
         let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
         if back.clicked() {
             app.nav_back(ui.ctx());
@@ -1541,9 +1566,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look: g, radius: box_r, opacity: 1.0, fade: 0.0 });
         }
         let field = field.on_hover_cursor(egui::CursorIcon::Text);
+        // The source display's box draws only (#18): no suggestions, no
+        // arrow-key walk, and it must not consume a focus hand-over meant
+        // for the destination's input.
+        let tier_source = app.tier_source();
         let focus = theme::anim_bool(ui.ctx(), "search-focus", app.search_focused, 0.2);
         let rest = egui::lerp(box_look.controls.idle_alpha.clamp(0.5, 1.0)..=1.0, focus);
-        let suggesting = app.search_focused && suggesting_any(app) && !app.np_open;
+        let suggesting = !tier_source && app.search_focused && suggesting_any(app) && !app.np_open;
         let open = theme::anim_bool(ui.ctx(), "search-open", suggesting, 0.15);
         let fill = match crate::preset::colour(&sl.color).filter(|_| !theme::light()) {
             Some(c) => theme::with_alpha(c, box_look.search_alpha * rest + 0.05 * focus),
@@ -1586,7 +1615,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
         let fresh = app.suggestions.0 == app.search_text.trim();
         let n = if fresh { app.suggestions.1.len() + app.suggestions.2.len() } else { 0 };
-        if app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
+        if !tier_source && app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
             ui.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
                     app.suggest_sel = match app.suggest_sel {
@@ -1605,7 +1634,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             });
         }
         // A link pasted in takes the box, rather than join what's in it.
-        if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
+        if !tier_source && app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
             app.search_text.clear();
         }
         let hint = if app.show_podcasts { crate::tr!("nav-search-podcasts") } else { crate::tr!("nav-search-music") };
@@ -1619,7 +1648,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 .desired_width(inner.width()),
         ).accessible_name(hint);
         app.search_rect = Some(rect);
-        if std::mem::take(&mut app.search_refocus) {
+        if !tier_source && std::mem::take(&mut app.search_refocus) {
+            edit.request_focus();
+        }
+        if app.take_tier_search_refocus() {
             edit.request_focus();
         }
         app.search_focused = edit.has_focus();
@@ -1656,7 +1688,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 edit.request_focus();
             }
         }
-        if field.clicked() || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F)) {
+        if !tier_source && (field.clicked() || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F))) {
             edit.request_focus();
         }
         if edit.changed() {
@@ -1686,7 +1718,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let right_pad = if app.responsive_tier() == super::ResponsiveTier::Compact { 14.0 } else { 20.0 };
+            let right_pad = egui::lerp(20.0..=14.0, app.compact_t());
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), right_pad));
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
@@ -1786,8 +1818,12 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
 /// Search suggestions dropdown under the search box.
 pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     let Some(rect) = app.search_rect else { return };
+    // The dropdown belongs to the PC search box: in Compact there is none
+    // (recent searches are chips on the search page), and while the PC
+    // structure is the switch's source it closes and takes no input.
+    let tier_source = app.tier_source();
     // Through a press on a remove button too: its release briefly takes the box's focus.
-    let show = (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open;
+    let show = !app.compact_shown() && !tier_source && (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open;
     let t = theme::anim_bool(ctx, "suggest-open", show, 0.15);
     if t <= 0.0 {
         app.search_menu = false;
@@ -1806,8 +1842,9 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         .fixed_pos(rect.left_bottom() + vec2(0.0, gap))
         // Never pushed up over the box to stay in the window: its height is capped below.
         .constrain(false)
+        .interactable(!tier_source)
         .show(ctx, |ui| {
-            ui.set_opacity(t);
+            ui.set_opacity(t * super::tier_fade_through(app.tier_progress()));
             let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
             let frosted = app.look().app.glass.search_drop.is_some() && crate::shader::glass_ready() && !theme::light();
             if let (Some(g), Some(last)) = (app.look().app.glass.search_drop, ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions"))))
@@ -1946,7 +1983,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
 /// Whether the suggestions dropdown is showing: a header click then closes
 /// it rather than scrolling the page under it.
 pub(super) fn suggestions_open(app: &App) -> bool {
-    (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open
+    !app.compact_shown() && !app.tier_source() && (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open
 }
 
 /// Whether the dropdown has anything to show.
@@ -2205,6 +2242,15 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
 /// - Right (left of window buttons): `[🔍 Search]` + `[👤 Account]` (Settings lives inside Account sheet).
 /// - Very narrow windows: drops Account first, then Search onto a right-aligned 2nd row.
 fn compact_top_bar(app: &mut App, ui: &mut Ui) -> Rect {
+    // Compact's search input lives on the search page only. Once Compact
+    // is the shown destination and that page is not up, a search focus
+    // riding the switch has nowhere to land and ends here, rather than
+    // surfacing later or keeping the PC dropdown alive. In the source
+    // phase (heading back to PC) the pending hand-over is left alone.
+    if !app.tier_source() && !matches!(app.page, Page::Search(_)) {
+        app.search_tier_refocus = false;
+        app.search_focused = false;
+    }
     let row_r = ui.max_rect();
     let row_h = 42.0;
     let bar_r = Rect::from_min_size(row_r.min, vec2(row_r.width(), row_h));
@@ -2643,7 +2689,7 @@ enum BarMode {
 /// is enabled, or smoothly revealed when the pointer approaches the bottom edge of the window.
 /// Never called in Compact (mobile) mode.
 /// Returns `(reveal_0_to_1, current_bar_rect)` so Now Playing can exclude it from swipes/idle.
-pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, open_t: f32) -> (f32, Rect) {
+pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, open_t: f32, tier_fade: f32, tier_interactive: bool) -> (f32, Rect) {
     const TRIGGER_H: f32 = 28.0;
     if app.current().is_none() {
         return (0.0, Rect::NOTHING);
@@ -2675,7 +2721,9 @@ pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, o
             || ptr.is_some_and(|p| trigger_zone.contains(p) || (was_open && keep_zone.contains(p)))
             || (was_open && (down || dragging_seek || egui::Popup::is_any_open(ctx))));
     ctx.data_mut(|d| d.insert_temp(state_id, want_open));
-    let reveal = theme::anim_bool(ctx, state_id.with("a"), want_open, 0.22) * open_t;
+    // Mid display-switch (#18) the bar fades with the PC structure it
+    // belongs to, and takes no input while that structure is the source.
+    let reveal = theme::anim_bool(ctx, state_id.with("a"), want_open, 0.22) * open_t * tier_fade.clamp(0.0, 1.0);
     if reveal <= 0.01 {
         return (0.0, Rect::NOTHING);
     }
@@ -2688,7 +2736,7 @@ pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, o
         .order(super::layers::np_overlay_mini_bar().order)
         .constrain(false)
         .fixed_pos(r.min)
-        .interactable(reveal > 0.25)
+        .interactable(reveal > 0.25 && tier_interactive)
         .show(ctx, |ui| {
             ui.set_clip_rect(screen);
             ui.multiply_opacity(reveal);

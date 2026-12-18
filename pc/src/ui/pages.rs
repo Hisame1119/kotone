@@ -257,7 +257,16 @@ struct CompactPageDrag {
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    // The structure on screen (#18): the source display's page fades and
+    // slides out, the destination's in, switching at the fade-through
+    // point. The source draws only — no clicks, no drag scrolling — and
+    // the destination takes input from the switch on.
+    let compact = app.compact_shown();
+    let tier_source = app.tier_transitioning() && compact != app.compact_dest();
+    if tier_source {
+        ui.visuals_mut().disabled_alpha = 1.0;
+        ui.disable();
+    }
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(if compact { 0.22 } else { 0.32 })) as f32) };
     let rise = if compact { 16.0 } else { app.look().app.page_rise_px } * (1.0 - t);
     if rise > 0.0 {
@@ -267,7 +276,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         // The fade-in finishes even when nothing else is drawing frames.
         ui.ctx().request_repaint();
     }
-    ui.set_opacity(0.15 + 0.85 * t);
+    ui.set_opacity((0.15 + 0.85 * t) * super::tier_page_alpha(app.tier_progress()));
     let page = app.page.clone();
     let insets = app.page_insets;
     let compact_bleed = compact && matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
@@ -320,7 +329,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         _ => None,
     };
 
-    if compact {
+    if compact && !tier_source {
         if !ui.ctx().input(|i| i.pointer.primary_down()) {
             widgets::set_nested_drag_active(ui.ctx(), false);
         }
@@ -584,7 +593,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     app.page_scrolled = scroll_y;
     app.page_scroll_y = scroll_y;
 
-    if compact {
+    if compact && !tier_source {
         let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
         ui.ctx().data_mut(|d| d.insert_temp(vbounds_id, (out.inner_rect, max_y)));
         let prev_page_id = egui::Id::unique("compact-nav-prev-page");
@@ -606,7 +615,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
 
-    selection_bar(app, ui.ctx(), &page, out.inner_rect);
+    // The selection bar rides the switch with the page: drawn only (no
+    // input, no Escape) and faded with it in the source phase, instead of
+    // vanishing at the flip and popping back at the switch point.
+    selection_bar(app, ui.ctx(), &page, out.inner_rect, super::tier_page_alpha(app.tier_progress()), !tier_source);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
@@ -632,7 +644,11 @@ fn page_body(app: &mut App, ui: &mut Ui, now: f64, page: &Page, insets: [f32; 2]
     if !compact_bleed {
         let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
         ui.set_max_width((ui.available_width() - right_pad).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        // Sections slide a little as the display switches (#18), settling
+        // where they belong in the destination. The offset is nothing at
+        // the flip and at the landing, so neither jumps.
+        let tier_rise = super::tier_page_rise(app.tier_progress());
+        ui.add_space(18.0 * (1.0 - t) + insets[0] + tier_rise);
     }
     if compact && ptr_raw_dy > 6.0 {
         let progress = (ptr_raw_dy / 64.0).clamp(0.0, 1.0);
@@ -1146,7 +1162,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
 }
 
 /// While selecting: a bar floating over the bottom of the page with what to do with the picks.
-fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect, alpha: f32, interactive: bool) {
     if !app.selection.on(page) {
         return;
     }
@@ -1169,13 +1185,19 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     };
     let mut acts = Vec::new();
     let mut toggle_all = false;
-    let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut done = interactive && ctx.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Area::new(egui::Id::unique("selection-bar"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         // Above a floating player bar the page runs under.
         .fixed_pos(pos2(area.center().x, area.bottom() - 18.0 - app.page_insets[1]))
+        .interactable(interactive)
         .show(ctx, |ui| {
+            ui.set_opacity(alpha.clamp(0.0, 1.0));
+            if !interactive {
+                ui.visuals_mut().disabled_alpha = 1.0;
+                ui.disable();
+            }
             egui::Frame::new()
                 .fill(theme::menu_fill_solid())
                 .corner_radius(ui.visuals().menu_corner_radius)
@@ -1229,10 +1251,12 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact = app.compact_shown();
     // One geometry for the tiles, card shelves and skeletons on this page.
+    // The shelf card size rides the display switch between the two
+    // displays' sizes; the tile grid itself switches with the structure.
     let compact_layout = compact.then(|| compact_home_layout(ui.available_width()));
-    let shelf_side = compact_layout.map_or(CARD, |layout| layout.shelf_side);
+    let shelf_side = egui::lerp(CARD..=compact_home_layout(ui.available_width()).shelf_side, app.compact_t());
     if let Some(h) = &app.home
         && !h.chips.is_empty()
     {
@@ -1900,7 +1924,7 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
 // ------------------------------------------------------------------ search
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact = app.compact_shown();
     if compact {
         ui.add_space(4.0);
         let avail_w = ui.available_width().max(180.0);
@@ -1918,14 +1942,24 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 .hint_text(crate::tr!("nav-search-music"))
                 .desired_width(edit_r.width()),
         );
-        if app.search_refocus {
+        // Record this input's focus in the shared state, so a switch back
+        // to PC knows the focus is here to hand over. A hand-over riding
+        // the switch is taken only once Compact is the shown destination;
+        // in the source phase this input draws only and consumes nothing.
+        app.search_focused = resp.has_focus();
+        if !app.tier_source() && app.search_refocus {
             resp.request_focus();
             app.search_refocus = false;
+            app.search_focused = true;
+        }
+        if app.take_tier_search_refocus() {
+            resp.request_focus();
+            app.search_focused = true;
         }
         if !app.search_text.is_empty() {
             let cr = Rect::from_center_size(pos2(bar_r.right() - 20.0, bar_r.center().y), Vec2::splat(28.0));
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-            if widgets::icon_button(&mut cui, icon::X, 15.0, crate::tr!("nav-clear-search"), false).clicked() {
+            if !app.tier_source() && widgets::icon_button(&mut cui, icon::X, 15.0, crate::tr!("nav-clear-search"), false).clicked() {
                 app.search_text.clear();
                 app.search_refocus = true;
                 if !q.is_empty() {
@@ -1933,7 +1967,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 }
             }
         }
-        if (resp.lost_focus() || resp.has_focus()) && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+        if !app.tier_source() && (resp.lost_focus() || resp.has_focus()) && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
             let trimmed = app.search_text.trim().to_owned();
             if !trimmed.is_empty() {
                 app.actions.push(Action::Go(Page::Search(trimmed)));
@@ -2354,7 +2388,7 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
 /// tabs they swap in place, and the one shown refreshes.
 fn scope_tabs(app: &mut App, ui: &mut Ui, q: &str) {
     let shown = app.scope_for(q);
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact = app.compact_shown();
     let mut picked = None;
     ui.add_space(6.0);
     let draw_chips = |ui: &mut Ui, picked: &mut Option<Scope>| {
@@ -2501,7 +2535,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let busy = sorting || app.lists.loading(id) || app.lists.moving(id);
     // Kept in sync with a Spotify playlist: said by its title.
     let synced = if c.owned && !c.is_album { app.transfer.row_for_playlist(id, &app.backend.api()) } else { None };
-    let mobile_collection = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let mobile_collection = app.compact_shown();
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
@@ -2999,7 +3033,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact = app.compact_shown();
+    let compact_t = app.compact_t();
     let top_inset = app.page_insets[0];
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
@@ -3023,13 +3058,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let uploaded = crate::ytm::uploaded(id);
     // Hero banner fading into the page.
     let w = ui.available_width();
-    let hero_h = if compact {
-        (w * 0.68).clamp(220.0, 320.0) + top_inset * 0.5
-    } else {
-        (w * 0.34).clamp(240.0, 380.0)
-    };
+    // The hero's height and corner ride the display switch.
+    let hero_h = egui::lerp(
+        (w * 0.34).clamp(240.0, 380.0)..=((w * 0.68).clamp(220.0, 320.0) + top_inset * 0.5),
+        compact_t,
+    );
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
-    let hero_cr = if compact { 0.0 } else { theme::corner(14.0) };
+    let hero_cr = egui::lerp(theme::corner(14.0)..=0.0, compact_t);
     if compact && !a.banner.is_empty() {
         widgets::paint_cover_fill_rounded(ui, hero, &a.banner, 0.0, 1.0, -0.15);
         let bg_solid = crate::preset::active().solid();
@@ -3050,7 +3085,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
     super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, wash, from, to);
-    let base = hero.left_bottom() + vec2(if compact { 16.0 } else { 28.0 }, -30.0);
+    let base = hero.left_bottom() + vec2(egui::lerp(28.0..=16.0, compact_t), -30.0);
     // Behind the name and the subscriber count, at least as dark as the default darkening has
     // it, so they read on a pale picture whatever the theme's darkening leaves there. What
     // that takes on top of the theme's, wherever it's needed at all, only grows further down,
@@ -3061,7 +3096,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(if compact { 34.0 } else { 58.0 }), Color32::WHITE);
+    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(egui::lerp(58.0..=34.0, compact_t)), Color32::WHITE);
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -3252,7 +3287,7 @@ pub(super) fn library_tabs(show_podcasts: bool) -> Vec<LibTab> {
 }
 
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
-    let compact = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact = app.compact_shown();
     ui.horizontal(|ui| {
         page_title(ui, tr!("nav-library"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3950,9 +3985,28 @@ fn compact_card_list(ui: &mut Ui, cards: &[Card], order: &[usize], acts: &mut Ve
     }
 }
 
+/// The sheet's rect in each display, and the one between them while the
+/// display switches (#18): the PC sheet stops above the player bar, the
+/// smartphone sheet runs edge to edge to the window's bottom.
+fn settings_sheet_rect(screen: Rect, bar_h: f32, top_pc: f32, narrow_pc: bool, compact_t: f32) -> Rect {
+    let region_pc = screen.with_max_y(screen.bottom() - bar_h);
+    let sheet_pc = if narrow_pc {
+        region_pc.with_min_y(region_pc.top() + top_pc)
+    } else {
+        let room = Rect::from_min_max(pos2(region_pc.left() + 32.0, region_pc.top() + top_pc), pos2(region_pc.right() - 32.0, region_pc.bottom() - 20.0));
+        Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
+    };
+    let sheet_compact = screen.with_min_y(screen.top() + super::titlebar::HEIGHT + 8.0);
+    super::tier_lerp_rect(sheet_pc, sheet_compact, compact_t.clamp(0.0, 1.0))
+}
+
 /// Settings, as a sheet over the app: its categories down the side and the one picked
-/// beside them. `region`: the window above the player bar (or full window in Compact mode).
-pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, compact_full_height: bool) {
+/// beside them. `screen`: the whole window; `bar_h`: the PC player bar's
+/// height the PC sheet stops above. Mid display-switch the sheet's rect,
+/// corner radius and scrim ride `compact_t` between the two displays'
+/// sheets, and its narrow/wide structure switches at the fade-through
+/// point, the source structure drawing only until then.
+pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, screen: Rect, bar_h: f32, compact_full_height: bool) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
     let drag_id = egui::Id::unique("settings-sheet-drag-y");
@@ -3965,15 +4019,17 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
-    let narrow = compact_full_height || region.width() < SETTINGS_NARROW;
+    let compact_t = app.compact_t();
+    let narrow_pc = screen.width() < SETTINGS_NARROW;
+    // The structure on screen: narrow in Compact and in a narrow PC
+    // window, wide otherwise, switching with the display at the
+    // fade-through point.
+    let narrow = narrow_pc || app.compact_shown();
+    let narrow_dest = narrow_pc || compact_full_height;
+    let tier_source = app.tier_transitioning() && narrow != narrow_dest;
     // Clear of the window's own buttons, which stay over it.
-    let top = if compact_full_height {
-        super::titlebar::HEIGHT + 8.0
-    } else if super::titlebar::custom() || cfg!(target_os = "macos") {
-        44.0
-    } else {
-        16.0
-    };
+    let top_pc = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    let top = egui::lerp(top_pc..=(super::titlebar::HEIGHT + 8.0), compact_t);
     let now = ctx.input(|i| i.time);
     let return_secs = theme::secs(super::mobile_sheet::SHEET_DRAG_RETURN_SECS);
     // The narrow list <-> category transition. Compact and Medium's narrow
@@ -3984,8 +4040,10 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
     let nav_state = ctx.data(|d| d.get_temp::<SettingsNavState>(nav_id)).unwrap_or_default();
     // Reopening, even mid-slide-out, starts the sheet at rest.
     let drag_state = settings_sheet_drag_state(ctx, drag_id, nav_state.was_open, app.settings_open);
-    let drag_y = if compact_full_height { drag_state.current_y(now, return_secs) } else { 0.0 };
-    if compact_full_height && drag_state.returning(now, return_secs) {
+    // A drag offset left behind on leaving Compact rides out with the
+    // switch instead of snapping the sheet up.
+    let drag_y = drag_state.current_y(now, return_secs) * compact_t;
+    if compact_t > 0.001 && drag_state.returning(now, return_secs) {
         ctx.request_repaint();
     }
     let nav_anim_id = egui::Id::unique("settings-nav-t");
@@ -4009,55 +4067,66 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
             SettingsNavState { was_open: app.settings_open, was_narrow: narrow, was_page: nav_target, was_filtering: filtering_now },
         );
     });
-    let sheet = if narrow {
-        region.with_min_y(region.top() + top)
-    } else {
-        let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
-        Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
-    };
-    let slide_y = if compact_full_height {
-        (1.0 - theme::ease_out(e)) * sheet.height().min(420.0) + super::mobile_sheet::apply_sheet_drag(drag_y)
-    } else {
-        (1.0 - theme::ease_out(e)) * 14.0
-    };
+    let sheet = settings_sheet_rect(screen, bar_h, top_pc, narrow_pc, compact_t);
+    let slide_y = (1.0 - theme::ease_out(e)) * egui::lerp(14.0..=sheet.height().min(420.0), compact_t)
+        + super::mobile_sheet::apply_sheet_drag(drag_y);
     let sheet = sheet.translate(vec2(0.0, slide_y));
     // Over the queue, when it floats over the page too (`layers` rank 3).
     let layer = super::layers::settings_sheet();
-    // The sheet stops above the player bar so the bar stays usable on Desktop, and extends
-    // edge-to-edge down to `screen.bottom()` in Compact mode with zero bottom cut-off.
-    // In Compact mode, keep the 56pt titlebar undimmed by starting the scrim below it.
-    let scrim_full = if compact_full_height {
-        let cr = ctx.content_rect();
-        Rect::from_min_max(pos2(cr.left(), cr.top() + super::titlebar::HEIGHT), cr.max)
-    } else {
-        ctx.content_rect()
-    };
+    // The scrim's top edge rides the switch: the whole window on PC, below
+    // the titlebar in Compact so its buttons stay undimmed.
+    let scrim_top = screen.top() + super::titlebar::HEIGHT * compact_t;
+    let scrim_full = Rect::from_min_max(pos2(screen.left(), scrim_top), screen.max);
     ctx.layer_painter(layer).rect_filled(scrim_full, 0.0, theme::shade(0.45 * e));
-    egui::Area::new(layer.id).order(layer.order).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
-        ui.set_clip_rect(region);
+    // The search box's focus rides the switch too: taken away while the
+    // source structure draws only, handed back to the destination's box.
+    let search_id = egui::Id::unique("settings-search");
+    let refocus_id = egui::Id::unique("settings-search-tier-refocus");
+    if tier_source && ctx.memory(|m| m.focused()) == Some(search_id) {
+        ctx.data_mut(|d| d.insert_temp(refocus_id, true));
+    } else if !tier_source && ctx.data(|d| d.get_temp::<bool>(refocus_id).unwrap_or(false)) {
+        ctx.data_mut(|d| d.insert_temp(refocus_id, false));
+        ctx.memory_mut(|m| m.request_focus(search_id));
+    }
+    egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).show(ctx, |ui| {
+        ui.set_clip_rect(screen);
         // The app shows through, dimmed, and a click on it closes Settings.
-        let scrim = ui.allocate_rect(region, Sense::click());
-        let drag_h = if compact_full_height { super::titlebar::HEIGHT } else { top };
-        let _ = super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), drag_h)), "settings-scrim");
+        // The clickable scrim stops above the player bar on PC (the bar
+        // stays usable) and reaches the bottom in Compact, riding the
+        // switch between the two.
+        let scrim_rect = screen.with_max_y(egui::lerp((screen.bottom() - bar_h)..=screen.bottom(), compact_t));
+        let scrim = ui.allocate_rect(scrim_rect, Sense::click());
+        let drag_h = egui::lerp(top..=super::titlebar::HEIGHT, compact_t);
+        let _ = super::titlebar::drag_area(ui, Rect::from_min_size(screen.min, vec2(screen.width(), drag_h)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
         let sheet_fill = Color32::from_rgb(r, g, b);
-        let radius = if compact_full_height {
-            egui::CornerRadius { nw: 20, ne: 20, sw: 0, se: 0 }
-        } else if narrow {
+        let radius_pc = if narrow_pc {
             egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 }
         } else {
             frame.corner_radius
+        };
+        let lerp_corner = |a: u8, b: u8| egui::lerp(f32::from(a)..=f32::from(b), compact_t).round() as u8;
+        let radius = egui::CornerRadius {
+            nw: lerp_corner(radius_pc.nw, 20),
+            ne: lerp_corner(radius_pc.ne, 20),
+            sw: lerp_corner(radius_pc.sw, 0),
+            se: lerp_corner(radius_pc.se, 0),
         };
         let frame = frame.fill(sheet_fill).corner_radius(radius);
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
+        if tier_source {
+            // The source structure draws only until the switch point.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+        }
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
             let mut header_top = sheet.top();
-            if compact_full_height {
+            if compact_t > 0.5 {
                 // The whole header drags the sheet closed, registered before
                 // the header's buttons so their clicks still land on them.
                 // Medium's narrow window keeps the plain header: the drag is
@@ -4066,7 +4135,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
                 let pill_r = Rect::from_center_size(pos2(handle_band.center().x, handle_band.top() + 10.0), vec2(36.0, 4.0));
                 ui.painter().rect_filled(pill_r, 2.0, theme::glass(0.32));
                 let hresp = ui.interact(handle_band, ui.scope_id().with("settings-drag-handle"), Sense::drag());
-                if hresp.dragged_by(egui::PointerButton::Primary) {
+                if compact_full_height && hresp.dragged_by(egui::PointerButton::Primary) {
                     let mut state = drag_state;
                     let (origin_y, pos_y) = ctx.input(|i| {
                         let pos = i.pointer.interact_pos().map_or(0.0, |p| p.y);
@@ -4074,7 +4143,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
                     });
                     state.drag_to(drag_y, origin_y, pos_y);
                     ctx.data_mut(|d| d.insert_temp(drag_id, state));
-                } else if hresp.drag_stopped_by(egui::PointerButton::Primary) {
+                } else if compact_full_height && hresp.drag_stopped_by(egui::PointerButton::Primary) {
                     let vy = ctx.input(|i| i.pointer.velocity().y);
                     if super::mobile_sheet::should_dismiss_sheet(drag_y, vy) {
                         // Keep the offset while it slides out; it resets once gone.
@@ -4089,7 +4158,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
                         ctx.request_repaint();
                     }
                 }
-                header_top += 16.0;
+                header_top += 16.0 * compact_t;
             }
             let header_rect = Rect::from_min_size(pos2(sheet.left(), header_top), vec2(sheet.width(), SETTINGS_HEAD));
             settings_header(app, ui, header_rect, true, nav_t, nav_moving);
@@ -4097,13 +4166,13 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
             let below = sheet.with_min_y(header_top + SETTINGS_HEAD + 1.0);
             if filtering_now {
                 let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
-                settings_list_screen(app, &mut list, below, compact_full_height, true);
+                settings_list_screen(app, &mut list, below, app.compact_shown(), true);
             } else if nav_t <= 0.001 {
                 let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
-                settings_list_screen(app, &mut list, below, compact_full_height, false);
+                settings_list_screen(app, &mut list, below, app.compact_shown(), false);
             } else if nav_t >= 0.999 {
                 let mut page = settings_screen_ui(ui, below, below, SETTINGS_PAGE_SCOPE);
-                settings_body(app, &mut page, below, compact_full_height);
+                settings_body(app, &mut page, below, app.compact_shown());
             } else {
                 // Both screens at once, neither taking input until it lands:
                 // only the header's back and close answer meanwhile. The
@@ -4114,7 +4183,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
                 let mut list = settings_screen_ui(ui, list_rect, below, SETTINGS_LIST_SCOPE);
                 list.visuals_mut().disabled_alpha = 1.0;
                 list.disable();
-                settings_list_screen(app, &mut list, list_rect, compact_full_height, false);
+                settings_list_screen(app, &mut list, list_rect, app.compact_shown(), false);
                 ui.painter().rect_filled(below, 0.0, theme::shade(geo.list_dim));
                 let page_rect = below.translate(vec2(geo.page_dx, 0.0));
                 let shadow = Rect::from_min_max(pos2(page_rect.left() - 24.0, below.top()), pos2(page_rect.left(), below.bottom()));
@@ -4123,7 +4192,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect, c
                 let mut page = settings_screen_ui(ui, page_rect, below, SETTINGS_PAGE_SCOPE);
                 page.visuals_mut().disabled_alpha = 1.0;
                 page.disable();
-                settings_body(app, &mut page, page_rect, compact_full_height);
+                settings_body(app, &mut page, page_rect, app.compact_shown());
             }
         } else {
             let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
@@ -7753,6 +7822,30 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
 #[cfg(test)]
 mod settings_search_tests {
     use super::*;
+
+    #[test]
+    fn settings_sheet_rect_rides_the_display_switch() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 840.0));
+        // PC wide: centred, capped, stopping above the player bar.
+        let pc = settings_sheet_rect(screen, 84.0, 44.0, false, 0.0);
+        assert!(pc.bottom() <= 840.0 - 84.0 && pc.width() <= 1180.0);
+        // Compact: edge to edge, to the window's bottom, under the titlebar.
+        let compact = settings_sheet_rect(screen, 84.0, 44.0, false, 1.0);
+        assert_eq!(compact.left(), 0.0);
+        assert_eq!(compact.right(), 1200.0);
+        assert_eq!(compact.bottom(), 840.0);
+        assert_eq!(compact.top(), super::super::titlebar::HEIGHT + 8.0);
+        // Between them, every edge is between the two displays' edges.
+        let mid = settings_sheet_rect(screen, 84.0, 44.0, false, 0.5);
+        assert!(mid.left() < pc.left() && mid.left() > compact.left());
+        assert!(mid.bottom() > pc.bottom() && mid.bottom() < compact.bottom());
+        // A narrow PC window's sheet already runs edge to edge above the
+        // bar; only its bottom and top ride the switch.
+        let narrow_screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 840.0));
+        let narrow_pc = settings_sheet_rect(narrow_screen, 84.0, 44.0, true, 0.0);
+        assert_eq!(narrow_pc.bottom(), 840.0 - 84.0);
+        assert_eq!(settings_sheet_rect(narrow_screen, 84.0, 44.0, true, 1.0).bottom(), 840.0);
+    }
 
     #[test]
     fn lyrics_language_search_ignores_accents_and_accepts_codes() {

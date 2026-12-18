@@ -1102,6 +1102,10 @@ pub struct App {
     search_focused: bool,
     /// Give the search box its focus back (removing a past search takes it away).
     search_refocus: bool,
+    /// The search focus is riding a display switch (#18): only the
+    /// destination display's search input may take it, once that structure
+    /// is on screen. The source structure must not consume it.
+    search_tier_refocus: bool,
     /// A past search was removed during the current press: the rows below slide up
     /// under the held pointer, and must not go too.
     forget_held: bool,
@@ -1300,6 +1304,18 @@ pub struct App {
     sidebar_collapsed: bool,
     /// Current responsive tier when `app.responsive_mobile` is enabled.
     responsive_tier: Option<ResponsiveTier>,
+    /// Display-switch transition (#18): 0 = PC display, 1 = smartphone
+    /// display (Compact), eased over a written 0.42s. Every layout that
+    /// changes with the tier reads this one value.
+    compact_t: f32,
+    /// Which display the transition is heading for (`true` = Compact).
+    compact_dest: bool,
+    /// Which display's structure is on screen: the source's until the
+    /// transition's switch point, the destination's after it.
+    compact_shown: bool,
+    /// Snap `compact_t` on the next full frame (launch, back from the mini
+    /// player, animations Off) instead of animating from a stale value.
+    compact_snap: bool,
     /// Temporary sidebar expansion while in `Medium` tier (never overwrites saved `sidebar_collapsed`).
     medium_expand_override: bool,
     /// Active tab in Compact 1-column Now Playing (defaults to `NpTab::Art` = Player).
@@ -1402,6 +1418,66 @@ impl ResponsiveTier {
             }
         }
     }
+}
+
+/// Written length of the display-switch transition (#18): at the usual
+/// speed factor this runs about 270ms.
+pub(super) const COMPACT_T_SECS: f32 = 0.42;
+
+/// Where in the transition the shown structure switches from the source
+/// display to the destination: the fade-through's out leg (120ms of the
+/// mobile app's 120ms out / 180ms in, scaled to this transition).
+pub(super) const TIER_SWITCH: f32 = 0.45;
+
+/// How far the transition toward its destination has come, 0..=1.
+pub(super) fn tier_progress(dest_compact: bool, compact_t: f32) -> f32 {
+    let t = compact_t.clamp(0.0, 1.0);
+    if dest_compact { t } else { 1.0 - t }
+}
+
+/// Which display's structure is shown at `compact_t`: the source's while
+/// the progress is short of [`TIER_SWITCH`], the destination's after.
+/// Reversing mid-transition keeps the same structure on screen, since the
+/// progress mirrors with the destination.
+pub(super) fn tier_shown_compact(dest_compact: bool, compact_t: f32) -> bool {
+    if tier_progress(dest_compact, compact_t) >= TIER_SWITCH { dest_compact } else { !dest_compact }
+}
+
+/// Fade-through alpha over the transition progress: the source fades out
+/// to the switch point, the destination fades in from there.
+pub(super) fn tier_fade_through(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    if p < TIER_SWITCH { 1.0 - p / TIER_SWITCH } else { (p - TIER_SWITCH) / (1.0 - TIER_SWITCH) }
+}
+
+/// Page-content alpha: a shallower dip than the fade-through, so a section
+/// never blanks while its structure switches at the same point.
+pub(super) fn tier_page_alpha(progress: f32) -> f32 {
+    0.25 + 0.75 * tier_fade_through(progress)
+}
+
+/// Whether the structure on screen is still the source display's, drawing
+/// only while the switch runs toward the destination.
+pub(super) fn tier_source_shown(dest_compact: bool, shown_compact: bool, transitioning: bool) -> bool {
+    transitioning && shown_compact != dest_compact
+}
+
+/// Whether a search focus riding the switch may be handed over: only once
+/// the destination display's structure (and its search input) is shown.
+pub(super) fn tier_refocus_ready(dest_compact: bool, shown_compact: bool) -> bool {
+    dest_compact == shown_compact
+}
+
+/// How far page sections sit below their place mid-switch: nothing at
+/// either end (so a flip, and a reversal, never jumps), most at the
+/// switch point, settling back as the destination arrives.
+pub(super) fn tier_page_rise(progress: f32) -> f32 {
+    (12.0 * (std::f32::consts::PI * progress.clamp(0.0, 1.0)).sin()).max(0.0)
+}
+
+/// A rect partway between the two displays' places for one element.
+pub(super) fn tier_lerp_rect(a: egui::Rect, b: egui::Rect, t: f32) -> egui::Rect {
+    egui::Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
 }
 
 /// Longest crossfade offered, in seconds.
@@ -1792,6 +1868,10 @@ impl App {
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
             responsive_tier: None,
+            compact_t: 0.0,
+            compact_dest: false,
+            compact_shown: false,
+            compact_snap: true,
             medium_expand_override: false,
             compact_np_tab: NpTab::Art,
             mobile_sheet: None,
@@ -1901,6 +1981,7 @@ impl App {
             search_rect: None,
             search_focused: false,
             search_refocus: false,
+            search_tier_refocus: false,
             forget_held: false,
             search_menu: false,
             forgetting: None,
@@ -2556,6 +2637,51 @@ impl App {
         }
     }
 
+    /// The display-switch transition value: 0 = PC display, 1 = smartphone
+    /// display (Compact). See [`COMPACT_T_SECS`].
+    pub(super) fn compact_t(&self) -> f32 {
+        self.compact_t
+    }
+
+    /// Whether the transition is heading for Compact (the destination
+    /// display, which takes input; the source only draws).
+    pub(super) fn compact_dest(&self) -> bool {
+        self.compact_dest
+    }
+
+    /// Whether Compact's structure is the one on screen right now.
+    pub(super) fn compact_shown(&self) -> bool {
+        self.compact_shown
+    }
+
+    /// Transition progress toward the destination, 0..=1.
+    pub(super) fn tier_progress(&self) -> f32 {
+        tier_progress(self.compact_dest, self.compact_t)
+    }
+
+    /// Whether a display switch is still running.
+    pub(super) fn tier_transitioning(&self) -> bool {
+        self.tier_progress() < 0.999
+    }
+
+    /// Whether the structure on screen is the source display's, drawing
+    /// only until the switch point.
+    pub(super) fn tier_source(&self) -> bool {
+        tier_source_shown(self.compact_dest, self.compact_shown, self.tier_transitioning())
+    }
+
+    /// Take a search focus riding the switch, if the destination display's
+    /// structure is the one on screen. Until then it stays pending, so the
+    /// source display's search input cannot consume it.
+    pub(super) fn take_tier_search_refocus(&mut self) -> bool {
+        if self.search_tier_refocus && tier_refocus_ready(self.compact_dest, self.compact_shown) {
+            self.search_tier_refocus = false;
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn open_manual_lyrics_dialog(&mut self) {
         let Some(track) = self.playing_track().cloned() else { return };
         let secs = track
@@ -3059,6 +3185,9 @@ impl eframe::App for App {
         // or X11), and would otherwise draw the whole window, background and glass included,
         // for every frame the player asks for. The player's bookkeeping is all in `logic`.
         if self.window_hidden {
+            // Back in sight, the display is whatever it is: no switch
+            // transition from a value left behind while hidden.
+            self.compact_snap = true;
             if self.trim == Trim::Paint {
                 // This frame is painted for it: the textures go now, not when the window's back.
                 if let Some(gl) = frame.gl() {
@@ -3130,6 +3259,9 @@ impl eframe::App for App {
         layers::apply(&ctx);
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
+        if layout == mini::Layout::Mini {
+            self.compact_snap = true;
+        }
         if layout == mini::Layout::Mini && mini::video_active() {
             mini::video_pip(self, ui, now);
             // Any shape: by every edge and corner, unlike the strip.
@@ -3147,6 +3279,9 @@ impl eframe::App for App {
             return;
         }
         if layout != mini::Layout::Full {
+            // The mini player's width says nothing about the full display:
+            // returning to it starts settled, not mid-switch.
+            self.compact_snap = true;
             shell::background(self, ui, screen, now);
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
@@ -3232,19 +3367,61 @@ impl eframe::App for App {
             ResponsiveTier::Wide
         };
         let compact = app_style.responsive_mobile && tier == ResponsiveTier::Compact;
-        titlebar::set_compact(&ctx, compact);
-        widgets::set_compact_touch_mode(&ctx, compact);
-        if !compact {
-            self.mobile_sheet = None;
-        }
-        let collapsed_t = if compact {
-            theme::anim_bool(&ctx, "mobile-nav-collapsed", self.mobile_nav_tracker.collapsed, 0.28).clamp(0.0, 1.0)
+        // The one transition value every tier-dependent layout reads (#18).
+        // Whatever flipped the tier — resize, the display-switch setting,
+        // a theme's threshold, zoom — goes through the same animation;
+        // reversing mid-way turns the value around where it stands.
+        let tier_id = egui::Id::unique("compact-tier");
+        if self.compact_snap || theme::anim_off() {
+            if compact != self.compact_dest && self.search_focused {
+                // Even snapped, the focus rides over to the destination's
+                // search input (or ends where that display has none).
+                self.search_tier_refocus = true;
+            }
+            ctx.animate_bool_with_time(tier_id, compact, 0.0);
+            self.compact_t = if compact { 1.0 } else { 0.0 };
+            self.compact_snap = false;
         } else {
-            0.0
-        };
+            if compact != self.compact_dest {
+                // The search box's focus and text ride over: the text is
+                // shared already, and the destination's input takes the
+                // focus once its structure is shown — not before, or the
+                // source input would consume the hand-over.
+                if self.search_focused {
+                    self.search_tier_refocus = true;
+                }
+                // Where Now Playing's artwork and title sit in the source
+                // display, for their flight to the destination's places.
+                // Reversing mid-flight starts from where the flight is.
+                let was_transitioning = self.tier_transitioning();
+                let new_progress = tier_progress(compact, self.compact_t);
+                nowplaying::capture_tier_flip(self, &ctx, new_progress, was_transitioning);
+            }
+            let raw = ctx.animate_bool_with_time(tier_id, compact, COMPACT_T_SECS * theme::speed());
+            self.compact_t = theme::ease_in_out(raw);
+        }
+        self.compact_dest = compact;
+        self.compact_shown = tier_shown_compact(compact, self.compact_t);
+        let compact_t = self.compact_t;
+        let tier_moving = self.tier_transitioning();
+        if tier_moving {
+            ctx.request_repaint();
+        }
+        titlebar::set_compact(&ctx, compact);
+        // Touch behaviour follows the structure on screen, so shelf arrows
+        // and drag scrolling switch with it, not ahead of it.
+        widgets::set_compact_touch_mode(&ctx, self.compact_shown);
+        // A mobile sheet is not cut off when Compact is left: it fades out
+        // in `mobile_sheet::show` and is dropped once the switch lands.
+        let collapsed_t = theme::anim_bool(&ctx, "mobile-nav-collapsed", self.mobile_nav_tracker.collapsed, 0.28).clamp(0.0, 1.0);
         let compact_bottom_h = shell::compact_bottom_reserve(self.current().is_some(), collapsed_t);
-        let overlay_bar = floating && app_style.sidebar_under_bar && !compact;
-        if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && !compact {
+        // The PC player bar's share of the switch: full at `compact_t` 0,
+        // slid down and faded out at 1. Drawn while any of it is left, so
+        // leaving Compact brings it back the same way.
+        let bar_tier_slide = (self.bar_height() + 24.0) * compact_t;
+        let bar_tier_fade = 1.0 - compact_t;
+        let overlay_bar = floating && app_style.sidebar_under_bar && compact_t < 0.999;
+        if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && compact_t < 0.999 {
             if overlay_bar {
                 // Skip `Panel::bottom("player")` so the left sidebar and page extend to
                 // `screen.bottom()` and the floating bar overlays both with frosted glass.
@@ -3286,16 +3463,27 @@ impl eframe::App for App {
                         }
                         match over_np {
                             Some(layer) => {
-                                let r = ui.max_rect();
+                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_tier_slide));
                                 let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                                bar.multiply_opacity(bar_tier_fade);
+                                if compact {
+                                    // The source display draws only: input is
+                                    // the destination mini bar's.
+                                    bar.visuals_mut().disabled_alpha = 1.0;
+                                    bar.disable();
+                                }
                                 bar.painter().add(frame.paint(r));
                                 bar_layer_state(&ctx, layer, r);
                                 shell::player_bar(self, &mut bar, now)
                             }
                             None => {
-                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide));
+                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
                                 let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                                bar.multiply_opacity(bar_fade);
+                                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                                if compact {
+                                    bar.visuals_mut().disabled_alpha = 1.0;
+                                    bar.disable();
+                                }
                                 shell::player_bar(self, &mut bar, now)
                             }
                         }
@@ -3311,11 +3499,11 @@ impl eframe::App for App {
             let mut side_w = 0.0;
             #[cfg(target_os = "macos")]
             let mut mac_side_info: Option<(f32, f32, f32)> = None;
-            if compact {
+            if compact_t >= 0.999 {
                 shell::sidebar_resize_settle(self, &ctx);
             } else {
                 use crate::preset::SidebarStyle;
-                let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
+                let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0) * bar_tier_fade;
                 // Clear over the top of a page, filling in as it scrolls.
                 let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
                 // The logo's row is 32 points tall.
@@ -3335,15 +3523,23 @@ impl eframe::App for App {
                         .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                         .inner_margin(egui::Margin::symmetric(12, 14)),
                 };
-                // As wide as it's drawn: the rail's width once collapsed.
+                // As wide as it's drawn: the rail's width once collapsed,
+                // narrowing to nothing as the smartphone display arrives
+                // (and growing back out of it on the way back), so the
+                // sidebar's items ride the panel edge instead of vanishing.
                 let full_side = shell::sidebar_w(self, &ctx);
                 let collapse = shell::sidebar_collapse(self, &ctx);
-                side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+                side_w = (full_side - (full_side - shell::rail_w(self)) * collapse) * bar_tier_fade;
                 let side = egui::Panel::left("nav").resizable(false)
                     .exact_size(side_w)
                     .frame(side_frame)
                     .show_separator_line(false)
                     .show(ui, |ui| {
+                        ui.multiply_opacity(bar_tier_fade);
+                        if compact {
+                            ui.visuals_mut().disabled_alpha = 1.0;
+                            ui.disable();
+                        }
                         if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                             // The cover's blur showing through the top of the sidebar, fading out.
                             let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
@@ -3355,7 +3551,7 @@ impl eframe::App for App {
                         shell::sidebar(self, ui)
                     });
                 // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-                if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                if !compact && compact_t < 0.01 && collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                     shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
                 } else {
                     shell::sidebar_resize_settle(self, &ctx);
@@ -3372,7 +3568,7 @@ impl eframe::App for App {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let bottom_reserve = if compact { compact_bottom_h } else { self.bar_height() };
+                let bottom_reserve = egui::lerp(self.bar_height()..=compact_bottom_h, compact_t);
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_reserve).max(120.0)));
                 self.queue_float = Some(r);
                 queue_left = r.left();
@@ -3404,19 +3600,23 @@ impl eframe::App for App {
             // past the sidebar's header row, short of the queue's, and no lower
             // than the top bar row (Compact's second row is not the header).
             let row_bottom = f32::from(titlebar::top_margin(14, 42.0))
-                + if compact { 42.0 } else { look.app.search_look.height.max(42.0) };
-            self.header_click_bounds = (if compact { screen.left() } else { screen.left() + side_w }, queue_left, screen.top() + row_bottom);
+                + if self.compact_shown { 42.0 } else { look.app.search_look.height.max(42.0) };
+            self.header_click_bounds = (screen.left() + side_w, queue_left, screen.top() + row_bottom);
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
-            let content_left = if compact { 14 } else { 28 };
+            // The page's left margin rides the switch between the two.
+            let content_left = egui::lerp(28.0..=14.0, compact_t).round() as i8;
             let content_top = titlebar::top_margin(14, 42.0);
             let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: content_left, right: 0, top: content_top, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
-                    let compact_bleed_page = compact && matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
+                    let compact_bleed_page = self.compact_shown && matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
                     let under_top = compact_bleed_page || (glass && app_style.glass.top_bar.is_some());
-                    let under_bar = compact || ((overlay_bar || (glass && app_style.glass.bar.is_some())) && floating_slot.is_some());
-                    let bottom_inset = if compact { compact_bottom_h } else { self.bar_height() };
+                    // Mid-switch the page runs under both bottom bars and
+                    // keeps its clearance by the interpolated inset, so the
+                    // content's bottom edge never jumps as they trade places.
+                    let under_bar = compact || tier_moving || ((overlay_bar || (glass && app_style.glass.bar.is_some())) && floating_slot.is_some());
+                    let bottom_inset = egui::lerp(self.bar_height()..=compact_bottom_h, compact_t);
                     // The page is one place in either arrangement, so where it's scrolled to (and
                     // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
@@ -3429,7 +3629,7 @@ impl eframe::App for App {
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
-                    let extra_top = if compact {
+                    let extra_top = if self.compact_shown {
                         let bar_r = egui::Rect::from_min_size(panel.min, egui::vec2(panel.width(), 42.0));
                         shell::compact_topbar_extra_h_for(self, &ctx, bar_r)
                     } else {
@@ -3443,7 +3643,7 @@ impl eframe::App for App {
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
                     pages::page(self, &mut page_ui, now);
-                    if compact && eff_np > 0.001 && !covered {
+                    if self.compact_shown && eff_np > 0.001 && !covered {
                         page_ui.painter().rect_filled(page_rect, 0.0, Color32::from_black_alpha((eff_np * 72.0).round() as u8));
                     }
                     if under_top {
@@ -3461,30 +3661,33 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
-        if compact && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
+        if compact_t > 0.001 && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);
-            let compact_slide = if hide_bar && eff_np > 0.001 { (compact_bottom_h + 24.0) * eff_np } else { 0.0 };
-            let chrome_interact = eff_np <= 0.001 && !self.settings_open && self.mobile_sheet.is_none();
-            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, collapsed_t, chrome_interact, bar_light != light);
+            // The bottom nav and mini bar rise into place as Compact
+            // arrives and sink away as it leaves; only the destination
+            // display's chrome takes input.
+            let tier_slide = (compact_bottom_h + 24.0) * (1.0 - compact_t);
+            let compact_slide = tier_slide + if hide_bar && eff_np > 0.001 { (compact_bottom_h + 24.0) * eff_np } else { 0.0 };
+            let chrome_fade = bar_fade * compact_t;
+            let chrome_interact = compact && eff_np <= 0.001 && !self.settings_open && self.mobile_sheet.is_none();
+            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, chrome_fade, collapsed_t, chrome_interact, bar_light != light);
             if self.current().is_some() {
-                shell::compact_mini_bar(self, &ctx, screen, now, compact_slide, bar_fade, collapsed_t, chrome_interact, bar_light != light);
+                shell::compact_mini_bar(self, &ctx, screen, now, compact_slide, chrome_fade, collapsed_t, chrome_interact, bar_light != light);
             }
             theme::set_mode(&ctx, pages);
         }
         if let Some(r) = floating_slot {
-            let shifted = r.translate(egui::vec2(0.0, bar_slide));
+            let shifted = r.translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
             if overlay_bar && over_np.is_none() {
                 let pages = theme::set_mode(&ctx, bar_light);
                 egui::Area::new(layers::floating_bar().id)
                     .order(layers::floating_bar().order)
                     .constrain(false)
                     .fixed_pos(shifted.min)
-                    .interactable(np <= 0.001)
+                    .interactable(np <= 0.001 && !compact)
                     .show(&ctx, |ui| {
                         ui.set_clip_rect(screen);
-                        if bar_fade < 1.0 {
-                            ui.multiply_opacity(bar_fade);
-                        }
+                        ui.multiply_opacity(bar_fade * bar_tier_fade);
                         if bar_light != light {
                             ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
@@ -3501,8 +3704,10 @@ impl eframe::App for App {
                 }
                 let mut bar = ui.new_child(builder);
                 bar.set_clip_rect(screen);
-                if bar_fade < 1.0 {
-                    bar.multiply_opacity(bar_fade);
+                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                if compact {
+                    bar.visuals_mut().disabled_alpha = 1.0;
+                    bar.disable();
                 }
                 let pages = theme::set_mode(&ctx, bar_light);
                 if bar_light != light {
@@ -3517,8 +3722,8 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen || compact { 0.0 } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar), compact);
+        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        pages::settings_sheet(self, &ctx, screen, under_bar, compact);
         if np > 0.001 {
             // Now playing's rank over the Compact chrome and floating bar is
             // asserted by `layers::apply` at the top of the frame.
@@ -4746,6 +4951,112 @@ mod pin_tests {
         assert!(!super::header_click_in_range(500.0, 49.0, bounds));
         // Compact has neither beside it.
         assert!(super::header_click_in_range(10.0, 20.0, (0.0, f32::INFINITY, 49.0)));
+    }
+
+    #[test]
+    fn tier_switch_shows_source_then_destination_and_reverses_in_place() {
+        use super::{tier_fade_through, tier_page_alpha, tier_progress, tier_shown_compact, TIER_SWITCH};
+        // Heading for Compact: PC structure until the switch point.
+        assert!(!tier_shown_compact(true, 0.0));
+        assert!(!tier_shown_compact(true, TIER_SWITCH - 0.01));
+        assert!(tier_shown_compact(true, TIER_SWITCH));
+        assert!(tier_shown_compact(true, 1.0));
+        // Heading back: Compact structure until the same point from the
+        // other side, so reversing at any value keeps what is on screen.
+        assert!(tier_shown_compact(false, 1.0));
+        assert!(tier_shown_compact(false, 1.0 - TIER_SWITCH + 0.01));
+        assert!(!tier_shown_compact(false, 1.0 - TIER_SWITCH));
+        assert!(!tier_shown_compact(false, 0.0));
+        for t in [0.0, 0.2, 0.44, 0.45, 0.46, 0.7, 1.0] {
+            // Progress mirrors with the destination.
+            assert!((tier_progress(true, t) + tier_progress(false, t) - 1.0).abs() < 1e-6);
+        }
+        // Fade-through: full at both ends, gone at the switch point.
+        assert_eq!(tier_fade_through(0.0), 1.0);
+        assert_eq!(tier_fade_through(TIER_SWITCH), 0.0);
+        assert_eq!(tier_fade_through(1.0), 1.0);
+        // The page dip never blanks.
+        assert_eq!(tier_page_alpha(0.0), 1.0);
+        assert_eq!(tier_page_alpha(TIER_SWITCH), 0.25);
+        assert_eq!(tier_page_alpha(1.0), 1.0);
+    }
+
+    #[test]
+    fn tier_lerp_rect_moves_both_corners() {
+        let a = egui::Rect::from_min_max(egui::pos2(0.0, 10.0), egui::pos2(100.0, 110.0));
+        let b = egui::Rect::from_min_max(egui::pos2(50.0, 0.0), egui::pos2(250.0, 60.0));
+        assert_eq!(super::tier_lerp_rect(a, b, 0.0), a);
+        assert_eq!(super::tier_lerp_rect(a, b, 1.0), b);
+        let mid = super::tier_lerp_rect(a, b, 0.5);
+        assert_eq!(mid.min, egui::pos2(25.0, 5.0));
+        assert_eq!(mid.max, egui::pos2(175.0, 85.0));
+    }
+
+    #[test]
+    fn tier_search_focus_hands_over_only_to_the_destination() {
+        use super::{tier_page_rise, tier_refocus_ready, tier_source_shown, TIER_SWITCH};
+        // PC -> Compact: the PC structure (source) may not take the focus;
+        // the Compact input may, once its structure is shown.
+        assert!(tier_source_shown(true, false, true));
+        assert!(!tier_refocus_ready(true, false));
+        assert!(tier_refocus_ready(true, true));
+        // Compact -> PC, the same the other way.
+        assert!(tier_source_shown(false, true, true));
+        assert!(!tier_refocus_ready(false, true));
+        assert!(tier_refocus_ready(false, false));
+        // Settled, neither side is a source.
+        assert!(!tier_source_shown(true, true, false));
+        assert!(!tier_source_shown(false, false, false));
+        // The page rise starts and ends at nothing, so a flip (progress 0)
+        // and a reversal (mirrored progress) never jump.
+        assert_eq!(tier_page_rise(0.0), 0.0);
+        assert!(tier_page_rise(1.0).abs() < 1e-6);
+        assert!((tier_page_rise(TIER_SWITCH) - 12.0 * (std::f32::consts::PI * TIER_SWITCH).sin()).abs() < 1e-6);
+        for p in [0.1, 0.3, 0.45, 0.7] {
+            assert!((tier_page_rise(p) - tier_page_rise(1.0 - p)).abs() < 1e-5);
+        }
+    }
+
+    /// The focus itself, both ways: a pending hand-over leaves the source
+    /// input focused until the destination structure is shown, then the
+    /// destination input holds egui's focus. Mirrors the two search inputs'
+    /// use of `tier_refocus_ready`.
+    #[test]
+    fn tier_search_focus_moves_between_inputs_both_ways() {
+        use super::tier_refocus_ready;
+        let ctx = egui::Context::default();
+        let pc_id = egui::Id::unique("tier-focus-pc-probe");
+        let compact_id = egui::Id::unique("tier-focus-compact-probe");
+        let mut text = String::from("ado");
+        let mut time = 0.0;
+        // One frame showing `shown_compact`'s input, heading for
+        // `dest_compact`, with a hand-over pending.
+        let mut frame = |dest_compact: bool, shown_compact: bool, text: &mut String| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let id = if shown_compact { compact_id } else { pc_id };
+                let edit = ui.add(egui::TextEdit::singleline(text).id(id));
+                if tier_refocus_ready(dest_compact, shown_compact) {
+                    edit.request_focus();
+                }
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        // PC -> Compact: source phase keeps focus off the Compact input
+        // (it is not shown yet); at the switch the Compact input takes it.
+        assert_eq!(frame(true, false, &mut text), None);
+        assert_eq!(frame(true, true, &mut text), Some(compact_id));
+        // Compact -> PC: the Compact input keeps focus through the source
+        // phase, then the PC box takes it at the switch.
+        assert_eq!(frame(false, true, &mut text), Some(compact_id));
+        assert_eq!(frame(false, false, &mut text), Some(pc_id));
     }
 
     #[test]

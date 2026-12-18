@@ -35,6 +35,138 @@ fn hero_target(ctx: &egui::Context) -> Option<(Rect, f32, u32)> {
     ctx.data(|d| d.get_temp::<(Rect, f32, u32)>(egui::Id::unique("np-art-hero-rect")))
 }
 
+/// Where the title sits, recorded by the integrated and Compact bodies so
+/// a display switch can fly it with the artwork (#18).
+fn set_title_rect(ctx: &egui::Context, rect: Rect) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-title-rect"), rect));
+}
+
+fn title_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("np-title-rect")))
+}
+
+/// Where Now Playing's artwork and title sat last frame, tagged with the
+/// conditions they belong to. Recorded fresh each frame the body draws
+/// them; a classic body records no title, and a stage that draws no
+/// artwork (Compact lyrics/drawer) records nothing, so stale rects from
+/// another track, tab, or display mode can never be flown.
+/// The conditions a recorded rect belongs to: same track, same display
+/// mode (integrated vs classic), same tabs.
+#[derive(Clone, PartialEq)]
+struct TierTag {
+    track_id: String,
+    integrated: bool,
+    np_tab: NpTab,
+    compact_np_tab: NpTab,
+}
+
+#[derive(Clone)]
+struct TierAnchors {
+    art: Rect,
+    radius: f32,
+    title: Option<Rect>,
+    tag: TierTag,
+}
+
+/// An artwork/title flight across a display switch (#18). `from_*` is
+/// where the current leg started, `cur_*` where the flying elements are
+/// now (so reversing mid-flight starts from there, not from the body's
+/// rect), and `mid_*` the shown structure's place at the switch point,
+/// where the second leg begins.
+#[derive(Clone)]
+struct TierFlight {
+    from_art: Rect,
+    from_radius: f32,
+    from_title: Option<Rect>,
+    cur_art: Rect,
+    cur_radius: f32,
+    cur_title: Option<Rect>,
+    mid_art: Option<Rect>,
+    mid_radius: f32,
+    mid_title: Option<Rect>,
+    leg_start: f32,
+    tag: TierTag,
+}
+
+impl TierTag {
+    fn new(app: &App, track_id: String) -> Self {
+        Self {
+            track_id,
+            integrated: app.look().now_playing.integrated_controls,
+            np_tab: app.np_tab,
+            compact_np_tab: app.compact_np_tab,
+        }
+    }
+}
+
+/// How far along its leg a flight is: the source leg ends at the switch
+/// point, the destination leg at the landing. A leg that starts at
+/// `leg_start` (a flip, or a reversal) is at 0 there, so the flying
+/// rect is exactly its starting rect and never jumps.
+fn tier_flight_leg(leg_start: f32, progress: f32, source: bool) -> f32 {
+    let end = if source { super::TIER_SWITCH } else { 1.0 };
+    if end <= leg_start {
+        return if progress >= end { 1.0 } else { 0.0 };
+    }
+    ((progress - leg_start) / (end - leg_start)).clamp(0.0, 1.0)
+}
+
+fn tier_flight_rect(from: Rect, to: Rect, leg_start: f32, progress: f32, source: bool) -> Rect {
+    super::tier_lerp_rect(from, to, tier_flight_leg(leg_start, progress, source))
+}
+
+/// The display just flipped: start the artwork/title flight from where
+/// they sit in the source display, or, reversing mid-flight, from where
+/// the flight itself currently is. Called before the destination body
+/// draws, so the recorded anchors are still the source's. Anything whose
+/// track, display mode, or tab no longer matches is dropped instead of
+/// flown.
+pub(super) fn capture_tier_flip(app: &App, ctx: &egui::Context, new_progress: f32, was_transitioning: bool) {
+    let track_id = app.current().map(|t| t.id.clone());
+    let valid_now = app.np_open && app.shown_video().is_none();
+    if was_transitioning {
+        if let Some(mut flight) = ctx.data(|d| d.get_temp::<TierFlight>(egui::Id::unique("np-tier-flight")))
+            && valid_now
+            && let Some(id) = &track_id
+            && flight.tag == TierTag::new(app, id.clone())
+        {
+            flight.from_art = flight.cur_art;
+            flight.from_radius = flight.cur_radius;
+            flight.from_title = flight.cur_title;
+            flight.mid_art = None;
+            flight.mid_title = None;
+            flight.leg_start = new_progress;
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-tier-flight"), flight));
+            return;
+        }
+        ctx.data_mut(|d| d.remove::<TierFlight>(egui::Id::unique("np-tier-flight")));
+        return;
+    }
+    let anchors = ctx.data(|d| d.get_temp::<TierAnchors>(egui::Id::unique("np-tier-anchors")));
+    if valid_now
+        && let Some(id) = track_id
+        && let Some(a) = anchors
+        && a.tag == TierTag::new(app, id.clone())
+    {
+        let flight = TierFlight {
+            from_art: a.art,
+            from_radius: a.radius,
+            from_title: a.title,
+            cur_art: a.art,
+            cur_radius: a.radius,
+            cur_title: a.title,
+            mid_art: None,
+            mid_radius: a.radius,
+            mid_title: None,
+            leg_start: new_progress,
+            tag: TierTag::new(app, id),
+        };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-tier-flight"), flight));
+    } else {
+        ctx.data_mut(|d| d.remove::<TierFlight>(egui::Id::unique("np-tier-flight")));
+    }
+}
+
 /// Current downward-swipe dismiss progress (`0.0` = open, `1.0` = dismissed) so `mod.rs`
 /// can reveal the underlying page and mini player bar in real time as the user drags down.
 pub fn swipe_dismiss_progress(ctx: &egui::Context, screen_h: f32) -> f32 {
@@ -466,6 +598,11 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     let dragging_close = st_phase == NpTransPhase::DraggingClose;
     if eff_t <= 0.001 && st_phase == NpTransPhase::Closed {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
+        // No artwork/title rects survive closing, to be flown stale later.
+        ctx.data_mut(|d| {
+            d.remove::<TierAnchors>(egui::Id::unique("np-tier-anchors"));
+            d.remove::<TierFlight>(egui::Id::unique("np-tier-flight"));
+        });
         super::np_gesture::reset(ctx);
         reset_idle_state(ctx);
         set_compact_sheet_target(ctx, 0.0);
@@ -506,10 +643,29 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         1.0
     };
     let content_rise = if hero_enabled { 28.0 * dismiss } else { 0.0 };
-    let compact_tier = app.responsive_tier() == super::ResponsiveTier::Compact;
+    let compact_tier = app.compact_dest();
+    // The structure on screen (#18): the source display's body fades
+    // through to the destination's at the switch point, while the
+    // artwork and title fly between their places. The source draws only.
+    let shown_compact = app.compact_shown();
+    let tier_source = app.tier_transitioning() && shown_compact != compact_tier;
+    let tier_alpha = super::tier_fade_through(app.tier_progress());
+    // The artwork/title rects are this frame's only: cleared here, set by
+    // whichever body draws them below. A body that draws no title
+    // (classic) or no artwork (Compact lyrics/drawer stage) leaves them
+    // absent, so nothing stale is recorded or flown.
+    ctx.data_mut(|d| {
+        d.remove::<(Rect, f32, u32)>(egui::Id::unique("np-art-hero-rect"));
+        d.remove::<Rect>(egui::Id::unique("np-title-rect"));
+    });
     // Its content, where it sits once the sheet is up: full height when fullscreen or when the
-    // player bar tucks away, otherwise above the bar.
-    let content_h = if app.fullscreen || hide_bar || compact_tier { screen.height() } else { screen.height() - app.bar_height() };
+    // player bar tucks away, otherwise above the bar — riding the switch
+    // between the two heights while the display changes.
+    let content_h = if app.fullscreen || hide_bar {
+        screen.height()
+    } else {
+        egui::lerp((screen.height() - app.bar_height())..=screen.height(), app.compact_t())
+    };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     egui::Area::new(layer().id)
         .order(layer().order)
@@ -558,7 +714,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             let use_compact_np = look.now_playing.integrated_controls
                 && app.shown_video().is_none()
-                && (compact_tier || portrait_layout(ui.ctx(), rect));
+                && (shown_compact || portrait_layout(ui.ctx(), rect));
             let integrated = look.now_playing.integrated_controls && app.shown_video().is_none() && !use_compact_np;
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
             let area = if integrated || use_compact_np { rect } else { rect.shrink2(vec2(pad_x, pad_y)) };
@@ -567,21 +723,33 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             let mut gesture_zones: Option<super::np_gesture::GestureZones> = None;
             if integrated {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                child.multiply_opacity(tier_alpha);
+                if tier_source {
+                    child.visuals_mut().disabled_alpha = 1.0;
+                    child.disable();
+                }
                 gesture_zones = integrated_body(app, &mut child, now, hero_active, content_fade, content_rise, art_dx, art_alpha, sheet_id);
             } else if use_compact_np {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                child.multiply_opacity(tier_alpha);
+                if tier_source {
+                    child.visuals_mut().disabled_alpha = 1.0;
+                    child.disable();
+                }
                 gesture_zones = compact_integrated_body(app, &mut child, now, hero_active, content_fade, content_rise, art_dx, art_alpha, sheet_id);
             } else {
                 ctx.data_mut(|d| d.remove::<Rect>(egui::Id::unique("np-handle-rect")));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-                if content_fade < 1.0 {
-                    child.multiply_opacity(content_fade);
+                child.multiply_opacity(content_fade * tier_alpha);
+                if tier_source {
+                    child.visuals_mut().disabled_alpha = 1.0;
+                    child.disable();
                 }
                 body(app, &mut child, now, hero_active);
             }
             // Exclusive swipe dispatch: when `cursor_swipe` is enabled, `np_gesture` handles
             // both mouse and touch (never calling `bar_swipe`); otherwise keep `bar_swipe`.
-            if gesture_ready {
+            if gesture_ready && !tier_source {
                 if cursor_swipe {
                     let mut zones = gesture_zones.unwrap_or(super::np_gesture::GestureZones {
                         sheet_rect: rect,
@@ -613,13 +781,106 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 }
             }
         });
+    // This frame's artwork/title anchors, tagged for a possible flip.
+    // Only while fully open on a still picture; otherwise none, and any
+    // flight in progress is invalidated below rather than flown stale.
+    let anchors_valid = open && eff_t >= 0.92 && video_only.is_none() && app.shown_video().is_none() && !hero_active;
+    if anchors_valid
+        && let Some(track) = app.current()
+        && let Some((art, radius, _)) = hero_target(ctx)
+    {
+        let anchors = TierAnchors {
+            art,
+            radius,
+            title: title_rect(ctx),
+            tag: TierTag::new(app, track.id.clone()),
+        };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-tier-anchors"), anchors));
+    } else {
+        ctx.data_mut(|d| d.remove::<TierAnchors>(egui::Id::unique("np-tier-anchors")));
+    }
     // Controls-only mini bar (reusing `player_bar_mode(..., BarMode::NpOverlay)`):
-    // Desktop Now Playing ONLY (`!compact_tier`); never shown in Compact (mobile) Now Playing even when pinned.
-    if !compact_tier && video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 && st_phase == NpTransPhase::Open {
-        let (mb_a, mb_rect) = super::shell::np_mini_bar(app, ctx, screen, now, eff_t);
+    // Desktop Now Playing ONLY; never in settled Compact Now Playing even
+    // when pinned. Mid-switch it fades with the PC structure and, while
+    // that structure is the source, takes no input; heading back to PC it
+    // is called with fade 0 through the Compact source phase so its
+    // reveal state is ready to fade in from the switch point.
+    if (!shown_compact || app.tier_transitioning()) && video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 && st_phase == NpTransPhase::Open {
+        let tier_fade = if shown_compact { 0.0 } else { tier_alpha };
+        let (mb_a, mb_rect) = super::shell::np_mini_bar(app, ctx, screen, now, eff_t, tier_fade, !tier_source);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), (mb_a, mb_rect)));
     } else {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), (0.0f32, Rect::NOTHING)));
+    }
+    // The artwork and title flying between the two displays' places
+    // while the rest of the body fades through (#18). Two legs meeting at
+    // the switch point: to the shown structure's current place, then on
+    // to the destination's, so the target's jump at the switch does not
+    // jump the flight. Reversing mid-flight rebases the leg at the
+    // flight's current rect (see `capture_tier_flip`).
+    let mut flight_drawn = false;
+    if app.tier_transitioning()
+        && anchors_valid
+        && let Some(track) = app.current().cloned()
+        && let Some(mut flight) = ctx.data(|d| d.get_temp::<TierFlight>(egui::Id::unique("np-tier-flight")))
+        && flight.tag == TierTag::new(app, track.id.clone())
+        && let Some((to_art, to_r, _)) = hero_target(ctx)
+    {
+        let p = app.tier_progress();
+        if tier_source {
+            flight.mid_art = Some(to_art);
+            flight.mid_radius = to_r;
+            flight.mid_title = title_rect(ctx);
+        } else if flight.leg_start < super::TIER_SWITCH {
+            // Entering the destination leg: start it where the source leg
+            // landed, at the switch point.
+            if let Some(mid) = flight.mid_art {
+                flight.from_art = mid;
+                flight.from_radius = flight.mid_radius;
+                flight.from_title = flight.mid_title;
+            }
+            flight.leg_start = super::TIER_SWITCH;
+        }
+        let leg = tier_flight_leg(flight.leg_start, p, tier_source);
+        let cur = tier_flight_rect(flight.from_art, to_art, flight.leg_start, p, tier_source);
+        let radius = egui::lerp(flight.from_radius..=to_r, leg);
+        // No title flight unless both bodies record a title: classic
+        // records none, so no stale integrated title can appear there.
+        let title_cur = match (flight.from_title, title_rect(ctx)) {
+            (Some(a), Some(b)) => Some(super::tier_lerp_rect(a, b, leg)),
+            _ => None,
+        };
+        flight.cur_art = cur;
+        flight.cur_radius = radius;
+        flight.cur_title = title_cur;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-tier-flight"), flight));
+        // The flying pair's alpha complements the body's fade-through, so
+        // where they overlap at either end they sum to one image instead
+        // of doubling, and the flight alone carries the middle.
+        let fly_alpha = 1.0 - tier_alpha;
+        if fly_alpha > 0.02 {
+            let fly_layer = super::layers::hero_cover();
+            egui::Area::new(fly_layer.id)
+                .order(fly_layer.order)
+                .fixed_pos(screen.min)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    ui.set_clip_rect(screen);
+                    ui.multiply_opacity(fly_alpha);
+                    widgets::paint_cover_px(ui, cur, &track.thumbs, radius, 1.0, 256);
+                    if let Some(title_cur) = title_cur.filter(|r| r.is_positive()) {
+                        let size = (title_cur.height() * 0.82).clamp(12.0, 30.0);
+                        let g = widgets::galley_wrapped(ui, &track.title, theme::bold(size), Color32::WHITE, title_cur.width().max(60.0), 2);
+                        ui.painter().galley(title_cur.min, g, Color32::WHITE);
+                    }
+                });
+        }
+        flight_drawn = true;
+    }
+    if !flight_drawn {
+        // Landed, or invalid (track/mode/tab/video changed, stage without
+        // artwork): drop it so it can never fly stale on a later flip.
+        ctx.data_mut(|d| d.remove::<TierFlight>(egui::Id::unique("np-tier-flight")));
     }
     // Shared-element hero thumbnail flying between the mini player bar and Now playing.
     // On dismiss (swipe down or close button), uses Kotone mobile's 2-stage FLIP curve:
@@ -1931,6 +2192,7 @@ fn integrated_body(
         // 1. Title, left-aligned at the controls' left edge (slides to art.left() as idle_t -> 1.0).
         let title_g = widgets::galley_wrapped(&cui, &track.title, title_font, Color32::WHITE, geom.title_max_w, 2);
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
+        set_title_rect(cui.ctx(), Rect::from_min_size(title_pos, title_g.size()));
         cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
 
         // Add to playlist + Download + Heart buttons, as in Compact: fade out
@@ -3015,6 +3277,7 @@ fn compact_integrated_body(
 
         // Left-aligned mobile track title (exact pre-measured galley — zero wrap discrepancy!).
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
+        set_title_rect(cui.ctx(), Rect::from_min_size(pos2(title_x, lay.title_y + dy), title_g.size()));
         cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
 
         // Title row right actions: [Add to Playlist] [Download] [Heart] (`COMPACT_RIGHT_ICONS_W = 112pt`).
@@ -5922,6 +6185,48 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    /// Reversing mid-flight starts the new leg at the flying rect itself:
+    /// the position at the reversal instant is unchanged, in both legs.
+    #[test]
+    fn tier_flight_reversal_keeps_the_flying_position() {
+        use egui::{pos2, vec2};
+        let pc = egui::Rect::from_min_size(pos2(100.0, 80.0), vec2(300.0, 300.0));
+        let compact = egui::Rect::from_min_size(pos2(40.0, 120.0), vec2(340.0, 340.0));
+        // Destination leg, progress 0.7 heading for Compact, then reversed:
+        // new progress 0.3, source phase, leg rebased at the flying rect.
+        let mid = egui::Rect::from_min_size(pos2(70.0, 100.0), vec2(320.0, 320.0));
+        let flying = super::tier_flight_rect(mid, compact, super::super::TIER_SWITCH, 0.7, false);
+        let after = super::tier_flight_rect(flying, compact, 0.3, 0.3, true);
+        assert_eq!(after, flying);
+        // And it lands on the shown structure's rect at the switch point.
+        assert_eq!(super::tier_flight_rect(flying, compact, 0.3, super::super::TIER_SWITCH, true), compact);
+        // Source leg, progress 0.2 heading for Compact, then reversed:
+        // new progress 0.8, destination phase straight away.
+        let pc_now = egui::Rect::from_min_size(pos2(90.0, 80.0), vec2(290.0, 290.0));
+        let flying = super::tier_flight_rect(pc, pc_now, 0.0, 0.2, true);
+        let after = super::tier_flight_rect(flying, pc_now, 0.8, 0.8, false);
+        assert_eq!(after, flying);
+        assert_eq!(super::tier_flight_rect(flying, pc_now, 0.8, 1.0, false), pc_now);
+        // A fresh leg is at its start rect, a finished leg at its target.
+        assert_eq!(super::tier_flight_leg(0.0, 0.0, true), 0.0);
+        assert_eq!(super::tier_flight_leg(0.0, super::super::TIER_SWITCH, true), 1.0);
+        assert_eq!(super::tier_flight_leg(super::super::TIER_SWITCH, 1.0, false), 1.0);
+    }
+
+    /// A flight/anchor tag only matches the same track, display mode, and
+    /// tabs; anything else is dropped rather than flown.
+    #[test]
+    fn tier_flight_tag_rejects_other_track_mode_and_tab() {
+        use super::super::NpTab;
+        let tag = super::TierTag { track_id: "a".into(), integrated: true, np_tab: NpTab::Art, compact_np_tab: NpTab::Art };
+        assert!(tag == tag.clone());
+        assert!(tag != super::TierTag { track_id: "b".into(), ..tag.clone() });
+        // Classic (not integrated) never matches an integrated recording.
+        assert!(tag != super::TierTag { integrated: false, ..tag.clone() });
+        assert!(tag != super::TierTag { np_tab: NpTab::Lyrics, ..tag.clone() });
+        assert!(tag != super::TierTag { compact_np_tab: NpTab::Lyrics, ..tag.clone() });
+    }
+
     #[test]
     fn quality_pill_keeps_clear_of_the_song_video_switch() {
         use egui::{Rect, pos2, vec2};
