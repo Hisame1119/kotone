@@ -383,6 +383,54 @@
   "playerLyricsTransliteration": "読み・ローマ字",
   "playerLyricsLowPower": "省電力モード",
   "playerLyricsRetry": "歌詞を再取得",
+  "playerLyricsVoteUnavailable": "Unison 歌詞でのみ投票できます",
+  "playerLyricsVoteScore": "スコア {score}",
+  "@playerLyricsVoteScore": {
+    "placeholders": {
+      "score": { "type": "int" }
+    }
+  },
+  "playerLyricsReport": "問題を報告",
+  "playerLyricsReported": "報告済み",
+  "playerLyricsTrackSection": "この曲",
+  "playerLyricsTrackOffsetTitle": "この曲のタイミング調整",
+  "playerLyricsOffsetSummary": "全体 {global} ms ＋ この曲 {track} ms ＝ 合計 {total} ms",
+  "@playerLyricsOffsetSummary": {
+    "placeholders": {
+      "global": { "type": "String" },
+      "track": { "type": "String" },
+      "total": { "type": "String" }
+    }
+  },
+  "playerLyricsSourceDetail": "取得元: {source} ({sync})",
+  "@playerLyricsSourceDetail": {
+    "placeholders": {
+      "source": { "type": "String" },
+      "sync": { "type": "String" }
+    }
+  },
+  "playerLyricsFromCache": "端末キャッシュ",
+  "playerLyricsFromOnline": "オンライン取得",
+  "playerLyricsEmbeddedTranslationNone": "内蔵対訳: なし",
+  "playerLyricsEmbeddedTranslationAvailable": "内蔵対訳: あり",
+  "playerLyricsEmbeddedTranslationLanguages": "内蔵対訳: あり ({languages})",
+  "@playerLyricsEmbeddedTranslationLanguages": {
+    "placeholders": {
+      "languages": { "type": "String" }
+    }
+  },
+  "playerLyricsConfidence": "一致度: {confidence}",
+  "@playerLyricsConfidence": {
+    "placeholders": {
+      "confidence": { "type": "String" }
+    }
+  },
+  "playerLyricsAttemptedProviders": "試行経路: {providers}",
+  "@playerLyricsAttemptedProviders": {
+    "placeholders": {
+      "providers": { "type": "String" }
+    }
+  },
 
   "menuPlayNow": "今すぐ再生",
   "menuPlayNext": "次に再生",

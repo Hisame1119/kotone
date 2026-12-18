@@ -495,10 +495,8 @@ void main() {
 
   group('UI integration', () {
     testWidgets(
-      'UnisonAttributionFooter triggers vote, report, and request callbacks',
+      'UnisonAttributionFooter shows score and triggers report and request callbacks',
       (tester) async {
-        var upTapped = 0;
-        var downTapped = 0;
         var reportTapped = 0;
         var requestTapped = 0;
 
@@ -517,9 +515,6 @@ void main() {
                       unisonScore: 12,
                     ),
                     score: 12,
-                    userVote: 1,
-                    onVoteUp: () => upTapped++,
-                    onVoteDown: () => downTapped++,
                     onReport: () => reportTapped++,
                   ),
                   UnisonAttributionFooter(
@@ -537,15 +532,13 @@ void main() {
           ),
         );
 
-        expect(find.text('高評価 (12)'), findsOneWidget);
-        await tester.tap(find.byKey(const Key('footer_unison_upvote_btn')));
-        await tester.tap(find.byKey(const Key('footer_unison_downvote_btn')));
+        // 投票ボタンはヘッダーへ移り、フッターはスコアと報告のみ。
+        expect(find.text('スコア 12'), findsOneWidget);
+        expect(find.byKey(const Key('footer_unison_score')), findsOneWidget);
         await tester.tap(find.byKey(const Key('footer_unison_report_btn')));
         await tester.tap(find.byKey(const Key('footer_unison_request_btn')));
         await tester.pump();
 
-        expect(upTapped, 1);
-        expect(downTapped, 1);
         expect(reportTapped, 1);
         expect(requestTapped, 1);
       },
@@ -575,8 +568,6 @@ void main() {
                       unisonScore: 1234,
                     ),
                     score: 1234,
-                    onVoteUp: () {},
-                    onVoteDown: () {},
                     onReport: () {},
                   ),
                   UnisonAttributionFooter(

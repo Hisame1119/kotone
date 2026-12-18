@@ -1,22 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../l10n/app_l10n.dart';
 import '../../domain/lyrics_models.dart';
 
-/// 歌詞リスト末尾に表示するプロバイダ帰属・Unison Community License クレジット・投票/リクエストフッター。
+/// 歌詞リスト末尾に表示するプロバイダ帰属・Unison Community License クレジット・
+/// スコア/報告/リクエストフッター。投票ボタンは歌詞ヘッダーに置く。
 class UnisonAttributionFooter extends StatefulWidget {
   const UnisonAttributionFooter({
     super.key,
     required this.source,
     this.attribution,
     this.confidence,
-    this.userVote,
     this.score,
-    this.voteCount,
-    this.isVoting = false,
     this.hasReported = false,
-    this.onVoteUp,
-    this.onVoteDown,
     this.onReport,
     this.canRequestLyrics = false,
     this.isRequestingLyrics = false,
@@ -28,13 +25,8 @@ class UnisonAttributionFooter extends StatefulWidget {
   final LyricsProviderType source;
   final LyricsAttribution? attribution;
   final String? confidence;
-  final int? userVote;
   final int? score;
-  final int? voteCount;
-  final bool isVoting;
   final bool hasReported;
-  final VoidCallback? onVoteUp;
-  final VoidCallback? onVoteDown;
   final VoidCallback? onReport;
   final bool canRequestLyrics;
   final bool isRequestingLyrics;
@@ -71,9 +63,9 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
     final isUnisonWithId =
         widget.source == LyricsProviderType.unison &&
         attr?.unisonLyricsId != null;
-    final showVoteActions =
-        isUnisonWithId &&
-        (widget.onVoteUp != null || widget.onVoteDown != null);
+    // 投票はヘッダーへ移したため、フッターはスコアと報告のみ。
+    final showScoreAndReport =
+        isUnisonWithId && (widget.score != null || widget.onReport != null);
     final showRequestAction =
         widget.source != LyricsProviderType.unison &&
         widget.canRequestLyrics &&
@@ -85,7 +77,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
         onEnter: (_) => setState(() => _isHovered = true),
         onExit: (_) => setState(() => _isHovered = false),
         child: AnimatedOpacity(
-          opacity: (_isHovered || showVoteActions || showRequestAction)
+          opacity: (_isHovered || showScoreAndReport || showRequestAction)
               ? 0.96
               : 0.65,
           duration: const Duration(milliseconds: 200),
@@ -243,7 +235,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                       ),
                     ),
                   ],
-                  if (showVoteActions) ...[
+                  if (showScoreAndReport) ...[
                     const SizedBox(height: 10),
                     Padding(
                       padding: const EdgeInsets.only(left: 24),
@@ -252,35 +244,26 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          _FooterActionChip(
-                            buttonKey: const Key('footer_unison_upvote_btn'),
-                            icon: widget.userVote == 1
-                                ? Icons.thumb_up_rounded
-                                : Icons.thumb_up_outlined,
-                            label: widget.score != null
-                                ? '高評価 (${widget.score})'
-                                : '高評価',
-                            active: widget.userVote == 1,
-                            activeColor: const Color(0xFF4ADE80),
-                            onTap: widget.isVoting ? null : widget.onVoteUp,
-                          ),
-                          _FooterActionChip(
-                            buttonKey: const Key('footer_unison_downvote_btn'),
-                            icon: widget.userVote == -1
-                                ? Icons.thumb_down_rounded
-                                : Icons.thumb_down_outlined,
-                            label: '低評価',
-                            active: widget.userVote == -1,
-                            activeColor: const Color(0xFFF87171),
-                            onTap: widget.isVoting ? null : widget.onVoteDown,
-                          ),
+                          if (widget.score != null)
+                            _FooterActionChip(
+                              buttonKey: const Key('footer_unison_score'),
+                              icon: Icons.thumb_up_outlined,
+                              label: context.l10n.playerLyricsVoteScore(
+                                widget.score!,
+                              ),
+                              active: false,
+                              activeColor: const Color(0xFF4ADE80),
+                              onTap: null,
+                            ),
                           if (widget.onReport != null)
                             _FooterActionChip(
                               buttonKey: const Key('footer_unison_report_btn'),
                               icon: widget.hasReported
                                   ? Icons.flag_rounded
                                   : Icons.flag_outlined,
-                              label: widget.hasReported ? '報告済み' : '問題を報告',
+                              label: widget.hasReported
+                                  ? context.l10n.playerLyricsReported
+                                  : context.l10n.playerLyricsReport,
                               active: widget.hasReported,
                               activeColor: const Color(0xFFFBBF24),
                               onTap: widget.hasReported
