@@ -490,7 +490,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// 全展開へ開いてから表示する。歌詞⇔キューの遷移はページ送りで直通。
   void _selectDrawerTab(int tabIndex) {
     final clamped = tabIndex.clamp(_pageLyrics, _pageRelated);
-    if (clamped == _pageLyrics && _drawerController.value < 0.75) {
+    if (clamped == _pageLyrics && _drawerController.value < 0.99) {
       _openDrawer(clamped, targetStage: _drawerFull);
       return;
     }
@@ -684,7 +684,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       key: const Key('queue_sheet_pageview'),
       controller: _drawerPageController,
       physics: _DrawerPagePhysics(
-        lockLyrics: v < 0.75 && _drawerTabIndex != _pageLyrics,
+        lockLyrics: v < 0.99 && _drawerTabIndex != _pageLyrics,
       ),
       onPageChanged: (idx) {
         if (_isSyncingDrawerPage) return;

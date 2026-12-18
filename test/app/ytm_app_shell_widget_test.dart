@@ -3694,7 +3694,12 @@ void main() {
 
       // 半分のまま右へ送っても歌詞ページへは行けず、キューに留まる
       // （PageView は画面下へはみ出すため見えている位置から送る）
-      await tester.dragFrom(const Offset(195, 700), const Offset(280, 0));
+      await tester.timedDragFrom(
+        const Offset(195, 700),
+        const Offset(280, 0),
+        const Duration(milliseconds: 100),
+        frequency: 60,
+      );
       await _pumpFrames(tester, count: 12);
       expect(find.byType(LyricsView), findsNothing);
       expect(find.text('Dawn Horizon'), findsWidgets);
@@ -3705,6 +3710,46 @@ void main() {
       expect(find.text('関連ピックアップ'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'lyrics swipe during snap back to half does not show lyrics at half',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 12);
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_queue_btn')),
+          const Offset(0, -320),
+          900,
+        );
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
+
+        // Drag down a little so the sheet sits between half and full
+        // (the range that used to leave lyrics shown at half), then tap
+        // toward lyrics while it snaps back toward half.
+        await tester.timedDragFrom(
+          tester.getCenter(find.byKey(const Key('drawer_tab_queue_btn'))),
+          const Offset(0, 60),
+          const Duration(milliseconds: 100),
+          frequency: 60,
+        );
+        final swipe = await tester.startGesture(const Offset(195, 700));
+        await swipe.moveBy(const Offset(280, 0));
+        await swipe.up();
+        await _pumpFrames(tester, count: 24);
+        expect(find.byType(LyricsView), findsNothing);
+        expect(
+          find.byKey(const Key('queue_half_artwork_hero')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'wide queue lyrics tab opens transparent lyrics page in sheet',
