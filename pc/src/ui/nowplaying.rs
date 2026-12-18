@@ -2138,6 +2138,79 @@ fn unison_footer(app: &mut App, ui: &mut Ui, track: Option<&crate::model::Track>
     }
 }
 
+/// Gaps in the no-lyrics empty block (#35): message ->14-> search
+/// ->8-> supplement (when present) ->8-> request chip; without a
+/// supplement the search-to-chip gap is 16. Returns
+/// (after_search, after_supplement).
+fn empty_block_gaps(has_supplement: bool, has_chip: bool) -> (f32, f32) {
+    match (has_supplement, has_chip) {
+        (true, true) => (8.0, 8.0),
+        (true, false) => (8.0, 0.0),
+        (false, true) => (16.0, 0.0),
+        (false, false) => (0.0, 0.0),
+    }
+}
+
+/// Left edge that centres an item of `item_w` in `container`.
+fn centered_left(container: Rect, item_w: f32) -> f32 {
+    container.center().x - item_w / 2.0
+}
+
+/// The no-lyrics request chip and its supplement line, centred on the
+/// same centre line as the message and search button (#35). Only the
+/// empty state uses this; the lyrics-present footer is unchanged.
+fn unison_empty_footer(app: &mut App, ui: &mut Ui, track: Option<&crate::model::Track>) {
+    let foot = footer_snapshot(app, ui.ctx(), track, None);
+    let dim = |a: u8| Color32::from_white_alpha(a);
+    let supplement = foot.blocked_line().map(|s| s.to_owned());
+    let chips = foot.chips();
+    let (after_search, after_supplement) = empty_block_gaps(supplement.is_some(), !chips.is_empty());
+    if after_search > 0.0 {
+        ui.add_space(after_search);
+    }
+    if let Some(line) = &supplement {
+        ui.label(egui::RichText::new(line).font(theme::regular(11.5)).color(dim(205)));
+        if after_supplement > 0.0 {
+            ui.add_space(after_supplement);
+        }
+    }
+    let mut action = None;
+    for chip in &chips {
+        let fg = if chip.active { chip.active_col } else { dim(215) };
+        let fg = if chip.disabled { fg.gamma_multiply(0.55) } else { fg };
+        let bg = if chip.active { chip.active_col.gamma_multiply(0.18) } else { dim(20) };
+        let bd = if chip.active { chip.active_col.gamma_multiply(0.50) } else { dim(40) };
+        let g = ui.painter().layout_no_wrap(chip.label.clone(), theme::semibold(11.5), fg);
+        let size = vec2(14.0 + 6.0 + g.size().x + 20.0, karaoke::FOOTER_CHIP_H);
+        // Centre on the panel's centre line, whatever the chip state.
+        let avail = ui.available_rect_before_wrap();
+        let left = centered_left(avail, size.x);
+        let r = Rect::from_min_size(pos2(left, avail.top()), size);
+        let resp = ui.interact(r, ui.scope_id().with(("empty-chip", &chip.label)), if chip.disabled { Sense::hover() } else { Sense::click() });
+        let resp = named(resp, &chip.label);
+        let resp = if chip.disabled {
+            match foot.blocked_line() {
+                Some(tip) => resp.on_hover_text(tip),
+                None => resp,
+            }
+        } else {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        };
+        let h = if chip.disabled { 0.0 } else { theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14) };
+        ui.painter().rect_filled(r, 14.0, if h > 0.0 { bg.gamma_multiply(1.0 + 0.35 * h) } else { bg });
+        ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, bd), egui::StrokeKind::Inside);
+        super::vector::lucide(ui, chip.icon, pos2(r.left() + 16.0, r.center().y), 13.0, fg);
+        ui.painter().galley(pos2(r.left() + 27.0, r.center().y - g.size().y / 2.0), g, fg);
+        ui.allocate_exact_size(vec2(avail.width(), size.y), Sense::hover());
+        if !chip.disabled && resp.clicked() {
+            action = Some(chip.action);
+        }
+    }
+    if let Some(action) = action {
+        run_footer_action(app, ui.ctx(), track, None, action);
+    }
+}
+
 /// Modal dialog for reporting an issue with Unison lyrics (5 standard Unison reason codes + optional details).
 pub(super) fn unison_report_modal(app: &mut App, ctx: &egui::Context) {
     let Some((lyrics_id, mut reason, mut details)) = app.unison_report.clone() else { return };
@@ -2771,7 +2844,7 @@ fn integrated_body(
             rui.set_clip_rect(panel_r.intersect(ui.clip_rect()));
             rui.multiply_opacity(content_fade * vis * glide);
             match tab {
-                NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, false),
+                NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, false, true),
                 NpTab::Related => super::related::panel(app, &mut rui, now),
                 NpTab::Comments => super::comments::panel(app, &mut rui),
                 _ => super::shell::queue_list(app, &mut rui, "np"),
@@ -3491,7 +3564,7 @@ fn compact_integrated_body(
         }
         ui.ctx().data_mut(|d| d.insert_temp(prev_id, (active_tab, track.id.clone())));
         let draw_panel = |app: &mut App, ui: &mut Ui, tab: NpTab, rect: Rect| match tab {
-            NpTab::Lyrics => lyrics_panel(app, ui, rect, now, false),
+            NpTab::Lyrics => lyrics_panel(app, ui, rect, now, false, true),
             NpTab::Related => super::related::panel(app, ui, now),
             NpTab::Comments => super::comments::panel(app, ui),
             _ => {
@@ -4421,7 +4494,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let r = Rect::from_min_max(pos2(split, content.top()), content.max);
             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
             rui.set_clip_rect(r.intersect(ui.clip_rect()));
-            lyrics_panel(app, &mut rui, r, now, false);
+            lyrics_panel(app, &mut rui, r, now, false, false);
         } else {
             video_stage(app, ui, content, video);
         }
@@ -4580,7 +4653,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.set_clip_rect(clip);
         rui.multiply_opacity(panel_vis * vis);
         match tab {
-            NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
+            NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered, false),
             NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
             _ => super::shell::queue_list(app, &mut rui, "np"),
@@ -5969,7 +6042,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
 
 // ------------------------------------------------------------------ lyrics
 
-fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool) {
+fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool, empty_centered: bool) {
     // Lent out for the frame rather than cloned (the drawing needs `app` mutably).
     let Some((id, set)) = app.lyrics.take() else {
         ui.add_space(rect.height() * 0.35);
@@ -6002,9 +6075,13 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
             if widgets::pill(ui, crate::tr!("player-search-lyrics"), Some(icon::SEARCH), false).clicked() {
                 open_search = true;
             }
-            ui.add_space(16.0);
             let track_cur = app.current().cloned();
-            unison_footer(app, ui, track_cur.as_ref(), None);
+            if empty_centered {
+                unison_empty_footer(app, ui, track_cur.as_ref());
+            } else {
+                ui.add_space(16.0);
+                unison_footer(app, ui, track_cur.as_ref(), None);
+            }
         });
     }
     app.lyrics = Some((id, set));
@@ -6977,6 +7054,19 @@ mod tests {
             wake = s.step(super::IdleInput { force_idle: false, idle_secs: 3.0, playing: true, pointer_moved: true, ..base(t + 0.08 + i as f64 * 0.02) });
         }
         assert_eq!(wake.idle_t, 0.0);
+    }
+
+    #[test]
+    fn empty_block_gaps_and_centring() {
+        assert_eq!(super::empty_block_gaps(true, true), (8.0, 8.0));
+        assert_eq!(super::empty_block_gaps(false, true), (16.0, 0.0));
+        assert_eq!(super::empty_block_gaps(true, false), (8.0, 0.0));
+        assert_eq!(super::empty_block_gaps(false, false), (0.0, 0.0));
+        let panel = egui::Rect::from_min_size(egui::pos2(100.0, 0.0), egui::vec2(400.0, 600.0));
+        for w in [80.0, 200.0, 333.0] {
+            let left = super::centered_left(panel, w);
+            assert!((left + w / 2.0 - panel.center().x).abs() < 0.01);
+        }
     }
 
     #[test]
