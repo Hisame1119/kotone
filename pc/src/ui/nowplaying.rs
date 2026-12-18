@@ -381,6 +381,74 @@ pub(super) fn transition_progress(ctx: &egui::Context, want_open: bool, dur_secs
     (st.progress, moving)
 }
 
+// ------------------------------------------------------------------ title roll (marquee, #33)
+
+/// Whether the title should roll: starts when it overflows the view by
+/// more than 4pt, stops when it fits with 4pt to spare, and keeps its
+/// state in between so the boundary never flickers.
+fn marquee_rolling(title_w: f32, view_w: f32, was_rolling: bool) -> bool {
+    if title_w > view_w + 4.0 {
+        true
+    } else if title_w <= view_w - 4.0 {
+        false
+    } else {
+        was_rolling
+    }
+}
+
+/// Roll offset at `elapsed` seconds since the roll (re)started: 1.2s
+/// stopped at the head, then 28pt/s, repeating every title width plus
+/// the 48pt gap. `speed` is the animation-speed factor.
+fn marquee_offset(elapsed: f64, title_w: f32, speed: f32) -> f32 {
+    if elapsed < 1.2 || title_w <= 0.0 {
+        return 0.0;
+    }
+    let cycle = title_w + 48.0;
+    (((elapsed - 1.2) * 28.0 * f64::from(speed.max(0.01))) % f64::from(cycle)) as f32
+}
+
+#[derive(Clone, Debug)]
+struct MarqueeState {
+    track_id: String,
+    start: f64,
+    rolling: bool,
+}
+
+/// Paint the main-player title in `rect` as one line, rolling forever
+/// when it overflows (#33). Returns false when animation is off, so
+/// the caller falls back to the wrapped title. The phase survives
+/// width/font changes; a song change or a fresh roll restarts at the
+/// head stop.
+#[allow(clippy::too_many_arguments)]
+fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str) -> bool {
+    if theme::anim_off() {
+        return false;
+    }
+    let g = ui.painter().layout_no_wrap(title.to_owned(), font, color);
+    let title_w = g.size().x;
+    let id = egui::Id::unique(state_key);
+    let mut st = ui.ctx().data(|d| d.get_temp::<MarqueeState>(id)).unwrap_or(MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false });
+    if st.track_id != track_id {
+        st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false };
+    }
+    let rolling = marquee_rolling(title_w, rect.width(), st.rolling);
+    if rolling && !st.rolling {
+        st.start = now;
+    }
+    st.rolling = rolling;
+    ui.ctx().data_mut(|d| d.insert_temp(id, st.clone()));
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if rolling {
+        let off = marquee_offset(now - st.start, title_w, 1.0 / theme::speed().max(0.01));
+        painter.galley(pos2(rect.left() - off, rect.top()), g.clone(), color);
+        painter.galley(pos2(rect.left() - off + title_w + 48.0, rect.top()), g, color);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    } else {
+        painter.galley(rect.min, g, color);
+    }
+    true
+}
+
 // ------------------------------------------------------------------ 3-stage Compact Queue Sheet spring
 
 #[derive(Clone, Copy, Debug)]
@@ -1609,6 +1677,9 @@ struct IdleInput {
     pointer_released: bool,
     pointer_on_art: bool,
     scroll_or_key_or_touch: bool,
+    /// "Always show the mini player" is on (#34): hold the idle look
+    /// regardless of idle seconds, playback or popups.
+    force_idle: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1632,6 +1703,21 @@ impl NpIdleState {
         let dt = (inp.now - self.last_frame).clamp(0.0, 0.1) as f32;
         self.last_frame = inp.now;
 
+        if inp.force_idle {
+            // Held idle (#34): pointer activity never wakes it, and a
+            // blind click outside the artwork is consumed. Counting
+            // restarts from here when the lock is released.
+            self.idle = true;
+            self.last_active = inp.now;
+            let consume = inp.pointer_pressed && !inp.pointer_on_art;
+            if inp.anim_off {
+                self.idle_t = 1.0;
+            } else {
+                self.idle_t = (self.idle_t + dt / IDLE_FADE_OUT_SECS).min(1.0);
+            }
+            let repaint_ms = (self.idle_t < 1.0).then_some(16);
+            return IdleStep { idle_t: self.idle_t, consume_wake_click: consume, repaint_ms };
+        }
         if inp.idle_secs <= 0.0 {
             self.idle = false;
             self.idle_t = 0.0;
@@ -1686,6 +1772,7 @@ fn reset_idle_state(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove_temp::<NpIdleState>(idle_state_id()));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_idle_state(
     ctx: &egui::Context,
     now: f64,
@@ -1694,6 +1781,7 @@ fn update_idle_state(
     dragging: bool,
     art: Rect,
     controls_zones: &[Rect],
+    force_idle: bool,
 ) -> IdleStep {
     let popup_open = super::np_gesture::modal_or_popup_open(ctx);
     let stirred = super::pointer_hide::stirred(ctx);
@@ -1724,6 +1812,7 @@ fn update_idle_state(
         pointer_released: released,
         pointer_on_art,
         scroll_or_key_or_touch: scroll_key_touch,
+        force_idle,
     });
     ctx.data_mut(|d| d.insert_temp(idle_state_id(), state));
     if let Some(ms) = step.repaint_ms {
@@ -2176,7 +2265,15 @@ fn integrated_body(
     let artist_font = theme::regular(artist_px);
     let est_controls_w = (left_body.width() - 32.0).clamp(240.0, 400.0);
     let title_g_est = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, (est_controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0), 2);
-    let lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_g_est.size().y, artist_px * 1.4);
+    // #33: a rolling title reserves one line; animation off keeps the
+    // wrapped height. The reserved height never changes with idle.
+    let title_single = ui.painter().layout_no_wrap(track.title.clone(), title_font.clone(), Color32::WHITE);
+    let title_roll_h = if !theme::anim_off() && title_single.size().x > (est_controls_w - INTEGRATED_RIGHT_ICONS_W).max(120.0) {
+        title_single.size().y
+    } else {
+        title_g_est.size().y
+    };
+    let lay = integrated_left_layout(left_body, look.cover.max_px.unwrap_or(380.0), title_roll_h, artist_px * 1.4);
 
     let art = lay.cover;
     let side = art.width();
@@ -2190,7 +2287,11 @@ fn integrated_body(
     let right_x = cx + lay.controls_w / 2.0;
     let controls_zone = Rect::from_min_max(pos2(left_x - 8.0, lay.title_y - 6.0), pos2(right_x + 8.0, lay.bottom_y + 12.0));
     let idle_dragging = ui.ctx().dragged_id().is_some() || art_dx.abs() > 0.5;
-    let idle_step = if !hero_active && look.now_playing.integrated_idle_secs > 0.0 {
+    // #34: with the mini player always shown, the integrated player
+    // holds its idle look; exceptions (tabs, ..., close, votes,
+    // fullscreen, artwork) stay usable below.
+    let idle_lock = app.keep_mini_in_np && !app.window_hidden;
+    let idle_step = if !hero_active && (look.now_playing.integrated_idle_secs > 0.0 || idle_lock) {
         update_idle_state(
             ui.ctx(),
             now,
@@ -2199,6 +2300,7 @@ fn integrated_body(
             idle_dragging,
             art,
             &[controls_zone, left_top, top_right_buttons],
+            idle_lock,
         )
     } else {
         IdleStep::default()
@@ -2223,13 +2325,13 @@ fn integrated_body(
     // in the reverse of that visual order (fullscreen first, upvote last);
     // allocating in visual order would mirror the column.
     let unison_credit_hdr = active_unison_credit(app).filter(|c| c.lyrics_id.is_some());
-    if notch && app.np_open && !ui.is_sizing_pass() && geom.controls_alpha > 0.02 {
+    if notch && app.np_open && !ui.is_sizing_pass() && (geom.controls_alpha > 0.02 || idle_lock) {
         use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
         let (fs_glyph, fs_name) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
         let vote_extra = if unison_credit_hdr.is_some() { NOTCH_BUTTON.x * 2.0 + 8.0 } else { 0.0 };
         if let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x * 2.0 + 4.0 + vote_extra) {
-            n.multiply_opacity(ctl_opacity);
-            if interactive_controls {
+            n.multiply_opacity(if idle_lock { content_fade } else { ctl_opacity });
+            if interactive_controls || idle_lock {
                 if notch_button(&mut n, fs_glyph, 15.0, fs_name, false).clicked() {
                     let fs = !app.fullscreen;
                     app.set_fullscreen(ui.ctx(), fs);
@@ -2248,12 +2350,15 @@ fn integrated_body(
     }
 
     // ------------------------------------------------------------------ Top Header Row (Left close/handle + Right … -> Fullscreen)
-    if ctl_opacity > 0.01 {
+    // Close / ... / votes / fullscreen are idle-lock exceptions (#34).
+    let hdr_opacity = if idle_lock { content_fade } else { ctl_opacity };
+    let hdr_interactive = interactive_controls || idle_lock;
+    if hdr_opacity > 0.01 {
         let mut tui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-left-top")).max_rect(left_top.translate(vec2(0.0, content_rise * 0.5))));
-        tui.multiply_opacity(ctl_opacity);
+        tui.multiply_opacity(hdr_opacity);
         let mac_gap = super::titlebar::left_gap(tui.ctx(), tui.max_rect(), 0.0);
         let close_r = Rect::from_center_size(pos2(left_top.left() + mac_gap + 17.0, left_top.center().y), Vec2::splat(34.0));
-        if interactive_controls {
+        if hdr_interactive {
             let mut close_ui = tui.new_child(egui::UiBuilder::new().max_rect(close_r));
             if icon_button(&mut close_ui, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), false).clicked() {
                 app.np_open = false;
@@ -2267,7 +2372,7 @@ fn integrated_body(
 
         let pill_r = Rect::from_center_size(pos2(handle_x, handle_y), vec2(38.0, 4.0));
         let mut handle_ui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-handle")).max_rect(handle_rect.translate(vec2(0.0, content_rise * 0.5))));
-        handle_ui.multiply_opacity(ctl_opacity);
+        handle_ui.multiply_opacity(hdr_opacity);
         if interactive_controls {
             let ph = theme::anim_bool(handle_ui.ctx(), handle_ui.scope_id().with("h"), handle_ui.rect_contains_pointer(handle_rect), 0.14);
             handle_ui.painter().rect_filled(pill_r.translate(vec2(0.0, content_rise * 0.5)), 2.0, Color32::from_white_alpha(((0.26 + 0.28 * ph) * 255.0) as u8));
@@ -2278,11 +2383,11 @@ fn integrated_body(
         // Top-right header buttons when not in notch mode: left-to-right ([👍] -> [👎]) -> […] -> [Fullscreen].
         if !notch {
             let mut rtop = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-int-right-top")).max_rect(top_right_buttons.translate(vec2(0.0, content_rise * 0.5))));
-            rtop.multiply_opacity(ctl_opacity);
+            rtop.multiply_opacity(hdr_opacity);
             let cy = top_right_buttons.center().y + content_rise * 0.5;
             let (opt_r, fs_r, vote_rs) = classic_header_rects(top_right_end, cy, unison_credit_hdr.is_some());
             let (fg, fname) = if app.fullscreen { (icon::SHRINK, crate::tr!("player-exit-full-screen")) } else { (icon::EXPAND, crate::tr!("player-full-screen")) };
-            if interactive_controls {
+            if hdr_interactive {
                 let mut opt_ui = rtop.new_child(egui::UiBuilder::new().max_rect(opt_r));
                 options_menu(app, &mut opt_ui, &heard, true, false);
                 let mut fs_ui = rtop.new_child(egui::UiBuilder::new().max_rect(fs_r));
@@ -2295,7 +2400,7 @@ fn integrated_body(
                 widgets::icon_at(&rtop, fs_r.center(), fg, 18.0, Color32::from_white_alpha(190));
             }
             if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
-                paint_unison_header_votes(app, &mut rtop, up_r, down_r, interactive_controls, uc);
+                paint_unison_header_votes(app, &mut rtop, up_r, down_r, hdr_interactive, uc);
             }
         }
     }
@@ -2333,10 +2438,14 @@ fn integrated_body(
         }
 
         // 1. Title, left-aligned at the controls' left edge (slides to art.left() as idle_t -> 1.0).
-        let title_g = widgets::galley_wrapped(&cui, &track.title, title_font, Color32::WHITE, geom.title_max_w, 2);
+        // Overflowing titles roll on one line (#33); animation off wraps.
+        let title_g = widgets::galley_wrapped(&cui, &track.title, title_font.clone(), Color32::WHITE, geom.title_max_w, 2);
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
-        set_title_rect(cui.ctx(), Rect::from_min_size(title_pos, title_g.size()));
-        cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
+        let title_rect = Rect::from_min_size(title_pos, vec2(geom.title_max_w, title_roll_h));
+        set_title_rect(cui.ctx(), title_rect);
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int") {
+            cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
+        }
 
         // Add to playlist + Download + Heart buttons, as in Compact: fade out
         // with controls_alpha. Add to playlist is always shown; signed out, the
@@ -2344,7 +2453,7 @@ fn integrated_body(
         if geom.controls_alpha > 0.01 {
             let mut btn_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             btn_ui.multiply_opacity(geom.controls_alpha);
-            let title_cy = lay.title_y + dy + title_g.size().y / 2.0;
+            let title_cy = lay.title_y + dy + title_roll_h / 2.0;
 
             let pl_center = pos2(right_x - 92.0, title_cy);
             let pl_r = Rect::from_center_size(pl_center, Vec2::splat(34.0));
@@ -2443,7 +2552,7 @@ fn integrated_body(
         }
 
         // 3–6. Fade-out control cluster (Mode switches, Timestamps, Transport, Volume).
-        if geom.controls_alpha > 0.01 {
+        if geom.controls_alpha > 0.01 || idle_lock {
             let mut fade_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             fade_ui.multiply_opacity(geom.controls_alpha);
 
@@ -2458,23 +2567,29 @@ fn integrated_body(
             if app.show_comments {
                 modes.push((NpTab::Comments, icon::USERS, crate::tr!("player-comments")));
             }
+            // Mode tabs are idle-lock exceptions (#34): drawn at full
+            // strength and usable while the rest fades.
+            let mode_alpha = if idle_lock { 1.0 } else { geom.controls_alpha };
+            let mode_interactive = interactive_controls || idle_lock;
+            let mut mode_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
+            mode_ui.multiply_opacity(mode_alpha);
             let mode_step = 56.0;
             let start_mx = cx - ((modes.len() as f32 - 1.0) * mode_step) / 2.0;
             for (i, (tab, glyph, label)) in modes.into_iter().enumerate() {
                 let c = pos2(start_mx + i as f32 * mode_step, lay.tabs_cy + dy);
                 let r = Rect::from_center_size(c, vec2(40.0, 34.0));
                 let on = active_tab == tab;
-                if interactive_controls {
+                if mode_interactive {
                     excluded_rects.push(r);
-                    let resp = named(fade_ui.interact(r, fade_ui.scope_id().with(("int-mode", i)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let h = theme::anim_bool(fade_ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+                    let resp = named(mode_ui.interact(r, mode_ui.scope_id().with(("int-mode", i)), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let h = theme::anim_bool(mode_ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
                     let fill_a = if on { 0.18 + 0.06 * h } else { 0.08 * h };
                     if fill_a > 0.005 {
-                        fade_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha((fill_a * 255.0) as u8));
+                        mode_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha((fill_a * 255.0) as u8));
                     }
-                    widgets::focus_ring(&fade_ui, &resp, r, 10.0);
+                    widgets::focus_ring(&mode_ui, &resp, r, 10.0);
                     let fg = if on { Color32::WHITE } else { Color32::from_white_alpha(((0.58 + 0.34 * h) * 255.0) as u8) };
-                    widgets::icon_at(&fade_ui, c, glyph, 18.0, fg);
+                    widgets::icon_at(&mode_ui, c, glyph, 18.0, fg);
                     if resp.clicked() {
                         if tab == NpTab::Lyrics {
                             let on = app.np_tab != NpTab::Lyrics;
@@ -2485,9 +2600,9 @@ fn integrated_body(
                     }
                 } else {
                     if on {
-                        fade_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha(46));
+                        mode_ui.painter().rect_filled(r, 10.0, Color32::from_white_alpha(46));
                     }
-                    widgets::icon_at(&fade_ui, c, glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(148) });
+                    widgets::icon_at(&mode_ui, c, glyph, 18.0, if on { Color32::WHITE } else { Color32::from_white_alpha(148) });
                 }
             }
 
@@ -2865,11 +2980,13 @@ fn compact_integrated_body(
     let title_max_w = (controls_w - COMPACT_RIGHT_ICONS_W).max(96.0);
     let title_g = widgets::galley_wrapped(ui, &track.title, title_font.clone(), Color32::WHITE, title_max_w, 2);
     let sub_g = widgets::galley(ui, &subtitle, artist_font.clone(), sub_color, controls_w);
+    let title_single = ui.painter().layout_no_wrap(track.title.clone(), title_font.clone(), Color32::WHITE);
+    let title_roll_h = if !theme::anim_off() && title_single.size().x > title_max_w { title_single.size().y } else { title_g.size().y };
     let lay = compact_player_layout(
         body_rect,
         controls_w,
         (body_rect.width() - 12.0).clamp(140.0, 356.0),
-        title_g.size().y,
+        title_roll_h,
         sub_g.size().y.max(ts.artist * 1.25),
     );
     let art = lay.cover;
@@ -2962,6 +3079,7 @@ fn compact_integrated_body(
             idle_dragging,
             art,
             &[controls_zone, header_row, handle_rect],
+            false,
         )
     } else {
         IdleStep::default()
@@ -3545,14 +3663,17 @@ fn compact_integrated_body(
 
         // Left-aligned mobile track title (exact pre-measured galley — zero wrap discrepancy!).
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
-        set_title_rect(cui.ctx(), Rect::from_min_size(pos2(title_x, lay.title_y + dy), title_g.size()));
-        cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
+        let title_rect = Rect::from_min_size(pos2(title_x, lay.title_y + dy), vec2(title_max_w, title_roll_h));
+        set_title_rect(cui.ctx(), title_rect);
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp") {
+            cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
+        }
 
         // Title row right actions: [Add to Playlist] [Download] [Heart] (`COMPACT_RIGHT_ICONS_W = 112pt`).
         if geom.controls_alpha > 0.01 {
             let mut btn_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             btn_ui.multiply_opacity(geom.controls_alpha);
-            let title_cy = lay.title_y + dy + title_g.size().y / 2.0;
+            let title_cy = lay.title_y + dy + title_roll_h / 2.0;
 
             let pl_center = pos2(right_x - 88.0, title_cy);
             let pl_r = Rect::from_center_size(pl_center, Vec2::splat(32.0));
@@ -6773,6 +6894,7 @@ mod tests {
             pointer_released: false,
             pointer_on_art: false,
             scroll_or_key_or_touch: false,
+            force_idle: false,
         };
         // Paused never enters idle, and resuming restarts the 3s countdown.
         let p = s.step(super::IdleInput { playing: false, ..base(5.0) });
@@ -6800,6 +6922,61 @@ mod tests {
         let wake_art = s.step(super::IdleInput { pointer_pressed: true, pointer_on_art: true, ..base(t + 5.1) });
         assert!(!wake_art.consume_wake_click);
         assert!(!s.idle);
+    }
+
+    #[test]
+    fn title_roll_hysteresis_and_offset() {
+        assert!(super::marquee_rolling(205.0, 200.0, false));
+        assert!(!super::marquee_rolling(204.0, 200.0, false));
+        assert!(super::marquee_rolling(200.0, 200.0, true));
+        assert!(!super::marquee_rolling(196.0, 200.0, true));
+        assert_eq!(super::marquee_offset(0.5, 300.0, 1.0), 0.0);
+        assert_eq!(super::marquee_offset(1.2, 300.0, 1.0), 0.0);
+        assert_eq!(super::marquee_offset(2.2, 300.0, 1.0), 28.0);
+        // One full cycle (title + 48 gap) returns to the head.
+        let cycle_secs = 1.2 + 348.0 / 28.0;
+        assert!(super::marquee_offset(cycle_secs, 300.0, 1.0) < 0.01);
+    }
+
+    #[test]
+    fn idle_lock_holds_idle_and_consumes_blind_clicks() {
+        let mut s = super::NpIdleState::new(0.0);
+        let base = |now: f64| super::IdleInput {
+            now,
+            idle_secs: 0.0,
+            playing: false,
+            anim_off: false,
+            dragging: false,
+            popup_open: true,
+            pointer_over_controls: true,
+            pointer_moved: true,
+            pointer_pressed: false,
+            pointer_released: false,
+            pointer_on_art: false,
+            scroll_or_key_or_touch: true,
+            force_idle: true,
+        };
+        let mut t = 0.0;
+        let mut step = s.step(base(t));
+        for _ in 0..40 {
+            t += 0.02;
+            step = s.step(base(t));
+        }
+        assert_eq!(step.idle_t, 1.0);
+        assert!(s.idle);
+        // Blind click outside the artwork is consumed, still idle.
+        let click = s.step(super::IdleInput { pointer_pressed: true, pointer_moved: false, ..base(t + 0.02) });
+        assert!(click.consume_wake_click);
+        assert!(s.idle);
+        // On the artwork it is not consumed (play/pause still fires).
+        let art_click = s.step(super::IdleInput { pointer_pressed: true, pointer_moved: false, pointer_on_art: true, ..base(t + 0.04) });
+        assert!(!art_click.consume_wake_click);
+        // Releasing the lock wakes over the usual 0.20s.
+        let mut wake = s.step(super::IdleInput { force_idle: false, idle_secs: 3.0, playing: true, pointer_moved: true, ..base(t + 0.06) });
+        for i in 0..20 {
+            wake = s.step(super::IdleInput { force_idle: false, idle_secs: 3.0, playing: true, pointer_moved: true, ..base(t + 0.08 + i as f64 * 0.02) });
+        }
+        assert_eq!(wake.idle_t, 0.0);
     }
 
     #[test]
