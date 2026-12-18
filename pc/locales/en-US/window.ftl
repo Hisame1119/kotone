@@ -68,3 +68,6 @@ palette-actions = Actions
 palette-title = Command palette
 palette-search = Search pages, settings, playlists and actions
 palette-search-for = Search for “{ $query }”
+widget-pin-quick-access = Pin to Quick access
+widget-unpin-quick-access = Unpin from Quick access
+widget-cancel-download = Cancel download

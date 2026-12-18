@@ -178,22 +178,19 @@ fn classic(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-classic")).unwrap_or(true))
 }
 
-/// Compact responsive width (360..640pt): classic window buttons shrink to a 32pt strip so
-/// `top_bar` can sit directly underneath across the full window width.
+/// Record whether the window is currently in Compact (mobile) responsive tier.
+/// Titlebar vertical height stays unified at [`HEIGHT`] (56pt) across Desktop and Compact modes.
 pub fn set_compact(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("titlebar-compact"), on));
 }
 
-fn compact(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(Id::unique("titlebar-compact")).unwrap_or(false))
+#[cfg(test)]
+pub fn classic_compact(_ctx: &egui::Context) -> bool {
+    false
 }
 
-pub fn classic_compact(ctx: &egui::Context) -> bool {
-    custom() && shown(ctx) && classic(ctx) && compact(ctx)
-}
-
-fn classic_height(ctx: &egui::Context) -> f32 {
-    if compact(ctx) { 32.0 } else { HEIGHT }
+fn classic_height(_ctx: &egui::Context) -> f32 {
+    HEIGHT
 }
 
 fn maximized(ctx: &egui::Context) -> bool {
@@ -265,11 +262,11 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
 
 /// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
+    super::layers::window_buttons()
 }
 
 fn notch_items_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Foreground, Id::unique("notch-items"))
+    super::layers::notch_items()
 }
 
 /// Room for `w` points of a page's buttons in a notch, laid out from the window's edge
@@ -295,8 +292,8 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
         }
     };
     ctx.data_mut(|d| d.insert_temp(Id::unique("notch-taken"), t));
-    // Over the notch, which is painted at the end of the pass.
-    ctx.set_sublayer(notch_layer(), notch_items_layer());
+    // Over the notch, which is painted at the end of the pass. The sublayer
+    // relation itself is asserted every frame by `layers::apply`.
     let rect = Rect::from_x_y_ranges(x0..=x1, s.top() + NOTCH_TOP..=s.top() + NOTCH_TOP + NOTCH_BUTTON.y);
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
@@ -313,7 +310,7 @@ pub fn notch_shown(ctx: &egui::Context) -> bool {
     custom() && shown(ctx) && !classic(ctx)
 }
 
-/// The classic window buttons' corner, the title bar's full height (32pt in Compact mode).
+/// The classic window buttons' corner, at the title bar's unified 56pt height across Desktop and Compact modes.
 fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
     (custom() && shown(ctx)).then(|| {
         let screen = ctx.content_rect();
@@ -463,39 +460,57 @@ pub fn sync(ctx: &egui::Context, full: bool) {
 }
 
 /// Move the window by `rect` where nothing else on it takes the pointer; double-click
-/// maximizes or restores it. Call it before what's drawn on that strip.
+/// maximizes or restores it. Call it before what's drawn on that strip. A plain click
+/// on the empty strip (press and release here, short of a drag) is returned with where
+/// it landed, for the main header's scroll-to-top; a double-click returns it too, on
+/// each click, before the maximize it also causes.
 ///
 /// It only senses clicks: egui gives a drag to whatever senses drags under a button
 /// that doesn't, so a press on Back that then moved would move the window. What moves
 /// it is a press that landed here (nothing clickable on top), noted on the press
 /// itself (egui forgets a press on something click-only once it moves too far for a
 /// click), and then dragged. Not focusable: Tab skips it.
-pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
-    drag_area_with(ui, rect, id, false);
+///
+/// Where the system draws the frame, the strip neither moves nor maximizes the
+/// window, but the click is still sensed and returned: the app's top row is still
+/// its header there. In full screen there is no strip at all.
+pub fn drag_area(ui: &Ui, rect: Rect, id: &str) -> Option<Pos2> {
+    drag_area_with(ui, rect, id, false)
 }
 
 /// [`drag_area`] for a strip the search box is drawn over: a press that began in the box
 /// stays the field's. Other strips over the window (Settings' scrim, the floating queue,
 /// now playing) keep moving the window even where the still-laid-out box is under them.
-pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) {
-    drag_area_with(ui, rect, id, true);
+pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) -> Option<Pos2> {
+    drag_area_with(ui, rect, id, true)
 }
 
-fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) {
+fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> Option<Pos2> {
     if !shown(ui.ctx()) {
-        return;
+        if own_row() {
+            // Full screen: the row is not the window's to move, nor a header to click.
+            return None;
+        }
+        let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
+        return resp.clicked().then(|| resp.interact_pointer_pos()).flatten();
     }
-    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search)) {
+    let resp = drag_strip_with(ui, rect, id, avoid_search);
+    let clicked = resp.clicked().then(|| resp.interact_pointer_pos()).flatten();
+    if toggles(ui, &resp) {
         let max = maximized(ui.ctx());
         // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
         match mac::double_click() {
-            mac::DoubleClick::Minimize => return ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
-            mac::DoubleClick::Nothing => return,
+            mac::DoubleClick::Minimize => {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+                return clicked;
+            }
+            mac::DoubleClick::Nothing => return clicked,
             mac::DoubleClick::Zoom => {}
         }
         ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!max));
     }
+    clicked
 }
 
 /// Whether a click on the strip `resp` maximizes or restores the window: a finger's by
@@ -613,14 +628,14 @@ pub fn window_buttons(ctx: &egui::Context) {
     let max = maximized(ctx);
     let screen = ctx.content_rect();
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
-    egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+    egui::Area::new(notch_layer().id).order(notch_layer().order).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
         let fill = notch_fill();
         // The notches move the window too, between their buttons.
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
             let Some(b) = b else { continue };
             paint_notch(ui.painter(), b, side, fill);
-            drag_area(ui, b, if side == Side::End { "notch-end" } else { "notch-start" });
+            let _ = drag_area(ui, b, if side == Side::End { "notch-end" } else { "notch-start" });
         }
         let items = items_w(t.end);
         if items > 0.0 {
@@ -652,7 +667,7 @@ fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     let ch = classic_height(ctx);
-    egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+    egui::Area::new(notch_layer().id).order(notch_layer().order).fixed_pos(rect.min).show(ctx, |ui| {
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, ch));
             // Close reaches the window's right edge, so the pointer thrown into the corner
@@ -1759,21 +1774,86 @@ mod tap_tests {
         assert!(!under_dragged);
     }
 
+    /// The header strip's plain click, for scroll-to-top: an empty-area click
+    /// is returned, a drag that moves the window is not a click, a button on
+    /// top keeps its own click, and a double-click still maximizes.
     #[test]
-    fn right_gap_ignores_rows_below_compact_classic_buttons() {
+    fn drag_area_returns_only_the_empty_click() {
+        let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
+        let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
+        let press = |t: f64, p: Pos2, pressed: bool| {
+            (t, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }])
+        };
+        let run = |frames: Vec<(f64, Vec<Event>)>, with_button: bool| {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, "", &[]);
+            let (mut clicks, mut started_drag, mut maximized, mut button_clicked) = (Vec::new(), false, false, false);
+            for (t, events) in frames {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    if let Some(pos) = super::drag_area(ui, strip_rect, "test") {
+                        clicks.push(pos);
+                    }
+                    if with_button {
+                        button_clicked |= ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK).clicked();
+                    }
+                });
+                out.textures_delta.clear();
+                if let Some(vp) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+                    started_drag |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                    maximized |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Maximized(true)));
+                }
+            }
+            (clicks, started_drag, maximized, button_clicked)
+        };
+        let at = pos2(100.0, 20.0);
+
+        // A plain click on the empty strip.
+        let (clicks, started_drag, _, _) = run(vec![(0.0, vec![]), press(0.1, at, true), press(0.2, at, false)], false);
+        assert_eq!(clicks, vec![at]);
+        assert!(!started_drag);
+
+        // Past the drag threshold it moves the window instead, with no click.
+        let end = pos2(140.0, 20.0);
+        let (clicks, started_drag, _, _) = run(
+            vec![(0.0, vec![]), press(0.1, at, true), (0.2, vec![Event::PointerMoved(end)]), press(0.3, end, false)],
+            false,
+        );
+        assert!(clicks.is_empty());
+        assert_eq!(started_drag, super::own_row());
+
+        // A button drawn on top keeps the click.
+        let on_btn = pos2(220.0, 20.0);
+        let (clicks, _, _, button_clicked) = run(vec![(0.0, vec![]), press(0.1, on_btn, true), press(0.2, on_btn, false)], true);
+        assert!(clicks.is_empty());
+        assert!(button_clicked);
+
+        // A double-click clicks twice (the first already scrolls) and maximizes.
+        let (clicks, _, maximized, _) = run(
+            vec![(0.0, vec![]), press(0.1, at, true), press(0.18, at, false), press(0.28, at, true), press(0.36, at, false)],
+            false,
+        );
+        assert_eq!(clicks, vec![at, at]);
+        assert_eq!(maximized, super::own_row() && !cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn titlebar_height_is_unified_across_desktop_and_compact() {
         let ctx = egui::Context::default();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 780.0))), ..Default::default() };
         let mut out = ctx.run_ui(raw, |_ui| {
             super::set_classic(&ctx, true);
             super::set_compact(&ctx, true);
-            // A row at y = 36..70 sits below the 32pt classic button strip, so it should not reserve 138pt.
-            let below = Rect::from_min_size(pos2(14.0, 36.0), vec2(332.0, 34.0));
-            assert_eq!(super::right_gap(&ctx, below, 14.0), 14.0);
-            // A row inside y = 0..32 still reserves space for the classic buttons when custom titlebar is active.
-            let inline = Rect::from_min_size(pos2(14.0, 4.0), vec2(332.0, 28.0));
+            assert!(!super::classic_compact(&ctx));
+            assert_eq!(super::classic_height(&ctx), super::HEIGHT);
+            // A row inside the unified 56pt titlebar still reserves space for the classic window buttons.
+            let inline = Rect::from_min_size(pos2(14.0, 14.0), vec2(332.0, 34.0));
             if super::custom() {
                 assert!(super::right_gap(&ctx, inline, 14.0) > 100.0);
             }
+            // A row below the 56pt titlebar does not reserve window button width.
+            let below = Rect::from_min_size(pos2(14.0, 60.0), vec2(332.0, 34.0));
+            assert_eq!(super::right_gap(&ctx, below, 14.0), 14.0);
         });
         out.textures_delta.clear();
     }

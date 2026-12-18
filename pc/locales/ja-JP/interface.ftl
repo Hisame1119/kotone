@@ -120,3 +120,5 @@ ui-hide-song = 曲を非表示
 ui-unhide-song = 非表示を解除
 ui-export-playlist = エクスポート
 ui-preview-album-cover = アルバムアートをプレビュー
+ui-play-mix = ミックスを再生
+ui-dice = サイコロ

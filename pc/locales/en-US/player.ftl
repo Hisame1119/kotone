@@ -90,3 +90,7 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
 player-search-lyrics = Search lyrics…
 player-reset-lyrics = Reset to automatic lyrics
+player-refresh-lyrics = Re-fetch lyrics
+player-low-power = Low power mode (simple background, light animation)
+player-lyrics-settings = Lyrics settings
+player-translation = Translation

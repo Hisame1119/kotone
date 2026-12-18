@@ -18,11 +18,337 @@ use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
+const COMPACT_TILE_GAP: f32 = 8.0;
+const COMPACT_TILE_TARGET: f32 = 150.0;
+const COMPACT_TILE_MAX: f32 = 180.0;
+const COMPACT_TILE_RADIUS: f32 = 10.0;
+
+/// Compact Home geometry shared by the speed-dial tiles and the card shelves below
+/// them, so both resize from the same virtual tile even when no speed dial is shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CompactHomeLayout {
+    avail_w: f32,
+    columns: usize,
+    tile: f32,
+    grid_w: f32,
+    shelf_side: f32,
+}
+
+fn compact_home_layout(avail_w: f32) -> CompactHomeLayout {
+    let avail_w = if avail_w.is_finite() { avail_w.max(0.0) } else { 0.0 };
+    let columns = (((avail_w + COMPACT_TILE_GAP) / (COMPACT_TILE_TARGET + COMPACT_TILE_GAP)).floor() as usize).max(3);
+    let tile = ((avail_w - COMPACT_TILE_GAP * (columns - 1) as f32) / columns as f32).floor().clamp(0.0, COMPACT_TILE_MAX);
+    let grid_w = tile * columns as f32 + COMPACT_TILE_GAP * (columns - 1) as f32;
+    CompactHomeLayout { avail_w, columns, tile, grid_w, shelf_side: tile * 1.25 }
+}
+
+fn compact_speed_dial_pages(item_count: usize, columns: usize) -> usize {
+    let total_slots = item_count.min(26) + 1; // +1 for the shuffle tile
+    total_slots.div_ceil(columns.max(1) * 3).max(1)
+}
+
+fn compact_speed_dial_rows(total_slots: usize, columns: usize, pages: usize) -> usize {
+    if pages > 1 { 3 } else { total_slots.div_ceil(columns.max(1)).clamp(1, 3) }
+}
+
+/// A Compact Home card shelf's picture size: square (a round artist card's diameter
+/// included), or 16:9 for a widescreen video.
+fn compact_card_size(c: &Card, widescreen: bool, shelf_side: f32) -> Vec2 {
+    if !c.round && widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) {
+        vec2(shelf_side * 16.0 / 9.0, shelf_side)
+    } else {
+        Vec2::splat(shelf_side)
+    }
+}
+
+/// The tile title scrim's vertical range and bottom alpha, as before; only the
+/// drawing changes to the rounded picture wash.
+fn compact_tile_scrim(tile: Rect) -> (egui::Rangef, f32) {
+    (egui::Rangef::new(tile.top() + tile.height() * 0.48, tile.bottom()), 195.0 / 255.0)
+}
+
+/// The dice tile's three dots, as the phone draws them (`_DiceThreeDotsPainter`):
+/// on the diagonal at 0.26 / 0.50 / 0.74 of the side, radius side x 0.105.
+fn dice_dots(r: Rect) -> [(egui::Pos2, f32); 3] {
+    let side = r.width().min(r.height());
+    [0.26, 0.50, 0.74].map(|f| (pos2(r.left() + r.width() * f, r.top() + r.height() * f), side * 0.105))
+}
+
+/// The dice tile's face: the phone's radial gradient (centre at alignment
+/// (0.75, -0.75), i.e. toward the top right) with the three dots on it.
+/// No label, no shuffle icon. The gradient is a vertex-coloured grid
+/// whose corners fade out at the tile's rounded corners.
+fn paint_dice_tile(ui: &Ui, r: Rect) {
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let (stops, dot) = if theme::light() {
+        (
+            [
+                theme::lerp_color(theme::surface_fill(), accent, 0.16),
+                theme::glass_panel(0.10),
+                theme::surface_fill(),
+            ],
+            theme::with_alpha(theme::text(), 0.76),
+        )
+    } else {
+        (
+            [Color32::from_rgb(0x2B, 0x18, 0x22), Color32::from_rgb(0x14, 0x13, 0x1E), Color32::from_rgb(0x0A, 0x0A, 0x10)],
+            Color32::from_rgb(0xD6, 0xD5, 0xEC),
+        )
+    };
+    ui.painter().rect_filled(r, COMPACT_TILE_RADIUS, stops[2]);
+    let center = pos2(r.left() + r.width() * 0.875, r.top() + r.height() * 0.125);
+    let side = r.width().min(r.height()).max(1.0);
+    const N: usize = 16;
+    let mut mesh = egui::Mesh::default();
+    for iy in 0..=N {
+        for ix in 0..=N {
+            let p = pos2(r.left() + r.width() * ix as f32 / N as f32, r.top() + r.height() * iy as f32 / N as f32);
+            let t = (p.distance(center) / (side * 0.95)).clamp(0.0, 1.0);
+            let c = if t < 0.5 { theme::lerp_color(stops[0], stops[1], t * 2.0) } else { theme::lerp_color(stops[1], stops[2], (t - 0.5) * 2.0) };
+            // Fade the square grid out at the rounded corners.
+            let q = vec2((p.x - r.center().x).abs() - (r.width() * 0.5 - COMPACT_TILE_RADIUS), (p.y - r.center().y).abs() - (r.height() * 0.5 - COMPACT_TILE_RADIUS));
+            let d = q.x.max(q.y).max(0.0) + q.length().min(COMPACT_TILE_RADIUS) - COMPACT_TILE_RADIUS;
+            let a = (1.0 - (d / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            mesh.colored_vertex(p, theme::with_alpha(c, a));
+        }
+    }
+    for iy in 0..N {
+        for ix in 0..N {
+            let a = (iy * (N + 1) + ix) as u32;
+            let b = a + 1;
+            let c = a + (N + 1) as u32;
+            mesh.add_triangle(a, b, c);
+            mesh.add_triangle(b, c + 1, c);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+    for (c, radius) in dice_dots(r) {
+        ui.painter().circle_filled(c, radius, dot);
+    }
+}
+
+/// Compact artist page geometry: 14pt margins below the hero, the name
+/// wrapping within them, and shelf cards at the Home shelf side for the
+/// same content width. Non-Compact keeps the page's own margins and
+/// `CARD` shelves, unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CompactArtistGeom {
+    pad: f32,
+    content_w: f32,
+    shelf_side: f32,
+}
+
+fn compact_artist_geom(w: f32, compact: bool) -> CompactArtistGeom {
+    if compact {
+        let content_w = (w - 28.0).max(0.0);
+        CompactArtistGeom { pad: 14.0, content_w, shelf_side: compact_home_layout(content_w).shelf_side }
+    } else {
+        CompactArtistGeom { pad: 0.0, content_w: w, shelf_side: CARD }
+    }
+}
+
+/// Compact tab-swipe (root tabs only): horizontal travel that locks the drag
+/// to a tab swipe when it also beats the vertical travel by the ratio below.
+/// The lock distance deliberately exceeds egui's default click distance
+/// (`InputOptions::max_click_dist`, 6pt, not overridden by this app), so a
+/// locked swipe's release is never delivered to the page as a click, while
+/// the next ordinary tap still is. No separate click suppression is needed.
+const TAB_SWIPE_AXIS_LOCK_PT: f32 = 12.0;
+const TAB_SWIPE_AXIS_RATIO: f32 = 1.5;
+/// Release travel, as a fraction of the page width, that confirms the switch.
+const TAB_SWIPE_CONFIRM_FRACTION: f32 = 0.25;
+/// Release speed (points/second, same direction as the travel) that confirms
+/// the switch even under the distance fraction. Adjustable in 50pt/s steps
+/// within 250..=1000 if the feel is off.
+const TAB_SWIPE_FLICK_PT_PER_SEC: f32 = 500.0;
+/// Furthest the page follows a drag past the first/last tab (rubber band).
+const TAB_SWIPE_RUBBER_MAX_PT: f32 = 24.0;
+/// Release speed is measured over this window before letting go.
+const TAB_SWIPE_VELOCITY_WINDOW_SECS: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CompactDragAxis {
+    #[default]
+    Pending,
+    Vertical,
+    /// A nested horizontal region (or a sub-route) owns this drag.
+    Yield,
+    TabSwipe,
+}
+
+/// Axis lock for a Compact page drag. With a tab swipe allowed, a horizontal
+/// lock needs `|dx| >= 12pt` and `|dx| > |dy| * 1.5`; a vertical lock keeps
+/// the existing pseudo-swipe rule. Diagonal drags that satisfy neither stay
+/// pending until one direction wins. Without a tab swipe (sub-route, nested
+/// horizontal region, bottom chrome) the old behaviour is unchanged: past
+/// 8pt the drag is vertical or yields.
+fn compact_drag_axis(delta: Vec2, tab_swipe_allowed: bool) -> CompactDragAxis {
+    if tab_swipe_allowed && delta.x.abs() >= TAB_SWIPE_AXIS_LOCK_PT && delta.x.abs() > delta.y.abs() * TAB_SWIPE_AXIS_RATIO {
+        CompactDragAxis::TabSwipe
+    } else if delta.length() > 8.0 && compact_vertical_lock(delta) {
+        CompactDragAxis::Vertical
+    } else if delta.length() > 8.0 && !tab_swipe_allowed {
+        CompactDragAxis::Yield
+    } else {
+        CompactDragAxis::Pending
+    }
+}
+
+/// Which root tab a released tab swipe lands on, if any. Dragging left goes to
+/// the next tab, right to the previous; the ends never wrap. Confirmation is
+/// distance (`|dx|` at least a quarter of the page width) or a same-direction
+/// flick at the speed threshold with the axis already locked.
+fn tab_swipe_target(current: usize, dx: f32, page_width: f32, vx: f32) -> Option<usize> {
+    if dx == 0.0 || page_width <= 0.0 {
+        return None;
+    }
+    let target = if dx < 0.0 { current.checked_add(1)? } else { current.checked_sub(1)? };
+    if target > 2 {
+        return None;
+    }
+    let by_distance = dx.abs() >= page_width * TAB_SWIPE_CONFIRM_FRACTION;
+    let by_flick = dx.abs() >= TAB_SWIPE_AXIS_LOCK_PT && vx.abs() >= TAB_SWIPE_FLICK_PT_PER_SEC && vx.signum() == dx.signum();
+    (by_distance || by_flick).then_some(target)
+}
+
+/// How far the page visually follows a tab drag: full travel towards a
+/// neighbouring tab, resisted and capped at the ends. For a drag that
+/// grabbed the page while a previous swipe was still settling (`base_dx`
+/// is that grabbed visual offset, already
+/// rubber-banded or mid-incoming when it was taken). The end cap must not
+/// crush `base_dx`: at zero drag the page stays exactly where it was
+/// grabbed, dragging further past the end only adds resisted travel up to
+/// the larger of the rubber cap and the grabbed offset, and dragging back
+/// follows in full. Without this, re-grabbing at an end snapped the page
+/// from its settling offset down to the 24pt cap.
+fn tab_swipe_display_dx_with_base(current: usize, base_dx: f32, drag_dx: f32) -> f32 {
+    let raw = base_dx + drag_dx;
+    let has_neighbour = (raw < 0.0 && current < 2) || (raw > 0.0 && current > 0);
+    if raw == 0.0 || has_neighbour {
+        return raw;
+    }
+    if base_dx != 0.0 && base_dx.signum() == raw.signum() {
+        let followed = if drag_dx.signum() == raw.signum() {
+            base_dx + drag_dx.signum() * (drag_dx.abs() * 0.4)
+        } else {
+            raw
+        };
+        let cap = TAB_SWIPE_RUBBER_MAX_PT.max(base_dx.abs());
+        raw.signum() * followed.abs().min(cap)
+    } else {
+        // The drag crossed zero into the end direction: only the part past
+        // zero is rubber-banded.
+        raw.signum() * (raw.abs() * 0.4).min(TAB_SWIPE_RUBBER_MAX_PT)
+    }
+}
+
+/// Release decision for a locked tab swipe: `(target tab, settle-from
+/// offset, release-frame display offset)`. Confirmation uses only this
+/// drag's own travel (`drag_dx`); `base_dx`, grabbed from a still-settling
+/// swipe, is visual follow only and never counts towards the distance or
+/// flick conditions, so re-grabbing a settling page and moving a little
+/// cannot switch tabs.
+///
+/// On a confirmed switch the incoming tab is the page adjacent to where
+/// the old page visually is at release (`visual_dx`, the base-inclusive
+/// display offset), so it settles in from `visual_dx` shifted by one page
+/// width against the drag direction, clamped to the incoming side's range
+/// (`0..=page_width` dragging left, `-page_width..=0` dragging right):
+/// dragging past a full page width lands it at 0, and a base grabbed far
+/// towards the incoming side cannot push it past a full width out.
+/// Otherwise the page settles back from where it visually is.
+///
+/// The release frame itself still draws the old page at `visual_dx`, not
+/// at the settle-from offset: the incoming page only takes over (at its
+/// settle offset, spatially continuous with the old page) from the next
+/// frame. With animations off that next frame is already at rest, and the
+/// release frame must not flash the old page back at full width either.
+fn tab_swipe_release(current: usize, base_dx: f32, drag_dx: f32, page_width: f32, vx: f32) -> (Option<usize>, f32, f32) {
+    let visual_dx = tab_swipe_display_dx_with_base(current, base_dx, drag_dx);
+    match tab_swipe_target(current, drag_dx, page_width, vx) {
+        Some(target) => {
+            let raw = visual_dx - drag_dx.signum() * page_width;
+            let settle_from = if drag_dx < 0.0 { raw.clamp(0.0, page_width) } else { raw.clamp(-page_width, 0.0) };
+            (Some(target), settle_from, visual_dx)
+        }
+        None => (None, visual_dx, visual_dx),
+    }
+}
+
+/// Whether a drag may take its origin from this frame: only the frame the
+/// primary button went down, and only inside the region. A press that
+/// started elsewhere (above the tile grid, outside the page, on chrome)
+/// and drags into the region mid-drag never starts that region's drag:
+/// the region it started in keeps owning the gesture.
+fn drag_origin_on_press(primary_pressed: bool, pos: egui::Pos2, rect: Rect) -> Option<egui::Pos2> {
+    (primary_pressed && rect.contains(pos)).then_some(pos)
+}
+
+/// Whether a press may start a tab swipe: root tabs only, outside nested
+/// horizontal regions, and outside the top chrome (the glass top bar the
+/// page runs under) and the bottom chrome (nav / mini player), whose
+/// heights are the page insets.
+fn tab_swipe_start_allowed(root_tab: Option<usize>, excluded: bool, pos: egui::Pos2, rect: Rect, insets: [f32; 2]) -> bool {
+    root_tab.is_some() && !excluded && pos.y >= rect.top() + insets[0] && pos.y <= rect.bottom() - insets[1]
+}
+
+/// Horizontal release speed from pointer samples `(time, x)` in the window
+/// before release. Too few samples to span half the window means no flick:
+/// the speed is 0 rather than a whole-drag average.
+fn tab_swipe_velocity(samples: &[(f64, f32)], release_time: f64, release_x: f32) -> f32 {
+    let earliest = samples
+        .iter()
+        .filter(|(t, _)| *t >= release_time - TAB_SWIPE_VELOCITY_WINDOW_SECS && *t < release_time)
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    match earliest {
+        Some(&(t, x)) if release_time - t >= TAB_SWIPE_VELOCITY_WINDOW_SECS / 2.0 => (release_x - x) / (release_time - t) as f32,
+        _ => 0.0,
+    }
+}
+
+/// The page offset while a released swipe settles back (or the incoming tab
+/// settles in): eased from `from` to 0 over `duration`.
+fn tab_swipe_settle_dx(from: f32, elapsed: f64, duration: f64) -> f32 {
+    if duration <= 0.0 || elapsed >= duration {
+        0.0
+    } else {
+        from * (1.0 - theme::ease_out((elapsed / duration).clamp(0.0, 1.0) as f32))
+    }
+}
+
+/// State of one Compact page drag (vertical pseudo-swipe or tab swipe),
+/// kept across frames in egui temp data.
+#[derive(Clone, Debug, Default)]
+struct CompactPageDrag {
+    origin: Option<egui::Pos2>,
+    axis: CompactDragAxis,
+    start_scroll_y: f32,
+    /// Root tab the drag started on; `None` on sub-routes.
+    root_tab: Option<usize>,
+    tab_swipe_allowed: bool,
+    /// Page offset grabbed from a still-settling swipe, so re-grabbing the
+    /// page mid-return does not jump.
+    base_dx: f32,
+    samples: Vec<(f64, f32)>,
+    /// `(from_dx, start_time)` while the page settles after a release.
+    settle: Option<(f32, f64)>,
+}
+
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
-    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
-    let rise = app.look().app.page_rise_px * (1.0 - t);
+    // The structure on screen (#18): the source display's page fades and
+    // slides out, the destination's in, switching at the fade-through
+    // point. The source draws only — no clicks, no drag scrolling — and
+    // the destination takes input from the switch on.
+    let compact = app.compact_shown();
+    let tier_source = app.tier_transitioning() && compact != app.compact_dest();
+    if tier_source {
+        ui.visuals_mut().disabled_alpha = 1.0;
+        ui.disable();
+    }
+    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(if compact { 0.22 } else { 0.32 })) as f32) };
+    let rise = if compact { 16.0 } else { app.look().app.page_rise_px } * (1.0 - t);
     if rise > 0.0 {
         ui.add_space(rise);
     }
@@ -30,48 +356,373 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         // The fade-in finishes even when nothing else is drawing frames.
         ui.ctx().request_repaint();
     }
-    ui.set_opacity(0.15 + 0.85 * t);
+    ui.set_opacity((0.15 + 0.85 * t) * super::tier_page_alpha(app.tier_progress()));
     let page = app.page.clone();
     let insets = app.page_insets;
-    if page == Page::Home && app.look().app.scrollbar_home_hidden {
+    let compact_bleed = compact && matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
+    if (page == Page::Home && app.look().app.scrollbar_home_hidden) || compact {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    let area_salt = ("page", &page, app.search_all_shown());
+    let mut area = egui::ScrollArea::vertical()
+        .id_salt(area_salt)
+        .auto_shrink(false);
+    if compact {
+        // Vertical cursor pseudo-swipe in Compact mode is handled below with an 8pt dead-zone,
+        // `|dy| >= |dx| * 1.2` direction lock, inertia coasting, and pull-to-refresh so nested
+        // horizontal strips and 3x3 speed-dial grids never conflict with vertical page scrolling.
+        area = area.scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            mouse_wheel: true,
+            scroll_bar: false,
+        });
+        // The page only ever scrolls vertically; pinning the horizontal offset
+        // keeps a rightward tab-swipe follow from being cancelled by the
+        // scroll area shifting to fit the translated content.
+        area = area.horizontal_scroll_offset(0.0);
+    }
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
+
+    // Compact page drags: vertical pseudo-swipe + inertia coast + pull-to-refresh
+    // (`raw pull >= 64pt` at top), and horizontal tab swipe between the root tabs.
+    // The wheel, vertical drags, their inertia coast and a shelf's vertical
+    // drag all drive the bottom-nav collapse/expand accumulation (the wheel
+    // wins a frame they share, so nothing counts twice); keyboard arrows
+    // and horizontal wheel input never switch tabs.
+    let ptr_id = egui::Id::unique("compact-ptr-raw-dy");
+    let vdrag_id = egui::Id::unique("compact-page-vdrag");
+    let vcoast_id = egui::Id::unique("compact-page-vcoast");
+    let vbounds_id = egui::Id::unique("compact-page-vbounds");
+    let vanim_id = egui::Id::unique("compact-page-vanim");
+    let mut ptr_raw_dy = if compact { ui.ctx().data(|d| d.get_temp::<f32>(ptr_id).unwrap_or(0.0)) } else { 0.0 };
+    let mut held_scroll_y: Option<f32> = None;
+    let mut upward_overscroll = false;
+    let mut wheel_dy_for_nav = 0.0;
+    // This frame's scroll movement came from a vertical drag or its
+    // inertia coast (the shelf's own vertical drag marks itself in
+    // `widgets`), so its `scroll_y` difference may feed the nav tracker.
+    let mut drag_scroll_for_nav = false;
+    let mut modal_open_for_nav = false;
+    let prev_scroll_y = app.page_scroll_y;
+    let mut tab_display_dx = 0.0;
+    let mut tab_locked = false;
+    let active_root_tab = match &page {
+        Page::Home => Some(0),
+        Page::Search(_) | Page::Explore | Page::NewReleases | Page::Mood(_) => Some(1),
+        Page::Library(_) => Some(2),
+        _ => None,
+    };
+
+    if compact && !tier_source {
+        if !ui.ctx().input(|i| i.pointer.primary_down()) {
+            widgets::set_nested_drag_active(ui.ctx(), false);
+        }
+        let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx()) || app.settings_open || app.np_open;
+        modal_open_for_nav = modal_open;
+        let nested_drag = widgets::nested_drag_active(ui.ctx());
+        let (last_rect, last_max_y) = ui
+            .ctx()
+            .data(|d| d.get_temp::<(Rect, f32)>(vbounds_id))
+            .unwrap_or((ui.max_rect(), 0.0));
+        let prev_y = app.page_scroll_y.clamp(0.0, last_max_y.max(0.0));
+        let settle_duration = if theme::anim_off() { 0.0 } else { f64::from(0.24 * theme::speed()) };
+        let mut st = ui
+            .ctx()
+            .data(|d| d.get_temp::<CompactPageDrag>(vdrag_id))
+            .unwrap_or_default();
+        // Where the page sits before this frame's input: a settling swipe's
+        // remaining offset, which a new press can grab.
+        let settle_dx_now = st.settle.map_or(0.0, |(from, since)| tab_swipe_settle_dx(from, now - since, settle_duration));
+        if st.settle.is_some() && settle_dx_now == 0.0 {
+            st.settle = None;
+        }
+        let (pressed, down, pos, latest_pos, vel_y) = ui.ctx().input(|i| {
+            (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.pointer.latest_pos(), i.pointer.velocity().y)
+        });
+        // On the frame a locked tab swipe is released, the old page is
+        // still drawn at its pre-release visual offset; the settle (of the
+        // incoming page, on a confirmed switch) only shows from the next
+        // frame. See `tab_swipe_release`.
+        let mut release_display_dx: Option<f32> = None;
+        // Wheel travel counts for the nav only over the page itself: not over a
+        // modal, the bottom chrome, or while a drag is in progress. Positive is
+        // scrolling down; `smooth_scroll_delta` is positive scrolling up.
+        let wheel_delta_y = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+        let wheel_area = Rect::from_min_max(
+            pos2(last_rect.left(), last_rect.top() + insets[0]),
+            pos2(last_rect.right(), (last_rect.bottom() - insets[1]).max(last_rect.top())),
+        );
+        if !modal_open && !down && latest_pos.is_some_and(|p| wheel_area.contains(p)) && wheel_delta_y.abs() > 0.5 {
+            wheel_dy_for_nav = -wheel_delta_y;
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+            if prev_y <= 1.0 && wheel_delta_y > 4.0 {
+                upward_overscroll = true;
+            }
+        }
+        if modal_open || (nested_drag && st.axis != CompactDragAxis::TabSwipe) {
+            // A nested horizontal region owns this drag (shelf, chips, tile
+            // pager): the page neither scrolls nor switches tabs, and the drag
+            // never chains into a tab switch at the region's end.
+            if st.origin.is_some() && st.base_dx != 0.0 {
+                st.settle = Some((st.base_dx, now));
+            }
+            st.origin = None;
+            st.axis = CompactDragAxis::Pending;
+            st.base_dx = 0.0;
+            st.samples.clear();
+            ptr_raw_dy = 0.0;
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+        } else if down {
+            if let Some(p) = pos {
+                if let Some(origin) = st.origin {
+                    let d = p - origin;
+                    if st.axis == CompactDragAxis::Pending {
+                        st.axis = compact_drag_axis(d, st.tab_swipe_allowed);
+                        if st.axis == CompactDragAxis::TabSwipe {
+                            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                        }
+                    }
+                    st.samples.push((now, p.x));
+                    st.samples.retain(|(t, _)| *t >= now - 0.2);
+                    match st.axis {
+                        CompactDragAxis::Vertical => {
+                            drag_scroll_for_nav = true;
+                            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                            if st.start_scroll_y <= 0.5 && d.y > 0.0 {
+                                ptr_raw_dy = d.y.min(128.0);
+                                if ptr_raw_dy > 16.0 {
+                                    upward_overscroll = true;
+                                }
+                                held_scroll_y = Some(0.0);
+                            } else {
+                                ptr_raw_dy = 0.0;
+                                held_scroll_y = Some((st.start_scroll_y - d.y).clamp(0.0, last_max_y.max(0.0)));
+                            }
+                        }
+                        CompactDragAxis::TabSwipe => {
+                            ptr_raw_dy = 0.0;
+                            held_scroll_y = Some(st.start_scroll_y);
+                            tab_locked = true;
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                        }
+                        CompactDragAxis::Pending | CompactDragAxis::Yield => {}
+                    }
+                } else if let Some(origin) = drag_origin_on_press(pressed, p, last_rect) {
+                    // Only the press frame itself may start a page drag: a
+                    // press that began outside the page (or while a modal /
+                    // nested region owned it) and drags in mid-gesture never
+                    // starts one here.
+                    // A tab swipe may only start on a root tab, outside nested
+                    // horizontal regions and outside the top chrome (the glass
+                    // top bar) and the bottom chrome (nav / mini player, whose
+                    // own swipes live there). Seek bars and sliders sit in that
+                    // chrome or in modal sheets, so they never start one either.
+                    // Exclusion rects are stored at their resting place, so the
+                    // press is tested against where the settling page visually
+                    // is now, not where it will come to rest.
+                    let excluded = widgets::compact_drag_excluded_at(ui.ctx(), p, settle_dx_now);
+                    st = CompactPageDrag {
+                        origin: Some(origin),
+                        axis: CompactDragAxis::Pending,
+                        start_scroll_y: prev_y,
+                        root_tab: active_root_tab,
+                        tab_swipe_allowed: tab_swipe_start_allowed(active_root_tab, excluded, p, last_rect, insets),
+                        base_dx: settle_dx_now,
+                        samples: vec![(now, p.x)],
+                        settle: None,
+                    };
+                    ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+                }
+            }
+        } else {
+            if st.origin.is_some() {
+                match st.axis {
+                    CompactDragAxis::Vertical => {
+                        if compact_pull_refresh_triggered(ptr_raw_dy) {
+                            app.refresh();
+                        } else if vel_y.abs() > 24.0 && last_max_y > 1.0 {
+                            let target = (prev_y - (vel_y * 0.28).clamp(-1800.0, 1800.0)).clamp(0.0, last_max_y);
+                            ui.ctx().animate_value_with_time(vanim_id, prev_y, 0.0);
+                            ui.ctx().data_mut(|d| d.insert_temp(vcoast_id, target));
+                        }
+                        if st.base_dx != 0.0 {
+                            st.settle = Some((st.base_dx, now));
+                        }
+                    }
+                    CompactDragAxis::TabSwipe => {
+                        let release_x = latest_pos.map_or_else(|| st.samples.last().map_or(0.0, |s| s.1), |p| p.x);
+                        let origin_x = st.origin.map_or(release_x, |o| o.x);
+                        // Confirmation counts only this drag's travel; the
+                        // grabbed settling offset (`base_dx`) is visual only.
+                        let drag_dx = release_x - origin_x;
+                        let vx = tab_swipe_velocity(&st.samples, now, release_x);
+                        let page_width = last_rect.width();
+                        let current = st.root_tab.unwrap_or(0);
+                        let (target, settle_from, release_dx) = tab_swipe_release(current, st.base_dx, drag_dx, page_width, vx);
+                        // This frame still shows the old page where the drag
+                        // left it; the incoming page's settle starts next
+                        // frame (already at rest with animations off).
+                        release_display_dx = Some(release_dx);
+                        if let Some(target) = target {
+                            let target_page = match target {
+                                0 => Page::Home,
+                                1 => Page::Search(app.search_text.clone()),
+                                _ => Page::Library(LibTab::Playlists),
+                            };
+                            app.actions.push(Action::Go(target_page));
+                            // The next frame must come even when the settle
+                            // starts at 0 or the release frame sits at 0.
+                            ui.ctx().request_repaint();
+                        }
+                        st.settle = (settle_from != 0.0).then_some((settle_from, now));
+                    }
+                    CompactDragAxis::Pending | CompactDragAxis::Yield => {
+                        if st.base_dx != 0.0 {
+                            st.settle = Some((st.base_dx, now));
+                        }
+                    }
+                }
+                st.origin = None;
+                st.axis = CompactDragAxis::Pending;
+                st.base_dx = 0.0;
+                st.samples.clear();
+                ptr_raw_dy = 0.0;
+            }
+        }
+        tab_display_dx = if let Some(dx) = release_display_dx {
+            dx
+        } else if tab_locked {
+            let drag_dx = match (st.origin, pos) {
+                (Some(origin), Some(p)) => p.x - origin.x,
+                _ => 0.0,
+            };
+            tab_swipe_display_dx_with_base(st.root_tab.unwrap_or(0), st.base_dx, drag_dx)
+        } else if st.origin.is_some() {
+            st.base_dx
+        } else {
+            st.settle.map_or(0.0, |(from, since)| tab_swipe_settle_dx(from, now - since, settle_duration))
+        };
+        if st.settle.is_some() && tab_display_dx != 0.0 {
+            ui.ctx().request_repaint();
+        }
+        widgets::set_compact_tab_swipe_offset(ui.ctx(), tab_display_dx);
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(vdrag_id, st);
+            d.insert_temp(ptr_id, ptr_raw_dy);
+        });
+        if let Some(y) = held_scroll_y {
+            area = area.vertical_scroll_offset(y);
+        } else if let Some(target) = ui.ctx().data(|d| d.get_temp::<f32>(vcoast_id)) {
+            drag_scroll_for_nav = true;
+            let v = ui.ctx().animate_value_with_time(vanim_id, target, 0.42 * theme::speed());
+            area = area.vertical_scroll_offset(v);
+            if (v - target).abs() < 0.5 {
+                ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+            }
+        }
+    }
+
+    // A header click's return to the top (#17): held at its offset each frame
+    // until it arrives, unless the wheel or a drag on the page takes it back.
+    // The wheel is this frame's own event, not the smooth delta still settling
+    // from before the click, and a Compact drag or tab swipe already holding
+    // the offset cancels it too.
+    let mut scroll_top_arrived = false;
+    let mut scroll_top_driving = false;
+    if app.scroll_to_top.is_some() {
+        let page_rect = ui.max_rect();
+        let body = Rect::from_min_max(
+            pos2(page_rect.left(), page_rect.top() + insets[0]),
+            pos2(page_rect.right(), (page_rect.bottom() - insets[1]).max(page_rect.top())),
+        );
+        let cancel = held_scroll_y.is_some()
+            || tab_locked
+            || ui.ctx().input(|i| {
+                let over_page = i.pointer.latest_pos().is_some_and(|p| body.contains(p));
+                let wheel = i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { delta, .. } if delta.y != 0.0));
+                let drag = i.pointer.primary_down()
+                    && i.pointer.is_decidedly_dragging()
+                    && i.pointer.press_origin().is_some_and(|p| body.contains(p));
+                (wheel && over_page) || drag
+            });
+        if let Some((offset, arrived)) = app.scroll_to_top_step(now, cancel) {
+            scroll_top_driving = true;
+            area = area.vertical_scroll_offset(offset);
+            scroll_top_arrived = arrived;
+            if !arrived {
+                ui.ctx().request_repaint();
+            }
+            // The return owns the offset: a Compact coast left over from before
+            // the click would otherwise resume and fight it.
+            ui.ctx().data_mut(|d| d.remove::<f32>(vcoast_id));
+        }
+    }
+
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
-    if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+    let dev_scroll_pin = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok());
+    if let Some(y) = dev_scroll_pin {
         area = area.vertical_scroll_offset(y);
     }
+
     let out = area.show(ui, |ui| {
-        let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
-        ui.set_max_width((ui.available_width() - right_pad).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
-        // Choosing a match for a transferred song follows onto every page but the
-        // transfer's own, so hunting the right version never looks like it lost the pick.
-        if page != Page::Transfer {
-            super::transfer::pick_banner(app, ui);
+        if tab_display_dx.abs() > 0.01 {
+            // The whole page follows the tab drag (or settles after it). The
+            // child is translated but clipped to the viewport, so the page
+            // slides under the chrome instead of pushing it.
+            let viewport_clip = ui.clip_rect();
+            let rect = ui.max_rect().translate(vec2(tab_display_dx, 0.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(viewport_clip);
+                page_body(app, ui, now, &page, insets, t, compact, compact_bleed, ptr_raw_dy);
+            });
+            return;
         }
-        match &page {
-            Page::Home => home(app, ui, now),
-            Page::Explore => explore(app, ui, now),
-            Page::NewReleases => new_releases(app, ui, now),
-            Page::Mood(p) => mood(app, ui, p, now),
-            Page::Search(q) => search(app, ui, q, now),
-            Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
-            Page::Artist(id) => artist(app, ui, id, now),
-            Page::Library(tab) => library(app, ui, *tab, now),
-            Page::Settings => {}
-            Page::Transfer => super::transfer::page(app, ui, now),
-            Page::Jam => super::jam::page(app, ui),
-        }
-        ui.add_space(40.0 + insets[1]);
+        page_body(app, ui, now, &page, insets, t, compact, compact_bleed, ptr_raw_dy);
     });
-    app.page_scrolled = out.state.clamped_offset().y;
-    selection_bar(app, ui.ctx(), &page, out.inner_rect);
+    let scroll_y = out.state.clamped_offset().y;
+    app.page_scrolled = scroll_y;
+    app.page_scroll_y = scroll_y;
+
+    if compact && !tier_source {
+        let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        ui.ctx().data_mut(|d| d.insert_temp(vbounds_id, (out.inner_rect, max_y)));
+        let prev_page_id = egui::Id::unique("compact-nav-prev-page");
+        let prev_page = ui.ctx().data(|d| d.get_temp::<Page>(prev_page_id));
+        let page_changed = prev_page.as_ref() != Some(&page);
+        if page_changed {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(prev_page_id, page.clone());
+                d.remove::<f32>(vcoast_id);
+            });
+        }
+        let is_sub_route = active_root_tab.is_none();
+        // Drag/coast scroll movement counts only when it really drove
+        // this frame's offset: not under a modal, not while the header
+        // return or a dev pin owns the offset, and not across a page
+        // change (where the difference is another page's position).
+        let drag_scroll = (drag_scroll_for_nav || widgets::shelf_vertical_scroll_active(ui.ctx(), now))
+            && !modal_open_for_nav
+            && !scroll_top_driving
+            && dev_scroll_pin.is_none()
+            && !page_changed;
+        let dy = super::shell::nav_dy(wheel_dy_for_nav, scroll_y - prev_scroll_y, drag_scroll);
+        app.mobile_nav_tracker.update(scroll_y, dy, upward_overscroll, page_changed, is_sub_route, active_root_tab);
+        // Arriving at the top by a header click expands the nav, as reaching
+        // it by scrolling up does; the return is not drag scroll, so it
+        // says so itself, after the tracker.
+        if scroll_top_arrived {
+            app.mobile_nav_tracker.expand();
+        }
+    }
+
+    // The selection bar rides the switch with the page: drawn only (no
+    // input, no Escape) and faded with it in the source phase, instead of
+    // vanishing at the flip and popping back at the switch point.
+    selection_bar(app, ui.ctx(), &page, out.inner_rect, super::tier_page_alpha(app.tier_progress()), !tier_source);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
@@ -88,6 +739,49 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
+}
+
+/// The page content inside the scroll area, drawn at the scroll area's own
+/// origin or translated sideways by a Compact tab swipe.
+#[allow(clippy::too_many_arguments)]
+fn page_body(app: &mut App, ui: &mut Ui, now: f64, page: &Page, insets: [f32; 2], t: f32, compact: bool, compact_bleed: bool, ptr_raw_dy: f32) {
+    if !compact_bleed {
+        let right_pad = if ui.available_width() < 600.0 { 12.0 } else { 20.0 };
+        ui.set_max_width((ui.available_width() - right_pad).max(0.0));
+        // Sections slide a little as the display switches (#18), settling
+        // where they belong in the destination. The offset is nothing at
+        // the flip and at the landing, so neither jumps.
+        let tier_rise = super::tier_page_rise(app.tier_progress());
+        ui.add_space(18.0 * (1.0 - t) + insets[0] + tier_rise);
+    }
+    if compact && ptr_raw_dy > 6.0 {
+        let progress = (ptr_raw_dy / 64.0).clamp(0.0, 1.0);
+        let h = (ptr_raw_dy * 0.55).min(46.0);
+        let (pr, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        let c = pr.center();
+        let col = theme::with_alpha(if progress >= 1.0 { app.accent_color() } else { theme::text_dim() }, progress);
+        ui.painter().circle_stroke(c, 11.0, egui::Stroke::new(2.0, col));
+        widgets::icon_at(ui, c, icon::HISTORY, 13.0, col);
+    }
+    // Choosing a match for a transferred song follows onto every page but the
+    // transfer's own, so hunting the right version never looks like it lost the pick.
+    if *page != Page::Transfer {
+        super::transfer::pick_banner(app, ui);
+    }
+    match page {
+        Page::Home => home(app, ui, now),
+        Page::Explore => explore(app, ui, now),
+        Page::NewReleases => new_releases(app, ui, now),
+        Page::Mood(p) => mood(app, ui, p, now),
+        Page::Search(q) => search(app, ui, q, now),
+        Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
+        Page::Artist(id) => artist(app, ui, id, now),
+        Page::Library(tab) => library(app, ui, *tab, now),
+        Page::Settings => {}
+        Page::Transfer => super::transfer::page(app, ui, now),
+        Page::Jam => super::jam::page(app, ui),
+    }
+    ui.add_space(40.0 + insets[1]);
 }
 
 /// What every song row needs from the app, gathered once per frame.
@@ -270,6 +964,10 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     release_card_row(ui, id, title, cards, acts, false);
 }
 
+fn card_row_sized(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, side: f32) {
+    release_card_row_sized(ui, id, title, cards, acts, false, side);
+}
+
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
 fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) -> bool {
     if cards.is_empty() {
@@ -288,16 +986,20 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
 }
 
 fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
+    release_card_row_sized(ui, id, title, cards, acts, more, CARD)
+}
+
+fn release_card_row_sized(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool, side: f32) -> bool {
     if cards.is_empty() {
         return false;
     }
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    h_scroll(ui, id, nudge, cards.len(), side, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, side, false, None, acts));
         }
     }).1
 }
@@ -306,7 +1008,7 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
 /// song starts its radio. Returns whether the arrows reached the end, where there can be
 /// `more` to bring in.
 #[allow(clippy::too_many_arguments)]
-fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, play_all: bool, more: bool, hide: Option<&mut bool>) -> bool {
+fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, play_all: bool, more: bool, hide: Option<widgets::ShelfHide<'_>>) -> bool {
     let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let g = arrive::group(ui, id);
     let action = (play_all && !tracks.is_empty()).then_some(crate::tr!("ui-play-all"));
@@ -572,7 +1274,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
 }
 
 /// While selecting: a bar floating over the bottom of the page with what to do with the picks.
-fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
+fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect, alpha: f32, interactive: bool) {
     if !app.selection.on(page) {
         return;
     }
@@ -595,13 +1297,19 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     };
     let mut acts = Vec::new();
     let mut toggle_all = false;
-    let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut done = interactive && ctx.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Area::new(egui::Id::unique("selection-bar"))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         // Above a floating player bar the page runs under.
         .fixed_pos(pos2(area.center().x, area.bottom() - 18.0 - app.page_insets[1]))
+        .interactable(interactive)
         .show(ctx, |ui| {
+            ui.set_opacity(alpha.clamp(0.0, 1.0));
+            if !interactive {
+                ui.visuals_mut().disabled_alpha = 1.0;
+                ui.disable();
+            }
             egui::Frame::new()
                 .fill(theme::menu_fill_solid())
                 .corner_radius(ui.visuals().menu_corner_radius)
@@ -655,24 +1363,44 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    let compact = app.compact_shown();
+    // One geometry for the tiles, card shelves and skeletons on this page.
+    // The shelf card size rides the display switch between the two
+    // displays' sizes; the tile grid itself switches with the structure.
+    let compact_layout = compact.then(|| compact_home_layout(ui.available_width()));
+    let shelf_side = egui::lerp(CARD..=compact_home_layout(ui.available_width()).shelf_side, app.compact_t());
     if let Some(h) = &app.home
         && !h.chips.is_empty()
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            for (i, c) in h.chips.iter().enumerate() {
-                if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
-                    let params = if c.selected { None } else { c.params.clone() };
-                    app.actions.push(Action::HomeChip(params));
+        if compact {
+            widgets::h_scroll_touch(ui, "home-chips-h", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (i, c) in h.chips.iter().enumerate() {
+                        if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
+                            let params = if c.selected { None } else { c.params.clone() };
+                            app.actions.push(Action::HomeChip(params));
+                        }
+                    }
+                });
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                for (i, c) in h.chips.iter().enumerate() {
+                    if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
+                        let params = if c.selected { None } else { c.params.clone() };
+                        app.actions.push(Action::HomeChip(params));
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
-        placeholder(app, ui, now, 3, CARD);
+        placeholder(app, ui, now, 3, shelf_side);
         return;
     }
     let widescreen = app.home_videos && app.home_video_widescreen;
@@ -684,6 +1412,47 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let mut more_picks = None;
     let picks = crate::model::quick_picks(&h.shelves, app.locale.hl);
+    // Tile candidates after Listen again: Quick picks first, then the other
+    // home shelves in order (see `pin_tiles`).
+    let track_card = |t: &Track| Card {
+        title: t.title.clone(),
+        subtitle: t.artist_line(),
+        thumbs: t.thumbs.clone(),
+        target: Target::Song(t.clone()),
+        round: false,
+        links: Vec::new(),
+        album: t.album.as_ref().and_then(|a| a.id.clone()),
+    };
+    let mut tile_candidates: Vec<Card> = Vec::new();
+    if compact {
+        let shelf_cards = |s: &crate::model::Shelf, out: &mut Vec<Card>| match &s.kind {
+            ShelfKind::Cards(cards) => out.extend(cards.iter().cloned()),
+            ShelfKind::Songs { tracks, .. } => out.extend(tracks.iter().map(&track_card)),
+        };
+        if let Some(qi) = picks {
+            shelf_cards(&h.shelves[qi], &mut tile_candidates);
+        }
+        for (i, s) in h.shelves.iter().enumerate() {
+            if !s.speed_dial && Some(i) != picks {
+                shelf_cards(s, &mut tile_candidates);
+            }
+        }
+    }
+    let pinned_keys: HashSet<String> = if app.pin_scope_ready() {
+        app.pins.pins.iter().map(|p| p.key.clone()).collect()
+    } else {
+        HashSet::new()
+    };
+    // Pins with no Listen again shelf to sit in still show, at the top.
+    if let Some(layout) = compact_layout
+        && !app.home_mood
+        && !pinned_keys.is_empty()
+        && !h.shelves.iter().any(|s| s.speed_dial && !app.hidden_home.contains(&s.title))
+    {
+        let tiles = app.pin_tiles(&[], &tile_candidates);
+        let playing = app.playing_id().map(str::to_owned);
+        compact_speed_dial_3x3(ui, &mut app.actions, "home-tiles", crate::tr!("nav-listen-again"), None, None, &tiles, &pinned_keys, playing.as_deref(), layout, None);
+    }
     // Each chip's feed scrolls on its own.
     let chip = h.chips.iter().find(|c| c.selected).map(|c| c.title.as_str());
     let mut hide_title = None;
@@ -702,14 +1471,21 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    if let Some(layout) = compact_layout {
+                        let listen: Vec<Card> = cards.iter().map(|c| (*c).clone()).collect();
+                        let tiles = app.pin_tiles(&listen, &tile_candidates);
+                        let playing = app.playing_id().map(str::to_owned);
+                        compact_speed_dial_3x3(ui, &mut app.actions, &id, title, strap, thumb, &tiles, &pinned_keys, playing.as_deref(), layout, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
+                    } else {
+                        speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
+                    }
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, shelf_side, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide }));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
-                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
+                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(widgets::ShelfHide { raw_title: &s.title, flag: &mut hide })) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
                 }
             }
@@ -729,7 +1505,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         app.backend.request(crate::backend::Req::MoreQuickPicks(seed));
     }
     if loading_more {
-        widgets::skeleton(ui, now, 1, CARD);
+        widgets::skeleton(ui, now, 1, shelf_side);
     }
 }
 
@@ -749,24 +1525,239 @@ fn card_width(c: &Card, widescreen: bool) -> f32 {
     if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { CARD }
 }
 
-fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
+fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)], shelf_side: f32) {
     ui.spacing_mut().item_spacing.x = 18.0;
     for &(i, c, w) in row {
         let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, CARD), w > CARD, is_liked, None, acts));
+        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, shelf_side), w > shelf_side, is_liked, None, acts));
     }
 }
 
 /// Cards scrolling sideways under a shelf's title. When `widescreen` is true, video
-/// cards render in 16:9 (`CARD_WIDE × CARD`) alongside square `CARD × CARD` cards.
+/// cards render in 16:9 alongside square cards, both `shelf_side` tall.
 #[allow(clippy::too_many_arguments)]
-fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, shelf_side: f32, hide: Option<widgets::ShelfHide<'_>>) {
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
     let nudge = r as i32 - l as i32;
-    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, compact_card_size(c, widescreen, shelf_side).x)).collect();
     let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
-    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
+    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row, shelf_side));
+}
+
+/// Compact speed-dial tile grid: at least 3 columns by 3 rows a page, more columns
+/// as the width allows, 26 songs + 1 shuffle tile at most. Horizontal swipe paging
+/// and dot indicators, as the mobile home screen's speed-dial section.
+#[allow(clippy::too_many_arguments)]
+fn compact_speed_dial_3x3(
+    ui: &mut Ui,
+    acts: &mut Vec<Action>,
+    id: &str,
+    title: &str,
+    strap: Option<&str>,
+    thumb: Option<&str>,
+    cards: &[Card],
+    pinned_keys: &HashSet<String>,
+    playing_id: Option<&str>,
+    layout: CompactHomeLayout,
+    hide: Option<widgets::ShelfHide<'_>>,
+) {
+    let g = arrive::group(ui, id);
+    let (_, history) = arrive::item(ui, g, 0, 10.0, |ui| {
+        shelf_header_action(ui, title, strap, thumb, None, Some(crate::tr!("nav-history")), hide)
+    });
+    if history {
+        acts.push(Action::Go(Page::Library(LibTab::History)));
+    }
+    let item_count = cards.len().min(26);
+    // The dice tile follows the songs, when there is a song to pick.
+    let has_dice = cards[..item_count].iter().any(|c| matches!(c.target, Target::Song(_)));
+    let total_slots = item_count + usize::from(has_dice);
+    let CompactHomeLayout { avail_w, columns, tile, grid_w, shelf_side: _ } = layout;
+    let gap = COMPACT_TILE_GAP;
+    let pages = if has_dice { compact_speed_dial_pages(item_count, columns) } else { total_slots.div_ceil(columns.max(1) * 3).max(1) };
+    let page_id = egui::Id::unique(("compact-sd-page", id));
+    let drag_id = egui::Id::unique(("compact-sd-drag", id));
+    let stored_page = ui.ctx().data(|d| d.get_temp::<usize>(page_id).unwrap_or(0));
+    let mut cur_page = stored_page.min(pages - 1);
+    // A resize that adds columns can leave the stored page past the end; land on
+    // the last page at once rather than animating in from off-screen.
+    let page_clamped = stored_page != cur_page;
+    if page_clamped {
+        ui.ctx().data_mut(|d| d.insert_temp(page_id, cur_page));
+    }
+    let mut drag_x = ui.ctx().data(|d| d.get_temp::<f32>(drag_id).unwrap_or(0.0)).clamp(-grid_w * 0.65, grid_w * 0.65);
+
+    let rows_on_page = compact_speed_dial_rows(total_slots, columns, pages);
+    let grid_h = tile * rows_on_page as f32 + gap * (rows_on_page.saturating_sub(1)) as f32;
+
+    // Use `Sense::hover()` so vertical drags over the 3x3 grid pass through to the enclosing page
+    // ScrollArea (and when `pages == 1`, no dead drag area exists). Horizontal page swipes use
+    // pointer-level axis lock (`|dx| >= |dy| * 1.2` past an 8pt dead-zone).
+    let (box_r, _) = ui.allocate_exact_size(vec2(avail_w, grid_h), Sense::hover());
+    if pages > 1 {
+        // Tile paging owns horizontal drags here; they never chain into a
+        // root-tab swipe at the last page.
+        widgets::register_compact_drag_exclusion(ui.ctx(), box_r);
+        let sd_st_id = drag_id.with("st");
+        let mut st = ui
+            .ctx()
+            .data(|d| d.get_temp::<(Option<egui::Pos2>, u8)>(sd_st_id))
+            .unwrap_or((None, 0));
+        let modal_open = super::np_gesture::modal_or_popup_open(ui.ctx());
+        let (pressed, down, pos) = ui.ctx().input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos()));
+        if modal_open {
+            if st.1 == 1 {
+                widgets::set_nested_drag_active(ui.ctx(), false);
+            }
+            st = (None, 0);
+            drag_x = 0.0;
+        } else if down {
+            if let Some(p) = pos {
+                if let Some(origin) = st.0 {
+                    let d = p - origin;
+                    if st.1 == 0 && d.length() > 8.0 {
+                        st.1 = if d.x.abs() >= d.y.abs() * 1.2 { 1 } else { 2 };
+                    }
+                    if st.1 == 1 {
+                        widgets::set_nested_drag_active(ui.ctx(), true);
+                        drag_x = d.x.clamp(-grid_w * 0.65, grid_w * 0.65);
+                    }
+                } else if let Some(origin) = drag_origin_on_press(pressed, p, box_r) {
+                    // Only a press that started on the grid pages the tiles:
+                    // dragging in from above (where a tab swipe owns the
+                    // gesture) must not start tile paging mid-drag.
+                    st = (Some(origin), 0);
+                }
+            }
+        } else {
+            if st.1 == 1 {
+                widgets::set_nested_drag_active(ui.ctx(), false);
+                if drag_x <= -42.0 && cur_page + 1 < pages {
+                    cur_page += 1;
+                } else if drag_x >= 42.0 && cur_page > 0 {
+                    cur_page -= 1;
+                }
+                drag_x = 0.0;
+            } else if drag_x.abs() > 0.1 {
+                drag_x *= 0.7;
+                ui.ctx().request_repaint();
+            }
+            st = (None, 0);
+        }
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(page_id, cur_page);
+            d.insert_temp(drag_id, drag_x);
+            d.insert_temp(sd_st_id, st);
+        });
+    }
+
+    let anim_page = ui.ctx().animate_value_with_time(page_id.with("anim"), cur_page as f32, if page_clamped { 0.0 } else { 0.24 * theme::speed() });
+    let stride = grid_w + 16.0;
+    let origin_x = box_r.left() + (avail_w - grid_w) * 0.5;
+    let clip_ui = ui.painter().with_clip_rect(box_r);
+    let _ = clip_ui; // clipping applied via child Ui below
+    let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(box_r));
+    grid_ui.set_clip_rect(box_r);
+
+    for p in 0..pages {
+        let px = origin_x + (p as f32 - anim_page) * stride + drag_x;
+        if px + grid_w < box_r.left() - 8.0 || px > box_r.right() + 8.0 {
+            continue;
+        }
+        for slot in 0..columns * 3 {
+            let idx = p * columns * 3 + slot;
+            if idx >= total_slots {
+                break;
+            }
+            let row = slot / columns;
+            let col = slot % columns;
+            let r = Rect::from_min_size(
+                pos2(px + col as f32 * (tile + gap), box_r.top() + row as f32 * (tile + gap)),
+                Vec2::splat(tile),
+            );
+            let is_shuffle = has_dice && idx == item_count;
+            let resp = grid_ui
+                .interact(r, grid_ui.scope_id().with(("sd-tile", id, idx)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if is_shuffle {
+                // The phone's dice face: radial gradient and three dots,
+                // no label or shuffle icon; the name lives on hover.
+                let resp = named(resp, crate::tr!("ui-dice")).on_hover_text(crate::tr!("ui-dice"));
+                paint_dice_tile(&grid_ui, r);
+                grid_ui.painter().rect_stroke(r, COMPACT_TILE_RADIUS, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+                if resp.clicked() && drag_x.abs() < 8.0 {
+                    // One of the shown songs, not the one playing, at once.
+                    let roll = (grid_ui.ctx().input(|i| i.time) * 1000.0) as usize + grid_ui.ctx().cumulative_pass_nr() as usize;
+                    if let Some(track) = crate::quick_access::dice_pick(&cards[..item_count], playing_id, roll) {
+                        acts.push(Action::Play(vec![track.clone()], 0));
+                    }
+                }
+            } else {
+                let c = &cards[idx];
+                widgets::paint_cover_fill_rounded(&grid_ui, r, &c.thumbs, COMPACT_TILE_RADIUS, 1.0, 0.0);
+                // The same rounded outline as the cover, so no square black
+                // corners are left outside the tile's bottom corners.
+                let (scrim_ys, scrim_alpha) = compact_tile_scrim(r);
+                super::shell::picture_wash(grid_ui.painter(), r, egui::CornerRadius::same(COMPACT_TILE_RADIUS as u8), COMPACT_TILE_RADIUS, scrim_ys, 0.0, scrim_alpha);
+                let title_g = widgets::galley(&grid_ui, &c.title, theme::semibold(11.5), Color32::WHITE, (tile - 14.0).max(24.0));
+                grid_ui.painter().galley(pos2(r.left() + 7.0, r.bottom() - title_g.size().y - 6.0), title_g, Color32::WHITE);
+                // The pin badge, top-left, and the vertical … top-right: both
+                // inside the tile's rounded corners, each hit only in its own
+                // rect. The … opens the tile menu, as a right-click does.
+                if pinned_keys.contains(&crate::quick_access::card_key(c)) {
+                    let badge = pos2(r.left() + 15.0, r.top() + 15.0);
+                    grid_ui.painter().circle_filled(badge, 11.0, theme::shade(0.62));
+                    widgets::icon_at(&grid_ui, badge, icon::PIN, 12.0, Color32::WHITE);
+                }
+                let more_r = Rect::from_center_size(pos2(r.right() - 15.0, r.top() + 15.0), Vec2::splat(30.0));
+                let more = grid_ui
+                    .interact(more_r, grid_ui.scope_id().with(("sd-tile-more", id, idx)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                grid_ui.painter().circle_filled(more_r.center(), 11.0, theme::shade(0.45));
+                widgets::icon_at(&grid_ui, more_r.center(), icon::ELLIPSIS_VERTICAL, 14.0, Color32::WHITE);
+                let pointer = grid_ui.ctx().input(|i| i.pointer.interact_pos());
+                // The tile's own response carries the click; the … rect
+                // decides which menu it opens.
+                if (more.clicked() || (resp.clicked() && pointer.is_some_and(|p| more_r.contains(p)))) && drag_x.abs() < 8.0 {
+                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::MobileSheet::Tile { card: c.clone() });
+                } else if resp.clicked() && drag_x.abs() < 8.0 && !pointer.is_some_and(|p| more_r.contains(p)) {
+                    acts.push(Action::Open(c.target.clone()));
+                } else if resp.secondary_clicked() {
+                    super::mobile_sheet::open(grid_ui.ctx(), super::mobile_sheet::MobileSheet::Tile { card: c.clone() });
+                }
+            }
+        }
+    }
+
+    if pages > 1 {
+        ui.add_space(8.0);
+        let (dots_r, _) = ui.allocate_exact_size(vec2(avail_w, 12.0), Sense::hover());
+        let total_dots_w = (pages as f32) * 14.0;
+        let mut dx = dots_r.center().x - total_dots_w * 0.5 + 7.0;
+        for p in 0..pages {
+            let active = p == cur_page;
+            let dot_w = if active { 14.0 } else { 6.0 };
+            let dr = Rect::from_center_size(pos2(dx, dots_r.center().y), vec2(dot_w, 6.0));
+            let hit = Rect::from_center_size(pos2(dx, dots_r.center().y), vec2(18.0, 16.0));
+            let resp = ui.interact(hit, ui.scope_id().with(("sd-dot", id, p)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(dr, 3.0, if active { theme::text() } else { theme::glass(0.32) });
+            if resp.clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(page_id, p));
+            }
+            dx += 16.0;
+        }
+    }
+    ui.add_space(10.0);
+}
+
+fn compact_vertical_lock(delta: Vec2) -> bool {
+    delta.y.abs() >= delta.x.abs() * 1.2
+}
+
+fn compact_pull_refresh_triggered(raw_pull_dy: f32) -> bool {
+    raw_pull_dy >= 64.0
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
@@ -776,7 +1767,7 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
 /// holds two videos or two square cards, so both rows share one scroll position and every
 /// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
-fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<widgets::ShelfHide<'_>>) {
     let g = arrive::group(ui, id);
     let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
         shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
@@ -807,7 +1798,7 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
     if !speed_dial_two_rows(&widths, ui.available_width(), 18.0) {
         let single: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
         let widths: Vec<f32> = single.iter().map(|(_, _, w)| *w).collect();
-        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single));
+        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single, CARD));
         return;
     }
     h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| {
@@ -1027,7 +2018,7 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
                 if !cards.is_empty() {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, false, None);
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, false, CARD, None);
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
@@ -1045,6 +2036,81 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
 // ------------------------------------------------------------------ search
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
+    let compact = app.compact_shown();
+    if compact {
+        ui.add_space(4.0);
+        let avail_w = ui.available_width().max(180.0);
+        let (bar_r, _) = ui.allocate_exact_size(vec2(avail_w, 42.0), Sense::hover());
+        ui.painter().rect_filled(bar_r, 21.0, theme::glass(0.11));
+        ui.painter().rect_stroke(bar_r, 21.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
+        widgets::icon_at(ui, pos2(bar_r.left() + 18.0, bar_r.center().y), icon::SEARCH, 16.0, theme::text_dim());
+        let clear_w = if app.search_text.is_empty() { 12.0 } else { 36.0 };
+        let edit_r = Rect::from_min_max(pos2(bar_r.left() + 34.0, bar_r.top() + 5.0), pos2(bar_r.right() - clear_w, bar_r.bottom() - 5.0));
+        let mut eui = ui.new_child(egui::UiBuilder::new().max_rect(edit_r).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let resp = eui.add(
+            egui::TextEdit::singleline(&mut app.search_text)
+                .id(egui::Id::unique("compact-search-input"))
+                .frame(egui::Frame::NONE)
+                .hint_text(crate::tr!("nav-search-music"))
+                .desired_width(edit_r.width()),
+        );
+        // Record this input's focus in the shared state, so a switch back
+        // to PC knows the focus is here to hand over. A hand-over riding
+        // the switch is taken only once Compact is the shown destination;
+        // in the source phase this input draws only and consumes nothing.
+        app.search_focused = resp.has_focus();
+        if !app.tier_source() && app.search_refocus {
+            resp.request_focus();
+            app.search_refocus = false;
+            app.search_focused = true;
+        }
+        if app.take_tier_search_refocus() {
+            resp.request_focus();
+            app.search_focused = true;
+        }
+        if !app.search_text.is_empty() {
+            let cr = Rect::from_center_size(pos2(bar_r.right() - 20.0, bar_r.center().y), Vec2::splat(28.0));
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+            if !app.tier_source() && widgets::icon_button(&mut cui, icon::X, 15.0, crate::tr!("nav-clear-search"), false).clicked() {
+                app.search_text.clear();
+                app.search_refocus = true;
+                if !q.is_empty() {
+                    app.actions.push(Action::Go(Page::Search(String::new())));
+                }
+            }
+        }
+        if !app.tier_source() && (resp.lost_focus() || resp.has_focus()) && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)) {
+            let trimmed = app.search_text.trim().to_owned();
+            if !trimmed.is_empty() {
+                app.actions.push(Action::Go(Page::Search(trimmed)));
+            }
+        }
+        ui.add_space(6.0);
+        if q.trim().is_empty() {
+            // Mobile Search empty state: past searches + Explore shelves.
+            let asked_id = egui::Id::unique("compact-search-explore-asked");
+            if app.explore.is_none() && !app.load_failed && !ui.ctx().data(|d| d.get_temp::<bool>(asked_id).unwrap_or(false)) {
+                ui.ctx().data_mut(|d| d.insert_temp(asked_id, true));
+                app.backend.request(crate::backend::Req::Explore(app.preferred_artist_ids()));
+            }
+            if app.suggestions.0.is_empty() && !app.suggestions.1.is_empty() {
+                widgets::h_scroll_touch(ui, "compact-recent-searches", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for s in app.suggestions.1.iter().take(10) {
+                            if chip(ui, &s.text, false).clicked() {
+                                app.search_text = s.text.clone();
+                                app.actions.push(Action::Go(Page::Search(s.text.clone())));
+                            }
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+            }
+            explore(app, ui, now);
+            return;
+        }
+    }
     // The pick banner draws above the page, in `page`; this page's rows pick for the match.
     let pick = app.xfer.picking.is_some();
     if let Some(section) = app.search_all_shown() {
@@ -1408,6 +2474,10 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
 /// Ask for the next page of a search's songs or videos, while there is one and none is
 /// on its way.
 fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
+    // A blank query has no next page (and is never sent: it would draw a 400).
+    if crate::backend::blank_query(q) {
+        return;
+    }
     // Only YouTube Music's own results come in pages.
     if scope != Scope::Everywhere {
         return;
@@ -1430,16 +2500,24 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
 /// tabs they swap in place, and the one shown refreshes.
 fn scope_tabs(app: &mut App, ui: &mut Ui, q: &str) {
     let shown = app.scope_for(q);
+    let compact = app.compact_shown();
     let mut picked = None;
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        for (scope, label) in [(Scope::Everywhere, "YT Music"), (Scope::Library, crate::tr!("nav-library")), (Scope::Uploads, crate::tr!("nav-uploads"))] {
-            if chip(ui, label, scope == shown).clicked() {
-                picked = Some(scope);
+    let draw_chips = |ui: &mut Ui, picked: &mut Option<Scope>| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for (scope, label) in [(Scope::Everywhere, "YT Music"), (Scope::Library, crate::tr!("nav-library")), (Scope::Uploads, crate::tr!("nav-uploads"))] {
+                if chip(ui, label, scope == shown).clicked() {
+                    *picked = Some(scope);
+                }
             }
-        }
-    });
+        });
+    };
+    if compact {
+        widgets::h_scroll_touch(ui, "search-scope-chips", |ui| draw_chips(ui, &mut picked));
+    } else {
+        draw_chips(ui, &mut picked);
+    }
     ui.add_space(6.0);
     match picked {
         Some(scope) if scope == shown => app.refresh(),
@@ -1569,12 +2647,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let busy = sorting || app.lists.loading(id) || app.lists.moving(id);
     // Kept in sync with a Spotify playlist: said by its title.
     let synced = if c.owned && !c.is_album { app.transfer.row_for_playlist(id, &app.backend.api()) } else { None };
+    let mobile_collection = app.compact_shown();
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
     let look = &crate::preset::active();
     // Under the art, fading out down the header: one more picture, already loaded for the cover.
-    if let Some(a) = look.app.immersive_header {
+    if !mobile_collection && let Some(a) = look.app.immersive_header {
         let top = ui.cursor().min;
         let band = Rect::from_min_max(pos2(ui.max_rect().left(), top.y), pos2(ui.max_rect().right(), top.y + 340.0));
         // On a pale page the picture stays faint: dark text goes over it.
@@ -1591,10 +2670,186 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         super::shell::smooth_hgradient(ui.painter(), band.with_max_x(band.left() + edge), page, clear);
         super::shell::smooth_hgradient(ui.painter(), band.with_min_x(band.right() - edge), clear, page);
     }
-    ui.add_space(18.0);
+    if !mobile_collection {
+        ui.add_space(18.0);
+    }
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
     let preview = is_album && !c.thumbs.is_empty();
+    if mobile_collection {
+        // Kotone mobile `ytm_collection_screen.dart` layout:
+        // Full-bleed aspect-preserving cover (`paint_cover_fill_rounded`) penetrating behind the
+        // titlebar with top fadeout + bottom vignette + centered title/metadata + circular action bar.
+        let full_w = ui.available_width();
+        let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+        let hero_h = (full_w * 0.90).clamp(240.0, 360.0) + app.page_insets[0] * 0.5;
+        let (hero_r, img_resp) = ui.allocate_exact_size(vec2(full_w, hero_h), if editable || preview { Sense::click() } else { Sense::hover() });
+        let bg_solid = look.solid();
+        if !c.thumbs.is_empty() {
+            widgets::paint_cover_fill_rounded(ui, hero_r, &c.thumbs, 0.0, 1.0, -0.15);
+            widgets::download_veil(ui, hero_r, 0.0, id);
+            // Top fadeout penetrating cleanly through the titlebar region so window controls & back button stay legible.
+            let top_grad = Rect::from_min_max(hero_r.min, pos2(hero_r.right(), hero_r.top() + hero_h * 0.38));
+            let mid_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.48), pos2(hero_r.right(), hero_r.top() + hero_h * 0.85));
+            let bot_grad = Rect::from_min_max(pos2(hero_r.left(), hero_r.top() + hero_h * 0.85), hero_r.max);
+            super::shell::smooth_vgradient(ui.painter(), top_grad, theme::with_alpha(bg_solid, 0.78), Color32::TRANSPARENT);
+            super::shell::smooth_vgradient(ui.painter(), mid_grad, Color32::TRANSPARENT, theme::with_alpha(bg_solid, 0.80));
+            super::shell::smooth_vgradient(ui.painter(), bot_grad, theme::with_alpha(bg_solid, 0.80), bg_solid);
+            if editable {
+                if img_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    acts.push(Action::EditPlaylist);
+                }
+            } else if preview && img_resp.on_hover_cursor(egui::CursorIcon::ZoomIn).clicked() {
+                acts.push(Action::PreviewAlbumCover(c.thumbs.clone()));
+            }
+        }
+        // Centered title overlaid near the bottom edge of the hero artwork.
+        let avail_w = (full_w - 28.0).max(160.0);
+        let title_font = theme::bold(23.0);
+        let title_g = widgets::galley_wrapped(ui, &c.title, title_font, theme::text(), (avail_w - 12.0).max(120.0), 2);
+        let title_pos = pos2(hero_r.center().x - title_g.size().x / 2.0, hero_r.bottom() - title_g.size().y - 8.0);
+        ui.painter().galley(title_pos, title_g, theme::text());
+
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| {
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| {
+            // Centered clickable artists + kind + count/duration.
+            let byline = c.byline();
+            if !byline.is_empty() {
+                let by_font = theme::semibold(14.0);
+                let by_w = ui.painter().layout_no_wrap(byline.clone(), by_font.clone(), theme::text()).size().x.min(avail_w - 16.0);
+                let (r, _) = ui.allocate_exact_size(vec2(by_w.max(20.0), 20.0), Sense::hover());
+                widgets::linked_text(ui, r.min, &byline, &c.artists, by_font, theme::text(), r.width(), acts);
+            }
+            let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
+            let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
+            let meta_line = if total_seconds > 0 {
+                format!("{kind} • {} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))
+            } else {
+                format!("{kind} • {}", c.item_count(tracks.len() as u64))
+            };
+            ui.label(RichText::new(meta_line).font(theme::regular(12.5)).color(theme::text_dim()));
+            if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                ui.add_space(4.0);
+                let trimmed = d.trim();
+                let (body, credit) = widgets::split_credit(trimmed);
+                let g = widgets::galley_wrapped(ui, body, theme::regular(12.5), theme::text_dim(), (avail_w - 16.0).max(120.0), 2);
+                ui.label(g.clone());
+                if (widgets::is_elided(&g, body) || !credit.is_empty()) && more_link(ui, crate::tr!("player-more")) {
+                    acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
+                }
+            }
+        });
+
+        ui.add_space(14.0);
+        // Mobile circular action bar: left [Download] [Save] [More] ... right [Shuffle] [Big Play].
+        let row_h = 56.0;
+        let (bar_r, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
+        let cy = bar_r.center().y;
+        let circle_btn = |ui: &mut Ui, center: egui::Pos2, diam: f32, glyph: char, icon_sz: f32, bg: Color32, fg: Color32, label: &str, key: &str| -> egui::Response {
+            let r = Rect::from_center_size(center, Vec2::splat(diam));
+            let resp = widgets::named(ui.interact(r, ui.scope_id().with(("mob-col", key)), Sense::click()), label)
+                .on_hover_text(label)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+            let press = if resp.is_pointer_button_down_on() { 0.92 } else { 1.0 + 0.04 * h };
+            ui.painter().circle_filled(center, (diam * 0.5) * press, bg);
+            widgets::icon_at(ui, center, glyph, icon_sz, fg);
+            resp
+        };
+
+        let mut lx = bar_r.left() + 25.0;
+        // Download circular button
+        if let Some((.., true)) = run {
+            circle_btn(ui, pos2(lx, cy), 46.0, icon::X, 19.0, theme::glass(0.12), theme::text_dim(), crate::tr!("ui-stopping"), "dl-stop");
+            lx += 56.0;
+        } else if let Some((done, total, _)) = run {
+            if circle_btn(ui, pos2(lx, cy), 46.0, icon::X, 19.0, theme::glass(0.16), theme::text(), &tr!("ui-download-progress", done = done, total = total), "dl-prog").clicked() {
+                acts.push(Action::CancelDownload(id.to_owned()));
+            }
+            lx += 56.0;
+        } else if downloaded {
+            let green = Color32::from_rgb(0x4A, 0xDE, 0x80);
+            circle_btn(ui, pos2(lx, cy), 46.0, icon::CHECK, 20.0, theme::glass(0.12), green, crate::tr!("ui-downloaded"), "dl-done");
+            lx += 56.0;
+        } else if !tracks.is_empty() {
+            if circle_btn(ui, pos2(lx, cy), 46.0, icon::DOWNLOAD, 20.0, theme::glass(0.12), theme::text(), crate::tr!("settings-download"), "dl").clicked() {
+                acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone())));
+            }
+            lx += 56.0;
+        }
+        // Save to library circular button (when applicable)
+        let auto = matches!(id, "LM" | "SE");
+        if app.logged_in && !auto {
+            let saved = app.library.as_ref().is_some_and(|l| {
+                let cards = if is_album { &l.albums } else { &l.playlists };
+                cards.iter().any(|card| card.target == target)
+            });
+            let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
+            if let Some(save_id) = save_id {
+                let lbl = if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") };
+                if circle_btn(ui, pos2(lx, cy), 46.0, if saved { icon::CHECK } else { icon::LIST_PLUS }, 19.0, theme::glass(0.12), theme::text(), lbl, "save").clicked() {
+                    acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
+                }
+                lx += 56.0;
+            }
+        }
+        // More ⋯ circular button opens frosted-glass MobileSheet::Collection
+        let own = app.logged_in && !auto && !is_album && c.owned;
+        let saved_now = app.library.as_ref().is_some_and(|l| {
+            let cards = if is_album { &l.albums } else { &l.playlists };
+            cards.iter().any(|card| card.target == target)
+        });
+        let more_resp = circle_btn(ui, pos2(lx, cy), 46.0, icon::ELLIPSIS_VERTICAL, 19.0, theme::glass(0.12), theme::text(), crate::tr!("ui-more-options"), "more");
+        if more_resp.clicked() {
+            super::mobile_sheet::open(
+                ui.ctx(),
+                super::mobile_sheet::MobileSheet::Collection {
+                    id: id.to_owned(),
+                    is_album,
+                    title: c.title.clone(),
+                    subtitle: c.byline(),
+                    thumbs: c.thumbs.clone(),
+                    owned: own,
+                    editable,
+                    saved: saved_now,
+                },
+            );
+        }
+
+        // Right: Shuffle (46pt) + Big Play (54pt)
+        if !tracks.is_empty() {
+            let play_cx = bar_r.right() - 29.0;
+            let shuf_cx = play_cx - 60.0;
+            if circle_btn(ui, pos2(shuf_cx, cy), 46.0, icon::SHUFFLE, 20.0, theme::glass(0.12), theme::text(), crate::tr!("ui-shuffle"), "shuffle").clicked() {
+                acts.push(Action::Shuffle(tracks.clone()));
+            }
+            let active_playing = widgets::active_state(ui, &target) == Some(true);
+            if circle_btn(
+                ui,
+                pos2(play_cx, cy),
+                54.0,
+                if active_playing { icon::PAUSE } else { icon::PLAY },
+                24.0,
+                theme::text(),
+                theme::on_text(),
+                if active_playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") },
+                "play",
+            ).clicked()
+            {
+                if widgets::active_state(ui, &target).is_some() {
+                    acts.push(Action::TogglePlay);
+                } else {
+                    acts.push(Action::Play(tracks.clone(), 0));
+                }
+            }
+        }
+        ui.add_space(10.0);
+        let div_r = ui.allocate_exact_size(vec2(avail_w, 1.0), Sense::hover()).0;
+        ui.painter().hline(div_r.x_range(), div_r.center().y, egui::Stroke::new(1.0, theme::glass(0.10)));
+        ui.add_space(8.0);
+        });
+    } else {
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
@@ -1787,16 +3042,26 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         });
     });
-    ui.add_space(26.0);
+    }
+    ui.add_space(if mobile_collection { 8.0 } else { 26.0 });
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let suggest = own && o.complete && !matches!(id, "LM" | "SE");
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
-    if more {
-        widgets::skeleton_rows(ui, now, 3);
+    if mobile_collection {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 0)).show(ui, |ui| {
+            list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+            if more {
+                widgets::skeleton_rows(ui, now, 3);
+            }
+        });
+    } else {
+        list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+        if more {
+            widgets::skeleton_rows(ui, now, 3);
+        }
     }
     // Only your whole playlists: Liked Music and Episodes for later aren't ones to add to.
     if app.playlist_suggestions && suggest {
@@ -1880,6 +3145,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
+    let compact = app.compact_shown();
+    let compact_t = app.compact_t();
+    let top_inset = app.page_insets[0];
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
@@ -1902,24 +3170,34 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let uploaded = crate::ytm::uploaded(id);
     // Hero banner fading into the page.
     let w = ui.available_width();
-    let hero_h = (w * 0.34).clamp(240.0, 380.0);
+    // The hero's height and corner ride the display switch.
+    let hero_h = egui::lerp(
+        (w * 0.34).clamp(240.0, 380.0)..=((w * 0.68).clamp(220.0, 320.0) + top_inset * 0.5),
+        compact_t,
+    );
     let (hero, _) = ui.allocate_exact_size(vec2(w, hero_h), Sense::hover());
-    if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
+    let hero_cr = egui::lerp(theme::corner(14.0)..=0.0, compact_t);
+    if compact && !a.banner.is_empty() {
+        widgets::paint_cover_fill_rounded(ui, hero, &a.banner, 0.0, 1.0, -0.15);
+        let bg_solid = crate::preset::active().solid();
+        let top_grad = Rect::from_min_max(hero.min, pos2(hero.right(), hero.top() + hero_h * 0.38));
+        super::shell::smooth_vgradient(ui.painter(), top_grad, theme::with_alpha(bg_solid, 0.78), Color32::TRANSPARENT);
+    } else if let Some(t) = a.banner.iter().max_by_key(|t| t.width) {
         let img_ratio = if t.height > 0 { t.width as f32 / t.height as f32 } else { 16.0 / 9.0 };
         // Cover-fit: crop the image's top band to the hero's aspect.
         let vis_h = (img_ratio / (w / hero_h)).min(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
+        ui.painter().rect_filled(hero, hero_cr, theme::glass_panel(0.07));
+        widgets::paint_remote(ui, &t.url, hero, hero_cr, uv, Color32::WHITE);
     } else {
-        ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
+        ui.painter().rect_filled(hero, hero_cr, theme::with_alpha(accent, 0.25));
     }
     // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
     // to the banner's top edge instead of starting there in a hard line.
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
-    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), wash, from, to);
-    let base = hero.left_bottom() + vec2(28.0, -30.0);
+    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, wash, from, to);
+    let base = hero.left_bottom() + vec2(egui::lerp(28.0..=16.0, compact_t), -30.0);
     // Behind the name and the subscriber count, at least as dark as the default darkening has
     // it, so they read on a pale picture whatever the theme's darkening leaves there. What
     // that takes on top of the theme's, wherever it's needed at all, only grows further down,
@@ -1928,9 +3206,18 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
     let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
     if scrim > 0.002 {
-        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(hero_cr as u8), hero_cr, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    let ageom = compact_artist_geom(w, compact);
+    if compact {
+        // The name wraps to at most two lines within the 14pt margins
+        // instead of running off the hero at the minimum width.
+        let name_g = widgets::galley_wrapped(ui, &a.name, theme::bold(34.0), Color32::WHITE, ageom.content_w, 2);
+        let name_pos = pos2(base.x, base.y - 44.0 - name_g.size().y);
+        ui.painter().galley(name_pos, name_g, Color32::WHITE);
+    } else {
+        ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(egui::lerp(58.0..=34.0, compact_t)), Color32::WHITE);
+    }
     let numbers: Vec<String> = [
         a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
         a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
@@ -1939,10 +3226,33 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     .flatten()
     .collect();
     if !numbers.is_empty() {
-        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        if compact {
+            let g = widgets::galley(ui, &numbers.join(" • "), theme::regular(14.0), theme::text_dim(), ageom.content_w);
+            ui.painter().galley(pos2(base.x, base.y - 18.0 - g.size().y), g, theme::text_dim());
+        } else {
+            ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
+        }
     }
-    ui.add_space(18.0);
-    ui.horizontal(|ui| {
+    // Below the hero, Compact keeps 14pt margins on both sides (the
+    // bleed page otherwise runs flush to the window edge). The rest of
+    // the page draws in a child inset by them; the parent cursor is
+    // advanced past it at the end so scrolling measures the whole page.
+    let mut compact_child = compact.then(|| {
+        let rect = ui.max_rect();
+        let top = ui.cursor().top();
+        ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(pos2(rect.left() + ageom.pad, top), pos2(rect.right() - ageom.pad, rect.bottom())))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        )
+    });
+    let parent_ui = ui;
+    let ui = match &mut compact_child {
+        Some(child) => child,
+        None => &mut *parent_ui,
+    };
+    ui.add_space(if compact { 14.0 } else { 18.0 });
+    let button_row = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let first = songs().next();
         play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
@@ -1961,7 +3271,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             acts.push(Action::Subscribe(!a.subscribed));
         }
-    });
+    };
+    // The button row wraps in Compact instead of running off the edge.
+    if compact {
+        ui.horizontal_wrapped(button_row);
+    } else {
+        ui.horizontal(button_row);
+    }
     if !top.is_empty() {
         ui.add_space(26.0);
         ui.horizontal(|ui| {
@@ -2022,7 +3338,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             widgets::shelf_reveal(ui.ctx(), &row_id, had);
         }
-        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
+        let reached_end = release_card_row_sized(ui, &row_id, title, &shelf.cards, acts, more, ageom.shelf_side);
         let pressed = ui.push_id(&row_id, |ui| match shelf.load {
             ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked(),
             ArtistReleaseLoad::Loading(_) => {
@@ -2041,12 +3357,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
     }
     if !videos.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, ageom.shelf_side, None);
     }
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, ageom.shelf_side, None);
         // The shelf's songs as one queue: the cards only play one each.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
@@ -2061,8 +3377,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }));
         }
     }
-    card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);
-    card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);
+    card_row_sized(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts, ageom.shelf_side);
+    card_row_sized(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts, ageom.shelf_side);
     if let Some(d) = a.description.as_deref().filter(|d| !d.trim().is_empty()) {
         shelf_header(ui, crate::tr!("settings-about"), None, None, None);
         // Wikipedia's credit is a line of its own under the text, so cutting the text
@@ -2085,6 +3401,10 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         }
         widgets::credit_line(ui, &credit);
+    }
+    if let Some(child) = &compact_child {
+        let child_rect = child.min_rect();
+        parent_ui.advance_cursor_after_rect(child_rect);
     }
 }
 
@@ -2121,6 +3441,7 @@ pub(super) fn library_tabs(show_podcasts: bool) -> Vec<LibTab> {
 }
 
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
+    let compact = app.compact_shown();
     ui.horizontal(|ui| {
         page_title(ui, tr!("nav-library"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2138,25 +3459,30 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         });
     });
     ui.add_space(12.0);
-    egui::ScrollArea::horizontal()
-        .id_salt("library-tabs")
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for t in library_tabs(app.show_podcasts) {
-                    if chip(ui, t.label(), tab == t).clicked() {
-                        // Tabs swap in place (no history entry); the current one refreshes.
-                        if tab == t {
-                            app.refresh();
-                        } else {
-                            app.page = Page::Library(t);
-                            app.page_loaded();
-                        }
+    let draw_lib_tabs = |ui: &mut Ui, app: &mut App| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for t in library_tabs(app.show_podcasts) {
+                if chip(ui, t.label(), tab == t).clicked() {
+                    // Tabs swap in place (no history entry); the current one refreshes.
+                    if tab == t {
+                        app.refresh();
+                    } else {
+                        app.page = Page::Library(t);
+                        app.page_loaded();
                     }
                 }
-            });
+            }
         });
+    };
+    if compact {
+        widgets::h_scroll_touch(ui, "library-tabs", |ui| draw_lib_tabs(ui, app));
+    } else {
+        egui::ScrollArea::horizontal()
+            .id_salt("library-tabs")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| draw_lib_tabs(ui, app));
+    }
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
@@ -2338,7 +3664,15 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if compact {
+                            if library_view_toggle(ui, app.library_grid_view) {
+                                app.library_grid_view = !app.library_grid_view;
+                            }
+                            ui.add_space(6.0);
+                        }
+                        sort_pill(ui, &mut app.find, page);
+                    });
                 }
             });
             ui.add_space(14.0);
@@ -2354,7 +3688,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
             let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, side, &mut app.actions);
+            if compact && !app.library_grid_view {
+                compact_card_list(ui, cards, &order, &mut app.actions);
+            } else {
+                grid(ui, cards, &order, side, &mut app.actions);
+            }
         }
     }
 }
@@ -2589,64 +3927,429 @@ const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
 const SETTINGS_SEARCH_H: f32 = 34.0;
+/// Written seconds for the narrow settings list <-> category transition
+/// (about 270ms at the usual animation speed, like the other transitions).
+const SETTINGS_NAV_SECS: f32 = 0.42;
+
+/// Where the two narrow-settings screens sit at transition value `t`
+/// (0 = category list, 1 = category page), as the mobile app's nested
+/// Cupertino push draws them: the list parallaxes left by a third of the
+/// width and darkens, the page slides in from the right over it with a
+/// shadow on its left edge. Running `t` backwards is the pop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SettingsNavGeometry {
+    list_dx: f32,
+    page_dx: f32,
+    /// Darkening over the list, 0..=1 alpha.
+    list_dim: f32,
+    /// The page's left-edge shadow, 0..=1 alpha; gone once it has landed.
+    page_shadow: f32,
+    /// The header's list title and category cluster: short slides with a
+    /// fade, so the back button stays where it can be pressed throughout.
+    list_title_dx: f32,
+    list_title_alpha: f32,
+    page_title_dx: f32,
+    page_title_alpha: f32,
+}
+
+fn settings_nav_geometry(width: f32, t: f32) -> SettingsNavGeometry {
+    let t = t.clamp(0.0, 1.0);
+    SettingsNavGeometry {
+        list_dx: -width / 3.0 * t,
+        page_dx: width * (1.0 - t),
+        list_dim: 0.28 * t,
+        page_shadow: 0.30 * (1.0 - t),
+        list_title_dx: -48.0 * t,
+        list_title_alpha: 1.0 - t,
+        page_title_dx: 64.0 * (1.0 - t),
+        page_title_alpha: t,
+    }
+}
+
+/// Whether the narrow settings transition snaps instead of animating: the
+/// sheet is opening (a category opened directly must not slide in twice,
+/// once with the sheet and once across it), the window has just become
+/// narrow, or a search is filtering (search results are not a transition).
+fn settings_nav_snap(was_open: bool, was_narrow: bool, filtering: bool, was_filtering: bool) -> bool {
+    !was_open || !was_narrow || filtering || was_filtering
+}
+
+/// The drag-scroll source for a settings scroll area: Compact (the mobile
+/// display) only, always on for the cursor as well as touch, wheel kept,
+/// no scroll bar. `None` leaves egui's default, so Medium's narrow window
+/// and Wide are unchanged.
+fn settings_scroll_source(compact: bool) -> Option<egui::scroll_area::ScrollSource> {
+    compact.then_some(egui::scroll_area::ScrollSource {
+        drag: egui::scroll_area::DragScroll::Always,
+        mouse_wheel: true,
+        scroll_bar: false,
+    })
+}
+
+fn settings_drag_scroll(area: egui::ScrollArea, compact: bool) -> egui::ScrollArea {
+    match settings_scroll_source(compact) {
+        Some(source) => area.scroll_source(source).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden),
+        None => area,
+    }
+}
+
+/// The narrow settings screens' fixed scopes. A screen is drawn landed (the
+/// sheet's own child) and mid-transition (a translated child beside the other
+/// screen); with an automatic scope those are different `Ui`s, so every
+/// descendant's automatic ID — the scroll areas' included — changed as the
+/// transition landed and the scroll offset jumped back to the top. A fixed
+/// scope per screen, the same landed and moving, keeps the IDs (and so the
+/// offsets) continuous. The two scopes differ: sharing one would make the
+/// list's and the page's automatic IDs collide while both are drawn.
+const SETTINGS_LIST_SCOPE: &str = "settings-list-screen";
+const SETTINGS_PAGE_SCOPE: &str = "settings-page-screen";
+
+/// One settings screen's `Ui`: `rect` is where it is drawn (translated
+/// mid-transition), `clip` the sheet area it may show in.
+fn settings_screen_ui(ui: &mut Ui, rect: Rect, clip: Rect, scope: &'static str) -> Ui {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).scope_id(egui::Id::unique(scope)));
+    child.set_clip_rect(clip.intersect(ui.clip_rect()));
+    child
+}
+
+/// The category list's scroll area. Its ID hangs off the list screen's fixed
+/// scope, so it is the same landed and mid-transition.
+fn settings_nav_scroll_area(compact: bool) -> egui::ScrollArea {
+    settings_drag_scroll(egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false), compact)
+}
+
+/// The category body's scroll area, one offset per category (`None` while a
+/// search's results are showing). Its ID hangs off the page screen's fixed
+/// scope, so it is the same landed and mid-transition.
+fn settings_body_scroll_area(tab: Option<&'static str>, compact: bool) -> egui::ScrollArea {
+    settings_drag_scroll(egui::ScrollArea::vertical().id_salt(("settings", tab)).auto_shrink(false), compact)
+}
+
+fn settings_nav_moving_id() -> egui::Id {
+    egui::Id::unique("settings-nav-moving")
+}
+
+/// How much a settings control dims when disabled. While the narrow
+/// transition moves, both screens are disabled so neither takes input, but
+/// they are not greyed out: the slide and the list's darkening are the
+/// transition's own look. A control disabled for its own reasons dims
+/// again as soon as the transition lands.
+fn settings_control_fade(ui: &Ui, disabled: f32) -> f32 {
+    let moving = ui.ctx().data(|d| d.get_temp::<bool>(settings_nav_moving_id())).unwrap_or(false);
+    if ui.is_enabled() || moving { 1.0 } else { disabled }
+}
+
+/// What the narrow settings sheet was doing last frame, for the transition.
+#[derive(Clone, Copy, Default)]
+struct SettingsNavState {
+    was_open: bool,
+    was_narrow: bool,
+    was_page: bool,
+    was_filtering: bool,
+}
+
+/// The sheet is gone: forget the drag and the transition, and stop reporting
+/// a transition as moving. Closing mid-transition used to leave the moving
+/// flag set, so a control disabled for its own reasons stayed undimmed
+/// wherever it was next drawn.
+fn settings_sheet_gone(ctx: &egui::Context, drag_id: egui::Id, nav_id: egui::Id) {
+    ctx.data_mut(|d| {
+        d.insert_temp(drag_id, super::mobile_sheet::SheetDragState::default());
+        d.insert_temp(nav_id, SettingsNavState::default());
+        d.insert_temp(settings_nav_moving_id(), false);
+    });
+}
+
+/// The sheet's drag state for this frame. Reopening — including while the
+/// sheet is still sliding out, before it is gone — starts at rest: a dismiss
+/// drag's kept offset (or a return glide) must not carry into the reopened
+/// sheet. While it stays open, or while it is closing, the state is kept, so
+/// the slide out keeps its offset.
+fn settings_sheet_drag_state(
+    ctx: &egui::Context,
+    drag_id: egui::Id,
+    was_open: bool,
+    open: bool,
+) -> super::mobile_sheet::SheetDragState {
+    if open && !was_open {
+        let state = super::mobile_sheet::SheetDragState::default();
+        ctx.data_mut(|d| d.insert_temp(drag_id, state));
+        state
+    } else {
+        ctx.data(|d| d.get_temp::<super::mobile_sheet::SheetDragState>(drag_id)).unwrap_or_default()
+    }
+}
+
+/// Toggle button for Compact Library view mode (2-column Tile Grid vs List rows).
+fn library_view_toggle(ui: &mut Ui, grid_view: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+    ui.painter().circle_filled(r.center(), 16.0, theme::glass(0.08 + 0.08 * h));
+    let fg = theme::lerp_color(theme::text_dim(), theme::text(), h);
+    let c = r.center();
+    if grid_view {
+        // Show 3-line list glyph (clicking switches to List view).
+        let stroke = egui::Stroke::new(1.6, fg);
+        for dy in [-4.5f32, 0.0, 4.5] {
+            ui.painter().line_segment([pos2(c.x - 6.0, c.y + dy), pos2(c.x + 6.0, c.y + dy)], stroke);
+        }
+    } else {
+        // Show 2x2 tile grid glyph (clicking switches to Grid view).
+        for dx in [-4.5f32, 1.5] {
+            for dy in [-4.5f32, 1.5] {
+                ui.painter().rect_filled(Rect::from_min_size(pos2(c.x + dx, c.y + dy), Vec2::splat(4.0)), 1.0, fg);
+            }
+        }
+    }
+    resp.clicked()
+}
+
+/// Mobile Library list view (56pt rows with 48x48 cover + title + subtitle + vertical `⋮` sheet).
+fn compact_card_list(ui: &mut Ui, cards: &[Card], order: &[usize], acts: &mut Vec<Action>) {
+    let avail_w = ui.available_width().max(180.0);
+    for (k, &i) in order.iter().enumerate() {
+        let c = &cards[i];
+        let (row_r, resp) = ui.allocate_exact_size(vec2(avail_w, 58.0), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with(("clib-h", k)), resp.hovered(), 0.12);
+        if h > 0.005 {
+            ui.painter().rect_filled(row_r, 8.0, theme::glass(0.08 * h));
+        }
+        let img = Rect::from_min_size(pos2(row_r.left() + 4.0, row_r.center().y - 24.0), Vec2::splat(48.0));
+        let cr = if c.round { 24.0 } else { 6.0 };
+        widgets::paint_cover_fill_rounded(ui, img, &c.thumbs, cr, 1.0, 0.0);
+        let more_r = Rect::from_center_size(pos2(row_r.right() - 18.0, row_r.center().y), Vec2::splat(30.0));
+        let tx = img.right() + 12.0;
+        let tw = (more_r.left() - tx - 8.0).max(40.0);
+        let tg = widgets::galley(ui, &c.title, theme::semibold(14.0), theme::text(), tw);
+        let sg = widgets::galley(ui, &c.subtitle, theme::regular(12.5), theme::text_dim(), tw);
+        let block_h = tg.size().y + if c.subtitle.is_empty() { 0.0 } else { 2.0 + sg.size().y };
+        let ty = row_r.center().y - block_h * 0.5;
+        ui.painter().galley(pos2(tx, ty), tg.clone(), theme::text());
+        if !c.subtitle.is_empty() {
+            ui.painter().galley(pos2(tx, ty + tg.size().y + 2.0), sg, theme::text_dim());
+        }
+        let more = widgets::more_button(ui, more_r, resp.id.with("more"), crate::tr!("ui-options"));
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(ui.ctx(), super::mobile_sheet::from_card(c));
+        } else if resp.clicked() {
+            acts.push(Action::Open(c.target.clone()));
+        }
+    }
+}
+
+/// The sheet's rect in each display, and the one between them while the
+/// display switches (#18): the PC sheet stops above the player bar, the
+/// smartphone sheet runs edge to edge to the window's bottom.
+fn settings_sheet_rect(screen: Rect, bar_h: f32, top_pc: f32, narrow_pc: bool, compact_t: f32) -> Rect {
+    let region_pc = screen.with_max_y(screen.bottom() - bar_h);
+    let sheet_pc = if narrow_pc {
+        region_pc.with_min_y(region_pc.top() + top_pc)
+    } else {
+        let room = Rect::from_min_max(pos2(region_pc.left() + 32.0, region_pc.top() + top_pc), pos2(region_pc.right() - 32.0, region_pc.bottom() - 20.0));
+        Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
+    };
+    let sheet_compact = screen.with_min_y(screen.top() + super::titlebar::HEIGHT + 8.0);
+    super::tier_lerp_rect(sheet_pc, sheet_compact, compact_t.clamp(0.0, 1.0))
+}
 
 /// Settings, as a sheet over the app: its categories down the side and the one picked
-/// beside them. `region`: the window above the player bar, which stays usable under it.
-pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
+/// beside them. `screen`: the whole window; `bar_h`: the PC player bar's
+/// height the PC sheet stops above. Mid display-switch the sheet's rect,
+/// corner radius and scrim ride `compact_t` between the two displays'
+/// sheets, and its narrow/wide structure switches at the fade-through
+/// point, the source structure drawing only until then.
+pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, screen: Rect, bar_h: f32, compact_full_height: bool) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
+    let drag_id = egui::Id::unique("settings-sheet-drag-y");
+    let nav_id = egui::Id::unique("settings-nav-state");
     if e <= 0.001 {
         // Opened again, a narrow window starts at the list of categories.
         app.settings_page = false;
+        settings_sheet_gone(ctx, drag_id, nav_id);
+        // Gone: the remembered area must not keep owning the pointer, or
+        // the page's wheel dies behind it (see `layers`).
+        super::layers::retire_closed_overlay(ctx, super::layers::settings_sheet());
         return;
     }
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
-    let narrow = region.width() < SETTINGS_NARROW;
+    let compact_t = app.compact_t();
+    let narrow_pc = screen.width() < SETTINGS_NARROW;
+    // The structure on screen: narrow in Compact and in a narrow PC
+    // window, wide otherwise, switching with the display at the
+    // fade-through point.
+    let narrow = narrow_pc || app.compact_shown();
+    let narrow_dest = narrow_pc || compact_full_height;
+    let tier_source = app.tier_transitioning() && narrow != narrow_dest;
     // Clear of the window's own buttons, which stay over it.
-    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
-    let sheet = if narrow {
-        region.with_min_y(region.top() + top)
+    let top_pc = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    let top = egui::lerp(top_pc..=(super::titlebar::HEIGHT + 8.0), compact_t);
+    let now = ctx.input(|i| i.time);
+    let return_secs = theme::secs(super::mobile_sheet::SHEET_DRAG_RETURN_SECS);
+    // The narrow list <-> category transition. Compact and Medium's narrow
+    // window share it; Wide's tabs do not move. A search's results replace
+    // the list without one.
+    let filtering_now = filtering();
+    let nav_target = app.settings_page && !filtering_now;
+    let nav_state = ctx.data(|d| d.get_temp::<SettingsNavState>(nav_id)).unwrap_or_default();
+    // Reopening, even mid-slide-out, starts the sheet at rest.
+    let drag_state = settings_sheet_drag_state(ctx, drag_id, nav_state.was_open, app.settings_open);
+    // A drag offset left behind on leaving Compact rides out with the
+    // switch instead of snapping the sheet up.
+    let drag_y = drag_state.current_y(now, return_secs) * compact_t;
+    if compact_t > 0.001 && drag_state.returning(now, return_secs) {
+        ctx.request_repaint();
+    }
+    let nav_anim_id = egui::Id::unique("settings-nav-t");
+    let nav_snap = settings_nav_snap(nav_state.was_open, nav_state.was_narrow, filtering_now, nav_state.was_filtering);
+    if !nav_snap && nav_state.was_page != nav_target {
+        // The search box gives up its focus as the transition starts, and
+        // does not take it back when the list returns.
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("settings-search")));
+    }
+    let nav_t_raw = if narrow && !nav_snap {
+        ctx.animate_bool_with_time(nav_anim_id, nav_target, SETTINGS_NAV_SECS * theme::speed())
     } else {
-        let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
-        Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
+        ctx.animate_bool_with_time(nav_anim_id, nav_target, 0.0)
     };
-    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
-    // Over the queue, when it floats over the page too.
-    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
-    ctx.move_to_top(layer);
-    // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
-    // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
-    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
-        ui.set_clip_rect(region);
+    let nav_t = theme::ease_in_out(nav_t_raw);
+    let nav_moving = narrow && !filtering_now && ((nav_target && nav_t_raw < 0.999) || (!nav_target && nav_t_raw > 0.001));
+    ctx.data_mut(|d| d.insert_temp(settings_nav_moving_id(), nav_moving));
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            nav_id,
+            SettingsNavState { was_open: app.settings_open, was_narrow: narrow, was_page: nav_target, was_filtering: filtering_now },
+        );
+    });
+    let sheet = settings_sheet_rect(screen, bar_h, top_pc, narrow_pc, compact_t);
+    let slide_y = (1.0 - theme::ease_out(e)) * egui::lerp(14.0..=sheet.height().min(420.0), compact_t)
+        + super::mobile_sheet::apply_sheet_drag(drag_y);
+    let sheet = sheet.translate(vec2(0.0, slide_y));
+    // Over the queue, when it floats over the page too (`layers` rank 3).
+    let layer = super::layers::settings_sheet();
+    // The scrim's top edge rides the switch: the whole window on PC, below
+    // the titlebar in Compact so its buttons stay undimmed.
+    let scrim_top = screen.top() + super::titlebar::HEIGHT * compact_t;
+    let scrim_full = Rect::from_min_max(pos2(screen.left(), scrim_top), screen.max);
+    ctx.layer_painter(layer).rect_filled(scrim_full, 0.0, theme::shade(0.45 * e));
+    // The search box's focus rides the switch too: taken away while the
+    // source structure draws only, handed back to the destination's box.
+    let search_id = egui::Id::unique("settings-search");
+    let refocus_id = egui::Id::unique("settings-search-tier-refocus");
+    if tier_source && ctx.memory(|m| m.focused()) == Some(search_id) {
+        ctx.data_mut(|d| d.insert_temp(refocus_id, true));
+    } else if !tier_source && ctx.data(|d| d.get_temp::<bool>(refocus_id).unwrap_or(false)) {
+        ctx.data_mut(|d| d.insert_temp(refocus_id, false));
+        ctx.memory_mut(|m| m.request_focus(search_id));
+    }
+    egui::Area::new(layer.id).order(layer.order).fixed_pos(screen.min).constrain(false).interactable(app.settings_open).show(ctx, |ui| {
+        ui.set_clip_rect(screen);
         // The app shows through, dimmed, and a click on it closes Settings.
-        let scrim = ui.allocate_rect(region, Sense::click());
-        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        // The clickable scrim stops above the player bar on PC (the bar
+        // stays usable) and reaches the bottom in Compact, riding the
+        // switch between the two.
+        let scrim_rect = screen.with_max_y(egui::lerp((screen.bottom() - bar_h)..=screen.bottom(), compact_t));
+        let scrim = ui.allocate_rect(scrim_rect, Sense::click());
+        let drag_h = egui::lerp(top..=super::titlebar::HEIGHT, compact_t);
+        let _ = super::titlebar::drag_area(ui, Rect::from_min_size(screen.min, vec2(screen.width(), drag_h)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
-        let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
+        let sheet_fill = Color32::from_rgb(r, g, b);
+        let radius_pc = if narrow_pc {
+            egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 }
+        } else {
+            frame.corner_radius
+        };
+        let lerp_corner = |a: u8, b: u8| egui::lerp(f32::from(a)..=f32::from(b), compact_t).round() as u8;
+        let radius = egui::CornerRadius {
+            nw: lerp_corner(radius_pc.nw, 20),
+            ne: lerp_corner(radius_pc.ne, 20),
+            sw: lerp_corner(radius_pc.sw, 0),
+            se: lerp_corner(radius_pc.se, 0),
+        };
+        let frame = frame.fill(sheet_fill).corner_radius(radius);
         ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
+        if tier_source {
+            // The source structure draws only until the switch point.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+        }
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
-            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
-            if app.settings_page && !filtering() {
-                settings_body(app, ui, below);
-            } else {
-                let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
-                settings_search(app, &mut search);
-                let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
-                if filtering() {
-                    settings_body(app, ui, rest);
-                } else {
-                    settings_nav(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0)))), true);
+            let mut header_top = sheet.top();
+            if compact_t > 0.5 {
+                // The whole header drags the sheet closed, registered before
+                // the header's buttons so their clicks still land on them.
+                // Medium's narrow window keeps the plain header: the drag is
+                // the mobile display's alone.
+                let handle_band = super::mobile_sheet::sheet_drag_band(sheet, super::mobile_sheet::SETTINGS_SHEET_DRAG_BAND_H);
+                let pill_r = Rect::from_center_size(pos2(handle_band.center().x, handle_band.top() + 10.0), vec2(36.0, 4.0));
+                ui.painter().rect_filled(pill_r, 2.0, theme::glass(0.32));
+                let hresp = ui.interact(handle_band, ui.scope_id().with("settings-drag-handle"), Sense::drag());
+                if compact_full_height && hresp.dragged_by(egui::PointerButton::Primary) {
+                    let mut state = drag_state;
+                    let (origin_y, pos_y) = ctx.input(|i| {
+                        let pos = i.pointer.interact_pos().map_or(0.0, |p| p.y);
+                        (i.pointer.press_origin().map_or(pos, |p| p.y), pos)
+                    });
+                    state.drag_to(drag_y, origin_y, pos_y);
+                    ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                } else if compact_full_height && hresp.drag_stopped_by(egui::PointerButton::Primary) {
+                    let vy = ctx.input(|i| i.pointer.velocity().y);
+                    if super::mobile_sheet::should_dismiss_sheet(drag_y, vy) {
+                        // Keep the offset while it slides out; it resets once gone.
+                        let mut state = drag_state;
+                        state.release();
+                        ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                        app.settings_open = false;
+                    } else {
+                        let mut state = drag_state;
+                        state.begin_return(drag_y, now);
+                        ctx.data_mut(|d| d.insert_temp(drag_id, state));
+                        ctx.request_repaint();
+                    }
                 }
+                header_top += 16.0 * compact_t;
+            }
+            let header_rect = Rect::from_min_size(pos2(sheet.left(), header_top), vec2(sheet.width(), SETTINGS_HEAD));
+            settings_header(app, ui, header_rect, true, nav_t, nav_moving);
+            ui.painter().hline(sheet.x_range(), header_top + SETTINGS_HEAD, line);
+            let below = sheet.with_min_y(header_top + SETTINGS_HEAD + 1.0);
+            if filtering_now {
+                let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
+                settings_list_screen(app, &mut list, below, app.compact_shown(), true);
+            } else if nav_t <= 0.001 {
+                let mut list = settings_screen_ui(ui, below, below, SETTINGS_LIST_SCOPE);
+                settings_list_screen(app, &mut list, below, app.compact_shown(), false);
+            } else if nav_t >= 0.999 {
+                let mut page = settings_screen_ui(ui, below, below, SETTINGS_PAGE_SCOPE);
+                settings_body(app, &mut page, below, app.compact_shown());
+            } else {
+                // Both screens at once, neither taking input until it lands:
+                // only the header's back and close answer meanwhile. The
+                // category body is drawn once, so nothing it asks for (the
+                // account, say) is asked twice.
+                let geo = settings_nav_geometry(below.width(), nav_t);
+                let list_rect = below.translate(vec2(geo.list_dx, 0.0));
+                let mut list = settings_screen_ui(ui, list_rect, below, SETTINGS_LIST_SCOPE);
+                list.visuals_mut().disabled_alpha = 1.0;
+                list.disable();
+                settings_list_screen(app, &mut list, list_rect, app.compact_shown(), false);
+                ui.painter().rect_filled(below, 0.0, theme::shade(geo.list_dim));
+                let page_rect = below.translate(vec2(geo.page_dx, 0.0));
+                let shadow = Rect::from_min_max(pos2(page_rect.left() - 24.0, below.top()), pos2(page_rect.left(), below.bottom()));
+                super::shell::hgradient(ui.painter(), shadow.intersect(below), Color32::TRANSPARENT, theme::shade(geo.page_shadow));
+                ui.painter().rect_filled(page_rect.intersect(below), 0.0, sheet_fill);
+                let mut page = settings_screen_ui(ui, page_rect, below, SETTINGS_PAGE_SCOPE);
+                page.visuals_mut().disabled_alpha = 1.0;
+                page.disable();
+                settings_body(app, &mut page, page_rect, app.compact_shown());
             }
         } else {
             let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
@@ -2656,38 +4359,83 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             let mut side = ui.new_child(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
             settings_search(app, &mut side);
             side.add_space(6.0);
-            settings_nav(app, &mut side, false);
+            settings_nav(app, &mut side, false, false);
             let main = sheet.with_min_x(nav.right() + 1.0);
-            settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false);
+            settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false, 1.0, false);
             ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
-            settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
+            let body_rect = main.with_min_y(main.top() + SETTINGS_HEAD + 1.0);
+            let mut page = settings_screen_ui(ui, body_rect, body_rect, SETTINGS_PAGE_SCOPE);
+            settings_body(app, &mut page, body_rect, false);
         }
         if scrim.clicked() {
             app.settings_open = false;
         }
     });
+    ctx.data_mut(|d| d.insert_temp(settings_nav_moving_id(), false));
     FILTER.take();
+}
+
+/// The narrow list screen: the search box over the categories, or over the
+/// search's results while filtering.
+fn settings_list_screen(app: &mut App, ui: &mut Ui, below: Rect, compact: bool, filtering_now: bool) {
+    let mut search = ui.new_child(egui::UiBuilder::new().max_rect(below.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+    search.set_clip_rect(below.intersect(ui.clip_rect()));
+    settings_search(app, &mut search);
+    let rest = below.with_min_y(search.min_rect().bottom() + 6.0);
+    if filtering_now {
+        settings_body(app, ui, rest, compact);
+    } else {
+        let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0))));
+        nav.set_clip_rect(below.intersect(ui.clip_rect()));
+        settings_nav(app, &mut nav, true, compact);
+    }
 }
 
 /// Above what's on show: where it is, and what closes it. A restart that settings changed
 /// here are waiting on is a button in it, so nothing on the page moves for it.
-fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool, nav_t: f32, nav_moving: bool) {
     let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
     if !narrow {
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(24.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         row.label(RichText::new(tr!("settings-title")).font(theme::regular(14.5)).color(theme::text_dim()));
         widgets::icon_at(&row, pos2(row.cursor().left() + 11.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_faint());
         row.add_space(22.0);
         row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
-    } else if app.settings_page && !filtering() {
-        if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
+        settings_header_right(app, &mut row, false);
+        return;
+    }
+    // Narrow: the title and back button transition, the close button and
+    // restart pill stay put. The back button's short slide keeps it
+    // pressable all the way through, so a transition can be reversed
+    // mid-flight without jumping.
+    let geo = settings_nav_geometry(rect.width(), nav_t);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if geo.list_title_alpha > 0.001 {
+        let title = widgets::galley(ui, tr!("settings-title"), theme::bold(19.0), theme::text(), rect.width() - 120.0);
+        let at = pos2(rect.left() + 16.0 + geo.list_title_dx, rect.center().y - title.size().y / 2.0);
+        painter.galley(at, title, theme::with_alpha(theme::text(), geo.list_title_alpha));
+    }
+    if nav_t > 0.001 {
+        let back_rect = Rect::from_center_size(pos2(rect.left() + 27.0 + geo.page_title_dx, rect.center().y), Vec2::splat(34.0));
+        let mut back = ui.new_child(egui::UiBuilder::new().max_rect(back_rect));
+        back.set_clip_rect(rect.intersect(ui.clip_rect()));
+        back.multiply_opacity(geo.page_title_alpha);
+        if widgets::icon_button(&mut back, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
             app.settings_page = false;
         }
-        row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
-    } else {
-        row.add_space(6.0);
-        row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
+        let title_x = back_rect.right() + 2.0;
+        let title = widgets::galley(ui, page, theme::bold(17.0), theme::text(), (rect.right() - title_x - 96.0).max(40.0));
+        let at = pos2(title_x, rect.center().y - title.size().y / 2.0);
+        painter.galley(at, title, theme::with_alpha(theme::text(), geo.page_title_alpha));
     }
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 0.0))));
+    settings_header_right(app, &mut row, nav_moving);
+}
+
+/// The header's fixed right side: close, and the restart pill when a change
+/// is waiting on one. While the narrow transition moves, only back and
+/// close answer, so the pill waits (drawn as it is, not greyed).
+fn settings_header_right(app: &mut App, row: &mut Ui, nav_moving: bool) {
     row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
             app.settings_open = false;
@@ -2695,7 +4443,16 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         let why = restart_reasons(app);
         if !why.is_empty() {
             ui.add_space(6.0);
-            if pill(ui, tr!("settings-restart-to-apply"), None, true).on_hover_text(why.join("\n\n")).clicked() {
+            let pill_resp = ui
+                .scope(|ui| {
+                    if nav_moving {
+                        ui.visuals_mut().disabled_alpha = 1.0;
+                        ui.disable();
+                    }
+                    pill(ui, tr!("settings-restart-to-apply"), None, true)
+                })
+                .inner;
+            if pill_resp.on_hover_text(why.join("\n\n")).clicked() {
                 app.restart(ui.ctx());
             }
         }
@@ -2745,8 +4502,8 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 
 /// The settings on show, in a column down the middle of `rect`; in a search, every one
 /// that matches.
-fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
-    let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
+fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect, compact: bool) {
+    let mut area = settings_body_scroll_area(if filtering() { None } else { Some(app.settings_tab.label()) }, compact);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
@@ -2887,10 +4644,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 
 /// The categories under their groups' headings. `chevrons`: a narrow window's list, where
 /// each one opens as a page of its own.
-fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
+fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool, compact: bool) {
     let accent = app.accent_color();
     let mut pick = None;
-    egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
+    settings_nav_scroll_area(compact).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
@@ -2931,17 +4688,27 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
 }
 
 fn settings_search(app: &mut App, ui: &mut Ui) {
+    settings_search_box(&mut app.settings_query, ui);
+}
+
+/// The settings search box itself. While the narrow transition moves, the
+/// list screen is disabled, and the box must stay inert with it: the global
+/// keys below (`/` to focus, Esc to clear) and the clear button's refocus
+/// used to answer anyway, so typing mid-transition landed in the query.
+/// Returns the text field's response.
+fn settings_search_box(query: &mut String, ui: &mut Ui) -> egui::Response {
+    let enabled = ui.is_enabled();
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
     ui.painter().rect_filled(rect, theme::corner(9.0), theme::glass(0.07));
     widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
-    let clearable = !app.settings_query.is_empty();
+    let clearable = !query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
     let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
     let hint = tr!("settings-search-box");
     let edit = ui.put(
         inner,
-        egui::TextEdit::singleline(&mut app.settings_query)
+        egui::TextEdit::singleline(query)
             .id(egui::Id::unique("settings-search"))
             .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
@@ -2957,8 +4724,8 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             ui.painter().circle_filled(x.center(), 12.0, theme::glass(0.10 * h));
         }
         widgets::icon_at(ui, x.center(), icon::X, 13.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
-        if resp.clicked() {
-            app.settings_query.clear();
+        if enabled && resp.clicked() {
+            query.clear();
             edit.request_focus();
         }
     } else if !edit.has_focus() {
@@ -2967,13 +4734,14 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
         ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
     }
-    if field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash))) {
+    if enabled && (field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash)))) {
         edit.request_focus();
     }
     // Esc takes the focus from a text box: it clears this one too.
-    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.settings_query.clear();
+    if enabled && edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        query.clear();
     }
+    edit
 }
 
 
@@ -2984,8 +4752,10 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     // Asked again now and then while Settings shows: a failed ask, or a channel made since.
     let now = ui.input(|i| i.time);
     if app.logged_in && app.channels_asked.is_none_or(|at| now - at > 60.0) {
-        app.channels_asked = Some(now);
-        app.backend.request(crate::backend::Req::Channels);
+        // Through the pin scope's gate: never a second ask in flight.
+        // Automatic, not a manual refresh: it must not reset the pin
+        // scope's bounded retry however often Settings shows.
+        app.request_channels_auto(now);
     }
     settings_section(ui, tr!("settings-account"), None, None, |ui| {
         if app.logged_in {
@@ -3049,7 +4819,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
 }
 
 fn channel_picker(app: &mut App, ui: &mut Ui) {
-    let Some(crate::backend::Channels { list, current, epoch }) = &app.channels else { return };
+    let Some(crate::backend::Channels { list, current, epoch, .. }) = &app.channels else { return };
     // A brand channel often has the account's name: the handle, or "No channel" (as
     // YouTube's switcher says), tells them apart.
     let label = |c: &crate::ytm::Channel| match (&c.handle, c.has_channel) {
@@ -3939,6 +5709,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.classic_titlebar, tr!("settings-classic-title-bar"));
             });
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-keep-mini-in-np"), Some(tr!("settings-keep-mini-in-np-desc")), |ui| {
+            toggle(ui, &mut app.keep_mini_in_np, tr!("settings-keep-mini-in-np"));
+        });
         divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
@@ -5524,7 +7298,7 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
     const NAMES: [&str; 10] = ["31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"];
     const GUTTER: f32 = 34.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 210.0), Sense::hover());
-    let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
+    let fade = settings_control_fade(ui, 0.45);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let p = ui.painter();
     let top = rect.top() + 26.0;
@@ -5818,7 +7592,7 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
     let h = (text_h + 26.0).max(58.0);
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
+    let fade = settings_control_fade(ui, 0.45);
     let top = rect.center().y - text_h / 2.0;
     // In a right-to-left language, the text starts at the right of its column.
     let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
@@ -5866,7 +7640,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
+    let fade = settings_control_fade(ui, 0.4);
     let off = theme::glass(0.16 + 0.06 * h);
     let off = if tl.outline { Color32::TRANSPARENT } else { off };
     ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, accent, t), fade));
@@ -6205,6 +7979,30 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
 #[cfg(test)]
 mod settings_search_tests {
     use super::*;
+
+    #[test]
+    fn settings_sheet_rect_rides_the_display_switch() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 840.0));
+        // PC wide: centred, capped, stopping above the player bar.
+        let pc = settings_sheet_rect(screen, 84.0, 44.0, false, 0.0);
+        assert!(pc.bottom() <= 840.0 - 84.0 && pc.width() <= 1180.0);
+        // Compact: edge to edge, to the window's bottom, under the titlebar.
+        let compact = settings_sheet_rect(screen, 84.0, 44.0, false, 1.0);
+        assert_eq!(compact.left(), 0.0);
+        assert_eq!(compact.right(), 1200.0);
+        assert_eq!(compact.bottom(), 840.0);
+        assert_eq!(compact.top(), super::super::titlebar::HEIGHT + 8.0);
+        // Between them, every edge is between the two displays' edges.
+        let mid = settings_sheet_rect(screen, 84.0, 44.0, false, 0.5);
+        assert!(mid.left() < pc.left() && mid.left() > compact.left());
+        assert!(mid.bottom() > pc.bottom() && mid.bottom() < compact.bottom());
+        // A narrow PC window's sheet already runs edge to edge above the
+        // bar; only its bottom and top ride the switch.
+        let narrow_screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 840.0));
+        let narrow_pc = settings_sheet_rect(narrow_screen, 84.0, 44.0, true, 0.0);
+        assert_eq!(narrow_pc.bottom(), 840.0 - 84.0);
+        assert_eq!(settings_sheet_rect(narrow_screen, 84.0, 44.0, true, 1.0).bottom(), 840.0);
+    }
 
     #[test]
     fn lyrics_language_search_ignores_accents_and_accepts_codes() {
@@ -6619,4 +8417,768 @@ mod pinned_device_tests {
         assert_eq!(with, vec![LibTab::Playlists, LibTab::Saved, LibTab::Songs, LibTab::Albums, LibTab::Artists, LibTab::Downloads, LibTab::Podcasts, LibTab::Uploads]);
         assert!(!with.contains(&LibTab::History));
     }
+
+    #[test]
+    fn speed_dial_mobile_3x3_paging_caps_at_three_pages_with_shuffle_slot() {
+        assert_eq!(super::compact_speed_dial_pages(0, 3), 1);
+        assert_eq!(super::compact_speed_dial_pages(8, 3), 1); // 8 + shuffle = 9
+        assert_eq!(super::compact_speed_dial_pages(9, 3), 2); // 9 + shuffle = 10 -> 2 pages
+        assert_eq!(super::compact_speed_dial_pages(17, 3), 2); // 17 + shuffle = 18
+        assert_eq!(super::compact_speed_dial_pages(18, 3), 3); // 18 + shuffle = 19 -> 3 pages
+        assert_eq!(super::compact_speed_dial_pages(26, 3), 3); // 26 + shuffle = 27
+        assert_eq!(super::compact_speed_dial_pages(40, 3), 3); // capped at 26 + shuffle = 27
+    }
+
+    #[test]
+    fn dice_dots_sit_on_the_diagonal_at_the_phone_ratios() {
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(100.0));
+        let dots = super::dice_dots(r);
+        assert_eq!(dots[0].0, egui::pos2(36.0, 46.0));
+        assert_eq!(dots[1].0, egui::pos2(60.0, 70.0));
+        assert_eq!(dots[2].0, egui::pos2(84.0, 94.0));
+        for (_, radius) in dots {
+            assert!((radius - 10.5).abs() < 0.001);
+        }
+        // The ratios hold at another tile size.
+        let small = super::dice_dots(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(40.0)));
+        assert!((small[1].1 - 4.2).abs() < 0.001);
+    }
+
+    #[test]
+    fn compact_artist_geom_keeps_margins_and_shelf_side_at_every_width() {
+        for w in [360.0, 440.0, 600.0, 900.0] {
+            let g = super::compact_artist_geom(w, true);
+            assert_eq!(g.pad, 14.0);
+            assert_eq!(g.content_w, w - 28.0);
+            assert_eq!(g.shelf_side, super::compact_home_layout(g.content_w).shelf_side);
+            assert!(g.shelf_side > 0.0 && g.shelf_side <= g.content_w);
+        }
+        // Non-Compact is unchanged: no added margin, CARD shelves.
+        let g = super::compact_artist_geom(900.0, false);
+        assert_eq!((g.pad, g.content_w, g.shelf_side), (0.0, 900.0, super::CARD));
+    }
+
+    #[test]
+    fn compact_home_layout_caps_tiles_and_adds_columns_at_the_planned_boundaries() {
+        // (available width, columns, tile side, grid width, shelf side)
+        for (avail, columns, tile, grid, shelf) in [
+            (328.0, 3, 104.0, 328.0, 130.0),
+            (392.0, 3, 125.0, 391.0, 156.25),
+            (623.0, 3, 180.0, 556.0, 225.0),
+            (624.0, 4, 150.0, 624.0, 187.5),
+            (743.0, 4, 179.0, 740.0, 223.75),
+            (744.0, 4, 180.0, 744.0, 225.0),
+            (781.0, 4, 180.0, 744.0, 225.0),
+            (782.0, 5, 150.0, 782.0, 187.5),
+            (931.0, 5, 179.0, 927.0, 223.75),
+            (932.0, 5, 180.0, 932.0, 225.0),
+            (939.0, 5, 180.0, 932.0, 225.0),
+            (940.0, 6, 150.0, 940.0, 187.5),
+            (986.0, 6, 157.0, 982.0, 196.25),
+        ] {
+            let layout = super::compact_home_layout(avail);
+            assert_eq!((layout.columns, layout.tile, layout.grid_w, layout.shelf_side), (columns, tile, grid, shelf), "avail={avail}");
+            assert_eq!(layout.shelf_side, layout.tile * 1.25, "avail={avail}");
+        }
+        for avail in (240..=1400).step_by(7) {
+            let layout = super::compact_home_layout(avail as f32);
+            assert!(layout.columns >= 3, "avail={avail}");
+            assert!(layout.tile <= 180.0, "avail={avail} tile={}", layout.tile);
+            assert!(layout.grid_w <= avail as f32, "avail={avail} grid={}", layout.grid_w);
+            assert!(layout.shelf_side <= 225.0, "avail={avail} shelf={}", layout.shelf_side);
+        }
+    }
+
+    #[test]
+    fn compact_speed_dial_pages_follow_columns_without_growing_past_27_slots() {
+        for (items, columns, pages) in [
+            (0, 3, 1),
+            (8, 3, 1),
+            (9, 3, 2),
+            (17, 3, 2),
+            (18, 3, 3),
+            (26, 3, 3),
+            (40, 3, 3),
+            (26, 4, 3),
+            (26, 5, 2),
+            (26, 6, 2),
+            (26, 9, 1),
+        ] {
+            assert_eq!(super::compact_speed_dial_pages(items, columns), pages, "items={items} columns={columns}");
+        }
+        // Candidate shortage ends after the shuffle slot: no blank tiles are invented.
+        assert_eq!(super::compact_speed_dial_rows(3, 4, 1), 1);
+        assert_eq!(super::compact_speed_dial_rows(5, 4, 1), 2);
+        assert_eq!(super::compact_speed_dial_rows(12, 4, 1), 3);
+        assert_eq!(super::compact_speed_dial_rows(13, 4, 2), 3);
+    }
+
+    #[test]
+    fn compact_home_card_sizes_keep_square_round_and_wide_shapes() {
+        let song = super::Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: super::Target::Song(super::Track::default()), round: false, links: Vec::new(), album: None };
+        let video = super::Card { target: super::Target::Song(super::Track { video: true, ..Default::default() }), ..song.clone() };
+        let artist = super::Card { round: true, ..video.clone() };
+        assert_eq!(super::compact_card_size(&song, true, 148.75), egui::vec2(148.75, 148.75));
+        assert_eq!(super::compact_card_size(&video, false, 187.5), egui::vec2(187.5, 187.5));
+        assert_eq!(super::compact_card_size(&video, true, 225.0), egui::vec2(400.0, 225.0));
+        assert_eq!(super::compact_card_size(&artist, true, 225.0), egui::vec2(225.0, 225.0));
+    }
+
+    #[test]
+    fn compact_tile_scrim_keeps_its_start_and_bottom_alpha() {
+        let tile = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(180.0));
+        let (ys, alpha) = super::compact_tile_scrim(tile);
+        assert!((ys.min - 106.4).abs() < 0.001 && ys.max == 200.0, "{ys:?}");
+        assert_eq!(alpha, 195.0 / 255.0);
+        assert_eq!(super::COMPACT_TILE_RADIUS, 10.0);
+    }
+
+    #[test]
+    fn tab_swipe_axis_lock_needs_12pt_and_ratio_1_5() {
+        use super::CompactDragAxis::*;
+        // Just under the lock distance, however horizontal.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-11.9, 0.0), true), Pending);
+        // Exactly 12pt with the ratio beaten locks.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-12.0, 7.9), true), TabSwipe);
+        // 12pt but the ratio is not beaten (12 is not > 8 * 1.5): still pending.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-12.0, 8.0), true), Pending);
+        // Vertical dominance locks vertical under the existing rule.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-10.0, 13.0), true), Vertical);
+        // A diagonal satisfying neither stays pending.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-20.0, 15.0), true), Pending);
+        // Without a tab swipe (sub-route / nested region) the old yield applies.
+        assert_eq!(super::compact_drag_axis(egui::vec2(-20.0, 0.0), false), Yield);
+        assert_eq!(super::compact_drag_axis(egui::vec2(0.0, 20.0), false), Vertical);
+        assert_eq!(super::compact_drag_axis(egui::vec2(-5.0, 0.0), false), Pending);
+    }
+
+    #[test]
+    fn tab_swipe_confirm_distance_flick_and_ends() {
+        // Width 400: distance confirmation at exactly 100pt (25%).
+        assert_eq!(super::tab_swipe_target(0, -99.9, 400.0, 0.0), None);
+        assert_eq!(super::tab_swipe_target(0, -100.0, 400.0, 0.0), Some(1));
+        assert_eq!(super::tab_swipe_target(1, 100.0, 400.0, 0.0), Some(0));
+        assert_eq!(super::tab_swipe_target(1, -100.0, 400.0, 0.0), Some(2));
+        // Flick: 499 does not confirm, 500 and 501 do, under the distance.
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -499.0), None);
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -500.0), Some(1));
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, -501.0), Some(1));
+        // Speed against the travel never flick-confirms, however fast.
+        assert_eq!(super::tab_swipe_target(0, -40.0, 400.0, 900.0), None);
+        assert_eq!(super::tab_swipe_target(2, 40.0, 400.0, -900.0), None);
+        // A flick still needs the axis-lock travel.
+        assert_eq!(super::tab_swipe_target(0, -11.9, 400.0, -900.0), None);
+        // Ends never wrap, by distance or flick.
+        assert_eq!(super::tab_swipe_target(0, 200.0, 400.0, 900.0), None);
+        assert_eq!(super::tab_swipe_target(2, -200.0, 400.0, -900.0), None);
+    }
+
+    #[test]
+    fn tab_swipe_rubber_band_caps_at_24pt_at_the_ends() {
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 10.0), 4.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 60.0), 24.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, 400.0), 24.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, 0.0, -400.0), -24.0);
+        // Towards a neighbour the page follows in full.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 0.0, -400.0), -400.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(1, 0.0, 400.0), 400.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(1, 0.0, -400.0), -400.0);
+    }
+
+    #[test]
+    fn tab_swipe_velocity_uses_the_last_100ms_and_needs_samples() {
+        // Steady -600pt/s over the window.
+        let samples = [(0.90, 160.0), (0.95, 130.0)];
+        assert!((super::tab_swipe_velocity(&samples, 1.0, 100.0) - -600.0).abs() < 0.1);
+        // Movement before the window does not count.
+        let samples = [(0.50, 400.0), (0.95, 130.0)];
+        assert!((super::tab_swipe_velocity(&samples, 1.0, 100.0) - -600.0).abs() < 0.1);
+        // No samples, or samples spanning under half the window: no flick.
+        assert_eq!(super::tab_swipe_velocity(&[], 1.0, 100.0), 0.0);
+        assert_eq!(super::tab_swipe_velocity(&[(0.99, 130.0)], 1.0, 100.0), 0.0);
+        assert_eq!(super::tab_swipe_velocity(&[(0.97, 130.0)], 1.0, 100.0), 0.0);
+        // Samples spanning under 50ms (half the window) are speed 0, so a
+        // quick grab-and-release can only confirm by distance; exactly 50ms
+        // of span is measured.
+        assert_eq!(super::tab_swipe_velocity(&[(0.951, 130.0)], 1.0, 100.0), 0.0);
+        assert!((super::tab_swipe_velocity(&[(0.95, 130.0)], 1.0, 100.0) - -600.0).abs() < 0.1);
+        // Held still then released: speed near zero.
+        let samples = [(0.90, 100.0), (0.95, 100.0)];
+        assert_eq!(super::tab_swipe_velocity(&samples, 1.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn tab_swipe_settle_eases_to_zero() {
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.0, 0.24), -80.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.24, 0.24), 0.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 1.0, 0.24), 0.0);
+        assert_eq!(super::tab_swipe_settle_dx(-80.0, 0.0, 0.0), 0.0);
+        let mid = super::tab_swipe_settle_dx(-80.0, 0.12, 0.24);
+        assert!(mid < 0.0 && mid > -80.0, "mid={mid}");
+    }
+
+    #[test]
+    fn tab_swipe_regrab_during_settle_neither_confirms_nor_jumps() {
+        // Grabbed mid-incoming at -300 on the middle tab, then dragged only
+        // the 12pt axis lock: the grabbed offset must not confirm a switch.
+        // It settles back from, and the release frame shows, the visual
+        // offset -312.
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, -12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, -312.0);
+        assert_eq!(release_dx, -312.0);
+        // Same at an end: grabbed at the rubber band's 20pt, 12pt more
+        // settles back from the 24pt cap, not from a crushed 12.8pt.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 20.0, 12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, 24.0);
+        assert_eq!(release_dx, 24.0);
+        // Grabbed far out while the first tab was still settling in: a
+        // small end-ward drag neither switches nor snaps to the cap.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 200.0, 12.0, 400.0, 0.0);
+        assert_eq!(target, None);
+        assert_eq!(from, 200.0);
+        assert_eq!(release_dx, 200.0);
+        // A flick-speed release after a 12pt re-grab still confirms by
+        // flick, as any locked drag does; the base alone never does. The
+        // old page visually sits at -312, so the incoming tab (adjacent to
+        // it) settles in from -312 + 400 = 88, while the release frame
+        // still shows the old page at -312.
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, -12.0, 400.0, -600.0);
+        assert_eq!(target, Some(2));
+        assert_eq!(from, 88.0);
+        assert_eq!(release_dx, -312.0);
+        // Confirmation by this drag's own distance works whatever the base:
+        // grabbed at +50 and dragged -100, the old page visually sits at
+        // -50, so the incoming tab settles in from -50 + 400 = 350 (not
+        // from the drag travel alone, 300), and the release frame still
+        // shows the old page at -50.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 50.0, -100.0, 400.0, 0.0);
+        assert_eq!(target, Some(1));
+        assert_eq!(from, 350.0);
+        assert_eq!(release_dx, -50.0);
+    }
+
+    #[test]
+    fn tab_swipe_confirmed_settle_is_clamped_to_the_incoming_side() {
+        // No grabbed base: the settle starts one page width from the
+        // visual offset, and the release frame shows the visual offset.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -100.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 300.0, -100.0));
+        // Dragged exactly a page width: the incoming tab is already home.
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -400.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 0.0, -400.0));
+        // Dragged past a page width: clamped to 0, never negative (the
+        // incoming tab must not start past its resting place).
+        let (target, from, release_dx) = super::tab_swipe_release(0, 0.0, -500.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), 0.0, -500.0));
+        // Grabbed base brings the visual offset back to exactly 0 at
+        // release: the incoming tab starts a full width out, the boundary
+        // of the incoming range.
+        let (target, from, release_dx) = super::tab_swipe_release(1, 12.0, -12.0, 400.0, -600.0);
+        assert_eq!((target, from, release_dx), (Some(2), 400.0, 0.0));
+        // Grabbed far towards the incoming side and flicked: clamped to a
+        // full width out, never further.
+        let (target, from, release_dx) = super::tab_swipe_release(1, 300.0, -12.0, 400.0, -600.0);
+        assert_eq!((target, from, release_dx), (Some(2), 400.0, 288.0));
+        // The mirror image dragging right: settle range -400..=0.
+        let (target, from, release_dx) = super::tab_swipe_release(2, -50.0, 100.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(1), -350.0, 50.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, 0.0, 400.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(0), 0.0, 400.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, 0.0, 500.0, 400.0, 0.0);
+        assert_eq!((target, from, release_dx), (Some(0), 0.0, 500.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, -12.0, 12.0, 400.0, 600.0);
+        assert_eq!((target, from, release_dx), (Some(0), -400.0, 0.0));
+        let (target, from, release_dx) = super::tab_swipe_release(1, -300.0, 12.0, 400.0, 600.0);
+        assert_eq!((target, from, release_dx), (Some(0), -400.0, -288.0));
+    }
+
+    #[test]
+    fn drag_origin_is_taken_only_on_the_press_frame_inside_the_region() {
+        // The call sites only consult this while no origin is held, exactly
+        // as `step` does here; an origin, once taken, never moves.
+        let step = |origin: Option<egui::Pos2>, pressed: bool, p: egui::Pos2, rect: egui::Rect| {
+            origin.or_else(|| super::drag_origin_on_press(pressed, p, rect))
+        };
+        let page = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 840.0));
+        let tile = egui::Rect::from_min_size(egui::pos2(10.0, 200.0), egui::vec2(400.0, 300.0));
+
+        // Press above the tile grid and drag horizontally into it: the
+        // page (tab swipe) takes its origin at the press, the tile pager
+        // never takes one, so the tile page cannot move or change and only
+        // the tab swipe owns the gesture.
+        let mut page_origin = step(None, true, egui::pos2(210.0, 150.0), page);
+        let mut tile_origin = step(None, true, egui::pos2(210.0, 150.0), tile);
+        for p in [egui::pos2(150.0, 300.0), egui::pos2(90.0, 300.0), egui::pos2(30.0, 300.0)] {
+            page_origin = step(page_origin, false, p, page);
+            tile_origin = step(tile_origin, false, p, tile);
+        }
+        assert_eq!(page_origin, Some(egui::pos2(210.0, 150.0)));
+        assert_eq!(tile_origin, None);
+
+        // Press outside the page and drag in: neither the page drag (so no
+        // tab swipe) nor the tile pager starts mid-gesture.
+        let mut page_origin = step(None, true, egui::pos2(-20.0, 400.0), page);
+        let mut tile_origin = step(None, true, egui::pos2(-20.0, 400.0), tile);
+        for p in [egui::pos2(100.0, 400.0), egui::pos2(200.0, 400.0)] {
+            page_origin = step(page_origin, false, p, page);
+            tile_origin = step(tile_origin, false, p, tile);
+        }
+        assert_eq!(page_origin, None);
+        assert_eq!(tile_origin, None);
+
+        // A press that started inside the tile grid takes the tile origin
+        // on the press frame and keeps it while dragging.
+        let mut tile_origin = step(None, true, egui::pos2(210.0, 300.0), tile);
+        tile_origin = step(tile_origin, false, egui::pos2(120.0, 300.0), tile);
+        assert_eq!(tile_origin, Some(egui::pos2(210.0, 300.0)));
+
+        // Already down when the region is first seen (no press frame
+        // inside it): no origin, however far inside the pointer is.
+        assert_eq!(super::drag_origin_on_press(false, egui::pos2(210.0, 300.0), tile), None);
+        assert_eq!(super::drag_origin_on_press(true, egui::pos2(210.0, 300.0), tile), Some(egui::pos2(210.0, 300.0)));
+    }
+
+    #[test]
+    fn tab_swipe_display_with_base_is_continuous_at_the_ends() {
+        // Zero drag keeps the grabbed offset exactly, at either end.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 20.0, 0.0), 20.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, -20.0, 0.0), -20.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 200.0, 0.0), 200.0);
+        // Dragging further past the end never moves the page backwards.
+        let mut prev = super::tab_swipe_display_dx_with_base(0, 20.0, 0.0);
+        for step in 1..=60 {
+            let dx = super::tab_swipe_display_dx_with_base(0, 20.0, step as f32);
+            assert!(dx >= prev && dx <= 24.0, "step={step} dx={dx} prev={prev}");
+            prev = dx;
+        }
+        // Dragging back follows in full, and crossing zero into the end
+        // direction rubber-bands only the part past zero.
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, 20.0, -5.0), 15.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, -50.0, 50.0), 0.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(0, -50.0, 80.0), 12.0);
+        assert_eq!(super::tab_swipe_display_dx_with_base(2, -20.0, -12.0), -24.0);
+    }
+
+    #[test]
+    fn tab_swipe_start_excludes_top_and_bottom_chrome() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, 840.0));
+        let insets = [90.0, 80.0];
+        let at = |y: f32| super::tab_swipe_start_allowed(Some(0), false, egui::pos2(210.0, y), rect, insets);
+        // On the glass top bar: no start. Just below it: start.
+        assert!(!at(0.0));
+        assert!(!at(89.9));
+        assert!(at(90.0));
+        // On the bottom chrome: no start. Just above it: start.
+        assert!(at(760.0));
+        assert!(!at(760.1));
+        assert!(!at(839.0));
+        // Sub-routes and nested horizontal regions never start one.
+        assert!(!super::tab_swipe_start_allowed(None, false, egui::pos2(210.0, 400.0), rect, insets));
+        assert!(!super::tab_swipe_start_allowed(Some(0), true, egui::pos2(210.0, 400.0), rect, insets));
+    }
+
+    #[test]
+    fn tab_swipe_release_click_never_fires_and_the_next_tap_does() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, pos2, vec2};
+        let ctx = egui::Context::default();
+        // The guarantee rests on this ordering: a locked swipe has always
+        // travelled further than egui allows a click to travel.
+        assert!(
+            super::TAB_SWIPE_AXIS_LOCK_PT > ctx.options(|o| o.input_options.max_click_dist),
+            "axis lock must exceed egui's max_click_dist"
+        );
+        let clicks = std::cell::Cell::new(0);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let resp = ui.interact(
+                    egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0)),
+                    egui::Id::unique("tab-swipe-click-probe"),
+                    egui::Sense::click(),
+                );
+                if resp.clicked() {
+                    clicks.set(clicks.get() + 1);
+                }
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![]); // register the probe widget
+        // A locked tab swipe: press, travel past the 12pt axis lock, release.
+        frame(vec![Event::PointerMoved(pos2(200.0, 200.0)), button(pos2(200.0, 200.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(188.0, 200.0))]);
+        frame(vec![Event::PointerMoved(pos2(160.0, 200.0))]);
+        frame(vec![button(pos2(160.0, 200.0), false)]);
+        assert_eq!(clicks.get(), 0, "the swipe release must not click the page");
+        // The next ordinary tap clicks normally.
+        frame(vec![Event::PointerMoved(pos2(200.0, 200.0)), button(pos2(200.0, 200.0), true)]);
+        frame(vec![button(pos2(200.0, 200.0), false)]);
+        assert_eq!(clicks.get(), 1, "the next tap must click");
+    }
+
+    #[test]
+    fn compact_vertical_lock_and_pull_to_refresh_threshold() {
+        assert!(super::compact_vertical_lock(egui::vec2(10.0, 12.0)));
+        assert!(!super::compact_vertical_lock(egui::vec2(10.0, 11.9)));
+        assert!(!super::compact_pull_refresh_triggered(63.9));
+        assert!(super::compact_pull_refresh_triggered(64.0));
+    }
+    #[test]
+    fn settings_nav_geometry_parallaxes_dims_and_shadows() {
+        let at = |t| super::settings_nav_geometry(420.0, t);
+        let start = at(0.0);
+        assert_eq!(start.list_dx, 0.0);
+        assert_eq!(start.page_dx, 420.0);
+        assert_eq!(start.list_dim, 0.0);
+        assert_eq!(start.list_title_alpha, 1.0);
+        assert_eq!(start.page_title_alpha, 0.0);
+        let mid = at(0.5);
+        assert_eq!(mid.list_dx, -70.0);
+        assert_eq!(mid.page_dx, 210.0);
+        assert!(mid.list_dim > 0.0 && mid.list_dim < 0.28);
+        assert!(mid.page_shadow > 0.0 && mid.page_shadow < 0.30);
+        // The back button's slide is short: it stays inside the header and
+        // pressable through the whole transition, in both directions.
+        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let g = at(t);
+            assert!((0.0..=64.0).contains(&g.page_title_dx), "t={t}");
+            assert!((-48.0..=0.0).contains(&g.list_title_dx), "t={t}");
+        }
+        let end = at(1.0);
+        assert_eq!(end.list_dx, -140.0);
+        assert_eq!(end.page_dx, 0.0);
+        assert_eq!(end.page_shadow, 0.0);
+        assert_eq!(end.page_title_alpha, 1.0);
+        // Out-of-range values clamp instead of overshooting.
+        assert_eq!(at(1.5), end);
+        assert_eq!(at(-0.5), start);
+    }
+
+    #[test]
+    fn settings_nav_snaps_on_open_narrowing_and_search() {
+        // Opening (a category opened directly): snap, no double slide.
+        assert!(super::settings_nav_snap(false, true, false, false));
+        // Just became narrow: snap.
+        assert!(super::settings_nav_snap(true, false, false, false));
+        // Filtering, and leaving a search: snap.
+        assert!(super::settings_nav_snap(true, true, true, false));
+        assert!(super::settings_nav_snap(true, true, false, true));
+        // List <-> category while open and narrow: animate.
+        assert!(!super::settings_nav_snap(true, true, false, false));
+    }
+
+    #[test]
+    fn settings_drag_scroll_is_compact_only() {
+        let source = super::settings_scroll_source(true).expect("Compact drag-scrolls");
+        assert_eq!(source.drag, egui::scroll_area::DragScroll::Always);
+        assert!(source.mouse_wheel);
+        assert!(!source.scroll_bar);
+        // Medium's narrow window and Wide keep egui's default source.
+        assert!(super::settings_scroll_source(false).is_none());
+    }
+
+    #[test]
+    fn settings_cursor_drag_scrolls_without_stealing_child_controls() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2};
+        let ctx = egui::Context::default();
+        let offset = std::cell::Cell::new(0.0f32);
+        let row_clicks = std::cell::Cell::new(0);
+        let slider = std::cell::Cell::new(10.0f32);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let area = super::settings_drag_scroll(egui::ScrollArea::vertical().id_salt("settings-drag-probe").auto_shrink(false), true);
+                let out = area.show(ui, |ui| {
+                    let mut v = slider.get();
+                    super::slider_track(ui, &mut v, (0.0, 100.0, 1.0), None, 300.0, "probe");
+                    slider.set(v);
+                    let (row, resp) = ui.allocate_exact_size(vec2(400.0, 44.0), Sense::click());
+                    let _ = row;
+                    if resp.clicked() {
+                        row_clicks.set(row_clicks.get() + 1);
+                    }
+                    ui.allocate_space(vec2(400.0, 1200.0));
+                });
+                offset.set(out.state.clamped_offset().y);
+            });
+            out.textures_delta.clear();
+        };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![]); // register the probe widgets
+        // Dragging the slider moves the slider, not the page.
+        frame(vec![Event::PointerMoved(pos2(50.0, 13.0)), button(pos2(50.0, 13.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(250.0, 13.0))]);
+        frame(vec![button(pos2(250.0, 13.0), false)]);
+        assert!(slider.get() > 50.0, "slider took the drag: {}", slider.get());
+        assert_eq!(offset.get(), 0.0, "the page did not scroll under the slider");
+        // Dragging the body scrolls it, and the row under the press does
+        // not click on release.
+        frame(vec![Event::PointerMoved(pos2(200.0, 60.0)), button(pos2(200.0, 60.0), true)]);
+        frame(vec![Event::PointerMoved(pos2(200.0, 10.0))]);
+        frame(vec![Event::PointerMoved(pos2(200.0, -40.0))]);
+        frame(vec![button(pos2(200.0, -40.0), false)]);
+        assert!(offset.get() > 50.0, "cursor drag scrolled: {}", offset.get());
+        assert_eq!(row_clicks.get(), 0, "the drag release must not click the row");
+    }
+
+    /// The list and the page keep their scroll offsets across the narrow
+    /// transition: landed, moving (both drawn, disabled, translated), landed
+    /// again, and back — including re-entering a page that was scrolled.
+    /// The probes keep the production shape (fixed screen scope, then the
+    /// search/nav or column child, then the production scroll area), which
+    /// is where the IDs used to change.
+    #[test]
+    fn settings_scroll_offsets_survive_the_narrow_transition() {
+        use egui::{RawInput, Rect, pos2, vec2};
+
+        fn show_list(ui: &mut egui::Ui, below: Rect, dx: f32, moving: bool, seed: Option<f32>) -> f32 {
+            let rect = below.translate(vec2(dx, 0.0));
+            let mut screen = super::settings_screen_ui(ui, rect, below, super::SETTINGS_LIST_SCOPE);
+            if moving {
+                screen.visuals_mut().disabled_alpha = 1.0;
+                screen.disable();
+            }
+            // `settings_list_screen`'s shape: the search child, then the nav child.
+            let mut search = screen.new_child(
+                egui::UiBuilder::new().max_rect(rect.shrink2(vec2(16.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            search.set_clip_rect(below.intersect(screen.clip_rect()));
+            search.allocate_space(vec2(300.0, super::SETTINGS_SEARCH_H));
+            let rest = rect.with_min_y(search.min_rect().bottom() + 6.0);
+            let mut nav = screen.new_child(egui::UiBuilder::new().max_rect(rest.shrink2(vec2(10.0, 0.0))));
+            nav.set_clip_rect(below.intersect(screen.clip_rect()));
+            let mut area = super::settings_nav_scroll_area(true);
+            if let Some(y) = seed {
+                area = area.vertical_scroll_offset(y);
+            }
+            area.show(&mut nav, |ui| {
+                ui.allocate_space(vec2(300.0, 2000.0));
+            })
+            .state
+            .clamped_offset()
+            .y
+        }
+
+        fn show_page(ui: &mut egui::Ui, below: Rect, dx: f32, moving: bool, seed: Option<f32>) -> f32 {
+            let rect = below.translate(vec2(dx, 0.0));
+            let mut screen = super::settings_screen_ui(ui, rect, below, super::SETTINGS_PAGE_SCOPE);
+            if moving {
+                screen.visuals_mut().disabled_alpha = 1.0;
+                screen.disable();
+            }
+            // `settings_body`'s shape: the column child, then the scroll area.
+            let mut area = super::settings_body_scroll_area(Some("Playback"), true);
+            if let Some(y) = seed {
+                area = area.vertical_scroll_offset(y);
+            }
+            let mut column = screen.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+            column.set_clip_rect(rect.intersect(screen.clip_rect()));
+            area.show_viewport(&mut column, |ui, _viewport| {
+                ui.allocate_space(vec2(300.0, 2000.0));
+            })
+            .state
+            .clamped_offset()
+            .y
+        }
+
+        let ctx = egui::Context::default();
+        let below = Rect::from_min_max(pos2(0.0, 100.0), pos2(420.0, 700.0));
+        let list_off = std::cell::Cell::new(0.0f32);
+        let page_off = std::cell::Cell::new(0.0f32);
+        let mut time = 0.0;
+        // `mode`: the landed list, the landed page, or both moving at t = 0.5.
+        let mut frame = |mode: &str, seed_list: Option<f32>, seed_page: Option<f32>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 700.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| match mode {
+                "list" => list_off.set(show_list(ui, below, 0.0, false, seed_list)),
+                "page" => page_off.set(show_page(ui, below, 0.0, false, seed_page)),
+                _ => {
+                    list_off.set(show_list(ui, below, -70.0, true, seed_list));
+                    page_off.set(show_page(ui, below, 210.0, true, seed_page));
+                }
+            });
+            out.textures_delta.clear();
+        };
+
+        // The list, scrolled, then the transition out and the page landing.
+        frame("list", Some(300.0), None);
+        assert_eq!(list_off.get(), 300.0, "the landed list is scrolled");
+        frame("moving", None, None);
+        assert_eq!(list_off.get(), 300.0, "the list keeps its offset mid-transition");
+        frame("page", None, Some(500.0));
+        assert_eq!(page_off.get(), 500.0, "the landed page is scrolled");
+        frame("page", None, None);
+        assert_eq!(page_off.get(), 500.0, "the page keeps its offset landed");
+        // Back to the list: both offsets ride through the transition, the
+        // list lands where it was, and re-entering finds the page as left.
+        frame("moving", None, None);
+        assert_eq!((list_off.get(), page_off.get()), (300.0, 500.0), "both keep their offsets mid-transition");
+        frame("list", None, None);
+        assert_eq!(list_off.get(), 300.0, "the list lands where it was scrolled to");
+        frame("moving", None, None);
+        assert_eq!((list_off.get(), page_off.get()), (300.0, 500.0), "re-entering keeps both offsets");
+        frame("page", None, None);
+        assert_eq!(page_off.get(), 500.0, "the page lands where it was scrolled to");
+    }
+
+    /// Mid-transition the list screen is disabled, and its search box with
+    /// it: `/` and typing neither focus it nor change the query, Esc does
+    /// not clear it, and the clear button does not answer. Enabled, all of
+    /// them work as before.
+    #[test]
+    fn settings_search_keys_are_inert_while_the_screen_is_disabled() {
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+
+        let ctx = egui::Context::default();
+        let query = std::cell::RefCell::new("abc".to_owned());
+        let focused = std::cell::Cell::new(false);
+        let clear_at = std::cell::Cell::new(pos2(0.0, 0.0));
+        let mut time = 0.0;
+        let mut frame = |enabled: bool, events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 200.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(420.0, 200.0));
+                let mut screen = super::settings_screen_ui(ui, rect, rect, super::SETTINGS_LIST_SCOPE);
+                if !enabled {
+                    screen.visuals_mut().disabled_alpha = 1.0;
+                    screen.disable();
+                }
+                let edit = super::settings_search_box(&mut query.borrow_mut(), &mut screen);
+                focused.set(edit.has_focus());
+                // The clear button sits at the box's right edge (420 wide here).
+                clear_at.set(pos2(420.0 - 17.0, edit.rect.center().y));
+            });
+            out.textures_delta.clear();
+        };
+        let key = |k: Key| Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let button = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+
+        frame(true, vec![]); // register the box
+        // Moving: `/`, then typing, neither focuses nor changes the query.
+        frame(false, vec![key(Key::Slash), Event::Text("x".to_owned())]);
+        frame(false, vec![Event::Text("y".to_owned())]);
+        assert_eq!(*query.borrow(), "abc", "typing mid-transition must not reach the query");
+        assert!(!focused.get(), "`/` mid-transition must not focus the search box");
+        // Moving: the clear button does not answer either.
+        let at = clear_at.get();
+        frame(false, vec![Event::PointerMoved(at)]);
+        frame(false, vec![button(at, true), button(at, false)]);
+        assert_eq!(*query.borrow(), "abc", "the clear button is inert mid-transition");
+        assert!(!focused.get(), "the clear button must not refocus mid-transition");
+        // Landed: `/` focuses and typing lands in the query.
+        frame(true, vec![key(Key::Slash)]);
+        frame(true, vec![Event::Text("x".to_owned())]);
+        assert!(focused.get(), "`/` focuses the search box once landed");
+        assert!(query.borrow().contains('x') && query.borrow().len() == 4, "typing lands once landed: {}", query.borrow());
+        // Moving again: Esc does not clear the query.
+        let before = query.borrow().clone();
+        frame(false, vec![key(Key::Escape)]);
+        assert_eq!(*query.borrow(), before, "Esc mid-transition must not clear the query");
+        // Landed: the clear button clears and takes the focus back.
+        let at = clear_at.get();
+        frame(true, vec![Event::PointerMoved(at)]);
+        frame(true, vec![button(at, true), button(at, false)]);
+        assert_eq!(*query.borrow(), "", "the clear button clears once landed");
+        frame(true, vec![]);
+        assert!(focused.get(), "clearing takes the focus back once landed");
+    }
+
+    /// Closing mid-transition leaves nothing behind: reopening while the
+    /// sheet still slides out starts at rest (a dismiss drag's kept offset
+    /// and a return glide alike), and once gone the moving flag is cleared
+    /// so a disabled control dims again.
+    #[test]
+    fn settings_sheet_close_and_reopen_clean_up_after_the_transition() {
+        use super::super::mobile_sheet::SheetDragState;
+
+        let ctx = egui::Context::default();
+        let drag_id = egui::Id::unique("settings-sheet-drag-y");
+        let nav_id = egui::Id::unique("settings-nav-state");
+        let stored_y = |ctx: &egui::Context| {
+            ctx.data(|d| d.get_temp::<SheetDragState>(drag_id)).unwrap_or_default().current_y(0.0, 0.26)
+        };
+
+        // A dismiss drag's offset is kept while the sheet slides out…
+        let mut dismissed = SheetDragState::default();
+        dismissed.hold(120.0);
+        dismissed.release();
+        ctx.data_mut(|d| d.insert_temp(drag_id, dismissed));
+        let closing = super::settings_sheet_drag_state(&ctx, drag_id, true, false);
+        assert_eq!(closing.current_y(0.0, 0.26), 120.0, "the slide out keeps its offset");
+        // …but reopening mid-slide-out starts at rest, stored state included.
+        let reopened = super::settings_sheet_drag_state(&ctx, drag_id, false, true);
+        assert_eq!(reopened.current_y(0.0, 0.26), 0.0, "reopening mid-close starts at rest");
+        assert_eq!(stored_y(&ctx), 0.0, "the stored drag is reset on reopen");
+        // A return glide is likewise dropped on reopen.
+        let mut gliding = SheetDragState::default();
+        gliding.begin_return(80.0, 0.0);
+        ctx.data_mut(|d| d.insert_temp(drag_id, gliding));
+        let reopened = super::settings_sheet_drag_state(&ctx, drag_id, false, true);
+        assert_eq!(reopened.current_y(0.0, 0.26), 0.0, "reopening drops the return glide");
+        assert!(!reopened.returning(0.0, 0.26), "no glide runs after reopening");
+        // Staying open keeps the drag as it is.
+        let mut held = SheetDragState::default();
+        held.hold(60.0);
+        ctx.data_mut(|d| d.insert_temp(drag_id, held));
+        let kept = super::settings_sheet_drag_state(&ctx, drag_id, true, true);
+        assert_eq!(kept.current_y(0.0, 0.26), 60.0, "an open sheet keeps its drag");
+
+        // While the transition moves, a disabled control is not dimmed;
+        // once the sheet is gone, the flag is cleared and it dims again.
+        let fade = std::cell::Cell::new(0.0f32);
+        let run = |ctx: &egui::Context| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.disable();
+                fade.set(super::settings_control_fade(ui, 0.4));
+            });
+            out.textures_delta.clear();
+        };
+        ctx.data_mut(|d| d.insert_temp(super::settings_nav_moving_id(), true));
+        run(&ctx);
+        assert_eq!(fade.get(), 1.0, "mid-transition a disabled control is not dimmed");
+        super::settings_sheet_gone(&ctx, drag_id, nav_id);
+        assert!(
+            !ctx.data(|d| d.get_temp::<bool>(super::settings_nav_moving_id())).unwrap_or(true),
+            "closing mid-transition clears the moving flag"
+        );
+        assert_eq!(stored_y(&ctx), 0.0, "the drag is forgotten once gone");
+        run(&ctx);
+        assert_eq!(fade.get(), 0.4, "after closing, a disabled control dims again");
+    }
+
 }

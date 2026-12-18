@@ -1039,6 +1039,26 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
     paint_remote(ui, &url, rect, 0.0, Rect::from_center_size(uv.center(), size), tint);
 }
 
+/// Paint the cover cropped to fill `rect` (`BoxFit.cover`, preserving aspect ratio without stretching),
+/// with rounded corners, `alpha`, and vertical framing alignment (`align_y`: `0.0` centered, `-0.15` slightly upward).
+pub fn paint_cover_fill_rounded(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, alpha: f32, align_y: f32) {
+    let tint = theme::with_alpha(Color32::WHITE, alpha.clamp(0.0, 1.0));
+    fill_rounded(ui, rect, radius, theme::with_alpha(theme::glass_panel(0.07), alpha));
+    let ppp = ui.ctx().pixels_per_point();
+    let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
+    let Some(t) = pick_thumb(thumbs, px) else {
+        icon_at(ui, rect.center(), icon::MUSIC, (rect.height().min(rect.width()) * 0.34).clamp(18.0, 64.0), theme::with_alpha(theme::text_faint(), alpha));
+        return;
+    };
+    let uv = t.square_uv();
+    let aspect = rect.width() / rect.height().max(1.0);
+    let size = if aspect >= 1.0 { vec2(uv.width(), uv.height() / aspect) } else { vec2(uv.width() * aspect, uv.height()) };
+    let max_shift_y = ((uv.height() - size.y) * 0.5).max(0.0);
+    let center = pos2(uv.center().x, uv.center().y + align_y.clamp(-1.0, 1.0) * max_shift_y);
+    let url = steady_url(ui.ctx(), &t.url, px);
+    paint_remote(ui, &url, rect, radius, Rect::from_center_size(center, size), tint);
+}
+
 /// Start loading a cover at `px` without drawing it, so it's ready when it appears.
 pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
     let px = fetch_px(px);
@@ -1184,11 +1204,17 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
-    let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
-    // Right-click anywhere on the card opens the same menu, even on the play button,
-    // a linked name or ⋮, which take the click themselves.
-    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    if compact_touch_mode(ui.ctx()) {
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(ui.ctx(), super::mobile_sheet::from_card(c));
+        }
+    } else {
+        let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+        // Right-click anywhere on the card opens the same menu, even on the play button,
+        // a linked name or ⋮, which take the click themselves.
+        right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    }
 
     if play_hit {
         match &c.target {
@@ -1264,64 +1290,163 @@ pub struct Side {
     pub hidden: bool,
 }
 
-/// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
+/// Whether a song's own download is running, as the app publishes it.
+pub fn song_download_running(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("song-downloads"))).is_some_and(|s| s.contains(id))
+}
+
+pub(super) fn download_state(ctx: &egui::Context, t: &Track) -> super::menu_model::DownloadState {
+    use super::menu_model::DownloadState;
+    if song_download_running(ctx, &t.id) {
+        DownloadState::Running
+    } else if crate::downloads::path(&t.id).is_some() {
+        DownloadState::Downloaded
+    } else if crate::downloads::file_for(t).is_some() {
+        DownloadState::FolderOnly
+    } else {
+        DownloadState::None
+    }
+}
+
+/// [`download_state`] held for as long as a mobile sheet is showing it:
+/// computed once when the sheet opens, then read from egui temp data, so
+/// showing the sheet does no per-frame `is_file` check or `RwLock` read.
+/// The sheet clears the held value when it closes or a new sheet opens
+/// ([`clear_held_download_state`]), so the next opening re-reads it. A
+/// download finishing while the sheet is up is therefore only reflected
+/// on the next opening.
+pub(super) fn download_state_held(ctx: &egui::Context, t: &Track) -> super::menu_model::DownloadState {
+    held_download_state_with(ctx, &t.id, || download_state(ctx, t))
+}
+
+fn held_download_state_id() -> egui::Id {
+    egui::Id::unique("mobile-sheet-download-state")
+}
+
+pub(super) fn held_download_state_with(
+    ctx: &egui::Context,
+    track_id: &str,
+    compute: impl FnOnce() -> super::menu_model::DownloadState,
+) -> super::menu_model::DownloadState {
+    if let Some((held_id, state)) = ctx.data(|d| d.get_temp::<(String, super::menu_model::DownloadState)>(held_download_state_id()))
+        && held_id == track_id
+    {
+        return state;
+    }
+    let state = compute();
+    ctx.data_mut(|d| d.insert_temp(held_download_state_id(), (track_id.to_owned(), state)));
+    state
+}
+
+pub(super) fn clear_held_download_state(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<(String, super::menu_model::DownloadState)>(held_download_state_id()));
+}
+
+pub(super) fn pin_state_of(ctx: &egui::Context, key: &str) -> super::menu_model::PinState {
+    let state = super::pins::PinMenuState::get(ctx);
+    if !state.scope_ready {
+        super::menu_model::PinState::Disabled
+    } else if state.pinned_keys.contains(key) {
+        super::menu_model::PinState::Pinned
+    } else {
+        super::menu_model::PinState::Unpinned
+    }
+}
+
+/// One desktop menu entry, drawn as the existing menu draws its rows.
+/// Returns whether it was picked.
+pub(super) fn menu_entry(ui: &mut Ui, e: &super::menu_model::Entry) -> bool {
+    if e.divider_before {
+        menu_divider(ui);
+    }
+    if e.enabled {
+        menu_action(ui, e.icon, e.label())
+    } else {
+        menu_disabled(ui, e.icon, e.label());
+        false
+    }
+}
+
+/// A card's menu, from the shared menu model. `pin`: the playlist's place in
+/// the sidebar, where pinning or hiding it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
+    use super::menu_model::{Ctx, Id, Kind, Surface, build};
     match &c.target {
         Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
-            if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
-                acts.push(Action::PlayCollection(t.clone(), false));
-            }
-            if menu_action(ui, Some(icon::SHUFFLE), crate::tr!("ui-shuffle-play")) {
-                acts.push(Action::PlayCollection(t.clone(), true));
-            }
-            if matches!(t, Target::Album(_) | Target::Playlist(_)) {
-                if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-                    acts.push(Action::QueueCollection(t.clone(), true));
+            let state = super::pins::PinMenuState::get(ui.ctx());
+            let (kind, id) = match t {
+                Target::Album(id) => (Kind::Collection { is_album: true }, Some(id.clone())),
+                Target::Playlist(id) => (Kind::Collection { is_album: false }, Some(id.clone())),
+                Target::Artist(id) => (Kind::Artist, Some(id.clone())),
+                Target::Song(_) => unreachable!(),
+            };
+            let saved = match t {
+                Target::Album(id) => super::saved::album(id).filter(|_| !crate::ytm::uploaded(id)),
+                Target::Playlist(id) => state.logged_in.then(|| state.library_ids.contains(id)),
+                _ => None,
+            };
+            let ctx = Ctx {
+                saved,
+                logged_in: state.logged_in,
+                editable: matches!(t, Target::Playlist(_)),
+                pin: pin_state_of(ui.ctx(), &crate::quick_access::card_key(c)),
+                sidebar: pin.map(|s| (s.pinned, s.hidden)),
+                share: super::actions::shareable(t),
+                run_running: id.as_deref().is_some_and(|id| {
+                    ui.ctx()
+                        .data(|d| d.get_temp::<std::sync::Arc<Vec<(String, f32)>>>(egui::Id::unique("download-progress")))
+                        .is_some_and(|runs| runs.iter().any(|(k, _)| k == id))
+                }),
+                has_list_folder: id.as_deref().is_some_and(crate::downloads::has_list_folder),
+                ..Default::default()
+            };
+            for e in build(kind, Surface::Desktop, &ctx) {
+                if !menu_entry(ui, &e) {
+                    continue;
                 }
-                if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                    acts.push(Action::QueueCollection(t.clone(), false));
-                }
-            }
-            if menu_action(ui, None, crate::tr!("settings-open")) {
-                acts.push(Action::Open(t.clone()));
-            }
-            if let Target::Album(id) = t
-                && let Some(saved) = super::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
-                && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
-            {
-                acts.push(Action::SaveToLibrary(t.clone(), !saved));
-            }
-            // Only an item whose Listen again card, signed in, carried the pin toggle.
-            if pin.is_none()
-                && let Some(pinned) = crate::ytm::speed_dial(t)
-                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
-            {
-                acts.push(Action::SpeedDial(t.clone(), !pinned));
-            }
-            if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
-                acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
-            }
-            // Its songs aren't known here: shown when they went in its own folder.
-            if let Target::Album(id) | Target::Playlist(id) = t
-                && crate::downloads::has_list_folder(id)
-                && menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder"))
-            {
-                crate::downloads::show_list(id, &[]);
-            }
-            if let (Some(Side { pinned, hidden }), Target::Playlist(id)) = (pin, t) {
-                if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
-                    acts.push(Action::Pin(id.clone(), !pinned));
-                }
-                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
-                    acts.push(Action::HideInSidebar(id.clone(), !hidden));
-                }
-            }
-            if super::actions::shareable(t) {
-                menu_divider(ui);
-                if menu_action(ui, None, crate::tr!("ui-copy-link")) {
-                    acts.push(Action::Share(t.clone()));
+                match e.id {
+                    Id::Play => acts.push(Action::PlayCollection(t.clone(), false)),
+                    Id::Shuffle => acts.push(Action::PlayCollection(t.clone(), true)),
+                    Id::Mix => {
+                        if let Target::Artist(id) = t {
+                            acts.push(Action::ArtistMix(id.clone()));
+                        }
+                    }
+                    Id::PlayNext => acts.push(Action::QueueCollection(t.clone(), true)),
+                    Id::AddQueue => acts.push(Action::QueueCollection(t.clone(), false)),
+                    Id::Open => acts.push(Action::Open(t.clone())),
+                    Id::SaveLibrary => acts.push(Action::SaveToLibrary(t.clone(), !saved.unwrap_or(false))),
+                    Id::Pin => acts.push(Action::TogglePin(super::pins::pin_item_of_card(c), t.clone())),
+                    Id::Download => acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None)),
+                    Id::CancelRun => {
+                        if let Some(id) = &id {
+                            acts.push(Action::CancelDownload(id.clone()));
+                        }
+                    }
+                    Id::ShowInFolder => {
+                        if let Some(id) = &id {
+                            crate::downloads::show_list(id, &[]);
+                        }
+                    }
+                    Id::Edit => {
+                        if let Target::Playlist(id) = t {
+                            acts.push(Action::EditPlaylistTarget(id.clone()));
+                        }
+                    }
+                    Id::SidebarPin => {
+                        if let (Some(side), Target::Playlist(id)) = (pin, t) {
+                            acts.push(Action::Pin(id.clone(), !side.pinned));
+                        }
+                    }
+                    Id::SidebarHide => {
+                        if let (Some(side), Target::Playlist(id)) = (pin, t) {
+                            acts.push(Action::HideInSidebar(id.clone(), !side.hidden));
+                        }
+                    }
+                    Id::CopyLink => acts.push(Action::Share(t.clone())),
+                    _ => {}
                 }
             }
         }
@@ -1479,7 +1604,7 @@ pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
 /// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
 pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::{MenuConfig, SubMenu};
-    let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    let (response, _) = menu_row_at(ui, glyph, label, true, None, true, true);
     let id = SubMenu::id_from_widget_id(response.id);
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
@@ -1503,12 +1628,18 @@ fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
 
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
-    menu_row_at(ui, glyph, label, arrow, unlike, false).1
+    menu_row_at(ui, glyph, label, arrow, unlike, false, true).1
+}
+
+/// A menu row that is shown but cannot be picked (a pin while the account
+/// scope is unsettled): dimmed, and a click does nothing.
+pub fn menu_disabled(ui: &mut Ui, glyph: Option<char>, label: &str) {
+    menu_row_at(ui, glyph, label, true, None, false, false);
 }
 
 /// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
 /// that's open, has a chevron at its end, and isn't picked itself.
-fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
+fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool, enabled: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
     // The label after its icon (or before it, on the right), with room at the end, and as
@@ -1519,9 +1650,10 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
-    let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), if enabled { Sense::click() } else { Sense::hover() });
+    let response = named(response, label);
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    let lit = enabled && (response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id))));
     if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
@@ -1549,12 +1681,12 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
-    ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, if enabled { theme::text() } else { theme::text_dim() });
     if opens {
         icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
         return (response, false);
     }
-    let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
+    let activate = enabled && gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
     (response, activate)
 }
@@ -1580,64 +1712,105 @@ pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remov
     song_actions(ui, t, album, liked, remove, queued, acts);
 }
 
-/// The song menu's items, for menus that add their own (now playing's options).
+/// The song menu's items, for menus that add their own (now playing's
+/// options), from the shared menu model.
 pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
-        acts.push(Action::Like(t.clone(), !liked));
-    }
-    if menu_action(ui, Some(icon::THUMBS_DOWN), crate::tr!("ui-dislike-song")) {
-        acts.push(Action::Dislike(t.clone()));
-    }
-    let hidden = song_hidden(ui.ctx(), &t.id);
-    if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
-        acts.push(Action::Hide(t.id.clone(), !hidden));
-    }
-    if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
-        acts.push(Action::AddToPlaylist(vec![t.clone()]));
-    }
-    if let Some(remove) = remove
-        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
-    {
-        acts.push(match remove {
-            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
-        });
-    }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
-    if let Some(saved) = super::saved::song(&t.id)
-        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
-    {
-        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
-    }
-    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
-    // entry follows the item wherever it is listed, as Save to library does.
-    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
-        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
-    {
-        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
-    }
-    if menu_action(ui, None, crate::tr!("ui-copy-link")) {
-        acts.push(Action::Share(Target::Song(t.clone())));
-    }
-    match crate::downloads::file_for(t) {
-        Some(path) => {
-            if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
-                crate::downloads::show_file(&path);
-            }
-            // A music video's row finds its song version's file, which is kept under the song's id.
-            if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
-                acts.push(Action::DeleteDownload(t.clone()));
-            }
+    song_entries(ui, t, album, liked, remove, queued, acts, false);
+}
+
+/// [`song_actions`]' rest past its first part: play next, queue, radio, and
+/// to the album and artist, for now playing's options.
+pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
+    song_entries(ui, t, album, false, None, queued, acts, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>, rest_only: bool) {
+    use super::menu_model::{Ctx, Id, Kind, Surface, build};
+    let ctx = Ctx {
+        liked,
+        download: download_state(ui.ctx(), t),
+        album: go_to_album(t, album).is_some(),
+        artist: t.first_artist_id().is_some(),
+        remove_playlist: remove.is_some(),
+        queued: queued.is_some(),
+        saved: super::saved::song(&t.id),
+        pin: pin_state_of(ui.ctx(), &format!("v:{}", t.id)),
+        hidden: song_hidden(ui.ctx(), &t.id),
+        upload: crate::ytm::upload_entity(&t.id).is_some(),
+        song_info: crate::jam::is_video_id(&t.id),
+        ..Default::default()
+    };
+    let entries = build(Kind::Song, Surface::Desktop, &ctx);
+    let rest_from = entries.iter().position(|e| e.id == Id::PlayNext).unwrap_or(entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        if rest_only && i < rest_from {
+            continue;
         }
-        None => {
-            if menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
-                acts.push(Action::Download(t.clone()));
+        // The like row keeps its hold-to-unlike gesture.
+        let picked = if e.id == Id::Like {
+            menu_row(ui, e.icon, e.label(), true, liked.then_some(t))
+        } else if rest_only && i == rest_from {
+            // No leading divider: the options menu puts its own above.
+            let mut e = *e;
+            e.divider_before = false;
+            menu_entry(ui, &e)
+        } else {
+            menu_entry(ui, e)
+        };
+        if !picked {
+            continue;
+        }
+        match e.id {
+            Id::Like => acts.push(Action::Like(t.clone(), !liked)),
+            Id::Dislike => acts.push(Action::Dislike(t.clone())),
+            Id::Hide => acts.push(Action::Hide(t.id.clone(), !ctx.hidden)),
+            Id::AddPlaylist => acts.push(Action::AddToPlaylist(vec![t.clone()])),
+            Id::RemovePlaylist => {
+                if let Some(remove) = remove {
+                    acts.push(match remove {
+                        PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
+                        PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
+                    });
+                }
             }
+            Id::SaveLibrary => acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !ctx.saved.unwrap_or(false))),
+            Id::Pin => acts.push(Action::TogglePin(super::pins::pin_item_of_track(t), Target::Song(t.clone()))),
+            Id::CopyLink => acts.push(Action::Share(Target::Song(t.clone()))),
+            Id::Download => acts.push(Action::Download(t.clone())),
+            Id::CancelDownload => acts.push(Action::CancelSongDownload(t.id.clone())),
+            Id::ShowInFolder => {
+                if let Some(path) = crate::downloads::file_for(t) {
+                    crate::downloads::show_file(&path);
+                }
+            }
+            Id::DeleteDownload => acts.push(Action::DeleteDownload(t.clone())),
+            Id::PlayNext => acts.push(match queued {
+                Some(i) => Action::QueueNext(i),
+                None => Action::PlayNext(t.clone()),
+            }),
+            Id::AddQueue => acts.push(Action::Enqueue(t.clone())),
+            Id::RemoveQueue => {
+                if let Some(i) = queued {
+                    acts.push(Action::QueueRemove(i));
+                }
+            }
+            Id::Radio => acts.push(Action::Radio(t.clone())),
+            Id::GoAlbum => {
+                if let Some(id) = go_to_album(t, album) {
+                    acts.push(Action::Open(Target::Album(id)));
+                }
+            }
+            Id::GoArtist => {
+                if let Some(id) = t.first_artist_id() {
+                    acts.push(Action::Open(Target::Artist(id.to_owned())));
+                }
+            }
+            Id::SongInfo => acts.push(Action::SongInfo(t.clone())),
+            Id::DeleteUpload => acts.push(Action::DeleteUpload(t.clone())),
+            _ => {}
         }
     }
-    menu_divider(ui);
-    song_actions_rest(ui, t, album, queued, acts);
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1693,15 +1866,21 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
-        match crate::downloads::file_for(t) {
-            Some(path) => {
-                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
-                    crate::downloads::show_file(&path);
-                }
+        if song_download_running(ui.ctx(), &t.id) {
+            if icon(ui, icon::X, crate::tr!("widget-cancel-download")) {
+                acts.push(Action::CancelSongDownload(t.id.clone()));
             }
-            None => {
-                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
-                    acts.push(Action::Download(t.clone()));
+        } else {
+            match crate::downloads::file_for(t) {
+                Some(path) => {
+                    if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
+                        crate::downloads::show_file(&path);
+                    }
+                }
+                None => {
+                    if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
+                        acts.push(Action::Download(t.clone()));
+                    }
                 }
             }
         }
@@ -1712,55 +1891,6 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
 /// Neither, and the menu has no Go to album.
 pub(super) fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
     t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
-}
-
-/// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
-/// the album and artist. A song `queued` at that place in the queue moves up or comes
-/// out instead of going in again.
-pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-        acts.push(match queued {
-            Some(i) => Action::QueueNext(i),
-            None => Action::PlayNext(t.clone()),
-        });
-    }
-    match queued {
-        Some(i) => {
-            if menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-queue")) {
-                acts.push(Action::QueueRemove(i));
-            }
-        }
-        None => {
-            if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                acts.push(Action::Enqueue(t.clone()));
-            }
-        }
-    }
-    if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
-        acts.push(Action::Radio(t.clone()));
-    }
-    let album = go_to_album(t, album);
-    if album.is_some() || t.first_artist_id().is_some() {
-        menu_divider(ui);
-    }
-    if let Some(id) = album
-        && menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
-    {
-        acts.push(Action::Open(Target::Album(id)));
-    }
-    if let Some(id) = t.first_artist_id()
-        && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
-            acts.push(Action::Open(Target::Artist(id.to_owned())));
-        }
-    if crate::jam::is_video_id(&t.id) && menu_action(ui, Some(icon::MUSIC), crate::tr!("ui-song-info")) {
-        acts.push(Action::SongInfo(t.clone()));
-    }
-    if crate::ytm::upload_entity(&t.id).is_some() {
-        menu_divider(ui);
-        if menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-delete-upload")) {
-            acts.push(Action::DeleteUpload(t.clone()));
-        }
-    }
 }
 
 /// Soft drop shadow under a rounded rect (e.g. artwork).
@@ -2372,16 +2502,32 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if compact_touch_mode(ui.ctx()) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
-        if rl.hover_menu {
-            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
-            ui.data_mut(|d| d.insert_temp(open_id, open));
+        if more.clicked() || resp.secondary_clicked() {
+            super::mobile_sheet::open(
+                ui.ctx(),
+                super::mobile_sheet::MobileSheet::Song {
+                    track: t.clone(),
+                    album: None,
+                    liked: o.liked,
+                    remove: o.remove.clone(),
+                    queued: o.queue_remove,
+                },
+            );
         }
+    } else {
+        if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+            let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
+            menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+            if rl.hover_menu {
+                let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
+        }
+        // Right-click anywhere on the row opens the same menu.
+        context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     }
-    // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     resp
 }
 
@@ -2533,16 +2679,27 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
     shelf_header_menu(ui, title, strap, strap_thumb, arrows, None)
 }
 
-/// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section
-/// (sets `hide`).
-pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> (bool, bool) {
+/// Hiding a Home shelf from its heading ⋮: `raw_title` is the shelf's
+/// title before display localisation (what hiding keys on), and `flag`
+/// is set by the desktop menu in the frame it is picked. In Compact the
+/// ⋮ opens a bottom sheet instead, which carries `raw_title` itself and
+/// hides by it when picked there, so the flag is only the desktop path.
+pub struct ShelfHide<'a> {
+    pub raw_title: &'a str,
+    pub flag: &'a mut bool,
+}
+
+/// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section.
+pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<ShelfHide<'_>>) -> (bool, bool) {
     shelf_header_action(ui, title, strap, strap_thumb, arrows, None, hide).0
 }
 
 /// [`shelf_header`] with a labelled action at its end, such as History on the Listen again
 /// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
 /// was clicked.
-pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
+pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<ShelfHide<'_>>) -> ((bool, bool), bool) {
+    let compact = compact_touch_mode(ui.ctx());
+    let arrows = if compact { None } else { arrows };
     let mut res = (false, false);
     let mut clicked = false;
     let look = &crate::preset::active().app;
@@ -2566,7 +2723,14 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            // In Compact a long heading elides on one line instead of
+            // wrapping into the shelf below it.
+            let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+            if compact {
+                ui.add(egui::Label::new(heading).truncate());
+            } else {
+                ui.label(heading);
+            }
         });
         if arrows.is_some() || action.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2575,13 +2739,25 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
                     // another section here, rather than hiding that one.
                     ui.push_id(("shelf-menu", title), |ui| {
                         let more = icon_button(ui, icon::ELLIPSIS_VERTICAL, 18.0, &crate::tr!("home-section-options", title = title), false);
-                        menu_popup(&more).show(|ui| {
-                            menu_body(ui, 200.0);
-                            if menu_action(ui, Some(icon::X), crate::tr!("home-hide-section")) {
-                                *hide = true;
-                                ui.close();
+                        if compact {
+                            // Compact opens the bottom sheet, like the tile
+                            // and card `...`s: the full shown title for the
+                            // heading, the raw title as the hide key.
+                            if more.clicked() {
+                                super::mobile_sheet::open(
+                                    ui.ctx(),
+                                    super::mobile_sheet::MobileSheet::shelf(title.to_owned(), hide.raw_title.to_owned()),
+                                );
                             }
-                        });
+                        } else {
+                            menu_popup(&more).show(|ui| {
+                                menu_body(ui, 200.0);
+                                if menu_action(ui, Some(icon::X), crate::tr!("home-hide-section")) {
+                                    *hide.flag = true;
+                                    ui.close();
+                                }
+                            });
+                        }
                     });
                 }
                 if let Some((left, right)) = arrows {
@@ -2721,8 +2897,19 @@ pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
     ((full + gap) / (item_width + gap) + 1e-3).floor().max(1.0) as usize
 }
 
+/// A shelf glide target kept inside the offset range the shelf has now, so a
+/// resize that shrinks the cards cannot leave it aiming past the end.
+fn shelf_target_clamped(target: Option<f32>, max: f32) -> Option<f32> {
+    target.map(|t| t.clamp(0.0, max.max(0.0)))
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    h_scroll_impl(ui, id, nudge, count, item_width, gap, false, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn h_scroll_impl<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, clamp_target: bool, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let step = item_width + gap;
     let full = ui.available_width();
     let visible = shelf_visible(full, item_width, gap);
@@ -2736,20 +2923,182 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let last_start = *starts.last().unwrap();
     // Give the last page enough trailing room to land exactly on its first item.
     let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
-    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, add)
+    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, clamp_target, add)
 }
 
 /// Horizontal scroller supporting mixed card widths in a single shelf without cutting off cards.
 pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     if widths.is_empty() {
-        return h_scroll(ui, id, nudge, 0, 1.0, gap, add);
+        return h_scroll_impl(ui, id, nudge, 0, 1.0, gap, true, add);
     }
     if widths.iter().all(|&w| (w - widths[0]).abs() < 0.1) {
-        return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
+        return h_scroll_impl(ui, id, nudge, widths.len(), widths[0], gap, true, add);
     }
     let full = ui.available_width();
     let layout = mixed_page_layout(widths, gap, full);
-    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
+    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, true, add)
+}
+
+/// Whether the app is currently in Compact (mobile) responsive mode so shelves, horizontal
+/// strips, and headers switch to touch-like cursor pseudo-swipe with no click scroll arrows.
+pub fn set_compact_touch_mode(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-touch-mode"), on));
+}
+
+pub fn compact_touch_mode(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-touch-mode")).unwrap_or(false))
+}
+
+/// Record that a nested drag handler (horizontal chip strip, card shelf, or speed-dial pager)
+/// owns the current pointer drag so the enclosing page's vertical pseudo-swipe controller yields.
+pub fn set_nested_drag_active(ctx: &egui::Context, active: bool) {
+    let id = egui::Id::unique("compact-nested-drag-active");
+    if active {
+        ctx.data_mut(|d| d.insert_temp(id, true));
+    } else {
+        ctx.data_mut(|d| d.remove::<bool>(id));
+    }
+}
+
+pub fn nested_drag_active(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("compact-nested-drag-active")).unwrap_or(false))
+}
+
+/// Mark that a shelf's vertical drag (or its inertia coast) is moving the
+/// page until `until` (egui input time), so the page controller can tell
+/// that scroll movement from the wheel's, a keyboard's, or its own
+/// programmatic returns when feeding the bottom-nav collapse tracker.
+pub fn mark_shelf_vertical_scroll(ctx: &egui::Context, until: f64) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-shelf-vscroll-until"), until));
+}
+
+pub fn shelf_vertical_scroll_active(ctx: &egui::Context, now: f64) -> bool {
+    ctx.data(|d| d.get_temp::<f64>(egui::Id::unique("compact-shelf-vscroll-until"))).is_some_and(|until| now <= until)
+}
+
+/// The Compact page's current tab-swipe sideways offset. Exclusion rects are
+/// registered in the page's unshifted (resting) coordinates; the press test
+/// shifts the press by the page's current offset, so a region excludes
+/// where it is visually drawn, including while a swipe is still settling.
+pub fn set_compact_tab_swipe_offset(ctx: &egui::Context, dx: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("compact-tab-swipe-offset"), dx));
+}
+
+/// Register a rect that owns a horizontal drag of its own in Compact mode
+/// (card shelves, chip strips, the speed-dial pager): a tab-swipe drag must
+/// not start inside one, and reaching its end must not chain into a tab
+/// switch. The page's drag controller runs before the page content is drawn,
+/// so it reads the rects the previous pass registered; each registration is
+/// stamped with its pass number and stale passes are pruned.
+pub fn register_compact_drag_exclusion(ctx: &egui::Context, rect: Rect) {
+    if !compact_touch_mode(ctx) || !rect.is_positive() {
+        return;
+    }
+    let offset = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique("compact-tab-swipe-offset")).unwrap_or(0.0));
+    let rect = rect.translate(vec2(-offset, 0.0));
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let rects = d.get_temp_mut_or_default::<Vec<(u64, Rect)>>(egui::Id::unique("compact-drag-exclusions"));
+        rects.retain(|(p, _)| *p + 1 >= pass);
+        if !rects.iter().any(|(p, r)| *p == pass && *r == rect) {
+            rects.push((pass, rect));
+        }
+    });
+}
+
+/// Whether the screen position `pos` lies in a horizontal-drag region
+/// registered on an earlier pass, given the page's current tab-swipe
+/// offset (`offset_dx`, e.g. a still-settling swipe's remaining travel).
+/// Rects are stored at their resting place, so the press is shifted back
+/// by the offset before testing: the excluded area follows the region's
+/// visual position instead of lagging at its resting place.
+pub fn compact_drag_excluded_at(ctx: &egui::Context, pos: egui::Pos2, offset_dx: f32) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| {
+        d.get_temp::<Vec<(u64, Rect)>>(egui::Id::unique("compact-drag-exclusions"))
+            .is_some_and(|rects| rects.iter().any(|(p, r)| *p < pass && *p + 1 >= pass && compact_drag_exclusion_contains(*r, pos, offset_dx)))
+    })
+}
+
+/// One exclusion test: `rect` is the region's resting place, `pos` the
+/// press in screen coordinates, `offset_dx` how far the page is currently
+/// shifted sideways from rest.
+fn compact_drag_exclusion_contains(rect: Rect, pos: egui::Pos2, offset_dx: f32) -> bool {
+    rect.contains(pos - vec2(offset_dx, 0.0))
+}
+
+#[cfg(test)]
+mod compact_drag_exclusion_tests {
+    #[test]
+    fn exclusion_follows_the_settling_page_offset() {
+        // Resting place x 100..180; while the page settles at -60 the
+        // region is visually at x 40..120.
+        let resting = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 40.0));
+        assert!(super::compact_drag_exclusion_contains(resting, egui::pos2(50.0, 120.0), -60.0));
+        assert!(!super::compact_drag_exclusion_contains(resting, egui::pos2(170.0, 120.0), -60.0));
+        // At rest the same press is inside again.
+        assert!(super::compact_drag_exclusion_contains(resting, egui::pos2(170.0, 120.0), 0.0));
+        assert!(!super::compact_drag_exclusion_contains(resting, egui::pos2(50.0, 120.0), 0.0));
+    }
+}
+
+/// Single-row horizontal scroll strip with mouse-drag pseudo-swipe and inertia coasting
+/// (used for non-wrapping mood/filter chips in mobile mode).
+pub fn h_scroll_touch<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let sid = egui::Id::unique(("hscroll-touch", id));
+    let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
+    let anim_id = sid.with("anim");
+    let coast_id = sid.with("coast");
+    let size_id = sid.with("size");
+    let current = egui::scroll_area::State::load(ui.ctx(), state_id).map_or(0.0, |s| s.clamped_offset().x);
+    let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut held = None;
+    let strip_rect = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|sz| Rect::from_min_size(ui.cursor().min, sz));
+    let drag = strip_rect.map_or(ShelfDrag::Idle, |rect| {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        shelf_drag(ui, &resp, sid.with("axis"))
+    });
+    if strip_rect.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
+        coast = None;
+        ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+    }
+    let content_w = ui.ctx().data(|d| d.get_temp::<f32>(sid.with("cw"))).unwrap_or(0.0);
+    let max_x = (content_w - ui.available_width()).max(0.0);
+    match drag {
+        ShelfDrag::Move(dx) => {
+            coast = None;
+            ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+            held = Some((current - dx).clamp(0.0, max_x));
+        }
+        ShelfDrag::Coast(dx) => {
+            let c = (current - dx).clamp(0.0, max_x);
+            ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+            coast = Some(c);
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+        }
+        ShelfDrag::Idle => {}
+    }
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
+    if let Some(x) = held {
+        area = area.horizontal_scroll_offset(x);
+    } else if let Some(t) = coast {
+        let v = ui.ctx().animate_value_with_time(anim_id, t, 0.32 * theme::speed());
+        area = area.horizontal_scroll_offset(v);
+        if (v - t).abs() < 0.5 {
+            ui.ctx().data_mut(|d| d.remove::<f32>(coast_id));
+        }
+    }
+    let out = area.show(ui, |ui| ui.horizontal(|ui| add(ui)).inner);
+    register_compact_drag_exclusion(ui.ctx(), Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y.max(36.0))));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y.max(36.0)));
+        d.insert_temp(sid.with("cw"), out.content_size.x);
+    });
+    out.inner
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2763,11 +3112,13 @@ fn h_scroll_with<R>(
     stops: &[f32],
     page_widths: &[f32],
     has_more: bool,
+    clamp_target: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
-    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
+    let touch_drag = compact_touch_mode(ui.ctx());
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, touch_drag, clamp_target, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows {
         ui.ctx().request_repaint();
@@ -2787,6 +3138,8 @@ fn scroll_strip<R>(
     stops: &[f32],
     page_widths: &[f32],
     has_more: bool,
+    touch_drag: bool,
+    clamp_target: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
@@ -2844,8 +3197,24 @@ fn scroll_strip<R>(
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
-    let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
+    let viewport = if touch_drag { full } else { page_width_for(stops, page_widths, target.unwrap_or(current), full) };
     let drag_max = (content_width - viewport).max(0.0);
+    if touch_drag && clamp_target {
+        // Compact Home card shelves change size with the window; a glide or
+        // coast target from before the resize can point past the new end.
+        // Clamp it, and store the clamped value so widening again doesn't
+        // revive the old target.
+        let clamped = shelf_target_clamped(target, drag_max);
+        if clamped != target {
+            target = clamped;
+            ui.ctx().data_mut(|d| d.insert_temp(target_id, target.unwrap_or(0.0)));
+        }
+        let clamped = shelf_target_clamped(coast, drag_max);
+        if clamped != coast {
+            coast = clamped;
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, coast.unwrap_or(0.0)));
+        }
+    }
     match drag {
         ShelfDrag::Move(dx) => {
             (target, coast) = (None, None);
@@ -2879,14 +3248,19 @@ fn scroll_strip<R>(
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
+    register_compact_drag_exclusion(ui.ctx(), Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y)));
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
-    // For the header's next frame: it's drawn before the shelf.
-    let at = target.unwrap_or(out.state.clamped_offset().x);
-    let goes = |nudge| shelf_offset_target(stops, at, nudge);
-    let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
+    // For the header's next frame: it's drawn before the shelf (suppressed in compact touch mode).
+    let arrows = if touch_drag {
+        (false, false)
+    } else {
+        let at = target.unwrap_or(out.state.clamped_offset().x);
+        let goes = |nudge| shelf_offset_target(stops, at, nudge);
+        (goes(-1) < at - 0.5, goes(1) > at + 0.5)
+    };
     (out.inner, arrows, reached_end)
 }
 
@@ -2910,7 +3284,9 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
     let (mut moved, mut axis, mut finger): (Vec2, Option<usize>, bool) = ui.ctx().data(|d| d.get_temp(state_id)).unwrap_or((Vec2::ZERO, None, false));
     if resp.drag_started() {
         // Told once: the frame a finger lifts has no touches left in it.
-        (moved, axis, finger) = (Vec2::ZERO, None, ui.input(|i| i.any_touches()));
+        // In Compact mode, primary mouse drags behave like touch swipes with axis lock.
+        let touch_like = ui.input(|i| i.any_touches()) || compact_touch_mode(ui.ctx());
+        (moved, axis, finger) = (Vec2::ZERO, None, touch_like);
     }
     let mut out = ShelfDrag::Idle;
     if resp.dragged_by(egui::PointerButton::Primary) {
@@ -2921,7 +3297,7 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
             Some(_) => delta,
             // Locked now, past what still counts as a click: what it went before counts too.
             None if moved.length() > LOCK => {
-                axis = Some(usize::from(finger && moved.y.abs() >= moved.x.abs()));
+                axis = Some(usize::from(finger && moved.y.abs() >= moved.x.abs() * 1.2));
                 moved
             }
             None => Vec2::ZERO,
@@ -2929,13 +3305,19 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
         match axis {
             Some(0) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                set_nested_drag_active(ui.ctx(), true);
                 out = ShelfDrag::Move(step.x);
             }
-            Some(_) => ui.scroll_with_delta_animation(vec2(0.0, step.y), ScrollAnimation::none()),
+            Some(_) => {
+                set_nested_drag_active(ui.ctx(), true);
+                mark_shelf_vertical_scroll(ui.ctx(), ui.input(|i| i.time) + 0.1);
+                ui.scroll_with_delta_animation(vec2(0.0, step.y), ScrollAnimation::none());
+            }
             None => {}
         }
     }
     if resp.drag_stopped() {
+        set_nested_drag_active(ui.ctx(), false);
         // Not when the drag was called off (Escape).
         if resp.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(a) = axis
@@ -2945,6 +3327,7 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
                 // With the last move, when it came in with the letting go.
                 out = ShelfDrag::Coast(speed + ui.input(|i| i.pointer.delta().x));
             } else if speed.abs() > 1.0 {
+                mark_shelf_vertical_scroll(ui.ctx(), ui.input(|i| i.time) + theme::secs(0.6) + 0.1);
                 ui.scroll_with_delta_animation(vec2(0.0, speed), ScrollAnimation::duration(theme::secs(0.6) as f32));
             }
         }
@@ -3171,6 +3554,15 @@ mod shelf_scroll_tests {
         }
         assert_eq!(target, 5.0 * 198.0);
         assert_eq!(shelf_page_target(&pages, 198.0, 0.0, -1), 0.0);
+    }
+
+    #[test]
+    fn a_shelf_target_left_past_the_end_by_a_resize_is_clamped() {
+        assert_eq!(super::shelf_target_clamped(Some(900.0), 700.0), Some(700.0));
+        assert_eq!(super::shelf_target_clamped(Some(-20.0), 700.0), Some(0.0));
+        assert_eq!(super::shelf_target_clamped(Some(300.0), 700.0), Some(300.0));
+        assert_eq!(super::shelf_target_clamped(None, 700.0), None);
+        assert_eq!(super::shelf_target_clamped(Some(300.0), -1.0), Some(0.0));
     }
 
     #[test]
@@ -4314,5 +4706,44 @@ mod artist_column_tests {
         assert!((a1 - 1.0).abs() < 1e-5, "a1={a1}");
         assert_eq!(super::thumbnail_fade_alpha(0.0, 0.08, true), 1.0);
         assert_eq!(super::thumbnail_fade_alpha(0.0, 0.0, false), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod held_download_state_tests {
+    use std::cell::Cell;
+
+    use super::super::menu_model::DownloadState;
+
+    #[test]
+    fn held_download_state_computes_once_until_cleared_or_track_changes() {
+        let ctx = egui::Context::default();
+        let calls = Cell::new(0);
+        let compute = |state| {
+            calls.set(calls.get() + 1);
+            state
+        };
+        // First read computes; later reads of the same track are held,
+        // however the underlying state would answer now.
+        assert_eq!(super::held_download_state_with(&ctx, "a", || compute(DownloadState::Running)), DownloadState::Running);
+        assert_eq!(super::held_download_state_with(&ctx, "a", || compute(DownloadState::Downloaded)), DownloadState::Running);
+        assert_eq!(calls.get(), 1, "showing a sheet must not re-read the download state per frame");
+        // A different track recomputes.
+        assert_eq!(super::held_download_state_with(&ctx, "b", || compute(DownloadState::None)), DownloadState::None);
+        assert_eq!(calls.get(), 2);
+        // Clearing (sheet closed / new sheet) recomputes on next read.
+        super::clear_held_download_state(&ctx);
+        assert_eq!(super::held_download_state_with(&ctx, "b", || compute(DownloadState::Downloaded)), DownloadState::Downloaded);
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn shelf_vertical_scroll_mark_expires() {
+        let ctx = egui::Context::default();
+        assert!(!super::shelf_vertical_scroll_active(&ctx, 10.0));
+        super::mark_shelf_vertical_scroll(&ctx, 10.6);
+        assert!(super::shelf_vertical_scroll_active(&ctx, 10.0));
+        assert!(super::shelf_vertical_scroll_active(&ctx, 10.6));
+        assert!(!super::shelf_vertical_scroll_active(&ctx, 10.7));
     }
 }

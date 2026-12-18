@@ -58,8 +58,6 @@ status-removed-playlists =
        *[other] { $count } 件のプレイリストから削除しました
     }
 status-playlists-updated = プレイリストを更新しました
-status-speed-dial-pinned = 「もう一度聴く」にピン留めしました
-status-speed-dial-unpinned = 「もう一度聴く」のピン留めを解除しました
 status-hidden-from-sidebar = サイドバーから非表示にしました。「ライブラリ ＞ プレイリスト」のメニューから再表示できます。
 status-monthly-audience = 月間リスナー { $shown } 人
 status-kept-cleaned-up = 同期プレイリストから外れた { $count } 曲を削除しました
@@ -71,3 +69,16 @@ status-settings-from-newer-app = より新しいバージョンの設定ファ�
 status-settings-file-empty = この設定ファイルには有効な設定が含まれていません。変更は行われませんでした。
 status-settings-file-unreadable = ファイルを読み込めませんでした。変更は行われませんでした。
 status-settings-bad-value = 設定項目「{ $setting }」に無効な値が含まれています。変更は行われませんでした。
+status-pinned-quick-access = クイックアクセスにピン止めしました
+status-unpinned-quick-access = ピン止めを解除しました
+status-pinned-local = この端末にのみピン止めしました
+status-unpinned-local = この端末でのみピン止めを解除しました
+status-pin-sync-retry = ピンの同期に失敗しました。あとで再試行します
+status-pin-refused = ピンの変更が拒否されたため元に戻しました
+status-pin-refused-kept = ピンの変更が拒否されました
+status-pin-cache-reset = 保存されたピンを読み取れなかったためリセットしました
+status-download-cancelled = ダウンロードをキャンセルしました
+status-lyrics-refreshed = 歌詞を再取得しました
+status-lyrics-refresh-empty = 歌詞が見つからなかったため、表示中の歌詞を保持しました
+status-artist-mix-unavailable = このアーティストのミックスはありません
+status-playlist-not-owned = 自分のプレイリストではないため編集できません

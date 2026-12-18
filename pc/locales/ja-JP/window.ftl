@@ -65,3 +65,6 @@ widget-hide-from-sidebar = サイドバーから非表示
 widget-show-in-sidebar = サイドバーに表示
 widget-pin-speed-dial = 「もう一度聴く」にピン留め
 widget-unpin-speed-dial = 「もう一度聴く」のピン留めを解除
+widget-pin-quick-access = クイックアクセスにピン止め
+widget-unpin-quick-access = ピン止めを解除
+widget-cancel-download = ダウンロードをキャンセル

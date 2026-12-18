@@ -263,6 +263,17 @@ pub struct UnisonCredit {
     pub video_id: String,
     /// `submitter.displayName` and `submitter.keyId`.
     pub submitter: Option<(String, String)>,
+    /// Unison numeric lyrics ID (`data.id`) used for voting and issue reporting.
+    #[serde(default)]
+    pub lyrics_id: Option<i64>,
+    #[serde(default)]
+    pub score: Option<i32>,
+    #[serde(default)]
+    pub vote_count: Option<i32>,
+    #[serde(default)]
+    pub user_vote: Option<i8>,
+    #[serde(default)]
+    pub confidence: Option<String>,
 }
 
 impl UnisonCredit {
@@ -330,11 +341,30 @@ impl LyricsSet {
         self.sources.iter().find(|l| l.provider == p)
     }
 
+    /// A Unison source saved before voting existed, without the lyrics id a
+    /// vote needs (no credit at all, or a credit from before the id was
+    /// kept): the mobile `_isStaleUnisonDocument`. Such a set is expired
+    /// wherever it was kept (recent, disk, a download's saved lyrics) and
+    /// fetched again, so the vote comes back instead of staying missing
+    /// for the cache's whole life. Custom lyrics are the listener's own and
+    /// are never expired or overwritten for this (see the backend).
+    pub fn unison_vote_stale(&self) -> bool {
+        self.sources.iter().any(|l| l.provider.is_unison() && l.unison.as_ref().and_then(|c| c.lyrics_id).is_none())
+    }
+
     /// Unison lyrics saved before they carried its credit get one crediting Unison alone,
     /// linked to `video_id`'s page there: who submitted them comes with the next fresh look.
     pub fn credit_unison(&mut self, video_id: &str) {
         for l in self.sources.iter_mut().filter(|l| l.provider.is_unison() && l.unison.is_none()) {
-            l.unison = Some(UnisonCredit { video_id: video_id.to_owned(), submitter: None });
+            l.unison = Some(UnisonCredit {
+                video_id: video_id.to_owned(),
+                submitter: None,
+                lyrics_id: None,
+                score: None,
+                vote_count: None,
+                user_vote: None,
+                confidence: None,
+            });
         }
     }
 }
@@ -485,6 +515,9 @@ pub fn copy_text(l: &Lyrics) -> String {
 
 pub struct Client {
     http: reqwest::Client,
+    /// Where the Unison identity file lives, read (never created) for the
+    /// key id a Unison fetch carries.
+    data_dir: PathBuf,
     jwt_file: PathBuf,
     webview_profile: PathBuf,
     jwt: tokio::sync::Mutex<Option<String>>,
@@ -524,6 +557,16 @@ pub struct Query<'a> {
     pub main_artist: &'a str,
 }
 
+/// A re-fetch that found nothing (every source failed, or nobody has the
+/// lyrics), or that only partly succeeded (a source failed to add to it),
+/// keeps the positive caches: the result is not written over them and the
+/// recent cache is not invalidated for it. What did arrive may still be
+/// shown (the caller decides); only the saved layers keep the complete
+/// set they held.
+fn refresh_keeps_existing(refresh: bool, set: &LyricsSet) -> bool {
+    refresh && (set.sources.is_empty() || set.incomplete)
+}
+
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
@@ -537,6 +580,7 @@ impl Client {
         disk.sweep_in_background();
         Self {
             http,
+            data_dir: data_dir.to_path_buf(),
             jwt_file,
             webview_profile: data_dir.join("webview-lyrics"),
             jwt: tokio::sync::Mutex::new(cached),
@@ -551,9 +595,37 @@ impl Client {
     /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
-        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
+        self.fetch_inner(q, youtube, false).await
+    }
+
+    /// Fetch again past both caches (the recent one and the disk one), for the
+    /// listener asking to re-fetch: a complete result replaces what's
+    /// cached, and no result (nobody has them, or every source failed) or
+    /// a partial one (a source failed) leaves the caches as they were, so
+    /// a complete set isn't lost to a lesser answer. The lyrics proxy's
+    /// own cache, if it has one, is not this app's to clear.
+    pub async fn fetch_refresh(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
+        self.fetch_inner(q, youtube, true).await
+    }
+
+    /// What the caches hold for a song, unless re-fetching: a re-fetch
+    /// bypasses the recent cache and the disk cache alike. The second value
+    /// is a set saved before Unison voting (no lyrics id): expired, so the
+    /// song is fetched again to bring the vote back, but kept as the
+    /// fallback to show if that look fails, so the lyrics are not lost to
+    /// it (offline included). It is not deleted from disk for being stale.
+    async fn cached_set(&self, q: &Query<'_>, refresh: bool, netease_on: bool) -> (Option<LyricsSet>, Option<LyricsSet>) {
+        if refresh {
+            return (None, None);
+        }
+        let mut stale = None;
         if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
-            return Ok(l.clone());
+            if !l.unison_vote_stale() {
+                return (Some(l.clone()), None);
+            }
+            log::info!("lyrics cache: {} holds Unison lyrics without a vote id, fetching again", q.video_id);
+            stale = Some(l.clone());
+            self.invalidate_recent(q.video_id);
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
@@ -562,12 +634,37 @@ impl Client {
         .await
         .ok()
         .flatten();
-        if let Some(set) = kept {
-            log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            self.remember(q.video_id, netease_on, &set);
+        match kept {
+            Some(set) if !set.unison_vote_stale() => {
+                log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
+                self.remember(q.video_id, netease_on, &set);
+                (Some(set), None)
+            }
+            Some(set) => {
+                log::info!("lyrics cache: {} holds Unison lyrics without a vote id, fetching again", q.video_id);
+                (None, Some(set))
+            }
+            None => (None, stale),
+        }
+    }
+
+    /// Whether a fresh look that replaced a stale set (see `cached_set`)
+    /// actually recovered the vote, or proved there is nothing to recover:
+    /// a complete answer stands even without Unison (the lyrics are gone
+    /// there), and a partial one stands when it brought a votable Unison
+    /// source. A partial answer with no votable Unison source keeps the
+    /// stale lyrics on screen, without a vote, rather than losing them.
+    fn stale_fallback_kept(fresh: &LyricsSet) -> bool {
+        fresh.incomplete && !fresh.sources.iter().any(|l| l.provider.is_unison() && l.unison.as_ref().and_then(|c| c.lyrics_id).is_some())
+    }
+
+    async fn fetch_inner(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>, refresh: bool) -> anyhow::Result<LyricsSet> {
+        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
+        let (cached, stale) = self.cached_set(q, refresh, netease_on).await;
+        if let Some(set) = cached {
             return Ok(set);
         }
-        log::info!("lyrics cache: miss for {}", q.video_id);
+        log::info!("lyrics cache: {} for {}", if refresh { "re-fetch" } else { "miss" }, q.video_id);
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
@@ -629,6 +726,25 @@ impl Client {
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet { sources, incomplete: !all_ok };
+        if let Some(stale) = stale
+            && Self::stale_fallback_kept(&set)
+        {
+            // The recovery look failed to bring a votable Unison source:
+            // the lyrics that were already here stay on screen (no vote),
+            // and the stale cache entry stays for the next try.
+            log::info!("lyrics cache: keeping the saved lyrics of {} without a vote; the fresh look was partial", q.video_id);
+            return Ok(stale);
+        }
+        if refresh_keeps_existing(refresh, &set) {
+            // No result, or a partial one: the positive caches stay as
+            // they were — the recent one is not invalidated and nothing
+            // is written over the disk cache.
+            return Ok(set);
+        }
+        if refresh {
+            // The complete fresh result stands in place of the recent one.
+            self.invalidate_recent(q.video_id);
+        }
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
@@ -881,7 +997,15 @@ impl Client {
         if let Some(a) = q.album {
             params.push(("album", a.to_owned()));
         }
-        let resp = self.http.get(UNISON_API).query(&params).timeout(Duration::from_secs(10)).send().await?;
+        // The stored identity's key id alone (never the identity, and never
+        // created for a look): the answer then carries this listener's own
+        // vote, so the vote state is right from the first frame. The same
+        // path serves the normal fetch, a download's and a manual search.
+        let mut req = self.http.get(UNISON_API).query(&params).timeout(Duration::from_secs(10));
+        if let Some(key_id) = crate::unison::stored_key_id_in(&self.data_dir) {
+            req = req.header("X-Key-ID", key_id);
+        }
+        let resp = req.send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(vec![]);
         }
@@ -1547,9 +1671,19 @@ fn from_unison(data: &Value, video_id: &str, dur_ms: i32) -> Vec<Lyrics> {
     };
     let s = |v: &Value| v.as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let sub = &data["submitter"];
+    let user_vote = data["userVote"].as_i64().and_then(|v| match v {
+        1 => Some(1i8),
+        -1 => Some(-1i8),
+        _ => None,
+    });
     let credit = UnisonCredit {
         video_id: s(&data["videoId"]).unwrap_or_else(|| video_id.to_owned()),
         submitter: s(&sub["displayName"]).zip(s(&sub["keyId"])),
+        lyrics_id: data["id"].as_i64(),
+        score: data["score"].as_i64().map(|v| v as i32),
+        vote_count: data["voteCount"].as_i64().map(|v| v as i32),
+        user_vote,
+        confidence: s(&data["confidence"]),
     };
     lyrics.into_iter().map(|l| Lyrics { unison: Some(credit.clone()), ..l }).collect()
 }
@@ -3013,12 +3147,53 @@ Two");
     #[test]
     fn unison_lyrics_saved_without_a_credit_credit_unison_alone() {
         let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
-        let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())) };
+        let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())), lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None };
         let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)], ..Default::default() };
         set.credit_unison("v");
-        assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None }));
+        assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None }));
         // One that has its credit keeps it, and other sources get none.
         assert_eq!((set.sources[1].unison.as_ref(), set.sources[2].unison.as_ref()), (Some(&had), None));
+    }
+
+    #[test]
+    fn unison_lyrics_without_a_vote_id_are_stale_whatever_credit_they_carry() {
+        let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
+        let credit = |lyrics_id| UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id, score: None, vote_count: None, user_vote: None, confidence: None };
+        let set = |sources| LyricsSet { sources, ..Default::default() };
+        // No credit at all, and a credit from before the id was kept: both
+        // are the old format the vote cannot use, so both expire.
+        assert!(set(vec![lyrics(Provider::UnisonSynced, None)]).unison_vote_stale());
+        assert!(set(vec![lyrics(Provider::UnisonSynced, Some(credit(None)))]).unison_vote_stale());
+        // With the id, current. Other sources never make a set stale.
+        assert!(!set(vec![lyrics(Provider::UnisonSynced, Some(credit(Some(7))))]).unison_vote_stale());
+        assert!(!set(vec![lyrics(Provider::LrclibSynced, None)]).unison_vote_stale());
+        assert!(!set(vec![]).unison_vote_stale());
+        // One stale Unison source among current ones still expires the set:
+        // the listener may pick that source.
+        assert!(set(vec![lyrics(Provider::LrclibSynced, None), lyrics(Provider::UnisonPlain, None)]).unison_vote_stale());
+    }
+
+    #[test]
+    fn a_partial_recovery_look_keeps_the_stale_lyrics_unless_it_recovers_the_vote() {
+        let lyrics = |provider, lyrics_id: Option<i64>| Lyrics {
+            lines: vec![],
+            sync: Sync::None,
+            provider,
+            language: None,
+            songwriters: vec![],
+            unison: lyrics_id.map(|id| UnisonCredit { video_id: "v".into(), submitter: None, lyrics_id: Some(id), score: None, vote_count: None, user_vote: None, confidence: None }),
+        };
+        let fresh = |sources, incomplete| LyricsSet { sources, incomplete };
+        // Partial and nothing votable arrived (offline, Unison down): the
+        // saved lyrics stay, without a vote.
+        assert!(Client::stale_fallback_kept(&fresh(vec![], true)));
+        assert!(Client::stale_fallback_kept(&fresh(vec![lyrics(Provider::LrclibSynced, None)], true)));
+        // Partial, but the vote is back: the fresh set stands.
+        assert!(!Client::stale_fallback_kept(&fresh(vec![lyrics(Provider::UnisonSynced, Some(7))], true)));
+        // Complete: stands even with no Unison at all (gone there), and
+        // complete with the vote is the ordinary recovery.
+        assert!(!Client::stale_fallback_kept(&fresh(vec![], false)));
+        assert!(!Client::stale_fallback_kept(&fresh(vec![lyrics(Provider::UnisonSynced, Some(7))], false)));
     }
 
     #[test]
@@ -3034,7 +3209,7 @@ Two");
         // No submitter or video id: Unison alone, linked to the song asked for.
         let bare = serde_json::json!({ "format": "plain", "lyrics": "la la" });
         let c = from_unison(&bare, "asked", 0)[0].unison.clone().unwrap();
-        assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None });
+        assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None, lyrics_id: None, score: None, vote_count: None, user_vote: None, confidence: None });
     }
 
     #[test]
@@ -3135,5 +3310,61 @@ Two");
 
         let pins = HashMap::from([("v1".to_owned(), Provider::LocalPlain)]);
         assert_eq!(choose(&order, &pins, "v1", &set), Some(Provider::LocalPlain));
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    fn set() -> LyricsSet {
+        LyricsSet {
+            sources: vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()],
+            incomplete: false,
+        }
+    }
+
+    fn query() -> Query<'static> {
+        Query { video_id: "song1", song: "Song", artist: "Artist", album: None, duration: Some(200), bare_song: "Song", main_artist: "Artist" }
+    }
+
+    #[tokio::test]
+    async fn a_refetch_bypasses_the_recent_and_disk_caches() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-refresh-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        let q = query();
+        // Both caches hold the song.
+        client.remember("song1", false, &set());
+        client.disk.store("song1", false, &set(), crate::unix_secs());
+        // An ordinary fetch is answered from them...
+        assert!(client.cached_set(&q, false, false).await.0.is_some());
+        // ...a re-fetch is not, whichever cache would have answered.
+        assert!(client.cached_set(&q, true, false).await.0.is_none());
+        client.invalidate_recent("song1");
+        assert!(client.cached_set(&q, false, false).await.0.is_some(), "the disk cache alone answers an ordinary fetch");
+        assert!(client.cached_set(&q, true, false).await.0.is_none(), "and the re-fetch bypasses it too");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_refetch_keeps_what_was_there() {
+        // Every source failed, or nobody has the lyrics: the empty result
+        // is not written over the positive caches or the display.
+        assert!(refresh_keeps_existing(true, &LyricsSet::default()));
+        assert!(refresh_keeps_existing(true, &LyricsSet { sources: vec![], incomplete: true }));
+        // A fresh result replaces; an ordinary empty fetch may be cached
+        // as "none" as before.
+        assert!(!refresh_keeps_existing(true, &set()));
+        assert!(!refresh_keeps_existing(false, &LyricsSet::default()));
+    }
+
+    #[test]
+    fn a_partial_refetch_keeps_the_saved_layers() {
+        // Some sources answered and one failed: what arrived may be
+        // shown, but the recent and disk caches keep the complete set.
+        let partial = LyricsSet { incomplete: true, ..set() };
+        assert!(refresh_keeps_existing(true, &partial));
+        // An ordinary partial fetch is not a re-fetch: nothing to keep.
+        assert!(!refresh_keeps_existing(false, &partial));
     }
 }

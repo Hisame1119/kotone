@@ -22,10 +22,14 @@ mod hotkeys;
 mod integrations;
 mod jam;
 mod karaoke;
+mod layers;
 mod lists;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
+mod menu_model;
+mod mobile_sheet;
+mod pins;
 mod notes;
 mod np_gesture;
 mod presence;
@@ -104,6 +108,67 @@ pub enum Page {
     Jam,
 }
 
+/// A header click's animated return to the top of the page it was clicked on
+/// (#17, the iOS status-bar tap's counterpart): the page (a search's Show all
+/// counts as its own, as its scroll position does), where it started from,
+/// and when. Another page's kept position is never touched: switching pages
+/// cancels it, as do the wheel and a drag on the page.
+#[derive(Clone, Debug)]
+struct ScrollToTop {
+    page: Page,
+    search_all: Option<crate::backend::SearchSection>,
+    from: f32,
+    start: f64,
+}
+
+/// How long the return takes, written seconds before the animation speed:
+/// a short hop is quick, a long one capped so it never drags.
+fn scroll_to_top_duration(from: f32) -> f64 {
+    (0.25 + f64::from(from.max(0.0)) / 4000.0).clamp(0.25, 0.6)
+}
+
+/// The offset `elapsed` into the return from `from`, and whether it has
+/// arrived. Already at the top, or animations Off (a zero duration), arrives
+/// at once.
+fn scroll_to_top_offset(from: f32, elapsed: f64, duration: f64) -> (f32, bool) {
+    if from <= 0.5 || duration <= 0.0 || elapsed >= duration {
+        return (0.0, true);
+    }
+    let t = (elapsed / duration).clamp(0.0, 1.0) as f32;
+    (from * (1.0 - crate::theme::ease_in_out(t)), false)
+}
+
+/// Whether a header click at `(x, y)` is on the main header's own empty
+/// area: right of the sidebar's header row, left of the queue's, and no
+/// lower than the top bar row itself (Compact's second row and the page's
+/// first row under it are not the header). `bounds` is last frame's
+/// `(sidebar right, queue left, row bottom)`, as the layout that drew them
+/// left it.
+fn header_click_in_range(x: f32, y: f32, bounds: (f32, f32, f32)) -> bool {
+    x >= bounds.0 && x < bounds.1 && y < bounds.2
+}
+
+/// What a logo click does: on Home it returns to the top instead of going
+/// Home again, unless something over the page makes the click that thing's
+/// to close first, or Settings / Now Playing is up, where going Home is the
+/// way out of it as before.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum LogoClick {
+    ScrollToTop,
+    GoHome,
+    Ignore,
+}
+
+fn logo_click_action(is_home: bool, popup_open: bool, blocked: bool) -> LogoClick {
+    if popup_open {
+        LogoClick::Ignore
+    } else if is_home && !blocked {
+        LogoClick::ScrollToTop
+    } else {
+        LogoClick::GoHome
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub enum LibTab {
     Playlists,
@@ -138,7 +203,7 @@ impl LibTab {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NpTab {
     Lyrics,
     UpNext,
@@ -238,9 +303,9 @@ impl AccentSource {
 }
 
 /// The narrow window's queue, floating over the page: the player bar's seek strip goes
-/// above it.
+/// above it. Stacking is decided in `layers`.
 pub(super) fn queue_float_layer() -> egui::LayerId {
-    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
+    layers::queue_float()
 }
 
 /// User intents collected while drawing; applied after the frame's UI pass.
@@ -314,8 +379,16 @@ pub enum Action {
     /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
     /// the account keeps it.
     HideInSidebar(String, bool),
-    /// Pin a Listen again card to the Speed dial (true), or unpin it.
-    SpeedDial(Target, bool),
+    /// Pin an item to Quick access, or unpin it: the item as a pin, and its target.
+    TogglePin(crate::quick_access::PinItem, Target),
+    /// Play an artist's own mix.
+    ArtistMix(String),
+    /// Open a playlist and edit it there, once it loads as the account's own.
+    EditPlaylistTarget(String),
+    /// Cancel one song's own download, by video id.
+    CancelSongDownload(String),
+    /// Re-fetch the playing song's lyrics past the caches.
+    RefreshLyrics,
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
@@ -513,6 +586,9 @@ type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
     backend: Backend,
+    pub(super) unison: crate::unison::UnisonClient,
+    /// Open Unison report dialog state: `(lyrics_id, selected_reason, optional_details)`.
+    pub(super) unison_report: Option<(i64, crate::unison::ReportReason, String)>,
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
@@ -730,6 +806,44 @@ pub struct App {
     channels: Option<crate::backend::Channels>,
     /// When they were last asked for (`ui.input` time).
     channels_asked: Option<f64>,
+    /// Quick-access pins: the settled account scope (`None` while signed in
+    /// and unsettled), its pins, and the load/save queues storage is fed
+    /// through each frame (see `pins`).
+    pin_scope: Option<String>,
+    /// The account epoch `pin_scope` was settled in, kept as its pair: a
+    /// pin send carries both, so it can never be re-paired with the epoch
+    /// current when it happens to be sent (see `Req::SpeedDial`). `None`
+    /// while the scope is unsettled and for the signed-out scope, which
+    /// never sends.
+    pin_scope_epoch: Option<u64>,
+    pins: crate::quick_access::PinStore,
+    pin_loaded_scope: Option<String>,
+    pin_load_queue: Option<String>,
+    pin_save_queue: Vec<(String, String)>,
+    /// Keys a pin operation changed, with the home/library issue number
+    /// current when it was made: an answer issued before the operation
+    /// must not undo it, one issued after may confirm it.
+    pin_op_seq: std::collections::HashMap<String, u64>,
+    /// Keys an observation already merged for, with that answer's issue
+    /// number: an older answer arriving later must not undo it.
+    pin_merged_seq: std::collections::HashMap<String, u64>,
+    /// Feedback sends on their way and the states asked for against
+    /// them, identified by account scope and kept across scope switches
+    /// (see `pins::PinSendGate`): an answer enforces its desired state
+    /// only against its own scope's store, so the last operation wins
+    /// there and no other scope's pins are touched.
+    pin_sends: pins::PinSendGate,
+    /// Observations held until the scope's pins load, each with its
+    /// fetch's issue number.
+    pin_observed_waiting: Vec<(Vec<crate::quick_access::Observed>, u64)>,
+    /// The bounded channels retry settling the scope (see `pins`).
+    pin_channels: pins::ChannelsRetry,
+    /// An artist whose mix is to play once its page answers.
+    pending_artist_mix: Option<String>,
+    /// A playlist to edit once its page loads as the account's own.
+    pending_edit_playlist: Option<String>,
+    /// Songs whose own download is running, by video id.
+    song_downloads: HashSet<String>,
     /// The channel being switched to, named for the toast once it's done.
     switching_to: Option<String>,
     /// Last launch's playlists, shown in the sidebar until the library arrives.
@@ -911,6 +1025,8 @@ pub struct App {
     glass_on: bool,
     /// The app's own title bar: the window buttons square along the top right, not in a notch.
     classic_titlebar: bool,
+    /// Keep the compact controls-only mini player visible at the bottom while Now playing is open.
+    pub(super) keep_mini_in_np: bool,
     reactive_bg: bool,
     /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
@@ -986,6 +1102,10 @@ pub struct App {
     search_focused: bool,
     /// Give the search box its focus back (removing a past search takes it away).
     search_refocus: bool,
+    /// The search focus is riding a display switch (#18): only the
+    /// destination display's search input may take it, once that structure
+    /// is on screen. The source structure must not consume it.
+    search_tier_refocus: bool,
     /// A past search was removed during the current press: the rows below slide up
     /// under the held pointer, and must not go too.
     forget_held: bool,
@@ -1045,6 +1165,10 @@ pub struct App {
     show_roman: bool,
     roman_only: bool,
     show_trans: bool,
+    /// Low power mode: simple background, light animation (the mobile app's).
+    low_power_mode: bool,
+    /// A lyrics re-fetch is on its way.
+    lyrics_refreshing: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.
     quick_lyric_scroll: bool,
     /// Synced lyrics animate at the screen's refresh rate rather than 60 fps.
@@ -1180,10 +1304,54 @@ pub struct App {
     sidebar_collapsed: bool,
     /// Current responsive tier when `app.responsive_mobile` is enabled.
     responsive_tier: Option<ResponsiveTier>,
+    /// Display-switch transition (#18): 0 = PC display, 1 = smartphone
+    /// display (Compact), eased over a written 0.42s. Every layout that
+    /// changes with the tier reads this one value.
+    compact_t: f32,
+    /// Which display the transition is heading for (`true` = Compact).
+    compact_dest: bool,
+    /// Which display's structure is on screen: the source's until the
+    /// transition's switch point, the destination's after it.
+    compact_shown: bool,
+    /// Snap `compact_t` on the next full frame (launch, back from the mini
+    /// player, animations Off) instead of animating from a stale value.
+    compact_snap: bool,
     /// Temporary sidebar expansion while in `Medium` tier (never overwrites saved `sidebar_collapsed`).
     medium_expand_override: bool,
     /// Active tab in Compact 1-column Now Playing (defaults to `NpTab::Art` = Player).
     compact_np_tab: NpTab,
+    /// A PC-side explicit lyrics ON asked for the Compact sheet to close;
+    /// consumed by the Compact body, which owns the sheet spring.
+    compact_sheet_close_pending: bool,
+    compact_sheet_open_full_pending: bool,
+    /// The Compact sheet tab being closed from, drawn until Peek even
+    /// though `compact_np_tab` already reset; cleared at Peek.
+    compact_closing_tab: Option<NpTab>,
+    /// One-shot Compact queue-history reset (#30); see
+    /// `nowplaying::CompactQueueReset`.
+    compact_queue_reset: nowplaying::CompactQueueReset,
+    /// Active mobile frosted-glass bottom sheet (`MobileSheet`) in Compact mode.
+    mobile_sheet: Option<mobile_sheet::MobileSheet>,
+    /// Scroll-driven collapse tracker for the Compact floating bottom nav bar.
+    mobile_nav_tracker: shell::MobileNavScrollTracker,
+    /// Compact Library view mode: `true` = 2-column tile grid, `false` = list rows.
+    library_grid_view: bool,
+    /// Latest vertical scroll offset of the active page scroll area.
+    page_scroll_y: f32,
+    /// A header click's animated return to the page's top, while it runs.
+    scroll_to_top: Option<ScrollToTop>,
+    /// Last frame's header click bounds `(sidebar right, queue left, row
+    /// bottom)`: a click outside them is on those headers, or below the
+    /// top bar row, not on the main page's header.
+    header_click_bounds: (f32, f32, f32),
+    /// This frame began with a popup, modal, sheet or the search suggestions
+    /// open, so a header or logo click closes that instead of scrolling.
+    /// Taken before anything draws, since the click itself closes it partway
+    /// through the frame.
+    header_popup_open: bool,
+    /// This frame began with anything over the main page (the above, Settings,
+    /// Now Playing, full screen): no header click scrolls.
+    header_blocked: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1213,39 +1381,46 @@ pub enum ResponsiveTier {
 }
 
 impl ResponsiveTier {
+    #[cfg(test)]
     pub fn of(width_pt: f32, prev: Option<Self>) -> Self {
+        Self::of_with_thresholds(width_pt, 640.0, 960.0, prev)
+    }
+
+    pub fn of_with_thresholds(width_pt: f32, compact_pt: f32, wide_pt: f32, prev: Option<Self>) -> Self {
+        const HYS: f32 = 16.0;
+        let wide_pt = wide_pt.max(compact_pt + HYS * 2.0 + 32.0);
         match prev {
             None => {
-                if width_pt < 640.0 {
+                if width_pt < compact_pt {
                     Self::Compact
-                } else if width_pt < 960.0 {
+                } else if width_pt < wide_pt {
                     Self::Medium
                 } else {
                     Self::Wide
                 }
             }
             Some(Self::Compact) => {
-                if width_pt >= 976.0 {
+                if width_pt >= wide_pt + HYS {
                     Self::Wide
-                } else if width_pt >= 656.0 {
+                } else if width_pt >= compact_pt + HYS {
                     Self::Medium
                 } else {
                     Self::Compact
                 }
             }
             Some(Self::Medium) => {
-                if width_pt < 624.0 {
+                if width_pt < compact_pt - HYS {
                     Self::Compact
-                } else if width_pt >= 976.0 {
+                } else if width_pt >= wide_pt + HYS {
                     Self::Wide
                 } else {
                     Self::Medium
                 }
             }
             Some(Self::Wide) => {
-                if width_pt < 624.0 {
+                if width_pt < compact_pt - HYS {
                     Self::Compact
-                } else if width_pt < 944.0 {
+                } else if width_pt < wide_pt - HYS {
                     Self::Medium
                 } else {
                     Self::Wide
@@ -1253,6 +1428,66 @@ impl ResponsiveTier {
             }
         }
     }
+}
+
+/// Written length of the display-switch transition (#18): at the usual
+/// speed factor this runs about 270ms.
+pub(super) const COMPACT_T_SECS: f32 = 0.42;
+
+/// Where in the transition the shown structure switches from the source
+/// display to the destination: the fade-through's out leg (120ms of the
+/// mobile app's 120ms out / 180ms in, scaled to this transition).
+pub(super) const TIER_SWITCH: f32 = 0.45;
+
+/// How far the transition toward its destination has come, 0..=1.
+pub(super) fn tier_progress(dest_compact: bool, compact_t: f32) -> f32 {
+    let t = compact_t.clamp(0.0, 1.0);
+    if dest_compact { t } else { 1.0 - t }
+}
+
+/// Which display's structure is shown at `compact_t`: the source's while
+/// the progress is short of [`TIER_SWITCH`], the destination's after.
+/// Reversing mid-transition keeps the same structure on screen, since the
+/// progress mirrors with the destination.
+pub(super) fn tier_shown_compact(dest_compact: bool, compact_t: f32) -> bool {
+    if tier_progress(dest_compact, compact_t) >= TIER_SWITCH { dest_compact } else { !dest_compact }
+}
+
+/// Fade-through alpha over the transition progress: the source fades out
+/// to the switch point, the destination fades in from there.
+pub(super) fn tier_fade_through(progress: f32) -> f32 {
+    let p = progress.clamp(0.0, 1.0);
+    if p < TIER_SWITCH { 1.0 - p / TIER_SWITCH } else { (p - TIER_SWITCH) / (1.0 - TIER_SWITCH) }
+}
+
+/// Page-content alpha: a shallower dip than the fade-through, so a section
+/// never blanks while its structure switches at the same point.
+pub(super) fn tier_page_alpha(progress: f32) -> f32 {
+    0.25 + 0.75 * tier_fade_through(progress)
+}
+
+/// Whether the structure on screen is still the source display's, drawing
+/// only while the switch runs toward the destination.
+pub(super) fn tier_source_shown(dest_compact: bool, shown_compact: bool, transitioning: bool) -> bool {
+    transitioning && shown_compact != dest_compact
+}
+
+/// Whether a search focus riding the switch may be handed over: only once
+/// the destination display's structure (and its search input) is shown.
+pub(super) fn tier_refocus_ready(dest_compact: bool, shown_compact: bool) -> bool {
+    dest_compact == shown_compact
+}
+
+/// How far page sections sit below their place mid-switch: nothing at
+/// either end (so a flip, and a reversal, never jumps), most at the
+/// switch point, settling back as the destination arrives.
+pub(super) fn tier_page_rise(progress: f32) -> f32 {
+    (12.0 * (std::f32::consts::PI * progress.clamp(0.0, 1.0)).sin()).max(0.0)
+}
+
+/// A rect partway between the two displays' places for one element.
+pub(super) fn tier_lerp_rect(a: egui::Rect, b: egui::Rect, t: f32) -> egui::Rect {
+    egui::Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
 }
 
 /// Longest crossfade offered, in seconds.
@@ -1395,8 +1630,11 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
+        let unison = crate::unison::UnisonClient::new(backend.data_dir().to_path_buf(), backend.runtime_handle());
         let mut app = Self {
             backend,
+            unison,
+            unison_report: None,
             audio,
             ch,
             media,
@@ -1513,6 +1751,24 @@ impl App {
             account_avatar: None,
             channels: None,
             channels_asked: None,
+            pin_scope: (!logged_in).then(|| crate::quick_access::SIGNED_OUT_SCOPE.to_owned()),
+            pin_scope_epoch: None,
+            pins: Default::default(),
+            pin_loaded_scope: None,
+            pin_load_queue: (!logged_in).then(|| crate::quick_access::SIGNED_OUT_SCOPE.to_owned()),
+            pin_save_queue: Vec::new(),
+            pin_op_seq: std::collections::HashMap::new(),
+            pin_merged_seq: std::collections::HashMap::new(),
+            pin_sends: Default::default(),
+            pin_observed_waiting: Vec::new(),
+            pin_channels: if logged_in {
+                pins::ChannelsRetry::starting(0.0)
+            } else {
+                Default::default()
+            },
+            pending_artist_mix: None,
+            pending_edit_playlist: None,
+            song_downloads: HashSet::new(),
             switching_to: None,
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
@@ -1622,8 +1878,24 @@ impl App {
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
             responsive_tier: None,
+            compact_t: 0.0,
+            compact_dest: false,
+            compact_shown: false,
+            compact_snap: true,
             medium_expand_override: false,
             compact_np_tab: NpTab::Art,
+            compact_sheet_close_pending: false,
+            compact_sheet_open_full_pending: false,
+            compact_closing_tab: None,
+            compact_queue_reset: nowplaying::CompactQueueReset::default(),
+            mobile_sheet: None,
+            mobile_nav_tracker: shell::MobileNavScrollTracker::default(),
+            library_grid_view: get("library_grid_view").is_some_and(|v| v == "1"),
+            page_scroll_y: 0.0,
+            scroll_to_top: None,
+            header_click_bounds: (0.0, f32::INFINITY, titlebar::HEIGHT),
+            header_popup_open: false,
+            header_blocked: false,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1677,6 +1949,7 @@ impl App {
             flat_color: get("flat_color").as_deref().and_then(crate::preset::hex),
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: default_classic_titlebar(get("classic_titlebar").as_deref()),
+            keep_mini_in_np: get("keep_mini_in_np").is_some_and(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
             spectrum_running: false,
@@ -1722,6 +1995,7 @@ impl App {
             search_rect: None,
             search_focused: false,
             search_refocus: false,
+            search_tier_refocus: false,
             forget_held: false,
             search_menu: false,
             forgetting: None,
@@ -1756,6 +2030,8 @@ impl App {
             roman_only: get("roman_only").is_some_and(|v| v == "1"),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
+            low_power_mode: get("low_power_mode").is_some_and(|v| v == "1"),
+            lyrics_refreshing: false,
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
@@ -1877,6 +2153,9 @@ impl App {
             Ok("art") => app.np_tab = NpTab::Art,
             _ => {}
         }
+        // At launch the Compact tab starts aligned with the PC tab's
+        // lyrics state, so the two displays agree before any toggle.
+        app.compact_np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Lyrics } else { NpTab::Art };
         app.jam.name = get("jam_name").unwrap_or_default();
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
@@ -1929,6 +2208,7 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
+        self.scroll_to_top = None;
         // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
@@ -1961,7 +2241,10 @@ impl App {
 
     /// In full screen, back leaves it, as Esc does.
     fn nav_back(&mut self, ctx: &egui::Context) {
-        if self.fullscreen {
+        self.scroll_to_top = None;
+        if self.mobile_sheet.is_some() {
+            self.mobile_sheet = None;
+        } else if self.fullscreen {
             self.set_fullscreen(ctx, false);
         } else if self.np_open {
             self.np_open = false;
@@ -1976,6 +2259,7 @@ impl App {
     }
 
     fn nav_forward(&mut self) {
+        self.scroll_to_top = None;
         if let Some(p) = self.forward.pop() {
             self.back.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
@@ -1992,8 +2276,11 @@ impl App {
         {
             self.start_load(s);
         }
-        // The search tab shown; one not in yet is asked for by the page's load.
-        if let Page::Search(q) = &self.page {
+        // The search tab shown; one not in yet is asked for by the page's load. A blank
+        // query is never asked for: the unsearched page (history, shelves) stays.
+        if let Page::Search(q) = &self.page
+            && !crate::backend::blank_query(q)
+        {
             match self.scope_for(q) {
                 Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(self.search_req(q)),
                 Scope::Everywhere => {}
@@ -2054,7 +2341,7 @@ impl App {
             // Explore's own list: asked for only when opened without it (a restart, a link).
             Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
+            Page::Search(q) if !crate::backend::blank_query(q) && self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -2114,12 +2401,13 @@ impl App {
             Some(r) => self.backend.request_load(r, self.page_load),
             None => {}
         }
-        // The Library or Uploads tab of a search: only asked for once it's picked.
+        // The Library or Uploads tab of a search: only asked for once it's picked, and
+        // never for a blank query.
         if let Page::Search(q) = &self.page {
             let q = q.clone();
             self.scoped.retain(|r| r.query == q);
             let scope = self.scope_for(&q);
-            if scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
+            if !crate::backend::blank_query(&q) && scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
                 self.loading = true;
                 self.backend.request_load(Req::SearchIn { query: q, scope }, self.page_load);
             }
@@ -2151,8 +2439,79 @@ impl App {
         }
     }
 
+    /// Note, before the header or page draws, what is over the main page
+    /// this frame: a header click that closes a popup partway through the
+    /// frame must not also scroll, so the decision is the frame's starting
+    /// state, not the state when each strip is drawn. `eff_np` is Now
+    /// Playing's slide, so its opening and closing tails count as showing.
+    fn snapshot_header_blocked(&mut self, ctx: &egui::Context, eff_np: f32) {
+        let popup = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer()).is_some()
+            || np_gesture::modal_or_popup_open(ctx)
+            || shell::suggestions_open(self)
+            || self.mobile_sheet.is_some()
+            || self.dialog.is_some()
+            || !self.download_confirmations.is_empty()
+            || self.notes_dialog.is_some()
+            || self.palette.is_open();
+        self.header_popup_open = popup;
+        let settings_showing = crate::theme::anim_bool_linear(ctx, "settings-sheet", self.settings_open, 0.16) > 0.001;
+        self.header_blocked = popup || settings_showing || self.np_open || eff_np > 0.001 || self.fullscreen;
+    }
+
+    /// The main header's empty area was clicked at `pos`: back to the top of
+    /// the page shown, sub-routes included. The sidebar's and the queue's
+    /// header rows are not the page's, and nothing over the page lets it fire.
+    fn header_clicked(&mut self, pos: Option<egui::Pos2>, now: f64) {
+        if pos.is_some_and(|p| header_click_in_range(p.x, p.y, self.header_click_bounds)) {
+            self.request_scroll_to_top(now);
+        }
+    }
+
+    /// A logo was clicked, in any tier: Home's logo returns to the top, any
+    /// other page's goes Home as before.
+    fn logo_clicked(&mut self, now: f64) {
+        match logo_click_action(self.page == Page::Home, self.header_popup_open, self.header_blocked) {
+            LogoClick::ScrollToTop => self.request_scroll_to_top(now),
+            LogoClick::GoHome => self.actions.push(Action::Go(Page::Home)),
+            LogoClick::Ignore => {}
+        }
+    }
+
+    fn request_scroll_to_top(&mut self, now: f64) {
+        if self.header_blocked {
+            return;
+        }
+        self.scroll_to_top = Some(ScrollToTop {
+            page: self.page.clone(),
+            search_all: self.search_all_shown(),
+            from: self.page_scroll_y.max(0.0),
+            start: now,
+        });
+    }
+
+    /// One frame of the return, for the page being drawn: the offset to hold
+    /// it at, and whether that is the top arrived at. `cancel` is the wheel
+    /// or a drag taking the page back; another page than the one clicked on,
+    /// or anything opening over it, cancels likewise and leaves every kept
+    /// position as it was.
+    fn scroll_to_top_step(&mut self, now: f64, cancel: bool) -> Option<(f32, bool)> {
+        let run = self.scroll_to_top.as_ref()?;
+        if cancel || self.header_blocked || run.page != self.page || run.search_all != self.search_all_shown() {
+            self.scroll_to_top = None;
+            return None;
+        }
+        let duration = if crate::theme::anim_off() { 0.0 } else { crate::theme::secs(scroll_to_top_duration(run.from)) };
+        let (offset, arrived) = scroll_to_top_offset(run.from, now - run.start, duration);
+        if arrived {
+            self.scroll_to_top = None;
+        }
+        Some((offset, arrived))
+    }
+
     /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
     fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
+        self.scroll_to_top = None;
         self.search_all = match (&self.page, section) {
             (Page::Search(q), Some(section)) => {
                 // Like going to a page: what was ahead of it isn't any more.
@@ -2292,6 +2651,51 @@ impl App {
             self.responsive_tier.unwrap_or(ResponsiveTier::Wide)
         } else {
             ResponsiveTier::Wide
+        }
+    }
+
+    /// The display-switch transition value: 0 = PC display, 1 = smartphone
+    /// display (Compact). See [`COMPACT_T_SECS`].
+    pub(super) fn compact_t(&self) -> f32 {
+        self.compact_t
+    }
+
+    /// Whether the transition is heading for Compact (the destination
+    /// display, which takes input; the source only draws).
+    pub(super) fn compact_dest(&self) -> bool {
+        self.compact_dest
+    }
+
+    /// Whether Compact's structure is the one on screen right now.
+    pub(super) fn compact_shown(&self) -> bool {
+        self.compact_shown
+    }
+
+    /// Transition progress toward the destination, 0..=1.
+    pub(super) fn tier_progress(&self) -> f32 {
+        tier_progress(self.compact_dest, self.compact_t)
+    }
+
+    /// Whether a display switch is still running.
+    pub(super) fn tier_transitioning(&self) -> bool {
+        self.tier_progress() < 0.999
+    }
+
+    /// Whether the structure on screen is the source display's, drawing
+    /// only until the switch point.
+    pub(super) fn tier_source(&self) -> bool {
+        tier_source_shown(self.compact_dest, self.compact_shown, self.tier_transitioning())
+    }
+
+    /// Take a search focus riding the switch, if the destination display's
+    /// structure is the one on screen. Until then it stays pending, so the
+    /// source display's search input cannot consume it.
+    pub(super) fn take_tier_search_refocus(&mut self) -> bool {
+        if self.search_tier_refocus && tier_refocus_ready(self.compact_dest, self.compact_shown) {
+            self.search_tier_refocus = false;
+            true
+        } else {
+            false
         }
     }
 
@@ -2493,7 +2897,8 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
-        theme::set_anim_speed(ctx, self.anim_speed);
+        // Low power mode: light animation (off) over the listener's speed.
+        theme::set_anim_speed(ctx, if self.low_power_mode { theme::ANIM_OFF } else { self.anim_speed });
         theme::set_rubber_band(ctx, self.rubber_band);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         self.mini.release_hidden(ctx.cumulative_pass_nr());
@@ -2540,6 +2945,15 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.pin_channels_tick(now);
+        if let Some(storage) = frame.storage_mut() {
+            self.pin_storage_tick(storage);
+        }
+        // What the stateless menus read of the pins and the song downloads.
+        ctx.data_mut(|d| {
+            d.insert_temp(pins::PinMenuState::id(), Arc::new(self.pin_menu_state()));
+            d.insert_temp(egui::Id::unique("song-downloads"), Arc::new(self.song_downloads.clone()));
+        });
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -2624,7 +3038,8 @@ impl eframe::App for App {
             if let Some(&t) = times.get(done) {
                 if now >= t {
                     ctx.data_mut(|d| d.insert_temp(id, done + 1));
-                    self.np_tab = if self.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+                    let on = self.np_tab != NpTab::Lyrics;
+                    self.set_lyrics_explicit(on, true);
                 } else {
                     ctx.request_repaint_after(Duration::from_secs_f64(t - now));
                 }
@@ -2737,14 +3152,12 @@ impl eframe::App for App {
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
-        let np_progress = theme::anim_bool_timed(
-            ctx,
-            "np-open",
-            self.np_open && self.current().is_some(),
-            self.look().app.np_open_secs,
-        )
-        .min(1.0);
-        let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
+        let np_open_now = self.np_open && self.current().is_some();
+        let (np_progress, np_active) = nowplaying::peek_transition(ctx);
+        let np_transition = np_active
+            || (np_open_now && np_progress < 0.999)
+            || (!np_open_now && np_progress > 0.001)
+            || np_gesture::is_dragging_close(ctx);
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -2790,6 +3203,9 @@ impl eframe::App for App {
         // or X11), and would otherwise draw the whole window, background and glass included,
         // for every frame the player asks for. The player's bookkeeping is all in `logic`.
         if self.window_hidden {
+            // Back in sight, the display is whatever it is: no switch
+            // transition from a value left behind while hidden.
+            self.compact_snap = true;
             if self.trim == Trim::Paint {
                 // This frame is painted for it: the textures go now, not when the window's back.
                 if let Some(gl) = frame.gl() {
@@ -2805,8 +3221,7 @@ impl eframe::App for App {
 
         self.sync_look();
         let look = self.look();
-        // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        let (np, _) = nowplaying::transition_progress(&ctx, self.np_open && self.current().is_some(), look.app.np_open_secs, now);
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
@@ -2845,14 +3260,26 @@ impl eframe::App for App {
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
+        let swipe_dismiss = if self.np_open && look.now_playing.cursor_swipe && self.shown_video().is_none() {
+            nowplaying::swipe_dismiss_progress(&ctx, screen.height())
+        } else {
+            0.0
+        };
+        let eff_np = (np * (1.0 - swipe_dismiss)).clamp(0.0, 1.0);
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
-        let covered = !self.fullscreen && np >= 1.0;
+        let covered = !self.fullscreen && eff_np >= 0.999;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
         titlebar::sync(&ctx, layout == mini::Layout::Full);
+        // One stacking order for every floating layer, re-asserted each frame
+        // so a clicked layer cannot drift out of its rank (`layers`).
+        layers::apply(&ctx);
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
+        if layout == mini::Layout::Mini {
+            self.compact_snap = true;
+        }
         if layout == mini::Layout::Mini && mini::video_active() {
             mini::video_pip(self, ui, now);
             // Any shape: by every edge and corner, unlike the strip.
@@ -2870,6 +3297,9 @@ impl eframe::App for App {
             return;
         }
         if layout != mini::Layout::Full {
+            // The mini player's width says nothing about the full display:
+            // returning to it starts settled, not mid-switch.
+            self.compact_snap = true;
             shell::background(self, ui, screen, now);
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
@@ -2920,27 +3350,30 @@ impl eframe::App for App {
                 d.insert_temp(egui::Id::unique("kept-downloaded"), Arc::clone(&self.kept_downloaded_snapshot));
             });
         }
+        for msg in self.unison.drain_toasts() {
+            self.toast(msg);
+        }
+        self.snapshot_header_blocked(&ctx, eff_np);
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
-            titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            let click = titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            self.header_clicked(click, now);
         }
         let mut floating_slot = None;
         let hide_bar = look.chrome.hide_bar_in_np;
-        let bar_slide = if hide_bar && np > 0.001 { (self.bar_height() + 20.0) * np } else { 0.0 };
-        let bar_fade = if hide_bar && np > 0.001 { (1.0 - np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
-        let hero_hide_thumb = look.cover.hero_transition && np > 0.001 && np < 0.999 && self.shown_video().is_none();
+        let bar_slide = if hide_bar && eff_np > 0.001 { (self.bar_height() + 20.0) * eff_np } else { 0.0 };
+        let bar_fade = if hide_bar && eff_np > 0.001 { (1.0 - eff_np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
+        let hero_hide_thumb = look.cover.hero_transition && eff_np > 0.001 && eff_np < 0.999 && self.shown_video().is_none();
         shell::set_bar_transition(&ctx, bar_slide, hero_hide_thumb);
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. Unless the theme hides the bar in now playing,
         // the bar goes on a layer of its own kept just above it.
-        let over_np = (!self.fullscreen && !hide_bar && np > 0.001).then(|| {
-            let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
-            ctx.set_sublayer(nowplaying::layer(), bar);
-            bar
-        });
+        let over_np = (!self.fullscreen && !hide_bar && eff_np > 0.001).then(layers::player_bar);
         let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
         let tier = if app_style.responsive_mobile {
-            let next = ResponsiveTier::of(screen.width(), self.responsive_tier);
+            let compact_pt = shell::desktop_bar_compact_threshold(look, self.tempo_on);
+            let wide_pt = (compact_pt + 160.0).max(1080.0);
+            let next = ResponsiveTier::of_with_thresholds(screen.width(), compact_pt, wide_pt, self.responsive_tier);
             if next != ResponsiveTier::Medium {
                 self.medium_expand_override = false;
             }
@@ -2952,10 +3385,61 @@ impl eframe::App for App {
             ResponsiveTier::Wide
         };
         let compact = app_style.responsive_mobile && tier == ResponsiveTier::Compact;
+        // The one transition value every tier-dependent layout reads (#18).
+        // Whatever flipped the tier — resize, the display-switch setting,
+        // a theme's threshold, zoom — goes through the same animation;
+        // reversing mid-way turns the value around where it stands.
+        let tier_id = egui::Id::unique("compact-tier");
+        if self.compact_snap || theme::anim_off() {
+            if compact != self.compact_dest && self.search_focused {
+                // Even snapped, the focus rides over to the destination's
+                // search input (or ends where that display has none).
+                self.search_tier_refocus = true;
+            }
+            ctx.animate_bool_with_time(tier_id, compact, 0.0);
+            self.compact_t = if compact { 1.0 } else { 0.0 };
+            self.compact_snap = false;
+        } else {
+            if compact != self.compact_dest {
+                // The search box's focus and text ride over: the text is
+                // shared already, and the destination's input takes the
+                // focus once its structure is shown — not before, or the
+                // source input would consume the hand-over.
+                if self.search_focused {
+                    self.search_tier_refocus = true;
+                }
+                // Where Now Playing's artwork and title sit in the source
+                // display, for their flight to the destination's places.
+                // Reversing mid-flight starts from where the flight is.
+                let was_transitioning = self.tier_transitioning();
+                let new_progress = tier_progress(compact, self.compact_t);
+                nowplaying::capture_tier_flip(self, &ctx, new_progress, was_transitioning);
+            }
+            let raw = ctx.animate_bool_with_time(tier_id, compact, COMPACT_T_SECS * theme::speed());
+            self.compact_t = theme::ease_in_out(raw);
+        }
+        self.compact_dest = compact;
+        self.compact_shown = tier_shown_compact(compact, self.compact_t);
+        let compact_t = self.compact_t;
+        let tier_moving = self.tier_transitioning();
+        if tier_moving {
+            ctx.request_repaint();
+        }
         titlebar::set_compact(&ctx, compact);
-        let compact_bottom_h = if self.current().is_some() { 138.0 } else { 74.0 };
-        let overlay_bar = floating && app_style.sidebar_under_bar && !compact;
-        if !self.fullscreen && !(hide_bar && np >= 0.999) && !compact {
+        // Touch behaviour follows the structure on screen, so shelf arrows
+        // and drag scrolling switch with it, not ahead of it.
+        widgets::set_compact_touch_mode(&ctx, self.compact_shown);
+        // A mobile sheet is not cut off when Compact is left: it fades out
+        // in `mobile_sheet::show` and is dropped once the switch lands.
+        let collapsed_t = theme::anim_bool(&ctx, "mobile-nav-collapsed", self.mobile_nav_tracker.collapsed, 0.28).clamp(0.0, 1.0);
+        let compact_bottom_h = shell::compact_bottom_reserve(self.current().is_some(), collapsed_t);
+        // The PC player bar's share of the switch: full at `compact_t` 0,
+        // slid down and faded out at 1. Drawn while any of it is left, so
+        // leaving Compact brings it back the same way.
+        let bar_tier_slide = (self.bar_height() + 24.0) * compact_t;
+        let bar_tier_fade = 1.0 - compact_t;
+        let overlay_bar = floating && app_style.sidebar_under_bar && compact_t < 0.999;
+        if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && compact_t < 0.999 {
             if overlay_bar {
                 // Skip `Panel::bottom("player")` so the left sidebar and page extend to
                 // `screen.bottom()` and the floating bar overlays both with frosted glass.
@@ -2997,16 +3481,27 @@ impl eframe::App for App {
                         }
                         match over_np {
                             Some(layer) => {
-                                let r = ui.max_rect();
+                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_tier_slide));
                                 let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                                bar.multiply_opacity(bar_tier_fade);
+                                if compact {
+                                    // The source display draws only: input is
+                                    // the destination mini bar's.
+                                    bar.visuals_mut().disabled_alpha = 1.0;
+                                    bar.disable();
+                                }
                                 bar.painter().add(frame.paint(r));
                                 bar_layer_state(&ctx, layer, r);
                                 shell::player_bar(self, &mut bar, now)
                             }
                             None => {
-                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide));
+                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
                                 let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                                bar.multiply_opacity(bar_fade);
+                                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                                if compact {
+                                    bar.visuals_mut().disabled_alpha = 1.0;
+                                    bar.disable();
+                                }
                                 shell::player_bar(self, &mut bar, now)
                             }
                         }
@@ -3015,6 +3510,7 @@ impl eframe::App for App {
             }
         }
         self.queue_float = None;
+        let mut queue_float_shown = false;
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);
         }
@@ -3022,11 +3518,11 @@ impl eframe::App for App {
             let mut side_w = 0.0;
             #[cfg(target_os = "macos")]
             let mut mac_side_info: Option<(f32, f32, f32)> = None;
-            if compact {
+            if compact_t >= 0.999 {
                 shell::sidebar_resize_settle(self, &ctx);
             } else {
                 use crate::preset::SidebarStyle;
-                let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
+                let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0) * bar_tier_fade;
                 // Clear over the top of a page, filling in as it scrolls.
                 let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
                 // The logo's row is 32 points tall.
@@ -3046,15 +3542,23 @@ impl eframe::App for App {
                         .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                         .inner_margin(egui::Margin::symmetric(12, 14)),
                 };
-                // As wide as it's drawn: the rail's width once collapsed.
+                // As wide as it's drawn: the rail's width once collapsed,
+                // narrowing to nothing as the smartphone display arrives
+                // (and growing back out of it on the way back), so the
+                // sidebar's items ride the panel edge instead of vanishing.
                 let full_side = shell::sidebar_w(self, &ctx);
                 let collapse = shell::sidebar_collapse(self, &ctx);
-                side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+                side_w = (full_side - (full_side - shell::rail_w(self)) * collapse) * bar_tier_fade;
                 let side = egui::Panel::left("nav").resizable(false)
                     .exact_size(side_w)
                     .frame(side_frame)
                     .show_separator_line(false)
                     .show(ui, |ui| {
+                        ui.multiply_opacity(bar_tier_fade);
+                        if compact {
+                            ui.visuals_mut().disabled_alpha = 1.0;
+                            ui.disable();
+                        }
                         if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                             // The cover's blur showing through the top of the sidebar, fading out.
                             let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
@@ -3066,7 +3570,7 @@ impl eframe::App for App {
                         shell::sidebar(self, ui)
                     });
                 // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-                if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                if !compact && compact_t < 0.01 && collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                     shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
                 } else {
                     shell::sidebar_resize_settle(self, &ctx);
@@ -3078,18 +3582,21 @@ impl eframe::App for App {
                 }
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
+            let mut queue_left = f32::INFINITY;
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let bottom_reserve = if compact { compact_bottom_h } else { self.bar_height() };
+                let bottom_reserve = egui::lerp(self.bar_height()..=compact_bottom_h, compact_t);
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_reserve).max(120.0)));
                 self.queue_float = Some(r);
-                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                queue_left = r.left();
+                queue_float_shown = true;
+                egui::Area::new(queue_float_layer().id).order(queue_float_layer().order).fixed_pos(r.min).interactable(self.queue_open && !self.np_open).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
-                    titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
+                    let _ = titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(14.0, 16.0))));
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
@@ -3103,21 +3610,33 @@ impl eframe::App for App {
                     .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
+                queue_left = panel.response.rect.left();
                 // Once it's all the way out: the left edge drags.
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
             }
+            // Where the main header's own empty area runs, for next frame's click:
+            // past the sidebar's header row, short of the queue's, and no lower
+            // than the top bar row (Compact's second row is not the header).
+            let row_bottom = f32::from(titlebar::top_margin(14, 42.0))
+                + if self.compact_shown { 42.0 } else { look.app.search_look.height.max(42.0) };
+            self.header_click_bounds = (screen.left() + side_w, queue_left, screen.top() + row_bottom);
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
-            let content_left = if compact { 14 } else { 28 };
-            let content_top = if compact && titlebar::classic_compact(&ctx) { 36 } else { titlebar::top_margin(14, 42.0) };
+            // The page's left margin rides the switch between the two.
+            let content_left = egui::lerp(28.0..=14.0, compact_t).round() as i8;
+            let content_top = titlebar::top_margin(14, 42.0);
             let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: content_left, right: 0, top: content_top, bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
-                    let under_top = glass && app_style.glass.top_bar.is_some();
-                    let under_bar = compact || ((overlay_bar || (glass && app_style.glass.bar.is_some())) && floating_slot.is_some());
-                    let bottom_inset = if compact { compact_bottom_h } else { self.bar_height() };
+                    let compact_bleed_page = self.compact_shown && matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_));
+                    let under_top = compact_bleed_page || (glass && app_style.glass.top_bar.is_some());
+                    // Mid-switch the page runs under both bottom bars and
+                    // keeps its clearance by the interpolated inset, so the
+                    // content's bottom edge never jumps as they trade places.
+                    let under_bar = compact || tier_moving || ((overlay_bar || (glass && app_style.glass.bar.is_some())) && floating_slot.is_some());
+                    let bottom_inset = egui::lerp(self.bar_height()..=compact_bottom_h, compact_t);
                     // The page is one place in either arrangement, so where it's scrolled to (and
                     // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
@@ -3130,17 +3649,27 @@ impl eframe::App for App {
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
-                    let row_h = app_style.search_look.height.max(42.0) + 6.0;
+                    let extra_top = if self.compact_shown {
+                        let bar_r = egui::Rect::from_min_size(panel.min, egui::vec2(panel.width(), 42.0));
+                        shell::compact_topbar_extra_h_for(self, &ctx, bar_r)
+                    } else {
+                        0.0
+                    };
+                    let row_h = app_style.search_look.height.max(42.0) + 6.0 + extra_top;
                     let top = if under_top { screen.top() } else { panel.top() + row_h };
                     let bottom = if under_bar { screen.bottom() } else { panel.bottom() };
-                    let page_rect = egui::Rect::from_min_max(egui::pos2(panel.left(), top), egui::pos2(panel.right(), bottom));
+                    let page_rect = egui::Rect::from_min_max(egui::pos2(if compact_bleed_page { screen.left() } else { panel.left() }, top), egui::pos2(panel.right(), bottom));
                     self.page_insets = [if under_top { panel.top() + row_h - screen.top() } else { 0.0 }, if under_bar { bottom_inset } else { 0.0 }];
                     let mut page_ui = ui.new_child(egui::UiBuilder::new().scope_id(page_id).max_rect(page_rect));
                     page_ui.set_clip_rect(page_rect);
                     pages::page(self, &mut page_ui, now);
+                    if self.compact_shown && eff_np > 0.001 && !covered {
+                        page_ui.painter().rect_filled(page_rect, 0.0, Color32::from_black_alpha((eff_np * 72.0).round() as u8));
+                    }
                     if under_top {
                         // Dragging the window still works over what's scrolled up there.
-                        titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        let click = titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        self.header_clicked(click, now);
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
@@ -3152,29 +3681,39 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
-        if compact && !self.fullscreen && !(hide_bar && np >= 0.999) {
+        if !queue_float_shown {
+            // Gone (closed, docked as a panel, or covered): the floating
+            // queue's remembered area must not keep owning the pointer
+            // over the page (see `layers`).
+            layers::retire_closed_overlay(&ctx, queue_float_layer());
+        }
+        if compact_t > 0.001 && !self.fullscreen && !(hide_bar && eff_np >= 0.999) {
             let pages = theme::set_mode(&ctx, bar_light);
-            let compact_slide = if hide_bar && np > 0.001 { (compact_bottom_h + 24.0) * np } else { 0.0 };
-            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, bar_fade, np <= 0.001, bar_light != light);
+            // The bottom nav and mini bar rise into place as Compact
+            // arrives and sink away as it leaves; only the destination
+            // display's chrome takes input.
+            let tier_slide = (compact_bottom_h + 24.0) * (1.0 - compact_t);
+            let compact_slide = tier_slide + if hide_bar && eff_np > 0.001 { (compact_bottom_h + 24.0) * eff_np } else { 0.0 };
+            let chrome_fade = bar_fade * compact_t;
+            let chrome_interact = compact && eff_np <= 0.001 && !self.settings_open && self.mobile_sheet.is_none();
+            shell::compact_bottom_nav(self, &ctx, screen, compact_slide, chrome_fade, collapsed_t, chrome_interact, bar_light != light);
             if self.current().is_some() {
-                shell::compact_mini_bar(self, &ctx, screen, compact_slide, bar_fade, np <= 0.001, bar_light != light);
+                shell::compact_mini_bar(self, &ctx, screen, now, compact_slide, chrome_fade, collapsed_t, chrome_interact, bar_light != light);
             }
             theme::set_mode(&ctx, pages);
         }
         if let Some(r) = floating_slot {
-            let shifted = r.translate(egui::vec2(0.0, bar_slide));
+            let shifted = r.translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
             if overlay_bar && over_np.is_none() {
                 let pages = theme::set_mode(&ctx, bar_light);
-                egui::Area::new(egui::Id::unique("floating-bar-area"))
-                    .order(egui::Order::Middle)
+                egui::Area::new(layers::floating_bar().id)
+                    .order(layers::floating_bar().order)
                     .constrain(false)
                     .fixed_pos(shifted.min)
-                    .interactable(np <= 0.001)
+                    .interactable(np <= 0.001 && !compact)
                     .show(&ctx, |ui| {
                         ui.set_clip_rect(screen);
-                        if bar_fade < 1.0 {
-                            ui.multiply_opacity(bar_fade);
-                        }
+                        ui.multiply_opacity(bar_fade * bar_tier_fade);
                         if bar_light != light {
                             ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
@@ -3191,8 +3730,10 @@ impl eframe::App for App {
                 }
                 let mut bar = ui.new_child(builder);
                 bar.set_clip_rect(screen);
-                if bar_fade < 1.0 {
-                    bar.multiply_opacity(bar_fade);
+                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                if compact {
+                    bar.visuals_mut().disabled_alpha = 1.0;
+                    bar.disable();
                 }
                 let pages = theme::set_mode(&ctx, bar_light);
                 if bar_light != light {
@@ -3207,14 +3748,14 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else if compact { compact_bottom_h } else { self.bar_height() };
-        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        pages::settings_sheet(self, &ctx, screen, under_bar, compact);
         if np > 0.001 {
-            if (overlay_bar || compact) && over_np.is_none() {
-                ctx.move_to_top(nowplaying::layer());
-            }
+            // Now playing's rank over the Compact chrome and floating bar is
+            // asserted by `layers::apply` at the top of the frame.
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
+            nowplaying::unison_report_modal(self, &ctx);
         } else if self.cover_clip.is_some() || self.video.is_some() {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
             self.drop_cover_clip(now);
@@ -3223,6 +3764,7 @@ impl eframe::App for App {
             self.glow = None;
             self.restore_art();
         }
+        mobile_sheet::show(self, &ctx, screen);
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
         palette::show(self, &ctx);
@@ -3507,6 +4049,8 @@ impl App {
         }
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
+        storage.set_string("keep_mini_in_np", b(self.keep_mini_in_np));
+        storage.set_string("library_grid_view", b(self.library_grid_view));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
@@ -3538,6 +4082,7 @@ impl App {
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));
+        storage.set_string("low_power_mode", b(self.low_power_mode));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
         // Background test runs mustn't change the listener's sources or per-song picks.
@@ -4400,5 +4945,155 @@ mod pin_tests {
         assert_eq!(T::of(623.0, Some(T::Medium)), T::Compact);
         assert_eq!(T::of(650.0, Some(T::Compact)), T::Compact);
         assert_eq!(T::of(656.0, Some(T::Compact)), T::Medium);
+    }
+
+    #[test]
+    fn scroll_to_top_eases_to_zero_and_arrives() {
+        // At the top already, and with animations Off, it is there at once.
+        assert_eq!(super::scroll_to_top_offset(0.0, 0.0, 0.4), (0.0, true));
+        assert_eq!(super::scroll_to_top_offset(1200.0, 0.0, 0.0), (0.0, true));
+        // It starts where the page was, moves monotonically, and lands on 0.
+        let (start, arrived) = super::scroll_to_top_offset(1200.0, 0.0, 0.4);
+        assert_eq!((start, arrived), (1200.0, false));
+        let (mid, arrived) = super::scroll_to_top_offset(1200.0, 0.2, 0.4);
+        assert!(!arrived && mid > 0.0 && mid < 1200.0);
+        assert_eq!(super::scroll_to_top_offset(1200.0, 0.4, 0.4), (0.0, true));
+        assert_eq!(super::scroll_to_top_offset(1200.0, 9.0, 0.4), (0.0, true));
+        // A longer return takes longer, capped.
+        assert!(super::scroll_to_top_duration(400.0) < super::scroll_to_top_duration(4000.0));
+        assert_eq!(super::scroll_to_top_duration(1_000_000.0), 0.6);
+        assert_eq!(super::scroll_to_top_duration(0.0), 0.25);
+    }
+
+    #[test]
+    fn header_click_excludes_the_sidebar_and_queue_headers() {
+        let bounds = (240.0, 900.0, 49.0);
+        assert!(!super::header_click_in_range(0.0, 20.0, bounds));
+        assert!(!super::header_click_in_range(239.0, 20.0, bounds));
+        assert!(super::header_click_in_range(240.0, 20.0, bounds));
+        assert!(super::header_click_in_range(899.0, 48.0, bounds));
+        assert!(!super::header_click_in_range(900.0, 20.0, bounds));
+        // Below the top bar row is Compact's second row, not the header.
+        assert!(!super::header_click_in_range(500.0, 49.0, bounds));
+        // Compact has neither beside it.
+        assert!(super::header_click_in_range(10.0, 20.0, (0.0, f32::INFINITY, 49.0)));
+    }
+
+    #[test]
+    fn tier_switch_shows_source_then_destination_and_reverses_in_place() {
+        use super::{tier_fade_through, tier_page_alpha, tier_progress, tier_shown_compact, TIER_SWITCH};
+        // Heading for Compact: PC structure until the switch point.
+        assert!(!tier_shown_compact(true, 0.0));
+        assert!(!tier_shown_compact(true, TIER_SWITCH - 0.01));
+        assert!(tier_shown_compact(true, TIER_SWITCH));
+        assert!(tier_shown_compact(true, 1.0));
+        // Heading back: Compact structure until the same point from the
+        // other side, so reversing at any value keeps what is on screen.
+        assert!(tier_shown_compact(false, 1.0));
+        assert!(tier_shown_compact(false, 1.0 - TIER_SWITCH + 0.01));
+        assert!(!tier_shown_compact(false, 1.0 - TIER_SWITCH));
+        assert!(!tier_shown_compact(false, 0.0));
+        for t in [0.0, 0.2, 0.44, 0.45, 0.46, 0.7, 1.0] {
+            // Progress mirrors with the destination.
+            assert!((tier_progress(true, t) + tier_progress(false, t) - 1.0).abs() < 1e-6);
+        }
+        // Fade-through: full at both ends, gone at the switch point.
+        assert_eq!(tier_fade_through(0.0), 1.0);
+        assert_eq!(tier_fade_through(TIER_SWITCH), 0.0);
+        assert_eq!(tier_fade_through(1.0), 1.0);
+        // The page dip never blanks.
+        assert_eq!(tier_page_alpha(0.0), 1.0);
+        assert_eq!(tier_page_alpha(TIER_SWITCH), 0.25);
+        assert_eq!(tier_page_alpha(1.0), 1.0);
+    }
+
+    #[test]
+    fn tier_lerp_rect_moves_both_corners() {
+        let a = egui::Rect::from_min_max(egui::pos2(0.0, 10.0), egui::pos2(100.0, 110.0));
+        let b = egui::Rect::from_min_max(egui::pos2(50.0, 0.0), egui::pos2(250.0, 60.0));
+        assert_eq!(super::tier_lerp_rect(a, b, 0.0), a);
+        assert_eq!(super::tier_lerp_rect(a, b, 1.0), b);
+        let mid = super::tier_lerp_rect(a, b, 0.5);
+        assert_eq!(mid.min, egui::pos2(25.0, 5.0));
+        assert_eq!(mid.max, egui::pos2(175.0, 85.0));
+    }
+
+    #[test]
+    fn tier_search_focus_hands_over_only_to_the_destination() {
+        use super::{tier_page_rise, tier_refocus_ready, tier_source_shown, TIER_SWITCH};
+        // PC -> Compact: the PC structure (source) may not take the focus;
+        // the Compact input may, once its structure is shown.
+        assert!(tier_source_shown(true, false, true));
+        assert!(!tier_refocus_ready(true, false));
+        assert!(tier_refocus_ready(true, true));
+        // Compact -> PC, the same the other way.
+        assert!(tier_source_shown(false, true, true));
+        assert!(!tier_refocus_ready(false, true));
+        assert!(tier_refocus_ready(false, false));
+        // Settled, neither side is a source.
+        assert!(!tier_source_shown(true, true, false));
+        assert!(!tier_source_shown(false, false, false));
+        // The page rise starts and ends at nothing, so a flip (progress 0)
+        // and a reversal (mirrored progress) never jump.
+        assert_eq!(tier_page_rise(0.0), 0.0);
+        assert!(tier_page_rise(1.0).abs() < 1e-6);
+        assert!((tier_page_rise(TIER_SWITCH) - 12.0 * (std::f32::consts::PI * TIER_SWITCH).sin()).abs() < 1e-6);
+        for p in [0.1, 0.3, 0.45, 0.7] {
+            assert!((tier_page_rise(p) - tier_page_rise(1.0 - p)).abs() < 1e-5);
+        }
+    }
+
+    /// The focus itself, both ways: a pending hand-over leaves the source
+    /// input focused until the destination structure is shown, then the
+    /// destination input holds egui's focus. Mirrors the two search inputs'
+    /// use of `tier_refocus_ready`.
+    #[test]
+    fn tier_search_focus_moves_between_inputs_both_ways() {
+        use super::tier_refocus_ready;
+        let ctx = egui::Context::default();
+        let pc_id = egui::Id::unique("tier-focus-pc-probe");
+        let compact_id = egui::Id::unique("tier-focus-compact-probe");
+        let mut text = String::from("ado");
+        let mut time = 0.0;
+        // One frame showing `shown_compact`'s input, heading for
+        // `dest_compact`, with a hand-over pending.
+        let mut frame = |dest_compact: bool, shown_compact: bool, text: &mut String| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut out = ctx.run_ui(raw, |ui| {
+                let id = if shown_compact { compact_id } else { pc_id };
+                let edit = ui.add(egui::TextEdit::singleline(text).id(id));
+                if tier_refocus_ready(dest_compact, shown_compact) {
+                    edit.request_focus();
+                }
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        // PC -> Compact: source phase keeps focus off the Compact input
+        // (it is not shown yet); at the switch the Compact input takes it.
+        assert_eq!(frame(true, false, &mut text), None);
+        assert_eq!(frame(true, true, &mut text), Some(compact_id));
+        // Compact -> PC: the Compact input keeps focus through the source
+        // phase, then the PC box takes it at the switch.
+        assert_eq!(frame(false, true, &mut text), Some(compact_id));
+        assert_eq!(frame(false, false, &mut text), Some(pc_id));
+    }
+
+    #[test]
+    fn logo_click_scrolls_only_on_an_uncovered_home() {
+        use super::LogoClick as L;
+        assert_eq!(super::logo_click_action(true, false, false), L::ScrollToTop);
+        assert_eq!(super::logo_click_action(false, false, false), L::GoHome);
+        // A popup takes the click to close, wherever the page is.
+        assert_eq!(super::logo_click_action(true, true, true), L::Ignore);
+        assert_eq!(super::logo_click_action(false, true, true), L::Ignore);
+        // Settings or Now Playing up: going Home is the way out, as before.
+        assert_eq!(super::logo_click_action(true, false, true), L::GoHome);
     }
 }

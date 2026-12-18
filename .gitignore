@@ -89,3 +89,4 @@ local_demo/
 dist/
 pc/target/
 pc/installer/Output/
+pc/target-phasec/
