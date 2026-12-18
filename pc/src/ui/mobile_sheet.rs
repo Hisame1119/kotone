@@ -328,6 +328,15 @@ pub(super) fn sheet_open(has_sheet: bool, dest_compact: bool) -> bool {
     has_sheet && dest_compact
 }
 
+/// Stamp when a sheet opened, so the opening click cannot close it
+/// through the scrim. The time is read before `data_mut`: `ctx.input`
+/// inside the `data_mut` closure re-enters the context write lock
+/// and deadlocks the UI thread (the home `...` freeze, #21).
+fn mark_sheet_opened(ctx: &egui::Context) {
+    let opened_at = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-opened-at"), opened_at));
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let pending_id = egui::Id::unique("mobile-sheet-pending");
     let pending = ctx.data_mut(|d| {
@@ -362,7 +371,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
         // A sheet opening starts at rest, whatever the last one was dragged to.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-drag-y"), SheetDragState::default()));
         // The click that opened it must not close it through the scrim.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-opened-at"), ctx.input(|i| i.time)));
+        mark_sheet_opened(ctx);
     }
     let open = sheet_open(app.mobile_sheet.is_some(), app.compact_dest());
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mobile-sheet-open"), open));
@@ -1183,5 +1192,20 @@ mod tests {
         frame(vec![Event::PointerMoved(pos2(372.0, 44.0)), button(pos2(372.0, 44.0), true)]);
         frame(vec![button(pos2(372.0, 44.0), false)]);
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn mark_sheet_opened_stamps_the_time_without_deadlocking() {
+        // Regression for #21: reading `ctx.input` inside the `data_mut`
+        // closure deadlocked on the context write lock, freezing the
+        // app on every sheet opened through the pending queue.
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { time: Some(12.5), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            super::mark_sheet_opened(ui.ctx());
+        });
+        out.textures_delta.clear();
+        let stamped = ctx.data(|d| d.get_temp::<f64>(egui::Id::unique("mobile-sheet-opened-at")));
+        assert_eq!(stamped, Some(12.5));
     }
 }
