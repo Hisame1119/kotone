@@ -7,6 +7,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store_io.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
@@ -201,6 +203,14 @@ class _FakeDownloadYtmClient implements YtmApiClient {
       durationSeconds: 200,
     );
   }
+}
+
+class _TestAuth extends AuthController {
+  _TestAuth(this.initial);
+  final YtmAuthState initial;
+
+  @override
+  YtmAuthState build() => initial;
 }
 
 class _CountingLyricsProvider implements LyricsProvider {
@@ -1091,6 +1101,17 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          authControllerProvider.overrideWith(
+            () => _TestAuth(
+              YtmAuthState(
+                credentials: YtmAuthCredentials(
+                  rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+                  sapisid: 'test_sapisid',
+                  savedAt: DateTime.utc(2026, 12, 16),
+                ),
+              ),
+            ),
+          ),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -1140,15 +1161,32 @@ void main() {
       expect(state.isDownloaded('sm_pl_1'), isTrue);
       expect(state.isDownloaded('sm_pl_2'), isTrue);
       expect(state.collections['VLPL_ANIME']?.isSmart, isTrue);
-      expect(state.smartTrackIds.contains('manual_1'), isFalse);
+      // 最近再生＋高評価は Offline Mix にまとまる
+      expect(state.collections[smartOfflineMixCollectionId]?.trackIds, [
+        'sm_rec_1',
+        'sm_like_1',
+      ]);
+      expect(state.smartOwnedTrackIds.contains('manual_1'), isFalse);
+      expect(state.standaloneTrackIds, contains('manual_1'));
 
-      // clearSmartDownloads でスマート分だけ消えて手動分は残ること
-      await dl.clearSmartDownloads();
-      final afterClearSmart = container.read(downloadControllerProvider);
-      expect(afterClearSmart.isDownloaded('manual_1'), isTrue);
-      expect(afterClearSmart.isDownloaded('sm_rec_1'), isFalse);
-      expect(afterClearSmart.isDownloaded('sm_pl_1'), isFalse);
-      expect(afterClearSmart.collections.containsKey('VLPL_ANIME'), isFalse);
+      // まとまり単位で消しても、他のスマートのまとまりと手動分は残ること
+      await dl.deleteSmartCollection('VLPL_ANIME');
+      final afterDelete = container.read(downloadControllerProvider);
+      expect(afterDelete.isDownloaded('manual_1'), isTrue);
+      expect(afterDelete.isDownloaded('sm_rec_1'), isTrue);
+      expect(afterDelete.isDownloaded('sm_pl_1'), isFalse);
+      expect(afterDelete.collections.containsKey('VLPL_ANIME'), isFalse);
+      expect(
+        afterDelete.collections.containsKey(smartOfflineMixCollectionId),
+        isTrue,
+      );
+      expect(afterDelete.smartExcludedCollectionIds, contains('VLPL_ANIME'));
+
+      await dl.deleteSmartCollection(smartOfflineMixCollectionId);
+      final afterOffline = container.read(downloadControllerProvider);
+      expect(afterOffline.isDownloaded('manual_1'), isTrue);
+      expect(afterOffline.isDownloaded('sm_rec_1'), isFalse);
+      expect(afterOffline.isDownloaded('sm_like_1'), isFalse);
     });
   });
 

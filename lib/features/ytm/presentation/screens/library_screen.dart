@@ -26,6 +26,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import '../widgets/account_settings_button.dart';
+import '../widgets/downloaded_mark.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/library_collection_row.dart';
 import '../widgets/ytm_artwork.dart';
@@ -851,7 +852,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              '$_smartDraftMaxTracks 曲（約 $approxMb MB・音声のみ）',
+              context.l10n.librarySmartDownloadsCardSummary(
+                _smartDraftMaxTracks,
+                approxMb,
+              ),
               style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
             ),
             Slider(
@@ -864,7 +868,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   setState(() => _smartDraftMaxTracks = (v / 10).round() * 10),
             ),
             Text(
-              'アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。曲数を選ぶだけであとは自動です。',
+              context.l10n.librarySmartDownloadsCardDescription,
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.4,
@@ -998,7 +1002,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       groups.add(
         _DownloadedCollectionGroup(
           key: 'col:${col.id}',
-          title: col.title,
+          title: col.id == smartOfflineMixCollectionId
+              ? context.l10n.smartOfflineMixTitle
+              : col.title,
           artist: col.subtitle ?? '',
           isPlaylist: col.isPlaylist,
           isSmart: col.isSmart,
@@ -1617,8 +1623,16 @@ String _downloadedGroupTypeLabel(_DownloadedCollectionGroup group) =>
     ? '自動プレイリスト'
     : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
 
-IconData _downloadedGroupMark(_DownloadedCollectionGroup group) =>
-    group.isSmart ? Icons.auto_awesome_outlined : Icons.check_circle_rounded;
+DownloadedMark _downloadedGroupMark(
+  BuildContext context,
+  _DownloadedCollectionGroup group, {
+  required double size,
+  required Color color,
+}) => DownloadedMark(
+  kind: group.isSmart ? DownloadedMarkKind.smart : DownloadedMarkKind.manual,
+  size: size,
+  color: color,
+);
 
 /// 「ダウンロード」タブの 1 行（ライブラリのまとまりの行と同じ見た目）。
 class _DownloadedCollectionRow extends StatelessWidget {
@@ -1644,7 +1658,12 @@ class _DownloadedCollectionRow extends StatelessWidget {
       key: ValueKey('downloaded_group_${group.key}'),
       title: group.title,
       subtitle: subtitle,
-      leadingMark: _downloadedGroupMark(group),
+      leadingMark: _downloadedGroupMark(
+        context,
+        group,
+        size: 13,
+        color: context.kotoneTheme.fg(0.65),
+      ),
       isPinned: isPinned,
       artwork: _DownloadedCollectionArtwork(
         group: group,
@@ -1714,7 +1733,12 @@ class _DownloadedCollectionGrid extends StatelessWidget {
                 ),
                 title: group.title,
                 subtitle: subtitle,
-                leadingMark: _downloadedGroupMark(group),
+                leadingMark: _downloadedGroupMark(
+                  context,
+                  group,
+                  size: 12,
+                  color: context.kotoneTheme.fg(0.62),
+                ),
                 isPinned:
                     group.pinKey != null && pinnedKeys.contains(group.pinKey),
                 onTap: () => onOpenGroup(group),

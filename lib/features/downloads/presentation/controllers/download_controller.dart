@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
@@ -44,7 +45,12 @@ class DownloadController extends Notifier<DownloadsState> {
       'download_pending_lyrics_queue_v1';
   static const String _collectionsPrefKey = 'download_collections_v1';
   static const String _smartSettingsPrefKey = 'smart_download_settings_v1';
-  static const String _smartTrackIdsPrefKey = 'smart_download_track_ids_v1';
+
+  /// 旧版のスマート所有曲の集合（移行時に照合して削除する）。
+  static const String _legacySmartTrackIdsPrefKey =
+      'smart_download_track_ids_v1';
+  static const String _smartExcludedPrefKey =
+      'smart_download_excluded_collection_ids_v1';
   static const String _standalonePrefKey = 'downloads_standalone_track_ids_v1';
   static const double _collectionImageSize = 544;
   static const double _thumbImageSize = 120;
@@ -90,6 +96,12 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 更新を始めるときに空にする。
   final Set<String> _removedDuringSmartRefresh = {};
 
+  /// 認証の読み込み中・未ログインで更新を見送った（ログイン後に改めて試みる）。
+  bool _smartRefreshPendingAuth = false;
+
+  /// 起動時の読み込み前に除外リストを消去した（保存済みの除外を戻さない）。
+  bool _excludedClearedDuringLoad = false;
+
   /// 画像を取る作業の番号（まとまりごと）。削除・更新で進める。
   final Map<String, int> _imageJobGen = {};
 
@@ -118,6 +130,16 @@ class DownloadController extends Notifier<DownloadsState> {
     _fetchBytes = ref.watch(downloadBytesFetcherProvider);
 
     ref.onDispose(_disposeResources);
+    // 認証の初期読み込み中・未ログインで見送ったスマート更新を、
+    // ログインできるようになったら改めて試みる
+    ref.listen(authControllerProvider, (prev, next) {
+      if (!_smartRefreshPendingAuth || next.isLoading || !next.isSignedIn) {
+        return;
+      }
+      if (state.smartSettings.enabled) {
+        unawaited(refreshSmartDownloads());
+      }
+    });
     // 起動時の読み込みも順番待ちの先頭で行い、読み込み前の削除などが
     // 読み込みで戻らないようにする
     unawaited(_withRecordLock(_loadSavedRecords));
@@ -154,7 +176,8 @@ class DownloadController extends Notifier<DownloadsState> {
       final persistedLyricsQueue = await _readPersistedLyricsQueue();
       final persistedCollections = await _readPersistedCollections();
       final persistedSmartSettings = await _readSmartSettings();
-      final persistedSmartTrackIds = await _readSmartTrackIds();
+      final persistedLegacySmartTrackIds = await _readLegacySmartTrackIds();
+      final persistedSmartExcluded = await _readSmartExcludedCollectionIds();
       final persistedStandalone = await _readStandaloneTrackIds();
       if (!ref.mounted) return;
       if (_clearedDuringLoad) {
@@ -163,10 +186,16 @@ class DownloadController extends Notifier<DownloadsState> {
         _schedulePersistPendingQueue();
         _schedulePersistLyricsQueue();
         _schedulePersistCollections();
-        _schedulePersistSmartTrackIds();
+        _scheduleRemoveLegacySmartTrackIds();
         _schedulePersistStandalone();
         state = state.copyWith(
           smartSettings: persistedSmartSettings,
+          smartExcludedCollectionIds: _excludedClearedDuringLoad
+              ? state.smartExcludedCollectionIds
+              : Set.unmodifiable({
+                  ...persistedSmartExcluded,
+                  ...state.smartExcludedCollectionIds,
+                }),
           isLoaded: true,
         );
         return;
@@ -275,12 +304,6 @@ class DownloadController extends Notifier<DownloadsState> {
         activeTasks: nextTasks,
       );
 
-      final mergedSmartIds =
-          <String>{...persistedSmartTrackIds, ...state.smartTrackIds}
-            ..removeWhere(
-              (id) =>
-                  !mergedItems.containsKey(id) && !nextTasks.containsKey(id),
-            );
       // 単曲の印は、保存済みでも保存待ちでもない曲の分だけ捨てる
       final mergedStandalone =
           <String>{...persistedStandalone, ...state.standaloneTrackIds}
@@ -289,6 +312,33 @@ class DownloadController extends Notifier<DownloadsState> {
                   !mergedItems.containsKey(id) && !nextTasks.containsKey(id),
             );
 
+      final effectiveSmartSettings =
+          state.smartSettings.enabled || state.smartSettings.bannerDismissed
+          ? state.smartSettings
+          : persistedSmartSettings;
+      final mergedSmartExcluded = _excludedClearedDuringLoad
+          ? state.smartExcludedCollectionIds
+          : <String>{
+              ...persistedSmartExcluded,
+              ...state.smartExcludedCollectionIds,
+            };
+      // 旧版のスマート所有曲のうち、どのまとまりにも単曲保存にも属さない
+      // 孤立曲。スマートが有効なら整理し、無効なら単曲保存扱いで残す
+      final ownedIds = <String>{
+        ...mergedStandalone,
+        for (final rec in prunedCollections.values) ...rec.trackIds,
+      };
+      final legacyOrphanIds = <String>{
+        for (final id in persistedLegacySmartTrackIds)
+          if (!ownedIds.contains(id) &&
+              (mergedItems.containsKey(id) || nextTasks.containsKey(id)))
+            id,
+      };
+      final nextStandalone = <String>{
+        ...mergedStandalone,
+        if (!effectiveSmartSettings.enabled) ...legacyOrphanIds,
+      };
+
       state = state.copyWith(
         items: mergedItems,
         activeTasks: nextTasks,
@@ -296,12 +346,9 @@ class DownloadController extends Notifier<DownloadsState> {
         offlineArtworkUrls: {...artworkUrls, ...state.offlineArtworkUrls},
         offlineImageUrls: {...imageUrls, ...state.offlineImageUrls},
         collections: prunedCollections,
-        standaloneTrackIds: Set.unmodifiable(mergedStandalone),
-        smartSettings:
-            state.smartSettings.enabled || state.smartSettings.bannerDismissed
-            ? state.smartSettings
-            : persistedSmartSettings,
-        smartTrackIds: Set.unmodifiable(mergedSmartIds),
+        standaloneTrackIds: Set.unmodifiable(nextStandalone),
+        smartSettings: effectiveSmartSettings,
+        smartExcludedCollectionIds: Set.unmodifiable(mergedSmartExcluded),
         isLoaded: true,
       );
 
@@ -317,11 +364,20 @@ class DownloadController extends Notifier<DownloadsState> {
       if (prunedCollections.length != mergedCollections.length) {
         _schedulePersistCollections();
       }
-      if (mergedSmartIds.length != persistedSmartTrackIds.length) {
-        _schedulePersistSmartTrackIds();
+      // 旧キーは移行後に必ず消す
+      _scheduleRemoveLegacySmartTrackIds();
+      if (_excludedClearedDuringLoad ||
+          mergedSmartExcluded.length != persistedSmartExcluded.length) {
+        _schedulePersistSmartExcluded();
       }
-      if (mergedStandalone.length != persistedStandalone.length) {
+      if (nextStandalone.length != persistedStandalone.length) {
         _schedulePersistStandalone();
+      }
+      if (effectiveSmartSettings.enabled && legacyOrphanIds.isNotEmpty) {
+        for (final id in legacyOrphanIds) {
+          await _deleteTrackLocked(id);
+          if (!ref.mounted) return;
+        }
       }
       unawaited(_cleanupUnusedImages());
       if (restoredCount > 0 || _pendingQueue.isNotEmpty) {
@@ -584,10 +640,10 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
-  Future<Set<String>> _readSmartTrackIds() async {
+  Future<Set<String>> _readLegacySmartTrackIds() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_smartTrackIdsPrefKey);
+      final raw = prefs.getString(_legacySmartTrackIdsPrefKey);
       if (raw == null || raw.isEmpty) return const {};
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const {};
@@ -613,17 +669,41 @@ class DownloadController extends Notifier<DownloadsState> {
     });
   }
 
-  void _schedulePersistSmartTrackIds() {
+  /// 旧版のスマート所有曲のキーを消す（移行・すべて削除の後）。
+  void _scheduleRemoveLegacySmartTrackIds() {
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_legacySmartTrackIdsPrefKey);
+      } catch (_) {}
+    });
+  }
+
+  Future<Set<String>> _readSmartExcludedCollectionIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getStringList(_smartExcludedPrefKey);
+      if (raw == null) return const {};
+      return {
+        for (final item in raw)
+          if (item.trim().isNotEmpty) item.trim(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  void _schedulePersistSmartExcluded() {
     if (!ref.mounted) return;
     _persistChain = _persistChain.then((_) async {
       if (!ref.mounted) return;
-      final snapshot = state.smartTrackIds.toList(growable: false);
+      final snapshot = state.smartExcludedCollectionIds.toList(growable: false);
       try {
         final prefs = await SharedPreferences.getInstance();
         if (snapshot.isEmpty) {
-          await prefs.remove(_smartTrackIdsPrefKey);
+          await prefs.remove(_smartExcludedPrefKey);
         } else {
-          await prefs.setString(_smartTrackIdsPrefKey, jsonEncode(snapshot));
+          await prefs.setStringList(_smartExcludedPrefKey, snapshot);
         }
       } catch (_) {}
     });
@@ -659,22 +739,34 @@ class DownloadController extends Notifier<DownloadsState> {
     });
   }
 
-  /// スマートダウンロードのオン／オフを切り替える。
+  /// スマートダウンロードのオン／オフを切り替える。無効化→有効化のときは
+  /// 削除したまとまりの除外リストを消去し、改めて全対象を拾う。
   Future<void> setSmartDownloadsEnabled(bool enabled, {int? maxTracks}) async {
+    final wasEnabled = state.smartSettings.enabled;
+    _smartGeneration++;
     final next = state.smartSettings.copyWith(
       enabled: enabled,
       maxTracks: maxTracks,
       bannerDismissed: enabled ? false : state.smartSettings.bannerDismissed,
     );
-    state = state.copyWith(smartSettings: next);
+    final clearExcluded =
+        enabled && !wasEnabled && state.smartExcludedCollectionIds.isNotEmpty;
+    if (enabled && !wasEnabled && !state.isLoaded) {
+      _excludedClearedDuringLoad = true;
+    }
+    state = state.copyWith(
+      smartSettings: next,
+      smartExcludedCollectionIds: clearExcluded ? const {} : null,
+    );
     _schedulePersistSmartSettings(next);
+    if (clearExcluded) _schedulePersistSmartExcluded();
     if (enabled) {
       await _withRecordLock(_evictExcessSmartTracks);
       unawaited(refreshSmartDownloads());
     }
   }
 
-  /// スマートダウンロードの上限曲数を変更する（20〜500 曲）。
+  /// Offline Mix の上限曲数を変更する（20〜500 曲）。
   Future<void> setSmartDownloadMaxTracks(int maxTracks) async {
     final next = state.smartSettings.copyWith(maxTracks: maxTracks);
     state = state.copyWith(smartSettings: next);
@@ -685,7 +777,7 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
-  /// スマートダウンロードに「最近再生した曲（最大 20 曲）」を含めるか切り替える。
+  /// Offline Mix に「最近再生した曲（最大 20 曲）」を含めるか切り替える。
   Future<void> setSmartIncludeRecentlyPlayed(bool include) async {
     final next = state.smartSettings.copyWith(includeRecentlyPlayed: include);
     state = state.copyWith(smartSettings: next);
@@ -702,187 +794,224 @@ class DownloadController extends Notifier<DownloadsState> {
     _schedulePersistSmartSettings(next);
   }
 
-  /// スマートダウンロードで自動保存された曲・コレクションだけを削除する。
-  /// 手動のまとまり・単曲で保存した曲にも入っている曲は残す。設定は変えない。
-  Future<void> clearSmartDownloads() {
+  /// スマートのまとまりを 1 つ削除し、次回以降の更新で再び拾わないよう
+  /// 除外リストに加える。他のまとまり・単曲保存にも入っている曲は残す。
+  /// 記録が無くても除外だけは行う（手動の記録がある場合は何もしない）。
+  Future<void> deleteSmartCollection(String id) {
     _smartGeneration++;
     return _withRecordLock(() async {
       _smartGeneration++;
       if (!ref.mounted) return;
-      final owned = <String>{
-        ...state.standaloneTrackIds,
-        for (final rec in state.collections.values)
-          if (!rec.isSmart) ...rec.trackIds,
-      };
-      final smartIds = state.smartTrackIds.toList(growable: false);
-      for (final id in smartIds) {
-        if (owned.contains(id)) continue;
-        await _deleteTrackLocked(id);
-        if (!ref.mounted) return;
+      final rec = state.collections[id];
+      if (rec != null && !rec.isSmart) return;
+      if (!state.smartExcludedCollectionIds.contains(id)) {
+        state = state.copyWith(
+          smartExcludedCollectionIds: Set.unmodifiable({
+            ...state.smartExcludedCollectionIds,
+            id,
+          }),
+        );
+        _schedulePersistSmartExcluded();
       }
-      final removedIds = [
-        for (final rec in state.collections.values)
-          if (rec.isSmart) rec.id,
-      ];
-      for (final id in removedIds) {
-        _bumpImageJob(id);
+      if (rec != null) {
+        await _deleteCollectionLocked(id);
       }
-      final remainingCollections = <String, DownloadedCollectionRecord>{
-        for (final entry in state.collections.entries)
-          if (!entry.value.isSmart) entry.key: entry.value,
-      };
-      state = state.copyWith(
-        collections: remainingCollections,
-        smartTrackIds: const {},
-      );
-      _schedulePersistCollections();
-      _schedulePersistSmartTrackIds();
-      await _cleanupUnusedImages();
     });
   }
 
-  /// 上限曲数を超えているスマートダウンロード曲だけを古い順に削除する
-  /// （記録の順番待ちの中で呼ぶ）。
-  Future<void> _evictExcessSmartTracks() async {
-    final maxTracks = state.smartSettings.maxTracks;
-    final smartSaved = [
-      for (final id in state.smartTrackIds)
-        if (state.items.containsKey(id)) state.items[id]!,
-    ]..sort((a, b) => a.downloadedAt.compareTo(b.downloadedAt));
-    final excess = smartSaved.length - maxTracks;
-    if (excess <= 0) return;
-    for (var i = 0; i < excess; i++) {
-      await _deleteTrackLocked(smartSaved[i].videoId);
-      if (!ref.mounted) return;
-    }
+  /// 記録の曲を [keepIds] だけに絞った記録を作る。
+  DownloadedCollectionRecord _recordKeeping(
+    DownloadedCollectionRecord rec,
+    Set<String> keepIds,
+  ) {
+    return DownloadedCollectionRecord(
+      id: rec.id,
+      title: rec.title,
+      isPlaylist: rec.isPlaylist,
+      trackIds: [
+        for (final id in rec.trackIds)
+          if (keepIds.contains(id)) id,
+      ],
+      isSmart: rec.isSmart,
+      subtitle: rec.subtitle,
+      artworkUrl: rec.artworkUrl,
+      downloadedAt: rec.downloadedAt,
+      tracks: [
+        for (final t in rec.tracks)
+          if (keepIds.contains(t.videoId)) t,
+      ],
+      revision: rec.revision + 1,
+    );
   }
 
-  /// スマートダウンロードの候補（最近再生・高評価・ライブラリ）を集めて自動キュー登録する。
+  /// Offline Mix が上限曲数を超えている分だけ古い順に外す
+  /// （記録の順番待ちの中で呼ぶ）。ライブラリのまとまりの曲は追い出さない。
+  Future<void> _evictExcessSmartTracks() async {
+    final rec = state.collections[smartOfflineMixCollectionId];
+    if (rec == null || !rec.isSmart) return;
+    final excess = rec.trackIds.length - state.smartSettings.maxTracks;
+    if (excess <= 0) return;
+    final sorted = [...rec.trackIds]
+      ..sort((a, b) {
+        final da = state.items[a]?.downloadedAt ?? DateTime.utc(9999);
+        final db = state.items[b]?.downloadedAt ?? DateTime.utc(9999);
+        return da.compareTo(db);
+      });
+    final evicted = sorted.take(excess).toSet();
+    final keepIds = rec.trackIds.toSet()..removeAll(evicted);
+    final nextCollections = Map<String, DownloadedCollectionRecord>.from(
+      state.collections,
+    );
+    if (keepIds.isEmpty) {
+      nextCollections.remove(rec.id);
+    } else {
+      nextCollections[rec.id] = _recordKeeping(rec, keepIds);
+    }
+    _bumpImageJob(rec.id);
+    state = state.copyWith(collections: nextCollections);
+    _schedulePersistCollections();
+    final owned = <String>{
+      ...state.standaloneTrackIds,
+      for (final other in nextCollections.values) ...other.trackIds,
+    };
+    for (final id in evicted) {
+      if (owned.contains(id)) continue;
+      if (state.isDownloaded(id) || state.activeTasks.containsKey(id)) {
+        await _deleteTrackLocked(id);
+        if (!ref.mounted) return;
+      }
+    }
+    await _cleanupUnusedImages();
+  }
+
+  /// スマートダウンロードの候補を集めて自動キュー登録する。
   ///
-  /// 候補の取得（ネット）は記録の順番待ちの外で行い、反映だけを中で行う。
-  /// 取得中に自動のまとまりの削除・すべて削除があったら反映しない。
+  /// 対象はライブラリの全コレクション（まとまりごとに全曲）と Offline Mix
+  /// （最近再生最大 20 曲＋高評価で上限曲数まで）。候補の取得（ネット）は
+  /// 記録の順番待ちの外で行い、反映だけを中で行う。取得中にスマートの
+  /// まとまりの削除・すべて削除があったら反映しない。
+  ///
+  /// 空の結果・取得失敗は「失敗」として扱い、既存の記録と曲を保持する。
+  /// 未ログイン・認証の初期読み込み中は更新全体を行わず、ログイン後に
+  /// 改めて試みる。最近再生を取得できない形態（Web・サーバ管理
+  /// セッション）では高評価のみで Offline Mix を更新する。
   Future<int> refreshSmartDownloads() async {
     if (!ref.mounted ||
         !state.smartSettings.enabled ||
         state.isSmartRefreshing) {
       return 0;
     }
+    final auth = ref.read(authControllerProvider);
+    if (auth.isLoading || !auth.isSignedIn) {
+      _smartRefreshPendingAuth = true;
+      return 0;
+    }
+    _smartRefreshPendingAuth = false;
     state = state.copyWith(isSmartRefreshing: true);
     final generation = _smartGeneration;
     _removedDuringSmartRefresh.clear();
 
     try {
       await _withRecordLock(_evictExcessSmartTracks);
-      if (!ref.mounted || !state.smartSettings.enabled) return 0;
-      if (generation != _smartGeneration) return 0;
-
-      final maxTracks = state.smartSettings.maxTracks;
-      var currentSmartCount = state.smartTrackIds
-          .where((id) => state.isDownloaded(id) || state.isDownloading(id))
-          .length;
-      final addedSmartIds = <String>{};
-      final builtRecords = <String, DownloadedCollectionRecord>{};
-      final toEnqueue = <YtmTrack>[];
-      final queuedSet = <String>{};
-
-      void collectGroup({
-        required String id,
-        required String title,
-        required bool isPlaylist,
-        required List<YtmTrack> candidates,
-        String? subtitle,
-        String? artworkUrl,
-        int? groupLimit,
-      }) {
-        final chosen = <YtmTrack>[];
-        final chosenIds = <String>{};
-        for (final track in candidates) {
-          if (!track.isPlayable) continue;
-          if (groupLimit != null && chosen.length >= groupLimit) break;
-          final vid = track.videoId;
-          if (chosenIds.contains(vid)) continue;
-          final alreadyHeld =
-              state.isDownloaded(vid) ||
-              state.isDownloading(vid) ||
-              queuedSet.contains(vid);
-          if (alreadyHeld) {
-            chosen.add(track);
-            chosenIds.add(vid);
-            continue;
-          }
-          if (currentSmartCount >= maxTracks) break;
-          queuedSet.add(vid);
-          addedSmartIds.add(vid);
-          toEnqueue.add(track);
-          chosen.add(track);
-          chosenIds.add(vid);
-          currentSmartCount++;
-        }
-        if (chosen.isNotEmpty) {
-          builtRecords[id] = DownloadedCollectionRecord.withTracks(
-            id: id,
-            title: title,
-            isPlaylist: isPlaylist,
-            isSmart: true,
-            tracks: chosen,
-            subtitle: subtitle,
-            artworkUrl: artworkUrl,
-            downloadedAt: DateTime.now().toUtc(),
-          );
-        }
-      }
-
       bool stillValid() =>
           ref.mounted &&
           state.smartSettings.enabled &&
           generation == _smartGeneration;
+      if (!stillValid()) return 0;
 
-      // 1. 最近再生した曲（最大 20 曲）
-      if (state.smartSettings.includeRecentlyPlayed &&
-          currentSmartCount < maxTracks) {
-        try {
-          final history = await _api.fetchPlaybackHistory();
-          if (!stillValid()) return 0;
-          if (history != null && history.isNotEmpty) {
-            collectGroup(
-              id: 'smart:recent',
-              title: '最近再生した曲',
-              isPlaylist: true,
-              candidates: history,
-              groupLimit: 20,
-            );
+      final maxTracks = state.smartSettings.maxTracks;
+      final excluded = state.smartExcludedCollectionIds;
+      final toEnqueue = <YtmTrack>[];
+      final queuedSet = <String>{};
+      void queueTracks(List<YtmTrack> tracks) {
+        for (final track in tracks) {
+          if (state.isDownloaded(track.videoId) ||
+              state.isDownloading(track.videoId) ||
+              !queuedSet.add(track.videoId)) {
+            continue;
           }
-        } catch (_) {}
+          toEnqueue.add(track);
+        }
       }
 
-      // 2. 高評価した曲
-      if (currentSmartCount < maxTracks) {
-        try {
-          final liked = await _api.fetchLikedSongs();
-          if (!stillValid()) return 0;
-          if (liked.isNotEmpty) {
-            collectGroup(
-              id: 'smart:liked',
-              title: '高評価した曲',
-              isPlaylist: true,
-              candidates: liked,
-            );
+      // 1. Offline Mix（最近再生最大 20 曲＋高評価で上限まで。
+      //    保存済みの曲も上限の数に含める）
+      DownloadedCollectionRecord? offlineRecord;
+      if (!excluded.contains(smartOfflineMixCollectionId)) {
+        var recent = const <YtmTrack>[];
+        var recentUnavailable = false;
+        var recentFailed = false;
+        if (state.smartSettings.includeRecentlyPlayed) {
+          try {
+            final history = await _api.fetchPlaybackHistory();
+            if (!stillValid()) return 0;
+            if (history == null) {
+              final authNow = ref.read(authControllerProvider);
+              if (authNow.isLoading || !authNow.isSignedIn) {
+                _smartRefreshPendingAuth = true;
+                return 0;
+              }
+              // ログイン済みだが最近再生を取得できない形態
+              recentUnavailable = true;
+            } else if (history.isEmpty) {
+              recentFailed = true;
+            } else {
+              recent = history;
+            }
+          } catch (_) {
+            recentFailed = true;
           }
+        }
+        List<YtmTrack>? liked;
+        try {
+          final fetched = await _api.fetchLikedSongs();
+          if (!stillValid()) return 0;
+          if (fetched.isNotEmpty) liked = fetched;
         } catch (_) {}
+        // どちらか一方でも失敗したら Offline Mix 全体を保持する
+        if (!recentFailed && liked != null) {
+          final chosen = <YtmTrack>[];
+          final seen = <String>{};
+          if (!recentUnavailable) {
+            for (final track in dedupePlayableTracks(recent)) {
+              if (chosen.length >= 20 || chosen.length >= maxTracks) break;
+              if (seen.add(track.videoId)) chosen.add(track);
+            }
+          }
+          for (final track in dedupePlayableTracks(liked)) {
+            if (chosen.length >= maxTracks) break;
+            if (seen.add(track.videoId)) chosen.add(track);
+          }
+          if (chosen.isNotEmpty) {
+            offlineRecord = DownloadedCollectionRecord.withTracks(
+              id: smartOfflineMixCollectionId,
+              title: 'オフラインミックス',
+              isPlaylist: true,
+              isSmart: true,
+              tracks: chosen,
+              downloadedAt: DateTime.now().toUtc(),
+            );
+            queueTracks(chosen);
+          }
+        }
       }
 
-      // 3. ライブラリのプレイリスト・アルバム（最大 5 コレクション）
-      if (currentSmartCount < maxTracks) {
-        try {
-          final shelves = await _api.fetchLibrary();
-          if (!stillValid()) return 0;
-          final collectionCandidates = <YtmTrack>[];
+      // 2. ライブラリのプレイリスト・アルバム・シングル・ミックス（全件・全曲）
+      var librarySucceeded = false;
+      final libraryPresentIds = <String>{};
+      final libraryRecords = <String, DownloadedCollectionRecord>{};
+      try {
+        final shelves = await _api.fetchLibrary();
+        if (!stillValid()) return 0;
+        // 一覧が空の回は取得失敗として、ライブラリ側だけ保持する
+        if (shelves.isNotEmpty) {
+          final candidates = <YtmTrack>[];
           final seenBrowseIds = <String>{};
           for (final shelf in shelves) {
             for (final item in shelf.items) {
               final bid = item.browseId?.trim() ?? '';
-              // 本家の「高く評価した音楽」（LM）は 2. の「高評価した曲」と
-              // 同じ中身なので、まとまりを重ねて作らない。
+              // 本家の「高く評価した音楽」（LM）は Offline Mix の高評価と
+              // 同じ中身なので、まとまりを重ねて作らない。アーティストも対象外
               if (!item.isCollection ||
                   bid.isEmpty ||
                   item.isArtist ||
@@ -890,107 +1019,196 @@ class DownloadController extends Notifier<DownloadsState> {
                   !seenBrowseIds.add(bid)) {
                 continue;
               }
-              collectionCandidates.add(item);
-              if (collectionCandidates.length >= 5) break;
+              candidates.add(item);
             }
-            if (collectionCandidates.length >= 5) break;
           }
-          for (final col in collectionCandidates) {
-            if (currentSmartCount >= maxTracks) break;
+          // 対象コレクションが 1 件も無い一覧も、取得失敗として保持する
+          // （本当に全て消えた場合は手動削除で整理できる）
+          librarySucceeded = candidates.isNotEmpty;
+          for (final col in candidates) {
             final bid = col.browseId!.trim();
+            libraryPresentIds.add(bid);
+            // 除外中と手動保存済みは収集自体を行わない
+            if (excluded.contains(bid)) continue;
             final existing = state.collections[bid];
             if (existing != null && !existing.isSmart) continue;
             try {
               final tracks = await _api.fetchBrowseTracks(bid);
               if (!stillValid()) return 0;
-              if (tracks.isEmpty) continue;
-              final isPlaylist =
-                  YtmItemType.fromBrowseId(bid) != YtmItemType.album;
-              collectGroup(
+              final playable = dedupePlayableTracks(tracks);
+              // 空は取得失敗として既存を保持する
+              if (playable.isEmpty) continue;
+              libraryRecords[bid] = DownloadedCollectionRecord.withTracks(
                 id: bid,
                 title: col.title,
-                isPlaylist: isPlaylist,
+                isPlaylist: YtmItemType.fromBrowseId(bid) != YtmItemType.album,
+                isSmart: true,
+                tracks: playable,
                 subtitle: col.artist.isNotEmpty ? col.artist : col.subtitle,
                 artworkUrl: col.artworkUrl,
-                candidates: tracks,
+                downloadedAt: DateTime.now().toUtc(),
               );
+              queueTracks(playable);
             } catch (_) {}
           }
-        } catch (_) {}
-      }
-
-      // 反映は順番待ちの中で、その時点の最新の記録から始め、スマートの
-      // 記録だけを入れ替える（手動のまとまりには触れない）
-      final appliedIds = await _withRecordLock<List<String>?>(() async {
-        if (!stillValid()) return null;
-        final nextCollections = Map<String, DownloadedCollectionRecord>.from(
-          state.collections,
-        );
-        // 以前の版が作った「高く評価した音楽」の重複のまとまりを片付ける
-        // （曲は「高評価した曲」と同じなので記録だけを消す）。
-        nextCollections.removeWhere(
-          (id, rec) => rec.isSmart && _isLikedMusicPlaylist(id),
-        );
-        final applied = <String>[];
-        final enqueueIds = {for (final t in toEnqueue) t.videoId};
-        for (final rec in builtRecords.values) {
-          final existing = nextCollections[rec.id];
-          if (existing != null && !existing.isSmart) continue;
-          // 取得中に削除された曲（保存済みでも保存中でもなく、これから保存
-          // するものでもない曲）は入れ直さない
-          final current = [
-            for (final t in rec.tracks)
-              if (!_removedDuringSmartRefresh.contains(t.videoId) &&
-                  (state.isDownloaded(t.videoId) ||
-                      state.isDownloading(t.videoId) ||
-                      enqueueIds.contains(t.videoId)))
-                t,
-          ];
-          if (current.isEmpty) continue;
-          nextCollections[rec.id] = rec.copyWith(
-            tracks: current,
-            revision: (existing?.revision ?? 0) + 1,
-          );
-          _bumpImageJob(rec.id);
-          applied.add(rec.id);
         }
-        final updatedSettings = state.smartSettings.copyWith(
-          lastRefreshedAt: DateTime.now().toUtc(),
-        );
-        state = state.copyWith(
-          collections: nextCollections,
-          smartTrackIds: Set.unmodifiable({
-            ...state.smartTrackIds,
-            ...addedSmartIds.where(
-              (id) => !_removedDuringSmartRefresh.contains(id),
-            ),
-          }),
-          smartSettings: updatedSettings,
-        );
-        _schedulePersistCollections();
-        _schedulePersistSmartTrackIds();
-        _schedulePersistSmartSettings(updatedSettings);
-        return applied;
-      });
-      if (appliedIds == null || !ref.mounted) return 0;
+      } catch (_) {}
+      if (!stillValid()) return 0;
 
-      var totalAdded = 0;
-      // 更新中に削除・取り消しされた曲は保存し直さない
+      // 反映は順番待ちの中で、その時点の最新の記録から始める
+      final applied =
+          await _withRecordLock<({List<String> ids, Set<String> trackIds})?>(
+            () async {
+              if (!stillValid()) return null;
+              final nextCollections =
+                  Map<String, DownloadedCollectionRecord>.from(
+                    state.collections,
+                  );
+              final cleanupCandidates = <String>{};
+              final appliedIds = <String>[];
+              final appliedTrackIds = <String>{};
+              final enqueueIds = {for (final t in toEnqueue) t.videoId};
+
+              void applyRecord(DownloadedCollectionRecord rec) {
+                final existing = nextCollections[rec.id];
+                // 取得中に手動保存された記録は置き換えない
+                if (existing != null && !existing.isSmart) return;
+                // 取得中に削除された曲は入れ直さない
+                final current = [
+                  for (final t in rec.tracks)
+                    if (!_removedDuringSmartRefresh.contains(t.videoId) &&
+                        (state.isDownloaded(t.videoId) ||
+                            state.isDownloading(t.videoId) ||
+                            enqueueIds.contains(t.videoId)))
+                      t,
+                ];
+                if (current.isEmpty) return;
+                if (existing != null) {
+                  final currentIds = {for (final t in current) t.videoId};
+                  cleanupCandidates.addAll(
+                    existing.trackIds.where((id) => !currentIds.contains(id)),
+                  );
+                }
+                nextCollections[rec.id] = rec.copyWith(
+                  tracks: current,
+                  revision: (existing?.revision ?? 0) + 1,
+                );
+                _bumpImageJob(rec.id);
+                appliedIds.add(rec.id);
+                appliedTrackIds.addAll(current.map((t) => t.videoId));
+              }
+
+              if (offlineRecord != null) {
+                final before = appliedIds.length;
+                applyRecord(offlineRecord);
+                if (appliedIds.length > before) {
+                  // 旧版の「最近再生」「高評価」のまとまりは Offline Mix へ寄せて消す
+                  for (final legacyId in legacySmartCollectionIds) {
+                    final legacy = nextCollections[legacyId];
+                    if (legacy != null && legacy.isSmart) {
+                      nextCollections.remove(legacyId);
+                      cleanupCandidates.addAll(legacy.trackIds);
+                      _bumpImageJob(legacyId);
+                    }
+                  }
+                }
+              }
+
+              // 以前の版が作った「高く評価した音楽」の重複のまとまりを片付ける
+              for (final rec in nextCollections.values.toList()) {
+                if (rec.isSmart && _isLikedMusicPlaylist(rec.id)) {
+                  nextCollections.remove(rec.id);
+                  cleanupCandidates.addAll(rec.trackIds);
+                  _bumpImageJob(rec.id);
+                }
+              }
+
+              if (librarySucceeded) {
+                for (final rec in libraryRecords.values) {
+                  applyRecord(rec);
+                }
+                // 一覧から消えた・除外中のスマートのまとまりを整理する。
+                // 手動の記録は消さない
+                final toRemove = <String>[
+                  for (final rec in nextCollections.values)
+                    if (rec.isSmart &&
+                        rec.id != smartOfflineMixCollectionId &&
+                        !legacySmartCollectionIds.contains(rec.id) &&
+                        (state.smartExcludedCollectionIds.contains(rec.id) ||
+                            !libraryPresentIds.contains(rec.id)))
+                      rec.id,
+                ];
+                for (final id in toRemove) {
+                  final removed = nextCollections.remove(id);
+                  if (removed != null) {
+                    cleanupCandidates.addAll(removed.trackIds);
+                    _bumpImageJob(id);
+                  }
+                }
+              }
+
+              final succeeded =
+                  librarySucceeded ||
+                  appliedIds.contains(smartOfflineMixCollectionId);
+              final updatedSettings = succeeded
+                  ? state.smartSettings.copyWith(
+                      lastRefreshedAt: DateTime.now().toUtc(),
+                    )
+                  : state.smartSettings;
+              state = state.copyWith(
+                collections: nextCollections,
+                smartSettings: updatedSettings,
+              );
+              _schedulePersistCollections();
+              if (succeeded) _schedulePersistSmartSettings(updatedSettings);
+
+              // 外れた曲は、他の所有が無ければ実体削除する
+              final owned = <String>{
+                ...state.standaloneTrackIds,
+                for (final rec in nextCollections.values) ...rec.trackIds,
+              };
+              for (final id in cleanupCandidates) {
+                if (owned.contains(id) ||
+                    _removedDuringSmartRefresh.contains(id)) {
+                  continue;
+                }
+                if (state.isDownloaded(id) ||
+                    state.activeTasks.containsKey(id)) {
+                  await _deleteTrackLocked(id, pruneCollections: false);
+                  if (!ref.mounted) break;
+                }
+              }
+              return (ids: appliedIds, trackIds: appliedTrackIds);
+            },
+          );
+      if (applied == null || !ref.mounted) return 0;
+
       final enqueue = [
         for (final t in toEnqueue)
-          if (!_removedDuringSmartRefresh.contains(t.videoId)) t,
+          if (applied.trackIds.contains(t.videoId) &&
+              !_removedDuringSmartRefresh.contains(t.videoId))
+            t,
       ];
+      var totalAdded = 0;
       if (enqueue.isNotEmpty) {
         totalAdded = await downloadTracks(enqueue);
       }
       unawaited(_cleanupUnusedImages());
-      for (final id in appliedIds) {
+      for (final id in applied.ids) {
         unawaited(_fetchCollectionImages(id));
       }
       return totalAdded;
     } finally {
       if (ref.mounted) {
         state = state.copyWith(isSmartRefreshing: false);
+        // 取得中にログインし直していたら、見送った更新を改めて試みる
+        final authNow = ref.read(authControllerProvider);
+        if (_smartRefreshPendingAuth &&
+            state.smartSettings.enabled &&
+            !authNow.isLoading &&
+            authNow.isSignedIn) {
+          unawaited(refreshSmartDownloads());
+        }
       }
     }
   }
@@ -1025,15 +1243,8 @@ class DownloadController extends Notifier<DownloadsState> {
     );
     _cancelledDuringLoad.remove(id);
     _deletedDuringLoad.remove(id);
-    // 手動ダウンロードされた曲はスマート自動削除の対象外にする
-    final smartChanged = state.smartTrackIds.contains(id);
-    state = state.copyWith(
-      activeTasks: nextTasks,
-      smartTrackIds: smartChanged
-          ? Set.unmodifiable(Set<String>.from(state.smartTrackIds)..remove(id))
-          : null,
-    );
-    if (smartChanged) _schedulePersistSmartTrackIds();
+    // 単曲の印が付いているので、スマートのまとまりの削除では消えない
+    state = state.copyWith(activeTasks: nextTasks);
     _pendingQueue.add(track);
     _schedulePersistPendingQueue();
     _pumpQueue();
@@ -1071,16 +1282,23 @@ class DownloadController extends Notifier<DownloadsState> {
       final nextCollections = Map<String, DownloadedCollectionRecord>.from(
         state.collections,
       )..[cleanId] = record;
-      final updatedSmartIds = Set<String>.from(state.smartTrackIds)
-        ..removeAll(record.trackIds);
-      final smartChanged = updatedSmartIds.length != state.smartTrackIds.length;
+      // スマートのまとまりと同じ曲を持つことは許し、削除時の持ち主判定で
+      // 整合を取る。同じ ID を手動保存したら除外リストからも外す
+      final excludedChanged = state.smartExcludedCollectionIds.contains(
+        cleanId,
+      );
       _bumpImageJob(cleanId);
       state = state.copyWith(
         collections: nextCollections,
-        smartTrackIds: smartChanged ? Set.unmodifiable(updatedSmartIds) : null,
+        smartExcludedCollectionIds: excludedChanged
+            ? Set.unmodifiable(
+                Set<String>.from(state.smartExcludedCollectionIds)
+                  ..remove(cleanId),
+              )
+            : null,
       );
       _schedulePersistCollections();
-      if (smartChanged) _schedulePersistSmartTrackIds();
+      if (excludedChanged) _schedulePersistSmartExcluded();
     });
     if (!ref.mounted) return 0;
     final added = await downloadTracks(playable);
@@ -1142,31 +1360,50 @@ class DownloadController extends Notifier<DownloadsState> {
 
   /// まとまりを削除する。ほかのまとまり（手動・スマートとも）にも入っている
   /// 曲と、1 曲だけで保存した曲は残す。保存中・待機中の曲は取り消す。
+  /// スマートのまとまりは除外リストにも加える。
   Future<void> deleteCollection(String id) {
-    return _withRecordLock(() async {
-      if (!ref.mounted) return;
-      final rec = state.collections[id];
-      if (rec == null) return;
-      final owned = <String>{
-        ...state.standaloneTrackIds,
-        for (final other in state.collections.values)
-          if (other.id != id) ...other.trackIds,
-      };
-      _bumpImageJob(id);
-      final nextCollections = Map<String, DownloadedCollectionRecord>.from(
-        state.collections,
-      )..remove(id);
-      state = state.copyWith(collections: nextCollections);
-      _schedulePersistCollections();
-      for (final vid in rec.trackIds) {
-        if (owned.contains(vid)) continue;
-        if (state.isDownloaded(vid) || state.activeTasks.containsKey(vid)) {
-          await _deleteTrackLocked(vid);
-          if (!ref.mounted) return;
-        }
+    if (state.collections[id]?.isSmart ?? false) {
+      return deleteSmartCollection(id);
+    }
+    return _withRecordLock(() => _deleteCollectionLocked(id));
+  }
+
+  /// まとまりを削除する（記録の順番待ちの中で呼ぶ）。
+  Future<void> _deleteCollectionLocked(String id) async {
+    if (!ref.mounted) return;
+    final rec = state.collections[id];
+    if (rec == null) return;
+    if (rec.isSmart) {
+      _smartGeneration++;
+      if (!state.smartExcludedCollectionIds.contains(id)) {
+        state = state.copyWith(
+          smartExcludedCollectionIds: Set.unmodifiable({
+            ...state.smartExcludedCollectionIds,
+            id,
+          }),
+        );
+        _schedulePersistSmartExcluded();
       }
-      await _cleanupUnusedImages();
-    });
+    }
+    final owned = <String>{
+      ...state.standaloneTrackIds,
+      for (final other in state.collections.values)
+        if (other.id != id) ...other.trackIds,
+    };
+    _bumpImageJob(id);
+    final nextCollections = Map<String, DownloadedCollectionRecord>.from(
+      state.collections,
+    )..remove(id);
+    state = state.copyWith(collections: nextCollections);
+    _schedulePersistCollections();
+    for (final vid in rec.trackIds) {
+      if (owned.contains(vid)) continue;
+      if (state.isDownloaded(vid) || state.activeTasks.containsKey(vid)) {
+        await _deleteTrackLocked(vid);
+        if (!ref.mounted) return;
+      }
+    }
+    await _cleanupUnusedImages();
   }
 
   /// 記録の無い自動のまとまり（「ダウンロードした曲」など）の曲をまとめて削除する。
@@ -1392,7 +1629,12 @@ class DownloadController extends Notifier<DownloadsState> {
   }
 
   /// 1 曲を削除する（記録の順番待ちの中で呼ぶ）。
-  Future<void> _deleteTrackLocked(String videoId) async {
+  /// [pruneCollections] が false のときは、保存済み・保存中の曲が無い
+  /// まとまりの記録も残す（スマート更新の反映直後など、保存キュー投入前）。
+  Future<void> _deleteTrackLocked(
+    String videoId, {
+    bool pruneCollections = true,
+  }) async {
     _deletedDuringLoad.add(videoId);
     // 世代を進めてから歌詞タスクを取り消し、保存中の歌詞が復活しないようにする
     cancelDownload(videoId);
@@ -1403,22 +1645,18 @@ class DownloadController extends Notifier<DownloadsState> {
     final nextArt = Map<String, String>.from(state.offlineArtworkUrls)
       ..remove(videoId);
     final prevCollectionCount = state.collections.length;
-    final nextCollections = _pruneEmptyCollections(
-      state.collections,
-      items: nextItems,
-      activeTasks: state.activeTasks,
-    );
-    final smartChanged = state.smartTrackIds.contains(videoId);
+    final nextCollections = pruneCollections
+        ? _pruneEmptyCollections(
+            state.collections,
+            items: nextItems,
+            activeTasks: state.activeTasks,
+          )
+        : state.collections;
     final standaloneChanged = state.standaloneTrackIds.contains(videoId);
     state = state.copyWith(
       items: nextItems,
       offlineArtworkUrls: nextArt,
       collections: nextCollections,
-      smartTrackIds: smartChanged
-          ? Set.unmodifiable(
-              Set<String>.from(state.smartTrackIds)..remove(videoId),
-            )
-          : null,
       standaloneTrackIds: standaloneChanged
           ? Set.unmodifiable(
               Set<String>.from(state.standaloneTrackIds)..remove(videoId),
@@ -1429,7 +1667,6 @@ class DownloadController extends Notifier<DownloadsState> {
       _schedulePersistCollections();
       unawaited(_cleanupUnusedImages());
     }
-    if (smartChanged) _schedulePersistSmartTrackIds();
     if (standaloneChanged) _schedulePersistStandalone();
   }
 
@@ -1462,13 +1699,12 @@ class DownloadController extends Notifier<DownloadsState> {
         offlineArtworkUrls: const {},
         offlineImageUrls: const {},
         collections: const {},
-        smartTrackIds: const {},
         standaloneTrackIds: const {},
       );
       _schedulePersistPendingQueue();
       _schedulePersistLyricsQueue();
       _schedulePersistCollections();
-      _schedulePersistSmartTrackIds();
+      _scheduleRemoveLegacySmartTrackIds();
       _schedulePersistStandalone();
       await _persistChain;
       await _store.clearAll();

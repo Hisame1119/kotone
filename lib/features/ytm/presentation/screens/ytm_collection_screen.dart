@@ -18,6 +18,7 @@ import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../data/ytm_playlist_api.dart';
+import '../widgets/downloaded_mark.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_shelf_section.dart';
@@ -444,14 +445,23 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       downloadControllerProvider.select(
         (s) => (
           allDownloaded:
-              playable.isNotEmpty &&
-              playable.every((t) => s.isDownloaded(t.videoId)),
-          anyDownloading: playable.any((t) => s.isDownloading(t.videoId)),
+              allPlayable.isNotEmpty &&
+              allPlayable.every((t) => s.isDownloaded(t.videoId)),
+          anyDownloading: allPlayable.any((t) => s.isDownloading(t.videoId)),
         ),
       ),
     );
     final allDownloaded = dlSummary.allDownloaded;
     final anyDownloading = dlSummary.anyDownloading;
+    // 対象の記録は保存の記録の ID と browseId の両方で引く
+    final targetRecord = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.collectionRecordFor(
+          downloadedCollectionId: widget.args.downloadedCollectionId,
+          browseId: widget.args.browseId,
+        ),
+      ),
+    );
     final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
     // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
     final recordId = widget.args.downloadedCollectionId;
@@ -621,12 +631,23 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
                           child: Row(
                             children: [
-                              if (playable.isNotEmpty && !isDownloadedView) ...[
+                              if (playable.isNotEmpty &&
+                                  (!isDownloadedView || allDownloaded)) ...[
                                 TactileScaleTap(
                                   pressedScale: 0.92,
                                   child: Tooltip(
                                     message: allDownloaded
-                                        ? 'すべてダウンロード済み'
+                                        ? targetRecord == null
+                                              ? context
+                                                    .l10n
+                                                    .downloadsAllDownloadedTooltip
+                                              : targetRecord.isSmart
+                                              ? context
+                                                    .l10n
+                                                    .downloadsSmartDownloadedTooltip
+                                              : context
+                                                    .l10n
+                                                    .downloadsManualDownloadedTooltip
                                         : anyDownloading
                                         ? 'ダウンロード中...'
                                         : 'すべてダウンロード',
@@ -663,21 +684,18 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                       color: surface.foreground,
                                                     ),
                                               )
-                                            : Icon(
-                                                allDownloaded
-                                                    ? Icons
-                                                          .download_done_rounded
-                                                    : Icons.download_rounded,
+                                            : allDownloaded
+                                            ? DownloadedMark.forRecord(
+                                                targetRecord,
                                                 size: 21,
-                                                color: allDownloaded
-                                                    ? (surface.isDark
-                                                          ? const Color(
-                                                              0xFF4ADE80,
-                                                            )
-                                                          : const Color(
-                                                              0xFF15803D,
-                                                            ))
-                                                    : surface.foreground,
+                                                color: surface.isDark
+                                                    ? const Color(0xFF4ADE80)
+                                                    : const Color(0xFF15803D),
+                                              )
+                                            : Icon(
+                                                Icons.download_rounded,
+                                                size: 21,
+                                                color: surface.foreground,
                                               ),
                                       ),
                                     ),

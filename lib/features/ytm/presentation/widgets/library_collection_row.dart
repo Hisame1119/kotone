@@ -30,7 +30,7 @@ class LibraryCollectionRow extends StatefulWidget {
   final void Function(BuildContext anchor) onMenu;
 
   /// 副題の先頭の印（保存済みの ✓、スマートダウンロードの ✨）。
-  final IconData? leadingMark;
+  final Widget? leadingMark;
   final bool isPinned;
 
   @override
@@ -75,11 +75,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                         Row(
                           children: [
                             if (widget.leadingMark != null) ...[
-                              Icon(
-                                widget.leadingMark,
-                                size: 13,
-                                color: surface.fg(0.65),
-                              ),
+                              widget.leadingMark!,
                               const SizedBox(width: 4),
                             ],
                             Expanded(
@@ -162,7 +158,7 @@ class LibraryGridCard extends StatefulWidget {
   final String subtitle;
   final VoidCallback onTap;
   final void Function(BuildContext anchor) onLongPressAt;
-  final IconData? leadingMark;
+  final Widget? leadingMark;
   final bool isPinned;
 
   /// 再生時の飛行遷移で画像の位置を測るためのキー。
@@ -208,7 +204,7 @@ class _LibraryGridCardState extends State<LibraryGridCard> {
               Row(
                 children: [
                   if (widget.leadingMark != null) ...[
-                    Icon(widget.leadingMark, size: 12, color: subtitleColor),
+                    widget.leadingMark!,
                     const SizedBox(width: 4),
                   ],
                   Expanded(

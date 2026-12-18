@@ -1,5 +1,11 @@
 import '../../ytm/domain/ytm_models.dart';
 
+/// スマートダウンロードの Offline Mix（最近再生＋高評価）の記録 ID。
+const String smartOfflineMixCollectionId = 'smart:offline-mix';
+
+/// 旧版のスマートダウンロードのまとまり（初回更新で Offline Mix へ寄せる）。
+const Set<String> legacySmartCollectionIds = {'smart:recent', 'smart:liked'};
+
 /// ダウンロード処理の状態。
 enum DownloadTaskStatus { queued, downloading, completed, failed }
 
@@ -127,7 +133,8 @@ class DownloadProgress {
   }
 }
 
-/// スマートダウンロードの設定。
+/// スマートダウンロードの設定。[SmartDownloadSettings.maxTracks] は
+/// Offline Mix の上限曲数で、ライブラリのまとまりには適用しない。
 class SmartDownloadSettings {
   const SmartDownloadSettings({
     this.enabled = false,
@@ -156,7 +163,8 @@ class SmartDownloadSettings {
   final bool bannerDismissed;
   final DateTime? lastRefreshedAt;
 
-  /// おおよその容量目安（1曲あたり約 3MB 換算）。
+  /// Offline Mix 分のおおよその容量目安（1曲あたり約 3MB 換算）。
+  /// ライブラリのまとまりは全曲対象で、この目安には含まない。
   double get estimatedSizeMb => maxTracks * 3.0;
 
   SmartDownloadSettings copyWith({
@@ -351,7 +359,7 @@ class DownloadsState {
     this.collections = const {},
     this.standaloneTrackIds = const {},
     this.smartSettings = const SmartDownloadSettings(),
-    this.smartTrackIds = const {},
+    this.smartExcludedCollectionIds = const {},
     this.isSmartRefreshing = false,
     this.isLoaded = false,
   });
@@ -369,7 +377,10 @@ class DownloadsState {
   /// 1 曲だけで保存した曲（まとまりの削除では消さない）。
   final Set<String> standaloneTrackIds;
   final SmartDownloadSettings smartSettings;
-  final Set<String> smartTrackIds;
+
+  /// 削除したスマートのまとまりの ID（次回更新で再び拾わない）。
+  /// スマートダウンロードを無効化→有効化すると消去される。
+  final Set<String> smartExcludedCollectionIds;
   final bool isSmartRefreshing;
   final bool isLoaded;
 
@@ -395,6 +406,31 @@ class DownloadsState {
   /// まとまりの画像（取っておいた画像）。
   String? offlineCollectionImageUrlFor(String collectionId) =>
       offlineImageUrls[collectionImageKey(collectionId)];
+
+  /// スマートのまとまりが所有する曲の集合（記録から導出する）。
+  Set<String> get smartOwnedTrackIds => {
+    for (final rec in collections.values)
+      if (rec.isSmart) ...rec.trackIds,
+  };
+
+  /// 曲が属するスマートのまとまりの一覧。
+  List<DownloadedCollectionRecord> smartCollectionsForTrack(String videoId) => [
+    for (final rec in collections.values)
+      if (rec.isSmart && rec.trackIds.contains(videoId)) rec,
+  ];
+
+  /// 対象のまとまりの記録を、保存の記録の ID と browseId の両方で引く。
+  DownloadedCollectionRecord? collectionRecordFor({
+    String? downloadedCollectionId,
+    String? browseId,
+  }) {
+    final byRecordId = downloadedCollectionId == null
+        ? null
+        : collections[downloadedCollectionId];
+    if (byRecordId != null) return byRecordId;
+    final bid = browseId?.trim() ?? '';
+    return bid.isEmpty ? null : collections[bid];
+  }
 
   /// 手動のまとまりの記録があり、その全曲が保存済みか。
   bool isCollectionFullyDownloaded(String collectionId) {
@@ -429,7 +465,7 @@ class DownloadsState {
     Map<String, DownloadedCollectionRecord>? collections,
     Set<String>? standaloneTrackIds,
     SmartDownloadSettings? smartSettings,
-    Set<String>? smartTrackIds,
+    Set<String>? smartExcludedCollectionIds,
     bool? isSmartRefreshing,
     bool? isLoaded,
   }) {
@@ -442,7 +478,8 @@ class DownloadsState {
       collections: collections ?? this.collections,
       standaloneTrackIds: standaloneTrackIds ?? this.standaloneTrackIds,
       smartSettings: smartSettings ?? this.smartSettings,
-      smartTrackIds: smartTrackIds ?? this.smartTrackIds,
+      smartExcludedCollectionIds:
+          smartExcludedCollectionIds ?? this.smartExcludedCollectionIds,
       isSmartRefreshing: isSmartRefreshing ?? this.isSmartRefreshing,
       isLoaded: isLoaded ?? this.isLoaded,
     );

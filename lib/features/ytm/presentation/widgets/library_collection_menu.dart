@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -508,7 +509,11 @@ Future<void> _runAction(
       if (ok != true) return;
       final dl = container.read(downloadControllerProvider.notifier);
       if (target.isSmart) {
-        await dl.clearSmartDownloads();
+        // スマートでも対象のまとまりだけを消し、除外リストに加える
+        final smartId = target.downloadedCollectionId ?? target.browseId;
+        if (smartId.isNotEmpty) {
+          await dl.deleteSmartCollection(smartId);
+        }
       } else if (target.downloadedCollectionId != null &&
           container
               .read(downloadControllerProvider)
@@ -583,7 +588,7 @@ Future<bool?> _confirmDeleteDownload(
   LibraryCollectionTarget target,
 ) {
   final body = target.isSmart
-      ? 'スマートダウンロードで保存した曲をすべて削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。スマートダウンロードの設定は変わりません。'
+      ? context.l10n.downloadsDeleteSmartCollectionMessage(target.title)
       : '「${target.title}」の保存した曲を端末から削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。';
   return showDialog<bool>(
     context: context,
