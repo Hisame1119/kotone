@@ -508,6 +508,116 @@ void main() {
     },
   );
 
+  test('sleep timer fires and pauses, cancel prevents firing', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+    await _flushMicrotasks();
+    expect(container.read(playerControllerProvider).isPlaying, isTrue);
+
+    controller.setSleepTimer(const Duration(milliseconds: 60));
+    expect(container.read(playerControllerProvider).hasSleepTimer, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    await _flushMicrotasks();
+    var state = container.read(playerControllerProvider);
+    expect(state.hasSleepTimer, isFalse);
+    expect(state.isPlaying, isFalse);
+    expect(state.currentTrack?.videoId, 'track_a');
+
+    await controller.togglePlayPause();
+    await _flushMicrotasks();
+    controller.setSleepTimer(const Duration(milliseconds: 60));
+    controller.clearSleepTimer();
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    await _flushMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.hasSleepTimer, isFalse);
+    expect(state.isPlaying, isTrue);
+  });
+
+  test(
+    'sleep timer at track end does not advance; manual skip cancels',
+    () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      controller.setSleepTimerAtTrackEnd();
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      var state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_a');
+      expect(state.currentIndex, 0);
+      expect(state.hasSleepTimer, isFalse);
+      expect(state.isPlaying, isFalse);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      controller.setSleepTimerAtTrackEnd();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_b');
+      expect(state.hasSleepTimer, isFalse);
+    },
+  );
+
+  test('clearQueueAndStop clears current and upcoming playback', () async {
+    final controller = container.read(playerControllerProvider.notifier);
+    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+    await _flushMicrotasks();
+    controller.setSleepTimer(const Duration(minutes: 5));
+
+    await controller.clearQueueAndStop();
+    await _flushMicrotasks();
+
+    final state = container.read(playerControllerProvider);
+    expect(state.queue, isEmpty);
+    expect(state.currentIndex, -1);
+    expect(state.currentTrack, isNull);
+    expect(state.autoplayTracks, isEmpty);
+    expect(state.hasSleepTimer, isFalse);
+    expect(state.isPlaying, isFalse);
+  });
+
+  test('song credits parse dismissable dialog sections', () {
+    final credits = YtmInnerTubeClient.parseSongCredits({
+      'contents': {
+        'dismissableDialogRenderer': {
+          'sections': [
+            {
+              'dismissableDialogContentSectionRenderer': {
+                'title': {'simpleText': 'Written by'},
+                'subtitle': {'simpleText': 'Alice\nBob'},
+              },
+            },
+            {
+              'dismissableDialogContentSectionRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Produced by'},
+                  ],
+                },
+                'subtitle': {'simpleText': 'Carol'},
+              },
+            },
+            {
+              'dismissableDialogContentSectionRenderer': {
+                'title': {'simpleText': 'Empty'},
+                'subtitle': {'simpleText': ''},
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(credits, hasLength(2));
+    expect(credits[0].role, 'Written by');
+    expect(credits[0].names, ['Alice', 'Bob']);
+    expect(credits[1].role, 'Produced by');
+    expect(credits[1].names, ['Carol']);
+    expect(YtmInnerTubeClient.parseSongCredits(const {}), isEmpty);
+  });
+
   test('watchdog stays quiet when playback starts normally', () async {
     final controller = container.read(playerControllerProvider.notifier);
     controller.playbackStartWatchdogDelay = const Duration(milliseconds: 50);

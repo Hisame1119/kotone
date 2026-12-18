@@ -867,6 +867,15 @@ void main() {
 
     await tester.tap(find.byKey(const Key('player_more_btn')));
     await _pumpFrames(tester, count: 6);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('player_more_lyrics_settings')),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('player_more_sheet')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await _pumpFrames(tester, count: 4);
     await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
     await _pumpFrames(tester, count: 6);
 
@@ -3519,29 +3528,30 @@ void main() {
           expect(translitRect.right, lessThanOrEqualTo(moreRect.left + 1));
           expect(moreRect.right, lessThanOrEqualTo(scenario.width));
 
-          // 旧・丸アイコン群の全機能が…シートに集約されている
+          // 統一メニューが…シートに出る（提供元選択・投票・出典は含まない）
           await tester.tap(find.byKey(const Key('lyrics_more_btn')));
           await _pumpFrames(tester, count: 8);
           for (final key in const [
-            'lyrics_more_source',
-            'lyrics_more_provider_auto',
-            'lyrics_more_provider_order',
-            'lyrics_more_unison_upvote',
-            'lyrics_more_unison_downvote',
+            'player_menu_play_next',
+            'player_menu_share',
+            'player_menu_like',
+            'player_menu_mix',
+            'player_menu_add_to_queue',
+            'player_more_playback_speed',
             'lyrics_more_translation',
             'lyrics_more_low_power',
             'lyrics_more_retry',
-            'lyrics_more_download',
-            'lyrics_more_like',
-            'lyrics_more_lyrics_settings',
           ]) {
             expect(find.byKey(Key(key)), findsOneWidget, reason: key);
           }
-          // Unison 投票は投票可能なときだけ有効
-          final upvoteTile = tester.widget<ListTile>(
-            find.byKey(const Key('lyrics_more_unison_upvote')),
-          );
-          expect(upvoteTile.enabled, scenario.votes);
+          for (final key in const [
+            'lyrics_more_source',
+            'lyrics_more_provider_auto',
+            'lyrics_more_unison_upvote',
+            'lyrics_more_unison_downvote',
+          ]) {
+            expect(find.byKey(Key(key)), findsNothing, reason: key);
+          }
           await tester.tap(find.byKey(const Key('player_more_sheet_close')));
           await _pumpFrames(tester, count: 8);
           expect(tester.takeException(), isNull);
@@ -3807,10 +3817,7 @@ void main() {
         // 歌詞用ボタンも出ない
         await tester.tap(find.byKey(const Key('player_queue_btn')));
         await _pumpFrames(tester, count: 12);
-        expect(
-          find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
-          findsNothing,
-        );
+        expect(find.byKey(const Key('queue_more_btn')), findsOneWidget);
         expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
         expect(
           find.byKey(const Key('lyrics_transliteration_btn')),
@@ -3825,10 +3832,7 @@ void main() {
         );
         final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
         expect(translit.right, lessThanOrEqualTo(more.left + 1));
-        expect(
-          find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
-          findsNothing,
-        );
+        expect(find.byKey(const Key('queue_more_btn')), findsNothing);
 
         // シートとプレイヤーを閉じると下部ミニプレイヤーは高評価 → 再生。
         // 次へは無い
@@ -3854,7 +3858,7 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
-    testWidgets('ログイン済みではキュー／おすすめヘッダーにプレイリスト追加が出る', (tester) async {
+    testWidgets('キュー／おすすめヘッダーに統一メニューの…が出る', (tester) async {
       setViewport(tester, const Size(390, 844));
       await tester.pumpWidget(
         _buildTestApp(
@@ -3872,24 +3876,18 @@ void main() {
       await _pumpFrames(tester);
       await openPlayer(tester);
 
-      // キュー: プレイリスト追加が出て、歌詞用ボタンは出ない。
+      // キュー: …が出て、歌詞用ボタンは出ない。
       await tester.tap(find.byKey(const Key('player_queue_btn')));
       await _pumpFrames(tester, count: 12);
-      expect(
-        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('queue_more_btn')), findsOneWidget);
       expect(find.byKey(const Key('lyrics_transliteration_btn')), findsNothing);
       expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
 
-      // おすすめでも同じくプレイリスト追加が出る。
+      // おすすめでも同じく…が出る。
       await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
       await _pumpFrames(tester, count: 12);
       expect(find.text('関連ピックアップ'), findsOneWidget);
-      expect(
-        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('queue_more_btn')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -4587,6 +4585,15 @@ void main() {
       // …シートから歌詞同期・表示設定へ。
       await tester.tap(find.byKey(const Key('player_more_btn')));
       await _pumpFrames(tester, count: 8);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('player_more_lyrics_settings')),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('player_more_sheet')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await _pumpFrames(tester, count: 4);
       await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
       await _pumpFrames(tester, count: 8);
       expect(find.byKey(const Key('player_more_sheet')), findsNothing);

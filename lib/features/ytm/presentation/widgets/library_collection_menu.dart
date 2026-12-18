@@ -496,7 +496,8 @@ _buildItems(
 }
 
 /// 案内を出す（null なら今の案内を消す）。画面が閉じた後は何もしない。
-typedef _Notify = void Function(String? text);
+typedef YtmLibraryNotify = void Function(String? text);
+typedef _Notify = YtmLibraryNotify;
 
 /// まとまりの全曲を、続きを最後まで読んで返す。失敗したら null。
 /// 打ち切りがあった（続きの取得に失敗・上限）ときは `isTruncated` が true。
@@ -671,7 +672,7 @@ Future<void> _runAction(
       notify('「${target.title}」のダウンロードを削除しました');
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
-      await _setInLibrary(
+      await setYtmCollectionInLibrary(
         container,
         notify,
         target,
@@ -781,9 +782,9 @@ Future<bool?> _confirmDeleteDownload(
 }
 
 /// ライブラリに保存・削除する。アルバムは見出しの `audioPlaylistId` を使う。
-Future<void> _setInLibrary(
+Future<void> setYtmCollectionInLibrary(
   ProviderContainer container,
-  _Notify notify,
+  YtmLibraryNotify notify,
   LibraryCollectionTarget target, {
   required bool saved,
 }) async {

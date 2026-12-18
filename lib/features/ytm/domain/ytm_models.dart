@@ -734,3 +734,11 @@ class YtmArtistPage {
     );
   }
 }
+
+/// 曲のクレジット1件（役割と名前の一覧）。
+class YtmSongCredit {
+  const YtmSongCredit({required this.role, required this.names});
+
+  final String role;
+  final List<String> names;
+}

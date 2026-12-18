@@ -25,7 +25,11 @@ import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
 import '../../../translation/domain/translation_models.dart';
+import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
+import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../../ytm/presentation/widgets/library_collection_menu.dart';
+import '../../../ytm/presentation/widgets/ytm_track_navigation.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../../ytm/presentation/widgets/ytm_playlist_actions.dart';
 import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
@@ -638,9 +642,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   /// ヘッダー右側のボタン。ページごとに切り替える。
   ///
-  /// キュー／おすすめは「プレイリストに追加」（編集可能で現在の曲が
-  /// ある場合のみ）。歌詞は左からローマ字切り替え → …ボタンで、
-  /// 歌詞が無い／取得中でも両方出す。
+  /// キュー／おすすめは…ボタン（統一メニュー）。歌詞は左から
+  /// ローマ字切り替え → …ボタンで、歌詞が無い／取得中でも両方出す。
+  /// …はどの入口でも同じ統一メニューを開く。
   List<Widget> _buildDrawerHeaderActions(
     BuildContext context,
     PlayerQueueState playerState,
@@ -672,7 +676,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           tooltip: context.l10n.playerMoreActions,
           constraints: const BoxConstraints.tightFor(width: 40, height: 40),
           padding: EdgeInsets.zero,
-          onPressed: () => unawaited(_showLyricsMoreSheet(context, track)),
+          onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
           icon: Icon(
             Icons.more_vert_rounded,
             color: Colors.white.withValues(alpha: 0.88),
@@ -680,23 +684,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ),
       ];
     }
-    if (canEditYtmPlaylists(ref) && track.videoId.isNotEmpty) {
-      return [
-        IconButton(
-          key: const Key('queue_sheet_add_to_playlist_btn'),
-          tooltip: context.l10n.menuAddToPlaylist,
-          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-          padding: EdgeInsets.zero,
-          onPressed: () =>
-              unawaited(showAddToPlaylistSheet(context, ref, track)),
-          icon: Icon(
-            Icons.playlist_add_rounded,
-            color: Colors.white.withValues(alpha: 0.88),
-          ),
+    return [
+      IconButton(
+        key: const Key('queue_more_btn'),
+        tooltip: context.l10n.playerMoreActions,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        padding: EdgeInsets.zero,
+        onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
+        icon: Icon(
+          Icons.more_vert_rounded,
+          color: Colors.white.withValues(alpha: 0.88),
         ),
-      ];
-    }
-    return const [];
+      ),
+    ];
   }
 
   /// 歌詞（0）・キュー（1）・おすすめ（2）の 3 ページ。
@@ -1004,6 +1004,22 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 12),
+                      ListTile(
+                        key: const Key('lyrics_settings_provider_selection'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.subtitles_rounded),
+                        title: Text(context.l10n.menuProviderSelection),
+                        subtitle: Text(
+                          outcome == null
+                              ? context.l10n.playerLyricsSourceNone
+                              : outcome.document.source.displayName,
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => unawaited(
+                          _showLyricsProviderSelectionSheet(context),
+                        ),
+                      ),
+                      const Divider(height: 22, color: Colors.white12),
                       Center(
                         child: Text(
                           '${settings.offsetMs >= 0 ? '+' : ''}${settings.offsetMs} ms',
@@ -2354,31 +2370,381 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// 右上の「…」から開くシート。歌詞同期・表示設定と再生速度への入口。
-  /// 項目を選ぶとシートを閉じてから次のシートを開く（重なりを作らない）。
+  /// 「…」から開く統一メニュー。メインプレイヤー・歌詞・キュー／
+  /// おすすめのどの入口でも同じ内容・同じ並びで出す。
+  ///
+  /// シート表示中に曲が変わったら対象も現在の曲へ追従させる
+  /// （見出しは開いた時点のまま）。切り替え系はシートを開いたまま
+  /// 即時反映し、遷移系はシートを閉じてから実行する。
   Future<void> _showPlayerMoreSheet(BuildContext context, YtmTrack track) {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void notify(String? text) {
+      if (text == null) return;
+      if (messenger?.mounted ?? false) {
+        messenger!.showSnackBar(SnackBar(content: Text(text)));
+      }
+    }
+
+    YtmTrack targetOf(WidgetRef sheetRef) =>
+        sheetRef.watch(playerControllerProvider).currentTrack ?? track;
+
     return showPlayerMoreSheet(
       context,
       title: track.title,
       subtitle: track.artist,
       artworkUrl: track.artworkUrl,
-      itemsBuilder: (sheetContext, sheetRef) => [
-        PlayerMoreSheetItem(
-          key: const Key('player_more_lyrics_settings'),
-          icon: Icons.tune_rounded,
-          label: sheetContext.l10n.playerMoreLyricsSettings,
-          onTap: () => _showOffsetSheet(context),
-        ),
-        PlayerMoreSheetItem(
-          key: const Key('player_more_playback_speed'),
-          icon: Icons.speed_rounded,
-          label: sheetContext.l10n.settingsPlaybackSpeedTitle,
-          trailingText: formatPlaybackSpeed(
-            sheetRef.watch(playbackSpeedProvider),
+      quickActionsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final target = targetOf(sheetRef);
+        final controller = sheetRef.read(playerControllerProvider.notifier);
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_play_next'),
+            icon: Icons.skip_next_rounded,
+            label: l10n.menuPlayNext,
+            onTap: () => controller.enqueueNext(target),
           ),
-          onTap: () => showPlaybackSpeedSheet(context),
-        ),
-      ],
+          if (canEditYtmPlaylists(sheetRef))
+            PlayerMoreSheetItem(
+              key: const Key('player_menu_add_to_playlist'),
+              icon: Icons.playlist_add_rounded,
+              label: l10n.menuAddToPlaylist,
+              onTap: () =>
+                  unawaited(showAddToPlaylistSheet(context, ref, target)),
+            ),
+          if (!kIsWeb)
+            PlayerMoreSheetItem(
+              key: const Key('player_menu_share'),
+              icon: Icons.share_rounded,
+              label: l10n.commonShare,
+              onTap: () => unawaited(
+                container.read(ytmShareProvider)(
+                  ytmTrackShareUrl(target.videoId),
+                ),
+              ),
+            ),
+        ];
+      },
+      headerActionsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final playerState = sheetRef.watch(playerControllerProvider);
+        final target = playerState.currentTrack ?? track;
+        final liked = playerState.likedVideoIds.contains(target.videoId);
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_like'),
+            icon: liked
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: liked ? l10n.menuUnlike : l10n.menuLike,
+            iconColor: liked ? const Color(0xFFFF2D55) : null,
+            closeOnTap: false,
+            onTap: () => unawaited(
+              sheetRef
+                  .read(playerControllerProvider.notifier)
+                  .toggleLike(target),
+            ),
+          ),
+        ];
+      },
+      itemsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final playerState = sheetRef.watch(playerControllerProvider);
+        final target = playerState.currentTrack ?? track;
+        final settings = sheetRef.watch(lyricsSettingsProvider);
+        final controller = sheetRef.read(playerControllerProvider.notifier);
+        final settingsNotifier = sheetRef.read(lyricsSettingsProvider.notifier);
+        final isDownloaded = sheetRef.watch(
+          downloadControllerProvider.select(
+            (s) => s.isDownloaded(target.videoId),
+          ),
+        );
+        final downloadTask = sheetRef.watch(
+          downloadControllerProvider.select((s) => s.taskFor(target.videoId)),
+        );
+        final isDownloading =
+            downloadTask != null &&
+            (downloadTask.status == DownloadTaskStatus.queued ||
+                downloadTask.status == DownloadTaskStatus.downloading);
+        final albumBrowseId = target.albumBrowseId;
+        final libraryShelves =
+            sheetRef.watch(ytmAccountLibraryProvider).asData?.value ??
+            const <YtmShelf>[];
+        final albumInLibrary =
+            albumBrowseId != null &&
+            libraryShelves.any(
+              (shelf) =>
+                  shelf.items.any((item) => item.browseId == albumBrowseId),
+            );
+        sheetRef.watch(ytmQuickAccessPinsProvider);
+        final isPinned = sheetRef
+            .read(ytmQuickAccessPinsProvider.notifier)
+            .isPinned(target);
+        final sleepTrailing = playerState.sleepTimerAtTrackEnd
+            ? l10n.menuSleepTimerEndOfTrack
+            : playerState.sleepTimerEndsAt == null
+            ? null
+            : _sleepTimerRemainingLabel(playerState.sleepTimerEndsAt!);
+
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_mix'),
+            icon: Icons.radio_rounded,
+            label: l10n.menuStartMix,
+            onTap: () =>
+                unawaited(startYtmTrackMix(container, messenger, target)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_add_to_queue'),
+            icon: Icons.queue_music_rounded,
+            label: l10n.menuAddToQueue,
+            onTap: () => controller.addToQueue(target),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_more_playback_speed'),
+            icon: Icons.speed_rounded,
+            label: l10n.settingsPlaybackSpeedTitle,
+            trailingText: formatPlaybackSpeed(
+              sheetRef.watch(playbackSpeedProvider),
+            ),
+            onTap: () => showPlaybackSpeedSheet(context),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_translation'),
+            icon: Icons.translate_rounded,
+            label: l10n.playerLyricsTranslation,
+            toggleValue: settings.showTranslation,
+            closeOnTap: false,
+            onTap: () {
+              settingsNotifier.toggleTranslation();
+              unawaited(controller.refreshCurrentLyricsEnhancement());
+            },
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_low_power'),
+            icon: Icons.eco_rounded,
+            label: l10n.playerLyricsLowPower,
+            toggleValue: settings.lowPowerMode,
+            closeOnTap: false,
+            onTap: settingsNotifier.toggleLowPowerMode,
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_retry'),
+            icon: Icons.refresh_rounded,
+            label: l10n.playerLyricsRetry,
+            enabled: !playerState.isLoadingLyrics,
+            closeOnTap: false,
+            onTap: () => unawaited(controller.retryCurrentLyrics()),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_library_save'),
+            icon: albumInLibrary
+                ? Icons.library_add_check_rounded
+                : Icons.library_add_outlined,
+            label: albumInLibrary ? l10n.menuSaved : l10n.menuSaveToLibrary,
+            subtitle: target.album,
+            selected: albumInLibrary,
+            enabled: albumBrowseId != null && canEditYtmPlaylists(sheetRef),
+            closeOnTap: false,
+            onTap: () => unawaited(
+              setYtmCollectionInLibrary(
+                container,
+                notify,
+                LibraryCollectionTarget(
+                  kind: LibraryCollectionKind.album,
+                  title: target.album ?? target.title,
+                  browseId: albumBrowseId ?? '',
+                  subtitle: target.artist,
+                  artworkUrl: target.artworkUrl,
+                  inLibrary: albumInLibrary,
+                ),
+                saved: !albumInLibrary,
+              ),
+            ),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_more_download'),
+            icon: isDownloaded
+                ? Icons.download_done_rounded
+                : Icons.download_rounded,
+            label: isDownloaded
+                ? l10n.menuRemoveDownload
+                : isDownloading
+                ? l10n.menuCancelDownload
+                : l10n.menuDownload,
+            trailingText: isDownloading && downloadTask.progress > 0.02
+                ? '${(downloadTask.progress * 100).round()}%'
+                : null,
+            selected: isDownloaded,
+            enabled: target.isPlayable,
+            closeOnTap: false,
+            onTap: () => _toggleDownload(
+              target,
+              isDownloaded: isDownloaded,
+              isDownloading: isDownloading,
+            ),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_go_album'),
+            icon: Icons.album_rounded,
+            label: l10n.menuGoToAlbum,
+            onTap: () => unawaited(goToTrackAlbum(context, ref, target)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_go_artist'),
+            icon: Icons.person_rounded,
+            label: l10n.menuGoToArtist,
+            onTap: () => unawaited(goToTrackArtist(context, ref, target)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_more_lyrics_settings'),
+            icon: Icons.tune_rounded,
+            label: l10n.menuLyricsSettings,
+            onTap: () => _showOffsetSheet(context),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_credits'),
+            icon: Icons.info_outline_rounded,
+            label: l10n.menuCredits,
+            onTap: () => unawaited(_showCreditsSheet(context, target)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_pin'),
+            icon: isPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+            label: isPinned ? l10n.menuUnpin : l10n.menuPinQuickAccess,
+            selected: isPinned,
+            closeOnTap: false,
+            onTap: () => unawaited(
+              sheetRef
+                  .read(ytmQuickAccessPinsProvider.notifier)
+                  .togglePin(target)
+                  .then((nowPinned) {
+                    if (nowPinned == isPinned) {
+                      notify('クイックアクセスへの固定の同期に失敗しました');
+                    }
+                  }),
+            ),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_close_queue'),
+            icon: Icons.playlist_remove_rounded,
+            label: l10n.menuCloseQueue,
+            onTap: () {
+              _closeDrawer();
+              unawaited(controller.clearQueueAndStop());
+              ref.read(playerOverlayControllerProvider).collapse();
+            },
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('player_menu_sleep_timer'),
+            icon: Icons.bedtime_outlined,
+            label: l10n.menuSleepTimer,
+            trailingText: sleepTrailing,
+            selected: playerState.hasSleepTimer,
+            onTap: () => unawaited(_showSleepTimerSheet(context)),
+          ),
+        ];
+      },
+    );
+  }
+
+  String _sleepTimerRemainingLabel(DateTime endsAt) {
+    final remaining = endsAt.difference(DateTime.now());
+    if (remaining.inMinutes >= 1) return '残り${remaining.inMinutes}分';
+    final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
+    return '残り$seconds秒';
+  }
+
+  /// スリープタイマーの選択シート。
+  Future<void> _showSleepTimerSheet(BuildContext context) {
+    final controller = ref.read(playerControllerProvider.notifier);
+    return showPlayerMoreSheet(
+      context,
+      title: context.l10n.menuSleepTimer,
+      itemsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final playerState = sheetRef.watch(playerControllerProvider);
+        return [
+          for (final minutes in const [5, 10, 15, 30, 60])
+            PlayerMoreSheetItem(
+              key: Key('sleep_timer_$minutes'),
+              icon: Icons.timer_outlined,
+              label: '$minutes分',
+              onTap: () => controller.setSleepTimer(Duration(minutes: minutes)),
+            ),
+          PlayerMoreSheetItem(
+            key: const Key('sleep_timer_end_of_track'),
+            icon: Icons.skip_next_outlined,
+            label: l10n.menuSleepTimerEndOfTrack,
+            selected: playerState.sleepTimerAtTrackEnd,
+            onTap: controller.setSleepTimerAtTrackEnd,
+          ),
+          if (playerState.hasSleepTimer)
+            PlayerMoreSheetItem(
+              key: const Key('sleep_timer_off'),
+              icon: Icons.timer_off_outlined,
+              label: l10n.menuSleepTimerOff,
+              onTap: controller.clearSleepTimer,
+            ),
+        ];
+      },
+    );
+  }
+
+  /// クレジット表示。取れる範囲で役割と名前を出し、取れない場合は
+  /// 曲・アーティスト・アルバムと取得できなかった旨を出す。
+  Future<void> _showCreditsSheet(BuildContext context, YtmTrack track) async {
+    final l10n = context.l10n;
+    List<YtmSongCredit> credits = const [];
+    final api = ref.read(ytmInnerTubeClientProvider);
+    if (api is YtmCreditsApi) {
+      try {
+        credits = await (api as YtmCreditsApi).fetchSongCredits(track.videoId);
+      } catch (e) {
+        DeviceLog.write('credits', 'fetch failed kind=${e.runtimeType}');
+      }
+    }
+    if (!context.mounted) return;
+    await showPlayerMoreSheet(
+      context,
+      title: l10n.menuCredits,
+      subtitle: track.title,
+      artworkUrl: track.artworkUrl,
+      itemsBuilder: (sheetContext, sheetRef) {
+        if (credits.isEmpty) {
+          return [
+            PlayerMoreSheetItem(
+              key: const Key('credits_unavailable'),
+              icon: Icons.info_outline_rounded,
+              label: l10n.menuCreditsUnavailable,
+              subtitle: [
+                track.title,
+                if (track.artist.isNotEmpty) track.artist,
+                if (track.album != null && track.album!.isNotEmpty)
+                  track.album!,
+              ].join(' • '),
+              enabled: false,
+              closeOnTap: false,
+            ),
+          ];
+        }
+        return [
+          for (var i = 0; i < credits.length; i++)
+            PlayerMoreSheetItem(
+              key: Key('credits_row_$i'),
+              icon: Icons.person_outline_rounded,
+              label: credits[i].role.isEmpty
+                  ? credits[i].names.join('\n')
+                  : credits[i].role,
+              subtitle: credits[i].role.isEmpty
+                  ? null
+                  : credits[i].names.join('\n'),
+              enabled: false,
+              closeOnTap: false,
+            ),
+        ];
+      },
     );
   }
 
@@ -3150,6 +3516,65 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  /// 歌詞提供元の選択（歌詞設定の中）。自動・各提供元・取得順序設定。
+  Future<void> _showLyricsProviderSelectionSheet(BuildContext context) {
+    return showPlayerMoreSheet(
+      context,
+      title: context.l10n.menuProviderSelection,
+      itemsBuilder: (sheetContext, sheetRef) {
+        final l10n = sheetContext.l10n;
+        final playerState = sheetRef.watch(playerControllerProvider);
+        final settings = sheetRef.watch(lyricsSettingsProvider);
+        final outcome = playerState.lyricsOutcome;
+        final doc =
+            (playerState.isLoadingLyrics ||
+                outcome == null ||
+                outcome.document.syncLevel == LyricsSyncLevel.none ||
+                outcome.document.lines.isEmpty)
+            ? null
+            : outcome.document;
+        final target = playerState.currentTrack;
+        final canSwitch =
+            doc != null &&
+            !playerState.isLoadingLyrics &&
+            doc.source != LyricsProviderType.sample &&
+            (target?.isPlayable ?? false);
+        final supported = supportedLyricsProviders();
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_settings_provider_auto'),
+            icon: Icons.auto_awesome_rounded,
+            label: l10n.playerLyricsProviderAuto,
+            enabled: canSwitch,
+            closeOnTap: false,
+            onTap: () => unawaited(_handleSelectLyricsProvider(null)),
+          ),
+          for (final provider in settings.providerOrder)
+            if (supported.contains(provider))
+              PlayerMoreSheetItem(
+                key: Key('lyrics_settings_provider_${provider.name}'),
+                icon: Icons.subtitles_rounded,
+                label: provider.displayName,
+                trailingText: settings.disabledProviders.contains(provider)
+                    ? l10n.playerLyricsProviderOff
+                    : null,
+                selected: doc?.source == provider,
+                enabled: canSwitch,
+                closeOnTap: false,
+                onTap: () => unawaited(_handleSelectLyricsProvider(provider)),
+              ),
+          PlayerMoreSheetItem(
+            key: const Key('lyrics_settings_provider_order'),
+            icon: Icons.tune_rounded,
+            label: l10n.playerLyricsProviderOrder,
+            onTap: () =>
+                showAccountSheet(context, openLyricsProviderOrder: true),
+          ),
+        ];
+      },
+    );
+  }
+
   Future<void> _handleSelectLyricsProvider(
     LyricsProviderType? providerType,
   ) async {
@@ -3165,222 +3590,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ),
       );
     }
-  }
-
-  /// 歌詞ページの…シート。旧・丸アイコン群の全機能をここへ集約する。
-  ///
-  /// 切り替え系（プロバイダ切替・投票・対訳・省電力・再取得・
-  /// ダウンロード・高評価）はシート内で閉じず、Consumer 購読で即時
-  /// 反映する。遷移系（プロバイダ順設定・歌詞同期・表示設定）は
-  /// シートを閉じてから開く。有効／無効の条件は旧ツールバーのまま。
-  Future<void> _showLyricsMoreSheet(BuildContext context, YtmTrack track) {
-    return showPlayerMoreSheet(
-      context,
-      title: track.title,
-      subtitle: track.artist,
-      artworkUrl: track.artworkUrl,
-      itemsBuilder: (sheetContext, sheetRef) {
-        final l10n = sheetContext.l10n;
-        final playerState = sheetRef.watch(playerControllerProvider);
-        // シート表示中に曲が変わったら、ダウンロード／高評価などの
-        // 対象も現在の曲へ追従させる（見出しは開いた時点のまま）。
-        final targetTrack = playerState.currentTrack ?? track;
-        final settings = sheetRef.watch(lyricsSettingsProvider);
-        final unisonState = sheetRef.watch(unisonCommunityProvider);
-        final controller = sheetRef.read(playerControllerProvider.notifier);
-        final settingsNotifier = sheetRef.read(lyricsSettingsProvider.notifier);
-        final outcome = playerState.lyricsOutcome;
-        final doc =
-            (playerState.isLoadingLyrics ||
-                outcome == null ||
-                outcome.document.syncLevel == LyricsSyncLevel.none ||
-                outcome.document.lines.isEmpty)
-            ? null
-            : outcome.document;
-        final unisonLyricsId = doc?.source == LyricsProviderType.unison
-            ? doc?.attribution?.unisonLyricsId
-            : null;
-        final voteState = unisonLyricsId != null
-            ? unisonState.voteStateFor(
-                unisonLyricsId,
-                attribution: doc?.attribution,
-              )
-            : null;
-        final hasVotes = doc != null && unisonLyricsId != null;
-        final canSwitchProvider =
-            doc != null &&
-            !playerState.isLoadingLyrics &&
-            doc.source != LyricsProviderType.sample &&
-            targetTrack.isPlayable;
-        final supported = supportedLyricsProviders();
-        final isDownloaded = sheetRef.watch(
-          downloadControllerProvider.select(
-            (s) => s.isDownloaded(targetTrack.videoId),
-          ),
-        );
-        final downloadTask = sheetRef.watch(
-          downloadControllerProvider.select(
-            (s) => s.taskFor(targetTrack.videoId),
-          ),
-        );
-        final isDownloading =
-            downloadTask != null &&
-            (downloadTask.status == DownloadTaskStatus.queued ||
-                downloadTask.status == DownloadTaskStatus.downloading);
-
-        return [
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_source'),
-            icon: doc?.syncLevel == LyricsSyncLevel.syllable
-                ? Icons.graphic_eq_rounded
-                : Icons.subtitles_rounded,
-            label: l10n.playerLyricsSource,
-            subtitle: doc == null
-                ? (playerState.isLoadingLyrics
-                      ? l10n.playerLyricsSourceLoading
-                      : l10n.playerLyricsSourceNone)
-                : '${doc.source.displayName}・${doc.syncLevel.label}',
-            // ソースは表示専用（押しても何も起きない項目にしない）。
-            enabled: false,
-            closeOnTap: false,
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_provider_auto'),
-            icon: Icons.auto_awesome_rounded,
-            label: l10n.playerLyricsProviderAuto,
-            enabled: canSwitchProvider,
-            closeOnTap: false,
-            onTap: () => unawaited(_handleSelectLyricsProvider(null)),
-          ),
-          for (final provider in settings.providerOrder)
-            if (supported.contains(provider))
-              PlayerMoreSheetItem(
-                key: Key('lyrics_more_provider_${provider.name}'),
-                icon: Icons.subtitles_rounded,
-                label: provider.displayName,
-                trailingText: settings.disabledProviders.contains(provider)
-                    ? l10n.playerLyricsProviderOff
-                    : null,
-                selected: doc?.source == provider,
-                enabled: canSwitchProvider,
-                closeOnTap: false,
-                onTap: () => unawaited(_handleSelectLyricsProvider(provider)),
-              ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_provider_order'),
-            icon: Icons.tune_rounded,
-            label: l10n.playerLyricsProviderOrder,
-            onTap: () =>
-                showAccountSheet(context, openLyricsProviderOrder: true),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_unison_upvote'),
-            icon: voteState?.userVote == 1
-                ? Icons.thumb_up_rounded
-                : Icons.thumb_up_outlined,
-            label: voteState?.userVote == 1
-                ? l10n.playerLyricsVoteUpCancel
-                : l10n.playerLyricsVoteUp,
-            selected: voteState?.userVote == 1,
-            enabled: hasVotes && voteState?.isSubmitting != true,
-            closeOnTap: false,
-            onTap: () => unawaited(
-              _handleUnisonVote(
-                lyricsId: unisonLyricsId!,
-                vote: 1,
-                attribution: doc?.attribution,
-              ),
-            ),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_unison_downvote'),
-            icon: voteState?.userVote == -1
-                ? Icons.thumb_down_rounded
-                : Icons.thumb_down_outlined,
-            label: voteState?.userVote == -1
-                ? l10n.playerLyricsVoteDownCancel
-                : l10n.playerLyricsVoteDown,
-            selected: voteState?.userVote == -1,
-            enabled: hasVotes && voteState?.isSubmitting != true,
-            closeOnTap: false,
-            onTap: () => unawaited(
-              _handleUnisonVote(
-                lyricsId: unisonLyricsId!,
-                vote: -1,
-                attribution: doc?.attribution,
-              ),
-            ),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_translation'),
-            icon: Icons.translate_rounded,
-            label: l10n.playerLyricsTranslation,
-            toggleValue: settings.showTranslation,
-            enabled: doc != null,
-            closeOnTap: false,
-            onTap: () {
-              settingsNotifier.toggleTranslation();
-              unawaited(controller.refreshCurrentLyricsEnhancement());
-            },
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_low_power'),
-            icon: Icons.eco_rounded,
-            label: l10n.playerLyricsLowPower,
-            toggleValue: settings.lowPowerMode,
-            enabled: doc != null,
-            closeOnTap: false,
-            onTap: settingsNotifier.toggleLowPowerMode,
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_retry'),
-            icon: Icons.refresh_rounded,
-            label: l10n.playerLyricsRetry,
-            enabled: doc != null && !playerState.isLoadingLyrics,
-            closeOnTap: false,
-            onTap: () => unawaited(controller.retryCurrentLyrics()),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_download'),
-            icon: isDownloaded
-                ? Icons.download_done_rounded
-                : Icons.download_rounded,
-            label: isDownloaded
-                ? l10n.menuRemoveDownload
-                : isDownloading
-                ? l10n.menuCancelDownload
-                : l10n.menuDownload,
-            trailingText: isDownloading && downloadTask.progress > 0.02
-                ? '${(downloadTask.progress * 100).round()}%'
-                : null,
-            selected: isDownloaded,
-            enabled: targetTrack.isPlayable,
-            closeOnTap: false,
-            onTap: () => _toggleDownload(
-              targetTrack,
-              isDownloaded: isDownloaded,
-              isDownloading: isDownloading,
-            ),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_like'),
-            icon: playerState.isCurrentLiked
-                ? Icons.favorite_rounded
-                : Icons.favorite_border_rounded,
-            label: playerState.isCurrentLiked ? l10n.menuUnlike : l10n.menuLike,
-            selected: playerState.isCurrentLiked,
-            closeOnTap: false,
-            onTap: () => unawaited(controller.toggleLike(targetTrack)),
-          ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_lyrics_settings'),
-            icon: Icons.tune_rounded,
-            label: l10n.playerMoreLyricsSettings,
-            onTap: () => _showOffsetSheet(context),
-          ),
-        ];
-      },
-    );
   }
 
   /// 下部の歌詞／キュー／おすすめ。シート内タブと同じ状態を持ち、

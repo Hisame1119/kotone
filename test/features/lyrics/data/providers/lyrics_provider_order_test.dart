@@ -357,28 +357,16 @@ void main() {
         LyricsProviderType.unison,
       );
 
-      // …シートを開くとソース表示とプロバイダ切替が並ぶ
+      // …シート（統一メニュー）には提供元選択は無く、歌詞設定の中にある
       await tester.tap(find.byKey(const Key('lyrics_more_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-
-      expect(find.byKey(const Key('lyrics_more_source')), findsOneWidget);
       expect(
-        find.byKey(const Key('lyrics_more_provider_auto')),
-        findsOneWidget,
+        find.byKey(const Key('lyrics_settings_provider_auto')),
+        findsNothing,
       );
-      expect(
-        find.byKey(const Key('lyrics_more_provider_lrchub')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const Key('lyrics_more_provider_order')),
-        findsOneWidget,
-      );
-
-      // LRCHub を選んで切り替え（シートは開いたまま）
       await tester.scrollUntilVisible(
-        find.byKey(const Key('lyrics_more_provider_lrchub')),
+        find.byKey(const Key('player_more_lyrics_settings')),
         120,
         scrollable: find.descendant(
           of: find.byKey(const Key('player_more_sheet')),
@@ -386,7 +374,47 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(find.byKey(const Key('lyrics_more_provider_lrchub')));
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('lyrics_settings_provider_selection')),
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(
+        find.byKey(const Key('lyrics_settings_provider_selection')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(
+        find.byKey(const Key('lyrics_settings_provider_auto')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('lyrics_settings_provider_lrchub')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('lyrics_settings_provider_order')),
+        findsOneWidget,
+      );
+
+      // LRCHub を選んで切り替え（シートは開いたまま）
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('lyrics_settings_provider_lrchub')),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('player_more_sheet')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(
+        find.byKey(const Key('lyrics_settings_provider_lrchub')),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 

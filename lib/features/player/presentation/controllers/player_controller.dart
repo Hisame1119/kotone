@@ -83,6 +83,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool _isPlayingOfflineTrack = false;
   bool _recoveringStream = false;
   Timer? _playbackStartWatchdog;
+  Timer? _sleepTimer;
 
   /// 曲の終わりの見張り（iOS は終わり際へシークすると終了の合図を出さず、
   /// 再生中のまま止まることがあるため）。
@@ -371,6 +372,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _autoplayToken = null;
     _autoplayInFlight = null;
     _endHistorySession();
+    _sleepTimer?.cancel();
     _playbackStartWatchdog?.cancel();
     _stopEndWatch();
     _activeCancelToken?.cancel('disposed');
@@ -825,6 +827,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> skipToNext({bool fromCompletion = false}) async {
+    if (!fromCompletion) clearSleepTimer();
     if (state.queue.isEmpty) return;
 
     if (fromCompletion && state.repeatMode == PlayerRepeatMode.one) {
@@ -1038,6 +1041,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> skipToPrevious() async {
+    clearSleepTimer();
     if (state.queue.isEmpty) return;
 
     final currentPos = _currentPositionForSkipMs();
@@ -1116,6 +1120,74 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   void cycleRepeatMode() {
     state = state.copyWith(repeatMode: state.repeatMode.next());
+  }
+
+  /// スリープタイマーを時間指定で設定する（再選択で上書き）。
+  /// 発火時は一時停止し、キューや再生位置は保持する。
+  void setSleepTimer(Duration duration) {
+    _sleepTimer?.cancel();
+    final endsAt = clock().add(duration);
+    state = state.copyWith(
+      sleepTimerEndsAt: endsAt,
+      sleepTimerAtTrackEnd: false,
+    );
+    _sleepTimer = Timer(duration, () {
+      if (!ref.mounted) return;
+      clearSleepTimer();
+      unawaited(_backend.pause());
+      state = state.copyWith(status: PlayerPlaybackStatus.paused);
+    });
+  }
+
+  /// スリープタイマーを「この曲の終了時」に設定する。
+  void setSleepTimerAtTrackEnd() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    state = state.copyWith(
+      clearSleepTimerEndsAt: true,
+      sleepTimerAtTrackEnd: true,
+    );
+  }
+
+  void clearSleepTimer() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    if (state.hasSleepTimer) {
+      state = state.copyWith(
+        clearSleepTimerEndsAt: true,
+        sleepTimerAtTrackEnd: false,
+      );
+    }
+  }
+
+  /// 次に再生する内容と現在再生中のすべてをクリアする（キューを閉じる）。
+  Future<void> clearQueueAndStop() async {
+    clearSleepTimer();
+    _stopEndWatch();
+    _endHistorySession();
+    _playbackGeneration++;
+    _activeCancelToken?.cancel('queue cleared');
+    _suppressBackendEvents = true;
+    _awaitingInitialPlayback = false;
+    _unshuffledQueue = null;
+    _autoplayGeneration++;
+    _autoplayToken?.cancel('queue cleared');
+    state = state.copyWith(
+      queue: const [],
+      currentIndex: -1,
+      autoplayTracks: const [],
+      relatedShelves: const [],
+      isLoadingRelated: false,
+      status: PlayerPlaybackStatus.idle,
+      isLoadingStream: false,
+      positionMs: 0,
+      durationMs: 0,
+      clearLyricsOutcome: true,
+      isLoadingLyrics: false,
+    );
+    ref.read(playerPositionNotifierProvider).value = 0;
+    await _backend.stop();
+    _suppressBackendEvents = false;
   }
 
   Future<void> toggleLike(YtmTrack track) async {
@@ -1844,6 +1916,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           : (duration > 0 ? duration : null),
     );
     DeviceLog.write('player', 'track completed source=$source');
+    if (state.sleepTimerAtTrackEnd) {
+      clearSleepTimer();
+      unawaited(_backend.pause());
+      state = state.copyWith(status: PlayerPlaybackStatus.paused);
+      return;
+    }
     unawaited(_handleTrackCompleted());
   }
 
