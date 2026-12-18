@@ -329,6 +329,22 @@ class _WidgetTestLyricsProvider implements LyricsProvider {
   }
 }
 
+class _PendingLyricsProvider implements LyricsProvider {
+  final Completer<LyricsDocument?> completer = Completer<LyricsDocument?>();
+
+  @override
+  LyricsProviderType get type => LyricsProviderType.unison;
+
+  @override
+  String get displayName => 'Unison';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) => completer.future;
+}
+
 class _NoOpWidgetTranslationService extends LyricsTranslationService {
   _NoOpWidgetTranslationService() : super(dio: Dio());
 
@@ -2452,6 +2468,69 @@ void main() {
       expect(find.byKey(const Key('mini_player_resume')), findsNothing);
       expect(find.byKey(const Key('mini_player_active')), findsNothing);
     });
+    testWidgets('候補表示時は高評価が無効で、コンパクトでも高評価→再生の2つが出る', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([
+          _WidgetTestYtmClient._song2.toJson(),
+        ]),
+      });
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('mini_player_resume')), findsOneWidget);
+
+      void expectLikeDisabledThenPlay() {
+        final like = tester.widget<IconButton>(
+          find.byKey(const Key('mini_player_like_btn')),
+        );
+        final play = tester.widget<IconButton>(
+          find.byKey(const Key('mini_player_play_btn')),
+        );
+        // 候補表示時は高評価状態を判定できないため無効、再生は有効。
+        expect(like.onPressed, isNull);
+        expect(play.onPressed, isNotNull);
+        final likeRect = tester.getRect(
+          find.byKey(const Key('mini_player_like_btn')),
+        );
+        final playRect = tester.getRect(
+          find.byKey(const Key('mini_player_play_btn')),
+        );
+        expect(likeRect.right, lessThanOrEqualTo(playRect.left + 1));
+        expect(
+          find.descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.byIcon(Icons.skip_next_rounded),
+          ),
+          findsNothing,
+        );
+      }
+
+      expectLikeDisabledThenPlay();
+
+      // アルバム画面（サブ画面）ではコンパクト表示になるが、
+      // 高評価→再生の2ボタンはそのまま出る。
+      await tester.scrollUntilVisible(
+        find.text('Neon Album'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.text('Neon Album'));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byType(YtmCollectionScreen), findsOneWidget);
+      expect(find.byKey(const Key('mini_player_resume')), findsOneWidget);
+      expect(
+        tester.widget<MiniPlayer>(find.byType(MiniPlayer)).compact,
+        isTrue,
+      );
+      expectLikeDisabledThenPlay();
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets(
@@ -3725,6 +3804,79 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+    testWidgets('ログイン済みではキュー／おすすめヘッダーにプレイリスト追加が出る', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: _MemoryAuthCredentialStore(
+            YtmAuthCredentials(
+              rawCookie: 'SAPISID=wt',
+              sapisid: 'wt',
+              savedAt: DateTime.utc(2026, 12, 15),
+            ),
+          ),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // キュー: プレイリスト追加が出て、歌詞用ボタンは出ない。
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(
+        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('lyrics_transliteration_btn')), findsNothing);
+      expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
+
+      // おすすめでも同じくプレイリスト追加が出る。
+      await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.text('関連ピックアップ'), findsOneWidget);
+      expect(
+        find.byKey(const Key('queue_sheet_add_to_playlist_btn')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('歌詞取得中／歌詞なしでもヘッダーにローマ字→…が両方出る', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final lyricsProvider = _PendingLyricsProvider();
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), lyricsProvider: lyricsProvider),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 12);
+
+      void expectTransliterationThenMore() {
+        final translit = tester.getRect(
+          find.byKey(const Key('lyrics_transliteration_btn')),
+        );
+        final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
+        expect(translit.right, lessThanOrEqualTo(more.left + 1));
+      }
+
+      // 取得中でも両方出る。
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      expect(container.read(playerControllerProvider).isLoadingLyrics, isTrue);
+      expectTransliterationThenMore();
+
+      // 歌詞なしで確定しても両方出たまま。
+      lyricsProvider.completer.complete(null);
+      await _pumpFrames(tester, count: 12);
+      expect(container.read(playerControllerProvider).isLoadingLyrics, isFalse);
+      expect(find.byType(LyricsView), findsNothing);
+      expectTransliterationThenMore();
+      expect(tester.takeException(), isNull);
+    });
   });
   group('Landscape layout phase 3', () {
     void setViewport(

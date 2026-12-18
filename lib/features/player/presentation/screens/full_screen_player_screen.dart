@@ -3133,6 +3133,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       itemsBuilder: (sheetContext, sheetRef) {
         final l10n = sheetContext.l10n;
         final playerState = sheetRef.watch(playerControllerProvider);
+        // シート表示中に曲が変わったら、ダウンロード／高評価などの
+        // 対象も現在の曲へ追従させる（見出しは開いた時点のまま）。
+        final targetTrack = playerState.currentTrack ?? track;
         final settings = sheetRef.watch(lyricsSettingsProvider);
         final unisonState = sheetRef.watch(unisonCommunityProvider);
         final controller = sheetRef.read(playerControllerProvider.notifier);
@@ -3159,15 +3162,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             doc != null &&
             !playerState.isLoadingLyrics &&
             doc.source != LyricsProviderType.sample &&
-            track.isPlayable;
+            targetTrack.isPlayable;
         final supported = supportedLyricsProviders();
         final isDownloaded = sheetRef.watch(
           downloadControllerProvider.select(
-            (s) => s.isDownloaded(track.videoId),
+            (s) => s.isDownloaded(targetTrack.videoId),
           ),
         );
         final downloadTask = sheetRef.watch(
-          downloadControllerProvider.select((s) => s.taskFor(track.videoId)),
+          downloadControllerProvider.select(
+            (s) => s.taskFor(targetTrack.videoId),
+          ),
         );
         final isDownloading =
             downloadTask != null &&
@@ -3186,7 +3191,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ? l10n.playerLyricsSourceLoading
                       : l10n.playerLyricsSourceNone)
                 : '${doc.source.displayName}・${doc.syncLevel.label}',
-            enabled: doc != null,
+            // ソースは表示専用（押しても何も起きない項目にしない）。
+            enabled: false,
             closeOnTap: false,
           ),
           PlayerMoreSheetItem(
@@ -3299,10 +3305,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ? '${(downloadTask.progress * 100).round()}%'
                 : null,
             selected: isDownloaded,
-            enabled: track.isPlayable,
+            enabled: targetTrack.isPlayable,
             closeOnTap: false,
             onTap: () => _toggleDownload(
-              track,
+              targetTrack,
               isDownloaded: isDownloaded,
               isDownloading: isDownloading,
             ),
@@ -3315,7 +3321,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             label: playerState.isCurrentLiked ? l10n.menuUnlike : l10n.menuLike,
             selected: playerState.isCurrentLiked,
             closeOnTap: false,
-            onTap: () => unawaited(controller.toggleLike(track)),
+            onTap: () => unawaited(controller.toggleLike(targetTrack)),
           ),
           PlayerMoreSheetItem(
             key: const Key('lyrics_more_lyrics_settings'),
@@ -4168,11 +4174,6 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
   final double timeLabelsHeightFactor;
   final double barRadius;
 
-  double _ratioFromDx(double dx, double width) {
-    if (width <= 0) return 0.0;
-    return (dx / width).clamp(0.0, 1.0);
-  }
-
   @override
   Widget build(BuildContext context) {
     final trackHeight = isScrubbing ? 10.0 : 5.5;
@@ -4192,18 +4193,37 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: enabled
-                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubStart(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onTapUp: enabled
-                  ? (d) => onScrubEnd(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubEnd(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onTapCancel: enabled ? onScrubCancel : null,
               onHorizontalDragStart: enabled
-                  ? (d) => onScrubStart(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubStart(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onHorizontalDragUpdate: enabled
-                  ? (d) =>
-                        onScrubUpdate(_ratioFromDx(d.localPosition.dx, width))
+                  ? (d) => onScrubUpdate(
+                      scrubRatioForLocalX(
+                        localX: d.localPosition.dx,
+                        width: width,
+                      ),
+                    )
                   : null,
               onHorizontalDragEnd: enabled ? (_) => onScrubEnd(progress) : null,
               onHorizontalDragCancel: enabled ? onScrubCancel : null,
