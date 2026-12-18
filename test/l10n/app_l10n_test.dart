@@ -126,34 +126,44 @@ void main() {
   });
 
   group('言語切替 UI と狭幅英語オーバーフロー回帰', () {
-    testWidgets('一般・連携設定から再起動なしで日本語と英語を即時切替できる', (tester) async {
+    testWidgets('一般設定から再起動なしで日本語と英語を即時切替できる', (tester) async {
       tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
       tester.platformDispatcher.localesTestValue = const [Locale('ja', 'JP')];
       addTearDown(tester.platformDispatcher.clearLocaleTestValue);
       addTearDown(tester.platformDispatcher.clearLocalesTestValue);
 
       await tester.pumpWidget(
-        _localizedApp(home: const Scaffold(body: UnisonSettingsPage())),
+        _localizedApp(home: const Scaffold(body: GeneralSettingsPage())),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('一般・連携'), findsOneWidget);
+      expect(find.text('一般'), findsOneWidget);
       expect(find.text('表示言語'), findsOneWidget);
       expect(find.text('設定をエクスポート'), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings_app_locale_en')));
       await tester.pumpAndSettle();
 
-      expect(find.text('General & Connections'), findsOneWidget);
+      // 選択ページ自体も英語表示に追従する
       expect(find.text('Language'), findsOneWidget);
-      expect(find.text('Export settings'), findsOneWidget);
-
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(AppLocaleNotifier.prefKey), 'en');
 
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await tester.pumpAndSettle();
+      expect(find.text('General'), findsOneWidget);
+      expect(find.text('Language'), findsOneWidget);
+      expect(find.text('Export settings'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings_app_locale_ja')));
       await tester.pumpAndSettle();
-      expect(find.text('一般・連携'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await tester.pumpAndSettle();
+      expect(find.text('一般'), findsOneWidget);
     });
 
     testWidgets('狭幅（360×800）英語ロケールで設定各画面・ナビ・主要3タブがオーバーフローしない', (tester) async {
@@ -181,12 +191,20 @@ void main() {
           widget: const Scaffold(body: DisplaySettingsPage()),
         ),
         (
-          name: 'StorageSettingsPage',
-          widget: const Scaffold(body: StorageSettingsPage()),
+          name: 'GeneralSettingsPage',
+          widget: const Scaffold(body: GeneralSettingsPage()),
         ),
         (
-          name: 'UnisonSettingsPage',
-          widget: const Scaffold(body: UnisonSettingsPage()),
+          name: 'DownloadsSettingsPage',
+          widget: const Scaffold(body: DownloadsSettingsPage()),
+        ),
+        (
+          name: 'ConnectionsSettingsPage',
+          widget: const Scaffold(body: ConnectionsSettingsPage()),
+        ),
+        (
+          name: 'FeedbackSettingsPage',
+          widget: const Scaffold(body: FeedbackSettingsPage()),
         ),
         (
           name: 'AboutSettingsPage',

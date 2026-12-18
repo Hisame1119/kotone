@@ -616,7 +616,7 @@ void main() {
             overrides: [unisonIdentityStoreProvider.overrideWithValue(store)],
             child: MaterialApp(
               theme: ThemeData.dark(),
-              home: const Scaffold(body: UnisonSettingsPage()),
+              home: const Scaffold(body: ConnectionsSettingsPage()),
             ),
           ),
         );

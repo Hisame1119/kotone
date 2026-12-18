@@ -79,13 +79,21 @@ void main() {
 
     expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
     expect(find.text('ビルド 123'), findsOneWidget);
+    // 入口行の右に現在値だけが出る（横並びチップは無い）
+    expect(find.byType(ChoiceChip), findsNothing);
     expect(find.text('通常'), findsOneWidget);
-    expect(find.text('早めに受け取る'), findsOneWidget);
+    expect(find.text('早めに受け取る'), findsNothing);
     expect(find.textContaining('stable'), findsNothing);
     expect(find.textContaining('dev'), findsNothing);
 
-    await tester.tap(find.byKey(const Key('update_channel_early_chip')));
+    await tester.tap(find.byKey(const Key('update_channel_tile')));
     await tester.pumpAndSettle();
+    expect(find.text('早めに受け取る'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('update_channel_early')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+    await tester.pumpAndSettle();
+    expect(find.text('早めに受け取る'), findsOneWidget);
     await tester.enterText(
       find.byKey(const Key('update_credential_username_field')),
       'user',

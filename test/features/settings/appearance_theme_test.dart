@@ -154,7 +154,7 @@ void main() {
     }
   });
 
-  testWidgets('外観と表示画面からテーマモード・7 色アクセントを即時切替できる', (tester) async {
+  testWidgets('外観画面からテーマモード（選択ページ）・7 色アクセントを即時切替できる', (tester) async {
     SharedPreferences.setMockInitialValues({});
     late BuildContext capturedContext;
 
@@ -187,8 +187,20 @@ void main() {
       AppAccentColorOption.rose.darkAccent,
     );
 
-    // ライトモードへ切替
+    // ライトモードへ切替（入口行→選択ページ→候補）
+    expect(find.byType(ChoiceChip), findsNothing);
+    await tester.tap(find.byKey(const Key('settings_theme_mode_tile')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('settings_theme_mode_dark')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('settings_theme_mode_light')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
     await tester.pumpAndSettle();
     expect(Theme.of(capturedContext).brightness, Brightness.light);
     expect(

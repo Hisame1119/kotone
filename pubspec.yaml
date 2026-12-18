@@ -18,7 +18,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # of the product and file versions while build-number is used as the build suffix.
 # 表示バージョンの正本。CI はこの値を --build-name に使い、
 # ビルド番号だけを CI run 番号（単調増加）で上書きする。
-version: 0.2.1+1
+version: 0.2.2+1
 
 environment:
   sdk: ^3.14.0
