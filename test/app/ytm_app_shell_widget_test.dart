@@ -46,6 +46,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
 
 class _WidgetTestYtmClient implements YtmApiClient {
   final List<String> searchedQueries = [];
@@ -831,7 +832,9 @@ void main() {
     await _pumpFrames(tester, count: 10);
     expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
 
-    await tester.tap(find.byTooltip('歌詞設定'));
+    await tester.tap(find.byKey(const Key('player_more_btn')));
+    await _pumpFrames(tester, count: 6);
+    await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
     await _pumpFrames(tester, count: 6);
 
     expect(find.text('歌詞同期・表示設定'), findsOneWidget);
@@ -4207,6 +4210,195 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+  });
+
+  group('プレイヤーの…シートとボタン再配置', () {
+    void setViewport(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+    }
+
+    _MemoryAuthCredentialStore signedIn() => _MemoryAuthCredentialStore(
+      YtmAuthCredentials(
+        rawCookie: 'SAPISID=wt',
+        sapisid: 'wt',
+        savedAt: DateTime.utc(2026, 12, 15),
+      ),
+    );
+
+    Future<void> openPlayer(WidgetTester tester) async {
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    }
+
+    Rect likeRectNear(WidgetTester tester, Rect anchor) {
+      final candidates = find.byTooltip('いいね').evaluate().toList();
+      expect(candidates, isNotEmpty);
+      Rect? best;
+      for (final element in candidates) {
+        final rect = tester.getRect(find.byWidget(element.widget));
+        if (best == null ||
+            (rect.center.dy - anchor.center.dy).abs() <
+                (best.center.dy - anchor.center.dy).abs()) {
+          best = rect;
+        }
+      }
+      return best!;
+    }
+
+    testWidgets('右上は…だけ、下部に速度は無く、ダウンロードは中央の並びの左', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // 速度が既定以外でも下部に常時表示しない。
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      await container.read(playbackSpeedProvider.notifier).setSpeed(1.5);
+      await _pumpFrames(tester, count: 4);
+
+      expect(find.byKey(const Key('player_more_btn')), findsOneWidget);
+      expect(find.byIcon(Icons.more_vert_rounded), findsOneWidget);
+      expect(find.byKey(const Key('player_speed_btn')), findsNothing);
+      expect(find.byKey(const Key('player_lyrics_toggle_btn')), findsOneWidget);
+      expect(find.byKey(const Key('player_queue_btn')), findsOneWidget);
+      expect(find.byKey(const Key('player_related_btn')), findsOneWidget);
+
+      // ダウンロード／プレイリストに追加／高評価の並びで、右上には無い。
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final playlistRect = tester.getRect(
+        find.byKey(const Key('player_add_to_playlist_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dy, greaterThan(200));
+      expect(downloadRect.center.dy, closeTo(playlistRect.center.dy, 1));
+      expect(downloadRect.center.dx, lessThan(playlistRect.center.dx));
+      expect(playlistRect.center.dx, lessThan(likeRect.center.dx));
+
+      // …シートから再生速度へ（現在値つき、シートは重ならない）。
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+      expect(
+        find.byKey(const Key('player_more_lyrics_settings')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('player_more_playback_speed')),
+        findsOneWidget,
+      );
+      expect(find.text('1.5x'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_more_playback_speed')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+      expect(find.byKey(const Key('playback_speed_sheet')), findsOneWidget);
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('playback_speed_sheet')), findsNothing);
+
+      // …シートから歌詞同期・表示設定へ。
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await _pumpFrames(tester, count: 8);
+      expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+      expect(find.text('歌詞同期・表示設定'), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('プレイリスト追加が出ない条件でもダウンロードと高評価は隣り合う', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      expect(find.byKey(const Key('player_add_to_playlist_btn')), findsNothing);
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dx, lessThan(likeRect.center.dx));
+      expect(likeRect.left - downloadRect.right, closeTo(0, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ワイドの中央揃えでもタイトルが中央からずれない', (tester) async {
+      setViewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          authStore: signedIn(),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // 右ボタン群 3 つ（各 40）の合計と左の釣り合い余白が一致する。
+      final balanceRect = tester.getRect(
+        find.byKey(const Key('player_title_center_balance')),
+      );
+      expect(balanceRect.width, closeTo(120, 0.5));
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final playlistRect = tester.getRect(
+        find.byKey(const Key('player_add_to_playlist_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      expect(downloadRect.center.dx, lessThan(playlistRect.center.dx));
+      expect(playlistRect.center.dx, lessThan(likeRect.center.dx));
+
+      final titleRect = tester.getRect(
+        find.byKey(const Key('player_track_title')),
+      );
+      final rowCenter = (balanceRect.left + likeRect.right) / 2;
+      expect(titleRect.center.dx, closeTo(rowCenter, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ワイドでプレイリスト追加が無いとき釣り合い余白も狭まる', (tester) async {
+      setViewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), playlistApi: _FakePlaylistApi()),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      expect(find.byKey(const Key('player_add_to_playlist_btn')), findsNothing);
+      final balanceRect = tester.getRect(
+        find.byKey(const Key('player_title_center_balance')),
+      );
+      expect(balanceRect.width, closeTo(80, 0.5));
+      final downloadRect = tester.getRect(
+        find.byKey(const Key('player_download_btn')),
+      );
+      final likeRect = likeRectNear(tester, downloadRect);
+      final titleRect = tester.getRect(
+        find.byKey(const Key('player_track_title')),
+      );
+      final rowCenter = (balanceRect.left + likeRect.right) / 2;
+      expect(titleRect.center.dx, closeTo(rowCenter, 1));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
