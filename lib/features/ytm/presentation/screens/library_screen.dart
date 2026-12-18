@@ -315,13 +315,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         MediaQuery.paddingOf(context).bottom;
 
     final downloadedTracks = downloadsState.downloadedTracks;
-    final activeDownloads = downloadsState.activeTasks.values
-        .where(
-          (t) =>
-              t.status == DownloadTaskStatus.queued ||
-              t.status == DownloadTaskStatus.downloading,
-        )
-        .toList(growable: false);
 
     final fallbackAccountItems = [
       for (final shelf
@@ -410,10 +403,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       context,
                       downloadsState: downloadsState,
                       downloadedTracks: sortedDownloads,
-                      activeDownloads: activeDownloads,
-                      lyricsTasks: downloadsState.lyricsTasks.values.toList(
-                        growable: false,
-                      ),
                       pinnedKeys: pinnedKeys,
                     ),
                   ] else ...[
@@ -671,20 +660,27 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     BuildContext context, {
     required DownloadsState downloadsState,
     required List<YtmTrack> downloadedTracks,
-    required List<DownloadProgress> activeDownloads,
-    required List<LyricsDownloadTask> lyricsTasks,
     required Set<String> pinnedKeys,
   }) {
+    // 手動の曲ダウンロード失敗だけを見せる。ダウンロード中・スマート・
+    // 歌詞の待機／取得中／失敗は出さない（歌詞は再生時に再取得する）。
+    final manualFailures = [
+      for (final task in downloadsState.activeTasks.values)
+        if (task.status == DownloadTaskStatus.failed &&
+            task.priority == DownloadPriority.manual)
+          task,
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!downloadsState.smartSettings.enabled &&
             !downloadsState.smartSettings.bannerDismissed)
           _buildSmartDownloadCard(context, downloadsState),
-        if (activeDownloads.isNotEmpty)
+        for (final task in manualFailures)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Container(
+              key: Key('download_failed_${task.track.videoId}'),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: context.kotoneTheme.fill(0.06),
@@ -693,19 +689,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
               child: Row(
                 children: [
-                  const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: context.kotoneTheme.fg(0.70),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '${context.l10n.downloadsAudioSection} · ${switch (activeDownloads.first.phase) {
-                        DownloadPhase.artwork => context.l10n.downloadsArtworkFetching,
-                        DownloadPhase.saving => context.l10n.downloadsSaving,
-                        DownloadPhase.normal => context.l10n.downloadsInProgress,
-                      }}: ${activeDownloads.first.track.title}${activeDownloads.length > 1 ? ' ほか${activeDownloads.length - 1}曲' : ''}',
+                      '${task.track.title} · ${context.l10n.downloadsLyricsFailed}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -714,82 +706,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ),
                     ),
                   ),
-                  Text(
-                    '${(activeDownloads.first.progress * 100).round()}%',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: context.kotoneTheme.fg(0.70),
+                  TextButton(
+                    key: Key('download_retry_${task.track.videoId}'),
+                    onPressed: () => unawaited(
+                      ref
+                          .read(downloadControllerProvider.notifier)
+                          .downloadTrack(task.track),
                     ),
+                    child: Text(context.l10n.commonRetry),
                   ),
-                ],
-              ),
-            ),
-          ),
-        if (lyricsTasks.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: context.kotoneTheme.fill(0.06),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.l10n.downloadsLyricsSection,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: context.kotoneTheme.fg(0.70),
-                    ),
-                  ),
-                  for (final task in lyricsTasks)
-                    Row(
-                      children: [
-                        if (task.status != LyricsTaskStatus.failed)
-                          const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        else
-                          const SizedBox(width: 16, height: 16),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            '${task.track.title} · ${switch (task.status) {
-                              LyricsTaskStatus.queued => context.l10n.downloadsLyricsQueued,
-                              LyricsTaskStatus.downloading => context.l10n.downloadsLyricsFetching,
-                              LyricsTaskStatus.failed => context.l10n.downloadsLyricsFailed,
-                            }}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: context.kotoneTheme.fg(0.70),
-                            ),
-                          ),
-                        ),
-                        if (task.status == LyricsTaskStatus.failed)
-                          TextButton(
-                            onPressed: () => ref
-                                .read(downloadControllerProvider.notifier)
-                                .retryLyrics(task.track),
-                            child: Text(context.l10n.commonRetry),
-                          ),
-                      ],
-                    ),
                 ],
               ),
             ),
           ),
         if (downloadedTracks.isEmpty &&
-            activeDownloads.isEmpty &&
-            lyricsTasks.isEmpty &&
+            manualFailures.isEmpty &&
             downloadsState.collections.isEmpty)
           _buildEmptyNotice(context, context.l10n.libraryDownloadsEmpty)
         else ...[
@@ -974,31 +905,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       for (final m in members) {
         claimedIds.add(m.videoId);
       }
-      String? artUrl = downloadsState.offlineCollectionImageUrlFor(col.id);
-      for (final member in members) {
-        if (artUrl != null) break;
-        final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
-        if (offline != null && offline.isNotEmpty) {
-          artUrl = offline;
-          break;
-        }
-      }
-      artUrl ??= (col.artworkUrl != null && col.artworkUrl!.isNotEmpty)
-          ? col.artworkUrl
-          : members
-                .map((t) => t.artworkUrl)
-                .firstWhere(
-                  (u) => u != null && u.isNotEmpty,
-                  orElse: () => null,
-                );
-      final activeTaskTracks = [
-        for (final id in col.trackIds)
-          if (downloadsState.activeTasks[id] != null)
-            downloadsState.activeTasks[id]!.track,
-      ];
-      artUrl ??= activeTaskTracks
-          .map((t) => t.artworkUrl)
-          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
+      final artUrl = downloadsState.collectionArtworkUrlFor(
+        col.id,
+        onlineArtworkUrl: col.artworkUrl,
+        memberArtworkUrls: [
+          for (final member in members) ...[
+            downloadsState.offlineArtworkUrlFor(member.videoId),
+            member.artworkUrl,
+          ],
+          for (final id in col.trackIds)
+            downloadsState.activeTasks[id]?.track.artworkUrl,
+        ],
+      );
       groups.add(
         _DownloadedCollectionGroup(
           key: 'col:${col.id}',
@@ -1202,6 +1120,7 @@ class _LibraryItemRow extends ConsumerWidget {
         artwork: YtmArtwork(
           artworkUrl: item.artworkUrl,
           size: 52,
+          borderRadius: BorderRadius.circular(item.isArtist ? 26 : 8),
           fallbackIcon: item.isArtist
               ? Icons.person_rounded
               : Icons.album_rounded,

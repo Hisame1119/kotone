@@ -720,9 +720,14 @@ void main() {
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(150);
     expect(store.imageBytesFor('thumb:sm1'), isNotNull);
+    // Offline Mix の見出しは生成タイル固定で、代表曲ジャケットは保存しない。
     expect(
       store.imageBytesFor('collection:$smartOfflineMixCollectionId'),
-      isNotNull,
+      isNull,
+    );
+    expect(
+      _state(c).offlineCollectionImageUrlFor(smartOfflineMixCollectionId),
+      offlineMixArtworkAsset,
     );
   });
 

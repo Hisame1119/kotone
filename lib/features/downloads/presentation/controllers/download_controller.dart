@@ -217,6 +217,14 @@ class DownloadController extends Notifier<DownloadsState> {
       final imageUrls = <String, String>{};
       try {
         for (final key in await _store.listImageKeys()) {
+          // Offline Mix は生成タイルを使うため、以前保存した代表曲
+          // ジャケットは読み込まず削除する。
+          if (key == collectionImageKey(smartOfflineMixCollectionId)) {
+            try {
+              await _store.deleteImage(key);
+            } catch (_) {}
+            continue;
+          }
           final url = await _store.resolveImageUrl(key);
           if (url != null && url.isNotEmpty) imageUrls[key] = url;
         }
@@ -240,7 +248,18 @@ class DownloadController extends Notifier<DownloadsState> {
       var restoredCount = 0;
       var prunedPersisted = false;
 
-      for (final track in persistedQueue) {
+      // 旧形式（優先度なし）は、単曲保存の印・手動のまとまり所属から
+      // 手動と推定し、それ以外はスマート扱いにする。
+      final manualOwnedIds = <String>{
+        ...persistedStandalone,
+        ...state.standaloneTrackIds,
+        for (final rec in persistedCollections.values)
+          if (!rec.isSmart) ...rec.trackIds,
+        for (final rec in state.collections.values)
+          if (!rec.isSmart) ...rec.trackIds,
+      };
+      for (final entry in persistedQueue) {
+        final track = entry.track;
         final id = track.videoId;
         if (!track.isPlayable ||
             mergedItems.containsKey(id) ||
@@ -261,38 +280,22 @@ class DownloadController extends Notifier<DownloadsState> {
           track: track,
           status: DownloadTaskStatus.queued,
           progress: 0.0,
+          priority:
+              entry.priority ??
+              (manualOwnedIds.contains(id)
+                  ? DownloadPriority.manual
+                  : DownloadPriority.smart),
         );
         _pendingQueue.add(track);
         restoredCount++;
       }
 
-      // 歌詞キューの復元: 保存済みで歌詞未取得の曲だけ再開する。
-      // 保存済みで取得済み・音声キュー内（開始時に通常投入）・未保存で
-      // 音声キューにも無い・重複は破棄する。
+      // 歌詞の自動再取得は再生時まで行わない。起動時に歌詞キューは
+      // 再開せず、永続化分は破棄する（再生時に通常取得で取り直す）。
       final nextLyricsTasks = Map<String, LyricsDownloadTask>.from(
         state.lyricsTasks,
       );
-      var lyricsPruned = false;
-      final seenLyrics = <String>{};
-      for (final track in persistedLyricsQueue) {
-        final id = track.videoId;
-        final rec = mergedItems[id];
-        if (!seenLyrics.add(id) ||
-            rec == null ||
-            rec.hasLyrics ||
-            nextTasks.containsKey(id) ||
-            _deletedDuringLoad.contains(id) ||
-            _cancelledDuringLoad.contains(id)) {
-          lyricsPruned = true;
-          continue;
-        }
-        if (nextLyricsTasks.containsKey(id)) continue;
-        nextLyricsTasks[id] = LyricsDownloadTask(
-          track: track,
-          status: LyricsTaskStatus.queued,
-        );
-        _lyricsQueue.add(track);
-      }
+      final lyricsPruned = persistedLyricsQueue.isNotEmpty;
 
       final mergedCollections = <String, DownloadedCollectionRecord>{
         ...persistedCollections,
@@ -484,20 +487,32 @@ class DownloadController extends Notifier<DownloadsState> {
     } catch (_) {}
   }
 
-  Future<List<YtmTrack>> _readPersistedQueue() async {
+  /// 永続化した待機キューを読む。新形式は {track, priority}、旧形式は
+  /// 曲そのもの（priority は null で、復元時に所有から推定する）。
+  Future<List<({YtmTrack track, DownloadPriority? priority})>>
+  _readPersistedQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_pendingQueuePrefKey);
       if (raw == null || raw.isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
-      final result = <YtmTrack>[];
+      final result = <({YtmTrack track, DownloadPriority? priority})>[];
       final seen = <String>{};
       for (final entry in decoded) {
         if (entry is! Map) continue;
-        final track = YtmTrack.fromJson(Map<String, dynamic>.from(entry));
+        final map = Map<String, dynamic>.from(entry);
+        final rawTrack = map['track'];
+        final track = YtmTrack.fromJson(
+          rawTrack is Map ? Map<String, dynamic>.from(rawTrack) : map,
+        );
         if (!track.isPlayable || !seen.add(track.videoId)) continue;
-        result.add(track);
+        final priority = switch (map['priority']) {
+          'manual' => DownloadPriority.manual,
+          'smart' => DownloadPriority.smart,
+          _ => null,
+        };
+        result.add((track: track, priority: priority));
       }
       return result;
     } catch (_) {
@@ -505,8 +520,9 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
-  List<YtmTrack> _buildPersistableQueueSnapshot() {
-    final result = <YtmTrack>[];
+  List<({YtmTrack track, DownloadPriority priority})>
+  _buildPersistableQueueSnapshot() {
+    final result = <({YtmTrack track, DownloadPriority priority})>[];
     final seen = <String>{};
 
     // 実行中の曲を先頭に保持し、再起動時に先頭から再開できるようにする
@@ -519,7 +535,7 @@ class DownloadController extends Notifier<DownloadsState> {
         continue;
       }
       if (task.track.isPlayable && seen.add(id)) {
-        result.add(task.track);
+        result.add((track: task.track, priority: task.priority));
       }
     }
 
@@ -533,7 +549,7 @@ class DownloadController extends Notifier<DownloadsState> {
         continue;
       }
       if (track.isPlayable && seen.add(id)) {
-        result.add(track);
+        result.add((track: track, priority: task.priority));
       }
     }
 
@@ -550,13 +566,18 @@ class DownloadController extends Notifier<DownloadsState> {
     _persistChain = _persistChain.then((_) => _writePersistedQueue(snapshot));
   }
 
-  Future<void> _writePersistedQueue(List<YtmTrack> tracks) async {
+  Future<void> _writePersistedQueue(
+    List<({YtmTrack track, DownloadPriority priority})> entries,
+  ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (tracks.isEmpty) {
+      if (entries.isEmpty) {
         await prefs.remove(_pendingQueuePrefKey);
       } else {
-        final encoded = jsonEncode([for (final t in tracks) t.toJson()]);
+        final encoded = jsonEncode([
+          for (final e in entries)
+            {'track': e.track.toJson(), 'priority': e.priority.name},
+        ]);
         await prefs.setString(_pendingQueuePrefKey, encoded);
       }
     } catch (_) {}
@@ -1191,7 +1212,10 @@ class DownloadController extends Notifier<DownloadsState> {
       ];
       var totalAdded = 0;
       if (enqueue.isNotEmpty) {
-        totalAdded = await downloadTracks(enqueue);
+        totalAdded = await downloadTracks(
+          enqueue,
+          priority: DownloadPriority.smart,
+        );
       }
       unawaited(_cleanupUnusedImages());
       for (final id in applied.ids) {
@@ -1231,7 +1255,23 @@ class DownloadController extends Notifier<DownloadsState> {
       _schedulePersistStandalone();
     });
     if (!ref.mounted) return;
-    if (state.isDownloaded(id) || state.isDownloading(id)) {
+    if (state.isDownloaded(id)) return;
+    final existing = state.activeTasks[id];
+    if (existing != null && existing.status == DownloadTaskStatus.downloading) {
+      return;
+    }
+    if (existing != null && existing.status == DownloadTaskStatus.queued) {
+      // スマートで待機中なら手動へ昇格する（実行中は割り込まない）。
+      if (existing.priority != DownloadPriority.manual) {
+        state = state.copyWith(
+          activeTasks: {
+            ...state.activeTasks,
+            id: existing.copyWith(priority: DownloadPriority.manual),
+          },
+        );
+        _schedulePersistPendingQueue();
+        _pumpQueue();
+      }
       return;
     }
 
@@ -1240,7 +1280,9 @@ class DownloadController extends Notifier<DownloadsState> {
       track: track,
       status: DownloadTaskStatus.queued,
       progress: 0.0,
+      priority: DownloadPriority.manual,
     );
+    _pendingQueue.removeWhere((t) => t.videoId == id);
     _cancelledDuringLoad.remove(id);
     _deletedDuringLoad.remove(id);
     // 単曲の印が付いているので、スマートのまとまりの削除では消えない
@@ -1417,9 +1459,15 @@ class DownloadController extends Notifier<DownloadsState> {
     });
   }
 
-  /// 複数曲（アルバム・プレイリスト・いいね一覧など）を一括ダウンロードする。
-  Future<int> downloadTracks(List<YtmTrack> tracks) async {
+  /// 複数曲を一括ダウンロードする。[priority] は投入元を表し、手動は
+  /// スマートより先に実行する。待機中のスマートは手動投入で昇格し、
+  /// 手動はスマート投入で降格しない。実行中の曲には割り込まない。
+  Future<int> downloadTracks(
+    List<YtmTrack> tracks, {
+    DownloadPriority priority = DownloadPriority.manual,
+  }) async {
     var added = 0;
+    var promoted = false;
     final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks);
     for (final track in tracks) {
       if (!track.isPlayable) continue;
@@ -1429,20 +1477,31 @@ class DownloadController extends Notifier<DownloadsState> {
           existingTask != null &&
           (existingTask.status == DownloadTaskStatus.queued ||
               existingTask.status == DownloadTaskStatus.downloading);
-      if (state.isDownloaded(id) || alreadyActive) {
+      if (state.isDownloaded(id)) continue;
+      if (alreadyActive) {
+        if (existingTask.status == DownloadTaskStatus.queued &&
+            priority == DownloadPriority.manual &&
+            existingTask.priority != DownloadPriority.manual) {
+          nextTasks[id] = existingTask.copyWith(
+            priority: DownloadPriority.manual,
+          );
+          promoted = true;
+        }
         continue;
       }
       nextTasks[id] = DownloadProgress(
         track: track,
         status: DownloadTaskStatus.queued,
         progress: 0.0,
+        priority: priority,
       );
       _cancelledDuringLoad.remove(id);
       _deletedDuringLoad.remove(id);
+      _pendingQueue.removeWhere((t) => t.videoId == id);
       _pendingQueue.add(track);
       added++;
     }
-    if (added > 0) {
+    if (added > 0 || promoted) {
       state = state.copyWith(activeTasks: nextTasks);
       _schedulePersistPendingQueue();
       _pumpQueue();
@@ -1718,7 +1777,8 @@ class DownloadController extends Notifier<DownloadsState> {
   Future<void> _cleanupUnusedImages() async {
     if (!ref.mounted || state.offlineImageUrls.isEmpty) return;
     final collectionKeys = {
-      for (final rec in state.collections.values) rec.imageKey,
+      for (final rec in state.collections.values)
+        if (rec.id != smartOfflineMixCollectionId) rec.imageKey,
     };
     final thumbKeys = {
       for (final rec in state.collections.values)
@@ -1762,7 +1822,10 @@ class DownloadController extends Notifier<DownloadsState> {
         state.collections.containsKey(collectionId);
 
     final jobs = <({String key, String url, String? videoId})>[];
-    if (!state.offlineImageUrls.containsKey(rec.imageKey)) {
+    // Offline Mix の見出し画像は生成タイル固定で、代表曲ジャケットを
+    // 保存しない（曲サムネイルは通常どおり取る）。
+    if (collectionId != smartOfflineMixCollectionId &&
+        !state.offlineImageUrls.containsKey(rec.imageKey)) {
       final rawArt = (rec.artworkUrl != null && rec.artworkUrl!.isNotEmpty)
           ? rec.artworkUrl
           : rec.tracks
@@ -1849,11 +1912,13 @@ class DownloadController extends Notifier<DownloadsState> {
   void _pumpQueue() {
     while (_runningIds.length < _maxConcurrent && _pendingQueue.isNotEmpty) {
       var launchIdx = -1;
+      var firstSmartIdx = -1;
       for (var i = 0; i < _pendingQueue.length; i++) {
         final candidateId = _pendingQueue[i].videoId;
-        if (!state.activeTasks.containsKey(candidateId) ||
-            state.isDownloaded(candidateId)) {
+        final task = state.activeTasks[candidateId];
+        if (task == null || state.isDownloaded(candidateId)) {
           _pendingQueue.removeAt(i);
+          if (firstSmartIdx > i) firstSmartIdx--;
           i--;
           continue;
         }
@@ -1861,9 +1926,14 @@ class DownloadController extends Notifier<DownloadsState> {
         if (_runningIds.contains(candidateId)) {
           continue;
         }
-        launchIdx = i;
-        break;
+        // 待機中の手動をスマートより先に（同優先度内は投入順）。
+        if (task.priority == DownloadPriority.manual) {
+          launchIdx = i;
+          break;
+        }
+        if (firstSmartIdx < 0) firstSmartIdx = i;
       }
+      if (launchIdx < 0) launchIdx = firstSmartIdx;
       if (launchIdx < 0) {
         break;
       }

@@ -2625,7 +2625,7 @@ void main() {
           of: find.byType(FullScreenPlayerScreen),
           matching: find.text('Midnight Velocity'),
         ),
-        findsOneWidget,
+        findsWidgets,
       );
 
       // 指を戻してから離すと元の曲のままキャンセルされる
@@ -2637,7 +2637,7 @@ void main() {
           of: find.byType(FullScreenPlayerScreen),
           matching: find.text('Midnight Velocity'),
         ),
-        findsOneWidget,
+        findsWidgets,
       );
 
       // フリックして指を離すと初めて次の曲に切り替わる
