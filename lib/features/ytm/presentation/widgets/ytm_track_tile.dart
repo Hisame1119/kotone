@@ -468,7 +468,7 @@ Future<void> showYtmTrackMenu(
         ),
       );
     case _TrackMenuAction.startMix:
-      unawaited(_startTrackMix(container, messenger, track));
+      unawaited(startYtmTrackMix(container, messenger, track));
   }
 }
 
@@ -477,7 +477,7 @@ String ytmTrackShareUrl(String videoId) =>
     'https://music.youtube.com/watch?v=$videoId';
 
 /// その曲から始まるミックス（ラジオ）を再生する。
-Future<void> _startTrackMix(
+Future<void> startYtmTrackMix(
   ProviderContainer container,
   ScaffoldMessengerState? messenger,
   YtmTrack track,

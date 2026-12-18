@@ -187,8 +187,17 @@ abstract interface class YtmApiClient {
   });
 }
 
+/// 曲クレジット取得に対応するクライアント。
+abstract interface class YtmCreditsApi {
+  Future<List<YtmSongCredit>> fetchSongCredits(
+    String videoId, {
+    CancelToken? cancelToken,
+  });
+}
+
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
-class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
+class YtmInnerTubeClient
+    implements YtmApiClient, YtmPlaylistApi, YtmCreditsApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
 
@@ -694,6 +703,88 @@ class YtmInnerTubeClient implements YtmApiClient, YtmPlaylistApi {
       cancelToken: cancelToken,
     );
     return YtmInnerTubeParser.parseArtistPage(json);
+  }
+
+  /// 曲のクレジット（作詞・作曲など）を取得する。クレジットページが
+  /// 無い曲（MV・アップロード等）は空リスト。
+  @override
+  Future<List<YtmSongCredit>> fetchSongCredits(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    final id = videoId.trim();
+    if (id.isEmpty) return const [];
+    try {
+      final json = await _postWebRemix(
+        'browse',
+        body: {'browseId': 'MPTC$id'},
+        cancelToken: cancelToken,
+      );
+      return parseSongCredits(json);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return const [];
+      rethrow;
+    }
+  }
+
+  /// クレジット応答の解析（dismissableDialogRenderer の sections）。
+  static List<YtmSongCredit> parseSongCredits(Map<String, dynamic> json) {
+    Map<dynamic, dynamic>? dialog;
+    void visit(Object? node) {
+      if (dialog != null) return;
+      if (node is Map) {
+        final found = node['dismissableDialogRenderer'];
+        if (found is Map) {
+          dialog = found;
+          return;
+        }
+        for (final value in node.values) {
+          visit(value);
+          if (dialog != null) return;
+        }
+      } else if (node is List) {
+        for (final value in node) {
+          visit(value);
+          if (dialog != null) return;
+        }
+      }
+    }
+
+    visit(json);
+    final sections = dialog?['sections'];
+    if (sections is! List) return const [];
+    String textOf(Object? node) {
+      if (node is Map) {
+        final simple = node['simpleText'];
+        if (simple is String) return simple;
+        final runs = node['runs'];
+        if (runs is List) {
+          return runs
+              .whereType<Map>()
+              .map((r) => r['text'])
+              .whereType<String>()
+              .join();
+        }
+      }
+      return '';
+    }
+
+    final credits = <YtmSongCredit>[];
+    for (final raw in sections) {
+      if (raw is! Map) continue;
+      final section = raw['dismissableDialogContentSectionRenderer'];
+      if (section is! Map) continue;
+      final names = textOf(section['subtitle'])
+          .split('\n')
+          .map((n) => n.trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      if (names.isEmpty) continue;
+      credits.add(
+        YtmSongCredit(role: textOf(section['title']).trim(), names: names),
+      );
+    }
+    return credits;
   }
 
   @override

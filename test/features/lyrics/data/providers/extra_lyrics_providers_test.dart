@@ -1218,13 +1218,39 @@ void main() {
       await tester.tap(find.byKey(const Key('lyrics_more_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('player_more_lyrics_settings')),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('player_more_sheet')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('lyrics_settings_provider_selection')),
+        120,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(
+        find.byKey(const Key('lyrics_settings_provider_selection')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
 
       expect(
-        find.byKey(const Key('lyrics_more_provider_unison')),
+        find.byKey(const Key('lyrics_settings_provider_unison')),
         findsOneWidget,
       );
       for (final t in kNativeOnlyLyricsProviders) {
-        expect(find.byKey(Key('lyrics_more_provider_${t.name}')), findsNothing);
+        expect(
+          find.byKey(Key('lyrics_settings_provider_${t.name}')),
+          findsNothing,
+        );
       }
     });
   });

@@ -75,6 +75,8 @@ class PlayerQueueState {
     this.remoteHistoryIds = const {},
     this.searchHistory = const [],
     this.autoplayTracks = const [],
+    this.sleepTimerEndsAt,
+    this.sleepTimerAtTrackEnd = false,
   });
 
   final List<YtmTrack> queue;
@@ -105,6 +107,14 @@ class PlayerQueueState {
 
   /// キューの後に自動再生する関連曲（キュー画面で薄く表示）。
   final List<YtmTrack> autoplayTracks;
+
+  /// スリープタイマーの発火時刻（時間指定時）。
+  final DateTime? sleepTimerEndsAt;
+
+  /// スリープタイマーが「この曲の終了時」か。
+  final bool sleepTimerAtTrackEnd;
+
+  bool get hasSleepTimer => sleepTimerEndsAt != null || sleepTimerAtTrackEnd;
 
   YtmTrack? get currentTrack =>
       (currentIndex >= 0 && currentIndex < queue.length)
@@ -165,6 +175,9 @@ class PlayerQueueState {
     Set<String>? remoteHistoryIds,
     List<String>? searchHistory,
     List<YtmTrack>? autoplayTracks,
+    DateTime? sleepTimerEndsAt,
+    bool clearSleepTimerEndsAt = false,
+    bool? sleepTimerAtTrackEnd,
   }) {
     return PlayerQueueState(
       queue: queue ?? this.queue,
@@ -191,6 +204,10 @@ class PlayerQueueState {
       remoteHistoryIds: remoteHistoryIds ?? this.remoteHistoryIds,
       autoplayTracks: autoplayTracks ?? this.autoplayTracks,
       searchHistory: searchHistory ?? this.searchHistory,
+      sleepTimerEndsAt: clearSleepTimerEndsAt
+          ? null
+          : (sleepTimerEndsAt ?? this.sleepTimerEndsAt),
+      sleepTimerAtTrackEnd: sleepTimerAtTrackEnd ?? this.sleepTimerAtTrackEnd,
     );
   }
 }

@@ -4,21 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../providers/playback_speed_provider.dart';
 
 /// 再生速度（0.5x〜2.0x、セッション限り）を変更する共通ボトムシートを開く。
 Future<void> showPlaybackSpeedSheet(BuildContext context) {
   final surface = context.kotoneTheme;
-  return showModalBottomSheet<void>(
+  return showSpringBottomSheet<void>(
     context: context,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    backgroundColor: surface.isDark ? const Color(0xFF14141D) : surface.sheetBg,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+    builder: (context) => Material(
+      color: surface.isDark ? const Color(0xFF14141D) : surface.sheetBg,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      clipBehavior: Clip.antiAlias,
+      child: const _PlaybackSpeedSheetBody(),
     ),
-    builder: (context) => const _PlaybackSpeedSheetBody(),
   );
 }
 
