@@ -338,13 +338,6 @@
     }
   },
   "libraryDownloadsEmpty": "曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます",
-  "downloadsAudioSection": "音声",
-  "downloadsLyricsSection": "歌詞",
-  "downloadsInProgress": "ダウンロード中",
-  "downloadsArtworkFetching": "ジャケット取得中",
-  "downloadsSaving": "保存中",
-  "downloadsLyricsQueued": "待機中",
-  "downloadsLyricsFetching": "歌詞取得中",
   "downloadsLyricsFailed": "取得できませんでした",
   "librarySmartDownloadsEnable": "オンにする",
   "librarySmartDownloadsBadgeHint": "スマートダウンロードにはこのアイコンが付きます",

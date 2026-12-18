@@ -11,6 +11,8 @@ String? resolveSizedArtworkUrl(String? rawUrl, {double? targetSize}) {
   if (trimmed == null || trimmed.isEmpty) {
     return null;
   }
+  // 生成タイルなどの同梱アセットはそのまま通す。
+  if (trimmed.startsWith('assets/')) return trimmed;
   final bucket = targetSize == null ? null : artworkBucketFor(targetSize);
   final normalized = bucket == null
       ? trimmed
@@ -119,7 +121,9 @@ class _YtmArtworkState extends State<YtmArtwork> {
                   image: ResizeImage.resizeIfNeeded(
                     null,
                     artworkBucketFor(targetSize),
-                    buildArtworkImageProvider(effective),
+                    effective.startsWith('assets/')
+                        ? AssetImage(effective)
+                        : buildArtworkImageProvider(effective),
                   ),
                   width: size,
                   height: size,

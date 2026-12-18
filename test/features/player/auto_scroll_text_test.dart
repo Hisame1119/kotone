@@ -57,14 +57,16 @@ void main() {
     expect(text.overflow, TextOverflow.ellipsis);
   });
 
-  testWidgets('超えるタイトルは停止→40px/秒→末尾停止→先頭へ戻る', (tester) async {
-    final distance = _textWidth(_longText) - 120;
-    expect(distance, greaterThan(80));
+  testWidgets('超えるタイトルは停止→40px/秒で無限ロールする', (tester) async {
+    final period = _textWidth(_longText) + AutoScrollText.gap;
+    expect(period, greaterThan(200));
 
     await tester.pumpWidget(
       _app(const AutoScrollText(text: _longText, style: _style)),
     );
     await tester.pump();
+    // 複製が 1 つだけ並ぶ（本文＋間隔＋複製）。
+    expect(find.text(_longText), findsNWidgets(2));
 
     // 先頭で 1.2 秒止まる。
     await tester.pump(const Duration(milliseconds: 1100));
@@ -74,16 +76,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1100));
     expect(_offsetX(tester), closeTo(-40, 3));
 
-    // 末尾まで流れ切って止まる。
-    final scrollMs = (distance / AutoScrollText.scrollSpeed * 1000).round();
+    // 末尾で止まらず、周期ぶん流れると継ぎ目なく先頭位置に戻る。
+    final scrollMs = (period / AutoScrollText.scrollSpeed * 1000).round();
     final elapsedMs = 2200;
-    final toEndMs = 1200 + scrollMs - elapsedMs;
-    await tester.pump(Duration(milliseconds: toEndMs + 400));
-    expect(_offsetX(tester), closeTo(-distance, 0.5));
-
-    // 末尾で 1 秒止まったあと先頭へ戻る。
-    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(Duration(milliseconds: 1200 + scrollMs - elapsedMs));
     expect(_offsetX(tester), closeTo(0, 3));
+
+    // そのまま次の周期も流れ続ける（先頭が右から再び入る）。
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), closeTo(-40, 3));
   });
 
   testWidgets('曲が変わったら先頭位置にリセットする', (tester) async {

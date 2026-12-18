@@ -273,7 +273,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       _tracks = tracks;
       _offlineArtworkUrl = rec == null
           ? null
-          : dl.offlineCollectionImageUrlFor(rec.id);
+          : dl.collectionArtworkUrlFor(rec.id);
       _isComplete = true;
       _isTruncated = false;
       _isLoading = false;
@@ -475,9 +475,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
     final recordId = widget.args.downloadedCollectionId;
     final headerArt =
-        (recordId == null
-            ? null
-            : dlState?.offlineCollectionImageUrlFor(recordId)) ??
+        dlState?.collectionArtworkUrlFor(
+          recordId,
+          onlineArtworkUrl: _offlineArtworkUrl ?? widget.args.artworkUrl,
+          memberArtworkUrls: [for (final tr in _tracks) tr.artworkUrl],
+        ) ??
         _offlineArtworkUrl ??
         widget.args.artworkUrl ??
         _tracks.where((t) => t.artworkUrl != null).firstOrNull?.artworkUrl;

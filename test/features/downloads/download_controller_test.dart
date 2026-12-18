@@ -1422,7 +1422,7 @@ void main() {
     });
 
     test(
-      'restart restores only saved tracks without lyrics from lyrics queue',
+      'restart does not auto-refetch lyrics (refetch at playback)',
       () async {
         final store = InMemoryOfflineMediaStore();
         const eligible = YtmTrack(
@@ -1430,38 +1430,20 @@ void main() {
           title: 'Eligible',
           artist: 'A',
         );
-        const hasLyrics = YtmTrack(videoId: 'rst_2', title: 'Has', artist: 'A');
-        const unsaved = YtmTrack(
-          videoId: 'rst_3',
-          title: 'Unsaved',
-          artist: 'A',
+        await store.saveTrack(
+          record: DownloadedTrackRecord(
+            track: eligible,
+            mimeType: 'audio/mp4',
+            audioSizeBytes: 4,
+            hasLyrics: false,
+            downloadedAt: DateTime.utc(2026, 12, 18),
+          ),
+          audioBytes: Uint8List.fromList([1, 2, 3, 4]),
         );
-        for (final (track, withLyrics) in [
-          (eligible, false),
-          (hasLyrics, true),
-        ]) {
-          await store.saveTrack(
-            record: DownloadedTrackRecord(
-              track: track,
-              mimeType: 'audio/mp4',
-              audioSizeBytes: 4,
-              hasLyrics: withLyrics,
-              downloadedAt: DateTime.utc(2026, 12, 18),
-            ),
-            audioBytes: Uint8List.fromList([1, 2, 3, 4]),
-          );
-        }
         SharedPreferences.setMockInitialValues({
-          'download_pending_lyrics_queue_v1': jsonEncode([
-            eligible.toJson(),
-            eligible.toJson(),
-            hasLyrics.toJson(),
-            unsaved.toJson(),
-          ]),
+          'download_pending_lyrics_queue_v1': jsonEncode([eligible.toJson()]),
         });
         final lyricsProvider = _CountingLyricsProvider();
-        final gate = Completer<void>();
-        lyricsProvider.gates['rst_1'] = gate;
         final container = _lyricsQueueContainer(
           store: store,
           lyricsProvider: lyricsProvider,
@@ -1479,26 +1461,14 @@ void main() {
         addTearDown(container.dispose);
         container.read(downloadControllerProvider);
         await _waitFor(
-          () => container
-              .read(downloadControllerProvider)
-              .lyricsTasks
-              .containsKey('rst_1'),
-          label: 'restored',
+          () => container.read(downloadControllerProvider).isLoaded,
+          label: 'loaded',
         );
-        expect(container.read(downloadControllerProvider).lyricsTasks.keys, [
-          'rst_1',
-        ]);
-        gate.complete();
-        await _waitFor(
-          () =>
-              container
-                  .read(downloadControllerProvider)
-                  .items['rst_1']
-                  ?.hasLyrics ==
-              true,
-          label: 'restored lyrics saved',
-        );
-        expect(lyricsProvider.fetchCalls, 1);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(container.read(downloadControllerProvider).lyricsTasks, isEmpty);
+        expect(lyricsProvider.fetchCalls, 0);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('download_pending_lyrics_queue_v1'), isNull);
       },
     );
     test(
@@ -1706,5 +1676,134 @@ void main() {
         );
       },
     );
+
+    test('manual downloads run before waiting smart downloads', () async {
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      final gates = <String, Completer<void>>{};
+      final started = <String>[];
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async {
+              final id = url.split('/').last.replaceAll('.m4a', '');
+              started.add(id);
+              final gate = gates[id];
+              if (gate != null) await gate.future;
+              return (
+                bytes: Uint8List.fromList([1, 2, 3, 4]),
+                contentType: 'audio/mp4',
+              );
+            },
+      );
+      addTearDown(container.dispose);
+      final dl = container.read(downloadControllerProvider.notifier);
+      YtmTrack tr(String id) => YtmTrack(videoId: id, title: id, artist: 'A');
+      gates['smart_1'] = Completer<void>();
+      await dl.downloadTracks([
+        tr('smart_1'),
+        tr('smart_2'),
+      ], priority: DownloadPriority.smart);
+      await _waitFor(() => started.contains('smart_1'), label: 'smart1');
+      // 待機中スマートを手動で昇格し、新規手動も投入する。
+      await dl.downloadTrack(tr('smart_2'));
+      await dl.downloadTracks([tr('manual_1')]);
+      // スマート投入では手動は降格しない。
+      await dl.downloadTracks([
+        tr('manual_1'),
+      ], priority: DownloadPriority.smart);
+      final state = container.read(downloadControllerProvider);
+      expect(state.activeTasks['smart_2']?.priority, DownloadPriority.manual);
+      expect(state.activeTasks['manual_1']?.priority, DownloadPriority.manual);
+      gates['smart_1']!.complete();
+      await _waitFor(
+        () => container.read(downloadControllerProvider).count == 3,
+        label: 'all downloaded',
+      );
+      // 実行中スマートの次は手動（昇格分→新規手動の順）。
+      expect(started, ['smart_1', 'smart_2', 'manual_1']);
+    });
+
+    test('old persisted queue infers priority from ownership', () async {
+      final store = InMemoryOfflineMediaStore();
+      final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
+      YtmTrack tr(String id) => YtmTrack(videoId: id, title: id, artist: 'A');
+      final gate = Completer<void>();
+      SharedPreferences.setMockInitialValues({
+        'download_pending_queue_v1': jsonEncode([
+          tr('old_smart').toJson(),
+          tr('old_manual').toJson(),
+          tr('old_collection').toJson(),
+        ]),
+        'downloads_standalone_track_ids_v1': ['old_manual'],
+        'download_collections_v1': jsonEncode([
+          DownloadedCollectionRecord.withTracks(
+            id: 'VLPL_OLD',
+            title: 'Old',
+            isPlaylist: true,
+            tracks: [tr('old_collection')],
+            downloadedAt: DateTime.utc(2026, 12, 18),
+          ).toJson(),
+        ]),
+      });
+      final container = _lyricsQueueContainer(
+        store: store,
+        lyricsProvider: lyricsProvider,
+        fetcher:
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int, int)? onReceiveProgress,
+            }) async {
+              await gate.future;
+              return (bytes: Uint8List.fromList([1]), contentType: 'audio/mp4');
+            },
+      );
+      addTearDown(container.dispose);
+      container.read(downloadControllerProvider);
+      await _waitFor(
+        () => container.read(downloadControllerProvider).isLoaded,
+        label: 'loaded',
+      );
+      final tasks = container.read(downloadControllerProvider).activeTasks;
+      expect(tasks['old_smart']?.priority, DownloadPriority.smart);
+      expect(tasks['old_manual']?.priority, DownloadPriority.manual);
+      expect(tasks['old_collection']?.priority, DownloadPriority.manual);
+      gate.complete();
+    });
+
+    test('offline mix artwork always resolves to generated tile', () {
+      const state = DownloadsState(
+        offlineImageUrls: {
+          'collection:smart:offline-mix': 'file:///saved-jacket.jpg',
+        },
+      );
+      expect(
+        state.offlineCollectionImageUrlFor(smartOfflineMixCollectionId),
+        offlineMixArtworkAsset,
+      );
+      expect(
+        state.collectionArtworkUrlFor(
+          smartOfflineMixCollectionId,
+          onlineArtworkUrl: 'https://example.com/a.jpg',
+          memberArtworkUrls: const ['https://example.com/b.jpg'],
+        ),
+        offlineMixArtworkAsset,
+      );
+      expect(
+        state.collectionArtworkUrlFor(
+          'VLPL_X',
+          onlineArtworkUrl: 'https://example.com/a.jpg',
+        ),
+        'https://example.com/a.jpg',
+      );
+    });
   });
 }

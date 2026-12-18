@@ -253,13 +253,16 @@ Future<void> showLibraryCollectionMenu(
       ? null
       : ref
             .read(downloadControllerProvider)
-            .offlineCollectionImageUrlFor(recordId);
+            .collectionArtworkUrlFor(
+              recordId,
+              onlineArtworkUrl: target.artworkUrl,
+            );
   final isArtist = target.kind == LibraryCollectionKind.artist;
   final action = await showYtmMenuSheet<_CollectionMenuAction>(
     context,
     title: target.title,
     subtitle: target.subtitle,
-    artworkUrl: offlineArt ?? target.artworkUrl,
+    artworkUrl: offlineArt,
     fallbackIcon: isArtist
         ? Icons.person_rounded
         : target.kind == LibraryCollectionKind.playlist

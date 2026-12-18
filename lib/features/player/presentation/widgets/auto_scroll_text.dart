@@ -1,13 +1,12 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 
-/// 1 行固定で、表示幅を超える場合だけ横に自動スクロールするテキスト。
+/// 1 行固定で、表示幅を超える場合だけ横に無限ロールするテキスト。
 ///
-/// 動きは「先頭で [startPause] 停止 → [scrollSpeed] px/秒で末尾まで流れる →
-/// 末尾で [endPause] 停止 → 先頭へ戻る」の繰り返し。収まる場合は静止表示し、
+/// 動きは「先頭で [startPause] 停止 → [scrollSpeed] px/秒で左へ流れ続け、
+/// 複製した先頭が元の位置に来たら継ぎ目なく 0 へ戻る」の繰り返し。
+/// 末尾での停止は無く、先頭が右から再び入ってくる。収まる場合は静止表示し、
 /// 低電力モード（[lowPowerMode]）と OS のアニメーション無効設定では
-/// スクロールせず省略表示にする。読み上げ用には全文を semantics に出す。
+/// スクロールせず省略表示にする。読み上げ用には全文を一度だけ出す。
 class AutoScrollText extends StatefulWidget {
   const AutoScrollText({
     super.key,
@@ -20,8 +19,8 @@ class AutoScrollText extends StatefulWidget {
   /// 先頭で止まる時間。
   static const Duration startPause = Duration(milliseconds: 1200);
 
-  /// 末尾で止まる時間。
-  static const Duration endPause = Duration(seconds: 1);
+  /// 複製との間隔（px）。
+  static const double gap = 48;
 
   /// スクロール速度（px/秒）。
   static const double scrollSpeed = 40;
@@ -92,9 +91,7 @@ class _AutoScrollTextState extends State<AutoScrollText>
       final scrollMs = (distance / AutoScrollText.scrollSpeed * 1000).round();
       _controller
         ..duration =
-            AutoScrollText.startPause +
-            Duration(milliseconds: scrollMs) +
-            AutoScrollText.endPause
+            AutoScrollText.startPause + Duration(milliseconds: scrollMs)
         ..value = 0
         ..repeat();
     });
@@ -105,14 +102,13 @@ class _AutoScrollTextState extends State<AutoScrollText>
     if (distance <= 0) return 0;
     final scrollSeconds = distance / AutoScrollText.scrollSpeed;
     final totalSeconds =
-        AutoScrollText.startPause.inMilliseconds / 1000 +
-        scrollSeconds +
-        AutoScrollText.endPause.inMilliseconds / 1000;
+        AutoScrollText.startPause.inMilliseconds / 1000 + scrollSeconds;
     final elapsed = t * totalSeconds;
     final startSeconds = AutoScrollText.startPause.inMilliseconds / 1000;
     if (elapsed <= startSeconds) return 0;
     final scrolled = (elapsed - startSeconds) * AutoScrollText.scrollSpeed;
-    return math.min(scrolled, distance);
+    // 周期（本文幅＋間隔）で割った余り。複製位置で 0 と見た目が一致する。
+    return scrolled % distance;
   }
 
   @override
@@ -147,12 +143,11 @@ class _AutoScrollTextState extends State<AutoScrollText>
           textScaler: MediaQuery.textScalerOf(context),
           locale: Localizations.maybeLocaleOf(context),
         )..layout();
-        final distance = painter.width - constraints.maxWidth;
-        if (distance <= 0.5) {
+        if (painter.width - constraints.maxWidth <= 0.5) {
           _scheduleConfigure(0);
           return staticText();
         }
-        _scheduleConfigure(distance);
+        _scheduleConfigure(painter.width + AutoScrollText.gap);
         return Semantics(
           label: widget.text,
           child: ExcludeSemantics(
@@ -170,11 +165,23 @@ class _AutoScrollTextState extends State<AutoScrollText>
                     alignment: Alignment.centerLeft,
                     minWidth: 0,
                     maxWidth: double.infinity,
-                    child: Text(
-                      widget.text,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: style,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.text,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: style,
+                        ),
+                        const SizedBox(width: AutoScrollText.gap),
+                        Text(
+                          widget.text,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: style,
+                        ),
+                      ],
                     ),
                   ),
                 ),

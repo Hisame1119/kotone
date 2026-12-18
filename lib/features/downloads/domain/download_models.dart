@@ -3,6 +3,12 @@ import '../../ytm/domain/ytm_models.dart';
 /// スマートダウンロードの Offline Mix（最近再生＋高評価）の記録 ID。
 const String smartOfflineMixCollectionId = 'smart:offline-mix';
 
+/// Offline Mix の生成タイル（参考画像をもとに生成した画像アセット）。
+const String offlineMixArtworkAsset = 'assets/downloads/offline_mix.png';
+
+/// ダウンロードの優先度。手動はスマートより先に実行する。
+enum DownloadPriority { manual, smart }
+
 /// 旧版のスマートダウンロードのまとまり（初回更新で Offline Mix へ寄せる）。
 const Set<String> legacySmartCollectionIds = {'smart:recent', 'smart:liked'};
 
@@ -108,6 +114,7 @@ class DownloadProgress {
     this.progress = 0.0,
     this.errorMessage,
     this.phase = DownloadPhase.normal,
+    this.priority = DownloadPriority.smart,
   });
 
   final YtmTrack track;
@@ -116,12 +123,16 @@ class DownloadProgress {
   final String? errorMessage;
   final DownloadPhase phase;
 
+  /// 手動（単曲・まとまり保存）はスマートより優先する。
+  final DownloadPriority priority;
+
   DownloadProgress copyWith({
     DownloadTaskStatus? status,
     double? progress,
     String? errorMessage,
     bool clearError = false,
     DownloadPhase? phase,
+    DownloadPriority? priority,
   }) {
     return DownloadProgress(
       track: track,
@@ -129,6 +140,7 @@ class DownloadProgress {
       progress: progress ?? this.progress,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       phase: phase ?? this.phase,
+      priority: priority ?? this.priority,
     );
   }
 }
@@ -403,9 +415,35 @@ class DownloadsState {
       offlineArtworkUrls[videoId] ??
       offlineImageUrls[trackThumbImageKey(videoId)];
 
-  /// まとまりの画像（取っておいた画像）。
+  /// まとまりの画像（取っておいた画像）。Offline Mix は生成タイルを
+  /// 最優先し、保存済みの代表曲ジャケットには戻らない。
   String? offlineCollectionImageUrlFor(String collectionId) =>
-      offlineImageUrls[collectionImageKey(collectionId)];
+      collectionId == smartOfflineMixCollectionId
+      ? offlineMixArtworkAsset
+      : offlineImageUrls[collectionImageKey(collectionId)];
+
+  /// まとまりの表示画像を一元解決する。Offline Mix は生成タイル、
+  /// それ以外は保存済み画像 → オンライン画像 → 代表曲の順。
+  String? collectionArtworkUrlFor(
+    String? collectionId, {
+    String? onlineArtworkUrl,
+    Iterable<String?> memberArtworkUrls = const [],
+  }) {
+    if (collectionId == smartOfflineMixCollectionId) {
+      return offlineMixArtworkAsset;
+    }
+    final saved = collectionId == null
+        ? null
+        : offlineCollectionImageUrlFor(collectionId);
+    if (saved != null && saved.isNotEmpty) return saved;
+    if (onlineArtworkUrl != null && onlineArtworkUrl.isNotEmpty) {
+      return onlineArtworkUrl;
+    }
+    for (final url in memberArtworkUrls) {
+      if (url != null && url.isNotEmpty) return url;
+    }
+    return null;
+  }
 
   /// スマートのまとまりが所有する曲の集合（記録から導出する）。
   Set<String> get smartOwnedTrackIds => {
