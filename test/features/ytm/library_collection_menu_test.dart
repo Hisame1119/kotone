@@ -25,6 +25,7 @@ import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/downloaded_mark.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_menu.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_row.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
@@ -76,6 +77,8 @@ class _Client implements YtmApiClient {
   };
   List<YtmShelf> accountShelves = const [];
   int fetchLibraryCalls = 0;
+  List<YtmTrack> likedSongs = const [];
+  Map<String, List<YtmTrack>> browseTracks = const {};
 
   /// browseId ごとの一覧（無ければ失敗）。
   final Map<String, Stream<YtmCollectionPage> Function()> collections = {};
@@ -155,7 +158,14 @@ class _Client implements YtmApiClient {
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
-      const [];
+      likedSongs;
+
+  @override
+  Future<List<YtmTrack>> fetchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async => browseTracks[browseId] ?? const [];
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -406,6 +416,30 @@ Future<void> _tapMenu(WidgetTester tester, String name) async {
   await tester.pump();
   await tester.tap(find.byKey(Key('collection_menu_$name')));
   await _settle(tester);
+}
+
+DownloadedTrackRecord _savedRecord(String id) => DownloadedTrackRecord(
+  track: _t(id),
+  mimeType: 'audio/mp4',
+  audioSizeBytes: 3,
+  downloadedAt: DateTime.utc(2026),
+);
+
+/// 保存状態を固定してコレクション画面を開く（ヘッダーの印の確認用）。
+Future<void> _pumpCollectionHeader(
+  WidgetTester tester, {
+  required DownloadsState state,
+  required YtmCollectionRouteArgs args,
+  _Client? client,
+}) async {
+  await _pump(
+    tester,
+    client: client,
+    downloads: () => _SlowDownloads(state),
+    initialLocation: '/browse',
+    initialExtra: args,
+  );
+  await _settle(tester, 20);
 }
 
 Future<void> _saveCollection(
@@ -997,5 +1031,204 @@ void main() {
     final rec = slow.state.collections['VLPL_MY']!;
     expect(rec.trackIds, ['n1', 'a', 'gone']);
     expect(rec.tracks, hasLength(3));
+  });
+
+  testWidgets('deleting a smart collection from the menu removes only that '
+      'collection and excludes it from refresh', (tester) async {
+    final client = _Client()
+      ..likedSongs = [_t('s1')]
+      ..accountShelves = const [
+        YtmShelf(title: 'Library', items: [_playlistItem]),
+      ]
+      ..browseTracks = {
+        'VLPL_MY': [_t('p1'), _t('s1')],
+      };
+    final h = await _pump(tester, client: client);
+    await h.dl.setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(tester, 30);
+    expect(h.dlState.collections['VLPL_MY']?.isSmart, isTrue);
+    expect(h.dlState.collections[smartOfflineMixCollectionId]?.trackIds, [
+      's1',
+    ]);
+
+    await _filter(tester, 'downloads');
+    await _openMenuOf(tester, 'My List');
+    await _tapMenu(tester, 'deleteDownload');
+    expect(find.textContaining('「My List」のスマートダウンロードを削除します'), findsOneWidget);
+    expect(find.textContaining('再びダウンロードしません'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const Key('collection_delete_download_confirm')),
+    );
+    await _settle(tester, 30);
+
+    final s = h.dlState;
+    expect(s.collections.containsKey('VLPL_MY'), isFalse);
+    expect(
+      s.collections.containsKey(smartOfflineMixCollectionId),
+      isTrue,
+      reason: '全体削除にならない',
+    );
+    expect(s.isDownloaded('s1'), isTrue, reason: '共通曲は残る');
+    expect(s.isDownloaded('p1'), isFalse, reason: 'そのまとまりだけの曲は消える');
+    expect(s.smartExcludedCollectionIds, contains('VLPL_MY'));
+
+    await h.dl.refreshSmartDownloads();
+    await _settle(tester, 30);
+    expect(
+      h.dlState.collections.containsKey('VLPL_MY'),
+      isFalse,
+      reason: '次回更新で復活しない',
+    );
+  });
+
+  testWidgets('collection header mark: smart record via '
+      'downloadedCollectionId shows sparkle', (tester) async {
+    final record = DownloadedCollectionRecord.withTracks(
+      id: smartOfflineMixCollectionId,
+      title: 'オフラインミックス',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('a'), _t('b')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await _pumpCollectionHeader(
+      tester,
+      state: DownloadsState(
+        isLoaded: true,
+        items: {'a': _savedRecord('a'), 'b': _savedRecord('b')},
+        collections: {smartOfflineMixCollectionId: record},
+      ),
+      args: const YtmCollectionRouteArgs(
+        title: 'オフラインミックス',
+        browseId: '',
+        downloadedCollectionId: smartOfflineMixCollectionId,
+      ),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.smart);
+    expect(find.byIcon(Icons.auto_awesome_outlined), findsWidgets);
+    expect(find.byTooltip('スマートダウンロード済み'), findsOneWidget);
+  });
+
+  testWidgets('collection header mark: manual record via '
+      'downloadedCollectionId shows check', (tester) async {
+    final record = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      tracks: [_t('a')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await _pumpCollectionHeader(
+      tester,
+      state: DownloadsState(
+        isLoaded: true,
+        items: {'a': _savedRecord('a')},
+        collections: {'VLPL_MY': record},
+      ),
+      args: const YtmCollectionRouteArgs(
+        title: 'My List',
+        browseId: 'VLPL_MY',
+        downloadedCollectionId: 'VLPL_MY',
+      ),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.manual);
+    expect(find.byTooltip('ダウンロード済み（手動）'), findsOneWidget);
+  });
+
+  testWidgets('collection header mark: smart record via browseId shows '
+      'sparkle', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('a'), _t('b')],
+      ]);
+    final record = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('a'), _t('b')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await _pumpCollectionHeader(
+      tester,
+      client: client,
+      state: DownloadsState(
+        isLoaded: true,
+        items: {'a': _savedRecord('a'), 'b': _savedRecord('b')},
+        collections: {'VLPL_MY': record},
+      ),
+      args: const YtmCollectionRouteArgs(title: 'My List', browseId: 'VLPL_MY'),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.smart);
+    expect(find.byTooltip('スマートダウンロード済み'), findsOneWidget);
+  });
+
+  testWidgets('collection header mark: manual record via browseId shows '
+      'check', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('a')],
+      ]);
+    final record = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      tracks: [_t('a')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await _pumpCollectionHeader(
+      tester,
+      client: client,
+      state: DownloadsState(
+        isLoaded: true,
+        items: {'a': _savedRecord('a')},
+        collections: {'VLPL_MY': record},
+      ),
+      args: const YtmCollectionRouteArgs(title: 'My List', browseId: 'VLPL_MY'),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.manual);
+    expect(find.byTooltip('ダウンロード済み（手動）'), findsOneWidget);
+  });
+
+  testWidgets('collection header mark: no record but all tracks saved via '
+      'other collections shows download done', (tester) async {
+    final client = _Client()
+      ..collections['VLPL_MY'] = () => _pages([
+        [_t('a'), _t('b')],
+      ]);
+    await _pumpCollectionHeader(
+      tester,
+      client: client,
+      state: DownloadsState(
+        isLoaded: true,
+        items: {'a': _savedRecord('a'), 'b': _savedRecord('b')},
+      ),
+      args: const YtmCollectionRouteArgs(title: 'My List', browseId: 'VLPL_MY'),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.complete);
+    expect(find.byIcon(Icons.download_done_rounded), findsWidgets);
+    expect(find.byTooltip('すべてダウンロード済み'), findsOneWidget);
+  });
+
+  testWidgets('collection header mark: missing record via '
+      'downloadedCollectionId shows download done', (tester) async {
+    await _pumpCollectionHeader(
+      tester,
+      state: DownloadsState(isLoaded: true, items: {'a': _savedRecord('a')}),
+      args: const YtmCollectionRouteArgs(
+        title: 'Saved songs',
+        browseId: '',
+        downloadedCollectionId: 'missing',
+        downloadedTrackIds: ['a'],
+      ),
+    );
+    final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
+    expect(mark.kind, DownloadedMarkKind.complete);
+    expect(find.byTooltip('すべてダウンロード済み'), findsOneWidget);
   });
 }

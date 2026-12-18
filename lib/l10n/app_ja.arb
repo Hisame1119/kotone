@@ -179,9 +179,9 @@
   "settingsCacheSubtitle": "最大 60 曲を保持します（古いものから入れ替え）",
   "settingsCacheCleared": "歌詞・翻訳キャッシュを消去しました",
   "settingsSmartDownloadsSection": "スマートダウンロード",
-  "settingsSmartDownloadsFooter": "アプリ起動時にお気に入りの曲やプレイリストを自動でオフライン保存します。手動ダウンロードした曲は自動削除されません。",
+  "settingsSmartDownloadsFooter": "ライブラリのプレイリスト・アルバムは全曲、オフラインミックスは上限曲数まで自動ダウンロードします。容量が大きくなる場合があります。手動ダウンロードした曲は自動削除されません。",
   "settingsSmartDownloadsRecentTitle": "最近再生した曲",
-  "settingsSmartDownloadsRecentSubtitle": "最近再生した曲を最大 20 曲まで自動ダウンロードします",
+  "settingsSmartDownloadsRecentSubtitle": "オフラインミックスに最近再生した曲を最大 20 曲まで含めます",
   "settingsSmartDownloadsRefreshTitle": "今すぐ更新",
   "settingsSmartDownloadsRefreshing": "候補を取得中...",
   "settingsSmartDownloadsRefreshSubtitle": "スマートダウンロードの候補を再取得して補充します",
@@ -348,6 +348,24 @@
   "downloadsLyricsFailed": "取得できませんでした",
   "librarySmartDownloadsEnable": "オンにする",
   "librarySmartDownloadsBadgeHint": "スマートダウンロードにはこのアイコンが付きます",
+  "smartOfflineMixTitle": "オフラインミックス",
+  "librarySmartDownloadsCardSummary": "オフラインミックス最大 {count} 曲（約 {sizeMb} MB・音声のみ）＋ライブラリのプレイリスト・アルバム全曲",
+  "@librarySmartDownloadsCardSummary": {
+    "placeholders": {
+      "count": { "type": "int" },
+      "sizeMb": { "type": "int" }
+    }
+  },
+  "librarySmartDownloadsCardDescription": "ライブラリのプレイリスト・アルバムは全曲、オフラインミックスは上限曲数まで自動でオフライン保存します。容量が大きくなる場合があります。",
+  "downloadsDeleteSmartCollectionMessage": "「{title}」のスマートダウンロードを削除します（他のまとまりや1曲ずつ保存した曲は残します）。次回の自動更新でも再びダウンロードしません。",
+  "@downloadsDeleteSmartCollectionMessage": {
+    "placeholders": {
+      "title": { "type": "String" }
+    }
+  },
+  "downloadsSmartDownloadedTooltip": "スマートダウンロード済み",
+  "downloadsManualDownloadedTooltip": "ダウンロード済み（手動）",
+  "downloadsAllDownloadedTooltip": "すべてダウンロード済み",
 
   "miniPlayerOtherDevice": "他の端末で再生 · ",
 
@@ -424,7 +442,7 @@
       "error": { "type": "String" }
     }
   },
-  "settingsSmartDownloadsSummary": "{count} 曲（約 {sizeMb} MB）・最終更新: {lastRefreshed}",
+  "settingsSmartDownloadsSummary": "オフラインミックス最大 {count} 曲（約 {sizeMb} MB）・ライブラリ分は別途・最終更新: {lastRefreshed}",
   "@settingsSmartDownloadsSummary": {
     "placeholders": {
       "count": { "type": "int" },

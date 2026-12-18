@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
@@ -21,8 +23,19 @@ class _Api implements YtmApiClient {
   List<YtmTrack> likedSongs = const [];
   List<YtmShelf> libraryShelves = const [];
   Map<String, List<YtmTrack>> browseTracks = const {};
+  List<YtmTrack>? playbackHistory;
+  bool likedFails = false;
+  bool libraryFails = false;
+  bool historyFails = false;
+  final Set<String> browseFails = {};
   Completer<void>? likedGate;
   Completer<void>? libraryGate;
+  Completer<void>? historyGate;
+  Completer<void>? browseGate;
+  int likedCalls = 0;
+  int libraryCalls = 0;
+  int historyCalls = 0;
+  final List<String> fetchedBrowseIds = [];
 
   @override
   Future<YtmStreamInfo?> resolveAudioStream(
@@ -41,19 +54,29 @@ class _Api implements YtmApiClient {
   @override
   Future<List<YtmTrack>?> fetchPlaybackHistory({
     CancelToken? cancelToken,
-  }) async => null;
+  }) async {
+    historyCalls++;
+    final gate = historyGate;
+    if (gate != null) await gate.future;
+    if (historyFails) throw StateError('history failed');
+    return playbackHistory;
+  }
 
   @override
   Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async {
+    likedCalls++;
     final gate = likedGate;
     if (gate != null) await gate.future;
+    if (likedFails) throw StateError('liked failed');
     return likedSongs;
   }
 
   @override
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async {
+    libraryCalls++;
     final gate = libraryGate;
     if (gate != null) await gate.future;
+    if (libraryFails) throw StateError('library failed');
     return libraryShelves;
   }
 
@@ -62,7 +85,15 @@ class _Api implements YtmApiClient {
     String browseId, {
     String? params,
     CancelToken? cancelToken,
-  }) async => browseTracks[browseId] ?? const [];
+  }) async {
+    fetchedBrowseIds.add(browseId);
+    final gate = browseGate;
+    if (gate != null) await gate.future;
+    if (browseFails.contains(browseId)) {
+      throw StateError('browse failed $browseId');
+    }
+    return browseTracks[browseId] ?? const [];
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -107,14 +138,41 @@ YtmTrack _t(String id) => YtmTrack(
   artworkUrl: 'https://img.example/$id.jpg',
 );
 
+final _cookieCreds = YtmAuthCredentials(
+  rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+  sapisid: 'test_sapisid',
+  savedAt: DateTime.utc(2026, 12, 16),
+);
+
+final _serverCreds = YtmAuthCredentials(
+  rawCookie: '',
+  sapisid: '',
+  savedAt: DateTime.utc(2026, 12, 16),
+  isServerManaged: true,
+);
+
+class _TestAuth extends AuthController {
+  _TestAuth(this.initial);
+  final YtmAuthState initial;
+
+  @override
+  YtmAuthState build() => initial;
+
+  void setAuth(YtmAuthState next) => state = next;
+}
+
 ProviderContainer _container(
   InMemoryOfflineMediaStore store,
   _Api api,
-  _Fetcher fetcher,
-) {
+  _Fetcher fetcher, {
+  YtmAuthState? authState,
+}) {
   // 作成と同時にコントローラーを作り、起動時の読み込みを始める
   final container = ProviderContainer(
     overrides: [
+      authControllerProvider.overrideWith(
+        () => _TestAuth(authState ?? YtmAuthState(credentials: _cookieCreds)),
+      ),
       offlineMediaStoreProvider.overrideWithValue(store),
       ytmInnerTubeClientProvider.overrideWithValue(api),
       lyricsRepositoryProvider.overrideWithValue(
@@ -135,6 +193,27 @@ DownloadController _dl(ProviderContainer c) =>
 
 DownloadsState _state(ProviderContainer c) =>
     c.read(downloadControllerProvider);
+
+_TestAuth _auth(ProviderContainer c) =>
+    c.read(authControllerProvider.notifier) as _TestAuth;
+
+/// ライブラリのまとまり項目を作る。
+YtmTrack _col(String browseId, {String? title}) => YtmTrack(
+  videoId: '',
+  title: title ?? 'Collection $browseId',
+  artist: 'Me',
+  browseId: browseId,
+  itemType: YtmItemType.playlist,
+);
+
+List<YtmShelf> _shelves(List<YtmTrack> items) => [
+  YtmShelf(title: 'Library', items: items),
+];
+
+Future<void> _enableSmart(ProviderContainer c, {int maxTracks = 20}) async {
+  await _dl(c).setSmartDownloadsEnabled(true, maxTracks: maxTracks);
+  await _settle(250);
+}
 
 Future<void> _save(
   ProviderContainer c,
@@ -193,10 +272,12 @@ void main() {
     await _settle(120);
     // t2 は 1 曲だけでも保存した（保存済みでも単曲の印が付く）
     await _dl(c).downloadTrack(_t('t2'));
-    // t1 はスマートダウンロード（高評価）にも入る
+    // t1 はスマートダウンロード（Offline Mix）にも入る
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(120);
-    expect(_state(c).collections['smart:liked']?.trackIds, ['t1']);
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      't1',
+    ]);
     expect(_state(c).standaloneTrackIds, {'t2'});
 
     await _dl(c).deleteCollection('A');
@@ -228,29 +309,63 @@ void main() {
     expect(after.isDownloaded('q2') || after.isDownloading('q2'), isTrue);
   });
 
-  test('clearSmartDownloads keeps tracks owned by manual collections and '
-      'single saves', () async {
+  test('deleteSmartCollection removes only that collection, keeps shared, '
+      'manual and single-saved tracks, and excludes it from refresh', () async {
     final store = InMemoryOfflineMediaStore();
-    final api = _Api()..likedSongs = [_t('s1'), _t('s2'), _t('s3')];
+    final api = _Api()
+      ..likedSongs = [_t('s1'), _t('s2'), _t('s3')]
+      ..libraryShelves = _shelves([_col('VLPL_X')])
+      ..browseTracks = {
+        'VLPL_X': [_t('s3'), _t('s4')],
+      };
     final c = _container(store, api, _Fetcher());
     addTearDown(c.dispose);
     await _settle();
 
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
-    await _settle(150);
-    expect(_state(c).smartTrackIds, {'s1', 's2', 's3'});
+    await _settle(200);
+    expect(_state(c).smartOwnedTrackIds, {'s1', 's2', 's3', 's4'});
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      's1',
+      's2',
+      's3',
+    ]);
+    expect(_state(c).collections['VLPL_X']?.trackIds, ['s3', 's4']);
     // s1 を単曲で、s2 を手動のまとまりで保存し直す
     await _dl(c).downloadTrack(_t('s1'));
     await _save(c, 'M', ['s2']);
     await _settle();
 
-    await _dl(c).clearSmartDownloads();
+    await _dl(c).deleteSmartCollection(smartOfflineMixCollectionId);
+    await _settle();
     final s = _state(c);
-    expect(s.collections.values.where((r) => r.isSmart), isEmpty);
-    expect(s.isDownloaded('s1'), isTrue);
-    expect(s.isDownloaded('s2'), isTrue);
-    expect(s.isDownloaded('s3'), isFalse);
+    expect(s.collections.containsKey(smartOfflineMixCollectionId), isFalse);
+    expect(s.collections['VLPL_X']?.isSmart, isTrue, reason: '他のまとまりは残る');
+    expect(s.isDownloaded('s1'), isTrue, reason: '単曲保存');
+    expect(s.isDownloaded('s2'), isTrue, reason: '手動のまとまり');
+    expect(s.isDownloaded('s3'), isTrue, reason: '共通曲');
+    expect(s.isDownloaded('s4'), isTrue);
     expect(s.smartSettings.enabled, isTrue, reason: '設定は変えない');
+    expect(s.smartExcludedCollectionIds, contains(smartOfflineMixCollectionId));
+
+    // 次回更新でも復活しない
+    await _dl(c).refreshSmartDownloads();
+    await _settle(120);
+    expect(
+      _state(c).collections.containsKey(smartOfflineMixCollectionId),
+      isFalse,
+    );
+
+    // 無効化→有効化で除外が消え、再び対象になる
+    await _dl(c).setSmartDownloadsEnabled(false);
+    await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+    await _settle(200);
+    expect(_state(c).smartExcludedCollectionIds, isEmpty);
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      's1',
+      's2',
+      's3',
+    ]);
   });
 
   test('manual collections with track metadata survive failed or cancelled '
@@ -321,7 +436,7 @@ void main() {
     expect(prefs.getString('download_collections_v1'), isNull);
   });
 
-  test('smart refresh does not bring back records cleared while it was '
+  test('smart refresh does not bring back records deleted while it was '
       'fetching', () async {
     for (final clearAll in [false, true]) {
       SharedPreferences.setMockInitialValues({});
@@ -330,7 +445,10 @@ void main() {
       await _settle();
       await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
       await _settle(150);
-      expect(_state(c).collections.containsKey('smart:liked'), isTrue);
+      expect(
+        _state(c).collections.containsKey(smartOfflineMixCollectionId),
+        isTrue,
+      );
 
       api
         ..likedSongs = [_t('l1'), _t('l2')]
@@ -340,7 +458,7 @@ void main() {
       if (clearAll) {
         await _dl(c).clearAllDownloads();
       } else {
-        await _dl(c).clearSmartDownloads();
+        await _dl(c).deleteSmartCollection(smartOfflineMixCollectionId);
       }
       api.likedGate!.complete();
       expect(await refresh, 0);
@@ -351,7 +469,7 @@ void main() {
         isEmpty,
         reason: 'clearAll=$clearAll',
       );
-      expect(s.smartTrackIds, isEmpty);
+      expect(s.smartOwnedTrackIds, isEmpty);
       expect(s.isDownloading('l2'), isFalse);
       c.dispose();
     }
@@ -388,7 +506,7 @@ void main() {
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(150);
     final s = _state(c);
-    expect(s.collections['smart:liked']?.trackIds, ['k1', 'k2']);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k1', 'k2']);
     expect(s.collections.containsKey('VLLM'), isFalse);
     expect(s.collections['VLPL_OTHER']?.trackIds, ['o1']);
   });
@@ -424,7 +542,9 @@ void main() {
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(150);
     expect(_state(c).collections.containsKey('VLLM'), isFalse);
-    expect(_state(c).collections['smart:liked']?.trackIds, ['k1']);
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      'k1',
+    ]);
   });
 
   test('smart refresh does not re-add a track deleted after it was '
@@ -435,7 +555,10 @@ void main() {
     await _settle();
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(150);
-    expect(_state(c).collections['smart:liked']?.trackIds, ['k1', 'k2']);
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      'k1',
+      'k2',
+    ]);
 
     // 高評価の曲を選んだ後（ライブラリの取得中）に k1 を削除する
     api.libraryGate = Completer<void>();
@@ -446,7 +569,7 @@ void main() {
     await refresh;
     await _settle();
     final s = _state(c);
-    expect(s.collections['smart:liked']?.trackIds, ['k2']);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k2']);
     expect(s.isDownloaded('k1') || s.isDownloading('k1'), isFalse);
   });
 
@@ -470,8 +593,8 @@ void main() {
     await refresh;
     await _settle();
     final s = _state(c);
-    expect(s.collections['smart:liked']?.trackIds, ['n1']);
-    expect(s.smartTrackIds.contains('n2'), isFalse);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['n1']);
+    expect(s.smartOwnedTrackIds.contains('n2'), isFalse);
     expect(s.isDownloaded('n2') || s.isDownloading('n2'), isFalse);
   });
 
@@ -597,6 +720,733 @@ void main() {
     await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
     await _settle(150);
     expect(store.imageBytesFor('thumb:sm1'), isNotNull);
-    expect(store.imageBytesFor('collection:smart:liked'), isNotNull);
+    expect(
+      store.imageBytesFor('collection:$smartOfflineMixCollectionId'),
+      isNotNull,
+    );
+  });
+
+  test('smart downloads target every library collection with all tracks, '
+      'including the sixth and beyond', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([
+        for (var i = 1; i <= 7; i++) _col('VLPL_$i'),
+        const YtmTrack(
+          videoId: '',
+          title: 'Singer',
+          artist: '',
+          browseId: 'UCsinger',
+          itemType: YtmItemType.artist,
+        ),
+      ])
+      ..browseTracks = {
+        for (var i = 1; i <= 7; i++) 'VLPL_$i': [_t('c\${i}a'), _t('c\${i}b')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+    final s = _state(c);
+    for (var i = 1; i <= 7; i++) {
+      expect(s.collections['VLPL_$i']?.trackIds, ['c\${i}a', 'c\${i}b']);
+      expect(s.collections['VLPL_$i']?.isSmart, isTrue);
+      expect(s.isDownloaded('c\${i}b'), isTrue);
+    }
+    expect(
+      s.collections.containsKey('UCsinger'),
+      isFalse,
+      reason: 'アーティストは対象外',
+    );
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k1']);
+  });
+
+  test('offline mix is recent (max 20) plus liked up to the limit, and '
+      'never exceeds it including already saved tracks', () async {
+    final api = _Api()
+      ..playbackHistory = [for (var i = 1; i <= 25; i++) _t('r$i')]
+      ..likedSongs = [for (var i = 1; i <= 10; i++) _t('k$i')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+    var s = _state(c);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      for (var i = 1; i <= 20; i++) 'r$i',
+    ], reason: '最近再生 20 曲で上限に達し、高評価は入らない');
+
+    // 最近再生を外すと高評価のみになり、外れた曲は整理される
+    await _dl(c).setSmartIncludeRecentlyPlayed(false);
+    await _settle(250);
+    s = _state(c);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      for (var i = 1; i <= 10; i++) 'k$i',
+    ]);
+    expect(s.isDownloaded('r1'), isFalse);
+
+    // 上限を下げると既存曲も含めて上限までになる
+    api
+      ..playbackHistory = null
+      ..likedSongs = [for (var i = 1; i <= 30; i++) _t('k$i')];
+    await _dl(c).setSmartDownloadMaxTracks(30);
+    await _settle(400);
+    expect(
+      _state(c).collections[smartOfflineMixCollectionId]?.trackIds.length,
+      30,
+    );
+    await _dl(c).setSmartDownloadMaxTracks(20);
+    await _settle(400);
+    s = _state(c);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      for (var i = 1; i <= 20; i++) 'k$i',
+    ]);
+    expect(s.isDownloaded('k25'), isFalse, reason: '上限を超えた既存曲は整理される');
+  });
+
+  test('legacy smart:recent and smart:liked move into offline mix on the '
+      'first refresh without deleting shared tracks', () async {
+    final recent = DownloadedCollectionRecord.withTracks(
+      id: 'smart:recent',
+      title: '最近再生した曲',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('r1'), _t('shared')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    final liked = DownloadedCollectionRecord.withTracks(
+      id: 'smart:liked',
+      title: '高評価した曲',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('shared'), _t('old')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    SharedPreferences.setMockInitialValues({
+      'download_collections_v1': jsonEncode([recent.toJson(), liked.toJson()]),
+    });
+    final store = InMemoryOfflineMediaStore();
+    for (final id in ['r1', 'shared', 'old']) {
+      await store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: _t(id),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 3,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+      );
+    }
+    final api = _Api()
+      ..playbackHistory = [_t('r1')]
+      ..likedSongs = [_t('shared')];
+    final c = _container(store, api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+    final s = _state(c);
+    expect(s.collections.containsKey('smart:recent'), isFalse);
+    expect(s.collections.containsKey('smart:liked'), isFalse);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      'r1',
+      'shared',
+    ]);
+    expect(s.isDownloaded('shared'), isTrue);
+    expect(s.isDownloaded('old'), isFalse, reason: 'どこにも入らない曲だけ消える');
+  });
+
+  test('migration removes orphan legacy smart tracks when smart is enabled '
+      'and deletes the legacy key', () async {
+    final smart = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_A',
+      title: 'A',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('a'), _t('b')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    SharedPreferences.setMockInitialValues({
+      'download_collections_v1': jsonEncode([smart.toJson()]),
+      'smart_download_settings_v1': jsonEncode({
+        'enabled': true,
+        'maxTracks': 100,
+        'includeRecentlyPlayed': true,
+        'bannerDismissed': false,
+        'lastRefreshedAt': DateTime.now().toUtc().toIso8601String(),
+      }),
+      'smart_download_track_ids_v1': jsonEncode(['a', 'b', 'orphan', 's1']),
+      'downloads_standalone_track_ids_v1': ['s1'],
+    });
+    final store = InMemoryOfflineMediaStore();
+    for (final id in ['a', 'b', 'orphan', 's1']) {
+      await store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: _t(id),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 3,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+      );
+    }
+    final c = _container(store, _Api(), _Fetcher());
+    addTearDown(c.dispose);
+    await _settle(150);
+    final s = _state(c);
+    expect(s.isDownloaded('a'), isTrue, reason: '記録に属する曲は消えない');
+    expect(s.isDownloaded('b'), isTrue);
+    expect(s.isDownloaded('s1'), isTrue, reason: '単曲保存は消えない');
+    expect(s.isDownloaded('orphan'), isFalse, reason: '孤立曲だけ整理される');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('smart_download_track_ids_v1'), isNull);
+  });
+
+  test('migration keeps orphan legacy smart tracks as single saves when '
+      'smart is disabled', () async {
+    SharedPreferences.setMockInitialValues({
+      'smart_download_track_ids_v1': jsonEncode(['orphan']),
+    });
+    final store = InMemoryOfflineMediaStore();
+    await store.saveTrack(
+      record: DownloadedTrackRecord(
+        track: _t('orphan'),
+        mimeType: 'audio/mp4',
+        audioSizeBytes: 3,
+        downloadedAt: DateTime.utc(2026),
+      ),
+      audioBytes: Uint8List.fromList([1, 2, 3]),
+    );
+    final c = _container(store, _Api(), _Fetcher());
+    addTearDown(c.dispose);
+    await _settle(150);
+    final s = _state(c);
+    expect(s.isDownloaded('orphan'), isTrue);
+    expect(s.standaloneTrackIds, contains('orphan'));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('smart_download_track_ids_v1'), isNull);
+    expect(
+      prefs.getStringList('downloads_standalone_track_ids_v1'),
+      contains('orphan'),
+    );
+  });
+
+  test('manual record is protected at collection time', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P'), _col('VLPL_Q')])
+      ..browseTracks = {
+        'VLPL_P': [_t('m1'), _t('m2')],
+        'VLPL_Q': [_t('q1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _save(c, 'VLPL_P', ['m1']);
+    await _settle(120);
+    await _enableSmart(c);
+    final s = _state(c);
+    expect(s.collections['VLPL_P']?.isSmart, isFalse);
+    expect(s.collections['VLPL_P']?.trackIds, ['m1']);
+    expect(s.isDownloaded('m2'), isFalse, reason: '手動のまとまりは収集しない');
+    expect(api.fetchedBrowseIds, isNot(contains('VLPL_P')));
+    expect(s.collections['VLPL_Q']?.isSmart, isTrue);
+  });
+
+  test('manual record saved during fetch is protected at apply time', () async {
+    final api = _Api()..likedSongs = [_t('k1')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1'), _t('p2')],
+      }
+      ..browseGate = Completer<void>();
+    final refresh = _dl(c).refreshSmartDownloads();
+    await _settle();
+    await _save(c, 'VLPL_P', ['p1']);
+    api.browseGate!.complete();
+    await refresh;
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections['VLPL_P']?.isSmart, isFalse);
+    expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+    expect(s.isDownloaded('p1'), isTrue);
+    expect(s.isDownloaded('p2'), isFalse, reason: 'スマート候補は入れ直さない');
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k1']);
+  });
+
+  test(
+    'manual record is not removed by library disappearance cleanup',
+    () async {
+      final api = _Api()
+        ..likedSongs = [_t('k1')]
+        ..libraryShelves = _shelves([_col('VLPL_P'), _col('VLPL_Q')])
+        ..browseTracks = {
+          'VLPL_P': [_t('p1')],
+          'VLPL_Q': [_t('q1')],
+        };
+      final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      expect(_state(c).collections['VLPL_P']?.isSmart, isTrue);
+
+      // 一覧から P が消えた回に、取得中に P を手動保存する
+      api
+        ..libraryShelves = _shelves([_col('VLPL_Q')])
+        ..libraryGate = Completer<void>();
+      final refresh = _dl(c).refreshSmartDownloads();
+      await _settle();
+      await _save(c, 'VLPL_P', ['p1']);
+      api.libraryGate!.complete();
+      await refresh;
+      await _settle(150);
+      final s = _state(c);
+      expect(s.collections['VLPL_P']?.isSmart, isFalse);
+      expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+      expect(s.isDownloaded('p1'), isTrue);
+      expect(s.collections['VLPL_Q']?.isSmart, isTrue);
+    },
+  );
+
+  test('collection removed from the library is cleaned up, shared tracks '
+      'stay', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P'), _col('VLPL_Q')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1'), _t('x')],
+        'VLPL_Q': [_t('x'), _t('q1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api.libraryShelves = _shelves([_col('VLPL_Q')]);
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections.containsKey('VLPL_P'), isFalse);
+    expect(s.isDownloaded('p1'), isFalse, reason: '孤立曲を残さない');
+    expect(s.isDownloaded('x'), isTrue, reason: 'Q にも入っている');
+    expect(s.isDownloaded('q1'), isTrue);
+  });
+
+  test(
+    'updated collection replaces its tracks and cleans up removed ones',
+    () async {
+      final api = _Api()
+        ..likedSongs = [_t('k1')]
+        ..libraryShelves = _shelves([_col('VLPL_P')])
+        ..browseTracks = {
+          'VLPL_P': [_t('a'), _t('b')],
+        };
+      final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+
+      api.browseTracks = {
+        'VLPL_P': [_t('b'), _t('c')],
+      };
+      await _dl(c).refreshSmartDownloads();
+      await _settle(150);
+      final s = _state(c);
+      expect(s.collections['VLPL_P']?.trackIds, ['b', 'c']);
+      expect(s.isDownloaded('a'), isFalse);
+      expect(s.isDownloaded('c'), isTrue);
+    },
+  );
+
+  test('excluded library collection is not revived, and manual save '
+      'clears the exclusion', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P'), _col('VLPL_Q')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+        'VLPL_Q': [_t('q1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    await _dl(c).deleteSmartCollection('VLPL_P');
+    await _settle();
+    expect(_state(c).isDownloaded('p1'), isFalse);
+    expect(_state(c).collections['VLPL_Q']?.isSmart, isTrue);
+    final fetchedBefore = api.fetchedBrowseIds.length;
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    expect(_state(c).collections.containsKey('VLPL_P'), isFalse);
+    expect(
+      api.fetchedBrowseIds.skip(fetchedBefore),
+      isNot(contains('VLPL_P')),
+      reason: '除外中は収集自体を行わない',
+    );
+
+    // 手動保存すると除外から外れる
+    await _save(c, 'VLPL_P', ['p1']);
+    await _settle(120);
+    expect(_state(c).smartExcludedCollectionIds, isNot(contains('VLPL_P')));
+    expect(_state(c).collections['VLPL_P']?.isSmart, isFalse);
+    await _dl(c).deleteCollection('VLPL_P');
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    expect(_state(c).collections['VLPL_P']?.isSmart, isTrue);
+  });
+
+  test('smart track saved manually survives deletion of other smart '
+      'collections', () async {
+    final api = _Api()
+      ..likedSongs = [_t('x')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('x'), _t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+    await _save(c, 'M', ['x']);
+    await _settle(120);
+    await _dl(c).deleteSmartCollection('VLPL_P');
+    await _dl(c).deleteSmartCollection(smartOfflineMixCollectionId);
+    await _settle();
+    final s = _state(c);
+    expect(s.isDownloaded('x'), isTrue, reason: '手動のまとまりに残る');
+    expect(s.isDownloaded('p1'), isFalse);
+  });
+
+  test(
+    'deleteSmartCollection cancels pending tracks of that collection',
+    () async {
+      final fetcher = _Fetcher()..gates['s1.m4a'] = Completer<void>();
+      final api = _Api()..likedSongs = [_t('s1'), _t('s2')];
+      final c = _container(InMemoryOfflineMediaStore(), api, fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+      await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+      await _settle(120);
+      expect(_state(c).isDownloading('s1'), isTrue);
+      await _dl(c).deleteSmartCollection(smartOfflineMixCollectionId);
+      fetcher.gates['s1.m4a']!.complete();
+      await _settle(150);
+      final s = _state(c);
+      expect(s.isDownloaded('s1'), isFalse);
+      expect(s.isDownloading('s1'), isFalse);
+      expect(s.isDownloaded('s2'), isFalse);
+      expect(s.isDownloading('s2'), isFalse);
+    },
+  );
+
+  test('empty library list keeps library collections while offline mix '
+      'still updates', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api
+      ..libraryShelves = const []
+      ..likedSongs = [_t('k2')];
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections['VLPL_P']?.trackIds, ['p1'], reason: '空の一覧では消さない');
+    expect(s.isDownloaded('p1'), isTrue);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      'k2',
+    ], reason: 'Offline Mix の更新は続ける');
+  });
+
+  test('empty collection fetch keeps the existing collection', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api.browseTracks = {'VLPL_P': const []};
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    expect(_state(c).collections['VLPL_P']?.trackIds, ['p1']);
+    expect(_state(c).isDownloaded('p1'), isTrue);
+  });
+
+  test('failed collection fetch keeps the existing collection', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api.browseFails.add('VLPL_P');
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    expect(_state(c).collections['VLPL_P']?.trackIds, ['p1']);
+    expect(_state(c).isDownloaded('p1'), isTrue);
+  });
+
+  test(
+    'empty liked songs keep offline mix while library still updates',
+    () async {
+      final api = _Api()..likedSongs = [_t('k1')];
+      final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+        'k1',
+      ]);
+
+      api
+        ..likedSongs = const []
+        ..libraryShelves = _shelves([_col('VLPL_P')])
+        ..browseTracks = {
+          'VLPL_P': [_t('p1')],
+        };
+      await _dl(c).refreshSmartDownloads();
+      await _settle(150);
+      final s = _state(c);
+      expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k1']);
+      expect(s.isDownloaded('k1'), isTrue);
+      expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+    },
+  );
+
+  test('empty recently played keeps offline mix as a whole', () async {
+    final api = _Api()
+      ..playbackHistory = [_t('r1')]
+      ..likedSongs = [_t('k1')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+    expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+      'r1',
+      'k1',
+    ]);
+
+    api
+      ..playbackHistory = const []
+      ..likedSongs = [_t('k2')];
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+      'r1',
+      'k1',
+    ], reason: '片方が空なら部分置換しない');
+    expect(s.isDownloaded('k2'), isFalse);
+  });
+
+  test('liked fetch failure keeps offline mix while library updates', () async {
+    final api = _Api()
+      ..playbackHistory = [_t('r1')]
+      ..likedSongs = [_t('k1')];
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api
+      ..likedFails = true
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['r1', 'k1']);
+    expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+  });
+
+  test('library fetch failure keeps library collections while offline mix '
+      'updates', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api
+      ..libraryFails = true
+      ..likedSongs = [_t('k2')];
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    final s = _state(c);
+    expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+    expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k2']);
+  });
+
+  test(
+    'not signed in does not refresh at all, and refreshes after sign in',
+    () async {
+      final api = _Api()
+        ..likedSongs = [_t('k1')]
+        ..libraryShelves = _shelves([_col('VLPL_P')])
+        ..browseTracks = {
+          'VLPL_P': [_t('p1')],
+        };
+      final c = _container(
+        InMemoryOfflineMediaStore(),
+        api,
+        _Fetcher(),
+        authState: const YtmAuthState(),
+      );
+      addTearDown(c.dispose);
+      await _settle();
+      await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+      await _settle(150);
+      expect(api.likedCalls, 0);
+      expect(api.libraryCalls, 0);
+      expect(_state(c).collections, isEmpty);
+
+      _auth(c).setAuth(YtmAuthState(credentials: _cookieCreds));
+      await _settle(250);
+      final s = _state(c);
+      expect(s.collections[smartOfflineMixCollectionId]?.trackIds, ['k1']);
+      expect(s.collections['VLPL_P']?.trackIds, ['p1']);
+    },
+  );
+
+  test(
+    'auth loading does not refresh, and refreshes when loading finishes',
+    () async {
+      final api = _Api()..likedSongs = [_t('k1')];
+      final c = _container(
+        InMemoryOfflineMediaStore(),
+        api,
+        _Fetcher(),
+        authState: const YtmAuthState(isLoading: true),
+      );
+      addTearDown(c.dispose);
+      await _settle();
+      await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+      await _settle(150);
+      expect(api.likedCalls, 0);
+      expect(_state(c).collections, isEmpty);
+
+      _auth(c).setAuth(YtmAuthState(credentials: _cookieCreds));
+      await _settle(250);
+      expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+        'k1',
+      ]);
+    },
+  );
+
+  test(
+    'recently played null because of sign out aborts the whole refresh',
+    () async {
+      final api = _Api()
+        ..playbackHistory = [_t('r1')]
+        ..likedSongs = [_t('k1')]
+        ..libraryShelves = _shelves([_col('VLPL_P')])
+        ..browseTracks = {
+          'VLPL_P': [_t('p1')],
+        };
+      final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      final libraryCallsBefore = api.libraryCalls;
+
+      // 最近再生の取得中にログアウトし、null が返る
+      api
+        ..playbackHistory = null
+        ..historyGate = Completer<void>()
+        ..likedSongs = [_t('k2')];
+      final refresh = _dl(c).refreshSmartDownloads();
+      await _settle();
+      _auth(c).setAuth(const YtmAuthState());
+      api.historyGate!.complete();
+      expect(await refresh, 0);
+      await _settle(120);
+      var s = _state(c);
+      expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+        'r1',
+        'k1',
+      ], reason: '未ログインが理由なら更新全体を行わない');
+      expect(api.libraryCalls, libraryCallsBefore);
+
+      // ログインし直すと改めて更新する
+      api.playbackHistory = [_t('r1')];
+      _auth(c).setAuth(YtmAuthState(credentials: _cookieCreds));
+      await _settle(250);
+      s = _state(c);
+      expect(s.collections[smartOfflineMixCollectionId]?.trackIds, [
+        'r1',
+        'k2',
+      ]);
+    },
+  );
+
+  test(
+    'server-managed session updates offline mix from liked songs only',
+    () async {
+      final api = _Api()
+        ..playbackHistory = null
+        ..likedSongs = [_t('k1'), _t('k2')];
+      final c = _container(
+        InMemoryOfflineMediaStore(),
+        api,
+        _Fetcher(),
+        authState: YtmAuthState(credentials: _serverCreds),
+      );
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+        'k1',
+        'k2',
+      ], reason: '最近再生を取得できない形態でも永久に更新されない形にしない');
+    },
+  );
+
+  test('library list with no collections keeps library collections', () async {
+    final api = _Api()
+      ..likedSongs = [_t('k1')]
+      ..libraryShelves = _shelves([_col('VLPL_P')])
+      ..browseTracks = {
+        'VLPL_P': [_t('p1')],
+      };
+    final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+    addTearDown(c.dispose);
+    await _settle();
+    await _enableSmart(c);
+
+    api.libraryShelves = _shelves([_t('song1')]);
+    await _dl(c).refreshSmartDownloads();
+    await _settle(150);
+    expect(_state(c).collections['VLPL_P']?.trackIds, ['p1']);
+    expect(_state(c).isDownloaded('p1'), isTrue);
   });
 }
