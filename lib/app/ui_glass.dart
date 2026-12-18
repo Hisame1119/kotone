@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -22,6 +21,10 @@ class AppGlass {
 
 /// Apple Music 風の浮遊透過ガラス（iOS では Liquid Glass / Android・Web では従来仕様）。
 class FrostedGlassSurface extends StatelessWidget {
+  /// BackdropFilter のぼかし上限。背景が毎フレーム変わる場面で
+  /// ブラーの再計算コストを抑えるため、指定値によらずここで頭打ちにする。
+  static const double maxBlurSigma = 18.0;
+
   const FrostedGlassSurface({
     super.key,
     required this.child,
@@ -121,7 +124,7 @@ class FrostedGlassSurface extends StatelessWidget {
       child: _buildClippedSurface(
         content: surfaceContent,
         applyBlur: effectiveEnableBlur,
-        sigma: kIsWeb && blurSigma > 16.0 ? 16.0 : blurSigma,
+        sigma: blurSigma.clamp(0.0, maxBlurSigma),
       ),
     );
   }
@@ -153,7 +156,7 @@ class FrostedGlassSurface extends StatelessWidget {
 
   Widget _buildLiquidGlass(BuildContext context) {
     final surface = context.kotoneTheme;
-    final sigma = math.max(blurSigma, 28.0);
+    final sigma = blurSigma.clamp(0.0, maxBlurSigma);
     final baseTint =
         tintColor ??
         surface.liquidGlassTintBase.withValues(

@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/scheduler.dart';
 
 /// アルバムアート事前ブラー加工テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
 ///
 /// 毎フレーム `ImageFilter.blur` を生成せず、曲切替時のみ 1 度オフスクリーンブラーを焼き込んだ
-/// 256×256 テクスチャと手動バイリニア補間シェーダーで 60/120fps の滑らかな描画を実現する。
+/// 256×256 テクスチャと手動バイリニア補間シェーダーで描画する。
+/// 動きが遅い背景のため更新は約 30Hz に間引き（[frameInterval]）、
+/// 一時停止中・省電力時はタイマー自体を止めてフレーム描画を発生させない。
 class AmbientBackgroundWidget extends StatefulWidget {
   const AmbientBackgroundWidget({
     super.key,
@@ -16,6 +17,9 @@ class AmbientBackgroundWidget extends StatefulWidget {
     this.lowPowerMode = false,
     this.paused = false,
   });
+
+  /// アンビエント更新間隔。60/120Hz の表示でも約 30Hz までに抑える。
+  static const Duration frameInterval = Duration(milliseconds: 33);
 
   final List<Color> palette;
   final ImageProvider? artworkProvider;
@@ -27,8 +31,7 @@ class AmbientBackgroundWidget extends StatefulWidget {
       _AmbientBackgroundWidgetState();
 }
 
-class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
-    with SingleTickerProviderStateMixin {
+class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget> {
   static const String _shaderAsset = 'shaders/ambient_blur.frag';
   static const int _artworkTexSize = 128;
 
@@ -39,10 +42,9 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   ImageStreamListener? _imageStreamListener;
   int _artworkLoadGeneration = 0;
 
-  late final Ticker _ticker;
+  Timer? _timer;
   final ValueNotifier<double> _timeNotifier = ValueNotifier<double>(0.0);
   double _accumulatedSec = 0.0;
-  Duration? _lastTickElapsed;
   bool _disposed = false;
 
   late List<Color> _currentPalette;
@@ -57,10 +59,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _fromPalette = _currentPalette;
     _targetPalette = _currentPalette;
 
-    _ticker = createTicker(_onTick);
-    if (!widget.lowPowerMode && !widget.paused) {
-      _ticker.start();
-    }
+    _syncTimer();
 
     _initResources();
     _resolveArtwork(widget.artworkProvider);
@@ -201,13 +200,22 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _imageStreamListener = null;
   }
 
-  void _onTick(Duration elapsed) {
-    final prev = _lastTickElapsed;
-    _lastTickElapsed = elapsed;
-    final dtSec = prev == null
-        ? 0.016
-        : ((elapsed - prev).inMicroseconds / 1000000.0).clamp(0.0, 0.05);
+  bool get _shouldAnimate => !widget.lowPowerMode && !widget.paused;
 
+  void _syncTimer() {
+    if (_shouldAnimate) {
+      _timer ??= Timer.periodic(
+        AmbientBackgroundWidget.frameInterval,
+        (_) => _advance(AmbientBackgroundWidget.frameInterval),
+      );
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  void _advance(Duration step) {
+    final dtSec = step.inMicroseconds / 1000000.0;
     _accumulatedSec += dtSec;
 
     if (_paletteLerp < 1.0) {
@@ -228,7 +236,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     if (!_listColorEquals(oldWidget.palette, widget.palette)) {
       _fromPalette = List<Color>.from(_currentPalette);
       _targetPalette = _normalizePalette(widget.palette);
-      if (widget.lowPowerMode) {
+      if (widget.lowPowerMode || widget.paused) {
         _paletteLerp = 1.0;
         _currentPalette = _targetPalette;
       } else {
@@ -242,19 +250,12 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
     if (oldWidget.lowPowerMode != widget.lowPowerMode ||
         oldWidget.paused != widget.paused) {
-      final shouldStop = widget.lowPowerMode || widget.paused;
-      if (shouldStop) {
-        _ticker.stop();
-        _lastTickElapsed = null;
-        if (widget.lowPowerMode) {
-          _paletteLerp = 1.0;
-          _currentPalette = _targetPalette;
-          _timeNotifier.value = _accumulatedSec;
-        }
-      } else if (!_ticker.isActive) {
-        _lastTickElapsed = null;
-        _ticker.start();
+      if (widget.lowPowerMode) {
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        _timeNotifier.value = _accumulatedSec;
       }
+      _syncTimer();
     }
   }
 
@@ -262,7 +263,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   void dispose() {
     _disposed = true;
     _artworkLoadGeneration++;
-    _ticker.dispose();
+    _timer?.cancel();
     _clearArtworkStream();
     _dummyTexture?.dispose();
     _artworkTexture?.dispose();

@@ -5,7 +5,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,6 +36,7 @@ import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
 import '../../../settings/presentation/sheet/sheet_route.dart';
 import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
@@ -219,7 +219,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   static const int _pageQueue = PlayerArtworkLayout.drawerQueuePage;
   static const int _pageRelated = PlayerArtworkLayout.drawerRelatedPage;
 
-  late final Ticker _syncTicker;
+  Timer? _positionSyncTimer;
+  PlayerPositionNotifier? _positionNotifier;
+  bool _effectiveLowPower = false;
   late final AnimationController _drawerController;
   late final AnimationController _layoutFadeController;
   late PageController _drawerPageController;
@@ -268,18 +270,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       value: 1.0,
     );
     _drawerPageController = PageController(initialPage: _pageQueue);
-    _syncTicker = createTicker((_) {
-      if (!mounted || _draggingSliderMs != null) return;
-      final playerState = ref.read(playerControllerProvider);
-      if (!playerState.isPlaying || playerState.isLoadingStream) return;
-      final backendPos = ref.read(audioBackendProvider).currentPositionMs;
-      ref.read(playerPositionNotifierProvider).value = backendPos;
-    });
+    // 位置同期は用途別間隔のタイマーで行う（Ticker で毎フレーム起こさない）。
+    // 書き込み自体は PlayerPositionNotifier.update へ一本化され、
+    // バックエンドの位置ストリーム経由の書き込みと二重にならない。
   }
 
   @override
   void dispose() {
-    _syncTicker.dispose();
+    _positionSyncTimer?.cancel();
+    _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     _drawerController.dispose();
     _layoutFadeController.dispose();
     _drawerPageController.dispose();
@@ -355,12 +354,37 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         : controller.willSkipToPreviousTrack;
   }
 
-  void _syncTickerState(bool isPlaying) {
-    if (isPlaying && !_syncTicker.isActive) {
-      _syncTicker.start();
-    } else if (!isPlaying && _syncTicker.isActive) {
-      _syncTicker.stop();
+  /// 位置同期タイマーの開始・停止。再生中だけ回し、一時停止中は止める。
+  void _syncPositionTimerState(bool isPlaying) {
+    if (isPlaying) {
+      _positionSyncTimer ??= Timer(Duration.zero, _onPositionSyncTick);
+    } else {
+      _positionSyncTimer?.cancel();
+      _positionSyncTimer = null;
+      _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     }
+  }
+
+  Duration get _positionSyncInterval => PositionSyncPolicy.intervalFor(
+    lyricsVisible:
+        _drawerTabIndex == _pageLyrics && _drawerController.value >= 0.48,
+    fullPlayerVisible: widget.overlayProgress > 0.05,
+    lowPowerMode: _effectiveLowPower,
+  );
+
+  void _onPositionSyncTick() {
+    _positionSyncTimer = null;
+    if (!mounted) return;
+    final playerState = ref.read(playerControllerProvider);
+    if (!playerState.isPlaying) return;
+    final interval = _positionSyncInterval;
+    final notifier = ref.read(playerPositionNotifierProvider);
+    _positionNotifier = notifier;
+    notifier.minInterval = interval;
+    if (_draggingSliderMs == null && !playerState.isLoadingStream) {
+      notifier.update(ref.read(audioBackendProvider).currentPositionMs);
+    }
+    _positionSyncTimer = Timer(interval, _onPositionSyncTick);
   }
 
   PageController _obtainArtworkPageController(
@@ -598,7 +622,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       .withValues(alpha: tintAlpha),
                   borderColor: Colors.white.withValues(alpha: borderAlpha),
                   boxShadow: showShadow ? null : const [],
-                  lowPowerMode: settings.lowPowerMode,
+                  lowPowerMode: _effectiveLowPower,
                   enableBlur: enableBlur && glassFactor > 0.01,
                   child: const SizedBox.expand(),
                 ),
@@ -1095,6 +1119,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Widget build(BuildContext context) {
     final playerState = ref.watch(playerControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
+    _effectiveLowPower = ref.watch(effectiveLowPowerProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
     final accentOption = ref.watch(appAccentColorProvider);
     final darkTheme = buildYtmDarkTheme(accent: accentOption);
@@ -1113,7 +1138,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    _syncTickerState(playerState.isPlaying);
+    _syncPositionTimerState(playerState.isPlaying);
 
     final track = playerState.currentTrack;
     if (track?.videoId != _lastTrackVideoId) {
@@ -1346,11 +1371,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                 ) ??
                                                 track.artworkUrl,
                                           ),
-                                      lowPowerMode: settings.lowPowerMode,
+                                      lowPowerMode: _effectiveLowPower,
                                       paused:
                                           widget.hideActiveArtwork ||
                                           drawerFull ||
-                                          overlayFade <= 0.01,
+                                          overlayFade <= 0.01 ||
+                                          !playerState.isPlaying,
                                     ),
                                   ),
                                   Positioned.fill(
@@ -2016,9 +2042,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final headerHeight = lerpDouble(geom.peekBarHeight, 68.0, headerProgress)!;
     final openBlend = (v / 0.16).clamp(0.0, 1.0);
     final isSolidGlassPlatform =
-        settings.lowPowerMode ||
+        _effectiveLowPower ||
         (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
-    final targetSheetTintAlpha = isSolidGlassPlatform ? 0.92 : 0.62;
+    // ドロワー全開時は背景がほぼ隠れるためブラーを切る。その分だけ
+    // 色面を濃くして可読性を保つ。
+    final drawerFull = v >= 0.95;
+    final targetSheetTintAlpha = isSolidGlassPlatform
+        ? 0.92
+        : (drawerFull ? 0.90 : 0.62);
     final sheetTintAlpha = lerpDouble(0.0, targetSheetTintAlpha, openBlend)!;
     final sheetBorderAlpha = lerpDouble(0.0, 0.16, openBlend)!;
     final expandedHeaderOpacity = ((v - 0.16) / 0.26).clamp(0.0, 1.0);
@@ -2041,7 +2072,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           glassFactor: glassFactor,
           tintAlpha: sheetTintAlpha,
           borderAlpha: sheetBorderAlpha,
-          enableBlur: v >= 0.48 && !settings.lowPowerMode,
+          enableBlur: v >= 0.48 && v < 0.95 && !_effectiveLowPower,
           showShadow: isDrawerActive,
           showGlass: isDrawerActive,
           child: Column(
@@ -2951,9 +2982,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final controller = ref.read(playerControllerProvider.notifier);
     final showPlaylistButton =
         canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
-    final lowPowerMode = ref.watch(
-      lyricsSettingsProvider.select((s) => s.lowPowerMode),
-    );
+    final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 40）の合計幅。
     // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
     // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
@@ -3368,7 +3397,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               offsetMs: settings.effectiveOffsetMs,
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
-              lowPowerMode: settings.lowPowerMode,
+              lowPowerMode: _effectiveLowPower,
               fontScale: settings.fontScale,
               mainFontWeight: settings.fontWeight.mainWeight,
               bgFontWeight: settings.fontWeight.backgroundWeight,
@@ -3622,9 +3651,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   surfaceKey: const Key('queue_sheet_container'),
                   settings: settings,
                   glassFactor: glassFactor,
-                  tintAlpha: settings.lowPowerMode ? 0.90 : 0.62,
+                  tintAlpha: (_effectiveLowPower || v >= 0.95) ? 0.90 : 0.62,
                   borderAlpha: 0.16,
-                  enableBlur: v >= 0.48 && !settings.lowPowerMode,
+                  enableBlur: v >= 0.48 && v < 0.95 && !_effectiveLowPower,
                   showShadow: true,
                   child: Column(
                     children: [

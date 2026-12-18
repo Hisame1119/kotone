@@ -324,7 +324,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _flushHistorySegment(endMs: posMs);
         _historySegmentStartMs = posMs;
       }
-      ref.read(playerPositionNotifierProvider).value = posMs;
+      ref.read(playerPositionNotifierProvider).update(posMs);
       if ((posMs - _lastStatePositionSyncMs).abs() >= 250 || posMs == 0) {
         _lastStatePositionSyncMs = posMs;
         state = state.copyWith(positionMs: posMs);
@@ -511,7 +511,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = overrideStreamUrl;
     _activeFallbackUrl = fallbackStreamUrl;
     _lastStatePositionSyncMs = 0;
-    ref.read(playerPositionNotifierProvider).value = 0;
+    ref.read(playerPositionNotifierProvider).setImmediate(0);
     final wasPlaying = state.isPlaying;
 
     final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
@@ -599,7 +599,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
     _lastStatePositionSyncMs = 0;
-    ref.read(playerPositionNotifierProvider).value = 0;
+    ref.read(playerPositionNotifierProvider).setImmediate(0);
     if (state.isPlaying) {
       unawaited(_backend.pause());
     }
@@ -791,7 +791,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final clamped = state.durationMs > 0
         ? positionMs.clamp(0, maxMs)
         : (positionMs < 0 ? 0 : positionMs);
-    ref.read(playerPositionNotifierProvider).value = clamped;
+    ref.read(playerPositionNotifierProvider).setImmediate(clamped);
     _lastStatePositionSyncMs = clamped;
     state = state.copyWith(positionMs: clamped);
     // シークを跨いだ区間を 1 区間として報告しないよう、ここで区切る。
@@ -1199,7 +1199,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // 復活させない。次に曲を再生したら通常の候補表示に戻る。
       resumeCandidateDismissed: true,
     );
-    ref.read(playerPositionNotifierProvider).value = 0;
+    ref.read(playerPositionNotifierProvider).setImmediate(0);
     await _backend.stop();
     _suppressBackendEvents = false;
   }

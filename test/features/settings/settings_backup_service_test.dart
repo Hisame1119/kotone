@@ -14,6 +14,7 @@ import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/general_settings_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/keep_screen_on_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
 
 class _ControllableAppIconService implements AppIconService {
@@ -87,7 +88,8 @@ void main() {
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
     expect(settings[AppLocaleNotifier.prefKey], 'en');
-    expect(SettingsBackupService.allowedKeys.length, 25);
+    expect(SettingsBackupService.allowedKeys.length, 26);
+    expect(settings[AutoLowPowerSettingNotifier.prefKey], isTrue);
   });
 
   test(

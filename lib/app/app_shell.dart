@@ -6,9 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/downloads/presentation/providers/download_providers.dart';
-import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/player/presentation/providers/player_providers.dart';
+import '../features/settings/presentation/providers/thermal_power_provider.dart';
 import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
@@ -127,9 +127,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final lowPowerMode = ref.watch(
-      lyricsSettingsProvider.select((s) => s.lowPowerMode),
-    );
+    final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final hasTrack = ref.watch(
       playerControllerProvider.select((s) => s.hasMiniPlayerContent),
     );

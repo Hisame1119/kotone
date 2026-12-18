@@ -14,6 +14,7 @@ import '../presentation/providers/autoplay_provider.dart';
 import '../presentation/providers/general_settings_provider.dart';
 import '../presentation/providers/keep_screen_on_provider.dart';
 import '../presentation/providers/playback_history_provider.dart';
+import '../presentation/providers/thermal_power_provider.dart';
 
 /// 設定バックアップのパース・検証失敗時に投げる例外。
 class SettingsBackupException implements Exception {
@@ -86,6 +87,7 @@ class SettingsBackupService {
     LyricsSettingsNotifier.romanOnlyKey,
     LyricsSettingsNotifier.globalOffsetMsKey,
     KeepScreenOnNotifier.prefKey,
+    AutoLowPowerSettingNotifier.prefKey,
     StartupTabNotifier.prefKey,
     HideExplicitNotifier.prefKey,
     AppThemeModeNotifier.prefKey,
@@ -188,6 +190,7 @@ class SettingsBackupService {
     );
 
     putBool(KeepScreenOnNotifier.prefKey, false);
+    putBool(AutoLowPowerSettingNotifier.prefKey, true);
     settings[StartupTabNotifier.prefKey] = StartupTab.fromStorage(
       store.getString(StartupTabNotifier.prefKey),
     ).storageValue;
@@ -301,6 +304,7 @@ class SettingsBackupService {
       case LyricsSettingsNotifier.perfOverlayKey:
       case LyricsSettingsNotifier.romanOnlyKey:
       case KeepScreenOnNotifier.prefKey:
+      case AutoLowPowerSettingNotifier.prefKey:
       case HideExplicitNotifier.prefKey:
         if (value is! bool) {
           throw SettingsBackupException('$key は真偽値である必要があります');
@@ -527,6 +531,7 @@ class SettingsBackupService {
           ref.read(playbackHistoryProvider.notifier).reloadFromPrefs(),
           ref.read(lyricsSettingsProvider.notifier).reloadFromPrefs(),
           ref.read(keepScreenOnProvider.notifier).reloadFromPrefs(),
+          ref.read(autoLowPowerSettingProvider.notifier).reloadFromPrefs(),
           ref.read(startupTabProvider.notifier).reloadFromPrefs(),
           ref.read(hideExplicitProvider.notifier).reloadFromPrefs(),
           ref.read(appThemeModeProvider.notifier).reloadFromPrefs(),
@@ -542,6 +547,9 @@ class SettingsBackupService {
           container.read(playbackHistoryProvider.notifier).reloadFromPrefs(),
           container.read(lyricsSettingsProvider.notifier).reloadFromPrefs(),
           container.read(keepScreenOnProvider.notifier).reloadFromPrefs(),
+          container
+              .read(autoLowPowerSettingProvider.notifier)
+              .reloadFromPrefs(),
           container.read(startupTabProvider.notifier).reloadFromPrefs(),
           container.read(hideExplicitProvider.notifier).reloadFromPrefs(),
           container.read(appThemeModeProvider.notifier).reloadFromPrefs(),

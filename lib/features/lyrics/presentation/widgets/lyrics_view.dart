@@ -12,6 +12,26 @@ import '../controllers/lyrics_sync_controller.dart';
 import '../painters/lyrics_line_painter.dart';
 import 'unison_attribution_footer.dart';
 
+/// 非アクティブ行のブラー量（sigma）。発熱対策として上限を抑え、
+/// 遠い行（距離 5 以上）は不透明度と縮小だけで減衰させて
+/// ImageFiltered 自体を作らない。
+double lyricsLineBlurSigma({
+  required int signedDelta,
+  required bool isActive,
+  required bool isHovered,
+  required bool isUserScrolling,
+  required bool lowPowerMode,
+}) {
+  if (lowPowerMode || isActive || isHovered || isUserScrolling) return 0.0;
+  return switch (signedDelta) {
+    1 => 1.0,
+    -1 => 1.6,
+    2 || -2 => 2.0,
+    3 || -3 || 4 || -4 => 2.4,
+    _ => 0.0,
+  };
+}
+
 /// ビューポートカリング・事前レイアウトキャッシュ・フェザーワイプを備えた
 /// Better Lyrics 3.0.2 / Dynamic Background 準拠の同期歌詞ビューア。
 class LyricsView extends StatefulWidget {
@@ -955,26 +975,26 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                     : (lineIndex - activeIndex);
                 final absDist = signedDelta.abs();
 
-                final double targetSigma;
                 final double targetOpacity;
                 if (isActive || isHovered || isUserScrolling) {
-                  targetSigma = 0.0;
                   targetOpacity = 1.0;
                 } else if (signedDelta == 1) {
-                  targetSigma = 1.0;
                   targetOpacity = 0.92;
                 } else if (signedDelta == -1) {
-                  targetSigma = 2.4;
                   targetOpacity = 0.48;
                 } else if (absDist == 2) {
-                  targetSigma = 3.2;
                   targetOpacity = signedDelta < 0 ? 0.38 : 0.80;
                 } else {
-                  targetSigma = 4.6;
                   targetOpacity = signedDelta < 0 ? 0.32 : 0.68;
                 }
 
-                final effectiveSigma = lowPowerMode ? 0.0 : targetSigma;
+                final effectiveSigma = lyricsLineBlurSigma(
+                  signedDelta: signedDelta,
+                  isActive: isActive,
+                  isHovered: isHovered,
+                  isUserScrolling: isUserScrolling,
+                  lowPowerMode: lowPowerMode,
+                );
                 final double baseAlpha = (isUserScrolling || isHovered)
                     ? 0.78
                     : 0.32;

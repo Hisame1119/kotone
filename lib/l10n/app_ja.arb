@@ -157,6 +157,10 @@
   "settingsAppIconFooterIos": "iOS では変更後にシステムの確認ダイアログが表示されます。",
   "settingsLowPowerTitle": "省電力モード",
   "settingsLowPowerSubtitle": "背景ぼかし・グロー演出を軽量化します",
+  "settingsAutoLowPowerTitle": "発熱時の自動省電力",
+  "settingsAutoLowPowerSubtitle": "充電中に端末が熱くなったら自動で省電力相当に切り替えます",
+  "settingsAutoLowPowerActiveSubtitle": "充電中の発熱を検知して省電力相当で動作中です",
+  "settingsAutoLowPowerUnsupportedSubtitle": "この端末では充電・発熱状態を検知できないため働きません",
   "settingsLandscapeTitle": "横画面レイアウト",
   "settingsLandscapeSubtitle": "横向きのときにワイドレイアウトを使います（この端末の初期値: {defaultState}）",
   "@settingsLandscapeSubtitle": {

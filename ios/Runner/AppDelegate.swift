@@ -4,6 +4,8 @@ import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private let devicePowerStreamHandler = DevicePowerStreamHandler()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -100,6 +102,26 @@ import WebKit
       }
     }
 
+    // 充電・発熱状態（自動省電力用）。thermalLevel は Dart 側の
+    // ThermalLevel コード（0=unknown, 1=nominal, 2=fair, 3=serious,
+    // 4=critical）に正規化して送る。
+    let devicePowerChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/device_power",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    devicePowerChannel.setMethodCallHandler { call, result in
+      if call.method == "getState" {
+        result(DevicePowerStreamHandler.currentState())
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    let devicePowerEventChannel = FlutterEventChannel(
+      name: "ytm_lyrics_ios/device_power_events",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    devicePowerEventChannel.setStreamHandler(devicePowerStreamHandler)
+
     let appIconChannel = FlutterMethodChannel(
       name: "ytm_lyrics_ios/app_icon",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -142,6 +164,81 @@ import WebKit
           result(FlutterMethodNotImplemented)
         }
       }
+    }
+  }
+}
+
+/// UIDevice のバッテリー状態と ProcessInfo の thermalState を監視し、
+/// 充電中かどうかと発熱段階を Dart 側へ流す。
+class DevicePowerStreamHandler: NSObject, FlutterStreamHandler {
+  private var eventSink: FlutterEventSink?
+
+  static func currentState() -> [String: Any] {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    let batteryState = device.batteryState
+    let charging: Bool?
+    switch batteryState {
+    case .charging, .full:
+      charging = true
+    case .unplugged:
+      charging = false
+    case .unknown:
+      charging = nil
+    @unknown default:
+      charging = nil
+    }
+    let thermalLevel: Int
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal:
+      thermalLevel = 1
+    case .fair:
+      thermalLevel = 2
+    case .serious:
+      thermalLevel = 3
+    case .critical:
+      thermalLevel = 4
+    @unknown default:
+      thermalLevel = 0
+    }
+    var state: [String: Any] = ["thermalLevel": thermalLevel]
+    if let charging {
+      state["charging"] = charging
+    }
+    return state
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    eventSink = events
+    UIDevice.current.isBatteryMonitoringEnabled = true
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(emitState),
+      name: UIDevice.batteryStateDidChangeNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(emitState),
+      name: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil
+    )
+    emitState()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    NotificationCenter.default.removeObserver(self)
+    return nil
+  }
+
+  @objc private func emitState() {
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(DevicePowerStreamHandler.currentState())
     }
   }
 }
