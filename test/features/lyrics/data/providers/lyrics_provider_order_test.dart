@@ -346,11 +346,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump(const Duration(milliseconds: 350));
 
-      // 歌詞ページのヘッダー右にローマ字切り替えと…ボタンが出る
-      expect(
-        find.byKey(const Key('lyrics_transliteration_btn')),
-        findsOneWidget,
-      );
+      // 歌詞ページのヘッダー右にサーバー・投票・…ボタンが出る
+      expect(find.byKey(const Key('lyrics_provider_btn')), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_vote_up_btn')), findsOneWidget);
+      expect(find.byKey(const Key('lyrics_vote_down_btn')), findsOneWidget);
       expect(find.byKey(const Key('lyrics_more_btn')), findsOneWidget);
       expect(
         container.read(playerControllerProvider).lyricsOutcome?.document.source,
@@ -358,6 +357,7 @@ void main() {
       );
 
       // …シート（統一メニュー）には提供元選択は無く、歌詞設定の中にある
+      // （ヘッダーのサーバーアイコンからも開ける）
       await tester.tap(find.byKey(const Key('lyrics_more_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
@@ -402,12 +402,12 @@ void main() {
         findsOneWidget,
       );
 
-      // LRCHub を選んで切り替え（シートは開いたまま）
+      // LRCHub を選んで切り替え（選択ページは開いたまま）
       await tester.scrollUntilVisible(
         find.byKey(const Key('lyrics_settings_provider_lrchub')),
         120,
         scrollable: find.descendant(
-          of: find.byKey(const Key('player_more_sheet')),
+          of: find.byKey(const Key('lyrics_provider_selection_page')),
           matching: find.byType(Scrollable),
         ),
       );

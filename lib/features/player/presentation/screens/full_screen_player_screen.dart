@@ -24,7 +24,6 @@ import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
-import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
@@ -39,6 +38,7 @@ import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
+import '../../../settings/presentation/sheet/sheet_route.dart';
 import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
 import '../../domain/player_models.dart';
 import '../providers/player_overlay_provider.dart';
@@ -647,8 +647,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// ヘッダー右側のボタン。ページごとに切り替える。
   ///
   /// キュー／おすすめは…ボタン（統一メニュー）。歌詞は左から
-  /// ローマ字切り替え → …ボタンで、歌詞が無い／取得中でも両方出す。
-  /// …はどの入口でも同じ統一メニューを開く。
+  /// サーバーアイコン（歌詞提供元の選択）→ 投票の高評価 → 低評価 → …で、
+  /// 歌詞が無い／取得中／Unison以外でも同じ並びを出す（投票は無効表示にし、
+  /// …の位置を固定する）。ローマ字切り替えは…シートの項目へ移した。
+  /// …はどの入口でも同じ統一メニューを開く。縦・ワイド共通。
   List<Widget> _buildDrawerHeaderActions(
     BuildContext context,
     PlayerQueueState playerState,
@@ -657,29 +659,66 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final track = playerState.currentTrack;
     if (track == null) return const [];
     if (_drawerTabIndex == _pageLyrics) {
-      final controller = ref.read(playerControllerProvider.notifier);
+      final unisonState = ref.watch(unisonCommunityProvider);
+      final outcome = playerState.lyricsOutcome;
+      final doc =
+          (playerState.isLoadingLyrics ||
+              outcome == null ||
+              outcome.document.syncLevel == LyricsSyncLevel.none ||
+              outcome.document.lines.isEmpty)
+          ? null
+          : outcome.document;
+      final unisonLyricsId = doc?.source == LyricsProviderType.unison
+          ? doc?.attribution?.unisonLyricsId
+          : null;
+      final voteState = unisonLyricsId != null
+          ? unisonState.voteStateFor(
+              unisonLyricsId,
+              attribution: doc?.attribution,
+            )
+          : null;
       return [
         IconButton(
-          key: const Key('lyrics_transliteration_btn'),
-          tooltip: context.l10n.playerLyricsTransliteration,
+          key: const Key('lyrics_provider_btn'),
+          tooltip: context.l10n.menuProviderSelection,
           constraints: const BoxConstraints.tightFor(width: 40, height: 40),
           padding: EdgeInsets.zero,
-          onPressed: () {
-            ref.read(lyricsSettingsProvider.notifier).toggleTransliteration();
-            unawaited(controller.refreshCurrentLyricsEnhancement());
-          },
-          icon: Icon(
-            Icons.abc_rounded,
-            color: settings.showTransliteration
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.45),
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(40, 40),
           ),
+          onPressed: () =>
+              unawaited(_showLyricsProviderSelectionSheet(context)),
+          icon: Icon(
+            Icons.dns_rounded,
+            color: Colors.white.withValues(alpha: 0.88),
+          ),
+        ),
+        _buildHeaderVoteButton(
+          context,
+          buttonKey: const Key('lyrics_vote_up_btn'),
+          vote: 1,
+          unisonLyricsId: unisonLyricsId,
+          attribution: doc?.attribution,
+          voteState: voteState,
+        ),
+        _buildHeaderVoteButton(
+          context,
+          buttonKey: const Key('lyrics_vote_down_btn'),
+          vote: -1,
+          unisonLyricsId: unisonLyricsId,
+          attribution: doc?.attribution,
+          voteState: voteState,
         ),
         IconButton(
           key: const Key('lyrics_more_btn'),
           tooltip: context.l10n.playerMoreActions,
           constraints: const BoxConstraints.tightFor(width: 40, height: 40),
           padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(40, 40),
+          ),
           onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
           icon: Icon(
             Icons.more_vert_rounded,
@@ -694,6 +733,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         tooltip: context.l10n.playerMoreActions,
         constraints: const BoxConstraints.tightFor(width: 40, height: 40),
         padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: const Size(40, 40),
+        ),
         onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
         icon: Icon(
           Icons.more_vert_rounded,
@@ -701,6 +744,64 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ),
       ),
     ];
+  }
+
+  /// ヘッダーの投票ボタン（高評価／低評価）。
+  ///
+  /// Unison歌詞でないときは無効表示で残し、ツールチップ／読み上げは
+  /// 「Unison 歌詞でのみ投票できます」にする。送信中も無効にするが、
+  /// 読み上げは通常の投票ラベルのままにする。
+  Widget _buildHeaderVoteButton(
+    BuildContext context, {
+    required Key buttonKey,
+    required int vote,
+    required int? unisonLyricsId,
+    required LyricsAttribution? attribution,
+    required UnisonVoteUiState? voteState,
+  }) {
+    final l10n = context.l10n;
+    final isUp = vote == 1;
+    final active = voteState?.userVote == vote;
+    final canVote = unisonLyricsId != null;
+    final submitting = voteState?.isSubmitting ?? false;
+    final activeColor = isUp
+        ? const Color(0xFF4ADE80)
+        : const Color(0xFFF87171);
+    return IconButton(
+      key: buttonKey,
+      tooltip: !canVote
+          ? l10n.playerLyricsVoteUnavailable
+          : active
+          ? (isUp
+                ? l10n.playerLyricsVoteUpCancel
+                : l10n.playerLyricsVoteDownCancel)
+          : (isUp ? l10n.playerLyricsVoteUp : l10n.playerLyricsVoteDown),
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        minimumSize: const Size(40, 40),
+      ),
+      onPressed: (canVote && !submitting)
+          ? () => unawaited(
+              _handleUnisonVote(
+                lyricsId: unisonLyricsId,
+                vote: vote,
+                attribution: attribution,
+              ),
+            )
+          : null,
+      icon: Icon(
+        isUp
+            ? (active ? Icons.thumb_up_rounded : Icons.thumb_up_outlined)
+            : (active ? Icons.thumb_down_rounded : Icons.thumb_down_outlined),
+        color: !canVote
+            ? Colors.white.withValues(alpha: 0.32)
+            : active
+            ? activeColor
+            : Colors.white.withValues(alpha: 0.88),
+      ),
+    );
   }
 
   /// 歌詞（0）・キュー（1）・おすすめ（2）の 3 ページ。
@@ -964,305 +1065,29 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 
-  Future<void> _showOffsetSheet(BuildContext context) async {
-    await showSpringBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) {
-        final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
-        final isLowPower = ref.read(lyricsSettingsProvider).lowPowerMode;
-        const borderRadius = BorderRadius.vertical(top: Radius.circular(22));
-        return Consumer(
-          builder: (context, ref, _) {
-            final settings = ref.watch(lyricsSettingsProvider);
-            final notifier = ref.read(lyricsSettingsProvider.notifier);
-            final playerState = ref.watch(playerControllerProvider);
-            final controller = ref.read(playerControllerProvider.notifier);
-            final outcome = playerState.lyricsOutcome;
-            final sliderValue = settings.offsetMs.clamp(-2000, 2000).toDouble();
-
-            final sheetChild = SafeArea(
-              top: false,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: maxHeight),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 38,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.28),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '歌詞同期・表示設定',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 12),
-                      ListTile(
-                        key: const Key('lyrics_settings_provider_selection'),
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.subtitles_rounded),
-                        title: Text(context.l10n.menuProviderSelection),
-                        subtitle: Text(
-                          outcome == null
-                              ? context.l10n.playerLyricsSourceNone
-                              : outcome.document.source.displayName,
-                        ),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => unawaited(
-                          _showLyricsProviderSelectionSheet(context),
-                        ),
-                      ),
-                      const Divider(height: 22, color: Colors.white12),
-                      Center(
-                        child: Text(
-                          '${settings.offsetMs >= 0 ? '+' : ''}${settings.offsetMs} ms',
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      if (settings.globalOffsetMs != 0) ...[
-                        const SizedBox(height: 4),
-                        Center(
-                          child: Text(
-                            '全体 ${settings.globalOffsetMs >= 0 ? '+' : ''}${settings.globalOffsetMs} ms ＋ '
-                            'この曲 ${settings.offsetMs >= 0 ? '+' : ''}${settings.offsetMs} ms ＝ '
-                            '合計 ${settings.effectiveOffsetMs >= 0 ? '+' : ''}${settings.effectiveOffsetMs} ms',
-                            key: const Key('lyrics_offset_total_summary'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.white.withValues(alpha: 0.68),
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          OutlinedButton(
-                            onPressed: () =>
-                                unawaited(notifier.adjustOffsetMs(-50)),
-                            child: const Text('-50ms'),
-                          ),
-                          OutlinedButton(
-                            onPressed: () =>
-                                unawaited(notifier.adjustOffsetMs(-10)),
-                            child: const Text('-10ms'),
-                          ),
-                          OutlinedButton(
-                            onPressed: () =>
-                                unawaited(notifier.adjustOffsetMs(10)),
-                            child: const Text('+10ms'),
-                          ),
-                          OutlinedButton(
-                            onPressed: () =>
-                                unawaited(notifier.adjustOffsetMs(50)),
-                            child: const Text('+50ms'),
-                          ),
-                          IconButton(
-                            tooltip: 'リセット',
-                            onPressed: () =>
-                                unawaited(notifier.resetOffsetMs()),
-                            icon: const Icon(Icons.restart_alt_rounded),
-                          ),
-                        ],
-                      ),
-                      Slider(
-                        key: const Key('lyrics_offset_slider'),
-                        min: -2000,
-                        max: 2000,
-                        divisions: 80,
-                        value: sliderValue,
-                        label: '${sliderValue.round()} ms',
-                        onChanged: (value) =>
-                            unawaited(notifier.setOffsetMs(value.round())),
-                      ),
-                      if (outcome != null) ...[
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.05),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '取得元: ${outcome.document.source.displayName} (${outcome.document.syncLevel.label})',
-                                      style: const TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '再取得',
-                                    onPressed: playerState.isLoadingLyrics
-                                        ? null
-                                        : () => unawaited(
-                                            controller.retryCurrentLyrics(),
-                                          ),
-                                    icon: const Icon(
-                                      Icons.refresh_rounded,
-                                      size: 20,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 4,
-                                children: [
-                                  Text(
-                                    outcome.fromCache ? '端末キャッシュ' : 'オンライン取得',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                  Text(
-                                    !outcome.document.hasEmbeddedTranslations
-                                        ? '内蔵対訳: なし'
-                                        : outcome
-                                              .document
-                                              .availableTranslationLanguages
-                                              .isNotEmpty
-                                        ? '内蔵対訳: あり (${outcome.document.availableTranslationLanguages.join(', ')})'
-                                        : '内蔵対訳: あり',
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                  if (outcome.document.confidence
-                                      case final conf?
-                                      when conf.trim().isNotEmpty)
-                                    Text(
-                                      '一致度: $conf',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                              if (outcome.attemptedProviders.isNotEmpty) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  '試行経路: ${outcome.attemptedProviders.join(' → ')}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 14),
-                      const Text(
-                        '優先する対訳言語（歌詞付属のみ）',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          for (final lang in TranslationTargetLanguage.values)
-                            ChoiceChip(
-                              label: Text(lang.label),
-                              selected: settings.targetLanguage == lang,
-                              onSelected: (selected) async {
-                                if (!selected) return;
-                                await notifier.setTargetLanguage(lang);
-                                unawaited(
-                                  controller.refreshCurrentLyricsEnhancement(),
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                      const Divider(height: 22, color: Colors.white12),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('対訳を表示'),
-                        subtitle: const Text('歌詞に付属する対訳のみ表示'),
-                        value: settings.showTranslation,
-                        onChanged: (_) {
-                          notifier.toggleTranslation();
-                          unawaited(
-                            controller.refreshCurrentLyricsEnhancement(),
-                          );
-                        },
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('読み仮名・ローマ字を表示'),
-                        value: settings.showTransliteration,
-                        onChanged: (_) {
-                          notifier.toggleTransliteration();
-                          unawaited(
-                            controller.refreshCurrentLyricsEnhancement(),
-                          );
-                        },
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('省電力モード（簡易背景・軽量アニメーション）'),
-                        value: settings.lowPowerMode,
-                        onChanged: (_) => notifier.toggleLowPowerMode(),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-
-            if (AppGlass.isLiquidGlass) {
-              return FrostedGlassSurface(
-                borderRadius: borderRadius,
-                blurSigma: 28,
-                tintColor: const Color(0xFF14151E)
-                    .withValues(alpha: isLowPower ? 0.92 : 0.62),
-                lowPowerMode: isLowPower,
-                child: sheetChild,
-              );
-            }
-            return Material(
-              color: const Color(0xFF16161D),
-              borderRadius: borderRadius,
-              clipBehavior: Clip.antiAlias,
-              child: sheetChild,
-            );
-          },
-        );
-      },
+  /// 歌詞設定シート（設定画面方式）。
+  ///
+  /// …シートの項目は closeOnTap で…シートを閉じてから呼ばれるため、
+  /// ここでは…シートの上に積まず、単独の全高シートとして開く。
+  /// 中はネスト Navigator で、提供元選択・取得順序へ右遷移し、
+  /// 戻る／閉じる／左端スワイプ／ヘッダードラッグで操作できる。
+  /// 先頭ページは設定画面の [LyricsSettingsPage] と共通で、曲別項目
+  /// （提供元選択・この曲のオフセット・取得情報）だけを先頭に足す。
+  /// 対訳言語・対訳／ローマ字表示などの共通項目は設定画面側に一本化し、
+  /// 省電力は…シートと外観設定にあるためここには置かない。
+  Future<void> _showLyricsSettingsSheet(BuildContext context) {
+    final backdrop = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(sheetBackdropProgressProvider);
+    return Navigator.of(context, rootNavigator: true).push<void>(
+      StackedSheetRoute<void>(
+        depth: 1,
+        backdrop: backdrop,
+        settings: const RouteSettings(name: 'lyrics_settings_sheet'),
+        builder: (_) =>
+            _LyricsSettingsSheet(onSelectProvider: _handleSelectLyricsProvider),
+      ),
     );
   }
 
@@ -2558,6 +2383,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             },
           ),
           PlayerMoreSheetItem(
+            key: const Key('lyrics_more_transliteration'),
+            icon: Icons.abc_rounded,
+            label: l10n.playerLyricsTransliteration,
+            toggleValue: settings.showTransliteration,
+            closeOnTap: false,
+            onTap: () {
+              settingsNotifier.toggleTransliteration();
+              unawaited(controller.refreshCurrentLyricsEnhancement());
+            },
+          ),
+          PlayerMoreSheetItem(
             key: const Key('lyrics_more_low_power'),
             icon: Icons.eco_rounded,
             label: l10n.playerLyricsLowPower,
@@ -2637,7 +2473,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_more_lyrics_settings'),
             icon: Icons.tune_rounded,
             label: l10n.menuLyricsSettings,
-            onTap: () => _showOffsetSheet(context),
+            onTap: () => _showLyricsSettingsSheet(context),
           ),
           PlayerMoreSheetItem(
             key: const Key('player_menu_credits'),
@@ -3411,7 +3247,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   /// キューシートの歌詞ページの中身。配線は従来の歌詞表示と同じで、
-  /// 操作系はシートヘッダー（ローマ字・…）と…シートへ移した。
+  /// 操作系はシートヘッダー（提供元・投票・…）と…シートへ移した。
   Widget _buildLyricsPanel(
     BuildContext context,
     PlayerQueueState playerState,
@@ -3541,29 +3377,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               controlsBottomInset: controlsBottomInset,
               onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
               onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
-              unisonUserVote: voteState?.userVote,
               unisonScore: voteState?.score,
-              unisonVoteCount: voteState?.voteCount,
-              isUnisonVoting: voteState?.isSubmitting ?? false,
               hasUnisonReported: voteState?.hasReported ?? false,
-              onUnisonVoteUp: unisonLyricsId == null
-                  ? null
-                  : () => unawaited(
-                      _handleUnisonVote(
-                        lyricsId: unisonLyricsId,
-                        vote: 1,
-                        attribution: doc.attribution,
-                      ),
-                    ),
-              onUnisonVoteDown: unisonLyricsId == null
-                  ? null
-                  : () => unawaited(
-                      _handleUnisonVote(
-                        lyricsId: unisonLyricsId,
-                        vote: -1,
-                        attribution: doc.attribution,
-                      ),
-                    ),
               onUnisonReport: unisonLyricsId == null
                   ? null
                   : () => unawaited(
@@ -3591,7 +3406,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// 歌詞提供元の選択（歌詞設定の中）。自動・各提供元・取得順序設定。
+  /// 歌詞提供元の選択（ヘッダーのサーバーアイコンから開くボトムシート版）。
+  /// 自動・各提供元・取得順序設定。歌詞設定シート内では右遷移ページ版を使う。
   Future<void> _showLyricsProviderSelectionSheet(BuildContext context) {
     return showPlayerMoreSheet(
       context,
@@ -3600,20 +3416,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final l10n = sheetContext.l10n;
         final playerState = sheetRef.watch(playerControllerProvider);
         final settings = sheetRef.watch(lyricsSettingsProvider);
-        final outcome = playerState.lyricsOutcome;
-        final doc =
-            (playerState.isLoadingLyrics ||
-                outcome == null ||
-                outcome.document.syncLevel == LyricsSyncLevel.none ||
-                outcome.document.lines.isEmpty)
-            ? null
-            : outcome.document;
-        final target = playerState.currentTrack;
-        final canSwitch =
-            doc != null &&
-            !playerState.isLoadingLyrics &&
-            doc.source != LyricsProviderType.sample &&
-            (target?.isPlayable ?? false);
+        final (:doc, :canSwitch) = _lyricsProviderSelectionData(playerState);
         final supported = supportedLyricsProviders();
         return [
           PlayerMoreSheetItem(
@@ -5060,6 +4863,343 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
             ),
           ),
           child: const Text('報告する'),
+        ),
+      ],
+    );
+  }
+}
+
+/// 提供元選択で使う表示対象と切替可否（ボトムシート版と右遷移ページ版で共有）。
+({LyricsDocument? doc, bool canSwitch}) _lyricsProviderSelectionData(
+  PlayerQueueState playerState,
+) {
+  final outcome = playerState.lyricsOutcome;
+  final doc =
+      (playerState.isLoadingLyrics ||
+          outcome == null ||
+          outcome.document.syncLevel == LyricsSyncLevel.none ||
+          outcome.document.lines.isEmpty)
+      ? null
+      : outcome.document;
+  final target = playerState.currentTrack;
+  final canSwitch =
+      doc != null &&
+      !playerState.isLoadingLyrics &&
+      doc.source != LyricsProviderType.sample &&
+      (target?.isPlayable ?? false);
+  return (doc: doc, canSwitch: canSwitch);
+}
+
+String _signedMs(int ms) => '${ms >= 0 ? '+' : ''}$ms';
+
+/// 歌詞設定シートの中身。シート内の画面送りはネストした Navigator で
+/// 右へスライドし、左端スワイプで戻れる（設定画面と同じ方式）。
+class _LyricsSettingsSheet extends StatefulWidget {
+  const _LyricsSettingsSheet({required this.onSelectProvider});
+
+  final Future<void> Function(LyricsProviderType? providerType)
+  onSelectProvider;
+
+  @override
+  State<_LyricsSettingsSheet> createState() => _LyricsSettingsSheetState();
+}
+
+class _LyricsSettingsSheetState extends State<_LyricsSettingsSheet> {
+  final GlobalKey<NavigatorState> _nestedKey = GlobalKey<NavigatorState>(
+    debugLabel: 'lyrics_settings_sheet_nav',
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    // Android の戻る操作: 中のページが 2 段目以降なら 1 段戻り、
+    // 最初のページならシートを閉じる（アカウントシートと同じ）。
+    return NavigatorPopHandler(
+      onPopWithResult: (_) => _nestedKey.currentState?.maybePop(),
+      child: Navigator(
+        key: _nestedKey,
+        onGenerateInitialRoutes: (navigator, initialRoute) => [
+          sheetPageRoute(
+            (_) => _LyricsSettingsRootPage(
+              onSelectProvider: widget.onSelectProvider,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 歌詞設定シートの先頭ページ。共通項目は設定画面の [LyricsSettingsPage]
+/// をそのまま使い、曲別項目（提供元選択・この曲のオフセット・取得情報）
+/// だけを先頭に足す。曲別オフセットの置き先はここに一本化する
+/// （全体オフセットは共通項目側）。
+class _LyricsSettingsRootPage extends ConsumerWidget {
+  const _LyricsSettingsRootPage({required this.onSelectProvider});
+
+  final Future<void> Function(LyricsProviderType? providerType)
+  onSelectProvider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final surface = context.kotoneTheme;
+    final settings = ref.watch(lyricsSettingsProvider);
+    final notifier = ref.read(lyricsSettingsProvider.notifier);
+    final playerState = ref.watch(playerControllerProvider);
+    final controller = ref.read(playerControllerProvider.notifier);
+    final outcome = playerState.lyricsOutcome;
+    final sliderValue = settings.offsetMs.clamp(-2000, 2000).toDouble();
+
+    return LyricsSettingsPage(
+      isRoot: true,
+      title: l10n.playerMoreLyricsSettings,
+      pageKey: const Key('lyrics_settings_sheet_page'),
+      rootCloseButtonKey: const Key('lyrics_settings_close_btn'),
+      leadingChildren: [
+        SettingsGroup(
+          header: l10n.playerLyricsTrackSection,
+          children: [
+            SettingsTile(
+              key: const Key('lyrics_settings_provider_selection'),
+              leadingIcon: Icons.dns_rounded,
+              title: l10n.menuProviderSelection,
+              subtitle: outcome == null
+                  ? l10n.playerLyricsSourceNone
+                  : outcome.document.source.displayName,
+              showChevron: true,
+              onTap: () => pushSheetPage(
+                context,
+                (_) => _LyricsProviderSelectionPage(
+                  onSelectProvider: onSelectProvider,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l10n.playerLyricsTrackOffsetTitle,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${_signedMs(settings.offsetMs)} ms',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: surface.fg(0.70),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: l10n.settingsLyricsOffsetReset,
+                        onPressed: () => unawaited(notifier.resetOffsetMs()),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                  if (settings.globalOffsetMs != 0)
+                    Text(
+                      l10n.playerLyricsOffsetSummary(
+                        _signedMs(settings.globalOffsetMs),
+                        _signedMs(settings.offsetMs),
+                        _signedMs(settings.effectiveOffsetMs),
+                      ),
+                      key: const Key('lyrics_offset_total_summary'),
+                      style: TextStyle(fontSize: 12, color: surface.fg(0.58)),
+                    ),
+                  Slider(
+                    key: const Key('lyrics_offset_slider'),
+                    min: -2000,
+                    max: 2000,
+                    divisions: 80,
+                    value: sliderValue,
+                    label: '${sliderValue.round()} ms',
+                    onChanged: (value) =>
+                        unawaited(notifier.setOffsetMs(value.round())),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (final delta in const [-50, -10, 10, 50])
+                        OutlinedButton(
+                          onPressed: () =>
+                              unawaited(notifier.adjustOffsetMs(delta)),
+                          child: Text('${_signedMs(delta)}ms'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (outcome != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.playerLyricsSourceDetail(
+                              outcome.document.source.displayName,
+                              outcome.document.syncLevel.label,
+                            ),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: l10n.playerLyricsRetry,
+                          onPressed: playerState.isLoadingLyrics
+                              ? null
+                              : () =>
+                                    unawaited(controller.retryCurrentLyrics()),
+                          icon: const Icon(Icons.refresh_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      children: [
+                        Text(
+                          outcome.fromCache
+                              ? l10n.playerLyricsFromCache
+                              : l10n.playerLyricsFromOnline,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: surface.fg(0.66),
+                          ),
+                        ),
+                        Text(
+                          !outcome.document.hasEmbeddedTranslations
+                              ? l10n.playerLyricsEmbeddedTranslationNone
+                              : outcome
+                                    .document
+                                    .availableTranslationLanguages
+                                    .isNotEmpty
+                              ? l10n.playerLyricsEmbeddedTranslationLanguages(
+                                  outcome.document.availableTranslationLanguages
+                                      .join(', '),
+                                )
+                              : l10n.playerLyricsEmbeddedTranslationAvailable,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: surface.fg(0.66),
+                          ),
+                        ),
+                        if (outcome.document.confidence case final conf?
+                            when conf.trim().isNotEmpty)
+                          Text(
+                            l10n.playerLyricsConfidence(conf.trim()),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: surface.fg(0.66),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (outcome.attemptedProviders.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        l10n.playerLyricsAttemptedProviders(
+                          outcome.attemptedProviders.join(' → '),
+                        ),
+                        style: TextStyle(fontSize: 11, color: surface.fg(0.54)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 歌詞提供元の選択ページ（歌詞設定シート内の右遷移）。
+/// 開いたまま切り替えられ、取得順序へも右遷移する。
+class _LyricsProviderSelectionPage extends ConsumerWidget {
+  const _LyricsProviderSelectionPage({required this.onSelectProvider});
+
+  final Future<void> Function(LyricsProviderType? providerType)
+  onSelectProvider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final surface = context.kotoneTheme;
+    final playerState = ref.watch(playerControllerProvider);
+    final settings = ref.watch(lyricsSettingsProvider);
+    final (:doc, :canSwitch) = _lyricsProviderSelectionData(playerState);
+    final supported = supportedLyricsProviders();
+
+    Widget tile(Widget child) =>
+        canSwitch ? child : Opacity(opacity: 0.45, child: child);
+
+    return SheetPage(
+      pageKey: const Key('lyrics_provider_selection_page'),
+      title: l10n.menuProviderSelection,
+      children: [
+        SettingsGroup(
+          children: [
+            tile(
+              SettingsTile(
+                key: const Key('lyrics_settings_provider_auto'),
+                leadingIcon: Icons.auto_awesome_rounded,
+                title: l10n.playerLyricsProviderAuto,
+                onTap: canSwitch
+                    ? () => unawaited(onSelectProvider(null))
+                    : null,
+              ),
+            ),
+            for (final provider in settings.providerOrder)
+              if (supported.contains(provider))
+                tile(
+                  SettingsTile(
+                    key: Key('lyrics_settings_provider_${provider.name}'),
+                    leadingIcon: Icons.subtitles_rounded,
+                    title: provider.displayName,
+                    trailingText: settings.disabledProviders.contains(provider)
+                        ? l10n.playerLyricsProviderOff
+                        : null,
+                    trailing: doc?.source == provider
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 22,
+                            color: surface.accent,
+                          )
+                        : null,
+                    onTap: canSwitch
+                        ? () => unawaited(onSelectProvider(provider))
+                        : null,
+                  ),
+                ),
+            SettingsTile(
+              key: const Key('lyrics_settings_provider_order'),
+              leadingIcon: Icons.format_list_numbered_rounded,
+              title: l10n.playerLyricsProviderOrder,
+              showChevron: true,
+              onTap: () => pushSheetPage(
+                context,
+                (_) => const LyricsProviderOrderPage(),
+              ),
+            ),
+          ],
         ),
       ],
     );

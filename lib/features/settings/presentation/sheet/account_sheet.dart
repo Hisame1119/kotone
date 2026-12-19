@@ -532,8 +532,26 @@ class SettingsTopPage extends ConsumerWidget {
 // 歌詞
 // ---------------------------------------------------------------------------
 
+/// 歌詞設定ページ。設定画面の「歌詞」と、プレイヤーの歌詞設定シートの
+/// 先頭ページで共有する。プレイヤー側は [isRoot] と曲別項目
+/// （[leadingChildren]）を渡し、共通項目の重複を持たない。
 class LyricsSettingsPage extends ConsumerWidget {
-  const LyricsSettingsPage({super.key});
+  const LyricsSettingsPage({
+    super.key,
+    this.isRoot = false,
+    this.title,
+    this.pageKey = const Key('settings_lyrics_page'),
+    this.rootCloseButtonKey = const Key('account_sheet_close_btn'),
+    this.leadingChildren = const [],
+  });
+
+  final bool isRoot;
+  final String? title;
+  final Key pageKey;
+  final Key rootCloseButtonKey;
+
+  /// 共通項目の前に置く曲別項目（プレイヤー側の提供元・オフセット等）。
+  final List<Widget> leadingChildren;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -556,9 +574,12 @@ class LyricsSettingsPage extends ConsumerWidget {
           );
 
     return SheetPage(
-      pageKey: const Key('settings_lyrics_page'),
-      title: l10n.settingsCatLyrics,
+      pageKey: pageKey,
+      title: title ?? l10n.settingsCatLyrics,
+      isRoot: isRoot,
+      rootCloseButtonKey: rootCloseButtonKey,
       children: [
+        ...leadingChildren,
         SettingsGroup(
           header: l10n.settingsLyricsFetchSection,
           children: [
@@ -605,12 +626,20 @@ class LyricsSettingsPage extends ConsumerWidget {
               title: l10n.settingsLyricsShowTranslationTitle,
               subtitle: l10n.settingsLyricsShowTranslationSubtitle,
               value: settings.showTranslation,
-              onChanged: (_) => notifier.toggleTranslation(),
+              onChanged: (_) {
+                notifier.toggleTranslation();
+                refreshLyrics();
+              },
             ),
             SettingsSwitchTile(
               title: l10n.settingsLyricsShowTranslitTitle,
               value: settings.showTransliteration,
-              onChanged: (_) => notifier.toggleTransliteration(),
+              // ローマ字生成は取得時の設定で決まるため、切り替えたら
+              // 現在の歌詞へ再適用する（…シートの切替項目と同じ）。
+              onChanged: (_) {
+                notifier.toggleTransliteration();
+                refreshLyrics();
+              },
             ),
             SettingsSwitchTile(
               key: const Key('settings_lyrics_roman_only_switch'),

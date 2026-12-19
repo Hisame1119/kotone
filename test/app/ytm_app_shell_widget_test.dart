@@ -523,11 +523,14 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   expect(find.byType(LyricsView), findsNothing);
 
   // 歌詞アイコンでキューシート全展開の歌詞ページを表示する。
-  // ヘッダー右はローマ字切り替え → …で、対訳・省電力は…シートの中。
+  // ヘッダー右はサーバー → 投票高評価 → 低評価 → …で、
+  // ローマ字・対訳・省電力は…シートの中。
   await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
   await _pumpFrames(tester, count: 10);
   expect(find.byType(LyricsView), findsOneWidget);
-  expect(find.byKey(const Key('lyrics_transliteration_btn')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_provider_btn')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_vote_up_btn')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_vote_down_btn')), findsOneWidget);
   expect(find.byKey(const Key('lyrics_more_btn')), findsOneWidget);
   expect(find.byKey(const Key('queue_full_mini_bar')), findsOneWidget);
   final lyricsWidget = tester.widget<LyricsView>(find.byType(LyricsView));
@@ -536,6 +539,7 @@ Future<void> _exerciseFullNavigationFlow(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('lyrics_more_btn')));
   await _pumpFrames(tester, count: 8);
   expect(find.byKey(const Key('lyrics_more_translation')), findsOneWidget);
+  expect(find.byKey(const Key('lyrics_more_transliteration')), findsOneWidget);
   expect(find.byKey(const Key('lyrics_more_low_power')), findsOneWidget);
   await tester.tap(find.byKey(const Key('player_more_sheet_close')));
   await _pumpFrames(tester, count: 8);
@@ -895,31 +899,69 @@ void main() {
     await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
     await _pumpFrames(tester, count: 6);
 
+    // 設定画面方式の全高シート。…シートは閉じてから開く。
+    expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+    expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsOneWidget);
     expect(find.text('歌詞同期・表示設定'), findsOneWidget);
     expect(find.text('-50ms'), findsOneWidget);
     expect(find.text('+10ms'), findsOneWidget);
     expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
-    expect(find.byTooltip('再取得'), findsWidgets);
+    expect(find.byTooltip('歌詞を再取得'), findsWidgets);
 
     await tester.tap(find.text('+10ms'));
     await _pumpFrames(tester);
     expect(find.text('+10 ms'), findsOneWidget);
 
-    final englishChip = find.widgetWithText(ChoiceChip, 'English');
-    await tester.ensureVisible(englishChip);
-    await tester.tap(englishChip);
-    await _pumpFrames(tester);
+    // 提供元選択へ右遷移し、戻るボタンで戻れる。
+    await tester.tap(
+      find.byKey(const Key('lyrics_settings_provider_selection')),
+    );
+    await _pumpFrames(tester, count: 8);
+    expect(
+      find.byKey(const Key('lyrics_provider_selection_page')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('lyrics_settings_provider_auto')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('lyrics_settings_provider_order')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('sheet_page_back_btn')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsOneWidget);
+
+    // 対訳言語は設定画面と共通の選択ページで選ぶ。
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings_lyrics_target_lang_tile')),
+      160,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('lyrics_settings_sheet_page')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await _pumpFrames(tester, count: 4);
+    await tester.tap(find.byKey(const Key('settings_lyrics_target_lang_tile')));
+    await _pumpFrames(tester, count: 8);
+    await tester.tap(find.byKey(const Key('settings_lyrics_target_lang_en')));
+    await _pumpFrames(tester, count: 4);
+    // 下位ページの右の閉じるでシート全体を閉じられる。
+    await tester.tap(find.byKey(const Key('sheet_page_close_btn')));
+    await _pumpFrames(tester, count: 8);
+    expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsNothing);
 
     expect(tester.takeException(), isNull);
   }
 
-  testWidgets('enhanced offset sheet renders without overflow at 800x600', (
+  testWidgets('lyrics settings sheet renders without overflow at 800x600', (
     tester,
   ) async {
     await verifyOffsetSheetViewport(tester, const Size(800, 600));
   });
 
-  testWidgets('enhanced offset sheet renders without overflow at 390x844', (
+  testWidgets('lyrics settings sheet renders without overflow at 390x844', (
     tester,
   ) async {
     await verifyOffsetSheetViewport(tester, const Size(390, 844));
@@ -3625,15 +3667,40 @@ void main() {
           await openPlayer(tester);
           await openLyrics(tester);
 
-          // ヘッダー右はローマ字切り替え → …の順で画面内に収まる
-          final translitRect = tester.getRect(
-            find.byKey(const Key('lyrics_transliteration_btn')),
+          // ヘッダー右はサーバー → 高評価 → 低評価 → …の順で画面内に収まる。
+          // Unison投票できない歌詞でも投票は無効表示で残り、…の位置は固定。
+          final providerRect = tester.getRect(
+            find.byKey(const Key('lyrics_provider_btn')),
+          );
+          final voteUpRect = tester.getRect(
+            find.byKey(const Key('lyrics_vote_up_btn')),
+          );
+          final voteDownRect = tester.getRect(
+            find.byKey(const Key('lyrics_vote_down_btn')),
           );
           final moreRect = tester.getRect(
             find.byKey(const Key('lyrics_more_btn')),
           );
-          expect(translitRect.right, lessThanOrEqualTo(moreRect.left + 1));
+          expect(providerRect.right, lessThanOrEqualTo(voteUpRect.left + 1));
+          expect(voteUpRect.right, lessThanOrEqualTo(voteDownRect.left + 1));
+          expect(voteDownRect.right, lessThanOrEqualTo(moreRect.left + 1));
           expect(moreRect.right, lessThanOrEqualTo(scenario.width));
+          final voteUpButton = tester.widget<IconButton>(
+            find.byKey(const Key('lyrics_vote_up_btn')),
+          );
+          final voteDownButton = tester.widget<IconButton>(
+            find.byKey(const Key('lyrics_vote_down_btn')),
+          );
+          if (scenario.votes) {
+            expect(voteUpButton.onPressed, isNotNull);
+            expect(voteDownButton.onPressed, isNotNull);
+            expect(voteUpButton.tooltip, 'Unison 歌詞を高評価');
+          } else {
+            expect(voteUpButton.onPressed, isNull);
+            expect(voteDownButton.onPressed, isNull);
+            expect(voteUpButton.tooltip, 'Unison 歌詞でのみ投票できます');
+            expect(voteDownButton.tooltip, 'Unison 歌詞でのみ投票できます');
+          }
 
           // 統一メニューが…シートに出る（提供元選択・投票・出典は含まない）
           await tester.tap(find.byKey(const Key('lyrics_more_btn')));
@@ -3646,6 +3713,7 @@ void main() {
             'player_menu_add_to_queue',
             'player_more_playback_speed',
             'lyrics_more_translation',
+            'lyrics_more_transliteration',
             'lyrics_more_low_power',
             'lyrics_more_retry',
           ]) {
@@ -3667,7 +3735,7 @@ void main() {
     }
 
     testWidgets(
-      'player menu keeps the fixed 15-item order from every entrance',
+      'player menu keeps the fixed 16-item order from every entrance',
       (tester) async {
         setViewport(tester, const Size(390, 844));
         await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
@@ -3679,6 +3747,7 @@ void main() {
           'player_menu_add_to_queue',
           'player_more_playback_speed',
           'lyrics_more_translation',
+          'lyrics_more_transliteration',
           'lyrics_more_low_power',
           'lyrics_more_retry',
           'player_menu_library_save',
@@ -3709,7 +3778,7 @@ void main() {
           expect(find.byKey(const Key('player_more_sheet')), findsNothing);
         }
 
-        // メイン入口: 15項目の順序そのものを固定する。
+        // メイン入口: 16項目の順序そのものを固定する。
         await tester.tap(find.byKey(const Key('player_more_btn')));
         await _pumpFrames(tester, count: 8);
         expect(menuOrder(), expectedOrder);
@@ -3746,6 +3815,90 @@ void main() {
         await _pumpFrames(tester, count: 8);
         expect(menuOrder(), expectedOrder);
         await closeMenu();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('lyrics header server opens provider sheet and transliteration '
+        'toggles from more sheet', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+      await openLyrics(tester);
+
+      // サーバーアイコンで提供元選択ボトムシートが開く。
+      await tester.tap(find.byKey(const Key('lyrics_provider_btn')));
+      await _pumpFrames(tester, count: 8);
+      expect(
+        find.byKey(const Key('lyrics_settings_provider_auto')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('lyrics_settings_provider_order')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 8);
+
+      // ローマ字は…シートの切替項目で、開いたまま反映される。
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      final before = container.read(lyricsSettingsProvider).showTransliteration;
+      await tester.tap(find.byKey(const Key('lyrics_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('lyrics_more_transliteration')));
+      await _pumpFrames(tester, count: 4);
+      expect(
+        container.read(lyricsSettingsProvider).showTransliteration,
+        !before,
+      );
+      expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 8);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'lyrics settings sheet closes by header drag after scrolling body',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+        await openLyrics(tester);
+
+        await tester.tap(find.byKey(const Key('lyrics_more_btn')));
+        await _pumpFrames(tester, count: 8);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('player_more_lyrics_settings')),
+          120,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('player_more_sheet')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await _pumpFrames(tester, count: 4);
+        await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+        await _pumpFrames(tester, count: 8);
+        expect(
+          find.byKey(const Key('lyrics_settings_sheet_page')),
+          findsOneWidget,
+        );
+
+        // 本文をスクロールした状態でもヘッダードラッグで閉じられる。
+        await tester.drag(
+          find.byKey(const Key('lyrics_settings_sheet_page')),
+          const Offset(0, -320),
+        );
+        await _pumpFrames(tester, count: 8);
+        await tester.fling(find.text('歌詞同期・表示設定'), const Offset(0, 420), 1200);
+        await _pumpFrames(tester, count: 10);
+        expect(
+          find.byKey(const Key('lyrics_settings_sheet_page')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -3991,6 +4144,16 @@ void main() {
               .first,
         );
         expect(glassOpacity.opacity, closeTo(0.0, 0.01));
+        // ワイドでもヘッダー右はサーバー → 投票 → …の並び。
+        final provider = tester.getRect(
+          find.byKey(const Key('lyrics_provider_btn')),
+        );
+        final voteUp = tester.getRect(
+          find.byKey(const Key('lyrics_vote_up_btn')),
+        );
+        final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
+        expect(provider.right, lessThanOrEqualTo(voteUp.left + 1));
+        expect(voteUp.right, lessThanOrEqualTo(more.left + 1));
         expect(find.byKey(const ValueKey('wide_drawer_scrim')), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -4010,19 +4173,21 @@ void main() {
         await _pumpFrames(tester, count: 12);
         expect(find.byKey(const Key('queue_more_btn')), findsOneWidget);
         expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
-        expect(
-          find.byKey(const Key('lyrics_transliteration_btn')),
-          findsNothing,
-        );
+        expect(find.byKey(const Key('lyrics_provider_btn')), findsNothing);
+        expect(find.byKey(const Key('lyrics_vote_up_btn')), findsNothing);
 
-        // 歌詞ページ: ローマ字切り替え → …の順で両方出る
+        // 歌詞ページ: サーバー → 投票 → …の順で出る
         await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
         await _pumpFrames(tester, count: 12);
-        final translit = tester.getRect(
-          find.byKey(const Key('lyrics_transliteration_btn')),
+        final provider = tester.getRect(
+          find.byKey(const Key('lyrics_provider_btn')),
+        );
+        final voteDown = tester.getRect(
+          find.byKey(const Key('lyrics_vote_down_btn')),
         );
         final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
-        expect(translit.right, lessThanOrEqualTo(more.left + 1));
+        expect(provider.right, lessThanOrEqualTo(voteDown.left + 1));
+        expect(voteDown.right, lessThanOrEqualTo(more.left + 1));
         expect(find.byKey(const Key('queue_more_btn')), findsNothing);
 
         // シートとプレイヤーを閉じると下部ミニプレイヤーは高評価 → 再生。
@@ -4071,7 +4236,8 @@ void main() {
       await tester.tap(find.byKey(const Key('player_queue_btn')));
       await _pumpFrames(tester, count: 12);
       expect(find.byKey(const Key('queue_more_btn')), findsOneWidget);
-      expect(find.byKey(const Key('lyrics_transliteration_btn')), findsNothing);
+      expect(find.byKey(const Key('lyrics_provider_btn')), findsNothing);
+      expect(find.byKey(const Key('lyrics_vote_up_btn')), findsNothing);
       expect(find.byKey(const Key('lyrics_more_btn')), findsNothing);
 
       // おすすめでも同じく…が出る。
@@ -4082,7 +4248,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('歌詞取得中／歌詞なしでもヘッダーにローマ字→…が両方出る', (tester) async {
+    testWidgets('歌詞取得中／歌詞なしでもヘッダーにサーバー→投票（無効）→…が出る', (tester) async {
       setViewport(tester, const Size(390, 844));
       final lyricsProvider = _PendingLyricsProvider();
       await tester.pumpWidget(
@@ -4093,27 +4259,38 @@ void main() {
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
       await _pumpFrames(tester, count: 12);
 
-      void expectTransliterationThenMore() {
-        final translit = tester.getRect(
-          find.byKey(const Key('lyrics_transliteration_btn')),
+      void expectHeaderActions() {
+        final provider = tester.getRect(
+          find.byKey(const Key('lyrics_provider_btn')),
+        );
+        final voteUp = tester.getRect(
+          find.byKey(const Key('lyrics_vote_up_btn')),
         );
         final more = tester.getRect(find.byKey(const Key('lyrics_more_btn')));
-        expect(translit.right, lessThanOrEqualTo(more.left + 1));
+        expect(provider.right, lessThanOrEqualTo(voteUp.left + 1));
+        expect(voteUp.right, lessThanOrEqualTo(more.left + 1));
+        // 歌詞が無い間は投票は無効表示で残る。
+        expect(
+          tester
+              .widget<IconButton>(find.byKey(const Key('lyrics_vote_up_btn')))
+              .onPressed,
+          isNull,
+        );
       }
 
-      // 取得中でも両方出る。
+      // 取得中でも出る。
       final container = ProviderScope.containerOf(
         tester.element(find.byType(FullScreenPlayerScreen)),
       );
       expect(container.read(playerControllerProvider).isLoadingLyrics, isTrue);
-      expectTransliterationThenMore();
+      expectHeaderActions();
 
-      // 歌詞なしで確定しても両方出たまま。
+      // 歌詞なしで確定しても出たまま。
       lyricsProvider.completer.complete(null);
       await _pumpFrames(tester, count: 12);
       expect(container.read(playerControllerProvider).isLoadingLyrics, isFalse);
       expect(find.byType(LyricsView), findsNothing);
-      expectTransliterationThenMore();
+      expectHeaderActions();
       expect(tester.takeException(), isNull);
     });
   });

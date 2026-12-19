@@ -31,13 +31,8 @@ class LyricsView extends StatefulWidget {
     this.controlsBottomInset = 24.0,
     this.onSeekToMs,
     this.onRetryFetch,
-    this.unisonUserVote,
     this.unisonScore,
-    this.unisonVoteCount,
-    this.isUnisonVoting = false,
     this.hasUnisonReported = false,
-    this.onUnisonVoteUp,
-    this.onUnisonVoteDown,
     this.onUnisonReport,
     this.canRequestUnisonLyrics = false,
     this.isRequestingUnisonLyrics = false,
@@ -60,13 +55,8 @@ class LyricsView extends StatefulWidget {
   final double controlsBottomInset;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
-  final int? unisonUserVote;
   final int? unisonScore;
-  final int? unisonVoteCount;
-  final bool isUnisonVoting;
   final bool hasUnisonReported;
-  final VoidCallback? onUnisonVoteUp;
-  final VoidCallback? onUnisonVoteDown;
   final VoidCallback? onUnisonReport;
   final bool canRequestUnisonLyrics;
   final bool isRequestingUnisonLyrics;
@@ -771,13 +761,8 @@ class _LyricsViewState extends State<LyricsView> {
       source: doc.source,
       attribution: doc.attribution,
       confidence: doc.confidence,
-      userVote: widget.unisonUserVote,
       score: widget.unisonScore,
-      voteCount: widget.unisonVoteCount,
-      isVoting: widget.isUnisonVoting,
       hasReported: widget.hasUnisonReported,
-      onVoteUp: widget.onUnisonVoteUp,
-      onVoteDown: widget.onUnisonVoteDown,
       onReport: widget.onUnisonReport,
       canRequestLyrics: widget.canRequestUnisonLyrics,
       isRequestingLyrics: widget.isRequestingUnisonLyrics,

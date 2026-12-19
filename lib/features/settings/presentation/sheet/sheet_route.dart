@@ -844,12 +844,16 @@ class SheetPage extends StatelessWidget {
     required this.title,
     required this.children,
     this.isRoot = false,
+    this.rootCloseButtonKey = const Key('account_sheet_close_btn'),
   });
 
   final Key pageKey;
   final String title;
   final List<Widget> children;
   final bool isRoot;
+
+  /// 先頭ページの閉じるボタンの Key（シートごとに変えられる）。
+  final Key rootCloseButtonKey;
 
   @override
   Widget build(BuildContext context) {
@@ -867,7 +871,7 @@ class SheetPage extends StatelessWidget {
                   title: title,
                   leading: isRoot
                       ? SheetCircleButton(
-                          buttonKey: const Key('account_sheet_close_btn'),
+                          buttonKey: rootCloseButtonKey,
                           icon: Icons.close_rounded,
                           tooltip: context.l10n.commonClose,
                           onPressed: () =>
