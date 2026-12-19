@@ -179,7 +179,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   いいね=喜歡、登録（アーティスト）=訂閱、クレジット=製作資訊、
   単語同期=逐字同步（行同期=逐行同步、単語・音節同期は
   逐字 / 逐音節同步）、まとまり／コレクション=合輯、
-  投票の高評価／低評価=好評／差評（投票そのものは投票、送信済みは已送出）、
+  投票の高評価／低評価=正評／負評（投票そのものは投票、送信済みは已送出）、
   ミックス／ラジオ=電台、連携=連結（連携済みは已連結）、
   早期アクセス=搶先版、履歴=歷史紀錄（名詞は紀錄、動詞は記錄）、
   非公開（プレイリスト）=私人、ログイン情報=登入憑證、
@@ -321,8 +321,8 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsTitle | zh_Hant | 設定 |
 | accountTitle | zh_Hant | 帳號 |
 | lyricsProviderDescUnison | zh_Hant | 逐字同步 |
-| playerLyricsVoteUp | zh_Hant | 好評 |
-| playerLyricsVoteDown | zh_Hant | 差評 |
+| playerLyricsVoteUp | zh_Hant | 正評 |
+| playerLyricsVoteDown | zh_Hant | 負評 |
 | menuDeleteDownloadedCollectionMessage | zh_Hant | 合輯 |
 | settingsUpdateEarly | zh_Hant | 搶先版 |
 | libraryHistoryTitle | zh_Hant | 歷史紀錄 |
