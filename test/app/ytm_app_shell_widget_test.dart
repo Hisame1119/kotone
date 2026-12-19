@@ -768,7 +768,7 @@ void main() {
       await tester.tap(find.byTooltip('設定・アカウント').last);
       await _pumpFrames(tester, count: 8);
 
-      // 設定トップ → 歌詞と対訳
+      // 設定トップ → 歌詞
       expect(find.byKey(const Key('settings_top_page')), findsOneWidget);
       await tester.tap(find.byKey(const Key('settings_category_lyrics')));
       await _pumpFrames(tester, count: 8);
@@ -776,14 +776,26 @@ void main() {
       expect(find.text('優先する歌詞対訳の言語'), findsOneWidget);
       expect(find.byKey(const Key('frame_timing_overlay_pill')), findsNothing);
 
-      final englishChip = find.widgetWithText(ChoiceChip, 'English');
-      await tester.ensureVisible(englishChip);
-      await tester.tap(englishChip);
-      await _pumpFrames(tester);
-
-      // 戻って 表示とパフォーマンス
-      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await tester.ensureVisible(
+        find.byKey(const Key('settings_lyrics_target_lang_tile')),
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(
+        find.byKey(const Key('settings_lyrics_target_lang_tile')),
+      );
       await _pumpFrames(tester, count: 8);
+      await tester.tap(find.byKey(const Key('settings_lyrics_target_lang_en')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await _pumpFrames(tester, count: 12);
+
+      // 戻って 外観
+      await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+      await _pumpFrames(tester, count: 12);
+      await tester.ensureVisible(
+        find.byKey(const Key('settings_category_display')),
+      );
+      await _pumpFrames(tester, count: 4);
       await tester.tap(find.byKey(const Key('settings_category_display')));
       await _pumpFrames(tester, count: 8);
       final profilerTile = find.text('フレームタイミング計測（FPS / UI / GPU）');
@@ -798,10 +810,14 @@ void main() {
       await _pumpFrames(tester);
       expect(find.byKey(const Key('frame_timing_overlay_pill')), findsNothing);
 
-      // 戻って ストレージ
+      // 戻って ダウンロード
       await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
-      await _pumpFrames(tester, count: 8);
-      await tester.tap(find.byKey(const Key('settings_category_storage')));
+      await _pumpFrames(tester, count: 12);
+      await tester.ensureVisible(
+        find.byKey(const Key('settings_category_downloads')),
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.byKey(const Key('settings_category_downloads')));
       await _pumpFrames(tester, count: 8);
       final clearBtn = find.widgetWithText(OutlinedButton, '消去');
       await tester.ensureVisible(clearBtn);
@@ -3051,7 +3067,11 @@ void main() {
       // 設定画面でオフラインダウンロード件数を確認し、すべて削除できること
       await tester.tap(find.byKey(const Key('account_avatar_button')).first);
       await _pumpFrames(tester, count: 6);
-      await tester.tap(find.byKey(const Key('settings_downloads_tile')));
+      await tester.ensureVisible(
+        find.byKey(const Key('settings_category_downloads')),
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.byKey(const Key('settings_category_downloads')));
       await _pumpFrames(tester, count: 8);
       final clearBtn = find.byKey(const Key('settings_clear_downloads_btn'));
       expect(find.textContaining('保存済み: 2 曲'), findsOneWidget);
@@ -3174,12 +3194,17 @@ void main() {
 
         // 各カテゴリが開き、全項目がどこかにある
         for (final entry in const {
+          'settings_category_audio': 'settings_audio_page',
           'settings_category_lyrics': 'settings_lyrics_page',
+          'settings_category_general': 'settings_general_page',
           'settings_category_display': 'settings_display_page',
-          'settings_category_storage': 'settings_storage_page',
-          'settings_category_unison': 'settings_unison_page',
+          'settings_category_downloads': 'settings_downloads_page',
+          'settings_category_connections': 'settings_connections_page',
+          'settings_category_feedback': 'settings_feedback_page',
           'settings_category_about': 'settings_about_page',
         }.entries) {
+          await tester.ensureVisible(find.byKey(Key(entry.key)));
+          await _pumpFrames(tester, count: 4);
           await tester.tap(find.byKey(Key(entry.key)));
           await _pumpFrames(tester, count: 10);
           expect(find.byKey(Key(entry.value)), findsOneWidget);
@@ -3382,18 +3407,18 @@ void main() {
       await openSheet(tester);
       // 横画面では設定トップのカテゴリが下に隠れるためスクロールしてから押す
       await tester.scrollUntilVisible(
-        find.byKey(const Key('settings_category_unison')),
+        find.byKey(const Key('settings_category_connections')),
         120,
         scrollable: find.byType(Scrollable).last,
       );
       await _pumpFrames(tester, count: 4);
-      await tester.tap(find.byKey(const Key('settings_category_unison')));
+      await tester.tap(find.byKey(const Key('settings_category_connections')));
       await _pumpFrames(tester, count: 10);
       final unisonImportBtn = find.byKey(
         const Key('settings_unison_import_btn'),
       );
       await tester.drag(
-        find.byKey(const Key('settings_unison_page')),
+        find.byKey(const Key('settings_connections_page')),
         const Offset(0, -450),
       );
       await _pumpFrames(tester, count: 10);

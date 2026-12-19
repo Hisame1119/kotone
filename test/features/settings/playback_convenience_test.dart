@@ -166,7 +166,7 @@ void main() {
     });
   });
 
-  group('再生と音質画面の自動再生スイッチ同期', () {
+  group('再生と品質画面の自動再生スイッチ同期', () {
     testWidgets('設定画面から切り替えると autoplayProvider と双方向同期する', (tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);

@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
@@ -109,87 +108,11 @@ class _AccountSheetState extends State<AccountSheet> {
       child: Navigator(
         key: _nestedKey,
         onGenerateInitialRoutes: (navigator, initialRoute) => [
-          _sheetPageRoute((_) => const SettingsTopPage()),
+          sheetPageRoute((_) => const SettingsTopPage()),
           if (widget.openLyricsProviderOrder) ...[
-            _sheetPageRoute((_) => const LyricsSettingsPage()),
-            _sheetPageRoute((_) => const LyricsProviderOrderPage()),
+            sheetPageRoute((_) => const LyricsSettingsPage()),
+            sheetPageRoute((_) => const LyricsProviderOrderPage()),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-Route<void> _sheetPageRoute(WidgetBuilder builder) =>
-    CupertinoPageRoute<void>(builder: builder);
-
-void _pushSheetPage(BuildContext context, WidgetBuilder builder) {
-  unawaited(Navigator.of(context).push(_sheetPageRoute(builder)));
-}
-
-/// シート内の 1 画面（グラバー・ヘッダー・スクロール本文）。
-class _SheetPage extends StatelessWidget {
-  const _SheetPage({
-    required this.pageKey,
-    required this.title,
-    required this.children,
-    this.isRoot = false,
-  });
-
-  final Key pageKey;
-  final String title;
-  final List<Widget> children;
-  final bool isRoot;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.paddingOf(context).bottom;
-    return ColoredBox(
-      key: pageKey,
-      color: context.kotoneTheme.sheetBg,
-      child: Column(
-        children: [
-          SheetDragRegion(
-            child: Column(
-              children: [
-                const SheetGrabber(),
-                SheetHeaderBar(
-                  title: title,
-                  leading: isRoot
-                      ? SheetCircleButton(
-                          buttonKey: const Key('account_sheet_close_btn'),
-                          icon: Icons.close_rounded,
-                          tooltip: context.l10n.commonClose,
-                          onPressed: () =>
-                              StackedSheetRoute.maybeOf(context)?.close(),
-                        )
-                      : SheetCircleButton(
-                          buttonKey: const Key('sheet_page_back_btn'),
-                          icon: Icons.arrow_back_ios_new_rounded,
-                          tooltip: context.l10n.commonBack,
-                          onPressed: () => Navigator.of(context).maybePop(),
-                        ),
-                  // 先頭ページは左が閉じるため右は出さない。下位ページは
-                  // 右の閉じるでシート全体を閉じる。
-                  trailing: isRoot
-                      ? null
-                      : SheetCircleButton(
-                          buttonKey: const Key('sheet_page_close_btn'),
-                          icon: Icons.close_rounded,
-                          tooltip: context.l10n.commonClose,
-                          onPressed: () =>
-                              StackedSheetRoute.maybeOf(context)?.close(),
-                        ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad + 24),
-              children: children,
-            ),
-          ),
         ],
       ),
     );
@@ -205,31 +128,18 @@ class AccountPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authControllerProvider);
     final l10n = context.l10n;
 
-    return _SheetPage(
+    // ログアウトは設定トップ最下部のみに置く（ここには重複させない）。
+    return SheetPage(
       pageKey: const Key('account_sheet_page'),
       title: l10n.accountTitle,
-      children: [
-        const _AccountCard(showActions: true),
-        if (authState.isSignedIn)
-          SettingsGroup(
-            children: [
-              SettingsTile(
-                key: const Key('account_sign_out_tile'),
-                title: l10n.accountSignOut,
-                destructive: true,
-                onTap: () => unawaited(_confirmSignOut(context, ref)),
-              ),
-            ],
-          ),
-      ],
+      children: const [_AccountCard(showActions: true)],
     );
   }
 }
 
-/// ログアウト確認（設定トップ最下部とアカウント画面で共有）。
+/// ログアウト確認（設定トップ最下部）。
 Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
   final l10n = context.l10n;
   final ok = await _confirm(
@@ -522,30 +432,31 @@ class SettingsTopPage extends ConsumerWidget {
       required IconData icon,
       required String title,
       required WidgetBuilder page,
+      String? trailingText,
     }) {
       return SettingsTile(
         key: Key(keyName),
         leadingIcon: icon,
         title: title,
+        trailingText: trailingText,
         showChevron: true,
-        onTap: () => _pushSheetPage(context, page),
+        onTap: () => pushSheetPage(context, page),
       );
     }
 
     final l10n = context.l10n;
     final authState = ref.watch(authControllerProvider);
     final downloads = ref.watch(downloadControllerProvider);
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_top_page'),
       title: l10n.settingsTitle,
       isRoot: true,
       children: [
         _AccountCard(
           key: const Key('settings_account_card'),
-          onTap: () => _pushSheetPage(context, (_) => const AccountPage()),
+          onTap: () => pushSheetPage(context, (_) => const AccountPage()),
         ),
         SettingsGroup(
-          header: l10n.settingsGroupListening,
           children: [
             category(
               keyName: 'settings_category_audio',
@@ -559,28 +470,39 @@ class SettingsTopPage extends ConsumerWidget {
               title: l10n.settingsCatLyrics,
               page: (_) => const LyricsSettingsPage(),
             ),
-          ],
-        ),
-        SettingsGroup(
-          header: l10n.settingsGroupLookAndApp,
-          children: [
+            category(
+              keyName: 'settings_category_general',
+              icon: Icons.settings_outlined,
+              title: l10n.settingsCatGeneral,
+              page: (_) => const GeneralSettingsPage(),
+            ),
             category(
               keyName: 'settings_category_display',
-              icon: Icons.tune_rounded,
+              icon: Icons.palette_outlined,
               title: l10n.settingsCatDisplay,
               page: (_) => const DisplaySettingsPage(),
             ),
             category(
-              keyName: 'settings_category_storage',
-              icon: Icons.sd_storage_outlined,
-              title: l10n.settingsCatStorage,
-              page: (_) => const StorageSettingsPage(),
+              keyName: 'settings_category_downloads',
+              icon: Icons.download_for_offline_outlined,
+              title: l10n.accountDownloads,
+              trailingText: l10n.accountDownloadsSummary(
+                downloads.count,
+                downloads.formattedTotalSize,
+              ),
+              page: (_) => const DownloadsSettingsPage(),
             ),
             category(
-              keyName: 'settings_category_unison',
-              icon: Icons.settings_applications_outlined,
-              title: l10n.settingsCatGeneral,
-              page: (_) => const UnisonSettingsPage(),
+              keyName: 'settings_category_connections',
+              icon: Icons.link_rounded,
+              title: l10n.settingsCatConnections,
+              page: (_) => const ConnectionsSettingsPage(),
+            ),
+            category(
+              keyName: 'settings_category_feedback',
+              icon: Icons.feedback_outlined,
+              title: l10n.settingsCatFeedback,
+              page: (_) => const FeedbackSettingsPage(),
             ),
             category(
               keyName: 'settings_category_about',
@@ -590,38 +512,7 @@ class SettingsTopPage extends ConsumerWidget {
             ),
           ],
         ),
-        SettingsGroup(
-          children: [
-            SettingsTile(
-              key: const Key('settings_downloads_tile'),
-              leadingIcon: Icons.download_for_offline_outlined,
-              title: l10n.accountDownloads,
-              trailingText: l10n.accountDownloadsSummary(
-                downloads.count,
-                downloads.formattedTotalSize,
-              ),
-              showChevron: true,
-              onTap: () =>
-                  _pushSheetPage(context, (_) => const DownloadsSettingsPage()),
-            ),
-            // 更新履歴は About ページ内にも入口がある。見つけやすさのため
-            // 意図して両方に置く（外部URLを開く）。
-            SettingsTile(
-              key: const Key('settings_changelog_tile'),
-              leadingIcon: Icons.history_rounded,
-              title: l10n.accountChangelog,
-              trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 18,
-                color: context.kotoneTheme.fg(0.45),
-              ),
-              onTap: () => unawaited(_openExternal(changelogUrl)),
-            ),
-          ],
-        ),
-        const Center(child: VersionLine()),
-        if (authState.isSignedIn) ...[
-          const SizedBox(height: 18),
+        if (authState.isSignedIn)
           SettingsGroup(
             children: [
               SettingsTile(
@@ -632,14 +523,13 @@ class SettingsTopPage extends ConsumerWidget {
               ),
             ],
           ),
-        ],
       ],
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// 歌詞と対訳
+// 歌詞
 // ---------------------------------------------------------------------------
 
 class LyricsSettingsPage extends ConsumerWidget {
@@ -665,7 +555,7 @@ class LyricsSettingsPage extends ConsumerWidget {
             enabled.first.displayName,
           );
 
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_lyrics_page'),
       title: l10n.settingsCatLyrics,
       children: [
@@ -678,7 +568,7 @@ class LyricsSettingsPage extends ConsumerWidget {
               title: l10n.settingsLyricsProviderOrderTitle,
               subtitle: orderSubtitle,
               showChevron: true,
-              onTap: () => _pushSheetPage(
+              onTap: () => pushSheetPage(
                 context,
                 (_) => const LyricsProviderOrderPage(),
               ),
@@ -686,27 +576,25 @@ class LyricsSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: l10n.settingsLyricsTargetLangSection,
           footer: l10n.settingsLyricsTargetLangFooter,
           children: [
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final lang in TranslationTargetLanguage.values)
-                    ChoiceChip(
-                      label: Text(lang.label),
-                      selected: settings.targetLanguage == lang,
-                      onSelected: (selected) async {
-                        if (!selected) return;
-                        await notifier.setTargetLanguage(lang);
-                        refreshLyrics();
-                      },
-                    ),
-                ],
-              ),
+            SettingsSelectionTile<TranslationTargetLanguage>(
+              tileKeyName: 'settings_lyrics_target_lang_tile',
+              titleBuilder: (context) =>
+                  context.l10n.settingsLyricsTargetLangSection,
+              optionsBuilder: (_) => [
+                for (final lang in TranslationTargetLanguage.values)
+                  SettingsSelectionOption(
+                    value: lang,
+                    label: lang.label,
+                    keyName: 'settings_lyrics_target_lang_${lang.name}',
+                  ),
+              ],
+              selectedValue: settings.targetLanguage,
+              onSelected: (lang) async {
+                await notifier.setTargetLanguage(lang);
+                refreshLyrics();
+              },
             ),
           ],
         ),
@@ -796,40 +684,19 @@ class LyricsSettingsPage extends ConsumerWidget {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsLyricsFontWeight,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+            SettingsSelectionTile<LyricsFontWeightOption>(
+              tileKeyName: 'settings_lyrics_font_weight_tile',
+              titleBuilder: (context) => context.l10n.settingsLyricsFontWeight,
+              optionsBuilder: (context) => [
+                for (final option in LyricsFontWeightOption.values)
+                  SettingsSelectionOption(
+                    value: option,
+                    label: _fontWeightLabel(context.l10n, option),
+                    keyName: 'settings_lyrics_weight_${option.storageValue}',
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    key: const Key('settings_lyrics_font_weight_chips'),
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final option in LyricsFontWeightOption.values)
-                        ChoiceChip(
-                          key: Key(
-                            'settings_lyrics_weight_${option.storageValue}',
-                          ),
-                          label: Text(_fontWeightLabel(l10n, option)),
-                          selected: settings.fontWeight == option,
-                          onSelected: (selected) {
-                            if (!selected) return;
-                            unawaited(notifier.setFontWeight(option));
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              ],
+              selectedValue: settings.fontWeight,
+              onSelected: (option) => notifier.setFontWeight(option),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -1010,7 +877,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
     final order = settings.providerOrder;
 
     final l10n = context.l10n;
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_lyrics_order_page'),
       title: l10n.settingsLyricsProviderOrderTitle,
       children: [
@@ -1157,7 +1024,7 @@ class LyricsProviderOrderPage extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// 再生と音質
+// 再生と品質
 // ---------------------------------------------------------------------------
 
 class AudioSettingsPage extends ConsumerWidget {
@@ -1172,7 +1039,7 @@ class AudioSettingsPage extends ConsumerWidget {
     final audioQuality = ref.watch(audioQualityProvider);
     final recordHistory = ref.watch(playbackHistoryProvider);
     final l10n = context.l10n;
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_audio_page'),
       title: l10n.settingsCatAudio,
       children: [
@@ -1211,50 +1078,30 @@ class AudioSettingsPage extends ConsumerWidget {
           ],
         ),
         SettingsGroup(
-          header: l10n.settingsAudioQualitySection,
           footer: kIsWeb
               ? l10n.settingsAudioQualityFooterWeb
               : l10n.settingsAudioQualityFooterNative,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    ChoiceChip(
-                      label: Text(l10n.settingsAudioQualityHigh),
-                      selected: audioQuality == AudioQuality.high,
-                      onSelected: kIsWeb
-                          ? null
-                          : (selected) {
-                              if (!selected) return;
-                              unawaited(
-                                ref
-                                    .read(audioQualityProvider.notifier)
-                                    .setQuality(AudioQuality.high),
-                              );
-                            },
-                    ),
-                    ChoiceChip(
-                      label: Text(l10n.settingsAudioQualityNormal),
-                      selected: audioQuality == AudioQuality.normal,
-                      onSelected: kIsWeb
-                          ? null
-                          : (selected) {
-                              if (!selected) return;
-                              unawaited(
-                                ref
-                                    .read(audioQualityProvider.notifier)
-                                    .setQuality(AudioQuality.normal),
-                              );
-                            },
-                    ),
-                  ],
+            SettingsSelectionTile<AudioQuality>(
+              tileKeyName: 'settings_audio_quality_tile',
+              titleBuilder: (context) =>
+                  context.l10n.settingsAudioQualitySection,
+              optionsBuilder: (context) => [
+                SettingsSelectionOption(
+                  value: AudioQuality.high,
+                  label: context.l10n.settingsAudioQualityHigh,
+                  keyName: 'settings_audio_quality_high',
                 ),
-              ),
+                SettingsSelectionOption(
+                  value: AudioQuality.normal,
+                  label: context.l10n.settingsAudioQualityNormal,
+                  keyName: 'settings_audio_quality_normal',
+                ),
+              ],
+              selectedValue: audioQuality,
+              enabled: !kIsWeb,
+              onSelected: (quality) =>
+                  ref.read(audioQualityProvider.notifier).setQuality(quality),
             ),
           ],
         ),
@@ -1294,7 +1141,7 @@ class AudioSettingsPage extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// 表示とパフォーマンス
+// 外観
 // ---------------------------------------------------------------------------
 
 class DisplaySettingsPage extends ConsumerWidget {
@@ -1312,50 +1159,27 @@ class DisplaySettingsPage extends ConsumerWidget {
     final accentOption = ref.watch(appAccentColorProvider);
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_display_page'),
       title: l10n.settingsCatDisplay,
       children: [
         SettingsGroup(
-          header: l10n.settingsAppearanceSection,
           footer: l10n.settingsAppearanceFooter,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsThemeTitle,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+            SettingsSelectionTile<AppThemeModeOption>(
+              tileKeyName: 'settings_theme_mode_tile',
+              titleBuilder: (context) => context.l10n.settingsThemeTitle,
+              optionsBuilder: (context) => [
+                for (final option in AppThemeModeOption.values)
+                  SettingsSelectionOption(
+                    value: option,
+                    label: _themeModeLabel(context.l10n, option),
+                    keyName: 'settings_theme_mode_${option.storageKey}',
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    key: const Key('settings_theme_mode_chips'),
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final option in AppThemeModeOption.values)
-                        ChoiceChip(
-                          key: Key('settings_theme_mode_${option.storageKey}'),
-                          label: Text(_themeModeLabel(l10n, option)),
-                          selected: themeModeOption == option,
-                          onSelected: (selected) {
-                            if (!selected) return;
-                            unawaited(
-                              ref
-                                  .read(appThemeModeProvider.notifier)
-                                  .setThemeMode(option),
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              ],
+              selectedValue: themeModeOption,
+              onSelected: (option) =>
+                  ref.read(appThemeModeProvider.notifier).setThemeMode(option),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
@@ -1421,7 +1245,7 @@ class DisplaySettingsPage extends ConsumerWidget {
                 ),
                 showChevron: true,
                 onTap: () =>
-                    _pushSheetPage(context, (_) => const AppIconSettingsPage()),
+                    pushSheetPage(context, (_) => const AppIconSettingsPage()),
               ),
           ],
         ),
@@ -1495,7 +1319,7 @@ class AppIconSettingsPage extends ConsumerWidget {
       }
     }
 
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_app_icon_page'),
       title: l10n.settingsAppIconTitle,
       children: [
@@ -1705,18 +1529,18 @@ class _AccentColorSwatch extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// ストレージ・ダウンロード
+// ダウンロード（端末内キャッシュ・スマート／オフラインダウンロード）
 // ---------------------------------------------------------------------------
 
-class StorageSettingsPage extends ConsumerStatefulWidget {
-  const StorageSettingsPage({super.key});
+class DownloadsSettingsPage extends ConsumerStatefulWidget {
+  const DownloadsSettingsPage({super.key});
 
   @override
-  ConsumerState<StorageSettingsPage> createState() =>
-      _StorageSettingsPageState();
+  ConsumerState<DownloadsSettingsPage> createState() =>
+      _DownloadsSettingsPageState();
 }
 
-class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
+class _DownloadsSettingsPageState extends ConsumerState<DownloadsSettingsPage> {
   int _cachedCount = 0;
   bool _clearingCache = false;
 
@@ -1751,9 +1575,9 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _SheetPage(
-      pageKey: const Key('settings_storage_page'),
-      title: l10n.settingsCatStorage,
+    return SheetPage(
+      pageKey: const Key('settings_downloads_page'),
+      title: l10n.accountDownloads,
       children: [
         SettingsGroup(
           header: l10n.settingsCacheSection,
@@ -1777,20 +1601,6 @@ class _StorageSettingsPageState extends ConsumerState<StorageSettingsPage> {
         ),
         const _DownloadsGroup(),
       ],
-    );
-  }
-}
-
-/// アカウントから開くダウンロード詳細。ストレージのダウンロード欄と同じ部品を使う。
-class DownloadsSettingsPage extends StatelessWidget {
-  const DownloadsSettingsPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return _SheetPage(
-      pageKey: const Key('settings_downloads_page'),
-      title: context.l10n.accountDownloads,
-      children: const [_DownloadsGroup()],
     );
   }
 }
@@ -1953,97 +1763,53 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
 }
 
 // ---------------------------------------------------------------------------
-// Unison / BetterLyrics
+// 一般（表示言語・起動時のページ・設定バックアップ）
 // ---------------------------------------------------------------------------
 
-class UnisonSettingsPage extends ConsumerWidget {
-  const UnisonSettingsPage({super.key});
+class GeneralSettingsPage extends ConsumerWidget {
+  const GeneralSettingsPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final unisonState = ref.watch(unisonCommunityProvider);
     final startupTab = ref.watch(startupTabProvider);
     final localeOption = ref.watch(appLocaleProvider);
     final l10n = context.l10n;
-    return _SheetPage(
-      pageKey: const Key('settings_unison_page'),
+    return SheetPage(
+      pageKey: const Key('settings_general_page'),
       title: l10n.settingsCatGeneral,
       children: [
         SettingsGroup(
-          header: l10n.settingsGeneralSection,
           footer: l10n.settingsGeneralFooter,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsLanguageTitle,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+            SettingsSelectionTile<AppLocaleOption>(
+              tileKeyName: 'settings_app_locale_tile',
+              titleBuilder: (context) => context.l10n.settingsLanguageTitle,
+              optionsBuilder: (context) => [
+                for (final option in AppLocaleOption.values)
+                  SettingsSelectionOption(
+                    value: option,
+                    label: _localeOptionLabel(context.l10n, option),
+                    keyName: 'settings_app_locale_${option.storageKey}',
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    key: const Key('settings_app_locale_chips'),
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final option in AppLocaleOption.values)
-                        ChoiceChip(
-                          key: Key('settings_app_locale_${option.storageKey}'),
-                          label: Text(_localeOptionLabel(l10n, option)),
-                          selected: localeOption == option,
-                          onSelected: (selected) {
-                            if (!selected) return;
-                            unawaited(
-                              ref
-                                  .read(appLocaleProvider.notifier)
-                                  .setLocaleOption(option),
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              ],
+              selectedValue: localeOption,
+              onSelected: (option) =>
+                  ref.read(appLocaleProvider.notifier).setLocaleOption(option),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    l10n.settingsStartupTabTitle,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+            SettingsSelectionTile<StartupTab>(
+              tileKeyName: 'settings_startup_tab_tile',
+              titleBuilder: (context) => context.l10n.settingsStartupTabTitle,
+              optionsBuilder: (context) => [
+                for (final tab in StartupTab.values)
+                  SettingsSelectionOption(
+                    value: tab,
+                    label: _startupTabLabel(context.l10n, tab),
+                    keyName: 'settings_startup_tab_${tab.storageValue}',
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    key: const Key('settings_startup_tab_chips'),
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      for (final tab in StartupTab.values)
-                        ChoiceChip(
-                          key: Key('settings_startup_tab_${tab.storageValue}'),
-                          label: Text(_startupTabLabel(l10n, tab)),
-                          selected: startupTab == tab,
-                          onSelected: (selected) {
-                            if (!selected) return;
-                            unawaited(
-                              ref.read(startupTabProvider.notifier).setTab(tab),
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              ],
+              selectedValue: startupTab,
+              onSelected: (tab) =>
+                  ref.read(startupTabProvider.notifier).setTab(tab),
             ),
           ],
         ),
@@ -2056,17 +1822,37 @@ class UnisonSettingsPage extends ConsumerWidget {
               leadingIcon: Icons.upload_rounded,
               title: l10n.settingsBackupExport,
               showChevron: true,
-              onTap: () => unawaited(_exportSettings(context)),
+              onTap: () => unawaited(_exportSettingsBackup(context)),
             ),
             SettingsTile(
               key: const Key('settings_backup_import_tile'),
               leadingIcon: Icons.download_rounded,
               title: l10n.settingsBackupImport,
               showChevron: true,
-              onTap: () => unawaited(_importSettings(context, ref)),
+              onTap: () => unawaited(_importSettingsBackup(context, ref)),
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 連携（Unison / BetterLyrics ID）
+// ---------------------------------------------------------------------------
+
+class ConnectionsSettingsPage extends ConsumerWidget {
+  const ConnectionsSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unisonState = ref.watch(unisonCommunityProvider);
+    final l10n = context.l10n;
+    return SheetPage(
+      pageKey: const Key('settings_connections_page'),
+      title: l10n.settingsCatConnections,
+      children: [
         SettingsGroup(
           header: 'Unison / BetterLyrics',
           footer: l10n.settingsUnisonFooter,
@@ -2117,139 +1903,6 @@ class UnisonSettingsPage extends ConsumerWidget {
         ),
       ],
     );
-  }
-
-  Future<void> _exportSettings(BuildContext context) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final l10n = context.l10n;
-    try {
-      final exportedJson = await SettingsBackupService.exportToJson();
-      if (!context.mounted) return;
-      final copied = await showStackedSheet<bool>(
-        context,
-        builder: (sheetContext) => StackedSheetPage(
-          key: const Key('settings_backup_export_sheet'),
-          title: sheetContext.l10n.settingsBackupExportTitle,
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(sheetContext).pop(false),
-              child: Text(sheetContext.l10n.commonClose),
-            ),
-            if (!kIsWeb)
-              OutlinedButton.icon(
-                key: const Key('settings_backup_share_btn'),
-                onPressed: () async {
-                  await SharePlus.instance.share(
-                    ShareParams(
-                      text: exportedJson,
-                      subject: sheetContext.l10n.settingsBackupShareSubject,
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.share_rounded, size: 16),
-                label: Text(sheetContext.l10n.commonShare),
-              ),
-            FilledButton.icon(
-              key: const Key('settings_backup_copy_btn'),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: exportedJson));
-                if (sheetContext.mounted) {
-                  Navigator.of(sheetContext).pop(true);
-                }
-              },
-              icon: const Icon(Icons.copy_rounded, size: 16),
-              label: Text(sheetContext.l10n.commonCopy),
-            ),
-          ],
-          children: [
-            Text(
-              sheetContext.l10n.settingsBackupExportNotice,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: sheetContext.kotoneTheme.fg(0.70),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              constraints: const BoxConstraints(maxHeight: 220),
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: sheetContext.kotoneTheme.isDark
-                    ? Colors.black.withValues(alpha: 0.35)
-                    : sheetContext.kotoneTheme.elevatedBg,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: sheetContext.kotoneTheme.hairline(0.12),
-                ),
-              ),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  exportedJson,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11,
-                    color: sheetContext.kotoneTheme.fg(0.78),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-      if (copied == true) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(l10n.settingsBackupCopied)),
-        );
-      }
-    } catch (e) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(l10n.settingsBackupExportFailed('$e'))),
-      );
-    }
-  }
-
-  Future<void> _importSettings(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final l10n = context.l10n;
-    final raw = await showStackedSheet<String>(
-      context,
-      builder: (_) => const _SettingsBackupImportSheet(),
-    );
-    if (raw == null || raw.trim().isEmpty || !context.mounted) return;
-    final ParsedSettingsBackup parsed;
-    try {
-      parsed = SettingsBackupService.parseAndValidate(raw);
-    } on SettingsBackupException catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text(e.message)));
-      return;
-    }
-    final ignoredNote = parsed.ignoredUnknownKeys.isEmpty
-        ? ''
-        : l10n.settingsBackupIgnoredKeysNote(parsed.ignoredUnknownKeys.length);
-    final confirmed = await _confirm(
-      context,
-      title: l10n.settingsBackupImport,
-      message:
-          '${l10n.settingsBackupConfirmMessage(parsed.applicableCount)}$ignoredNote',
-      confirmLabel: l10n.commonApply,
-    );
-    if (!confirmed || !context.mounted) return;
-    try {
-      final result = await SettingsBackupService.applyBackup(parsed, ref: ref);
-      final postL10n = context.mounted ? context.l10n : l10n;
-      final summary = result.warningMessage != null
-          ? postL10n.settingsBackupImportedWithWarning(
-              result.appliedCount,
-              result.warningMessage!,
-            )
-          : postL10n.settingsBackupImported(result.appliedCount);
-      messenger?.showSnackBar(SnackBar(content: Text(summary)));
-    } catch (e) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(l10n.settingsBackupImportFailed('$e'))),
-      );
-    }
   }
 
   Future<void> _exportIdentity(BuildContext context, WidgetRef ref) async {
@@ -2357,6 +2010,139 @@ class UnisonSettingsPage extends ConsumerWidget {
         SnackBar(content: Text(l10n.settingsUnisonImportFailed('$e'))),
       );
     }
+  }
+}
+
+Future<void> _exportSettingsBackup(BuildContext context) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final l10n = context.l10n;
+  try {
+    final exportedJson = await SettingsBackupService.exportToJson();
+    if (!context.mounted) return;
+    final copied = await showStackedSheet<bool>(
+      context,
+      builder: (sheetContext) => StackedSheetPage(
+        key: const Key('settings_backup_export_sheet'),
+        title: sheetContext.l10n.settingsBackupExportTitle,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(sheetContext).pop(false),
+            child: Text(sheetContext.l10n.commonClose),
+          ),
+          if (!kIsWeb)
+            OutlinedButton.icon(
+              key: const Key('settings_backup_share_btn'),
+              onPressed: () async {
+                await SharePlus.instance.share(
+                  ShareParams(
+                    text: exportedJson,
+                    subject: sheetContext.l10n.settingsBackupShareSubject,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.share_rounded, size: 16),
+              label: Text(sheetContext.l10n.commonShare),
+            ),
+          FilledButton.icon(
+            key: const Key('settings_backup_copy_btn'),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: exportedJson));
+              if (sheetContext.mounted) {
+                Navigator.of(sheetContext).pop(true);
+              }
+            },
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: Text(sheetContext.l10n.commonCopy),
+          ),
+        ],
+        children: [
+          Text(
+            sheetContext.l10n.settingsBackupExportNotice,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: sheetContext.kotoneTheme.fg(0.70),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 220),
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: sheetContext.kotoneTheme.isDark
+                  ? Colors.black.withValues(alpha: 0.35)
+                  : sheetContext.kotoneTheme.elevatedBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: sheetContext.kotoneTheme.hairline(0.12),
+              ),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                exportedJson,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  color: sheetContext.kotoneTheme.fg(0.78),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (copied == true) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text(l10n.settingsBackupCopied)),
+      );
+    }
+  } catch (e) {
+    messenger?.showSnackBar(
+      SnackBar(content: Text(l10n.settingsBackupExportFailed('$e'))),
+    );
+  }
+}
+
+Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final l10n = context.l10n;
+  final raw = await showStackedSheet<String>(
+    context,
+    builder: (_) => const _SettingsBackupImportSheet(),
+  );
+  if (raw == null || raw.trim().isEmpty || !context.mounted) return;
+  final ParsedSettingsBackup parsed;
+  try {
+    parsed = SettingsBackupService.parseAndValidate(raw);
+  } on SettingsBackupException catch (e) {
+    messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    return;
+  }
+  final ignoredNote = parsed.ignoredUnknownKeys.isEmpty
+      ? ''
+      : l10n.settingsBackupIgnoredKeysNote(parsed.ignoredUnknownKeys.length);
+  final confirmed = await _confirm(
+    context,
+    title: l10n.settingsBackupImport,
+    message:
+        '${l10n.settingsBackupConfirmMessage(parsed.applicableCount)}$ignoredNote',
+    confirmLabel: l10n.commonApply,
+  );
+  if (!confirmed || !context.mounted) return;
+  try {
+    final result = await SettingsBackupService.applyBackup(parsed, ref: ref);
+    final postL10n = context.mounted ? context.l10n : l10n;
+    final summary = result.warningMessage != null
+        ? postL10n.settingsBackupImportedWithWarning(
+            result.appliedCount,
+            result.warningMessage!,
+          )
+        : postL10n.settingsBackupImported(result.appliedCount);
+    messenger?.showSnackBar(SnackBar(content: Text(summary)));
+  } catch (e) {
+    messenger?.showSnackBar(
+      SnackBar(content: Text(l10n.settingsBackupImportFailed('$e'))),
+    );
   }
 }
 
@@ -2501,6 +2287,79 @@ class _UnisonImportSheetState extends State<_UnisonImportSheet> {
 }
 
 // ---------------------------------------------------------------------------
+// フィードバック
+// ---------------------------------------------------------------------------
+
+/// 問題報告の外部ページ（GitHub Issues）。
+const String feedbackReportUrl =
+    'https://github.com/Hisame1119/ytm-lyrics-ios/issues';
+
+class FeedbackSettingsPage extends StatelessWidget {
+  const FeedbackSettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final externalIcon = Icon(
+      Icons.open_in_new_rounded,
+      size: 18,
+      color: context.kotoneTheme.fg(0.45),
+    );
+    return SheetPage(
+      pageKey: const Key('settings_feedback_page'),
+      title: l10n.settingsCatFeedback,
+      children: [
+        SettingsGroup(
+          footer: l10n.settingsFeedbackFooter,
+          children: [
+            SettingsTile(
+              key: const Key('settings_copy_device_log_tile'),
+              leadingIcon: Icons.content_copy_rounded,
+              title: l10n.settingsCopyDiagnosticsTitle,
+              subtitle: l10n.settingsCopyDiagnosticsSubtitle,
+              trailing: Icon(
+                Icons.copy_rounded,
+                size: 18,
+                color: context.kotoneTheme.fg(0.45),
+              ),
+              onTap: () {
+                final text = DeviceLog.dump();
+                unawaited(
+                  Clipboard.setData(
+                    ClipboardData(text: text.isEmpty ? '(no logs)' : text),
+                  ),
+                );
+                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                  SnackBar(
+                    content: Text(l10n.settingsCopyDiagnosticsDone),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+            SettingsTile(
+              key: const Key('settings_feedback_report_tile'),
+              leadingIcon: Icons.bug_report_outlined,
+              title: l10n.settingsFeedbackReportTitle,
+              subtitle: l10n.settingsFeedbackReportSubtitle,
+              trailing: externalIcon,
+              onTap: () => unawaited(_openExternal(feedbackReportUrl)),
+            ),
+            SettingsTile(
+              key: const Key('settings_changelog_tile'),
+              leadingIcon: Icons.history_rounded,
+              title: l10n.accountChangelog,
+              trailing: externalIcon,
+              onTap: () => unawaited(_openExternal(changelogUrl)),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Kotone について
 // ---------------------------------------------------------------------------
 
@@ -2510,7 +2369,7 @@ class AboutSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _SheetPage(
+    return SheetPage(
       pageKey: const Key('settings_about_page'),
       title: l10n.settingsCatAbout,
       children: [
@@ -2555,45 +2414,6 @@ class AboutSettingsPage extends StatelessWidget {
               ),
               onTap: () =>
                   unawaited(_openExternal('https://unison.betterlyrics.org/')),
-            ),
-            SettingsTile(
-              title: l10n.accountChangelog,
-              accent: true,
-              trailing: Icon(
-                Icons.open_in_new_rounded,
-                size: 18,
-                color: context.kotoneTheme.fg(0.45),
-              ),
-              onTap: () => unawaited(_openExternal(changelogUrl)),
-            ),
-          ],
-        ),
-        SettingsGroup(
-          header: l10n.settingsDiagnosticsSection,
-          children: [
-            SettingsTile(
-              key: const Key('settings_copy_device_log_tile'),
-              title: l10n.settingsCopyDiagnosticsTitle,
-              subtitle: l10n.settingsCopyDiagnosticsSubtitle,
-              trailing: Icon(
-                Icons.copy_rounded,
-                size: 18,
-                color: context.kotoneTheme.fg(0.45),
-              ),
-              onTap: () {
-                final text = DeviceLog.dump();
-                unawaited(
-                  Clipboard.setData(
-                    ClipboardData(text: text.isEmpty ? '(no logs)' : text),
-                  ),
-                );
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  SnackBar(
-                    content: Text(l10n.settingsCopyDiagnosticsDone),
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
-              },
             ),
           ],
         ),
@@ -2707,43 +2527,24 @@ class _UpdateChannelSettingsState
           ? l10n.settingsUpdateFooterEarly
           : l10n.settingsUpdateFooterStandard,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  key: const Key('update_channel_standard_chip'),
-                  label: Text(l10n.settingsUpdateStandard),
-                  selected: !isEarly,
-                  onSelected: (selected) {
-                    if (!selected) return;
-                    unawaited(
-                      ref
-                          .read(updateChannelProvider.notifier)
-                          .setChannel(UpdateChannel.standard),
-                    );
-                  },
-                ),
-                ChoiceChip(
-                  key: const Key('update_channel_early_chip'),
-                  label: Text(l10n.settingsUpdateEarly),
-                  selected: isEarly,
-                  onSelected: (selected) {
-                    if (!selected) return;
-                    unawaited(
-                      ref
-                          .read(updateChannelProvider.notifier)
-                          .setChannel(UpdateChannel.early),
-                    );
-                  },
-                ),
-              ],
+        SettingsSelectionTile<UpdateChannel>(
+          tileKeyName: 'update_channel_tile',
+          titleBuilder: (context) => context.l10n.settingsUpdateChannelTitle,
+          optionsBuilder: (context) => [
+            SettingsSelectionOption(
+              value: UpdateChannel.standard,
+              label: context.l10n.settingsUpdateStandard,
+              keyName: 'update_channel_standard',
             ),
-          ),
+            SettingsSelectionOption(
+              value: UpdateChannel.early,
+              label: context.l10n.settingsUpdateEarly,
+              keyName: 'update_channel_early',
+            ),
+          ],
+          selectedValue: channel,
+          onSelected: (value) =>
+              ref.read(updateChannelProvider.notifier).setChannel(value),
         ),
         if (isEarly)
           Padding(

@@ -57,13 +57,12 @@
   "accountSignIn": "Sign in",
 
   "settingsTitle": "Settings",
-  "settingsGroupListening": "Listening",
-  "settingsGroupLookAndApp": "Appearance & App",
-  "settingsCatAudio": "Playback & Audio",
-  "settingsCatLyrics": "Lyrics & Translations",
-  "settingsCatDisplay": "Appearance & Display",
-  "settingsCatStorage": "Storage & Downloads",
-  "settingsCatGeneral": "General & Connections",
+  "settingsCatAudio": "Playback & Quality",
+  "settingsCatLyrics": "Lyrics",
+  "settingsCatGeneral": "General",
+  "settingsCatDisplay": "Appearance",
+  "settingsCatConnections": "Connections",
+  "settingsCatFeedback": "Feedback",
   "settingsCatAbout": "About Kotone",
 
   "settingsPlaybackSection": "Playback",
@@ -114,7 +113,6 @@
   "settingsLyricsGlobalOffsetFooter": "Applied to all songs together with per-song offsets (+ delays lyrics, - advances lyrics).",
   "settingsLyricsOffsetReset": "Reset to 0",
 
-  "settingsAppearanceSection": "Appearance",
   "settingsAppearanceFooter": "The fullscreen player and lyrics view stay dark for readability.",
   "settingsThemeTitle": "Theme",
   "settingsThemeSystem": "System",
@@ -159,7 +157,6 @@
   "settingsClearAllDownloadsTitle": "Delete all downloads",
   "settingsClearAllDownloadsMessage": "Remove all offline songs from this device. This cannot be undone.",
 
-  "settingsGeneralSection": "General",
   "settingsGeneralFooter": "Language changes apply immediately. Startup page applies on next launch.",
   "settingsLanguageTitle": "Language",
   "settingsLanguageSystem": "System",
@@ -184,6 +181,7 @@
   "settingsUnisonLocalCreated": "Created locally",
 
   "settingsUpdateSection": "Updates",
+  "settingsUpdateChannelTitle": "How you receive updates",
   "settingsUpdateStandard": "Standard",
   "settingsUpdateEarly": "Early access",
   "settingsUpdateFooterStandard": "Notify when a new stable version is published.",
@@ -197,10 +195,12 @@
   "settingsLicenseMit": "Kotone is an open-source client developed under the MIT License.",
   "settingsLicenseEjs": "High-quality stream signature solving uses yt-dlp/ejs (Unlicense) with meriyah (ISC) and astring (MIT).",
   "settingsOpenUnison": "Open Unison",
-  "settingsDiagnosticsSection": "Diagnostics",
   "settingsCopyDiagnosticsTitle": "Copy diagnostic log",
   "settingsCopyDiagnosticsSubtitle": "Copy recent playback and autoplay logs to the clipboard",
   "settingsCopyDiagnosticsDone": "Copied diagnostic log",
+  "settingsFeedbackReportTitle": "Report a problem",
+  "settingsFeedbackReportSubtitle": "Report bugs and requests on the external page",
+  "settingsFeedbackFooter": "When reporting a problem, copying and attaching the diagnostic log helps identify the cause.",
 
   "versionLineText": "Kotone Version {version} (beta)",
   "versionBuildLineText": "Build {build}",

@@ -68,13 +68,12 @@
   "accountSignIn": "サインイン",
 
   "settingsTitle": "設定",
-  "settingsGroupListening": "リスニング",
-  "settingsGroupLookAndApp": "外観・アプリ",
-  "settingsCatAudio": "再生と音質",
-  "settingsCatLyrics": "歌詞と対訳",
-  "settingsCatDisplay": "外観と表示",
-  "settingsCatStorage": "ストレージとダウンロード",
-  "settingsCatGeneral": "一般・連携",
+  "settingsCatAudio": "再生と品質",
+  "settingsCatLyrics": "歌詞",
+  "settingsCatGeneral": "一般",
+  "settingsCatDisplay": "外観",
+  "settingsCatConnections": "連携",
+  "settingsCatFeedback": "フィードバック",
   "settingsCatAbout": "Kotone について",
 
   "settingsPlaybackSection": "再生",
@@ -137,7 +136,6 @@
   "settingsLyricsGlobalOffsetFooter": "すべての曲に共通で適用するタイミング調整です。曲別の調整と合算されます（+ で遅く、- で早く）。",
   "settingsLyricsOffsetReset": "0 に戻す",
 
-  "settingsAppearanceSection": "外観",
   "settingsAppearanceFooter": "全画面プレイヤーと歌詞画面は視認性のためダーク表示を維持します。",
   "settingsThemeTitle": "テーマ",
   "settingsThemeSystem": "システム",
@@ -198,7 +196,6 @@
   "settingsClearAllDownloadsTitle": "ダウンロードをすべて削除",
   "settingsClearAllDownloadsMessage": "オフライン保存した曲をすべて端末から削除します。この操作は取り消せません。",
 
-  "settingsGeneralSection": "一般",
   "settingsGeneralFooter": "表示言語は即時反映されます。起動時のページは次回の起動から反映されます。",
   "settingsLanguageTitle": "表示言語",
   "settingsLanguageSystem": "システム",
@@ -228,6 +225,7 @@
   "settingsUnisonLocalCreated": "ローカル作成済み",
 
   "settingsUpdateSection": "アップデート",
+  "settingsUpdateChannelTitle": "アップデートの受け取り方",
   "settingsUpdateStandard": "通常",
   "settingsUpdateEarly": "早めに受け取る",
   "settingsUpdateFooterStandard": "新しいバージョンが公開されたときに通知します。",
@@ -241,10 +239,12 @@
   "settingsLicenseMit": "Kotone は MIT License の下で開発されているオープンソース・クライアントです。",
   "settingsLicenseEjs": "高音質再生の署名解読には yt-dlp/ejs の EJS ソルバー（Unlicense）を使用します。同梱ライブラリは meriyah（ISC License）および astring（MIT License）です。",
   "settingsOpenUnison": "Unison を開く",
-  "settingsDiagnosticsSection": "診断",
   "settingsCopyDiagnosticsTitle": "診断ログをコピー",
   "settingsCopyDiagnosticsSubtitle": "直近の再生・自動再生ログをクリップボードへコピーします",
   "settingsCopyDiagnosticsDone": "診断ログをコピーしました",
+  "settingsFeedbackReportTitle": "問題を報告",
+  "settingsFeedbackReportSubtitle": "不具合や要望を外部ページで受け付けます",
+  "settingsFeedbackFooter": "問題を報告するときは、診断ログをコピーして添付すると原因の特定に役立ちます。",
 
   "versionLineText": "Kotone バージョン {version} (beta)",
   "@versionLineText": {

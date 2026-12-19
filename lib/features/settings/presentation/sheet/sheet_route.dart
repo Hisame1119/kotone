@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -750,11 +751,16 @@ class SettingsTile extends StatelessWidget {
                 ),
               ),
               if (trailingText != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    trailingText!,
-                    style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      trailingText!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
+                    ),
                   ),
                 ),
               ?trailing,
@@ -814,6 +820,231 @@ class SettingsSwitchTile extends StatelessWidget {
         value: value,
         onChanged: onChanged,
       ),
+    );
+  }
+}
+
+/// シート内ページへの右スライド遷移ルート。
+Route<void> sheetPageRoute(WidgetBuilder builder) =>
+    CupertinoPageRoute<void>(builder: builder);
+
+/// シート内のネスト Navigator へ次のページを積む。
+void pushSheetPage(BuildContext context, WidgetBuilder builder) {
+  unawaited(Navigator.of(context).push(sheetPageRoute(builder)));
+}
+
+/// シート内の 1 画面（グラバー・ヘッダー・スクロール本文）。
+///
+/// 先頭ページ（[isRoot]）は左が閉じるだけ、下位ページは左に戻る・
+/// 右にシート全体を閉じるボタンを置く。
+class SheetPage extends StatelessWidget {
+  const SheetPage({
+    super.key,
+    required this.pageKey,
+    required this.title,
+    required this.children,
+    this.isRoot = false,
+  });
+
+  final Key pageKey;
+  final String title;
+  final List<Widget> children;
+  final bool isRoot;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return ColoredBox(
+      key: pageKey,
+      color: context.kotoneTheme.sheetBg,
+      child: Column(
+        children: [
+          SheetDragRegion(
+            child: Column(
+              children: [
+                const SheetGrabber(),
+                SheetHeaderBar(
+                  title: title,
+                  leading: isRoot
+                      ? SheetCircleButton(
+                          buttonKey: const Key('account_sheet_close_btn'),
+                          icon: Icons.close_rounded,
+                          tooltip: context.l10n.commonClose,
+                          onPressed: () =>
+                              StackedSheetRoute.maybeOf(context)?.close(),
+                        )
+                      : SheetCircleButton(
+                          buttonKey: const Key('sheet_page_back_btn'),
+                          icon: Icons.arrow_back_ios_new_rounded,
+                          tooltip: context.l10n.commonBack,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                  // 先頭ページは左が閉じるため右は出さない。下位ページは
+                  // 右の閉じるでシート全体を閉じる。
+                  trailing: isRoot
+                      ? null
+                      : SheetCircleButton(
+                          buttonKey: const Key('sheet_page_close_btn'),
+                          icon: Icons.close_rounded,
+                          tooltip: context.l10n.commonClose,
+                          onPressed: () =>
+                              StackedSheetRoute.maybeOf(context)?.close(),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad + 24),
+              children: children,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 選択ページの 1 候補。
+class SettingsSelectionOption<T> {
+  const SettingsSelectionOption({
+    required this.value,
+    required this.label,
+    required this.keyName,
+    this.subtitle,
+  });
+
+  final T value;
+  final String label;
+  final String? subtitle;
+
+  /// 候補行の Key 名（テスト・識別用）。
+  final String keyName;
+}
+
+/// 現在値を右に表示し、タップで選択ページへ進む設定行。
+///
+/// 横並びチップ選択の置き換え用共通部品。選択ページは候補のリストに
+/// チェックマークで現在値を示す。タイトル・候補は表示言語の切替に
+/// 追従できるよう、描画のたびに builder で解決する。
+class SettingsSelectionTile<T> extends StatelessWidget {
+  const SettingsSelectionTile({
+    super.key,
+    required this.tileKeyName,
+    required this.titleBuilder,
+    required this.optionsBuilder,
+    required this.selectedValue,
+    required this.onSelected,
+    this.subtitle,
+    this.leadingIcon,
+    this.footerBuilder,
+    this.enabled = true,
+  });
+
+  /// 入口行の Key 名。選択ページの Key は `<tileKeyName>_page`。
+  final String tileKeyName;
+  final String Function(BuildContext context) titleBuilder;
+  final List<SettingsSelectionOption<T>> Function(BuildContext context)
+  optionsBuilder;
+  final T selectedValue;
+  final FutureOr<void> Function(T value) onSelected;
+  final String? subtitle;
+  final IconData? leadingIcon;
+
+  /// 選択ページの候補リスト下に置く説明文。
+  final String? Function(BuildContext context)? footerBuilder;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    String? currentLabel;
+    for (final option in optionsBuilder(context)) {
+      if (option.value == selectedValue) {
+        currentLabel = option.label;
+        break;
+      }
+    }
+    final tile = SettingsTile(
+      key: Key(tileKeyName),
+      leadingIcon: leadingIcon,
+      title: titleBuilder(context),
+      subtitle: subtitle,
+      trailingText: currentLabel,
+      showChevron: enabled,
+      onTap: enabled
+          ? () => pushSheetPage(
+              context,
+              (_) => _SettingsSelectionPage<T>(
+                pageKeyName: '${tileKeyName}_page',
+                titleBuilder: titleBuilder,
+                optionsBuilder: optionsBuilder,
+                initialValue: selectedValue,
+                onSelected: onSelected,
+                footerBuilder: footerBuilder,
+              ),
+            )
+          : null,
+    );
+    return enabled ? tile : Opacity(opacity: 0.45, child: tile);
+  }
+}
+
+/// 候補リスト＋チェックマークの選択ページ。
+class _SettingsSelectionPage<T> extends StatefulWidget {
+  const _SettingsSelectionPage({
+    required this.pageKeyName,
+    required this.titleBuilder,
+    required this.optionsBuilder,
+    required this.initialValue,
+    required this.onSelected,
+    this.footerBuilder,
+  });
+
+  final String pageKeyName;
+  final String Function(BuildContext context) titleBuilder;
+  final List<SettingsSelectionOption<T>> Function(BuildContext context)
+  optionsBuilder;
+  final T initialValue;
+  final FutureOr<void> Function(T value) onSelected;
+  final String? Function(BuildContext context)? footerBuilder;
+
+  @override
+  State<_SettingsSelectionPage<T>> createState() =>
+      _SettingsSelectionPageState<T>();
+}
+
+class _SettingsSelectionPageState<T> extends State<_SettingsSelectionPage<T>> {
+  late T _selected = widget.initialValue;
+
+  Future<void> _select(T value) async {
+    setState(() => _selected = value);
+    await widget.onSelected(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    return SheetPage(
+      pageKey: Key(widget.pageKeyName),
+      title: widget.titleBuilder(context),
+      children: [
+        SettingsGroup(
+          footer: widget.footerBuilder?.call(context),
+          children: [
+            for (final option in widget.optionsBuilder(context))
+              SettingsTile(
+                key: Key(option.keyName),
+                title: option.label,
+                subtitle: option.subtitle,
+                trailing: option.value == _selected
+                    ? Icon(Icons.check_rounded, size: 22, color: surface.accent)
+                    : null,
+                onTap: () => unawaited(_select(option.value)),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

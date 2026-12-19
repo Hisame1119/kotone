@@ -107,63 +107,63 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('設定トップの並びはアカウントカード→カテゴリ→ダウンロード→更新履歴→バージョン→ログアウト', (tester) async {
-    await tester.pumpWidget(
-      _app(authStore: _MemoryAuthCredentialStore(_signedInCreds())),
-    );
-    await _openSheet(tester);
+  testWidgets(
+    '設定トップの並びはアカウントカード→再生と品質→歌詞→一般→外観→ダウンロード→連携→フィードバック→Kotoneについて→ログアウト',
+    (tester) async {
+      await tester.pumpWidget(
+        _app(authStore: _MemoryAuthCredentialStore(_signedInCreds())),
+      );
+      await _openSheet(tester);
 
-    double topOf(Key key) => tester.getTopLeft(find.byKey(key)).dy;
-    // 先頭のアカウントカードに要約（名前・ハンドル）が出る
-    expect(find.byKey(const Key('settings_account_card')), findsOneWidget);
-    expect(find.text('Test Listener'), findsOneWidget);
-    expect(find.text('@testlistener'), findsOneWidget);
-    expect(
-      topOf(const Key('settings_account_card')),
-      lessThan(topOf(const Key('settings_category_audio'))),
-    );
-    expect(
-      topOf(const Key('settings_category_audio')),
-      lessThan(topOf(const Key('settings_category_lyrics'))),
-    );
+      // 旧セクション見出しは無い
+      expect(find.text('リスニング'), findsNothing);
+      expect(find.text('外観・アプリ'), findsNothing);
+      // 先頭のアカウントカードに要約（名前・ハンドル）が出る
+      expect(find.byKey(const Key('settings_account_card')), findsOneWidget);
+      expect(find.text('Test Listener'), findsOneWidget);
+      expect(find.text('@testlistener'), findsOneWidget);
 
-    // 下の方の項目はスクロールして確認する
-    final scrollable = find.byType(Scrollable).last;
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('settings_downloads_tile')),
-      200,
-      scrollable: scrollable,
-    );
-    await tester.pumpAndSettle();
-    expect(find.textContaining('曲・'), findsOneWidget);
-    expect(
-      topOf(const Key('settings_category_about')),
-      lessThan(topOf(const Key('settings_downloads_tile'))),
-    );
-    expect(
-      topOf(const Key('settings_downloads_tile')),
-      lessThan(topOf(const Key('settings_changelog_tile'))),
-    );
-
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('settings_sign_out_tile')),
-      200,
-      scrollable: scrollable,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('settings_sign_out_tile')), findsOneWidget);
-    // バージョン表示の次にログアウトが最下部に来る
-    expect(find.byKey(const Key('settings_version_line')), findsOneWidget);
-    expect(
-      topOf(const Key('settings_changelog_tile')),
-      lessThan(topOf(const Key('settings_version_line'))),
-    );
-    expect(
-      topOf(const Key('settings_version_line')),
-      lessThan(topOf(const Key('settings_sign_out_tile'))),
-    );
-    expect(tester.takeException(), isNull);
-  });
+      // カテゴリの並び（画面外のものはスクロールしながら位置を記録する）
+      const order = [
+        'settings_account_card',
+        'settings_category_audio',
+        'settings_category_lyrics',
+        'settings_category_general',
+        'settings_category_display',
+        'settings_category_downloads',
+        'settings_category_connections',
+        'settings_category_feedback',
+        'settings_category_about',
+        'settings_sign_out_tile',
+      ];
+      final scrollable = find.byType(Scrollable).last;
+      final tops = <String, double>{};
+      var scrollOffset = 0.0;
+      for (final keyName in order) {
+        final finder = find.byKey(Key(keyName));
+        await tester.scrollUntilVisible(finder, 200, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        final state = tester.state<ScrollableState>(scrollable);
+        scrollOffset = state.position.pixels;
+        tops[keyName] = tester.getTopLeft(finder).dy + scrollOffset;
+      }
+      for (var i = 1; i < order.length; i++) {
+        expect(
+          tops[order[i - 1]],
+          lessThan(tops[order[i]]!),
+          reason: '${order[i - 1]} は ${order[i]} より上',
+        );
+      }
+      // ダウンロードには保存件数の要約が出る
+      expect(find.textContaining('曲・'), findsOneWidget);
+      // 更新履歴・バージョン行の重複入口はトップに無い
+      expect(find.byKey(const Key('settings_changelog_tile')), findsNothing);
+      expect(find.byKey(const Key('settings_version_line')), findsNothing);
+      // ログアウトは最下部に1つだけ
+      expect(find.byKey(const Key('settings_sign_out_tile')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('未ログインでは設定トップにログアウトが出ず、カードは案内文の要約になる', (tester) async {
     await tester.pumpWidget(_app(authStore: _MemoryAuthCredentialStore()));
@@ -175,7 +175,7 @@ void main() {
     expect(find.text('Cookie を貼り付け'), findsNothing);
 
     await tester.scrollUntilVisible(
-      find.byKey(const Key('settings_changelog_tile')),
+      find.byKey(const Key('settings_category_about')),
       200,
       scrollable: find.byType(Scrollable).last,
     );
@@ -195,9 +195,10 @@ void main() {
     // ログイン操作はアカウント画面側にある
     expect(find.text('Google でログイン'), findsOneWidget);
     expect(find.text('Cookie を貼り付け'), findsOneWidget);
-    // アカウント画面にダウンロード・更新履歴・設定への入口は無い
-    expect(find.byKey(const Key('settings_downloads_tile')), findsNothing);
+    // アカウント画面にダウンロード・更新履歴・ログアウトの入口は無い
+    expect(find.byKey(const Key('settings_category_downloads')), findsNothing);
     expect(find.byKey(const Key('settings_changelog_tile')), findsNothing);
+    expect(find.byKey(const Key('settings_sign_out_tile')), findsNothing);
 
     // 下位ページは左に戻る・右に閉じるで、左右端から同じ余白
     final back = find.byKey(const Key('sheet_page_back_btn'));
@@ -237,24 +238,98 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ダウンロードと更新履歴が設定トップから開ける', (tester) async {
+  testWidgets('ダウンロードが設定トップから開け、更新履歴はフィードバック内にある', (tester) async {
     await tester.pumpWidget(_app(authStore: _MemoryAuthCredentialStore()));
     await _openSheet(tester);
 
+    final scrollable = find.byType(Scrollable).last;
     await tester.scrollUntilVisible(
-      find.byKey(const Key('settings_downloads_tile')),
+      find.byKey(const Key('settings_category_downloads')),
       200,
-      scrollable: find.byType(Scrollable).last,
+      scrollable: scrollable,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('settings_downloads_tile')));
+    await tester.tap(find.byKey(const Key('settings_category_downloads')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings_downloads_page')), findsOneWidget);
+    // 端末内キャッシュも同じページに統合されている
+    expect(find.byKey(const Key('settings_clear_cache_btn')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('sheet_page_back_btn')));
     await tester.pumpAndSettle();
-    // 更新履歴タイルは外部URLを開く入口として残っている
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('settings_category_feedback')),
+      200,
+      scrollable: scrollable,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings_category_feedback')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings_feedback_page')), findsOneWidget);
+    expect(
+      find.byKey(const Key('settings_copy_device_log_tile')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('settings_feedback_report_tile')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('settings_changelog_tile')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('選択項目はタップで選択ページへ進み、チェックマークで選べて現在値表示が更新される', (tester) async {
+    await tester.pumpWidget(_app(authStore: _MemoryAuthCredentialStore()));
+    await _openSheet(tester);
+
+    await tester.tap(find.byKey(const Key('settings_category_lyrics')));
+    await tester.pumpAndSettle();
+    // 入口行の右に現在値（日本語）が出る。横並びチップは無い
+    expect(find.byType(ChoiceChip), findsNothing);
+    final tile = find.byKey(const Key('settings_lyrics_target_lang_tile'));
+    expect(
+      find.descendant(of: tile, matching: find.text('日本語')),
+      findsOneWidget,
+    );
+
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('settings_lyrics_target_lang_tile_page')),
+      findsOneWidget,
+    );
+    // 現在値の候補にだけチェックマークが付く
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('settings_lyrics_target_lang_ja')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('settings_lyrics_target_lang_en')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const Key('settings_lyrics_target_lang_en')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('settings_lyrics_target_lang_en')),
+        matching: find.byIcon(Icons.check_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: tile, matching: find.text('English')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
