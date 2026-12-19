@@ -1350,6 +1350,26 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   固有名詞と Anime・J-Rock・Vocaloid・Ambient K は原文のまま置く。
   進行中表示は原文どおり「...」または「…」を保持する。
   beta 表記は原文どおり「beta」と置く。
+- 通読レビュー反映（2026-12-19、全646キー、条件付き承認・必須14項目）:
+  プラットフォーム名への üzerinde／üzerinden の直訳は避け、
+  位格（BetterLyrics’te、Unison’da）や奪格
+  （YouTube Music’ten）・kaynağında 等の自然な格で受ける。
+  クレジットは emeği geçenler bilgisi と明示し
+  （alınamadı／yükleniyor／gösterilir）、省電力は
+  güç tasarrufu moduna geçer／güç tasarrufu modu etkin と
+  モード名で受ける（görüntülemesi は使わない）。
+  再生中の曲は sona kadar çalar、リピート1曲は
+  Tek şarkıyı tekrarla、並び替え保存は
+  Yeni sıralama kaydedilemedi、保存件数は Kaydedilen: とする。
+  早期アクセスの認証情報は kimlik bilgileri と明示し、
+  ID の入出力は ID’yi dışa aktar／içe aktar と対格を付け、
+  現在の ID は Mevcut Key ID／Mevcut cihaz ID’nizin とする。
+  リセット系は sıfırla ではなく 〜değerine döndür／
+  Varsayılan sıraya döndür 等の döndür 形に統一する。
+  区切りは「 · 」に統一し（• は使わない）、
+  リリースノート見出しは İyileştirmeler／Düzeltmeler、
+  歌詞なしは Şarkı sözleri yok とする。
+  ネイティブ確認は無い。
 
 ## 定訳スポットチェック表（機械可読）
 
