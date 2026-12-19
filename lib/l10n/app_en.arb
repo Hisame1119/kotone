@@ -647,5 +647,5 @@
   "updateReleaseNotesNew": "New",
   "updateReleaseNotesImproved": "Improved",
   "updateReleaseNotesFixed": "Fixed",
-  "settingsSmartLastRefreshedOn": "Updated on {date}"
+  "settingsSmartLastRefreshedOn": "{date}"
 }

@@ -2404,7 +2404,7 @@
   "@settingsLyricsFontWeightExtraBold": {
     "description": "字の太さ選択肢（形容詞）"
   },
-  "settingsSmartLastRefreshedOn": "{date}に更新",
+  "settingsSmartLastRefreshedOn": "{date}",
   "@settingsSmartLastRefreshedOn": {
     "description": "スマートダウンロード最終更新日。{date}はロケール整形した日付",
     "placeholders": {
