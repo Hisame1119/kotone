@@ -1952,6 +1952,30 @@ void main() {
       );
     });
 
+    test('オフライン再生では記録の曲長をキュー側メタデータより優先する', () async {
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: fakeApi.trackA,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          durationMs: 150500,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      // キュー側 trackA は 180 秒。記録の 150.5 秒が曲長になること。
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      // バックエンド報告は秒丸めのため 500ms 以内の誤差を許容する。
+      // キュー側 180 秒ではなく記録側の長さになっていることが要点。
+      expect(
+        container.read(playerControllerProvider).durationMs,
+        closeTo(150500, 500),
+      );
+    });
+
     test('完了イベントが来なくても completed 状態で次の曲へ進む', () async {
       final controller = container.read(playerControllerProvider.notifier);
       controller.endWatchInterval = const Duration(milliseconds: 20);
