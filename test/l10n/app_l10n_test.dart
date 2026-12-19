@@ -399,6 +399,77 @@ void main() {
         reason: 'Overflow or exception in language selection under Chinese (Simplified)',
       );
     });
+    testWidgets('狭幅（360×800）中国語（繁体）ロケールで設定トップ・一般設定・表示言語選択・ナビがオーバーフローしない', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pages = <({String name, Widget widget})>[
+        (
+          name: 'SettingsTopPage',
+          widget: const Scaffold(body: SettingsTopPage()),
+        ),
+        (
+          name: 'GeneralSettingsPage',
+          widget: const Scaffold(body: GeneralSettingsPage()),
+        ),
+        (
+          name: 'FloatingGlassNavBar',
+          widget: Scaffold(
+            body: Center(
+              child: FloatingGlassNavBar(
+                selectedIndex: 0,
+                lowPowerMode: true,
+                onSelectTab: (_) {},
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+      ];
+
+      for (final page in pages) {
+        await tester.pumpWidget(
+          _localizedApp(
+            locale: const Locale.fromSubtags(
+              languageCode: 'zh',
+              scriptCode: 'Hant',
+            ),
+            home: page.widget,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason:
+              'Overflow or exception in ${page.name} under Chinese (Traditional) locale',
+        );
+      }
+
+      // 表示言語の選択ページ（一般設定から遷移）も中国語（繁体）で確認する。
+      await tester.pumpWidget(
+        _localizedApp(
+          locale: const Locale.fromSubtags(
+            languageCode: 'zh',
+            scriptCode: 'Hant',
+          ),
+          home: const Scaffold(body: GeneralSettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
+      expect(find.text('繁體中文'), findsOneWidget);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'Overflow or exception in language selection under Chinese (Traditional)',
+      );
+    });
   });
 
   group('UpdateCheckHost ロケール連動', () {

@@ -158,7 +158,51 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 
 ### zh_Hant（中国語・繁体）
 
-（翻訳追加時に確定する。簡体との語彙差をここに残す）
+- 文体: 繁体字・台湾の用語で統一し、簡体字・大陸の語彙と混ぜない。
+  説明文・通知・エラー文・確認文は簡潔な書面寄りの口語（「將〜」「無法〜」
+  「請〜」「要〜嗎？」、結果の明示は「此操作無法復原」等）に固定し、
+  「您」は使わない。短いラベルは設定項目名・セクション名を名詞、
+  ボタン・メニュー項目を動詞・動詞句（關閉、取消、儲存、刪除、加入佇列等）
+  で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=歌詞、対訳=歌詞翻譯（歌詞付属の翻訳行。自動翻訳は
+  機器翻譯、内蔵対訳は內嵌歌詞翻譯）、ローマ字=羅馬字、読み仮名=讀音、
+  音訳=音譯、キュー=佇列（再生キューは播放佇列）、プレイリスト=播放清單、
+  アルバム=專輯、ライブラリ=音樂庫、ダウンロード=下載、
+  オフライン=離線、スマートダウンロード=智慧型下載、
+  提供元=提供者（歌詞提供元は歌詞提供者）、投票=投票、
+  再生速度=播放速度、省電力モード=省電模式、曲=歌曲（件数は「{count}首」）、
+  アーティスト=藝人、スリープタイマー=睡眠計時器、キャッシュ=快取、
+  バックアップ=備份、ログイン=登入、ログアウト=登出、検索=搜尋、
+  設定=設定、アカウント=帳號、フィードバック=意見回饋、
+  更新履歴=更新紀錄、音質=音質、テーマ=主題、同期=同步、
+  ムード=氛圍（表示ラベルは放鬆・專注等の具体名）、ジャンル=類型、
+  いいね=喜歡、登録（アーティスト）=訂閱、クレジット=製作資訊、
+  単語同期=逐字同步（行同期=逐行同步、単語・音節同期は
+  逐字 / 逐音節同步）、まとまり／コレクション=合輯、
+  投票の高評価／低評価=好評／差評（投票そのものは投票、送信済みは已送出）、
+  ミックス／ラジオ=電台、連携=連結（連携済みは已連結）、
+  早期アクセス=搶先版、履歴=歷史紀錄（名詞は紀錄、動詞は記錄）、
+  非公開（プレイリスト）=私人、ログイン情報=登入憑證、
+  歌詞の登録=收錄、この曲=這首歌。
+- 簡体（zh）との語彙差の例: 队列→佇列、播放列表→播放清單、
+  设置→設定、账号→帳號、登录／退出登录→登入／登出、搜索→搜尋、
+  智能下载→智慧型下載、睡眠定时器→睡眠計時器、缓存→快取、
+  默认→預設、文件→檔案、信息→資訊、数据→資料、网络→網路、
+  软件→軟體、屏幕→螢幕、菜单→選單、保存→儲存、添加→新增／加入、
+  创建→建立、导入／导出→匯入／匯出、链接→連結、查看→檢視、
+  刷新→重新整理、加载→載入、提交→送出、反馈→意見回饋、
+  历史记录→歷史紀錄、单曲・曲目→歌曲、获取→取得、当前→目前、
+  本地→本機、检测→偵測、撤销→復原。字形変換だけで済ませず、
+  台湾の言い回し（〜中、尚無、找不到、無法〜等）に合わせる。
+- 複数形は `other` のみ（中国語に複数形カテゴリの区別はない）。
+  件数は量詞を付ける（曲は首、設定は項、リクエストは則）。
+  量詞（項・個・則・首等）の前には空白を入れない（{count}項、{count}首）。
+- 句読点は全角（。、，：；？）を基本とし、引用は “ ”、説明的な括弧は
+  全角（）。固有名詞・技術表記・(beta) 等は半角括弧のまま置く。
+  区切りは「 · 」、スラッシュは前後に空白を入れる（URL・識別子は例外）。
+  漢字とラテン文字・数字の間は読みやすさのため空白を入れることがあるが、
+  量詞・単位の前（{count}首、{minutes}分鐘）には入れない。
+  進行中表示は原文どおり「...」または「…」を保持する。
 
 ### ar（アラビア語）
 
@@ -258,3 +302,28 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsUpdateEarly | zh | 抢先版 |
 | libraryHistoryTitle | zh | 历史记录 |
 | playlistPrivacyPrivate | zh | 私人 |
+| settingsCatLyrics | zh_Hant | 歌詞 |
+| playerLyricsTranslation | zh_Hant | 歌詞翻譯 |
+| settingsLyricsSubtextSection | zh_Hant | 羅馬字 |
+| menuAddToQueue | zh_Hant | 佇列 |
+| searchFilterPlaylists | zh_Hant | 播放清單 |
+| navLibrary | zh_Hant | 音樂庫 |
+| commonDownload | zh_Hant | 下載 |
+| settingsOfflineDownloadsSection | zh_Hant | 離線 |
+| menuProviderSelection | zh_Hant | 提供者 |
+| playerLyricsVoteUnavailable | zh_Hant | 投票 |
+| settingsPlaybackSpeedTitle | zh_Hant | 播放速度 |
+| settingsLowPowerTitle | zh_Hant | 省電 |
+| menuSleepTimer | zh_Hant | 睡眠計時器 |
+| settingsBackupSection | zh_Hant | 備份 |
+| accountSignOut | zh_Hant | 登出 |
+| navSearch | zh_Hant | 搜尋 |
+| settingsTitle | zh_Hant | 設定 |
+| accountTitle | zh_Hant | 帳號 |
+| lyricsProviderDescUnison | zh_Hant | 逐字同步 |
+| playerLyricsVoteUp | zh_Hant | 好評 |
+| playerLyricsVoteDown | zh_Hant | 差評 |
+| menuDeleteDownloadedCollectionMessage | zh_Hant | 合輯 |
+| settingsUpdateEarly | zh_Hant | 搶先版 |
+| libraryHistoryTitle | zh_Hant | 歷史紀錄 |
+| playlistPrivacyPrivate | zh_Hant | 私人 |

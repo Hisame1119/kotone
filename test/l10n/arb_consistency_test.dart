@@ -34,6 +34,12 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'zh:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
   'zh:librarySortAZ': '並び替えの範囲表記 A–Z は中国語でも同じ表記',
   'zh:librarySortZA': '並び替えの範囲表記 Z–A は中国語でも同じ表記',
+  'zh_Hant:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'zh_Hant:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'zh_Hant:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'zh_Hant:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'zh_Hant:librarySortAZ': '並び替えの範囲表記 A–Z は中国語でも同じ表記',
+  'zh_Hant:librarySortZA': '並び替えの範囲表記 Z–A は中国語でも同じ表記',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
@@ -45,6 +51,8 @@ const Map<String, String> _scriptAllowlist = {
   'ko:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
   'zh:librarySortAZ': '並び替えの範囲表記 A–Z はラテン文字のみが正当',
   'zh:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
+  'zh_Hant:librarySortAZ': '並び替えの範囲表記 A–Z はラテン文字のみが正当',
+  'zh_Hant:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
 };
 
 /// 訳さない固有名詞・技術用語（lib/l10n/glossary.md と同期させる）。
