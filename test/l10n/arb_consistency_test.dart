@@ -46,6 +46,20 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'ar:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
   'ar:librarySortAZ': '並び替えの範囲表記 A–Z はアラビア語でも同じ表記',
   'ar:librarySortZA': '並び替えの範囲表記 Z–A はアラビア語でも同じ表記',
+  'es:settingsCatGeneral': 'General はスペイン語でも同じ綴りの定訳',
+  'es:settingsAudioQualityNormal': 'Normal はスペイン語でも同じ綴りの定訳',
+  'es:searchFilterVideos': 'Videos は地域中立のスペイン語でも同じ綴り（vídeos は使わない）',
+  'es:librarySortAZ': '並び替えの範囲表記 A–Z はスペイン語でも同じ表記',
+  'es:librarySortZA': '並び替えの範囲表記 Z–A はスペイン語でも同じ表記',
+  'es:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'es:artistRadio': 'Radio はスペイン語でも同じ綴りの定訳',
+  'es:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'es:lyricsSyncInstrumental': 'Instrumental はスペイン語でも同じ綴りの定訳',
+  'es:searchCategoryAnime': 'ジャンル名 Anime はスペイン語でも同じ表記',
+  'es:searchCategoryJRock': 'ジャンル名 J-Rock はスペイン語でも同じ表記',
+  'es:searchCategoryVocaloid': 'ジャンル名 Vocaloid はスペイン語でも同じ表記',
+  'es:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'es:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい

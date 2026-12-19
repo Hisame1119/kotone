@@ -266,6 +266,74 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   ラテン文字のまま置き、文頭・文末でも方向が崩れないよう前置詞や
   語順で調整する。
 
+### es（スペイン語）
+
+- 文体: 地域中立のスペイン語に固定し、特定地域の語彙
+  （vosotros、ordenador／computadora、móvil／celular、coche／carro等）は
+  使わず、端末は dispositivo、PCはそのままPCとする。二人称は tú に固定し
+  （usted は使わない。依頼・案内は Pega〜、Inicia sesión〜、Espera〜等の
+  tú の命令形、所有は tu／tus）、複数への呼びかけは避ける。
+  説明文・通知・エラー文・確認文は簡潔な文にし、破壊的操作は
+  「Esta acción no se puede deshacer」で結果を明示する。短いラベルは
+  設定項目名・セクション名を名詞、ボタン・メニュー項目を不定詞
+  （Cerrar、Cancelar、Guardar、Eliminar、Agregar a la cola等）で揃え、
+  状態表示は形容詞・名詞句にする。感嘆符は使わない（¡ も使わない）。
+  ラベルは文頭大文字（sentence case）とし、固有名詞以外は
+  単語ごとに大文字化しない。
+- 核用語の定訳: 歌詞=letra（カテゴリ・タブ名は Letra、本文では
+  la letra／las letras）、対訳=traducción de la letra
+  （歌詞付属の翻訳行。自動翻訳は traducción automática、
+  内蔵対訳は traducción incluida）、ローマ字=romanización、
+  読み仮名=lectura、音訳=transliteración、キュー=cola
+  （再生キューは cola de reproducción、キューを閉じるは意味に寄せて
+  Vaciar la cola）、プレイリスト=lista de reproducción
+  （複数は listas de reproducción）、アルバム=álbum、
+  ライブラリ=biblioteca、ダウンロード=descarga（名詞の複数は descargas、
+  動詞は descargar、ダウンロード済みは descargado／descargada）、
+  オフライン=sin conexión（オフラインダウンロードは
+  descargas sin conexión）、スマートダウンロード=descargas inteligentes、
+  提供元=proveedor（歌詞提供元は proveedor de letras）、投票=votación
+  （動詞は votar）、再生速度=velocidad de reproducción、
+  省電力モード=modo de ahorro de energía、曲=canción（複数は canciones）、
+  アーティスト=artista、スリープタイマー=temporizador de apagado、
+  キャッシュ=caché、バックアップ=copia de seguridad
+  （エクスポートは exportar、インポートは importar）、
+  ログイン=iniciar sesión、ログアウト=cerrar sesión、検索=buscar
+  （名詞は búsqueda）、設定=configuración（ajustes は使わない）、
+  アカウント=cuenta、フィードバック=comentarios、
+  更新履歴=registro de cambios、音質=calidad de audio、テーマ=tema、
+  同期=sincronización、ムード=estado de ánimo
+  （表示ラベルは Relajación・Concentración 等の具体名）、ジャンル=género、
+  いいね=Me gusta、登録（アーティスト）=suscribirse
+  （登録済みは Suscripción activa、解除は cancelar la suscripción）、
+  クレジット=créditos、単語同期=sincronización palabra por palabra
+  （行同期=sincronización por línea、単語・音節同期は
+  sincronización por palabra/sílaba）、まとまり／コレクション=colección、
+  投票の高評価／低評価=voto positivo／voto negativo
+  （投票そのものは votación、スコアは puntos）、
+  ミックス／ラジオ=radio（開始失敗も含め mezcla は使わない）、
+  連携=conexión（連携済みは conectado）、早期アクセス=acceso anticipado、
+  履歴=historial、非公開（プレイリスト）=privada
+  （lista de reproducción に性数一致。限定公開=no listada、公開=pública）、
+  ログイン情報=datos de inicio de sesión、この曲=esta canción、
+  アイコン=ícono、動画=videos。
+- 複数形は one / many / other の3カテゴリを全て書く
+  （many は百万単位の数で、名詞の形は other と同じ複数形にする。
+  例: {count} canción／canciones／canciones）。
+  件数は全カテゴリで数値を表示する。
+- 数字・日付・パーセントはロケール整形に従う
+  （パーセントは「100 %」と空白を入れる）。再生時間の mm:ss は
+  ラテン数字・LTR固定（「数字・表記の決め」参照）。容量・
+  ビットレート・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。
+- 句読点はスペイン語の慣習（疑問文は ¿〜? で囲む）を使い、引用は
+  「« »」、区切りは「 · 」、スラッシュは前後に空白を入れる
+  （URL・識別子・単語/音節のような複合表記は例外）。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  性数一致は名詞の性に合わせる（lista は女性形で privada／pública、
+  曲・歌詞・ダウンロード済み等の形容詞も対象名詞に合わせる）。
+  アーティスト等の性が定まらない対象は、性別を決めつけない言い回しにする。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -409,3 +477,28 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsUpdateEarly | ar | الوصول المبكر |
 | libraryHistoryTitle | ar | السجل |
 | playlistPrivacyPrivate | ar | خاصة |
+| settingsCatLyrics | es | Letra |
+| playerLyricsTranslation | es | Traducción de la letra |
+| settingsLyricsSubtextSection | es | romanización |
+| menuAddToQueue | es | cola |
+| searchFilterPlaylists | es | Listas de reproducción |
+| navLibrary | es | Biblioteca |
+| commonDownload | es | Descargar |
+| settingsOfflineDownloadsSection | es | sin conexión |
+| menuProviderSelection | es | Proveedor |
+| playerLyricsVoteUnavailable | es | votación |
+| settingsPlaybackSpeedTitle | es | Velocidad de reproducción |
+| settingsLowPowerTitle | es | ahorro de energía |
+| menuSleepTimer | es | Temporizador de apagado |
+| settingsBackupSection | es | Copia de seguridad |
+| accountSignOut | es | Cerrar sesión |
+| navSearch | es | Buscar |
+| settingsTitle | es | Configuración |
+| accountTitle | es | Cuenta |
+| lyricsProviderDescUnison | es | sincronización palabra por palabra |
+| playerLyricsVoteUp | es | Voto positivo |
+| playerLyricsVoteDown | es | Voto negativo |
+| menuDeleteDownloadedCollectionMessage | es | colecciones |
+| settingsUpdateEarly | es | Acceso anticipado |
+| libraryHistoryTitle | es | Historial |
+| playlistPrivacyPrivate | es | Privada |
