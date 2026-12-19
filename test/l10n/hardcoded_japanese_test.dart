@@ -68,6 +68,7 @@ const Map<String, Set<String>> _excludedLiterals = {
   // 表示言語の自言語表記（表示中ロケールで訳し替えない固定ラベル）。
   'lib/features/settings/presentation/providers/app_locale_provider.dart': {
     '日本語',
+    '简体中文',
   },
   // 対訳言語の自言語表記（表示言語とは分離する）。
   'lib/features/translation/domain/translation_models.dart': {'日本語', '中文'},

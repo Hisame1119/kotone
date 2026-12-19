@@ -22,7 +22,8 @@ enum AppLocaleOption {
   system('system', null, null),
   ja('ja', Locale('ja'), '日本語'),
   en('en', Locale('en'), 'English'),
-  ko('ko', Locale('ko'), '한국어');
+  ko('ko', Locale('ko'), '한국어'),
+  zh('zh', Locale('zh'), '简体中文');
 
   const AppLocaleOption(this.storageKey, this.locale, this.nativeLabel);
 

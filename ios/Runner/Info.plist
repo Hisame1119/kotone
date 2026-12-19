@@ -11,6 +11,7 @@
 		<string>ja</string>
 		<string>en</string>
 		<string>ko</string>
+		<string>zh-Hans</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Kotone</string>

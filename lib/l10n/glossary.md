@@ -120,7 +120,37 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 
 ### zh（中国語・簡体）
 
-（翻訳追加時に確定する。簡体は基底ロケール `zh` として実装する）
+- 文体: 簡体字・大陸の用語で統一し、繁体字・台湾/香港の語彙と混ぜない。
+  説明文・通知・エラー文・確認文は簡潔な书面寄りの口语（「将〜」「无法〜」
+  「请〜」「要〜吗？」、結果の明示は「此操作无法撤销」等）に固定し、
+  「您」は使わない。短いラベルは設定項目名・セクション名を名詞、
+  ボタン・メニュー項目を動詞・動詞句（关闭、取消、保存、删除、添加到队列等）
+  で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=歌词、対訳=歌词翻译（歌詞付属の翻訳行。自動翻訳は
+  机器翻译、内蔵対訳は内嵌歌词翻译）、ローマ字=罗马字、読み仮名=读音、
+  音訳=音译、キュー=队列（再生キューは播放队列）、プレイリスト=播放列表、
+  アルバム=专辑、ライブラリ=音乐库、ダウンロード=下载、
+  オフライン=离线、スマートダウンロード=智能下载、
+  提供元=提供方（歌詞提供元は歌词提供方）、投票=投票、
+  再生速度=播放速度、省電力モード=省电模式、曲=歌曲（件数は「{count}首」）、
+  アーティスト=艺人、スリープタイマー=睡眠定时器、キャッシュ=缓存、
+  バックアップ=备份、ログイン=登录、ログアウト=退出登录、検索=搜索、
+  設定=设置、アカウント=账号、フィードバック=反馈、
+  更新履歴=更新日志、音質=音质、テーマ=主题、同期=同步、
+  ムード=氛围（表示ラベルは放松・专注等の具体名）、ジャンル=流派、
+  いいね=喜欢、登録（アーティスト）=订阅、クレジット=制作信息、
+  単語同期=单词同步（行同期=逐行同步、単語・音節同期は
+  单词 / 音节同步）、まとまり／コレクション=合集、
+  投票の高評価／低評価=好评／差评（投票そのものは投票）、
+  ミックス／ラジオ=电台、連携=连接（連携済みは已连接）。
+- 複数形は `other` のみ（中国語に複数形カテゴリの区別はない）。
+  件数は量詞を付ける（曲は首、設定・キー・リクエストは项／个／条）。
+- 句読点は全角（。、，：；？）を基本とし、引用は “ ”、説明的な括弧は
+  全角（）。固有名詞・技術表記・(beta) 等は半角括弧のまま置く。
+  区切りは「 · 」、スラッシュは前後に空白を入れる（URL・識別子は例外）。
+  漢字とラテン文字・数字の間は読みやすさのため空白を入れることがあるが、
+  量詞・単位の前（{count}首、{minutes}分钟）には入れない。
+  進行中表示は原文どおり「...」または「…」を保持する。
 
 ### zh_Hant（中国語・繁体）
 
@@ -199,3 +229,25 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | playerLyricsVoteUp | ko | 추천 |
 | playerLyricsVoteDown | ko | 비추천 |
 | menuDeleteDownloadedCollectionMessage | ko | 컬렉션 |
+| settingsCatLyrics | zh | 歌词 |
+| playerLyricsTranslation | zh | 歌词翻译 |
+| settingsLyricsSubtextSection | zh | 罗马字 |
+| menuAddToQueue | zh | 队列 |
+| searchFilterPlaylists | zh | 播放列表 |
+| navLibrary | zh | 音乐库 |
+| commonDownload | zh | 下载 |
+| settingsOfflineDownloadsSection | zh | 离线 |
+| menuProviderSelection | zh | 提供方 |
+| playerLyricsVoteUnavailable | zh | 投票 |
+| settingsPlaybackSpeedTitle | zh | 播放速度 |
+| settingsLowPowerTitle | zh | 省电 |
+| menuSleepTimer | zh | 睡眠定时器 |
+| settingsBackupSection | zh | 备份 |
+| accountSignOut | zh | 退出登录 |
+| navSearch | zh | 搜索 |
+| settingsTitle | zh | 设置 |
+| accountTitle | zh | 账号 |
+| lyricsProviderDescUnison | zh | 单词同步 |
+| playerLyricsVoteUp | zh | 好评 |
+| playerLyricsVoteDown | zh | 差评 |
+| menuDeleteDownloadedCollectionMessage | zh | 合集 |
