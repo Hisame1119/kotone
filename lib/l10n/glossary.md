@@ -970,6 +970,24 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   定まらないプレースホルダは、性別を決めつけない言い回しに
   する（"{title}" हटाई गई のように対象名詞に寄せるか、
   名詞形にする）。beta 表記は原文どおり「beta」と置く。
+- 通読レビュー反映（2026-12-19、全646キー、必須M1〜M19・軽微指摘）:
+  表示するは hiển thị に統一し、hiện は「現在の」等の形容用法
+  （hiện tại）に限る。「利用可能」の直訳 khả dụng は避け、
+  chỉ có thể〜／không thể〜／có sẵn 等の自然形にする。
+  「&」の後ろと phiên bản（バージョン）は小文字にし、文頭大文字
+  慣行を徹底する。全体のタイミング調整は độ lệch thời gian chung
+  （toàn cục は使わない）、候補は danh sách bài hát ứng viên と
+  明示する。アーティスト登録の定訳は đăng ký theo dõi へ変更した
+  （上記）。高評価／低評価の動詞は đánh giá tích cực／tiêu cực を
+  目的語の前に置き、取り消しは hủy phiếu〜、投票取り消し完了は
+  đã thu hồi phiếu bình chọn とする。フォントウェイトは
+  Vừa（Medium）・Hơi đậm（SemiBold）・Siêu đậm（ExtraBold）、
+  リクエスト件数は（tổng cộng {count} yêu cầu）、移動先は
+  trang đích、プレーン（同期なし）は không đồng bộ、通勤は
+  trên đường đi làm、スピードダイヤルは lựa chọn nhanh とする。
+  最終更新の未更新は chưa cập nhật とし、要約文
+  「Đã cập nhật: {lastRefreshed}」への埋め込みでも意味が通ることを
+  確認した。ネイティブ確認は無い。
 - 通読レビュー反映（2026-12-19、全646キー、条件付き承認）:
   説明文・サブタイトル／フッターは命令形にせず平叙形にする
   （〜होता है／होते हैं／दिखाया जाता है／रखे जाते हैं 等。
@@ -1192,7 +1210,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   （Lời bài hát、Tốc độ phát、Sao lưu cài đặt等）、
   ボタン・メニュー項目を動詞句の命令形
   （Đóng、Hủy、Lưu、Xóa、Thêm vào hàng đợi等）で揃え、
-  状態表示は完了形（Đã lưu、Đã đăng ký等）にする。
+  状態表示は完了形（Đã lưu、Đã đăng ký theo dõi等）にする。
   感嘆符は使わない。引用は " "、区切りは「 · 」とする。
   文頭・固有名詞・見出し語だけ大文字化し、他は小文字を基本とする
   （ベトナム語UIの文頭大文字慣行）。
@@ -1221,8 +1239,9 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   （同期済みの形容は đã đồng bộ）、ムード=tâm trạng
   （表示ラベルは Thư giãn・Tập trung 等の具体名）、
   ジャンル=thể loại、いいね=thích（解除は bỏ thích）、
-  登録（アーティスト）=đăng ký（登録済みは đã đăng ký、
-  解除は hủy đăng ký）、クレジット=ghi công、
+  登録（アーティスト）=đăng ký theo dõi
+  （登録済みは đã đăng ký theo dõi、解除は hủy đăng ký theo dõi。
+  Unison への登録は đăng ký のまま区別する）、クレジット=ghi công、
   単語同期=đồng bộ theo từ（行同期は đồng bộ theo dòng、
   単語・音節同期は đồng bộ theo từ / âm tiết）、
   まとまり／コレクション=bộ sưu tập、ミックス／ラジオ=đài
@@ -1665,7 +1684,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | commonDownload | vi | Tải xuống |
 | settingsOfflineDownloadsSection | vi | ngoại tuyến |
 | menuProviderSelection | vi | Nhà cung cấp |
-| playerLyricsVoteUnavailable | vi | Bình chọn |
+| playerLyricsVoteUnavailable | vi | bình chọn |
 | settingsPlaybackSpeedTitle | vi | Tốc độ phát |
 | settingsLowPowerTitle | vi | tiết kiệm pin |
 | menuSleepTimer | vi | Hẹn giờ tắt nhạc |
