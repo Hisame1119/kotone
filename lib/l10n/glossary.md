@@ -493,6 +493,87 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   アーティスト等の性が定まらない対象や、まとまり名のように性が
   定まらないプレースホルダは、性別を決めつけない言い回しにする。
 
+### de（ドイツ語）
+
+- 文体: 地域を特定しない標準ドイツ語に固定し、二人称は du に固定する
+  （Sie は使わない。依頼・案内は Melde dich〜、Füge〜 ein、Gib〜 ein、
+  Warte〜等の du の命令形、所有は dein／deine）。複数への呼びかけは
+  避ける。説明文・通知・エラー文・確認文は簡潔な文にし、破壊的操作は
+  「Dies kann nicht rückgängig gemacht werden」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句
+  （Songtext-Einstellungen、Wiedergabegeschwindigkeit、
+  Sicherung der Einstellungen等）、ボタン・メニュー項目を不定詞
+  （Schließen、Abbrechen、Speichern、Löschen、Zur Warteschlange
+  hinzufügen等）で揃え、状態表示は形容詞・名詞句にする。
+  感嘆符は使わない。名詞はドイツ語の慣習どおり大文字で書き、
+  ラベルの文頭も大文字にする。引用は「„ “」を使う。
+- 複合語の長さ対策: ドイツ語は複合語が長くなりやすいため、短い定訳が
+  あるものはそちらを優先し（Songtext、Warteschlange、Bibliothek、
+  Energiesparmodus等）、名詞を3つ以上つなげた複合語は避けて
+  ハイフンで区切るか前置詞句にする（Songtext-Anbieter、
+  Sicherung der Einstellungen、Übersetzung des Songtexts等）。
+  Wiedergabegeschwindigkeit のように定着した複合語はそのまま使う。
+  省略形（Min.／Sek.等）はタイマーの選択肢・残り時間など
+  幅が限られる表示だけに使う。
+- 核用語の定訳: 歌詞=Songtext（カテゴリ・タブ名も Songtext）、
+  対訳=Übersetzung des Songtexts（歌詞付属の翻訳行。文脈で明らかな
+  短いラベルでは Übersetzung。自動翻訳は maschinelle Übersetzung、
+  内蔵対訳は enthaltene Übersetzung）、ローマ字=Romanisierung、
+  読み仮名=Lesung、音訳=Transliteration、キュー=Warteschlange
+  （再生キューは Wiedergabe-Warteschlange、キューを閉じるは意味に
+  寄せて Warteschlange leeren）、プレイリスト=Wiedergabeliste
+  （複数は Wiedergabelisten。Playlist は使わない）、アルバム=Album
+  （複数は Alben）、ライブラリ=Bibliothek、ダウンロード=Download
+  （名詞の複数は Downloads、動詞は herunterladen、ダウンロード済みは
+  heruntergeladen）、オフライン=offline（オフラインダウンロードは
+  Offline-Downloads）、スマートダウンロード=intelligente Downloads、
+  提供元=Anbieter（歌詞提供元は Songtext-Anbieter）、投票=Abstimmung
+  （動詞は abstimmen）、再生速度=Wiedergabegeschwindigkeit、
+  省電力モード=Energiesparmodus、曲=Song（複数は Songs）、
+  アーティスト=Künstler（複数も Künstler。性が定まらない文脈でも
+  この形で統一する）、スリープタイマー=Sleep-Timer、キャッシュ=Cache、
+  バックアップ=Sicherung（エクスポートは exportieren、インポートは
+  importieren）、ログイン=anmelden（名詞は Anmeldung）、
+  ログアウト=abmelden、検索=Suche（動詞は suchen）、
+  設定=Einstellungen（個別の設定項目も Einstellung／Einstellungen）、
+  アカウント=Konto、フィードバック=Feedback、
+  更新履歴=Änderungsverlauf（リリースノートは Versionshinweise）、
+  音質=Audioqualität、テーマ=Design（Designmodus）、同期=Synchronisierung
+  （動詞は synchronisieren）、ムード=Stimmung
+  （表示ラベルは Entspannung・Konzentration 等の具体名）、
+  ジャンル=Genre、いいね=„Gefällt mir“（解除は „Gefällt mir“ entfernen）、
+  登録（アーティスト）=abonnieren（登録済みは Abonniert、解除は
+  Abo beenden）、クレジット=Credits、単語同期=wortgenau synchronisiert
+  （行同期は zeilengenau synchronisiert、単語・音節同期は
+  Wort-/Silbensynchronisierung）、まとまり／コレクション=Sammlung、
+  投票の高評価／低評価=positive Stimme／negative Stimme
+  （投票そのものは Abstimmung、動作ラベルは positiv／negativ bewerten、
+  スコアは Punktestand）、ミックス／ラジオ=Radio
+  （開始失敗の通知だけ Mix を使ってよい）、連携=Verbindung
+  （連携済みは verbunden。アカウント連携の動作は verbinden／verknüpfen）、
+  早期アクセス=Vorabzugang、履歴=Verlauf（再生履歴は Wiedergabeverlauf）、
+  非公開（プレイリスト）=Privat（限定公開=Nicht gelistet、
+  公開=Öffentlich）、ログイン情報=Anmeldedaten、この曲=dieser Song、
+  アイコン=Symbol（アプリアイコンは App-Symbol）、動画=Videos、
+  端末=Gerät、画面=Bildschirm。
+- 複数形は one / other の2カテゴリを全て書く
+  （one は1だけに当たるため名詞・形容詞・動詞は単数形にする。
+  例: {count} Song／Songs、{count} Einstellung／Einstellungen）。
+  件数は両カテゴリで数値を表示する。
+- 数字・日付・パーセントはロケール整形に従う
+  （パーセントは「100 %」とノーブレークスペースを入れる）。
+  再生時間の mm:ss はラテン数字・LTR固定（「数字・表記の決め」参照）。
+  容量・ビットレート・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。
+- 句読点はドイツ語の慣習に従い、疑問符・コロンの前に空白は入れない
+  （URL・時刻・識別子の中のコロンも同様）。区切りは「 · 」、
+  スラッシュは前後に空白を入れる（URL・識別子・Wort-/Silben- のような
+  複合表記は例外）。進行中表示は原文どおり「...」または「…」を保持する。
+  形容詞・分詞の語尾は対象名詞の性・数に合わせる
+  （Wiedergabeliste は女性形、Song は男性形、Bibliothek は女性形等）。
+  アーティスト等の性が定まらない対象や、まとまり名のように性が
+  定まらないプレースホルダは、性別を決めつけない言い回しにする。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -712,3 +793,29 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | fr | Historique |
 | playlistPrivacyPrivate | fr | Privée |
 | settingsCatFeedback | fr | Retours |
+| settingsCatLyrics | de | Songtext |
+| playerLyricsTranslation | de | Übersetzung |
+| settingsLyricsSubtextSection | de | Romanisierung |
+| menuAddToQueue | de | Warteschlange |
+| searchFilterPlaylists | de | Wiedergabelisten |
+| navLibrary | de | Bibliothek |
+| commonDownload | de | Herunterladen |
+| settingsOfflineDownloadsSection | de | Offline |
+| menuProviderSelection | de | Anbieter |
+| playerLyricsVoteUnavailable | de | Abstimmen |
+| settingsPlaybackSpeedTitle | de | Wiedergabegeschwindigkeit |
+| settingsLowPowerTitle | de | Energiesparmodus |
+| menuSleepTimer | de | Sleep-Timer |
+| settingsBackupSection | de | Sicherung |
+| accountSignOut | de | Abmelden |
+| navSearch | de | Suche |
+| settingsTitle | de | Einstellungen |
+| accountTitle | de | Konto |
+| lyricsProviderDescUnison | de | Wortgenau synchronisiert |
+| playerLyricsVoteUp | de | positiv |
+| playerLyricsVoteDown | de | negativ |
+| menuDeleteDownloadedCollectionMessage | de | Sammlungen |
+| settingsUpdateEarly | de | Vorabzugang |
+| libraryHistoryTitle | de | Verlauf |
+| playlistPrivacyPrivate | de | Privat |
+| settingsCatFeedback | de | Feedback |
