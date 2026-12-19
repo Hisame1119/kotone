@@ -1471,7 +1471,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
             offlineArt = null;
           }
           if (offlineArt != null && offlineArt.isNotEmpty) {
-            effectiveTrack = track.copyWith(artworkUrl: offlineArt);
+            effectiveTrack = effectiveTrack.copyWith(artworkUrl: offlineArt);
+          }
+          // 保存時に記録した音声ストリーム自体の長さがあれば、キュー側の
+          // メタデータ秒数（スマートダウンロード候補・履歴由来など）より
+          // 優先して曲長に使う。シークバーを実ファイルと同期させるため。
+          try {
+            final record = await _offlineStore.getRecord(track.videoId);
+            final recordedMs = record?.durationMs ?? 0;
+            if (recordedMs > 0 &&
+                ref.mounted &&
+                generation == _playbackGeneration) {
+              _expectedDurationMs = recordedMs;
+              effectiveTrack = effectiveTrack.copyWith(
+                durationSeconds: (recordedMs / 1000).round(),
+              );
+              state = state.copyWith(durationMs: recordedMs);
+            }
+          } catch (_) {
+            // 記録が読めなくても従来のメタデータ秒数で再生する
           }
         } else {
           final streamInfo = await _api.resolveAudioStream(

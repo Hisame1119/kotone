@@ -42,6 +42,7 @@ class DownloadedTrackRecord {
     this.artworkSizeBytes = 0,
     this.artworkMimeType,
     this.hasLyrics = false,
+    this.durationMs,
     required this.downloadedAt,
   });
 
@@ -59,6 +60,7 @@ class DownloadedTrackRecord {
       artworkSizeBytes: (json['artworkSizeBytes'] as num?)?.toInt() ?? 0,
       artworkMimeType: json['artworkMimeType'] as String?,
       hasLyrics: json['hasLyrics'] == true,
+      durationMs: (json['durationMs'] as num?)?.toInt(),
       downloadedAt:
           DateTime.tryParse(json['downloadedAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
@@ -71,6 +73,11 @@ class DownloadedTrackRecord {
   final int artworkSizeBytes;
   final String? artworkMimeType;
   final bool hasLyrics;
+
+  /// 保存した音声ストリーム自体の長さ（ms）。一覧メタデータの秒数より
+  /// 実ファイルに近いため、オフライン再生の曲長はこちらを優先する。
+  /// 旧記録では null。
+  final int? durationMs;
   final DateTime downloadedAt;
 
   String get videoId => track.videoId;
@@ -89,6 +96,7 @@ class DownloadedTrackRecord {
       artworkSizeBytes: artworkSizeBytes ?? this.artworkSizeBytes,
       artworkMimeType: artworkMimeType ?? this.artworkMimeType,
       hasLyrics: hasLyrics ?? this.hasLyrics,
+      durationMs: durationMs,
       downloadedAt: downloadedAt,
     );
   }
@@ -101,6 +109,7 @@ class DownloadedTrackRecord {
       'artworkSizeBytes': artworkSizeBytes,
       if (artworkMimeType != null) 'artworkMimeType': artworkMimeType,
       'hasLyrics': hasLyrics,
+      if (durationMs != null && durationMs! > 0) 'durationMs': durationMs,
       'downloadedAt': downloadedAt.toUtc().toIso8601String(),
     };
   }

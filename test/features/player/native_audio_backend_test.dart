@@ -37,16 +37,19 @@ void main() {
     );
   });
 
-  test('buildNativeAudioSource preserves local asset URIs without remote headers', () {
-    final assetSource = buildNativeAudioSource(
-      'asset:///assets/audio/demo.mp3',
-    );
-    expect(assetSource, isA<UriAudioSource>());
-    expect(assetSource.headers, isNull);
-    if (assetSource is ProgressiveAudioSource) {
-      expect(assetSource.options, isNull);
-    }
-  });
+  test(
+    'buildNativeAudioSource preserves local asset URIs without remote headers',
+    () {
+      final assetSource = buildNativeAudioSource(
+        'asset:///assets/audio/demo.mp3',
+      );
+      expect(assetSource, isA<UriAudioSource>());
+      expect(assetSource.headers, isNull);
+      if (assetSource is ProgressiveAudioSource) {
+        expect(assetSource.options, isNull);
+      }
+    },
+  );
 
   test('buildNativeAudioSource enables Darwin precise timing for downloaded local files', () {
     // ダウンロード済み曲（断片化 MP4 を保存した .m4a）でも、シークバーが
