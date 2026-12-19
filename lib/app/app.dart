@@ -7,6 +7,7 @@ import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
 import '../features/update/presentation/widgets/update_check_host.dart';
 import '../l10n/app_l10n.dart';
+import '../l10n/app_locale_resolution.dart';
 import 'app_theme.dart';
 import 'frame_timing_overlay.dart';
 import 'orientation_policy_host.dart';
@@ -33,6 +34,9 @@ class YtmLyricsApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       locale: localeOption.locale,
       supportedLocales: AppLocalizations.supportedLocales,
+      // system 追随は優先ロケール一覧を順に解決する（未対応は読み飛ばし、
+      // 全て未対応なら英語）。明示選択は完全一致で素通しになる。
+      localeListResolutionCallback: resolveAppLocale,
       localizationsDelegates: kAppLocalizationsDelegates,
       themeMode: themeModeOption.themeMode,
       theme: buildYtmLightTheme(accent: accentOption),

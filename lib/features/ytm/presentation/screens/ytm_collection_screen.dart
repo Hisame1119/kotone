@@ -1012,7 +1012,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 8, 4),
+          padding: const EdgeInsetsDirectional.fromSTEB(20, 18, 8, 4),
           child: Row(
             children: [
               Expanded(

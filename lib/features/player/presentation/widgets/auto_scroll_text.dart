@@ -208,12 +208,19 @@ class _AutoScrollTextState extends State<AutoScrollText>
                 height: painter.height,
                 child: ValueListenableBuilder<double>(
                   valueListenable: _offsetNotifier,
+                  // 読み方向に合わせて流す。RTL では開始側（右）から
+                  // 末尾側へ向けて正方向に移動する。
                   builder: (context, offset, child) => Transform.translate(
-                    offset: Offset(-offset, 0),
+                    offset: Offset(
+                      Directionality.of(context) == TextDirection.rtl
+                          ? offset
+                          : -offset,
+                      0,
+                    ),
                     child: child,
                   ),
                   child: OverflowBox(
-                    alignment: Alignment.centerLeft,
+                    alignment: AlignmentDirectional.centerStart,
                     minWidth: 0,
                     maxWidth: double.infinity,
                     child: Row(

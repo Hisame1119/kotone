@@ -150,8 +150,6 @@
   "settingsGeneralFooter": "Language changes apply immediately. Startup page applies on next launch.",
   "settingsLanguageTitle": "Language",
   "settingsLanguageSystem": "System",
-  "settingsLanguageJa": "日本語",
-  "settingsLanguageEn": "English",
   "settingsStartupTabTitle": "Startup page",
   "settingsBackupSection": "Settings backup",
   "settingsBackupFooter": "Export display, playback and lyrics settings as JSON. Sign-in credentials, Unison private keys and caches are excluded.",

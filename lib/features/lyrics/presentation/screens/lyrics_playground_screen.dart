@@ -895,9 +895,14 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
               Expanded(
                 flex: 45,
                 child: Align(
-                  alignment: Alignment.bottomLeft,
+                  alignment: AlignmentDirectional.bottomStart,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(32, 12, 24, 28),
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      32,
+                      12,
+                      24,
+                      28,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -995,7 +1000,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
               Expanded(
                 flex: 55,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 16),
+                  padding: const EdgeInsetsDirectional.only(end: 16),
                   child: _buildLyricsStage(doc, settings),
                 ),
               ),
@@ -1067,7 +1072,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
           child: Align(
-            alignment: Alignment.centerRight,
+            alignment: AlignmentDirectional.centerEnd,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: _buildActionPill(

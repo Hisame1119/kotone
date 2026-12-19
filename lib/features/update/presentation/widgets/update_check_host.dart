@@ -68,11 +68,16 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
       // 取得した changelog は、このあとの新版通知でも使い回す。
       ChangelogFeed? changelog;
       var changelogFetched = false;
-      final languageCode = ref
+      // 更新情報は日英のみ。解決済みロケールが日本語のときだけ日本語版、
+      // それ以外（ko 等を含む）は英語版を出す。ダイアログのUI文言は
+      // 表示言語のままなので、本文だけ英語になる混在を許容する。
+      final resolvedLocale = ref
           .read(appLocaleProvider)
-          .effectiveLanguageCode(
-            WidgetsBinding.instance.platformDispatcher.locale,
+          .effectiveLocale(
+            platformLocales: WidgetsBinding.instance.platformDispatcher.locales,
+            supportedLocales: AppLocalizations.supportedLocales,
           );
+      final languageCode = resolvedLocale.languageCode == 'ja' ? 'ja' : 'en';
       if (previousBuild != null) {
         // 取れなければ（オフラインなど）更新内容なしで報告だけ出す。
         changelog = await checker.fetchChangelog();

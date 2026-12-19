@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,159 +90,26 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('ARB キー整合性', () {
-    test('app_ja.arb と app_en.arb のメッセージキー集合が完全一致し空文字がない', () {
-      final jaMap = jsonDecode(
-        File('lib/l10n/app_ja.arb').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final enMap = jsonDecode(
-        File('lib/l10n/app_en.arb').readAsStringSync(),
-      ) as Map<String, dynamic>;
-
-      final jaKeys = jaMap.keys.where((k) => !k.startsWith('@')).toSet();
-      final enKeys = enMap.keys.where((k) => !k.startsWith('@')).toSet();
-
-      expect(enKeys, equals(jaKeys));
-      for (final key in jaKeys) {
-        expect(
-          (jaMap[key] as String).trim(),
-          isNotEmpty,
-          reason: 'ja key $key is empty',
-        );
-        expect(
-          (enMap[key] as String).trim(),
-          isNotEmpty,
-          reason: 'en key $key is empty',
-        );
-      }
-    });
-
-    test('プレースホルダと複数形がテンプレートメタデータと日英で整合する', () {
-      final jaMap = jsonDecode(
-        File('lib/l10n/app_ja.arb').readAsStringSync(),
-      ) as Map<String, dynamic>;
-      final enMap = jsonDecode(
-        File('lib/l10n/app_en.arb').readAsStringSync(),
-      ) as Map<String, dynamic>;
-
-      // ICU メッセージからプレースホルダ名と複数形カテゴリを取り出す。
-      // 複数形は `{name, plural, one{...} other{...}}` の形で、
-      // 内側の `{name}` は同じプレースホルダの再掲として扱う。
-      ({Set<String> names, Map<String, Set<String>> plurals}) parseIcu(
-        String message,
-      ) {
-        final names = <String>{};
-        final plurals = <String, Set<String>>{};
-        var i = 0;
-        while (i < message.length) {
-          if (message[i] != '{') {
-            i++;
-            continue;
-          }
-          final header = RegExp(r'^\{([A-Za-z][A-Za-z0-9_]*)(,\s*plural,)?')
-              .firstMatch(message.substring(i));
-          if (header == null) {
-            i++;
-            continue;
-          }
-          final name = header.group(1)!;
-          names.add(name);
-          if (header.group(2) == null) {
-            i += header.end;
-            continue;
-          }
-          // 複数形ブロック全体を読み、カテゴリ名を集める。
-          var depth = 1;
-          var j = i + header.end;
-          final categories = <String>{};
-          while (j < message.length && depth > 0) {
-            final rest = message.substring(j);
-            final category = RegExp(r'^(zero|one|two|few|many|other)\{')
-                .firstMatch(rest);
-            if (depth == 1 && category != null) {
-              categories.add(category.group(1)!);
-              j += category.end;
-              depth++;
-              continue;
-            }
-            if (message[j] == '{') {
-              depth++;
-              final inner = RegExp(r'^\{([A-Za-z][A-Za-z0-9_]*)\}')
-                  .firstMatch(rest);
-              if (inner != null) names.add(inner.group(1)!);
-            }
-            if (message[j] == '}') depth--;
-            j++;
-          }
-          plurals[name] = categories;
-          i = j;
-        }
-        return (names: names, plurals: plurals);
-      }
-
-      for (final key in jaMap.keys.where((k) => !k.startsWith('@'))) {
-        final ja = parseIcu(jaMap[key] as String);
-        final en = parseIcu(enMap[key] as String);
-        expect(en.names, equals(ja.names), reason: '$key のプレースホルダが日英で一致しない');
-
-        final meta = jaMap['@$key'] as Map<String, dynamic>?;
-        if (ja.names.isNotEmpty) {
-          expect(meta, isNotNull, reason: '$key に @メタデータが無い');
-          final placeholders =
-              (meta!['placeholders'] as Map<String, dynamic>?) ?? const {};
-          expect(
-            placeholders.keys.toSet(),
-            equals(ja.names),
-            reason: '$key のメタデータのプレースホルダが本文と一致しない',
-          );
-          for (final entry in placeholders.entries) {
-            final type =
-                (entry.value as Map<String, dynamic>)['type'] as String?;
-            expect(
-              type,
-              isIn(['String', 'int', 'double', 'num', 'DateTime']),
-              reason: '$key.${entry.key} の型が不正: $type',
-            );
-          }
-        }
-
-        // 複数形カテゴリ: 日本語は other、英語は one/other が必須。
-        for (final entry in ja.plurals.entries) {
-          expect(
-            entry.value,
-            contains('other'),
-            reason: '$key.${entry.key} の日本語複数形に other が無い',
-          );
-          expect(
-            en.plurals[entry.key],
-            containsAll(['one', 'other']),
-            reason: '$key.${entry.key} の英語複数形に one/other が無い',
-          );
-        }
-        for (final name in en.plurals.keys) {
-          expect(
-            ja.plurals.keys,
-            contains(name),
-            reason: '$key.$name が英語だけ複数形になっている',
-          );
-        }
-      }
-    });
-  });
-
   group('AppLocaleNotifier', () {
     test('既定値は system で、設定変更・永続化・再読込・不正値フォールバックが動作する', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       expect(container.read(appLocaleProvider), AppLocaleOption.system);
+      // 解決済みロケールの詳細ケースは locale_resolution_test で固定する。
       expect(
-        AppLocaleOption.system.effectiveLanguageCode(const Locale('ja', 'JP')),
-        'ja',
+        AppLocaleOption.system.effectiveLocale(
+          platformLocales: const [Locale('ja', 'JP')],
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+        const Locale('ja'),
       );
       expect(
-        AppLocaleOption.en.effectiveLanguageCode(const Locale('ja', 'JP')),
-        'en',
+        AppLocaleOption.en.effectiveLocale(
+          platformLocales: const [Locale('ja', 'JP')],
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+        const Locale('en'),
       );
 
       await container

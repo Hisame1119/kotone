@@ -266,13 +266,13 @@ void main() {
       ),
       throwsA(isA<SettingsBackupException>()),
     );
-    // 無効な言語コード
+    // 無効な言語コード（対応言語が増えても無効なままの値を使う）
     expect(
       () => SettingsBackupService.parseAndValidate(
         jsonEncode({
           'app': SettingsBackupService.appId,
           'version': 1,
-          'settings': {AppLocaleNotifier.prefKey: 'fr'},
+          'settings': {AppLocaleNotifier.prefKey: 'unknown_lang'},
         }),
       ),
       throwsA(isA<SettingsBackupException>()),

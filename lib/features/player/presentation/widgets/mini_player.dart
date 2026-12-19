@@ -161,7 +161,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
               children: [
                 Center(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
                       PlayerArtworkLayout.miniArtworkLeftPadding,
                       0,
                       6,
@@ -202,7 +202,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                           child: SmoothContentSwitcher(
                             duration: const Duration(milliseconds: 220),
                             beginOffset: const Offset(0.05, 0),
-                            alignment: Alignment.centerLeft,
+                            alignment: AlignmentDirectional.centerStart,
                             child: Column(
                               key: ValueKey<String>(
                                 '${track.videoId}:${track.title}',
@@ -359,12 +359,16 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             positionMs: posMs,
                             durationMs: durationMs,
                           );
-                          return LinearProgressIndicator(
-                            value: isLoading ? null : progress,
-                            minHeight: 2.0,
-                            backgroundColor: surface.fill(0.12),
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              surface.accent,
+                          // 再生進捗は時間方向として固定する（RTL でも左から進む）。
+                          return Directionality(
+                            textDirection: TextDirection.ltr,
+                            child: LinearProgressIndicator(
+                              value: isLoading ? null : progress,
+                              minHeight: 2.0,
+                              backgroundColor: surface.fill(0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                surface.accent,
+                              ),
                             ),
                           );
                         },

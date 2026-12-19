@@ -3023,7 +3023,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return SmoothContentSwitcher(
       duration: const Duration(milliseconds: 240),
       beginOffset: const Offset(0.05, 0),
-      alignment: centered ? Alignment.center : Alignment.centerLeft,
+      alignment: centered ? Alignment.center : AlignmentDirectional.centerStart,
       child: Row(
         key: ValueKey<String>('${track.videoId}:${track.title}'),
         children: [
@@ -3926,7 +3926,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// キューの末尾の「自動再生」スイッチ（公式と同じ位置）。
   Widget _buildAutoplayHeader(bool enabled, String? note) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 10, 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 14, 10, 4),
       child: Row(
         children: [
           Expanded(
@@ -4459,6 +4459,7 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
                       color: Colors.white.withValues(
                         alpha: isScrubbing ? 0.28 : 0.20,
                       ),
+                      // シークバーは時間方向として固定する（RTL でも左が先頭）。
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: FractionallySizedBox(
@@ -4490,8 +4491,16 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(elapsedText, style: labelStyle),
-                  Text(remainingText, style: labelStyle),
+                  // 再生時間は時間方向として固定する（経過が左、残りが右）。
+                  // mm:ss はラテン数字・LTR のまま（用語集の決め）。
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(elapsedText, style: labelStyle),
+                  ),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Text(remainingText, style: labelStyle),
+                  ),
                 ],
               ),
             ),
@@ -4544,104 +4553,117 @@ class _WebVolumeBar extends StatelessWidget {
     final increasedPercent = ((volume + 0.05).clamp(0.0, 1.0) * 100).round();
     final decreasedPercent = ((volume - 0.05).clamp(0.0, 1.0) * 100).round();
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerSignal: (event) {
-        if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
-          GestureBinding.instance.pointerSignalResolver.register(event, (
-            PointerSignalEvent resolved,
-          ) {
-            if (resolved is PointerScrollEvent) {
-              onStepByWheel(resolved.scrollDelta.dy < 0 ? 0.05 : -0.05);
-            }
-          });
-        }
-      },
-      child: Row(
-        children: [
-          SizedBox(
-            width: 28,
-            height: 28,
-            child: IconButton(
-              key: Key('${keyPrefix}_volume_mute_btn'),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              tooltip: isMuted
-                  ? context.l10n.playerUnmute
-                  : context.l10n.playerMute,
-              onPressed: onToggleMute,
-              icon: Icon(
-                isMuted ? Icons.volume_off_rounded : Icons.volume_down_rounded,
-                size: 18,
-                color: Colors.white.withValues(alpha: isMuted ? 0.92 : 0.68),
+    // 音量バーは再生操作として時間方向に固定し、RTL でも反転しない。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (
+              PointerSignalEvent resolved,
+            ) {
+              if (resolved is PointerScrollEvent) {
+                onStepByWheel(resolved.scrollDelta.dy < 0 ? 0.05 : -0.05);
+              }
+            });
+          }
+        },
+        child: Row(
+          children: [
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: IconButton(
+                key: Key('${keyPrefix}_volume_mute_btn'),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                tooltip: isMuted
+                    ? context.l10n.playerUnmute
+                    : context.l10n.playerMute,
+                onPressed: onToggleMute,
+                icon: Icon(
+                  isMuted
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_down_rounded,
+                  size: 18,
+                  color: Colors.white.withValues(alpha: isMuted ? 0.92 : 0.68),
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Semantics(
-              slider: true,
-              label: context.l10n.playerVolume,
-              value: formatLocalePercent(
-                context.l10n.localeName,
-                percent / 100,
-              ),
-              increasedValue: formatLocalePercent(
-                context.l10n.localeName,
-                increasedPercent / 100,
-              ),
-              decreasedValue: formatLocalePercent(
-                context.l10n.localeName,
-                decreasedPercent / 100,
-              ),
-              onIncrease: () => onStepByWheel(0.05),
-              onDecrease: () => onStepByWheel(-0.05),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth;
-                    return GestureDetector(
-                      key: Key('${keyPrefix}_volume_slider'),
-                      behavior: HitTestBehavior.opaque,
-                      onTapDown: (d) => onVolumeStart(
-                        _ratioFromDx(d.localPosition.dx, width),
-                      ),
-                      onTapUp: (d) =>
-                          onVolumeEnd(_ratioFromDx(d.localPosition.dx, width)),
-                      onTapCancel: onTapCancel,
-                      onHorizontalDragStart: (d) => onVolumeStart(
-                        _ratioFromDx(d.localPosition.dx, width),
-                      ),
-                      onHorizontalDragUpdate: (d) => onVolumeUpdate(
-                        _ratioFromDx(d.localPosition.dx, width),
-                      ),
-                      onHorizontalDragEnd: (_) => onVolumeEnd(null),
-                      onHorizontalDragCancel: onVolumeCancel,
-                      child: SizedBox(
-                        height: 28,
-                        child: Center(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: AnimatedContainer(
-                              duration: AppMotion.fast,
-                              curve: AppMotion.standard,
-                              height: trackHeight,
-                              width: double.infinity,
-                              color: Colors.white.withValues(
-                                alpha: isDragging ? 0.28 : 0.20,
-                              ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: FractionallySizedBox(
-                                  widthFactor: volume.clamp(0.0, 1.0),
-                                  heightFactor: 1.0,
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(
-                                        alpha: isDragging ? 1.0 : 0.88,
+            const SizedBox(width: 8),
+            Expanded(
+              child: Semantics(
+                slider: true,
+                label: context.l10n.playerVolume,
+                value: formatLocalePercent(
+                  context.l10n.localeName,
+                  percent / 100,
+                ),
+                increasedValue: formatLocalePercent(
+                  context.l10n.localeName,
+                  increasedPercent / 100,
+                ),
+                decreasedValue: formatLocalePercent(
+                  context.l10n.localeName,
+                  decreasedPercent / 100,
+                ),
+                onIncrease: () => onStepByWheel(0.05),
+                onDecrease: () => onStepByWheel(-0.05),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      return GestureDetector(
+                        key: Key('${keyPrefix}_volume_slider'),
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (d) => onVolumeStart(
+                          _ratioFromDx(d.localPosition.dx, width),
+                        ),
+                        onTapUp: (d) => onVolumeEnd(
+                          _ratioFromDx(d.localPosition.dx, width),
+                        ),
+                        onTapCancel: onTapCancel,
+                        onHorizontalDragStart: (d) => onVolumeStart(
+                          _ratioFromDx(d.localPosition.dx, width),
+                        ),
+                        onHorizontalDragUpdate: (d) => onVolumeUpdate(
+                          _ratioFromDx(d.localPosition.dx, width),
+                        ),
+                        onHorizontalDragEnd: (_) => onVolumeEnd(null),
+                        onHorizontalDragCancel: onVolumeCancel,
+                        child: SizedBox(
+                          height: 28,
+                          child: Center(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: AnimatedContainer(
+                                duration: AppMotion.fast,
+                                curve: AppMotion.standard,
+                                height: trackHeight,
+                                width: double.infinity,
+                                color: Colors.white.withValues(
+                                  alpha: isDragging ? 0.28 : 0.20,
+                                ),
+                                // 音量バーも再生操作として固定する（左が小さい側）。
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FractionallySizedBox(
+                                    widthFactor: volume.clamp(0.0, 1.0),
+                                    heightFactor: 1.0,
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(
+                                          alpha: isDragging ? 1.0 : 0.88,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
                                       ),
-                                      borderRadius: BorderRadius.circular(999),
                                     ),
                                   ),
                                 ),
@@ -4649,33 +4671,36 @@ class _WebVolumeBar extends StatelessWidget {
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 28,
-            height: 28,
-            child: IconButton(
-              key: Key('${keyPrefix}_volume_up_btn'),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              tooltip: context.l10n.playerVolumeUp,
-              onPressed: onStepUp,
-              icon: Icon(
-                Icons.volume_up_rounded,
-                size: 18,
-                color: Colors.white.withValues(
-                  alpha: volume >= 0.99 ? 0.92 : 0.68,
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: IconButton(
+                key: Key('${keyPrefix}_volume_up_btn'),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 28,
+                ),
+                tooltip: context.l10n.playerVolumeUp,
+                onPressed: onStepUp,
+                icon: Icon(
+                  Icons.volume_up_rounded,
+                  size: 18,
+                  color: Colors.white.withValues(
+                    alpha: volume >= 0.99 ? 0.92 : 0.68,
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -5130,7 +5155,7 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
             ),
             if (outcome != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 8, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

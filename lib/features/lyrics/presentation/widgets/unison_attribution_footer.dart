@@ -225,7 +225,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                   if (attr?.isUnison == true) ...[
                     const SizedBox(height: 6),
                     Padding(
-                      padding: const EdgeInsets.only(left: 24),
+                      padding: const EdgeInsetsDirectional.only(start: 24),
                       child: Text(
                         context.l10n.unisonLicenseNotice,
                         style: TextStyle(
@@ -238,7 +238,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                   if (showScoreAndReport) ...[
                     const SizedBox(height: 10),
                     Padding(
-                      padding: const EdgeInsets.only(left: 24),
+                      padding: const EdgeInsetsDirectional.only(start: 24),
                       child: Wrap(
                         spacing: 8,
                         runSpacing: 6,
@@ -277,7 +277,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                   if (showRequestAction) ...[
                     const SizedBox(height: 10),
                     Padding(
-                      padding: const EdgeInsets.only(left: 24),
+                      padding: const EdgeInsetsDirectional.only(start: 24),
                       child: _FooterActionChip(
                         buttonKey: const Key('footer_unison_request_btn'),
                         icon: widget.isLyricsRequested

@@ -1,0 +1,153 @@
+# 翻訳用語集（glossary）
+
+表示言語の翻訳はこの用語集に従う。新しい定訳を決めたら、翻訳と同じ変更で
+ここへ追記する。原文は日本語テンプレート（app_ja.arb）と英語（app_en.arb）の
+両方を参照して訳す。日本語の省略・含意は英語で補い、英語の言い回しには
+引きずられない。短いラベルはテンプレート ARB の `@キー` メタデータ
+（表示画面・品詞・プレースホルダの意味）を根拠にする。
+
+言語追加の手順は報告書の「翻訳担当への引き継ぎ」を参照。対象言語の
+定訳・文体は、その言語の翻訳に入る前にこのファイルへ確定してから訳す。
+
+## 核用語（日英定義）
+
+| 日本語 | English | 定義・使い分け |
+| --- | --- | --- |
+| 歌詞 | lyrics | 曲に付く歌詞本文。同期歌詞は synced lyrics、単語同期は word-synced |
+| 対訳 | translation | 歌詞データに付属する翻訳行。UI の翻訳や自動翻訳とは区別する。自動翻訳は machine translation |
+| ローマ字・読み仮名 | romanization / reading | 原文の読みをラテン文字等で示す行。音訳全般は transliteration |
+| キュー | queue | 次に再生する曲の並び。再生キューは playback queue |
+| プレイリスト | playlist | 曲のまとまり。保存先としての登録も playlist |
+| アルバム | album | 収録アルバム |
+| ライブラリ | library | 利用者の保存済みコンテンツ全体 |
+| ダウンロード | download | 端末への保存。名詞は downloads、動詞は download。オフライン保存も同じ行為を指す |
+| オフライン | offline | 通信なしで再生できる状態。オフラインミックスは Offline Mix（固有名詞） |
+| スマートダウンロード | smart downloads | ライブラリ分と Offline Mix を自動で端末へ保存する仕組み |
+| 提供元 | provider | 歌詞の取得先サービス。歌詞提供元は lyrics provider |
+| 投票 | vote / voting | Unison 歌詞への高評価・低評価。スコアは score |
+| 再生速度 | playback speed | 0.5x〜2.0x の再生倍率 |
+| 省電力モード | low power mode | 描画負荷を落とす表示モード。発熱時の自動切替は auto low power |
+| 曲 | song | 1曲を指す一般語。件数は songs。track は技術的な文脈（音声トラック等）だけ |
+| アーティスト | artist | 演奏者・歌手 |
+| スリープタイマー | sleep timer | 指定時間後に再生を止める機能 |
+| キャッシュ | cache | 端末内の歌詞キャッシュ等。ダウンロード済み曲とは区別する |
+| バックアップ | backup | 設定の書き出し・取り込み。エクスポートは export、インポートは import |
+| ログイン / ログアウト | sign in / sign out | YouTube Music アカウントへの接続。連携は connection、連携済みは connected |
+| 検索 | search | 曲・アーティスト・アルバムの検索 |
+| 設定 | settings | アプリ設定全体。項目名は名詞で揃える |
+| アカウント | account | YouTube Music / Google アカウント |
+| フィードバック | feedback | 問題報告・診断ログの入口 |
+| 更新履歴 | changelog | 版ごとの更新内容。更新情報そのものは release notes |
+| 音質 | audio quality | 高音質は high quality（Premium） |
+| テーマ | theme | 外観テーマ。アクセントカラーは accent color |
+| 同期 | sync | 歌詞の時刻同期と、ライブラリの同期の両方。文脈で区別できる訳にする |
+| ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |
+| ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
+
+## 訳さない固有名詞
+
+Kotone、YouTube Music、YouTube、Unison、Better Lyrics（BetterLyrics）、
+Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレイリスト名
+などの利用者コンテンツ、鍵 ID やバージョン番号などの識別子。
+これらは全ロケールで原文のまま置く。
+
+## 文体方針（共通）
+
+- 短いラベルは品詞を揃える。設定項目名・セクション名は名詞、ボタンは
+  動詞（または動詞句）。テンプレートのメタデータに品詞が書かれている
+  ものはそれに従う。
+- 説明文は1文を短くし、破壊的操作・ログインまわりは結果を明示する
+  （「取り消せません」等）。エラー文は原因と次の行動が分かる形にする。
+- 感嘆符は使わない。三点リーダは各言語の慣習に従うが、進行中表示は
+  省略記号で統一する。
+- プレースホルダの語順は言語に合わせて自由に変えてよい。文を
+  プレースホルダで分断して連結する前提の訳にしない。
+- 数を含む文は ICU 複数形（plural）を言語の規則に合わせて使う。
+  `other` のみの訳で済ませない（機械チェックでカテゴリ充足を強制する）。
+- 曲名・人名などのプレースホルダ前後で語順・句読点が崩れないよう、
+  右から左の言語では必要に応じて双方向分離記号を使う。
+- 表示言語の追加は、歌詞の対訳言語・ローマ字設定、YouTube Music への
+  検索クエリ、InnerTube のリクエスト言語を変えない。ホームのムード名・
+  検索のジャンル名は表示ラベルだけを訳し、クエリ文字列は固定する。
+
+## 数字・表記の決め
+
+- 再生時間の `mm:ss`（残り時間の `-mm:ss` を含む）は全言語でラテン数字・
+  左から右のまま固定する。シークバーと再生操作も時間方向として固定し、
+  RTL でも反転しない。
+- 件数・日付・時刻は表示ロケールの整形（NumberFormat / DateFormat）に従う。
+  アラビア語の件数・日付の数字もロケール整形に従い、再生時間だけ例外。
+- 容量の単位（MB / GB）、ビットレート（kbps）、バージョン番号、鍵 ID は
+  ラテン文字・数字のまま置く。
+- パーセントと倍率（1.0x 等）はロケール整形に従う。ただし再生速度の
+  選択肢ラベルは現行表記を維持する。
+
+## 言語ごとの定訳・文体
+
+翻訳担当が、その言語の翻訳に入る前にここへ確定する。決めること:
+敬体／常体の別（ドイツ語の du/Sie、スペイン語の tú/usted 等は1つに固定）、
+核用語の定訳、数字・句読点の決め、短いラベルの品詞の揃え方。
+
+### ko（韓国語）
+
+（翻訳追加時に確定する）
+
+### zh（中国語・簡体）
+
+（翻訳追加時に確定する。簡体は基底ロケール `zh` として実装する）
+
+### zh_Hant（中国語・繁体）
+
+（翻訳追加時に確定する。簡体との語彙差をここに残す）
+
+### ar（アラビア語）
+
+現代標準アラビア語に固定する。RTL レイアウトの前提は報告書の
+棚卸し結果を参照。その他の定訳・文体は翻訳追加時に確定する。
+
+## 定訳スポットチェック表（機械可読）
+
+テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
+対象キーの値に定訳が含まれることを照合する。言語追加時は、
+その言語の核用語の行を翻訳と同じ変更で追加する。
+表の直前のマーカー行は消さないこと。
+
+<!-- spot-check-table -->
+| キー | ロケール | 含まれるべき定訳 |
+| --- | --- | --- |
+| settingsCatLyrics | ja | 歌詞 |
+| settingsCatLyrics | en | Lyrics |
+| playerLyricsTranslation | ja | 対訳 |
+| playerLyricsTranslation | en | Translation |
+| settingsLyricsSubtextSection | ja | ローマ字 |
+| settingsLyricsSubtextSection | en | Romanization |
+| menuAddToQueue | ja | キュー |
+| menuAddToQueue | en | queue |
+| searchFilterPlaylists | ja | プレイリスト |
+| searchFilterPlaylists | en | Playlists |
+| navLibrary | ja | ライブラリ |
+| navLibrary | en | Library |
+| commonDownload | ja | ダウンロード |
+| commonDownload | en | Download |
+| settingsOfflineDownloadsSection | ja | オフライン |
+| settingsOfflineDownloadsSection | en | Offline |
+| menuProviderSelection | ja | 提供元 |
+| menuProviderSelection | en | provider |
+| playerLyricsVoteUnavailable | ja | 投票 |
+| playerLyricsVoteUnavailable | en | Voting |
+| settingsPlaybackSpeedTitle | ja | 再生速度 |
+| settingsPlaybackSpeedTitle | en | Playback speed |
+| settingsLowPowerTitle | ja | 省電力 |
+| settingsLowPowerTitle | en | Low power |
+| menuSleepTimer | ja | スリープタイマー |
+| menuSleepTimer | en | Sleep timer |
+| settingsBackupSection | ja | バックアップ |
+| settingsBackupSection | en | backup |
+| accountSignOut | ja | ログアウト |
+| accountSignOut | en | Sign out |
+| navSearch | ja | 検索 |
+| navSearch | en | Search |
+| settingsTitle | ja | 設定 |
+| settingsTitle | en | Settings |
+| accountTitle | ja | アカウント |
+| accountTitle | en | Account |

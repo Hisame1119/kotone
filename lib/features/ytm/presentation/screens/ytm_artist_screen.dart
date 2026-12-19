@@ -469,7 +469,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                 if (subscription != null)
                   Expanded(
                     child: Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: _buildSubscribeButton(context, name, subscription),
                     ),
                   )

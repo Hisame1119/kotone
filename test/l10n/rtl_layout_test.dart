@@ -1,0 +1,176 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:ytm_lyrics_ios/app/floating_glass_nav_bar.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/auto_scroll_text.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
+import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
+
+/// RTL レイアウトの器（段階K2a基盤）。
+///
+/// ar の翻訳が入る前でも RTL 基盤を検証できるよう、テスト内だけ
+/// ar を対応ロケールとして扱い、表示文言に依存しない部品で確認する。
+/// ar 実装後は通常の対応ロケールでも同じ期待値になる。
+
+Widget _app(Widget home, {Locale locale = const Locale('ar')}) {
+  return MaterialApp(
+    locale: locale,
+    supportedLocales: const [Locale('ja'), Locale('en'), Locale('ar')],
+    // ar 翻訳前は AppLocalizations が ar 未対応のため、対応する
+    // delegate だけを渡す（文言は日本語フォールバックで表示される）。
+    localizationsDelegates: kAppLocalizationsDelegates
+        .where((d) => d.isSupported(locale))
+        .toList(),
+    theme: buildYtmLightTheme(accent: AppAccentColorOption.rose),
+    darkTheme: buildYtmDarkTheme(accent: AppAccentColorOption.rose),
+    themeMode: ThemeMode.dark,
+    home: home,
+  );
+}
+
+void main() {
+  group('RTL レイアウト', () {
+    testWidgets('シートヘッダーの leading / trailing が開始側・末尾側へ反転する', (tester) async {
+      const leadingKey = Key('rtl_leading');
+      const trailingKey = Key('rtl_trailing');
+      Widget header() => const Scaffold(
+        body: SheetHeaderBar(
+          title: 'Title',
+          leading: SizedBox(key: leadingKey, width: 36, height: 36),
+          trailing: SizedBox(key: trailingKey, width: 36, height: 36),
+        ),
+      );
+
+      await tester.pumpWidget(_app(header(), locale: const Locale('ja')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.byKey(leadingKey)).dx,
+        lessThan(tester.getCenter(find.byKey(trailingKey)).dx),
+      );
+
+      await tester.pumpWidget(_app(header()));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.byKey(leadingKey)).dx,
+        greaterThan(tester.getCenter(find.byKey(trailingKey)).dx),
+      );
+    });
+
+    testWidgets('設定タイルのシェブロンが末尾側（RTL では左）に来る', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          const Scaffold(body: SettingsTile(title: 'Title', showChevron: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final chevron = find.byIcon(Icons.chevron_right_rounded);
+      expect(chevron, findsOneWidget);
+      // 画面幅 800 の左半分にあること（末尾側）。
+      expect(tester.getCenter(chevron).dx, lessThan(200));
+      // アイコン自体は matchTextDirection で反転する。
+      expect(Icons.chevron_right_rounded.matchTextDirection, isTrue);
+      expect(Icons.arrow_back_ios_new_rounded.matchTextDirection, isTrue);
+    });
+
+    testWidgets('ナビバーのタブ順と選択ピルが RTL で反転する', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Center(
+              child: FloatingGlassNavBar(
+                selectedIndex: 0,
+                lowPowerMode: true,
+                onSelectTab: (_) {},
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final homeCenter = tester.getCenter(
+        find.byKey(const Key('nav_tab_home')),
+      );
+      final libraryCenter = tester.getCenter(
+        find.byKey(const Key('nav_tab_library')),
+      );
+      // 先頭タブ（ホーム）が開始側＝右に来る。
+      expect(homeCenter.dx, greaterThan(libraryCenter.dx));
+      // 選択ピルもホームタブの位置に追従する。
+      final pillCenter = tester.getCenter(
+        find.descendant(
+          of: find.byType(FloatingGlassNavBar),
+          matching: find.byType(FractionallySizedBox),
+        ),
+      );
+      expect(pillCenter.dx, closeTo(homeCenter.dx, 2));
+    });
+
+    testWidgets('シート内ページの戻るスワイプは開始側（RTL では右端）から効く', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: FilledButton(
+                  key: const Key('rtl_push_btn'),
+                  onPressed: () => pushSheetPage(
+                    context,
+                    (_) => const Scaffold(body: Center(child: Text('page2'))),
+                  ),
+                  child: const Text('push'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rtl_push_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('page2'), findsOneWidget);
+
+      // 左端（末尾側）からのスワイプでは戻らない。
+      await tester.dragFrom(const Offset(5, 300), const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('page2'), findsOneWidget);
+
+      // 右端（開始側）から左へ引くと戻る。
+      await tester.dragFrom(const Offset(795, 300), const Offset(-400, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('page2'), findsNothing);
+    });
+
+    testWidgets('タイトルロールは RTL で逆向きに流れる', (tester) async {
+      const longText = 'とても長いタイトルで表示幅に収まらない曲名のテストです';
+      await tester.pumpWidget(
+        _app(
+          const Scaffold(
+            body: Align(
+              alignment: AlignmentDirectional.topStart,
+              child: SizedBox(
+                width: 120,
+                child: AutoScrollText(
+                  text: longText,
+                  style: TextStyle(fontSize: 20, height: 1.2),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text(longText), findsNWidgets(2));
+      await tester.pump(const Duration(milliseconds: 2200));
+      final transform = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(AutoScrollText),
+          matching: find.byType(Transform),
+        ),
+      );
+      // LTR では負方向、RTL では正方向へ流れる。
+      expect(transform.transform.getTranslation().x, greaterThan(30));
+    });
+  });
+}

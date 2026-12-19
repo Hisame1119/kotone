@@ -424,8 +424,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                                   child: AnimatedPadding(
                                     duration: AppMotion.page,
                                     curve: AppMotion.standard,
-                                    padding: EdgeInsets.only(
-                                      left: navCollapsed
+                                    padding: EdgeInsetsDirectional.only(
+                                      start: navCollapsed
                                           ? PlayerArtworkLayout
                                                     .floatingNavHeight +
                                                 PlayerArtworkLayout

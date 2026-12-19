@@ -490,9 +490,10 @@ class StackedSheetPage extends StatelessWidget {
   }
 }
 
-/// シート内ヘッダー（左端に戻る／閉じる、中央にタイトル、右端に閉じる）。
+/// シート内ヘッダー（開始側に戻る／閉じる、中央にタイトル、末尾側に閉じる）。
 ///
-/// 左右のボタンは端から同じ余白で固定し、タイトルの長さで動かない。
+/// 両端のボタンは端から同じ余白で固定し、タイトルの長さで動かない。
+/// RTL では開始側・末尾側が反転する。
 class SheetHeaderBar extends StatelessWidget {
   const SheetHeaderBar({
     super.key,
@@ -530,23 +531,23 @@ class SheetHeaderBar extends StatelessWidget {
             ),
           ),
           if (leading != null)
-            Positioned(
-              left: 12,
+            PositionedDirectional(
+              start: 12,
               top: 0,
               bottom: 0,
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 widthFactor: 1.0,
                 child: leading,
               ),
             ),
           if (trailing != null)
-            Positioned(
-              right: 12,
+            PositionedDirectional(
+              end: 12,
               top: 0,
               bottom: 0,
               child: Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 widthFactor: 1.0,
                 child: trailing,
               ),
@@ -557,7 +558,7 @@ class SheetHeaderBar extends StatelessWidget {
   }
 }
 
-/// ヘッダー左の丸いボタン（× や ‹）。
+/// ヘッダー開始側の丸いボタン（× や ‹）。
 class SheetCircleButton extends StatelessWidget {
   const SheetCircleButton({
     super.key,
@@ -752,7 +753,7 @@ class SettingsTile extends StatelessWidget {
               if (trailingText != null)
                 Flexible(
                   child: Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsetsDirectional.only(start: 8),
                     child: Text(
                       trailingText!,
                       maxLines: 1,
@@ -765,7 +766,7 @@ class SettingsTile extends StatelessWidget {
               ?trailing,
               if (showChevron)
                 Padding(
-                  padding: const EdgeInsets.only(left: 6),
+                  padding: const EdgeInsetsDirectional.only(start: 6),
                   child: Icon(
                     Icons.chevron_right_rounded,
                     size: 22,
@@ -823,7 +824,7 @@ class SettingsSwitchTile extends StatelessWidget {
   }
 }
 
-/// シート内ページへの右スライド遷移ルート。
+/// シート内ページへのスライド遷移ルート（戻るスワイプは開始側の端から効く）。
 Route<void> sheetPageRoute(WidgetBuilder builder) =>
     CupertinoPageRoute<void>(builder: builder);
 
@@ -834,8 +835,8 @@ void pushSheetPage(BuildContext context, WidgetBuilder builder) {
 
 /// シート内の 1 画面（グラバー・ヘッダー・スクロール本文）。
 ///
-/// 先頭ページ（[isRoot]）は左が閉じるだけ、下位ページは左に戻る・
-/// 右にシート全体を閉じるボタンを置く。
+/// 先頭ページ（[isRoot]）は開始側が閉じるだけ、下位ページは開始側に戻る・
+/// 末尾側にシート全体を閉じるボタンを置く（RTL では左右が反転する）。
 class SheetPage extends StatelessWidget {
   const SheetPage({
     super.key,
@@ -882,8 +883,8 @@ class SheetPage extends StatelessWidget {
                           tooltip: context.l10n.commonBack,
                           onPressed: () => Navigator.of(context).maybePop(),
                         ),
-                  // 先頭ページは左が閉じるため右は出さない。下位ページは
-                  // 右の閉じるでシート全体を閉じる。
+                  // 先頭ページは開始側が閉じるため末尾側は出さない。
+                  // 下位ページは末尾側の閉じるでシート全体を閉じる。
                   trailing: isRoot
                       ? null
                       : SheetCircleButton(

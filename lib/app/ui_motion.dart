@@ -236,7 +236,8 @@ class _StaggeredFadeSlideState extends State<StaggeredFadeSlide>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _opacity;
-  late final Animation<Offset> _offset;
+  late final CurvedAnimation _curved;
+  late Animation<Offset> _offset;
   bool _started = false;
 
   @override
@@ -250,20 +251,27 @@ class _StaggeredFadeSlideState extends State<StaggeredFadeSlide>
       vsync: this,
       duration: Duration(milliseconds: totalMs),
     );
-    final curved = CurvedAnimation(
+    _curved = CurvedAnimation(
       parent: _controller,
       curve: Interval(startFraction, 1.0, curve: AppMotion.standard),
     );
-    _opacity = Tween<double>(begin: 0.0, end: 1.0).animate(curved);
+    _opacity = Tween<double>(begin: 0.0, end: 1.0).animate(_curved);
     _offset = Tween<Offset>(
       begin: widget.beginOffset,
       end: Offset.zero,
-    ).animate(curved);
+    ).animate(_curved);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_started) {
+      // 横スライドは開始側・末尾側の向きに合わせ、RTL では反転する。
+      final begin = Directionality.of(context) == TextDirection.rtl
+          ? Offset(-widget.beginOffset.dx, widget.beginOffset.dy)
+          : widget.beginOffset;
+      _offset = Tween<Offset>(begin: begin, end: Offset.zero).animate(_curved);
+    }
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1.0;
       _started = true;
@@ -275,6 +283,7 @@ class _StaggeredFadeSlideState extends State<StaggeredFadeSlide>
 
   @override
   void dispose() {
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -347,6 +356,10 @@ class SmoothContentSwitcher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 横スライドは開始側・末尾側の向きに合わせ、RTL では反転する。
+    final effectiveBeginOffset = Directionality.of(context) == TextDirection.rtl
+        ? Offset(-beginOffset.dx, beginOffset.dy)
+        : beginOffset;
     return AnimatedSwitcher(
       duration: duration,
       switchInCurve: AppMotion.standard,
@@ -362,7 +375,7 @@ class SmoothContentSwitcher extends StatelessWidget {
           opacity: animation,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: beginOffset,
+              begin: effectiveBeginOffset,
               end: Offset.zero,
             ).animate(animation),
             child: child,
