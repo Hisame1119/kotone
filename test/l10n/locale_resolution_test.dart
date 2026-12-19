@@ -128,6 +128,54 @@ void main() {
     });
   });
 
+  group('ロケール解決（中国語の部分実装）', () {
+    // 簡体・繁体の片方だけ実装済みの状態では、未実装の文字体系への
+    // 希望をもう一方で代用せず、次の優先ロケールへ進む。
+    const ja = Locale('ja');
+    const en = Locale('en');
+    const simplified = Locale('zh');
+    final traditional = _zhHant();
+    Locale zhScript(String script, String country) => Locale.fromSubtags(
+      languageCode: 'zh',
+      scriptCode: script,
+      countryCode: country,
+    );
+
+    test('簡体だけ実装済みでは繁体希望が簡体へ解決されない', () {
+      final supported = [ja, en, simplified];
+      // 文字体系指定・地域振り分けのどちらでも繁体希望は読み飛ばす。
+      expect(resolveAppLocale([zhScript('Hant', 'TW'), ja], supported), ja);
+      expect(resolveAppLocale([const Locale('zh', 'TW'), ja], supported), ja);
+      expect(resolveAppLocale([const Locale('zh', 'HK'), ja], supported), ja);
+      // 次の希望が無ければ英語（簡体ではない）。
+      expect(resolveAppLocale([zhScript('Hant', 'TW')], supported), en);
+      // 簡体希望は従来どおり解決する。
+      expect(resolveAppLocale([zhScript('Hans', 'CN')], supported), simplified);
+      expect(
+        resolveAppLocale([const Locale('zh', 'CN')], supported),
+        simplified,
+      );
+      expect(resolveAppLocale([const Locale('zh')], supported), simplified);
+    });
+
+    test('繁体だけ実装済みでは簡体希望が繁体へ解決されない', () {
+      final supported = [ja, en, traditional];
+      expect(resolveAppLocale([zhScript('Hans', 'CN'), ja], supported), ja);
+      expect(resolveAppLocale([const Locale('zh', 'CN'), ja], supported), ja);
+      expect(resolveAppLocale([const Locale('zh'), ja], supported), ja);
+      expect(resolveAppLocale([zhScript('Hans', 'CN')], supported), en);
+      // 繁体希望は従来どおり解決する。
+      expect(
+        resolveAppLocale([zhScript('Hant', 'TW')], supported),
+        traditional,
+      );
+      expect(
+        resolveAppLocale([const Locale('zh', 'TW')], supported),
+        traditional,
+      );
+    });
+  });
+
   group('ロケール解決（実装済み一覧での中間状態）', () {
     final supported = AppLocalizations.supportedLocales;
 

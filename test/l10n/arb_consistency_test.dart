@@ -526,6 +526,9 @@ void main() {
         isEmpty,
         reason: '許可リストに古い項目が残っている。削除すること',
       );
+      for (final reason in _scriptAllowlist.values) {
+        expect(reason.trim(), isNotEmpty, reason: '許可リストの理由は必須');
+      }
     });
 
     test('用語集の定訳スポットチェック表と一致する', () {

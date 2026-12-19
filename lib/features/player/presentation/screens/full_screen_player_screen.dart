@@ -131,7 +131,7 @@ class _MobileQueueGeometry {
     final desiredPeekDockTop =
         peekArtRect.bottom + baseMetaHeight + metaGapExtra;
     peekDockTop = desiredPeekDockTop.clamp(minPeekDockTop, maxPeekDockTop);
-    // _AppleCapsuleScrubBar のトラック中心 (y = 14) を全面ジャケ写の下端に合わせる
+    // PlayerCapsuleScrubBar のトラック中心 (y = 14) を全面ジャケ写の下端に合わせる
     halfDockTop = halfArtHeight - 14.0;
   }
 
@@ -4045,7 +4045,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
             : '0:00';
 
-        return _AppleCapsuleScrubBar(
+        return PlayerCapsuleScrubBar(
           key: const Key('player_capsule_scrub_bar'),
           progress: progress,
           isScrubbing: _draggingSliderMs != null,
@@ -4101,122 +4101,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     bool compact = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
-    final showLoading = playerState.isLoadingStream && !playerState.isPlaying;
-
-    Widget buildPlayPauseSwitcher({
-      required double iconSize,
-      required double spinnerSize,
-      required Color color,
-    }) {
-      return AnimatedSwitcher(
-        duration: const Duration(milliseconds: 160),
-        switchInCurve: AppMotion.standard,
-        switchOutCurve: const Threshold(1.0),
-        transitionBuilder: (child, animation) {
-          return FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
-              child: child,
-            ),
-          );
-        },
-        child: showLoading
-            ? SizedBox(
-                key: const ValueKey('fs_loading'),
-                width: spinnerSize,
-                height: spinnerSize,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.6,
-                  color: color,
-                ),
-              )
-            : Icon(
-                playerState.isPlaying
-                    ? Icons.pause_rounded
-                    : Icons.play_arrow_rounded,
-                key: ValueKey<bool>(playerState.isPlaying),
-                size: iconSize,
-                color: color,
-              ),
-      );
-    }
-
-    final playSize = compact ? 58.0 : 72.0;
-    final playIconSize = compact ? 32.0 : 40.0;
-    final skipIconSize = compact ? 30.0 : 38.0;
-    const skipButtonSize = 52.0;
-    final toggleIconSize = compact ? 20.0 : 24.0;
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        _FrostedTransportToggleButton(
-          tooltip: context.l10n.playerShuffle,
-          icon: Icons.shuffle_rounded,
-          iconSize: toggleIconSize,
-          active: playerState.shuffle,
-          onPressed: controller.toggleShuffle,
-        ),
-        SizedBox(
-          width: skipButtonSize,
-          height: skipButtonSize,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            tooltip: context.l10n.commonPrevious,
-            onPressed: () => unawaited(controller.skipToPrevious()),
-            icon: Icon(
-              Icons.skip_previous_rounded,
-              size: skipIconSize,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        TactileScaleTap(
-          pressedScale: 0.92,
-          child: SizedBox(
-            width: playSize,
-            height: playSize,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: Colors.black,
-                padding: EdgeInsets.zero,
-                shape: const CircleBorder(),
-              ),
-              onPressed: () => unawaited(controller.togglePlayPause()),
-              child: buildPlayPauseSwitcher(
-                iconSize: playIconSize,
-                spinnerSize: compact ? 22 : 26,
-                color: Colors.black,
-              ),
-            ),
-          ),
-        ),
-        SizedBox(
-          width: skipButtonSize,
-          height: skipButtonSize,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            tooltip: context.l10n.commonNext,
-            onPressed: () => unawaited(controller.skipToNext()),
-            icon: Icon(
-              Icons.skip_next_rounded,
-              size: skipIconSize,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        _FrostedTransportToggleButton(
-          tooltip: _repeatModeTooltip(context.l10n, playerState.repeatMode),
-          icon: playerState.repeatMode == PlayerRepeatMode.one
-              ? Icons.repeat_one_rounded
-              : Icons.repeat_rounded,
-          iconSize: toggleIconSize,
-          active: playerState.repeatMode != PlayerRepeatMode.off,
-          onPressed: controller.cycleRepeatMode,
-        ),
-      ],
+    return PlayerTransportControls(
+      isPlaying: playerState.isPlaying,
+      showLoading: playerState.isLoadingStream && !playerState.isPlaying,
+      shuffle: playerState.shuffle,
+      repeatMode: playerState.repeatMode,
+      compact: compact,
+      onToggleShuffle: controller.toggleShuffle,
+      onSkipPrevious: () => unawaited(controller.skipToPrevious()),
+      onTogglePlayPause: () => unawaited(controller.togglePlayPause()),
+      onSkipNext: () => unawaited(controller.skipToNext()),
+      onCycleRepeatMode: controller.cycleRepeatMode,
     );
   }
 
@@ -4292,6 +4187,160 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 }
 
+/// 再生操作（シャッフル・前へ・再生／一時停止・次へ・リピート）の並び。
+///
+/// 時間方向の要素として RTL でも LTR 固定し、並びを鏡映しにしない。
+class PlayerTransportControls extends StatelessWidget {
+  const PlayerTransportControls({
+    super.key,
+    required this.isPlaying,
+    required this.showLoading,
+    required this.shuffle,
+    required this.repeatMode,
+    required this.onToggleShuffle,
+    required this.onSkipPrevious,
+    required this.onTogglePlayPause,
+    required this.onSkipNext,
+    required this.onCycleRepeatMode,
+    this.compact = false,
+  });
+
+  final bool isPlaying;
+  final bool showLoading;
+  final bool shuffle;
+  final PlayerRepeatMode repeatMode;
+  final bool compact;
+  final VoidCallback onToggleShuffle;
+  final VoidCallback onSkipPrevious;
+  final VoidCallback onTogglePlayPause;
+  final VoidCallback onSkipNext;
+  final VoidCallback onCycleRepeatMode;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget buildPlayPauseSwitcher({
+      required double iconSize,
+      required double spinnerSize,
+      required Color color,
+    }) {
+      return AnimatedSwitcher(
+        duration: const Duration(milliseconds: 160),
+        switchInCurve: AppMotion.standard,
+        switchOutCurve: const Threshold(1.0),
+        transitionBuilder: (child, animation) {
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
+              child: child,
+            ),
+          );
+        },
+        child: showLoading
+            ? SizedBox(
+                key: const ValueKey('fs_loading'),
+                width: spinnerSize,
+                height: spinnerSize,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.6,
+                  color: color,
+                ),
+              )
+            : Icon(
+                isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                key: ValueKey<bool>(isPlaying),
+                size: iconSize,
+                color: color,
+              ),
+      );
+    }
+
+    final playSize = compact ? 58.0 : 72.0;
+    final playIconSize = compact ? 32.0 : 40.0;
+    final skipIconSize = compact ? 30.0 : 38.0;
+    const skipButtonSize = 52.0;
+    final toggleIconSize = compact ? 20.0 : 24.0;
+
+    // 再生操作は時間方向として固定する（計画・用語集）。RTL でも
+    // シャッフル→前へ→再生→次へ→リピートの並びを鏡映しにしない。
+    // アイコン自体も matchTextDirection が無効で反転しない
+    // （ウィジェットテストで並びと合わせて固定）。
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _FrostedTransportToggleButton(
+            tooltip: context.l10n.playerShuffle,
+            icon: Icons.shuffle_rounded,
+            iconSize: toggleIconSize,
+            active: shuffle,
+            onPressed: onToggleShuffle,
+          ),
+          SizedBox(
+            width: skipButtonSize,
+            height: skipButtonSize,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              tooltip: context.l10n.commonPrevious,
+              onPressed: onSkipPrevious,
+              icon: Icon(
+                Icons.skip_previous_rounded,
+                size: skipIconSize,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          TactileScaleTap(
+            pressedScale: 0.92,
+            child: SizedBox(
+              width: playSize,
+              height: playSize,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                  padding: EdgeInsets.zero,
+                  shape: const CircleBorder(),
+                ),
+                onPressed: onTogglePlayPause,
+                child: buildPlayPauseSwitcher(
+                  iconSize: playIconSize,
+                  spinnerSize: compact ? 22 : 26,
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: skipButtonSize,
+            height: skipButtonSize,
+            child: IconButton(
+              padding: EdgeInsets.zero,
+              tooltip: context.l10n.commonNext,
+              onPressed: onSkipNext,
+              icon: Icon(
+                Icons.skip_next_rounded,
+                size: skipIconSize,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          _FrostedTransportToggleButton(
+            tooltip: _repeatModeTooltip(context.l10n, repeatMode),
+            icon: repeatMode == PlayerRepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+            iconSize: toggleIconSize,
+            active: repeatMode != PlayerRepeatMode.off,
+            onPressed: onCycleRepeatMode,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FrostedTransportToggleButton extends StatelessWidget {
   const _FrostedTransportToggleButton({
     required this.tooltip,
@@ -4359,8 +4408,10 @@ class _FrostedTransportToggleButton extends StatelessWidget {
   }
 }
 
-class _AppleCapsuleScrubBar extends StatelessWidget {
-  const _AppleCapsuleScrubBar({
+/// カプセル型シークバー。塗りと再生時間表示は時間方向として
+/// RTL でも左が先頭のまま固定する（配置はウィジェットテストで固定）。
+class PlayerCapsuleScrubBar extends StatelessWidget {
+  const PlayerCapsuleScrubBar({
     super.key,
     required this.progress,
     required this.isScrubbing,
@@ -4488,20 +4539,19 @@ class _AppleCapsuleScrubBar extends StatelessWidget {
             heightFactor: timeLabelsHeightFactor.clamp(0.0, 1.0),
             child: Opacity(
               opacity: timeLabelsOpacity.clamp(0.0, 1.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // 再生時間は時間方向として固定する（経過が左、残りが右）。
-                  // mm:ss はラテン数字・LTR のまま（用語集の決め）。
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(elapsedText, style: labelStyle),
-                  ),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Text(remainingText, style: labelStyle),
-                  ),
-                ],
+              // 再生時間は時間方向として固定する（経過が左、残りが右）。
+              // mm:ss はラテン数字・LTR のまま（用語集の決め）。
+              // Text 個別ではなく Row ごと LTR にしないと、RTL では
+              // Row の配置自体が反転して経過と残りが入れ替わる。
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(elapsedText, style: labelStyle),
+                    Text(remainingText, style: labelStyle),
+                  ],
+                ),
               ),
             ),
           ),

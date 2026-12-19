@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/floating_glass_nav_bar.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/auto_scroll_text.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
@@ -171,6 +173,74 @@ void main() {
       );
       // LTR では負方向、RTL では正方向へ流れる。
       expect(transform.transform.getTranslation().x, greaterThan(30));
+    });
+
+    testWidgets('再生時間表示は RTL でも経過が左・残りが右のまま', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: PlayerCapsuleScrubBar(
+              progress: 0.25,
+              isScrubbing: false,
+              enabled: true,
+              elapsedText: '1:23',
+              remainingText: '-2:34',
+              onScrubStart: (_) {},
+              onScrubUpdate: (_) {},
+              onScrubEnd: (_) {},
+              onScrubCancel: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.text('1:23')).dx,
+        lessThan(tester.getCenter(find.text('-2:34')).dx),
+      );
+    });
+
+    testWidgets('再生操作の並びは RTL でも鏡映しにならない', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          Scaffold(
+            body: PlayerTransportControls(
+              isPlaying: false,
+              showLoading: false,
+              shuffle: false,
+              repeatMode: PlayerRepeatMode.off,
+              onToggleShuffle: () {},
+              onSkipPrevious: () {},
+              onTogglePlayPause: () {},
+              onSkipNext: () {},
+              onCycleRepeatMode: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // シャッフル→前へ→再生→次へ→リピートの左から右の並びを固定する。
+      final order = [
+        Icons.shuffle_rounded,
+        Icons.skip_previous_rounded,
+        Icons.play_arrow_rounded,
+        Icons.skip_next_rounded,
+        Icons.repeat_rounded,
+      ];
+      final centers = [
+        for (final icon in order) tester.getCenter(find.byIcon(icon)).dx,
+      ];
+      for (var i = 1; i < centers.length; i++) {
+        expect(centers[i - 1], lessThan(centers[i]), reason: '$order の並び');
+      }
+      // アイコン自体も方向で反転しない（matchTextDirection 無効）。
+      for (final icon in [
+        ...order,
+        Icons.pause_rounded,
+        Icons.repeat_one_rounded,
+      ]) {
+        expect(icon.matchTextDirection, isFalse, reason: '$icon');
+      }
     });
   });
 }

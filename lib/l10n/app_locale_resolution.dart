@@ -13,6 +13,9 @@ import 'dart:ui' show Locale;
 ///    CN / SG / MY とその他の地域・地域なしは簡体とする。
 ///    簡体は基底ロケール `zh`、繁体は `zh_Hant` として実装する
 ///    （gen_l10n の制約と二重管理回避のため `zh_Hans` は作らない）。
+///    該当する文字体系が未実装の場合はもう一方の文字体系へ解決せず、
+///    解決失敗として次の優先ロケールへ進む（簡体だけ実装済みの状態で
+///    繁体希望が簡体表示になる、といった部分実装時の取り違えを防ぐ）。
 /// 4. その他の言語は言語コード一致で解決する（es-MX → es、pt-BR → pt 等）。
 ///    インドネシア語の旧コード `in` は `id` として扱う。
 /// 5. どれも解決できなければ英語（対応一覧に英語が無い場合は先頭）を返す。
@@ -76,19 +79,17 @@ Locale? _resolveChinese(Locale preferred, List<Locale> supported) {
       simplified = locale;
     }
   }
-  if (simplified == null && traditional == null) return null;
-
   // 文字体系が地域より優先する（zh-Hans-TW → 簡体、zh-Hant-CN → 繁体）。
-  final script = preferred.scriptCode;
-  if (script == 'Hant') return traditional ?? simplified;
-  if (script == 'Hans') return simplified ?? traditional;
-
   // 文字体系が無い場合は地域で振り分ける。
   const traditionalRegions = {'TW', 'HK', 'MO'};
-  if (traditionalRegions.contains(preferred.countryCode)) {
-    return traditional ?? simplified;
-  }
-  return simplified ?? traditional;
+  final wantsTraditional = switch (preferred.scriptCode) {
+    'Hant' => true,
+    'Hans' => false,
+    _ => traditionalRegions.contains(preferred.countryCode),
+  };
+  // 該当文字体系が未実装なら解決失敗とし、次の優先ロケールへ進む。
+  // もう一方の文字体系で代用しない。
+  return wantsTraditional ? traditional : simplified;
 }
 
 /// iOS の `CFBundleLocalizations` へ宣言する表記へ変換する。
