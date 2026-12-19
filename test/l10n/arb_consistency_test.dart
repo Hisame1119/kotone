@@ -22,13 +22,22 @@ import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 const Map<String, String> _englishIdenticalAllowlist = {
   'ja:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
   'ja:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'ko:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'ko:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'ko:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'ko:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'ko:librarySortAZ': '並び替えの範囲表記 A–Z は韓国語でも同じ表記',
+  'ko:librarySortZA': '並び替えの範囲表記 Z–A は韓国語でも同じ表記',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
 /// （ロケール、キー）の許可リスト。理由必須。固有名詞・数字・
 /// プレースホルダのみの値は自動で除くため、ここには単位表記など
 /// ラテン文字だけが正当な値を登録する。
-const Map<String, String> _scriptAllowlist = {};
+const Map<String, String> _scriptAllowlist = {
+  'ko:librarySortAZ': '並び替えの範囲表記 A–Z はラテン文字のみが正当',
+  'ko:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
+};
 
 /// 訳さない固有名詞・技術用語（lib/l10n/glossary.md と同期させる）。
 /// 文字体系チェックではこれらを取り除いてから判定する。

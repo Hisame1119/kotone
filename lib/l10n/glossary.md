@@ -90,7 +90,30 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 
 ### ko（韓国語）
 
-（翻訳追加時に確定する）
+- 文体: 説明文・通知・エラー文・確認文は丁寧な해요体（〜해요・〜했어요・
+  〜할 수 없어요、依頼は〜해 주세요、確認は〜할까요?）に固定する。
+  韓国語のアプリUIで最も一般的で、합니다体より柔らかく、반말より丁寧な
+  ため。短いラベルは해요体にせず、設定項目名・セクション名は名詞、
+  ボタン・メニュー項目は名詞形・動詞の名詞形（닫기、취소、저장、삭제、
+  대기열에 추가等）で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=가사、対訳=번역（歌詞付属であることは文脈で示し、
+  自動翻訳は기계 번역）、ローマ字=로마자 표기、読み仮名=읽기、
+  キュー=대기열（再生キューは재생 대기열）、プレイリスト=재생목록、
+  アルバム=앨범、ライブラリ=라이브러리、ダウンロード=다운로드、
+  オフライン=오프라인、スマートダウンロード=스마트 다운로드、
+  提供元=제공처（歌詞提供元は가사 제공처）、投票=투표、
+  再生速度=재생 속도、省電力モード=절전 모드、曲=곡（件数は「{count}곡」）、
+  アーティスト=아티스트、スリープタイマー=취침 타이머、キャッシュ=캐시、
+  バックアップ=백업、ログイン=로그인、ログアウト=로그아웃、検索=검색、
+  設定=설정、アカウント=계정、フィードバック=피드백、
+  更新履歴=업데이트 내역、音質=음질、テーマ=테마、同期=동기화、
+  ムード=무드（表示ラベルは휴식・집중等の具体名）、ジャンル=장르、
+  いいね=좋아요、登録（アーティスト）=구독、クレジット=크레딧。
+- 複数形は `other` のみ（韓国語に複数形カテゴリの区別はない）。
+  件数は助数詞곡・개・건を付け、プレースホルダ直後の助詞は
+  은(는)・을(를)・이(가) のように両形を併記して語尾の有無に耐える。
+- 引用は “ ”、括弧は半角 ()、区切りは「 · 」を使う。進行中表示は
+  原文どおり「...」または「…」を保持する。
 
 ### zh（中国語・簡体）
 
@@ -151,3 +174,21 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsTitle | en | Settings |
 | accountTitle | ja | アカウント |
 | accountTitle | en | Account |
+| settingsCatLyrics | ko | 가사 |
+| playerLyricsTranslation | ko | 번역 |
+| settingsLyricsSubtextSection | ko | 로마자 |
+| menuAddToQueue | ko | 대기열 |
+| searchFilterPlaylists | ko | 재생목록 |
+| navLibrary | ko | 라이브러리 |
+| commonDownload | ko | 다운로드 |
+| settingsOfflineDownloadsSection | ko | 오프라인 |
+| menuProviderSelection | ko | 제공처 |
+| playerLyricsVoteUnavailable | ko | 투표 |
+| settingsPlaybackSpeedTitle | ko | 재생 속도 |
+| settingsLowPowerTitle | ko | 절전 |
+| menuSleepTimer | ko | 취침 타이머 |
+| settingsBackupSection | ko | 백업 |
+| accountSignOut | ko | 로그아웃 |
+| navSearch | ko | 검색 |
+| settingsTitle | ko | 설정 |
+| accountTitle | ko | 계정 |

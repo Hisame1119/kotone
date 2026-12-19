@@ -275,6 +275,68 @@ void main() {
         );
       }
     });
+
+    testWidgets('狭幅（360×800）韓国語ロケールで設定トップ・一般設定・表示言語選択・ナビがオーバーフローしない', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pages = <({String name, Widget widget})>[
+        (
+          name: 'SettingsTopPage',
+          widget: const Scaffold(body: SettingsTopPage()),
+        ),
+        (
+          name: 'GeneralSettingsPage',
+          widget: const Scaffold(body: GeneralSettingsPage()),
+        ),
+        (
+          name: 'FloatingGlassNavBar',
+          widget: Scaffold(
+            body: Center(
+              child: FloatingGlassNavBar(
+                selectedIndex: 0,
+                lowPowerMode: true,
+                onSelectTab: (_) {},
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+      ];
+
+      for (final page in pages) {
+        await tester.pumpWidget(
+          _localizedApp(locale: const Locale('ko'), home: page.widget),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Overflow or exception in ${page.name} under Korean locale',
+        );
+      }
+
+      // 表示言語の選択ページ（一般設定から遷移）も韓国語で確認する。
+      await tester.pumpWidget(
+        _localizedApp(
+          locale: const Locale('ko'),
+          home: const Scaffold(body: GeneralSettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
+      expect(find.text('한국어'), findsOneWidget);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'Overflow or exception in language selection under Korean',
+      );
+    });
   });
 
   group('UpdateCheckHost ロケール連動', () {

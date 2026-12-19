@@ -10,6 +10,7 @@
 	<array>
 		<string>ja</string>
 		<string>en</string>
+		<string>ko</string>
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Kotone</string>
