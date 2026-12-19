@@ -386,8 +386,9 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   クレジット=créditos、単語同期=sincronização palavra por palavra
   （行同期=sincronização por linha、単語・音節同期は
   sincronização por palavra/sílaba）、まとまり／コレクション=coleção、
-  投票の高評価／低評価=voto positivo／voto negativo
-  （投票そのものは votação、スコアは pontuação）、
+  投票の高評価／低評価=votar positivo／votar negativo
+  （投票そのものは votação、送信・取消等の状態表示は
+  voto positivo／voto negativo、スコアは pontuação）、
   ミックス／ラジオ=rádio（開始失敗も含め mix は使わない）、
   連携=conexão（連携済みは conectado）、早期アクセス=acesso antecipado、
   履歴=histórico、非公開（プレイリスト）=privada
@@ -598,8 +599,8 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsTitle | pt | Configurações |
 | accountTitle | pt | Conta |
 | lyricsProviderDescUnison | pt | Sincronização palavra por palavra |
-| playerLyricsVoteUp | pt | Voto positivo |
-| playerLyricsVoteDown | pt | Voto negativo |
+| playerLyricsVoteUp | pt | Votar positivo |
+| playerLyricsVoteDown | pt | Votar negativo |
 | menuDeleteDownloadedCollectionMessage | pt | coleções |
 | settingsUpdateEarly | pt | Acesso antecipado |
 | libraryHistoryTitle | pt | Histórico |
