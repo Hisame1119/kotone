@@ -1182,6 +1182,79 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   おすすめ曲は เพลงแนะนำ、関連曲は เพลงที่เกี่ยวข้อง、
   通勤は ระหว่างเดินทาง、最近再生は เพลงที่เล่นล่าสุด とする。
 
+### vi（ベトナム語）
+
+- 文体: 標準ベトナム語に固定する。二人称 bạn は所有・呼びかけが
+  必要な箇所（「thư viện của bạn」等）だけに置き、主語は原則省略する
+  中立形にし、説明文・通知・エラー文・確認文は簡潔な平叙文、
+  破壊的操作は「Không thể hoàn tác」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句
+  （Lời bài hát、Tốc độ phát、Sao lưu cài đặt等）、
+  ボタン・メニュー項目を動詞句の命令形
+  （Đóng、Hủy、Lưu、Xóa、Thêm vào hàng đợi等）で揃え、
+  状態表示は完了形（Đã lưu、Đã đăng ký等）にする。
+  感嘆符は使わない。引用は " "、区切りは「 · 」とする。
+  文頭・固有名詞・見出し語だけ大文字化し、他は小文字を基本とする
+  （ベトナム語UIの文頭大文字慣行）。
+- 核用語の定訳: 歌詞=lời bài hát、対訳=bản dịch lời bài hát
+  （歌詞付属の翻訳行。自動翻訳は dịch máy、内蔵対訳は
+  bản dịch nhúng）、ローマ字=phiên âm
+  （読み仮名は cách đọc、音訳は chuyển tự）、
+  キュー=hàng đợi（再生キューも hàng đợi phát、
+  キューを閉じるは意味に寄せて Xóa hàng đợi）、
+  プレイリスト=danh sách phát、アルバム=album、
+  ライブラリ=thư viện、ダウンロード=tải xuống
+  （名詞は bản tải xuống、ダウンロード済みは đã tải xuống）、
+  オフライン=ngoại tuyến、スマートダウンロード=
+  tải xuống thông minh、提供元=nhà cung cấp
+  （歌詞提供元は nhà cung cấp lời bài hát、取得元表示は nguồn）、
+  投票=bình chọn（高評価は phiếu tích cực／đánh giá tích cực、
+  低評価は phiếu tiêu cực／đánh giá tiêu cực、スコアは điểm）、
+  再生速度=tốc độ phát、省電力モード=chế độ tiết kiệm pin、
+  曲=bài hát、アーティスト=nghệ sĩ、
+  スリープタイマー=hẹn giờ tắt nhạc、キャッシュ=bộ nhớ đệm、
+  バックアップ=sao lưu（エクスポートは xuất、インポートは nhập）、
+  ログイン=đăng nhập、ログアウト=đăng xuất、検索=tìm kiếm、
+  設定=cài đặt、アカウント=tài khoản、フィードバック=phản hồi、
+  更新履歴=lịch sử cập nhật（リリースノートは tóm tắt thay đổi）、
+  音質=chất lượng âm thanh、テーマ=chủ đề、同期=đồng bộ
+  （同期済みの形容は đã đồng bộ）、ムード=tâm trạng
+  （表示ラベルは Thư giãn・Tập trung 等の具体名）、
+  ジャンル=thể loại、いいね=thích（解除は bỏ thích）、
+  登録（アーティスト）=đăng ký（登録済みは đã đăng ký、
+  解除は hủy đăng ký）、クレジット=ghi công、
+  単語同期=đồng bộ theo từ（行同期は đồng bộ theo dòng、
+  単語・音節同期は đồng bộ theo từ / âm tiết）、
+  まとまり／コレクション=bộ sưu tập、ミックス／ラジオ=đài
+  （ミックス開始失敗等、固有名詞でない mix は bản phối）、
+  連携=kết nối（連携済みは đã kết nối）、
+  早期アクセス=truy cập sớm、履歴=lịch sử、
+  公開設定（フィールド名）=quyền riêng tư、
+  非公開（プレイリスト）=riêng tư
+  （限定公開=không công khai、公開=công khai）、
+  ログイン情報=thông tin đăng nhập、この曲=bài hát này、
+  アイコン=biểu tượng、動画=video、端末=thiết bị、
+  画面=màn hình、シャッフル=ngẫu nhiên、リピート=lặp lại、
+  ホーム=trang chủ、明示的コンテンツ（E）=
+  bài hát có nội dung nhạy cảm。
+- 複数形は `other` のみ（ベトナム語に複数形カテゴリの区別はない）。
+  件数は類別詞 bài を含む「{count} bài hát」とし、名詞は件数に
+  よらず同じ形に置く。件数は全て数値を表示する。
+- 声調記号（à á ả ã ạ 等）と母音記号（ă â ê ô ơ ư đ）の正書法を
+  厳密に守り、記号なし表記にしない。スラッシュは前後に空白
+  （đồng bộ theo từ / âm tiết）、コロンの後ろに空白を入れる。
+  文末ピリオドは説明文に付け、短いラベル・ボタン・状態表示には
+  付けない。疑問文は末尾に ? を付ける。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う。再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒は phút・giây と略さず書く。
+- 英語借用語はベトナム語化した形を優先し（album・video・menu は
+  慣用形として原文綴り）、固有名詞と Anime・J-Rock・Vocaloid・
+  Ambient K は原文のまま置く。進行中表示は原文どおり「...」または
+  「…」を保持する。beta 表記は原文どおり「beta」と置く。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -1583,3 +1656,29 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | th | ประวัติ |
 | playlistPrivacyPrivate | th | ส่วนตัว |
 | settingsCatFeedback | th | ความคิดเห็น |
+| settingsCatLyrics | vi | Lời bài hát |
+| playerLyricsTranslation | vi | Bản dịch lời bài hát |
+| settingsLyricsSubtextSection | vi | phiên âm |
+| menuAddToQueue | vi | hàng đợi |
+| searchFilterPlaylists | vi | Danh sách phát |
+| navLibrary | vi | Thư viện |
+| commonDownload | vi | Tải xuống |
+| settingsOfflineDownloadsSection | vi | ngoại tuyến |
+| menuProviderSelection | vi | Nhà cung cấp |
+| playerLyricsVoteUnavailable | vi | Bình chọn |
+| settingsPlaybackSpeedTitle | vi | Tốc độ phát |
+| settingsLowPowerTitle | vi | tiết kiệm pin |
+| menuSleepTimer | vi | Hẹn giờ tắt nhạc |
+| settingsBackupSection | vi | Sao lưu |
+| accountSignOut | vi | Đăng xuất |
+| navSearch | vi | Tìm kiếm |
+| settingsTitle | vi | Cài đặt |
+| accountTitle | vi | Tài khoản |
+| lyricsProviderDescUnison | vi | Đồng bộ theo từ |
+| playerLyricsVoteUp | vi | tích cực |
+| playerLyricsVoteDown | vi | tiêu cực |
+| menuDeleteDownloadedCollectionMessage | vi | bộ sưu tập |
+| settingsUpdateEarly | vi | Truy cập sớm |
+| libraryHistoryTitle | vi | Lịch sử |
+| playlistPrivacyPrivate | vi | Riêng tư |
+| settingsCatFeedback | vi | Phản hồi |

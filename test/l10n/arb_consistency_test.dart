@@ -201,6 +201,17 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'th:searchCategoryVocaloid': 'ジャンル名 Vocaloid はタイ語でも同じ表記',
   'th:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
   'th:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'vi:commonMenu': 'Menu はベトナム語でも同じ綴りの定訳',
+  'vi:librarySortAZ': '並び替えの範囲表記 A–Z はベトナム語でも同じ表記',
+  'vi:librarySortZA': '並び替えの範囲表記 Z–A はベトナム語でも同じ表記',
+  'vi:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'vi:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'vi:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はベトナム語でも同じ表記',
+  'vi:searchCategoryAnime': 'ジャンル名 Anime はベトナム語でも同じ表記',
+  'vi:searchCategoryJRock': 'ジャンル名 J-Rock はベトナム語でも同じ表記',
+  'vi:searchCategoryVocaloid': 'ジャンル名 Vocaloid はベトナム語でも同じ表記',
+  'vi:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'vi:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
