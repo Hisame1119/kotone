@@ -986,6 +986,75 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   単語同期は शब्द-दर-शब्द सिंक に統一し、区切りは「 · 」
   （• は使わない）。軽微指摘58キーも反映し、見送りは無し。
 
+### id（インドネシア語）
+
+- 文体: 標準インドネシア語に固定し、マレー語（ms）の語彙・綴りと
+  混ぜない（例: perpustakaan・unduhan・pengaturan・telusuri を使い、
+  pustaka・muat turun・tetapan・cari 等のマレー語寄りの形は使わない。
+  ただし cari 自体はインドネシア語でも自然なため、検索ボタンは
+  Google 系UIの慣行に合わせて telusuri、名詞は pencarian とする）。
+  二人称は Anda に固定する（kamu は使わない）が、主語・所有は
+  必要な箇所だけに置き、多くは主語を省略する。説明文・通知・
+  エラー文・確認文は簡潔な平叙文にし、破壊的操作は
+  「Tindakan ini tidak dapat dibatalkan」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句（Lirik、
+  Kecepatan pemutaran、Cadangan pengaturan等）、ボタン・
+  メニュー項目を接頭辞なしの命令形・語根形（Tutup、Batal、Simpan、
+  Hapus、Tambahkan ke antrean等）で揃え、状態表示は名詞句・
+  完了形（Tersimpan、Sudah berlangganan等）にする。
+  感嘆符は使わない。引用は " "、区切りは「 · 」とする。
+- 核用語の定訳: 歌詞=lirik、対訳=terjemahan lirik
+  （歌詞付属の翻訳行。自動翻訳は terjemahan mesin、内蔵対訳は
+  terjemahan tertanam）、ローマ字=romanisasi、読み仮名=bacaan、
+  音訳=transliterasi、キュー=antrean（再生キューは antrean
+  pemutaran、キューを閉じるは意味に寄せて Kosongkan antrean）、
+  プレイリスト=playlist（daftar putar は使わず、音楽アプリの
+  慣行に合わせる）、アルバム=album、ライブラリ=perpustakaan、
+  ダウンロード=unduhan（動詞は unduh／mengunduh、ダウンロード済みは
+  terunduh）、オフライン=offline（luring は使わず、音楽アプリの
+  慣行に合わせる）、スマートダウンロード=unduhan pintar、
+  提供元=penyedia（歌詞提供元は penyedia lirik、取得元表示は sumber）、
+  投票=suara（動詞は beri suara、投票行為は pemungutan suara）、
+  再生速度=kecepatan pemutaran、省電力モード=mode hemat baterai、
+  曲=lagu、アーティスト=artis、スリープタイマー=timer tidur、
+  キャッシュ=cache、バックアップ=cadangan
+  （エクスポートは ekspor、インポートは impor）、ログイン=masuk、
+  ログアウト=keluar、検索=telusuri（名詞は pencarian）、
+  設定=pengaturan、アカウント=akun、フィードバック=masukan、
+  更新履歴=riwayat pembaruan（リリースノートは ringkasan perubahan）、
+  音質=kualitas audio、テーマ=tema、同期=sinkronisasi
+  （同期済みの形容は tersinkron）、ムード=suasana
+  （表示ラベルは Santai・Fokus 等の具体名）、ジャンル=genre、
+  いいね=suka（解除は hapus suka）、登録（アーティスト）=
+  berlangganan（登録済みは sudah berlangganan、解除は berhenti
+  berlangganan）、クレジット=kredit、単語同期=tersinkron per kata
+  （行同期は tersinkron per baris、単語・音節同期は sinkronisasi
+  per kata/suku kata）、まとまり／コレクション=koleksi、
+  投票の高評価／低評価=suara positif／suara negatif
+  （スコアは skor）、ミックス／ラジオ=radio、
+  連携=hubungkan／terhubung（連携済みは terhubung）、
+  早期アクセス=akses awal、履歴=riwayat、
+  公開設定（フィールド名）=privasi、
+  非公開（プレイリスト）=pribadi（限定公開=tidak terdaftar、
+  公開=publik）、ログイン情報=kredensial masuk、
+  この曲=lagu ini、アイコン=ikon、動画=video、
+  端末=perangkat、画面=layar、シャッフル=acak、
+  リピート=ulangi、ホーム=beranda、明示的コンテンツ（E）=
+  lagu eksplisit。
+- 複数形は `other` のみ（インドネシア語に複数形カテゴリの区別は
+  ない）。名詞は件数によらず単数形のまま置き、重複形
+  （lagu-lagu等）は使わない。件数は全て数値を表示する。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う。再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒の略記は mnt・dtk とする。
+- 句読点はインドネシア語の慣習に従い、疑問符・コロンの前に
+  空白は入れない。引用は " " を使う。スラッシュは前後に空白を
+  入れる（URL・識別子・per kata/suku kata のような複合表記は例外）。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  beta 表記は原文どおり「beta」と置く。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -1335,3 +1404,29 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | hi | इतिहास |
 | playlistPrivacyPrivate | hi | निजी |
 | settingsCatFeedback | hi | फ़ीडबैक |
+| settingsCatLyrics | id | Lirik |
+| playerLyricsTranslation | id | Terjemahan lirik |
+| settingsLyricsSubtextSection | id | romanisasi |
+| menuAddToQueue | id | antrean |
+| searchFilterPlaylists | id | Playlist |
+| navLibrary | id | Perpustakaan |
+| commonDownload | id | Unduh |
+| settingsOfflineDownloadsSection | id | offline |
+| menuProviderSelection | id | Penyedia |
+| playerLyricsVoteUnavailable | id | suara |
+| settingsPlaybackSpeedTitle | id | Kecepatan pemutaran |
+| settingsLowPowerTitle | id | hemat baterai |
+| menuSleepTimer | id | Timer tidur |
+| settingsBackupSection | id | Cadangan |
+| accountSignOut | id | Keluar |
+| navSearch | id | Telusuri |
+| settingsTitle | id | Pengaturan |
+| accountTitle | id | Akun |
+| lyricsProviderDescUnison | id | Tersinkron per kata |
+| playerLyricsVoteUp | id | suara positif |
+| playerLyricsVoteDown | id | suara negatif |
+| menuDeleteDownloadedCollectionMessage | id | koleksi |
+| settingsUpdateEarly | id | Akses awal |
+| libraryHistoryTitle | id | Riwayat |
+| playlistPrivacyPrivate | id | Pribadi |
+| settingsCatFeedback | id | Masukan |
