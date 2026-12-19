@@ -451,7 +451,8 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   使わない。ただし個別の設定項目・調整を指す場合は réglage／réglages を
   使ってよい。例: Réglage général de la synchronisation、
   {count} réglage(s)、seul le réglage d’icône a été restauré）、
-  アカウント=compte、フィードバック=commentaires、
+  アカウント=compte、フィードバック=retours
+  （設定カテゴリ名は Retours。commentaires は使わない）、
   更新履歴=historique des modifications、音質=qualité audio、テーマ=thème、
   同期=synchronisation、ムード=ambiance
   （表示ラベルは Détente・Concentration 等の具体名）、ジャンル=genre、
@@ -464,7 +465,9 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   投票の高評価／低評価=vote positif／vote négatif
   （投票そのものは vote、動作ラベルは Donner un vote positif／négatif、
   スコアは score）、ミックス／ラジオ=radio（開始失敗も含め mix は
-  使わない）、連携=connexion（連携済みは connecté）、
+  使わない）、連携=connexion（連携済みは connecté。ただし
+  アカウント連携は associer／associé を使ってよい。例:
+  Associer le compte YouTube Music、Compte associé）、
   早期アクセス=accès anticipé、履歴=historique、
   非公開（プレイリスト）=privée（liste de lecture に性数一致。
   限定公開=non répertoriée、公開=publique）、
@@ -708,3 +711,4 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsUpdateEarly | fr | Accès anticipé |
 | libraryHistoryTitle | fr | Historique |
 | playlistPrivacyPrivate | fr | Privée |
+| settingsCatFeedback | fr | Retours |
