@@ -126,6 +126,26 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'de:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
   'de:versionLineText':
       'Kotone Version {version} (beta) はドイツ語でも同じ表記（beta は小文字で統一）',
+  'it:commonMenu': 'Menu はイタリア語でも同じ綴りの定訳',
+  'it:navHome': 'Home はイタリア語でも同じ綴りの定訳',
+  'it:accountTitle': 'Account はイタリア語でも同じ綴りの定訳',
+  'it:settingsCatFeedback': 'Feedback はイタリア語でも同じ綴りの定訳',
+  'it:settingsUpdateStandard': 'Standard はイタリア語でも同じ綴りの定訳',
+  'it:settingsUpdatePassword': 'Password はイタリア語でも同じ綴りの定訳',
+  'it:versionBuildLineText': 'Build はイタリア語でも同じ綴りの定訳',
+  'it:homeMoodRelax': 'Relax はイタリア語でも同じ綴りのムード名',
+  'it:librarySortAZ': '並び替えの範囲表記 A–Z はイタリア語でも同じ表記',
+  'it:librarySortZA': '並び替えの範囲表記 Z–A はイタリア語でも同じ表記',
+  'it:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'it:artistRadio': 'Radio はイタリア語でも同じ綴りの定訳',
+  'it:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'it:playerVolume': 'Volume はイタリア語でも同じ綴りの定訳',
+  'it:searchCategoryAnime': 'ジャンル名 Anime はイタリア語でも同じ表記',
+  'it:searchCategoryJRock': 'ジャンル名 J-Rock はイタリア語でも同じ表記',
+  'it:searchCategoryChillRelax': 'Chill / relax はイタリア語でも同じ綴りのジャンル名',
+  'it:searchCategoryVocaloid': 'ジャンル名 Vocaloid はイタリア語でも同じ表記',
+  'it:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'it:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい

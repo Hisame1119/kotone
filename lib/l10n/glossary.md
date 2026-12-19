@@ -584,6 +584,85 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   対格の必要な箇所は格を合わせる（deinen Benutzernamen）。
   beta 表記は小文字で統一する。
 
+### it（イタリア語）
+
+- 文体: 地域を特定しない標準イタリア語に固定し、二人称は tu に固定する
+  （Lei は使わない。依頼・案内は Incolla〜、Accedi〜、Inserisci〜、
+  Attendi〜等の tu の命令形、所有は tuo／tua／tuoi／tue）。複数への
+  呼びかけは避ける。説明文・通知・エラー文・確認文は簡潔な文にし、
+  破壊的操作は「Questa azione non può essere annullata」等で結果を
+  明示する。短いラベルは設定項目名・セクション名を名詞句
+  （Impostazioni dei testi、Velocità di riproduzione、Backup delle
+  impostazioni等）、ボタン・メニュー項目を tu の命令形
+  （Chiudi、Annulla、Salva、Elimina、Aggiungi alla coda等）で揃え、
+  状態表示は形容詞・名詞句にする。感嘆符は使わない。ラベルは文頭
+  大文字（sentence case）とし、固有名詞以外は単語ごとに大文字化
+  しない。アポストロフィはタイポグラフィ用（’）を使う。
+- 核用語の定訳: 歌詞=testi（カテゴリ・タブ名は Testi。単数の testo は
+  使わない）、対訳=traduzione dei testi（歌詞付属の翻訳行。文脈で
+  明らかな短いラベルでは traduzione。自動翻訳は traduzione
+  automatica、内蔵対訳は traduzione integrata）、
+  ローマ字=romanizzazione、読み仮名=lettura、音訳=traslitterazione、
+  キュー=coda（再生キューは coda di riproduzione、キューを閉じるは
+  意味に寄せて Svuota la coda）、プレイリスト=playlist
+  （複数も playlist。lista di riproduzione は使わない）、
+  アルバム=album（複数も album）、ライブラリ=libreria、
+  ダウンロード=download（名詞。複数も download、動詞は scaricare、
+  ダウンロード済みは scaricato／scaricata）、オフライン=offline
+  （オフラインダウンロードは download offline）、
+  スマートダウンロード=download intelligenti、
+  提供元=fornitore（歌詞提供元は fornitore dei testi）、
+  投票=votazione（動詞は votare、1票は voto）、
+  再生速度=velocità di riproduzione、
+  省電力モード=modalità di risparmio energetico、曲=brano
+  （複数は brani。canzone は使わない）、アーティスト=artista
+  （複数は artisti）、スリープタイマー=timer di spegnimento、
+  キャッシュ=cache、バックアップ=backup（エクスポートは esportare、
+  インポートは importare）、ログイン=accedi（名詞は accesso）、
+  ログアウト=esci、検索=ricerca（動詞・タブ名は Cerca）、
+  設定=impostazioni（個別の設定項目も impostazione／impostazioni）、
+  アカウント=account、フィードバック=feedback、
+  更新履歴=registro delle modifiche（リリースノートは note di
+  rilascio）、音質=qualità audio、テーマ=tema、
+  同期=sincronizzazione、ムード=atmosfera（表示ラベルは Relax・
+  Concentrazione 等の具体名）、ジャンル=genere、いいね=Mi piace
+  （解除は Rimuovi "Mi piace"）、登録（アーティスト）=iscriviti
+  （登録済みは Iscrizione attiva、解除は Annulla l’iscrizione）、
+  クレジット=crediti、単語同期=sincronizzazione parola per parola
+  （行同期は sincronizzazione per riga、単語・音節同期は
+  sincronizzazione parola/sillaba）、まとまり／コレクション=raccolta、
+  投票の高評価／低評価=voto positivo／voto negativo（動作ラベルは
+  Dai un voto positivo／negativo、スコアは punteggio）、
+  ミックス／ラジオ=radio（開始失敗も含め mix は使わない）、
+  連携=collegamento（連携済みは collegato。アカウント連携の動作は
+  collega／collegato）、早期アクセス=accesso anticipato、
+  履歴=cronologia、公開設定（フィールド名）=visibilità、
+  非公開（プレイリスト）=privata（playlist に性数一致。限定公開=
+  non in elenco、公開=pubblica）、ログイン情報=dati di accesso、
+  この曲=questo brano、アイコン=icona、動画=video、端末=dispositivo、
+  画面=schermo、シャッフル=riproduzione casuale、リピート=ripetizione
+  （動作ラベルは Ripeti）。区切りは「 · 」とする。
+- 複数形は one / many / other の3カテゴリを全て書く
+  （one は1だけに当たるため名詞・形容詞・動詞は単数形にする。
+  例: {count} brano／brani／brani。0は other に入る。many は
+  百万単位の数で、名詞の形は other と同じ複数形にする）。
+  件数は全カテゴリで数値を表示する。
+- 数字・日付・パーセントはロケール整形に従う
+  （パーセントは「100%」と空白を入れない）。再生時間の mm:ss は
+  ラテン数字・LTR固定（「数字・表記の決め」参照）。容量・
+  ビットレート・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。
+- 句読点はイタリア語の慣習に従い、疑問符・コロンの前に空白は
+  入れない（URL・時刻・識別子の中のコロンも同様）。引用は
+  二重引用符「" "」を使う。スラッシュは前後に空白を入れる
+  （URL・識別子・parola/sillaba のような複合表記は例外）。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  性数一致は名詞の性に合わせる（playlist は女性形で privata／
+  pubblica、brano は男性形、libreria・raccolta は女性形等）。
+  アーティスト等の性が定まらない対象や、まとまり名のように性が
+  定まらないプレースホルダは、性別を決めつけない言い回しにする。
+  beta 表記は小文字で統一する。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -829,3 +908,29 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | de | Verlauf |
 | playlistPrivacyPrivate | de | Privat |
 | settingsCatFeedback | de | Feedback |
+| settingsCatLyrics | it | Testi |
+| playerLyricsTranslation | it | Traduzione dei testi |
+| settingsLyricsSubtextSection | it | romanizzazione |
+| menuAddToQueue | it | coda |
+| searchFilterPlaylists | it | Playlist |
+| navLibrary | it | Libreria |
+| commonDownload | it | Scarica |
+| settingsOfflineDownloadsSection | it | offline |
+| menuProviderSelection | it | Fornitore |
+| playerLyricsVoteUnavailable | it | votazione |
+| settingsPlaybackSpeedTitle | it | Velocità di riproduzione |
+| settingsLowPowerTitle | it | risparmio energetico |
+| menuSleepTimer | it | Timer di spegnimento |
+| settingsBackupSection | it | Backup |
+| accountSignOut | it | Esci |
+| navSearch | it | Cerca |
+| settingsTitle | it | Impostazioni |
+| accountTitle | it | Account |
+| lyricsProviderDescUnison | it | Sincronizzazione parola per parola |
+| playerLyricsVoteUp | it | voto positivo |
+| playerLyricsVoteDown | it | voto negativo |
+| menuDeleteDownloadedCollectionMessage | it | raccolte |
+| settingsUpdateEarly | it | Accesso anticipato |
+| libraryHistoryTitle | it | Cronologia |
+| playlistPrivacyPrivate | it | Privata |
+| settingsCatFeedback | it | Feedback |
