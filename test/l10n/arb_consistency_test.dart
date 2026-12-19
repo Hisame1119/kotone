@@ -192,6 +192,15 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'id:playlistEditTitle': 'Edit playlist はインドネシア語でも同じ綴りの定訳',
   'id:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
   'id:settingsAccentViolet': 'Violet はインドネシア語でも同じ綴りの色名',
+  'th:librarySortAZ': '並び替えの範囲表記 A–Z はタイ語でも同じ表記',
+  'th:librarySortZA': '並び替えの範囲表記 Z–A はタイ語でも同じ表記',
+  'th:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'th:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'th:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はタイ語でも同じ表記',
+  'th:searchCategoryJRock': 'ジャンル名 J-Rock はタイ語でも同じ表記',
+  'th:searchCategoryVocaloid': 'ジャンル名 Vocaloid はタイ語でも同じ表記',
+  'th:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'th:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
@@ -222,6 +231,11 @@ const Map<String, String> _scriptAllowlist = {
   'hi:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はラテン文字のみが正当',
   'hi:searchCategoryJRock': 'ジャンル名 J-Rock はラテン文字のみが正当',
   'hi:searchCategoryVocaloid': 'ジャンル名 Vocaloid はラテン文字のみが正当',
+  'th:librarySortAZ': '並び替えの範囲表記 A–Z はラテン文字のみが正当',
+  'th:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
+  'th:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はラテン文字のみが正当',
+  'th:searchCategoryJRock': 'ジャンル名 J-Rock はラテン文字のみが正当',
+  'th:searchCategoryVocaloid': 'ジャンル名 Vocaloid はラテン文字のみが正当',
 };
 
 /// 訳さない固有名詞・技術用語（lib/l10n/glossary.md と同期させる）。

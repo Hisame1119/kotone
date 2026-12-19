@@ -38,7 +38,8 @@ enum AppLocaleOption {
   uk('uk', Locale('uk'), 'Українська'),
   ar('ar', Locale('ar'), 'العربية'),
   hi('hi', Locale('hi'), 'हिन्दी'),
-  id('id', Locale('id'), 'Bahasa Indonesia');
+  id('id', Locale('id'), 'Bahasa Indonesia'),
+  th('th', Locale('th'), 'ไทย');
 
   const AppLocaleOption(this.storageKey, this.locale, this.nativeLabel);
 
