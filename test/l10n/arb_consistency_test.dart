@@ -191,6 +191,7 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'id:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
   'id:playlistEditTitle': 'Edit playlist はインドネシア語でも同じ綴りの定訳',
   'id:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'id:settingsAccentViolet': 'Violet はインドネシア語でも同じ綴りの色名',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい

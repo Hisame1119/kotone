@@ -1055,6 +1055,32 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   進行中表示は原文どおり「...」または「…」を保持する。
   beta 表記は原文どおり「beta」と置く。
 
+- 通読レビュー反映（2026-12-19、全646キー、条件付き承認）:
+  必須8件を反映した（settingsGeneralFooter の berlaku mulai
+  peluncuran berikutnya、authPcLoginOpen の halaman masuk、
+  settingsLowPowerSubtitle の pendaran cahaya、
+  unisonVoteAcceptedDelayed の untuk akun baru, suara mungkin
+  perlu sedikit waktu agar tercermin、
+  downloadsDeleteSmartCollectionMessage 第2文の
+  Koleksi tersebut tidak akan diunduh lagi…、
+  settingsLyricsProviderOrderAllOff の hanya pilihan manual、
+  playerLyricsVoteUnavailable の Pemungutan suara hanya
+  tersedia untuk lirik Unison、homeMoreToExplore の
+  Jelajahi lainnya）。軽微指摘52キーも反映し、見送りは
+  settingsSmartLastRefreshedNever の1件（Diperbarui: の後ろに
+  埋め込まれるため Belum pernah のままが自然）。
+  表記統一として、セクション名・名詞句は文頭大文字
+  （sentence case）に揃える。Akses cepat は全キーでこの形とし
+  （Akses Cepat としない）、「&」の後ろも小文字に統一する
+  （Akun & pengaturan、Pemutaran & kualitas、
+  Lisensi & atribusi。他の「&」表記は既にこの形）。
+  アクセント色名は他色（Mawar・Zamrud・Samudra等）と揃えて
+  Kuning ambar・Violet とし、Violet は英語同一値許可リストへ
+  理由付きで追加した（id は計19件）。歌詞リクエストは
+  permintaan lirik（動詞は mengajukan permintaan lirik）、
+  モバイル設定は pengaturan aplikasi seluler Kotone、
+  ミックス開始失敗は radio に寄せる。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
