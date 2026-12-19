@@ -412,6 +412,84 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   曲・歌詞・ダウンロード済み等の形容詞も対象名詞に合わせる）。
   アーティスト等の性が定まらない対象は、性別を決めつけない言い回しにする。
 
+### fr（フランス語）
+
+- 文体: 地域を特定しない標準フランス語に固定し、二人称は tu に固定する
+  （vous は使わない。依頼・案内は Colle〜、Connecte-toi〜、Patiente〜、
+  Saisis〜等の tu の命令形、所有は ton／ta／tes）。複数への呼びかけは
+  避ける。説明文・通知・エラー文・確認文は簡潔な文にし、破壊的操作は
+  「Cette action est irréversible」等で結果を明示する。短いラベルは
+  設定項目名・セクション名を名詞句（Paramètres des paroles、
+  Vitesse de lecture、Sauvegarde des paramètres等）、ボタン・
+  メニュー項目を不定詞（Fermer、Annuler、Enregistrer、Supprimer、
+  Ajouter à la file d’attente等）で揃え、状態表示は形容詞・名詞句に
+  する。感嘆符は使わない。ラベルは文頭大文字（sentence case）とし、
+  固有名詞以外は単語ごとに大文字化しない。アポストロフィは
+  タイポグラフィ用（’）を使う。
+- 核用語の定訳: 歌詞=paroles（カテゴリ・タブ名は Paroles、単数扱いの
+  文脈でも複数形の paroles を使う）、対訳=traduction des paroles
+  （歌詞付属の翻訳行。自動翻訳は traduction automatique、
+  内蔵対訳は traduction intégrée）、ローマ字=romanisation、
+  読み仮名=lecture、音訳=translittération、キュー=file d’attente
+  （再生キューは file de lecture、キューを閉じるは意味に寄せて
+  Vider la file d’attente）、プレイリスト=liste de lecture
+  （複数は listes de lecture。playlist は使わない）、アルバム=album、
+  ライブラリ=bibliothèque、ダウンロード=téléchargement（名詞の複数は
+  téléchargements、動詞は télécharger、ダウンロード済みは
+  téléchargé／téléchargée）、オフライン=hors ligne
+  （オフラインダウンロードは téléchargements hors ligne）、
+  スマートダウンロード=téléchargements intelligents、
+  提供元=fournisseur（歌詞提供元は fournisseur de paroles）、
+  投票=vote（動詞は voter）、再生速度=vitesse de lecture、
+  省電力モード=mode d’économie d’énergie、曲=chanson（複数は chansons）、
+  アーティスト=artiste、スリープタイマー=minuteur de veille、
+  キャッシュ=cache、バックアップ=sauvegarde
+  （エクスポートは exporter、インポートは importer）、
+  ログイン=se connecter（名詞は connexion）、ログアウト=se déconnecter、
+  検索=recherche（動詞・タブ名は Rechercher）、
+  設定=paramètres（設定画面・アプリ全体の設定を指す場合。réglages は
+  使わない。ただし個別の設定項目・調整を指す場合は réglage／réglages を
+  使ってよい。例: Réglage général de la synchronisation、
+  {count} réglage(s)、seul le réglage d’icône a été restauré）、
+  アカウント=compte、フィードバック=commentaires、
+  更新履歴=historique des modifications、音質=qualité audio、テーマ=thème、
+  同期=synchronisation、ムード=ambiance
+  （表示ラベルは Détente・Concentration 等の具体名）、ジャンル=genre、
+  いいね=J’aime（解除は Retirer le « J’aime »）、
+  登録（アーティスト）=s’abonner
+  （登録済みは Abonnement actif、解除は se désabonner）、
+  クレジット=crédits、単語同期=synchronisation mot à mot
+  （行同期=synchronisation par ligne、単語・音節同期は
+  synchronisation mot/syllabe）、まとまり／コレクション=collection、
+  投票の高評価／低評価=vote positif／vote négatif
+  （投票そのものは vote、動作ラベルは Donner un vote positif／négatif、
+  スコアは score）、ミックス／ラジオ=radio（開始失敗も含め mix は
+  使わない）、連携=connexion（連携済みは connecté）、
+  早期アクセス=accès anticipé、履歴=historique、
+  非公開（プレイリスト）=privée（liste de lecture に性数一致。
+  限定公開=non répertoriée、公開=publique）、
+  ログイン情報=informations de connexion、この曲=cette chanson、
+  アイコン=icône、動画=vidéos、端末=appareil、画面=écran。
+- 複数形は one / many / other の3カテゴリを全て書く
+  （one は0と1の両方に当たるため名詞・形容詞・動詞は単数形にする。
+  例: {count} chanson／chansons／chansons。many は百万単位の数で、
+  名詞の形は other と同じ複数形にする）。件数は全カテゴリで数値を
+  表示する。
+- 数字・日付・パーセントはロケール整形に従う
+  （パーセントは「100 %」と細いノーブレークスペースを入れる）。
+  再生時間の mm:ss はラテン数字・LTR固定（「数字・表記の決め」参照）。
+  容量・ビットレート・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。
+- 句読点はフランス語の慣習に従い、疑問符・コロン・セミコロンの前と
+  引用符「« »」の内側には細いノーブレークスペース（U+202F）を入れる
+  （URL・時刻・識別子の中のコロンは例外）。区切りは「 · 」、
+  スラッシュは前後に空白を入れる（URL・識別子・mot/syllabe のような
+  複合表記は例外）。進行中表示は原文どおり「...」または「…」を保持する。
+  性数一致は名詞の性に合わせる（liste は女性形で privée／publique、
+  chanson・paroles・téléchargé 等の形容詞・分詞も対象名詞に合わせる）。
+  アーティスト等の性が定まらない対象や、まとまり名のように性が
+  定まらないプレースホルダは、性別を決めつけない言い回しにする。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -605,3 +683,28 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsUpdateEarly | pt | Acesso antecipado |
 | libraryHistoryTitle | pt | Histórico |
 | playlistPrivacyPrivate | pt | Privada |
+| settingsCatLyrics | fr | Paroles |
+| playerLyricsTranslation | fr | Traduction des paroles |
+| settingsLyricsSubtextSection | fr | romanisation |
+| menuAddToQueue | fr | file d’attente |
+| searchFilterPlaylists | fr | Listes de lecture |
+| navLibrary | fr | Bibliothèque |
+| commonDownload | fr | Télécharger |
+| settingsOfflineDownloadsSection | fr | hors ligne |
+| menuProviderSelection | fr | Fournisseur |
+| playerLyricsVoteUnavailable | fr | vote |
+| settingsPlaybackSpeedTitle | fr | Vitesse de lecture |
+| settingsLowPowerTitle | fr | économie d’énergie |
+| menuSleepTimer | fr | Minuteur de veille |
+| settingsBackupSection | fr | Sauvegarde |
+| accountSignOut | fr | Se déconnecter |
+| navSearch | fr | Rechercher |
+| settingsTitle | fr | Paramètres |
+| accountTitle | fr | Compte |
+| lyricsProviderDescUnison | fr | Synchronisation mot à mot |
+| playerLyricsVoteUp | fr | vote positif |
+| playerLyricsVoteDown | fr | vote négatif |
+| menuDeleteDownloadedCollectionMessage | fr | collections |
+| settingsUpdateEarly | fr | Accès anticipé |
+| libraryHistoryTitle | fr | Historique |
+| playlistPrivacyPrivate | fr | Privée |
