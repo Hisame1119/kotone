@@ -299,7 +299,11 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   キャッシュ=caché、バックアップ=copia de seguridad
   （エクスポートは exportar、インポートは importar）、
   ログイン=iniciar sesión、ログアウト=cerrar sesión、検索=buscar
-  （名詞は búsqueda）、設定=configuración（ajustes は使わない）、
+  （名詞は búsqueda）、設定=configuración（設定画面・アプリ全体の設定を指す場合。
+  ajustes は使わない。ただし個別の設定項目・調整を指す場合は
+  ajuste／ajustes を
+  使ってよい。例: Ajuste general de sincronización、{count} ajuste(s)、
+  solo se restauró el ajuste del ícono）、
   アカウント=cuenta、フィードバック=comentarios、
   更新履歴=registro de cambios、音質=calidad de audio、テーマ=tema、
   同期=sincronización、ムード=estado de ánimo
@@ -495,7 +499,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | navSearch | es | Buscar |
 | settingsTitle | es | Configuración |
 | accountTitle | es | Cuenta |
-| lyricsProviderDescUnison | es | sincronización palabra por palabra |
+| lyricsProviderDescUnison | es | Sincronización palabra por palabra |
 | playerLyricsVoteUp | es | Voto positivo |
 | playerLyricsVoteDown | es | Voto negativo |
 | menuDeleteDownloadedCollectionMessage | es | colecciones |
