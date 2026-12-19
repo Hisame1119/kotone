@@ -37,6 +37,7 @@ import '../providers/general_settings_provider.dart';
 import '../providers/keep_screen_on_provider.dart';
 import '../providers/playback_history_provider.dart';
 import '../providers/playback_speed_provider.dart';
+import '../providers/thermal_power_provider.dart';
 import '../widgets/app_icon_badge.dart';
 import '../widgets/playback_speed_sheet.dart';
 import 'sheet_route.dart';
@@ -1285,6 +1286,33 @@ class DisplaySettingsPage extends ConsumerWidget {
               subtitle: l10n.settingsLowPowerSubtitle,
               value: settings.lowPowerMode,
               onChanged: (_) => notifier.toggleLowPowerMode(),
+            ),
+            Consumer(
+              builder: (context, ref, _) {
+                final autoEnabled = ref.watch(autoLowPowerSettingProvider);
+                final autoActive = ref.watch(thermalAutoLowPowerProvider);
+                final powerState = ref.watch(devicePowerStateProvider);
+                // 充電・発熱のどちらか一方でも検知できなければ
+                // 自動省電力は働かない（API 28 以下・バッテリー不明等）。
+                final unsupported =
+                    powerState.charging == null ||
+                    powerState.thermalLevel == ThermalLevel.unknown;
+                return SettingsSwitchTile(
+                  key: const Key('settings_auto_low_power_switch'),
+                  title: l10n.settingsAutoLowPowerTitle,
+                  subtitle: autoActive
+                      ? l10n.settingsAutoLowPowerActiveSubtitle
+                      : unsupported
+                      ? l10n.settingsAutoLowPowerUnsupportedSubtitle
+                      : l10n.settingsAutoLowPowerSubtitle,
+                  value: autoEnabled,
+                  onChanged: (value) => unawaited(
+                    ref
+                        .read(autoLowPowerSettingProvider.notifier)
+                        .setEnabled(value),
+                  ),
+                );
+              },
             ),
             SettingsSwitchTile(
               key: const Key('settings_landscape_layout_switch'),

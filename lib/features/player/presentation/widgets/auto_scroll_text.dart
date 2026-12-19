@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 /// 1 行固定で、表示幅を超える場合だけ横に無限ロールするテキスト。
@@ -37,16 +39,79 @@ class AutoScrollText extends StatefulWidget {
 }
 
 class _AutoScrollTextState extends State<AutoScrollText>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+    with WidgetsBindingObserver {
+  /// スクロール更新間隔。40px/秒では約 30Hz で十分滑らかで、
+  /// 60/120Hz のフレーム描画を常時発生させない。
+  static const Duration _scrollInterval = Duration(milliseconds: 33);
 
-  /// 現在アニメーションに設定済みのスクロール距離（px）。0 は未設定・静止。
+  /// 先頭停止中はこのタイマーだけで待ち、フレーム描画を発生させない。
+  Timer? _pauseTimer;
+  Timer? _scrollTimer;
+
+  final ValueNotifier<double> _offsetNotifier = ValueNotifier<double>(0);
+
+  /// 現在設定済みのスクロール距離（px）。0 は未設定・静止。
   double _configuredDistance = 0;
+
+  /// アプリが前面にあるか。Timer はバックグラウンドでも発火し続けるため、
+  /// 前面でない間は止める（発熱対策）。
+  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(vsync: this);
+    WidgetsBinding.instance.addObserver(this);
+    _appResumed =
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+        AppLifecycleState.resumed;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed == _appResumed) return;
+    _appResumed = resumed;
+    if (!resumed) {
+      _stopAll();
+    } else if (_configuredDistance > 0) {
+      _offsetNotifier.value = 0;
+      _scheduleStartPause();
+    }
+  }
+
+  void _scheduleStartPause() {
+    _pauseTimer?.cancel();
+    if (!_appResumed || _configuredDistance <= 0) return;
+    _pauseTimer = Timer(AutoScrollText.startPause, () {
+      _pauseTimer = null;
+      if (!mounted || _configuredDistance <= 0) return;
+      _scrollTimer = Timer.periodic(_scrollInterval, (_) => _advance());
+    });
+  }
+
+  void _advance() {
+    final distance = _configuredDistance;
+    if (distance <= 0) return;
+    final step =
+        AutoScrollText.scrollSpeed * _scrollInterval.inMilliseconds / 1000;
+    final next = _offsetNotifier.value + step;
+    // 周期の終わり（複製位置で先頭と一致）に達したら 0 へ戻して
+    // 先頭停止に入る。1 ステップ手前で丸めても見た目は変わらない。
+    if (next >= distance - step) {
+      _scrollTimer?.cancel();
+      _scrollTimer = null;
+      _offsetNotifier.value = 0;
+      _scheduleStartPause();
+      return;
+    }
+    _offsetNotifier.value = next;
+  }
+
+  void _stopAll() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
   }
 
   @override
@@ -57,58 +122,44 @@ class _AutoScrollTextState extends State<AutoScrollText>
         oldWidget.lowPowerMode != widget.lowPowerMode) {
       // 曲変更などで内容が変わったら先頭位置からやり直す。
       _configuredDistance = 0;
-      _controller
-        ..stop()
-        ..value = 0;
+      _stopAll();
+      _offsetNotifier.value = 0;
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopAll();
+    _offsetNotifier.dispose();
     super.dispose();
   }
 
-  /// 測った距離に合わせてアニメーション周期を設定する（build 中には触らない）。
+  /// 測った距離に合わせて周期を設定する（build 中には触らない）。
+  bool _isConfiguredFor(double distance) =>
+      (distance - _configuredDistance).abs() < 0.5 &&
+      (distance <= 0 ||
+          !_appResumed ||
+          _pauseTimer != null ||
+          _scrollTimer != null);
+
   void _scheduleConfigure(double distance) {
-    if ((distance - _configuredDistance).abs() < 0.5 &&
-        (distance <= 0 || _controller.isAnimating)) {
+    if (_isConfiguredFor(distance)) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if ((distance - _configuredDistance).abs() < 0.5 &&
-          (distance <= 0 || _controller.isAnimating)) {
+      if (_isConfiguredFor(distance)) {
         return;
       }
       _configuredDistance = distance;
+      _stopAll();
+      _offsetNotifier.value = 0;
       if (distance <= 0) {
-        _controller
-          ..stop()
-          ..value = 0;
         return;
       }
-      final scrollMs = (distance / AutoScrollText.scrollSpeed * 1000).round();
-      _controller
-        ..duration =
-            AutoScrollText.startPause + Duration(milliseconds: scrollMs)
-        ..value = 0
-        ..repeat();
+      _scheduleStartPause();
     });
-  }
-
-  double _offsetAt(double t) {
-    final distance = _configuredDistance;
-    if (distance <= 0) return 0;
-    final scrollSeconds = distance / AutoScrollText.scrollSpeed;
-    final totalSeconds =
-        AutoScrollText.startPause.inMilliseconds / 1000 + scrollSeconds;
-    final elapsed = t * totalSeconds;
-    final startSeconds = AutoScrollText.startPause.inMilliseconds / 1000;
-    if (elapsed <= startSeconds) return 0;
-    final scrolled = (elapsed - startSeconds) * AutoScrollText.scrollSpeed;
-    // 周期（本文幅＋間隔）で割った余り。複製位置で 0 と見た目が一致する。
-    return scrolled % distance;
   }
 
   @override
@@ -155,10 +206,10 @@ class _AutoScrollTextState extends State<AutoScrollText>
               child: SizedBox(
                 width: constraints.maxWidth,
                 height: painter.height,
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, child) => Transform.translate(
-                    offset: Offset(-_offsetAt(_controller.value), 0),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _offsetNotifier,
+                  builder: (context, offset, child) => Transform.translate(
+                    offset: Offset(-offset, 0),
                     child: child,
                   ),
                   child: OverflowBox(

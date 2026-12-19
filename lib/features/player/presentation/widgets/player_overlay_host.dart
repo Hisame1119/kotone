@@ -14,6 +14,7 @@ import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../screens/full_screen_player_screen.dart';
 import 'mini_player.dart';
 
@@ -166,7 +167,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     final navCollapsed = isMainTabRoute
         ? tabNavCollapsed
         : (showsSubNav && _subNavCollapsed);
-    final lowPowerMode = settings.lowPowerMode;
+    final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final surface = context.kotoneTheme;
 
     if (currentTrack == null && _expandController.value > 0) {

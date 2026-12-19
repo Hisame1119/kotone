@@ -8,10 +8,10 @@ import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
-import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import 'scrub_seek.dart';
 
 /// ボトムナビゲーションバー上部に浮遊するグラスピル型ミニプレイヤー。
@@ -65,9 +65,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final durationMs = ref.watch(
       playerControllerProvider.select((s) => s.durationMs),
     );
-    final lowPowerMode = ref.watch(
-      lyricsSettingsProvider.select((s) => s.lowPowerMode),
-    );
+    final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final offlineArtworkUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => s.offlineArtworkUrlFor(track.videoId),

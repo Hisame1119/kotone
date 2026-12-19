@@ -1,11 +1,19 @@
 package io.github.hisame1119.ytm_lyrics
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
 import android.view.WindowManager
 import android.webkit.CookieManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
@@ -103,6 +111,109 @@ class MainActivity : AudioServiceActivity() {
         else -> result.notImplemented()
       }
     }
+
+    // 充電・発熱状態（自動省電力用）。thermalLevel は Dart 側の
+    // ThermalLevel コード（0=unknown, 1=nominal, 2=fair, 3=serious,
+    // 4=critical）に正規化して送る。
+    MethodChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/device_power",
+    ).setMethodCallHandler { call, result ->
+      if (call.method == "getState") {
+        result.success(devicePowerState())
+      } else {
+        result.notImplemented()
+      }
+    }
+    EventChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/device_power_events",
+    ).setStreamHandler(devicePowerStreamHandler)
+  }
+
+  private var powerEventSink: EventChannel.EventSink? = null
+  private var powerReceiver: BroadcastReceiver? = null
+  private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+
+  private val devicePowerStreamHandler = object : EventChannel.StreamHandler {
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+      powerEventSink = events
+      val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+          emitDevicePowerState()
+        }
+      }
+      powerReceiver = receiver
+      registerReceiver(
+        receiver,
+        IntentFilter().apply {
+          addAction(Intent.ACTION_POWER_CONNECTED)
+          addAction(Intent.ACTION_POWER_DISCONNECTED)
+          addAction(Intent.ACTION_BATTERY_CHANGED)
+        },
+      )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val powerManager = getSystemService(PowerManager::class.java)
+        val listener = PowerManager.OnThermalStatusChangedListener {
+          emitDevicePowerState()
+        }
+        thermalListener = listener
+        powerManager?.addThermalStatusListener(mainExecutor, listener)
+      }
+      emitDevicePowerState()
+    }
+
+    override fun onCancel(arguments: Any?) {
+      powerEventSink = null
+      powerReceiver?.let {
+        try {
+          unregisterReceiver(it)
+        } catch (_: IllegalArgumentException) {
+        }
+      }
+      powerReceiver = null
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        thermalListener?.let {
+          getSystemService(PowerManager::class.java)
+            ?.removeThermalStatusListener(it)
+        }
+      }
+      thermalListener = null
+    }
+  }
+
+  private fun emitDevicePowerState() {
+    val sink = powerEventSink ?: return
+    runOnUiThread { sink.success(devicePowerState()) }
+  }
+
+  private fun devicePowerState(): Map<String, Any?> {
+    val batteryIntent = registerReceiver(
+      null,
+      IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+    )
+    val plugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+    val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val charging = plugged != 0 ||
+      status == BatteryManager.BATTERY_STATUS_CHARGING ||
+      status == BatteryManager.BATTERY_STATUS_FULL
+    val thermalLevel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      when (getSystemService(PowerManager::class.java)?.currentThermalStatus) {
+        PowerManager.THERMAL_STATUS_NONE -> 1
+        PowerManager.THERMAL_STATUS_LIGHT,
+        PowerManager.THERMAL_STATUS_MODERATE -> 2
+        PowerManager.THERMAL_STATUS_SEVERE -> 3
+        PowerManager.THERMAL_STATUS_CRITICAL,
+        PowerManager.THERMAL_STATUS_EMERGENCY,
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> 4
+        else -> 0
+      }
+    } else {
+      // API 28 以下は thermal status を取得できないため unknown。
+      // Dart 側は自動省電力を働かせず常時対策のみになる。
+      0
+    }
+    return mapOf("charging" to charging, "thermalLevel" to thermalLevel)
   }
 
   private fun getCurrentIconName(): String? {
