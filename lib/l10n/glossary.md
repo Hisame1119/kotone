@@ -338,6 +338,79 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   曲・歌詞・ダウンロード済み等の形容詞も対象名詞に合わせる）。
   アーティスト等の性が定まらない対象は、性別を決めつけない言い回しにする。
 
+### pt（ポルトガル語）
+
+- 文体: ブラジル寄りの語彙・綴りを基本とし、pt-PT でも読める範囲に
+  収める（tela、baixar／download、configurações、salvar、excluir、
+  buscar、celular、arquivo、guia、inscrever-se、curtir 等のブラジル寄りの
+  語は使うが、ブラジルでしか通じない俗語・略語は使わない。端末は
+  dispositivo、PCはそのままPCとする）。二人称は você に固定し
+  （tu／o senhor／a senhora は使わない。依頼・案内は Cole〜、Faça login〜、
+  Aguarde〜、Insira〜等の você の命令形、所有は seu／sua）、
+  複数への呼びかけは避ける。説明文・通知・エラー文・確認文は簡潔な文にし、
+  破壊的操作は「Esta ação não pode ser desfeita」で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞、ボタン・メニュー項目を
+  不定詞（Fechar、Cancelar、Salvar、Excluir、Adicionar à fila等）で揃え、
+  状態表示は形容詞・名詞句にする。感嘆符は使わない。
+  ラベルは文頭大文字（sentence case）とし、固有名詞以外は
+  単語ごとに大文字化しない。
+- 核用語の定訳: 歌詞=letra（カテゴリ・タブ名は Letra、本文では
+  a letra／as letras）、対訳=tradução da letra
+  （歌詞付属の翻訳行。自動翻訳は tradução automática、
+  内蔵対訳は tradução incluída）、ローマ字=romanização、
+  読み仮名=leitura、音訳=transliteração、キュー=fila
+  （再生キューは fila de reprodução、キューを閉じるは意味に寄せて
+  Limpar a fila）、プレイリスト=lista de reprodução
+  （複数は listas de reprodução）、アルバム=álbum、
+  ライブラリ=biblioteca、ダウンロード=download（名詞の複数は downloads、
+  動詞は baixar、ダウンロード済みは baixado／baixada）、
+  オフライン=offline（オフラインダウンロードは downloads offline）、
+  スマートダウンロード=downloads inteligentes、
+  提供元=provedor（歌詞提供元は provedor de letras）、投票=votação
+  （動詞は votar）、再生速度=velocidade de reprodução、
+  省電力モード=modo de economia de energia、曲=música（複数は músicas）、
+  アーティスト=artista、スリープタイマー=temporizador de sono、
+  キャッシュ=cache、バックアップ=backup
+  （エクスポートは exportar、インポートは importar）、
+  ログイン=fazer login、ログアウト=sair、検索=buscar
+  （名詞は busca）、設定=configurações（設定画面・アプリ全体の設定を
+  指す場合。definições は使わない。ただし個別の設定項目・調整を指す場合は
+  ajuste／ajustes を使ってよい。例: Ajuste geral de sincronização、
+  {count} ajuste(s)、apenas o ajuste do ícone foi restaurado）、
+  アカウント=conta、フィードバック=feedback、
+  更新履歴=histórico de alterações、音質=qualidade de áudio、テーマ=tema、
+  同期=sincronização、ムード=humor
+  （表示ラベルは Relaxar・Foco 等の具体名）、ジャンル=gênero、
+  いいね=curtir（いいね済みは curtida）、登録（アーティスト）=inscrever-se
+  （登録済みは Inscrição ativa、解除は cancelar a inscrição）、
+  クレジット=créditos、単語同期=sincronização palavra por palavra
+  （行同期=sincronização por linha、単語・音節同期は
+  sincronização por palavra/sílaba）、まとまり／コレクション=coleção、
+  投票の高評価／低評価=voto positivo／voto negativo
+  （投票そのものは votação、スコアは pontuação）、
+  ミックス／ラジオ=rádio（開始失敗も含め mix は使わない）、
+  連携=conexão（連携済みは conectado）、早期アクセス=acesso antecipado、
+  履歴=histórico、非公開（プレイリスト）=privada
+  （lista de reprodução に性数一致。限定公開=não listada、公開=pública）、
+  ログイン情報=dados de login、この曲=esta música、
+  アイコン=ícone、動画=vídeos。
+- 複数形は one / many / other の3カテゴリを全て書く
+  （many は百万単位の数で、名詞の形は other と同じ複数形にする。
+  例: {count} música／músicas／músicas）。
+  件数は全カテゴリで数値を表示する。
+- 数字・日付・パーセントはロケール整形に従う
+  （パーセントは「100%」と空白を入れない）。再生時間の mm:ss は
+  ラテン数字・LTR固定（「数字・表記の決め」参照）。容量・
+  ビットレート・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。
+- 句読点はポルトガル語の慣習（疑問文は 〜? のみで囲まない）を使い、引用は
+  「“ ”」、区切りは「 · 」、スラッシュは前後に空白を入れる
+  （URL・識別子・palavra/sílaba のような複合表記は例外）。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  性数一致は名詞の性に合わせる（lista は女性形で privada／pública、
+  曲・歌詞・ダウンロード済み等の形容詞も対象名詞に合わせる）。
+  アーティスト等の性が定まらない対象は、性別を決めつけない言い回しにする。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -506,3 +579,28 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsUpdateEarly | es | Acceso anticipado |
 | libraryHistoryTitle | es | Historial |
 | playlistPrivacyPrivate | es | Privada |
+| settingsCatLyrics | pt | Letra |
+| playerLyricsTranslation | pt | Tradução da letra |
+| settingsLyricsSubtextSection | pt | romanização |
+| menuAddToQueue | pt | fila |
+| searchFilterPlaylists | pt | Listas de reprodução |
+| navLibrary | pt | Biblioteca |
+| commonDownload | pt | Baixar |
+| settingsOfflineDownloadsSection | pt | offline |
+| menuProviderSelection | pt | Provedor |
+| playerLyricsVoteUnavailable | pt | votação |
+| settingsPlaybackSpeedTitle | pt | Velocidade de reprodução |
+| settingsLowPowerTitle | pt | economia de energia |
+| menuSleepTimer | pt | Temporizador de sono |
+| settingsBackupSection | pt | Backup |
+| accountSignOut | pt | Sair |
+| navSearch | pt | Buscar |
+| settingsTitle | pt | Configurações |
+| accountTitle | pt | Conta |
+| lyricsProviderDescUnison | pt | Sincronização palavra por palavra |
+| playerLyricsVoteUp | pt | Voto positivo |
+| playerLyricsVoteDown | pt | Voto negativo |
+| menuDeleteDownloadedCollectionMessage | pt | coleções |
+| settingsUpdateEarly | pt | Acesso antecipado |
+| libraryHistoryTitle | pt | Histórico |
+| playlistPrivacyPrivate | pt | Privada |

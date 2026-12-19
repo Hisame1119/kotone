@@ -60,6 +60,22 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'es:searchCategoryVocaloid': 'ジャンル名 Vocaloid はスペイン語でも同じ表記',
   'es:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
   'es:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'pt:commonMenu': 'Menu はポルトガル語でも同じ綴りの定訳',
+  'pt:accountDownloads': 'Downloads はブラジル寄りのポルトガル語でも同じ綴りの定訳',
+  'pt:settingsCatFeedback': 'Feedback はブラジル寄りのポルトガル語でも同じ綴りの定訳',
+  'pt:settingsAudioQualityNormal': 'Normal はポルトガル語でも同じ綴りの定訳',
+  'pt:librarySortAZ': '並び替えの範囲表記 A–Z はポルトガル語でも同じ表記',
+  'pt:librarySortZA': '並び替えの範囲表記 Z–A はポルトガル語でも同じ表記',
+  'pt:libraryFilterDownloads': 'Downloads はブラジル寄りのポルトガル語でも同じ綴りの定訳',
+  'pt:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'pt:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'pt:playerVolume': 'Volume はポルトガル語でも同じ綴りの定訳',
+  'pt:lyricsSyncInstrumental': 'Instrumental はポルトガル語でも同じ綴りの定訳',
+  'pt:searchCategoryAnime': 'ジャンル名 Anime はポルトガル語でも同じ表記',
+  'pt:searchCategoryJRock': 'ジャンル名 J-Rock はポルトガル語でも同じ表記',
+  'pt:searchCategoryVocaloid': 'ジャンル名 Vocaloid はポルトガル語でも同じ表記',
+  'pt:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'pt:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
