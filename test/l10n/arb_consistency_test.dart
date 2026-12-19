@@ -164,6 +164,15 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'uk:searchCategoryVocaloid': 'ジャンル名 Vocaloid はウクライナ語でも同じ表記',
   'uk:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
   'uk:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'hi:librarySortAZ': '並び替えの範囲表記 A–Z はヒンディー語でも同じ表記',
+  'hi:librarySortZA': '並び替えの範囲表記 Z–A はヒンディー語でも同じ表記',
+  'hi:smartOfflineMixTitle': '固有名詞 Offline Mix は全ロケールで原文のまま',
+  'hi:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
+  'hi:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はヒンディー語でも同じ表記',
+  'hi:searchCategoryJRock': 'ジャンル名 J-Rock はヒンディー語でも同じ表記',
+  'hi:searchCategoryVocaloid': 'ジャンル名 Vocaloid はヒンディー語でも同じ表記',
+  'hi:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
+  'hi:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい
@@ -189,6 +198,11 @@ const Map<String, String> _scriptAllowlist = {
   'uk:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はラテン文字のみが正当',
   'uk:searchCategoryJRock': 'ジャンル名 J-Rock はラテン文字のみが正当',
   'uk:searchCategoryVocaloid': 'ジャンル名 Vocaloid はラテン文字のみが正当',
+  'hi:librarySortAZ': '並び替えの範囲表記 A–Z はラテン文字のみが正当',
+  'hi:librarySortZA': '並び替えの範囲表記 Z–A はラテン文字のみが正当',
+  'hi:settingsAppIconStyleAmbientK': 'スタイル名 Ambient K はラテン文字のみが正当',
+  'hi:searchCategoryJRock': 'ジャンル名 J-Rock はラテン文字のみが正当',
+  'hi:searchCategoryVocaloid': 'ジャンル名 Vocaloid はラテン文字のみが正当',
 };
 
 /// 訳さない固有名詞・技術用語（lib/l10n/glossary.md と同期させる）。
