@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -333,6 +334,7 @@ ProviderContainer _lyricsQueueContainer({
 }) {
   return ProviderContainer(
     overrides: [
+      onlineCheckerProvider.overrideWithValue(() async => true),
       offlineMediaStoreProvider.overrideWithValue(store),
       ytmInnerTubeClientProvider.overrideWithValue(_FakeDownloadYtmClient()),
       audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -491,6 +493,7 @@ void main() {
       final api = _FakeDownloadYtmClient()..streamDurationMs = 150500;
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -567,6 +570,7 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(backend),
@@ -696,6 +700,7 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -767,6 +772,7 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(backend),
@@ -848,6 +854,7 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           offlineMediaStoreProvider.overrideWithValue(store),
           ytmInnerTubeClientProvider.overrideWithValue(api),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -926,6 +933,7 @@ void main() {
 
         final container1 = ProviderContainer(
           overrides: [
+            onlineCheckerProvider.overrideWithValue(() async => true),
             offlineMediaStoreProvider.overrideWithValue(store),
             ytmInnerTubeClientProvider.overrideWithValue(api1),
             audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -986,6 +994,7 @@ void main() {
         final api2 = _FakeDownloadYtmClient();
         final container2 = ProviderContainer(
           overrides: [
+            onlineCheckerProvider.overrideWithValue(() async => true),
             offlineMediaStoreProvider.overrideWithValue(store),
             ytmInnerTubeClientProvider.overrideWithValue(api2),
             audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -1043,6 +1052,7 @@ void main() {
 
         final container1 = ProviderContainer(
           overrides: [
+            onlineCheckerProvider.overrideWithValue(() async => true),
             offlineMediaStoreProvider.overrideWithValue(store),
             ytmInnerTubeClientProvider.overrideWithValue(api),
             audioBackendProvider.overrideWithValue(MockAudioBackend()),
@@ -1090,6 +1100,7 @@ void main() {
         final fetchedIds = <String>[];
         final container2 = ProviderContainer(
           overrides: [
+            onlineCheckerProvider.overrideWithValue(() async => true),
             offlineMediaStoreProvider.overrideWithValue(store),
             ytmInnerTubeClientProvider.overrideWithValue(
               _FakeDownloadYtmClient(),
@@ -1175,6 +1186,7 @@ void main() {
 
       final container = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
           authControllerProvider.overrideWith(
             () => _TestAuth(
               YtmAuthState(

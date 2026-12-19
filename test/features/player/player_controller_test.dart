@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
@@ -33,6 +34,9 @@ class _FakeYtmApiClient implements YtmApiClient {
   final List<String> historyCalls = [];
   final List<({String cpn, double start, double end})> watchTimeCalls = [];
   final List<bool> allowPremiumCalls = [];
+
+  /// true なら履歴セッション開始が null（未ログイン相当）を返す。
+  bool historySessionNull = false;
 
   /// 自動再生（RDAMVM）の応答と呼び出し記録。
   List<YtmTrack> autoplayQueue = const [
@@ -134,6 +138,7 @@ class _FakeYtmApiClient implements YtmApiClient {
     CancelToken? cancelToken,
   }) async {
     historyCalls.add(videoId);
+    if (historySessionNull) return null;
     return YtmPlaybackHistorySession(
       cpn: 'cpn_$videoId',
       credentials: YtmAuthCredentials(
@@ -371,14 +376,46 @@ void main() {
   late ProviderContainer container;
   late InMemoryOfflineMediaStore offlineStore;
 
+  /// オンライン判定の差し替え（既定オンライン。実DNSへ依存させない）。
+  bool fakeOnline = true;
+  int onlineCheckCalls = 0;
+  Object? onlineCheckError;
+  Completer<bool>? onlineCheckCompleter;
+
+  Future<bool> fakeOnlineChecker() async {
+    onlineCheckCalls++;
+    final completer = onlineCheckCompleter;
+    if (completer != null) return completer.future;
+    final error = onlineCheckError;
+    if (error != null) throw error;
+    return fakeOnline;
+  }
+
+  Future<void> saveDownloaded(YtmTrack track) {
+    return offlineStore.saveTrack(
+      record: DownloadedTrackRecord(
+        track: track,
+        mimeType: 'audio/mp4',
+        audioSizeBytes: 4,
+        downloadedAt: DateTime.utc(2026),
+      ),
+      audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+    );
+  }
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     fakeApi = _FakeYtmApiClient();
     mockBackend = MockAudioBackend();
     fakeLyrics = _FakeLyricsProvider();
     offlineStore = InMemoryOfflineMediaStore();
+    fakeOnline = true;
+    onlineCheckCalls = 0;
+    onlineCheckError = null;
+    onlineCheckCompleter = null;
     container = ProviderContainer(
       overrides: [
+        onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
         ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
         audioBackendProvider.overrideWithValue(mockBackend),
         offlineMediaStoreProvider.overrideWithValue(offlineStore),
@@ -887,6 +924,7 @@ void main() {
       });
       final offContainer = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
           ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
           lyricsRepositoryProvider.overrideWithValue(
@@ -909,6 +947,325 @@ void main() {
       await container.read(playbackHistoryProvider.notifier).setEnabled(false);
       final controller = container.read(playerControllerProvider.notifier);
       await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('ダウンロード流用・オンラインなら記録し、区間も報告する', () async {
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 1);
+      expect(fakeApi.historyCalls, ['track_a']);
+
+      mockBackend.simulatePosition(20000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 0.0, end: 20.0),
+      ]);
+
+      // 再開しても二重記録しない
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+      expect(onlineCheckCalls, 1);
+    });
+
+    test('ダウンロード流用・オフラインなら記録しない', () async {
+      fakeOnline = false;
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 1);
+      expect(fakeApi.historyCalls, isEmpty);
+
+      mockBackend.simulatePosition(20000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
+
+      // 一時停止・再開でも再確認しない
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 1);
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('オンライン確認が例外・タイムアウトなら記録しない', () async {
+      await saveDownloaded(fakeApi.trackA);
+      await saveDownloaded(fakeApi.trackB);
+      final controller = container.read(playerControllerProvider.notifier);
+
+      onlineCheckError = StateError('dns failed');
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+
+      onlineCheckError = TimeoutException('dns timeout');
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+      expect(fakeApi.watchTimeCalls, isEmpty);
+    });
+
+    test('ストリーミング再生ではオンライン確認をしない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 0);
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('ダウンロード流用・記録オフなら確認も記録もしない', () async {
+      await saveDownloaded(fakeApi.trackA);
+      await container.read(playbackHistoryProvider.notifier).setEnabled(false);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 0);
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('セッション開始が null（未ログイン相当）なら区間報告しない', () async {
+      fakeApi.historySessionNull = true;
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(20000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
+    });
+
+    test('override URL では記録せずオンライン確認もしない', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        fakeApi.trackA,
+        fetchWatchNextContext: false,
+        overrideStreamUrl: 'file:///tmp/demo.m4a',
+      );
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 0);
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('オフライン見送り後にストリーミング回復したら記録する', () async {
+      fakeOnline = false;
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+
+      mockBackend.simulatePosition(10000);
+      mockBackend.simulateError('local file broken');
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+
+      // 回復後の区間は再開位置から報告される
+      mockBackend.simulatePosition(30000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, [
+        (cpn: 'cpn_track_a', start: 10.0, end: 30.0),
+      ]);
+
+      // 一時停止・再開を挟んでも二重記録しない
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('確認中にストリーミング回復し確認が false でも記録する', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 1);
+      expect(fakeApi.historyCalls, isEmpty);
+
+      mockBackend.simulatePosition(10000);
+      mockBackend.simulateError('local file broken');
+      await _flushMicrotasks();
+
+      onlineCheckCompleter!.complete(false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('確認中に記録オフ→オンへ戻しても古い試行は記録しない', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+
+      final settings = container.read(playbackHistoryProvider.notifier);
+      await settings.setEnabled(false);
+      await settings.setEnabled(true);
+      onlineCheckCompleter!.complete(true);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+
+      mockBackend.simulatePosition(20000);
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(fakeApi.watchTimeCalls, isEmpty);
+    });
+
+    test('確認中に曲送りしても旧曲・新曲とも1回ずつ記録する', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      await saveDownloaded(fakeApi.trackB);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 2);
+
+      onlineCheckCompleter!.complete(true);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a', 'track_b']);
+    });
+
+    test('オフライン見送り後にオンライン化してリピートしたら記録する', () async {
+      fakeOnline = false;
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+
+      controller.cycleRepeatMode();
+      controller.cycleRepeatMode();
+      fakeOnline = true;
+      mockBackend.simulatePosition(25000);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('確認中にリピートしても二重記録しない', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 1);
+
+      controller.cycleRepeatMode();
+      controller.cycleRepeatMode();
+      mockBackend.simulatePosition(25000);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+
+      // 旧試行の確認が true で返っても、記録は新しい再生の1回だけ
+      onlineCheckCompleter!.complete(true);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('保存値オフ・ダウンロード流用では確認も記録もしない', () async {
+      SharedPreferences.setMockInitialValues({
+        'record_playback_history_v1': false,
+      });
+      await saveDownloaded(fakeApi.trackA);
+      final offContainer = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(offContainer.dispose);
+      final controller = offContainer.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      expect(onlineCheckCalls, 0);
+      expect(fakeApi.historyCalls, isEmpty);
+    });
+
+    test('確認中に認証読み込みが完了しても記録する', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      final auth = _TestAuth(const YtmAuthState(isLoading: true));
+      final c = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+          authControllerProvider.overrideWith(() => auth),
+        ],
+      );
+      addTearDown(c.dispose);
+      final controller = c.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+
+      auth.set(_signedIn('s1'));
+      onlineCheckCompleter!.complete(true);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, ['track_a']);
+    });
+
+    test('確認中のログアウト・アカウント切替では記録しない', () async {
+      onlineCheckCompleter = Completer<bool>();
+      await saveDownloaded(fakeApi.trackA);
+      await saveDownloaded(fakeApi.trackB);
+      final auth = _TestAuth(_signedIn('s1'));
+      final c = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+          authControllerProvider.overrideWith(() => auth),
+        ],
+      );
+      addTearDown(c.dispose);
+      final controller = c.read(playerControllerProvider.notifier);
+
+      // ログアウト→同一アカウント再ログインでも古い試行は復活しない
+      await controller.playTrack(fakeApi.trackA, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      auth.set(const YtmAuthState());
+      auth.set(_signedIn('s1'));
+      onlineCheckCompleter!.complete(true);
+      await _flushMicrotasks();
+      expect(fakeApi.historyCalls, isEmpty);
+
+      // アカウント切替でも記録しない
+      onlineCheckCompleter = Completer<bool>();
+      await controller.playTrack(fakeApi.trackB, fetchWatchNextContext: false);
+      await _flushMicrotasks();
+      auth.set(_signedIn('s2'));
+      onlineCheckCompleter!.complete(true);
       await _flushMicrotasks();
       expect(fakeApi.historyCalls, isEmpty);
     });
@@ -950,6 +1307,8 @@ void main() {
       await _flushMicrotasks();
 
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
+      // ストリーミング起点の回復では履歴を二重記録しない。
+      expect(fakeApi.historyCalls, ['track_a']);
       // 回復時の再解決は Premium 経路を使わない（匿名のみ）。
       expect(fakeApi.allowPremiumCalls, [true, false]);
       expect(mockBackend.lastLoadedUrl, contains('attempt=2'));
@@ -1069,6 +1428,7 @@ void main() {
     final homeMockBackend = MockAudioBackend();
     final homeContainer = ProviderContainer(
       overrides: [
+        onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
         ytmInnerTubeClientProvider.overrideWithValue(homeFakeApi),
         audioBackendProvider.overrideWithValue(homeMockBackend),
         lyricsRepositoryProvider.overrideWithValue(
@@ -1118,6 +1478,7 @@ void main() {
       final hlsMockBackend = MockAudioBackend();
       final hlsContainer = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
           ytmInnerTubeClientProvider.overrideWithValue(hlsApi),
           audioBackendProvider.overrideWithValue(hlsMockBackend),
           lyricsRepositoryProvider.overrideWithValue(
@@ -1159,6 +1520,7 @@ void main() {
     final bilingualProvider = _BilingualLyricsProvider();
     final spyContainer = ProviderContainer(
       overrides: [
+        onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
         ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
         audioBackendProvider.overrideWithValue(MockAudioBackend()),
         lyricsRepositoryProvider.overrideWithValue(
@@ -1547,6 +1909,7 @@ void main() {
       auth = _TestAuth(initial);
       final c = ProviderContainer(
         overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
           ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
           audioBackendProvider.overrideWithValue(MockAudioBackend()),
           lyricsRepositoryProvider.overrideWithValue(
