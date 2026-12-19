@@ -29,6 +29,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _FakeDownloadYtmClient implements YtmApiClient {
   int resolveStreamCalls = 0;
   bool returnHlsWithFallback = false;
+  int? streamDurationMs;
   List<YtmTrack> likedSongs = const [];
   List<YtmTrack> playbackHistory = const [];
   List<YtmShelf> libraryShelves = const [];
@@ -201,6 +202,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
       mimeType: 'audio/mp4; codecs="mp4a.40.2"',
       bitrate: 128000,
       durationSeconds: 200,
+      durationMs: streamDurationMs,
     );
   }
 }
@@ -484,6 +486,78 @@ void main() {
   });
 
   group('DownloadController & offline playback', () {
+    test('保存時は一覧メタデータ秒数よりストリーム長を記録する', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _FakeDownloadYtmClient()..streamDurationMs = 150500;
+      final container = ProviderContainer(
+        overrides: [
+          offlineMediaStoreProvider.overrideWithValue(store),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(
+              providers: [_CountingLyricsProvider()],
+              missCacheTtl: Duration.zero,
+            ),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpTranslationService(),
+          ),
+          downloadBytesFetcherProvider.overrideWithValue((
+            String url, {
+            Map<String, String> headers = const {},
+            CancelToken? cancelToken,
+            void Function(int received, int total)? onReceiveProgress,
+          }) async {
+            return (
+              bytes: Uint8List.fromList(List<int>.filled(1024, 7)),
+              contentType: 'audio/mp4',
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      const track = YtmTrack(
+        videoId: 'dl_dur',
+        title: 'Duration Song',
+        artist: 'Haru',
+        durationSeconds: 180,
+      );
+      await container
+          .read(downloadControllerProvider.notifier)
+          .downloadTrack(track);
+      await _waitFor(
+        () => container.read(downloadControllerProvider).isDownloaded('dl_dur'),
+        label: 'downloaded',
+      );
+
+      final record = await store.getRecord('dl_dur');
+      expect(record?.durationMs, 150500);
+      expect(record?.track.durationSeconds, 151);
+    });
+
+    test('記録の durationMs は JSON 往復し、旧記録では null になる', () {
+      const track = YtmTrack(
+        videoId: 'dl_json',
+        title: 'Json Song',
+        artist: 'Haru',
+        durationSeconds: 151,
+      );
+      final record = DownloadedTrackRecord(
+        track: track,
+        mimeType: 'audio/mp4',
+        audioSizeBytes: 10,
+        durationMs: 150500,
+        downloadedAt: DateTime.utc(2026),
+      );
+      final restored = DownloadedTrackRecord.fromJson(record.toJson());
+      expect(restored.durationMs, 150500);
+
+      final legacyJson = record.toJson()..remove('durationMs');
+      expect(DownloadedTrackRecord.fromJson(legacyJson).durationMs, isNull);
+    });
+
     test('downloads track with audio/artwork/lyrics, plays offline without network, preserves HTTP artworkUrl, and supports batch/clear', () async {
       final store = InMemoryOfflineMediaStore();
       final api = _FakeDownloadYtmClient()..returnHlsWithFallback = true;

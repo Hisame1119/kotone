@@ -12,8 +12,12 @@ import 'audio_backend.dart';
 
 /// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
 ///
-/// Direct HTTP(S) MP4/AAC ストリームは iOS AVPlayer でシーク精度と総再生時間を安定させるため
+/// Direct HTTP(S) MP4/AAC ストリームとダウンロード済みローカルファイルは、
+/// iOS AVPlayer でシーク精度と総再生時間を安定させるため
 /// [DarwinAssetOptions.preferPreciseDurationAndTiming] 付き [ProgressiveAudioSource] を使用する。
+/// ローカルファイル（断片化 MP4 をそのまま保存したもの）でこれが無いと、
+/// コンテナの長さ情報が実音声より長く報告され、シークバーが曲の長さと
+/// 同期しないまま実音声だけ先に終わって止まることがある。
 @visibleForTesting
 UriAudioSource buildNativeAudioSource(
   String url, {
@@ -22,6 +26,7 @@ UriAudioSource buildNativeAudioSource(
   final uri = Uri.parse(url);
   final effectiveHeaders = headers.isEmpty ? null : headers;
   final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
+  final isLocalFile = uri.scheme == 'file';
   final lowerPath = uri.path.toLowerCase();
   final lowerFrag = uri.fragment.toLowerCase();
   final isManifest =
@@ -29,7 +34,7 @@ UriAudioSource buildNativeAudioSource(
       lowerFrag.endsWith('.m3u8') ||
       lowerPath.endsWith('.mpd') ||
       lowerFrag.endsWith('.mpd');
-  if (isHttp && !isManifest) {
+  if ((isHttp || isLocalFile) && !isManifest) {
     return ProgressiveAudioSource(
       uri,
       headers: effectiveHeaders,

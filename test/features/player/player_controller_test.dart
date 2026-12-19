@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
@@ -365,16 +369,19 @@ void main() {
   late MockAudioBackend mockBackend;
   late _FakeLyricsProvider fakeLyrics;
   late ProviderContainer container;
+  late InMemoryOfflineMediaStore offlineStore;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     fakeApi = _FakeYtmApiClient();
     mockBackend = MockAudioBackend();
     fakeLyrics = _FakeLyricsProvider();
+    offlineStore = InMemoryOfflineMediaStore();
     container = ProviderContainer(
       overrides: [
         ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
         audioBackendProvider.overrideWithValue(mockBackend),
+        offlineMediaStoreProvider.overrideWithValue(offlineStore),
         lyricsRepositoryProvider.overrideWithValue(
           LyricsRepository(providers: [fakeLyrics]),
         ),
@@ -1911,6 +1918,99 @@ void main() {
         container.read(playerControllerProvider).currentTrack?.videoId,
         'track_a',
       );
+    });
+
+    test('ダウンロード済み曲が曲長より手前で止まり続けたら次の曲へ進む', () async {
+      // 実音声がコンテナ／メタデータの長さより短く終わり、終了の合図も
+      // 来ない状態（シークバー途中で止まる）を再現する。
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: fakeApi.trackA,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+
+      // 曲長 180 秒の途中（60 秒）で位置が止まったままにする
+      mockBackend.simulatePosition(60000);
+      await _flushMicrotasks();
+
+      await waitTicks(300);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('オフライン再生では記録の曲長をキュー側メタデータより優先する', () async {
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: fakeApi.trackA,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          durationMs: 150500,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      // キュー側 trackA は 180 秒。記録の 150.5 秒が曲長になること。
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      // バックエンド報告は秒丸めのため 500ms 以内の誤差を許容する。
+      // キュー側 180 秒ではなく記録側の長さになっていることが要点。
+      expect(
+        container.read(playerControllerProvider).durationMs,
+        closeTo(150500, 500),
+      );
+    });
+
+    test('完了イベントが来なくても completed 状態で次の曲へ進む', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      mockBackend.simulateStateOnly(PlayerPlaybackStatus.completed);
+      await _flushMicrotasks();
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('1曲リピートでは完了の状態とイベントが重なっても再開は1回だけ', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.cycleRepeatMode(); // all
+      controller.cycleRepeatMode(); // one
+      final playCallsBefore = mockBackend.playCallCount;
+
+      // ネイティブと同じく completed 状態 → 完了イベントの順で届く
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      await waitTicks(60);
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+      expect(mockBackend.currentPositionMs, 0);
+      expect(mockBackend.playCallCount, playCallsBefore + 1);
     });
 
     test('完了イベントと見張りが重なっても二重に曲送りしない', () async {
