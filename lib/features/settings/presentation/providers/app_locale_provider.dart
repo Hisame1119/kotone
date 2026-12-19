@@ -34,6 +34,7 @@ enum AppLocaleOption {
   fr('fr', Locale('fr'), 'Français'),
   de('de', Locale('de'), 'Deutsch'),
   it('it', Locale('it'), 'Italiano'),
+  ru('ru', Locale('ru'), 'Русский'),
   ar('ar', Locale('ar'), 'العربية');
 
   const AppLocaleOption(this.storageKey, this.locale, this.nativeLabel);
