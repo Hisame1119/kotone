@@ -97,6 +97,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 見張りで終了とみなすまでの、終わり際で止まっている時間（秒）。
   static const int _endWatchStallSeconds = 2;
 
+  /// ダウンロード済み曲が曲長より手前で止まったとみなすまでの時間（秒）。
+  /// シーク直後の読み込みと誤認しないよう、終わり際より長めに取る。
+  static const int _offlineStallSeconds = 4;
+
   /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め・実音声長差も含めて拾う。
   static const int _endWatchMarginMs = 3000;
 
@@ -298,6 +302,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: isError ? backendState.errorMessage : null,
         clearErrorMessage: !isError,
       );
+
+      // 完了イベントを取りこぼしても、状態が completed なら終了として扱う。
+      // 次曲の読み込み中・再生開始前に届く前曲分の completed は捨てる
+      // （完了イベント側と同じガード。二重処理は世代ガードで防ぐ）。
+      if (backendState.status == PlayerPlaybackStatus.completed &&
+          !_awaitingInitialPlayback &&
+          state.currentTrack != null) {
+        _onTrackCompleted(source: 'state');
+      }
 
       if (isError &&
           !_recoveringStream &&
@@ -835,6 +848,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (state.queue.isEmpty) return;
 
     if (fromCompletion && state.repeatMode == PlayerRepeatMode.one) {
+      // seekToMs が終了処理済み世代を戻すため、直後に届く完了イベント／
+      // completed 状態の再発行で二重に再開しないよう、再生開始確認中にする
+      // （playing 状態で解除される）。
+      _awaitingInitialPlayback = true;
       _restartHistoryForReplay();
       await seekToMs(0);
       await _backend.play();
@@ -1981,17 +1998,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final stalled =
         _endWatchLastPositionMs >= 0 && pos - _endWatchLastPositionMs < 200;
     _endWatchLastPositionMs = pos;
-    if (nearEnd && stalled) {
+    // ダウンロード済み曲はローカルファイル再生でバッファ待ちが起きないため、
+    // 曲長より手前で位置が止まり続けるのは、実音声がコンテナ／メタデータの
+    // 長さより短く終わって終了の合図も来ていない状態とみなす。
+    // ストリーミングは通信待ちと区別できないため従来どおり終わり際のみ。
+    final offlineStalledMidTrack =
+        _isPlayingOfflineTrack && pos > 0 && !nearEnd;
+    if ((nearEnd || offlineStalledMidTrack) && stalled) {
       _endWatchStallTicks++;
     } else {
       _endWatchStallTicks = 0;
     }
-    if (_endWatchStallTicks >= _endWatchStallSeconds) {
+    final stallThreshold = nearEnd
+        ? _endWatchStallSeconds
+        : _offlineStallSeconds;
+    if (_endWatchStallTicks >= stallThreshold) {
       DeviceLog.write(
         'player',
-        'end stall detected status=${state.status.name} remainingMs=${duration - pos}',
+        'end stall detected status=${state.status.name} remainingMs=${duration - pos} offline=$_isPlayingOfflineTrack',
       );
-      _onTrackCompleted(source: 'watch');
+      _onTrackCompleted(source: nearEnd ? 'watch' : 'watch-offline-stall');
     }
   }
 
