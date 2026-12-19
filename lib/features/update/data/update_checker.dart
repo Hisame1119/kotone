@@ -308,9 +308,15 @@ class UpdateChecker {
   }
 
   /// 記録済みビルド番号を読む。型破損した記録は削除して null（初回扱い）。
+  /// 0 以下の値も破損として同じく削除し、null に倒す。
   static int? _readBuild(SharedPreferences prefs, String key) {
     try {
-      return prefs.getInt(key);
+      final value = prefs.getInt(key);
+      if (value != null && value <= 0) {
+        unawaited(prefs.remove(key));
+        return null;
+      }
+      return value;
     } catch (_) {
       unawaited(prefs.remove(key));
       return null;

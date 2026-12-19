@@ -1,8 +1,27 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
+
+class _FakeCredentialStore implements UpdateCredentialStore {
+  UpdateCredential? credential;
+
+  @override
+  Future<UpdateCredential?> load() async => credential;
+
+  @override
+  Future<void> save(UpdateCredential value) async {
+    credential = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    credential = null;
+  }
+}
 
 void main() {
   group('LatestVersion.tryParse', () {
@@ -137,6 +156,48 @@ void main() {
       await checker.recordDismissed(39);
       final result = await checker.check(currentBuildNumber: 38);
       expect(result, isNull);
+    });
+
+    test('通常の確認成功で安定版ビルド番号の記録を更新する', () async {
+      SharedPreferences.setMockInitialValues({stableBuildKey: 37});
+      await checkerReturning(latest39).check(currentBuildNumber: 38);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), 39);
+    });
+
+    test('早期版の確認では安定版ビルド番号の記録を書かない', () async {
+      // 早期版の最新ビルドを安定版記録へ書くと、未昇格ビルドを
+      // 安定版と誤判定するため、記録は既存値のままにする。
+      SharedPreferences.setMockInitialValues({
+        updateChannelKey: UpdateChannel.early.name,
+        stableBuildKey: 37,
+      });
+      final credentialStore = _FakeCredentialStore()
+        ..credential = const UpdateCredential(
+          username: 'user',
+          password: 'pass',
+        );
+      final checker = UpdateChecker(
+        dio: Dio(),
+        fetcher: (_, _) async => latest39,
+        channelStore: UpdateChannelStore(credentialStore: credentialStore),
+      );
+      final result = await checker.check(currentBuildNumber: 38);
+      expect(result?.channel, UpdateChannel.early);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), 37);
+    });
+
+    test('安定版記録が0以下なら破損として null に倒して削除する', () async {
+      SharedPreferences.setMockInitialValues({stableBuildKey: 0});
+      final checker = checkerReturning(null);
+      expect(await checker.loadCachedStableBuildNumber(), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), isNull);
+
+      SharedPreferences.setMockInitialValues({stableBuildKey: -1});
+      expect(await checker.loadCachedStableBuildNumber(), isNull);
+      expect(prefs.getInt(stableBuildKey), isNull);
     });
 
     test('記録の型が壊れていたら削除して通常判定に戻る', () async {
@@ -434,6 +495,15 @@ void main() {
           embedded: BuildChannel.unknown,
           currentBuildNumber: 170,
           stableBuildNumber: null,
+        ),
+        BuildChannel.unknown,
+      );
+      // 0 以下の記録値は破損として不明に倒す。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: 0,
         ),
         BuildChannel.unknown,
       );

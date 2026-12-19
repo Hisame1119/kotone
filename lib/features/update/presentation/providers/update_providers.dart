@@ -65,7 +65,8 @@ final embeddedBuildChannelProvider = Provider<BuildChannel>((ref) {
 ///
 /// 埋め込み種別が確定していればそれを使い、不明な場合は記録済みの
 /// 安定版ビルド番号と自ビルド番号を照合する。記録は起動時の更新確認で
-/// 更新されるため、設定を開いた時点で最新の照合結果になる。
+/// 更新され、更新完了時にホストがこのプロバイダを無効化するため、
+/// 取得前に古い記録で判定済みでも取得完了後に再判定される。
 /// 判定できない場合は [BuildChannel.unknown]（通常表記）。
 final installedBuildChannelProvider = FutureProvider<BuildChannel>((ref) async {
   final embedded = ref.watch(embeddedBuildChannelProvider);

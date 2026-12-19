@@ -92,6 +92,9 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         changelog = fetched[0] as ChangelogFeed?;
         final stableBuild = fetched[1] as int?;
         stableFetched = true;
+        // 記録が更新されたので、取得前に古い記録で判定済みの
+        // バージョン行も再判定させる（再起動まで誤表示が残らないように）。
+        if (mounted) ref.invalidate(installedBuildChannelProvider);
         changelogFetched = true;
         final installedChannel = resolveInstalledBuildChannel(
           embedded: ref.read(embeddedBuildChannelProvider),
@@ -135,6 +138,9 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         if (!stableFetched) checker.fetchStableBuildNumber(),
       ]);
       final latest = checked[0] as LatestVersion?;
+      // 通常の確認・安定版取得のどちらでも記録が更新され得るため、
+      // 取得前に古い記録で判定済みのバージョン行を再判定させる。
+      if (mounted) ref.invalidate(installedBuildChannelProvider);
       if (latest == null) return;
       if (!changelogFetched || changelog == null) {
         changelog = await checker.fetchChangelog();

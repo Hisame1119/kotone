@@ -84,7 +84,10 @@ BuildChannel resolveInstalledBuildChannel({
   required int? stableBuildNumber,
 }) {
   if (embedded != BuildChannel.unknown) return embedded;
-  if (currentBuildNumber == null || stableBuildNumber == null) {
+  if (currentBuildNumber == null ||
+      stableBuildNumber == null ||
+      currentBuildNumber <= 0 ||
+      stableBuildNumber <= 0) {
     return BuildChannel.unknown;
   }
   if (currentBuildNumber > stableBuildNumber) return BuildChannel.early;
