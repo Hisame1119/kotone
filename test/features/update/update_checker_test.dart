@@ -372,6 +372,93 @@ void main() {
     });
   });
 
+  group('インストール済みビルドの素性判定', () {
+    test('埋め込み種別は stable / early だけ確定し、他は不明に倒す', () {
+      expect(parseEmbeddedBuildChannel('stable'), BuildChannel.stable);
+      expect(parseEmbeddedBuildChannel('early'), BuildChannel.early);
+      expect(parseEmbeddedBuildChannel('nightly'), BuildChannel.early);
+      expect(parseEmbeddedBuildChannel(''), BuildChannel.unknown);
+      expect(parseEmbeddedBuildChannel('dev'), BuildChannel.unknown);
+    });
+
+    test('埋め込みが確定していれば照合より優先する', () {
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.stable,
+          currentBuildNumber: 170,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.stable,
+      );
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.early,
+          currentBuildNumber: 163,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.early,
+      );
+    });
+
+    test('不明な場合は安定版ビルド番号との照合で判定する', () {
+      // 安定版より新しい＝未昇格の早期版。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.early,
+      );
+      // 安定版と同一＝安定版そのもの。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 163,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.stable,
+      );
+      // 安定版より古い旧ビルドは判定できない。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 160,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.unknown,
+      );
+      // 安定版情報が無い（オフライン等）場合は不明。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: null,
+        ),
+        BuildChannel.unknown,
+      );
+    });
+
+    test('表示は早期版だけ -nightly を付け、安定版・不明は通常表記', () {
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.early),
+        '0.2.2-nightly',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.stable),
+        '0.2.2',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.unknown),
+        '0.2.2',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2-nightly', BuildChannel.early),
+        '0.2.2-nightly',
+      );
+    });
+  });
+
   group('selectReleaseNotesForUpdate', () {
     const feed = ChangelogFeed(
       format: 2,

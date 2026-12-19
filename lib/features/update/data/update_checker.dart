@@ -39,6 +39,12 @@ const String earlyDismissedBuildKey = 'update_dismissed_build_early';
 /// 既存ユーザーの記録を引き継ぐため、従来のキー名をそのまま使う。
 const String lastSeenBuildKey = 'update_last_seen_build';
 
+/// 最後に確認できた安定版のビルド番号を記録するキー。
+///
+/// インストール済みビルドの素性判定（安定版より新しければ早期版）に
+/// 使う。起動時の更新確認で更新し、設定のバージョン行はこの記録で判定する。
+const String stableBuildKey = 'update_stable_build';
+
 /// 旧版で受け取り方「早め」用に分けていた前回起動ビルドのキー。
 ///
 /// 前回起動ビルドの記録は受け取り方に関係なく共通（[lastSeenBuildKey]）
@@ -120,6 +126,38 @@ class UpdateChecker {
     }
   }
 
+  /// 公開中の安定版ビルド番号を取得し、記録して返す。
+  ///
+  /// 受け取り方によらず通常の `version.json`（認証なし）を見る。
+  /// 取得できなければ null（判定は不明＝通常表記に倒す）。
+  Future<int?> fetchStableBuildNumber() async {
+    try {
+      final latest = await _fetcher(UpdateChannel.standard, null);
+      if (latest == null) return null;
+      await _cacheStableBuildNumber(latest.buildNumber);
+      return latest.buildNumber;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 記録済みの安定版ビルド番号。無ければ null。
+  Future<int?> loadCachedStableBuildNumber() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return _readBuild(prefs, stableBuildKey);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _cacheStableBuildNumber(int buildNumber) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(stableBuildKey, buildNumber);
+    } catch (_) {}
+  }
+
   static Future<LatestVersion?> _fetch(
     Dio dio,
     UpdateChannel channel,
@@ -187,6 +225,9 @@ class UpdateChecker {
       return null;
     }
     if (latest == null) return null;
+    if (channel == UpdateChannel.standard) {
+      await _cacheStableBuildNumber(latest.buildNumber);
+    }
     final effectiveLatest = latest.copyWith(channel: channel);
     final key = dismissedBuildKeyFor(channel);
     int? dismissed;

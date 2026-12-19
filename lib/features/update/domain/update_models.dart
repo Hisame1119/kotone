@@ -29,6 +29,77 @@ String displayVersionForChannel(String version, UpdateChannel channel) {
   return '$version-nightly';
 }
 
+/// インストール済みビルド自体の素性。
+///
+/// 受け取り方設定（[UpdateChannel]）は「次にどう受け取るか」の希望で
+/// あって、入っているビルドの素性ではないため、表示の判定には使わない。
+/// 配布は同一バイナリが dev / nightly / stable へ流れる形（stable 昇格は
+/// dev バイナリのバイト同一コピー）のため、ビルド時点では配布先が
+/// 確定しない。判定は [resolveInstalledBuildChannel] のとおり、
+/// 埋め込み種別と安定版ビルド番号との照合で行い、判定できない場合は
+/// [unknown]（通常表記）に倒して誤表示を避ける。
+enum BuildChannel {
+  /// 安定版として公開されているビルド。
+  stable,
+
+  /// まだ安定版として公開されていない早期版ビルド。
+  early,
+
+  /// 判定できない（通常表記にする）。
+  unknown,
+}
+
+/// ビルドへ埋め込まれた種別（CI の `--dart-define=KOTONE_BUILD_CHANNEL=`）。
+///
+/// 配布先が確定しているビルド（タグビルド＝安定版）だけに埋め込む。
+/// main ビルド・手動ビルドは未指定で、[BuildChannel.unknown] になる。
+const String embeddedBuildChannelValue = String.fromEnvironment(
+  'KOTONE_BUILD_CHANNEL',
+);
+
+/// 埋め込み文字列を [BuildChannel] へ解釈する。未知の値は不明に倒す。
+BuildChannel parseEmbeddedBuildChannel(String value) {
+  switch (value.trim().toLowerCase()) {
+    case 'stable':
+      return BuildChannel.stable;
+    case 'early':
+    case 'nightly':
+      return BuildChannel.early;
+    default:
+      return BuildChannel.unknown;
+  }
+}
+
+/// インストール済みビルドの素性を解決する。
+///
+/// 埋め込み種別が確定していればそれを使う。不明な場合は、公開中の
+/// 安定版ビルド番号 [stableBuildNumber] と自ビルド番号を照合する。
+/// 自ビルドが安定版より新しければ、入手経路によらず未昇格の早期版。
+/// 安定版と同一なら安定版そのもの（nightly 経由でも中身は同一）。
+/// 自ビルドが安定版より古い場合と、安定版情報が無い場合は判定
+/// できないため [BuildChannel.unknown] を返す。
+BuildChannel resolveInstalledBuildChannel({
+  required BuildChannel embedded,
+  required int? currentBuildNumber,
+  required int? stableBuildNumber,
+}) {
+  if (embedded != BuildChannel.unknown) return embedded;
+  if (currentBuildNumber == null || stableBuildNumber == null) {
+    return BuildChannel.unknown;
+  }
+  if (currentBuildNumber > stableBuildNumber) return BuildChannel.early;
+  if (currentBuildNumber == stableBuildNumber) return BuildChannel.stable;
+  return BuildChannel.unknown;
+}
+
+/// 素性に応じた表示用バージョン文字列。早期版だけ `-nightly` を付ける。
+String displayVersionForBuildChannel(String version, BuildChannel channel) {
+  if (channel != BuildChannel.early || version.endsWith('-nightly')) {
+    return version;
+  }
+  return '$version-nightly';
+}
+
 /// 早めの受け取り方で使う認証情報。
 ///
 /// 永続化は secure storage 側で行い、通信ではリクエスト単位の

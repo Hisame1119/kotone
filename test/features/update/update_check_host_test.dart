@@ -318,6 +318,44 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
+  testWidgets('早期版へ更新した直後の更新報告は -nightly 表記になる', (tester) async {
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
+    // 入っているビルド 38 に対し、公開中の安定版は 37（未昇格）。
+    const stable37 = LatestVersion(
+      version: '0.1.37',
+      buildNumber: 37,
+      commitTitle: '',
+    );
+    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable37));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(
+      find.text('バージョン 0.1.38-nightly (beta) にアップデートしました。'),
+      findsOneWidget,
+    );
+    // 安定版ビルド番号の記録も更新される。
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(stableBuildKey), 37);
+  });
+
+  testWidgets('安定版へ更新した直後の更新報告は通常表記になる', (tester) async {
+    // 古い記録（安定版 37）が残っていても、取得直後の安定版 38 で判定する。
+    SharedPreferences.setMockInitialValues({
+      lastSeenBuildKey: 37,
+      stableBuildKey: 37,
+    });
+    const stable38 = LatestVersion(
+      version: '0.1.38',
+      buildNumber: 38,
+      commitTitle: '',
+    );
+    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable38));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
+  });
+
   testWidgets('初回インストールでは更新報告が出ない', (tester) async {
     await tester.pumpWidget(_harness(fetcher: (_, _) async => null));
     await tester.pumpAndSettle();

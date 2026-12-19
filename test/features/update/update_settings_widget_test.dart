@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
@@ -68,6 +69,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
     expect(find.text('ビルド 123'), findsNothing);
+  });
+
+  testWidgets('安定版より新しいビルドはバージョン行が -nightly 表記になる', (tester) async {
+    // 入っているビルド 123 に対し、記録済みの安定版は 120（未昇格）。
+    SharedPreferences.setMockInitialValues({stableBuildKey: 120});
+    await tester.pumpWidget(
+      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.2.0-nightly (beta)'), findsOneWidget);
+    expect(find.text('ビルド 123'), findsOneWidget);
+  });
+
+  testWidgets('安定版と同一ビルドはバージョン行が通常表記になる', (tester) async {
+    SharedPreferences.setMockInitialValues({stableBuildKey: 123});
+    await tester.pumpWidget(
+      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
+  });
+
+  testWidgets('埋め込み種別が早期版なら照合結果によらず -nightly 表記になる', (tester) async {
+    SharedPreferences.setMockInitialValues({stableBuildKey: 123});
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          packageInfoProvider.overrideWith(
+            (ref) async => PackageInfo(
+              appName: 'Kotone',
+              packageName: 'io.github.hisame1119.ytm_lyrics',
+              version: '0.2.0',
+              buildNumber: '123',
+              buildSignature: '',
+            ),
+          ),
+          embeddedBuildChannelProvider.overrideWith(
+            (ref) => BuildChannel.early,
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: VersionLine(showBuild: true)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.2.0-nightly (beta)'), findsOneWidget);
   });
 
   testWidgets('受け取り方は中立ラベルで切り替え、認証情報を保存できる', (tester) async {
