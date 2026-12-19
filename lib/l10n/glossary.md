@@ -1274,6 +1274,83 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   Ambient K は原文のまま置く。進行中表示は原文どおり「...」または
   「…」を保持する。beta 表記は原文どおり「beta」と置く。
 
+### tr（トルコ語）
+
+- 文体: 標準トルコ語に固定する。説明文・通知・エラー文・確認文は
+  siz 形（〜iniz、〜in、疑問は 〜misiniz?／〜mi?）と中立な受動・
+  平叙文で揃え、sen は使わない。短いラベルは設定項目名・
+  セクション名を名詞句（Şarkı sözleri、Çalma hızı、Ayarlar yedeği等）、
+  ボタン・メニュー項目をトルコ語UI慣行の裸の命令形
+  （Kapat、İptal、Kaydet、Sil、Sıraya ekle等）で揃え、
+  状態表示は完了形（Kaydedildi、İndirildi等）にする。
+  感嘆符は使わない。引用は “ ”、区切りは「 · 」とする。
+  文頭・固有名詞・見出し語だけ大文字化し、他は小文字を基本とする。
+- 核用語の定訳: 歌詞=şarkı sözleri、対訳=şarkı sözleri çevirisi
+  （歌詞付属の翻訳行。自動翻訳は makine çevirisi、内蔵対訳は
+  gömülü çeviri）、ローマ字=Latin harfleriyle yazım
+  （読み仮名は okunuş、音訳は çeviri yazımı）、
+  キュー=sıra（再生キューは çalma sırası、
+  キューを閉じるは意味に寄せて Sırayı temizle）、
+  プレイリスト=çalma listesi、アルバム=albüm、
+  ライブラリ=kitaplık、ダウンロード=indirme
+  （動詞は indir、ダウンロード済みは indirildi／indirilenler）、
+  オフライン=çevrimdışı、スマートダウンロード=
+  akıllı indirmeler、提供元=sağlayıcı
+  （歌詞提供元は şarkı sözü sağlayıcısı、取得元表示は kaynak）、
+  投票=oylama（高評価は olumlu oy、低評価は olumsuz oy、
+  スコアは puan）、再生速度=çalma hızı、
+  省電力モード=güç tasarrufu modu、曲=şarkı、
+  アーティスト=sanatçı、スリープタイマー=uyku zamanlayıcısı、
+  キャッシュ=önbellek、バックアップ=yedek
+  （エクスポートは dışa aktar、インポートは içe aktar）、
+  ログイン=oturum aç（名詞は oturum açma）、
+  ログアウト=oturumu kapat、検索=ara（名詞は arama）、
+  設定=ayarlar、アカウント=hesap、フィードバック=geri bildirim、
+  更新履歴=güncelleme geçmişi（リリースノートは sürüm notları）、
+  音質=ses kalitesi、テーマ=tema、同期=senkronizasyon
+  （ライブラリの同期は eşitleme、同期済みの形容は senkronize）、
+  ムード=ruh hali（表示ラベルは Rahatlama・Odaklanma 等の具体名）、
+  ジャンル=tür、いいね=beğen（解除は beğenmeyi kaldır）、
+  登録（アーティスト）=abone ol（登録済みは abone olundu、
+  解除は aboneliği iptal et。Unison への登録は kayıtlı のまま区別する）、
+  クレジット=emeği geçenler、
+  単語同期=kelime düzeyinde senkronizasyon
+  （行同期は satır düzeyinde senkronizasyon、単語・音節同期は
+  kelime/hece senkronizasyonu）、まとまり／コレクション=koleksiyon、
+  ミックス／ラジオ=radyo（固有名詞でない mix も radyo に寄せる）、
+  連携=bağlantı（連携済みは bağlı）、早期アクセス=erken erişim、
+  履歴=geçmiş、公開設定（フィールド名）=gizlilik、
+  非公開（プレイリスト）=gizli（限定公開=liste dışı、
+  公開=herkese açık）、ログイン情報=oturum açma bilgileri、
+  この曲=bu şarkı、アイコン=simge、動画=video、端末=cihaz、
+  画面=ekran、シャッフル=karışık çal、リピート=tekrarla、
+  ホーム=ana sayfa、明示的コンテンツ（E）=müstehcen şarkılar。
+- 複数形は `one` / `other` の両カテゴリを書く。トルコ語では
+  数詞の後に名詞を複数形にしないため、件数は
+  「{count} şarkı」「{minutes} dakika」のように単数形で統一し、
+  one と other は同じ文面になる。件数は全て数値を表示する。
+- トルコ語特有文字 ı İ ş ğ ü ö ç の正書法を厳密に守り、
+  大文字小文字変換は i→İ、ı→I とする（Izgara、İndir、İptal等）。
+  母音調和と接尾辞（-de/-da/-te/-ta、-e/-a、所有・格）を守り、
+  数値・固有名詞への接尾辞は右単一引用符 ’ で分ける
+  （YouTube Music’e、Unison’a、PC’de等。ICU のアポストロフィ
+  引用と衝突しないよう ASCII の ' は使わない）。
+  プレースホルダ直後には接尾辞を付けず、{title}・{name} 等は
+  “{title}” や {name} adlı sanatçı のように後置詞・説明語で受ける。
+  スラッシュは前後に空白（Kelime/hece は複合ラベルのため例外）、
+  コロンの後ろに空白を入れる。文末ピリオドは説明文に付け、
+  短いラベル・ボタン・状態表示には付けない。疑問文は末尾に ? を付ける。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う（パーセントはトルコ語慣行で %100 のように前に置く）。
+  再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒は dakika・saniye と略さず書く。
+- 英語借用語はトルコ語化した形を優先し（albüm・video・menü・radyo）、
+  固有名詞と Anime・J-Rock・Vocaloid・Ambient K は原文のまま置く。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  beta 表記は原文どおり「beta」と置く。
+
 ## 定訳スポットチェック表（機械可読）
 
 テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
@@ -1701,3 +1778,30 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | vi | Lịch sử |
 | playlistPrivacyPrivate | vi | Riêng tư |
 | settingsCatFeedback | vi | Phản hồi |
+
+| settingsCatLyrics | tr | Şarkı sözleri |
+| playerLyricsTranslation | tr | Şarkı sözleri çevirisi |
+| settingsLyricsSubtextSection | tr | Latin harfleriyle yazım |
+| menuAddToQueue | tr | Sıraya |
+| searchFilterPlaylists | tr | Çalma listeleri |
+| navLibrary | tr | Kitaplık |
+| commonDownload | tr | İndir |
+| settingsOfflineDownloadsSection | tr | Çevrimdışı |
+| menuProviderSelection | tr | sağlayıcısı |
+| playerLyricsVoteUnavailable | tr | Oylama |
+| settingsPlaybackSpeedTitle | tr | Çalma hızı |
+| settingsLowPowerTitle | tr | Güç tasarrufu |
+| menuSleepTimer | tr | Uyku zamanlayıcısı |
+| settingsBackupSection | tr | yedeği |
+| accountSignOut | tr | Oturumu kapat |
+| navSearch | tr | Ara |
+| settingsTitle | tr | Ayarlar |
+| accountTitle | tr | Hesap |
+| lyricsProviderDescUnison | tr | Kelime düzeyinde senkronizasyon |
+| playerLyricsVoteUp | tr | olumlu oy |
+| playerLyricsVoteDown | tr | olumsuz oy |
+| menuDeleteDownloadedCollectionMessage | tr | koleksiyon |
+| settingsUpdateEarly | tr | Erken erişim |
+| libraryHistoryTitle | tr | Geçmiş |
+| playlistPrivacyPrivate | tr | Gizli |
+| settingsCatFeedback | tr | Geri bildirim |

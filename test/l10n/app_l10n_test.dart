@@ -2065,6 +2065,145 @@ void main() {
         reason: 'Overflow or exception in language selection under Vietnamese',
       );
     });
+    testWidgets('狭幅（360×800）トルコ語ロケールで設定各画面・ナビ・主要画面・表示言語選択がオーバーフローしない', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 狭幅スモークに加え、長言語代表と同じ英語オーバーフロー対象画面一式で確認する。
+      final pages = <({String name, Widget widget})>[
+        (name: 'AccountPage', widget: const Scaffold(body: AccountPage())),
+        (
+          name: 'SettingsTopPage',
+          widget: const Scaffold(body: SettingsTopPage()),
+        ),
+        (
+          name: 'AudioSettingsPage',
+          widget: const Scaffold(body: AudioSettingsPage()),
+        ),
+        (
+          name: 'LyricsSettingsPage',
+          widget: const Scaffold(body: LyricsSettingsPage()),
+        ),
+        (
+          name: 'DisplaySettingsPage',
+          widget: const Scaffold(body: DisplaySettingsPage()),
+        ),
+        (
+          name: 'GeneralSettingsPage',
+          widget: const Scaffold(body: GeneralSettingsPage()),
+        ),
+        (
+          name: 'DownloadsSettingsPage',
+          widget: const Scaffold(body: DownloadsSettingsPage()),
+        ),
+        (
+          name: 'ConnectionsSettingsPage',
+          widget: const Scaffold(body: ConnectionsSettingsPage()),
+        ),
+        (
+          name: 'FeedbackSettingsPage',
+          widget: const Scaffold(body: FeedbackSettingsPage()),
+        ),
+        (
+          name: 'AboutSettingsPage',
+          widget: const Scaffold(body: AboutSettingsPage()),
+        ),
+        (
+          name: 'FloatingGlassNavBar',
+          widget: Scaffold(
+            body: Center(
+              child: FloatingGlassNavBar(
+                selectedIndex: 0,
+                lowPowerMode: true,
+                onSelectTab: (_) {},
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+        (name: 'HomeScreen', widget: const HomeScreen()),
+        (name: 'SearchScreen', widget: const SearchScreen()),
+        (name: 'LibraryScreen', widget: const LibraryScreen()),
+        (
+          name: 'FullScreenPlayerScreen',
+          widget: const FullScreenPlayerScreen(overlayProgress: 1.0),
+        ),
+        (
+          name: 'YtmCollectionScreen',
+          widget: const YtmCollectionScreen(
+            args: YtmCollectionRouteArgs(
+              title: 'A Very Long English Playlist Title For Overflow',
+              browseId: '',
+              subtitle: 'Overflow Test Artist',
+            ),
+          ),
+        ),
+        (
+          name: 'YtmManualCookieLoginBody',
+          widget: const YtmManualCookieLoginBody(),
+        ),
+      ];
+
+      for (final page in pages) {
+        await tester.pumpWidget(
+          _localizedApp(
+            locale: const Locale('tr'),
+            overrides: [
+              ytmHomeShelvesProvider.overrideWith(_StubHomeShelvesNotifier.new),
+              ytmExploreShelvesProvider.overrideWith(
+                _StubExploreShelvesNotifier.new,
+              ),
+              ytmAccountLibraryProvider.overrideWith(
+                _StubAccountLibraryNotifier.new,
+              ),
+              audioBackendProvider.overrideWithValue(MockAudioBackend()),
+              playerControllerProvider.overrideWith(
+                _StaticPlayerController.new,
+              ),
+            ],
+            home: page.widget,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Overflow or exception in ${page.name} under Turkish locale',
+        );
+      }
+
+      // 表示言語の選択ページ（一般設定から遷移）もトルコ語で確認する。
+      await tester.pumpWidget(
+        _localizedApp(
+          locale: const Locale('tr'),
+          overrides: [
+            ytmHomeShelvesProvider.overrideWith(_StubHomeShelvesNotifier.new),
+            ytmExploreShelvesProvider.overrideWith(
+              _StubExploreShelvesNotifier.new,
+            ),
+            ytmAccountLibraryProvider.overrideWith(
+              _StubAccountLibraryNotifier.new,
+            ),
+            audioBackendProvider.overrideWithValue(MockAudioBackend()),
+            playerControllerProvider.overrideWith(_StaticPlayerController.new),
+          ],
+          home: const Scaffold(body: GeneralSettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
+      expect(find.text('Türkçe'), findsOneWidget);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'Overflow or exception in language selection under Turkish',
+      );
+    });
   });
 
   group('UpdateCheckHost ロケール連動', () {
