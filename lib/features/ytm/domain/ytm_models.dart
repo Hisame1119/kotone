@@ -2,16 +2,15 @@ import '../../lyrics/domain/lyrics_models.dart';
 
 /// YouTube Music の検索対象フィルタ。
 enum YtmSearchFilter {
-  all(label: 'すべて', params: null),
-  songs(label: '曲', params: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D'),
-  videos(label: '動画', params: 'EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D'),
-  albums(label: 'アルバム', params: 'EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D'),
-  artists(label: 'アーティスト', params: 'EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D'),
-  playlists(label: 'プレイリスト', params: 'EgeKAQQoAEABagoQAxAEEAkQCRAF');
+  all(params: null),
+  songs(params: 'EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D'),
+  videos(params: 'EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D'),
+  albums(params: 'EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D'),
+  artists(params: 'EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D'),
+  playlists(params: 'EgeKAQQoAEABagoQAxAEEAkQCRAF');
 
-  const YtmSearchFilter({required this.label, required this.params});
+  const YtmSearchFilter({required this.params});
 
-  final String label;
   final String? params;
 }
 

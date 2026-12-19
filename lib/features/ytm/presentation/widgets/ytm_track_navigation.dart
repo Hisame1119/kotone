@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/ui_glass.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_browse_sheet.dart';
@@ -20,16 +21,17 @@ Future<YtmTrack> resolveTrackRefs(
   WidgetRef ref,
   YtmTrack track, {
   ScaffoldMessengerState? messenger,
+  required String loadingMessage,
 }) async {
   final hasArtist = track.artists.any((a) => a.hasPage);
   if ((hasArtist && track.albumBrowseId != null) || track.videoId.isEmpty) {
     return track;
   }
   final loading = messenger?.showSnackBar(
-    const SnackBar(
-      key: Key('navigate_resolving_snackbar'),
-      content: Text('移動先を調べています…'),
-      duration: Duration(seconds: 10),
+    SnackBar(
+      key: const Key('navigate_resolving_snackbar'),
+      content: Text(loadingMessage),
+      duration: const Duration(seconds: 10),
     ),
   );
   try {
@@ -53,8 +55,8 @@ Future<YtmTrack> resolveTrackRefs(
   }
 }
 
-void _notFound(ScaffoldMessengerState? messenger) {
-  messenger?.showSnackBar(const SnackBar(content: Text('移動先が見つかりませんでした')));
+void _notFound(ScaffoldMessengerState? messenger, String message) {
+  messenger?.showSnackBar(SnackBar(content: Text(message)));
 }
 
 /// 曲のアーティスト画面へ移動する。[artist] を指定するとその人へ、
@@ -74,7 +76,12 @@ Future<void> goToTrackArtist(
   _resolving = true;
   final YtmTrack resolved;
   try {
-    resolved = await resolveTrackRefs(ref, track, messenger: messenger);
+    resolved = await resolveTrackRefs(
+      ref,
+      track,
+      messenger: messenger,
+      loadingMessage: context.l10n.menuNavigateResolving,
+    );
   } finally {
     _resolving = false;
   }
@@ -84,7 +91,7 @@ Future<void> goToTrackArtist(
       if (a.hasPage) a,
   ];
   if (artists.isEmpty) {
-    _notFound(messenger);
+    _notFound(messenger, context.l10n.menuNavigateNotFound);
     return;
   }
   final target = artists.length == 1
@@ -94,13 +101,13 @@ Future<void> goToTrackArtist(
           builder: (sheetContext) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 4, 20, 8),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'アーティストを選択',
-                    style: TextStyle(fontWeight: FontWeight.w700),
+                    sheetContext.l10n.menuSelectArtist,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -129,14 +136,19 @@ Future<void> goToTrackAlbum(
   _resolving = true;
   final YtmTrack resolved;
   try {
-    resolved = await resolveTrackRefs(ref, track, messenger: messenger);
+    resolved = await resolveTrackRefs(
+      ref,
+      track,
+      messenger: messenger,
+      loadingMessage: context.l10n.menuNavigateResolving,
+    );
   } finally {
     _resolving = false;
   }
   if (!context.mounted) return;
   final albumId = resolved.albumBrowseId;
   if (albumId == null || albumId.isEmpty) {
-    _notFound(messenger);
+    _notFound(messenger, context.l10n.menuNavigateNotFound);
     return;
   }
   await showYtmBrowseSheet(

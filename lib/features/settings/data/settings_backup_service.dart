@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/app_message.dart';
 import '../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../translation/domain/translation_models.dart';
 import '../presentation/providers/app_icon_provider.dart';
@@ -17,13 +18,8 @@ import '../presentation/providers/playback_history_provider.dart';
 import '../presentation/providers/thermal_power_provider.dart';
 
 /// 設定バックアップのパース・検証失敗時に投げる例外。
-class SettingsBackupException implements Exception {
-  const SettingsBackupException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
+class SettingsBackupException extends AppMessageException {
+  const SettingsBackupException(super.message);
 }
 
 /// 検証済みの設定インポート計画。
@@ -52,7 +48,7 @@ class SettingsImportResult {
 
   final int appliedCount;
   final int ignoredUnknownCount;
-  final String? warningMessage;
+  final AppMessage? warningMessage;
 }
 
 /// モバイル版 Kotone 設定の JSON エクスポート / インポートサービス。
@@ -242,33 +238,52 @@ class SettingsBackupService {
   static ParsedSettingsBackup parseAndValidate(String rawJson) {
     final trimmed = rawJson.trim();
     if (trimmed.isEmpty) {
-      throw const SettingsBackupException('設定 JSON が空です');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupEmptyJson),
+      );
     }
     if (trimmed.length > maxImportChars) {
-      throw const SettingsBackupException('設定 JSON が大きすぎます（上限 64 KB）');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupTooLarge),
+      );
     }
     final Object? decoded;
     try {
       decoded = jsonDecode(trimmed);
     } catch (_) {
-      throw const SettingsBackupException('JSON の形式が正しくありません');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupJsonInvalid),
+      );
     }
     if (decoded is! Map) {
-      throw const SettingsBackupException('ルート要素は JSON オブジェクトである必要があります');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupRootMustBeObject),
+      );
     }
     if (decoded['app'] != appId) {
-      throw const SettingsBackupException('Kotone モバイル設定のバックアップではありません');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupNotKotone),
+      );
     }
     final version = decoded['version'];
     if (version is! int) {
-      throw const SettingsBackupException('version フィールドが不正です');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupVersionFieldInvalid),
+      );
     }
     if (version != formatVersion) {
-      throw SettingsBackupException('未対応の設定バージョンです（version: $version）');
+      throw SettingsBackupException(
+        AppMessage(
+          AppMessageKind.settingsBackupVersionUnsupported,
+          version: version,
+        ),
+      );
     }
     final rawSettings = decoded['settings'];
     if (rawSettings is! Map) {
-      throw const SettingsBackupException('settings フィールドが不正です');
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupSettingsFieldInvalid),
+      );
     }
 
     final validated = <String, Object?>{};
@@ -277,7 +292,9 @@ class SettingsBackupService {
     for (final entry in rawSettings.entries) {
       final key = entry.key;
       if (key is! String) {
-        throw const SettingsBackupException('settings のキーが文字列ではありません');
+        throw const SettingsBackupException(
+          AppMessage(AppMessageKind.settingsBackupSettingsKeyNotString),
+        );
       }
       if (!allowedKeys.contains(key)) {
         ignored.add(key);
@@ -307,13 +324,23 @@ class SettingsBackupService {
       case AutoLowPowerSettingNotifier.prefKey:
       case HideExplicitNotifier.prefKey:
         if (value is! bool) {
-          throw SettingsBackupException('$key は真偽値である必要があります');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyMustBeBool,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case LyricsSettingsNotifier.landscapeLayoutKey:
         if (value != null && value is! bool) {
-          throw SettingsBackupException('$key は真偽値または null である必要があります');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyMustBeBoolOrNull,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
@@ -321,33 +348,63 @@ class SettingsBackupService {
         if (value is! String ||
             (value != AudioQuality.high.name &&
                 value != AudioQuality.normal.name)) {
-          throw SettingsBackupException('$key の値が不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyValueInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case AppIconNotifier.prefKey:
         if (value is! String || !_validIconIds.contains(value)) {
-          throw SettingsBackupException('$key のアイコン識別子が不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyIconIdInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case LyricsSettingsNotifier.targetLangKey:
         if (value is! String || !_validTargetLangCodes.contains(value)) {
-          throw SettingsBackupException('$key の言語コードが不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyLanguageCodeInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case LyricsSettingsNotifier.providerOrderKey:
         if (value is! List) {
-          throw SettingsBackupException('$key は配列である必要があります');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyMustBeArray,
+              keyName: key,
+            ),
+          );
         }
         final list = <String>[];
         for (final item in value) {
           if (item is! String || !_validProviderNames.contains(item)) {
-            throw SettingsBackupException('$key に無効なプロバイダ名が含まれています');
+            throw SettingsBackupException(
+              AppMessage(
+                AppMessageKind.settingsBackupKeyInvalidProvider,
+                keyName: key,
+              ),
+            );
           }
           if (list.contains(item)) {
-            throw SettingsBackupException('$key に重複したプロバイダ名が含まれています');
+            throw SettingsBackupException(
+              AppMessage(
+                AppMessageKind.settingsBackupKeyDuplicateProvider,
+                keyName: key,
+              ),
+            );
           }
           list.add(item);
         }
@@ -355,12 +412,22 @@ class SettingsBackupService {
 
       case LyricsSettingsNotifier.disabledProvidersKey:
         if (value is! List) {
-          throw SettingsBackupException('$key は配列である必要があります');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyMustBeArray,
+              keyName: key,
+            ),
+          );
         }
         final list = <String>[];
         for (final item in value) {
           if (item is! String || !_validProviderNames.contains(item)) {
-            throw SettingsBackupException('$key に無効なプロバイダ名が含まれています');
+            throw SettingsBackupException(
+              AppMessage(
+                AppMessageKind.settingsBackupKeyInvalidProvider,
+                keyName: key,
+              ),
+            );
           }
           if (!list.contains(item)) {
             list.add(item);
@@ -387,46 +454,83 @@ class SettingsBackupService {
       case LyricsSettingsNotifier.fontWeightKey:
         if (value is! String ||
             LyricsFontWeightOption.tryParse(value) == null) {
-          throw SettingsBackupException('$key の字の太さが不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyFontWeightInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case LyricsSettingsNotifier.globalOffsetMsKey:
         if (value is! int) {
-          throw SettingsBackupException('$key は整数である必要があります');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyMustBeInteger,
+              keyName: key,
+            ),
+          );
         }
         if (value < LyricsSettingsState.minGlobalOffsetMs ||
             value > LyricsSettingsState.maxGlobalOffsetMs) {
-          throw SettingsBackupException('$key が許容範囲外です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyOutOfRange,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case StartupTabNotifier.prefKey:
         if (value is! String || StartupTab.tryParse(value) == null) {
-          throw SettingsBackupException('$key の起動時タブが不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyStartupTabInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case AppThemeModeNotifier.prefKey:
         if (value is! String || AppThemeModeOption.tryParse(value) == null) {
-          throw SettingsBackupException('$key のテーマモードが不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyThemeModeInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case AppAccentColorNotifier.prefKey:
         if (value is! String || AppAccentColorOption.tryParse(value) == null) {
-          throw SettingsBackupException('$key のアクセントカラーが不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyAccentColorInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       case AppLocaleNotifier.prefKey:
         if (value is! String || AppLocaleOption.tryParse(value) == null) {
-          throw SettingsBackupException('$key の表示言語が不正です');
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyDisplayLanguageInvalid,
+              keyName: key,
+            ),
+          );
         }
         return value;
 
       default:
-        throw SettingsBackupException('未対応のキーです: $key');
+        throw SettingsBackupException(
+          AppMessage(AppMessageKind.settingsBackupUnsupportedKey, keyName: key),
+        );
     }
   }
 
@@ -437,11 +541,15 @@ class SettingsBackupService {
     double max,
   ) {
     if (value is! num) {
-      throw SettingsBackupException('$key は数値である必要があります');
+      throw SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupKeyMustBeNumber, keyName: key),
+      );
     }
     final d = value.toDouble();
     if (d.isNaN || d.isInfinite || d < min || d > max) {
-      throw SettingsBackupException('$key が許容範囲外です');
+      throw SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupKeyOutOfRange, keyName: key),
+      );
     }
     return d;
   }
@@ -519,10 +627,12 @@ class SettingsBackupService {
           await restoreRawKey(entry.key, entry.value);
         } catch (_) {}
       }
-      throw SettingsBackupException('設定の保存中にエラーが発生したため元の設定へ戻しました: $e');
+      throw SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupSaveRolledBack, detail: '$e'),
+      );
     }
 
-    String? warningMessage;
+    AppMessage? warningMessage;
     Future<void> reloadAll({required bool skipIconReload}) async {
       if (ref != null) {
         await Future.wait<void>([
@@ -579,7 +689,9 @@ class SettingsBackupService {
             snapshot[AppIconNotifier.prefKey],
           );
           await iconNotifier.reloadFromPrefs();
-          warningMessage = 'アプリアイコンの切替に失敗したため、アイコン設定のみ元の値へ戻しました';
+          warningMessage = const AppMessage(
+            AppMessageKind.settingsBackupIconSwitchRolledBack,
+          );
         }
       }
     }

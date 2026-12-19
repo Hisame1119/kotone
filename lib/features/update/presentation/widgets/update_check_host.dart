@@ -90,7 +90,6 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
             builder: (context) => _UpdatedDialog(
               version: info.version,
               releaseNotes: installedNotes,
-              isJapanese: languageCode.toLowerCase() == 'ja',
             ),
           );
           if (viewChangelog == true) {
@@ -126,7 +125,6 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         builder: (context) => _UpdateDialog(
           latest: latest,
           releaseNotes: releaseNotes,
-          isJapanese: languageCode.toLowerCase() == 'ja',
           onDontShowAgainChanged: (value) => dontShowAgain = value,
         ),
       );
@@ -161,15 +159,10 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
 }
 
 class _UpdatedDialog extends StatelessWidget {
-  const _UpdatedDialog({
-    required this.version,
-    required this.releaseNotes,
-    required this.isJapanese,
-  });
+  const _UpdatedDialog({required this.version, required this.releaseNotes});
 
   final String version;
   final List<UpdateNotesEntry> releaseNotes;
-  final bool isJapanese;
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +184,7 @@ class _UpdatedDialog extends StatelessWidget {
           ),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _ReleaseNotesList(notes: notes, isJapanese: isJapanese),
+            _ReleaseNotesList(notes: notes),
           ],
         ],
       ),
@@ -211,10 +204,9 @@ class _UpdatedDialog extends StatelessWidget {
 
 /// 版ごとの更新内容の一覧（高さを抑えてスクロールする）。
 class _ReleaseNotesList extends StatelessWidget {
-  const _ReleaseNotesList({required this.notes, required this.isJapanese});
+  const _ReleaseNotesList({required this.notes});
 
   final List<UpdateNotesEntry> notes;
-  final bool isJapanese;
 
   @override
   Widget build(BuildContext context) {
@@ -227,10 +219,7 @@ class _ReleaseNotesList extends StatelessWidget {
           children: [
             for (var i = 0; i < notes.length; i++) ...[
               if (i > 0) const SizedBox(height: 12),
-              _ReleaseNotesVersionSection(
-                entry: notes[i],
-                isJapanese: isJapanese,
-              ),
+              _ReleaseNotesVersionSection(entry: notes[i]),
             ],
           ],
         ),
@@ -243,13 +232,11 @@ class _UpdateDialog extends StatefulWidget {
   const _UpdateDialog({
     required this.latest,
     required this.releaseNotes,
-    required this.isJapanese,
     required this.onDontShowAgainChanged,
   });
 
   final LatestVersion latest;
   final List<UpdateNotesEntry> releaseNotes;
-  final bool isJapanese;
   final ValueChanged<bool> onDontShowAgainChanged;
 
   @override
@@ -280,7 +267,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
           ),
           if (notes.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _ReleaseNotesList(notes: notes, isJapanese: widget.isJapanese),
+            _ReleaseNotesList(notes: notes),
           ] else if (latest.commitTitle.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
@@ -334,32 +321,27 @@ class _UpdateDialogState extends State<_UpdateDialog> {
 }
 
 class _ReleaseNotesVersionSection extends StatelessWidget {
-  const _ReleaseNotesVersionSection({
-    required this.entry,
-    required this.isJapanese,
-  });
+  const _ReleaseNotesVersionSection({required this.entry});
 
   final UpdateNotesEntry entry;
-  final bool isJapanese;
 
   @override
   Widget build(BuildContext context) {
+    final l10n = context.l10n;
     final headerText = entry.legacySummary
-        ? (isJapanese
-              ? 'バージョン ${entry.version}（${entry.version} までの変更のまとめ）'
-              : 'Version ${entry.version} (Summary up to ${entry.version})')
-        : (isJapanese ? 'バージョン ${entry.version}' : 'Version ${entry.version}');
+        ? l10n.updateReleaseNotesVersionSummary(entry.version)
+        : l10n.updateReleaseNotesVersion(entry.version);
 
     final groups = <({String label, List<String> items})>[
       if (entry.notes.newItems.isNotEmpty)
-        (label: isJapanese ? '新機能' : 'New', items: entry.notes.newItems),
+        (label: l10n.updateReleaseNotesNew, items: entry.notes.newItems),
       if (entry.notes.improvedItems.isNotEmpty)
         (
-          label: isJapanese ? '改善' : 'Improved',
+          label: l10n.updateReleaseNotesImproved,
           items: entry.notes.improvedItems,
         ),
       if (entry.notes.fixedItems.isNotEmpty)
-        (label: isJapanese ? '修正' : 'Fixed', items: entry.notes.fixedItems),
+        (label: l10n.updateReleaseNotesFixed, items: entry.notes.fixedItems),
     ];
 
     final surface = context.kotoneTheme;

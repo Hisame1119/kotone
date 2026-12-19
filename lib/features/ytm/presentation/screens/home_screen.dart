@@ -33,25 +33,35 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
-  static const List<String> _moodOptions = [
-    'すべて',
-    'リラックス',
-    'ワークアウト',
-    '集中',
-    'エナジー',
-    '通勤・通学',
-    '睡眠',
-  ];
+/// ホームのムード。表示名は ARB、検索クエリとディスクキャッシュキーは
+/// 表示言語によらず現行の固定値を使う。
+enum _HomeMood {
+  all(cacheKey: 'すべて', query: ''),
+  relax(cacheKey: 'リラックス', query: 'リラックス 音楽'),
+  workout(cacheKey: 'ワークアウト', query: 'ワークアウト 音楽'),
+  focus(cacheKey: '集中', query: '集中 音楽'),
+  energize(cacheKey: 'エナジー', query: 'エナジー 音楽'),
+  commute(cacheKey: '通勤・通学', query: '通勤・通学 音楽'),
+  sleep(cacheKey: '睡眠', query: '睡眠 音楽');
 
-  String? _selectedMood;
-  final Map<String, List<YtmTrack>> _moodCache = {};
+  const _HomeMood({required this.cacheKey, required this.query});
+
+  /// 既存ディスクキャッシュ互換のための固定キー。
+  final String cacheKey;
+
+  /// 固定検索クエリ（表示言語で変えない）。
+  final String query;
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  _HomeMood? _selectedMood;
+  final Map<_HomeMood, List<YtmTrack>> _moodCache = {};
   bool _isLoadingMood = false;
   String? _moodError;
   int _moodRequestGen = 0;
 
-  Future<void> _selectMood(String mood, {bool forceRefresh = false}) async {
-    if (mood == 'すべて' || (!forceRefresh && _selectedMood == mood)) {
+  Future<void> _selectMood(_HomeMood mood, {bool forceRefresh = false}) async {
+    if (mood == _HomeMood.all || (!forceRefresh && _selectedMood == mood)) {
       _moodRequestGen++;
       setState(() {
         _selectedMood = null;
@@ -76,7 +86,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
 
-      final diskCached = await cacheStore.loadTracks(scope, 'mood_$mood');
+      final diskCached = await cacheStore.loadTracks(
+        scope,
+        'mood_${mood.cacheKey}',
+      );
       if (!mounted || gen != _moodRequestGen) return;
       if (diskCached != null && diskCached.isNotEmpty) {
         setState(() {
@@ -99,9 +112,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     try {
       final results = await ref
           .read(ytmInnerTubeClientProvider)
-          .search('$mood 音楽', filter: YtmSearchFilter.songs);
+          .search(mood.query, filter: YtmSearchFilter.songs);
       if (!mounted || gen != _moodRequestGen) return;
-      unawaited(cacheStore.saveTracks(scope, 'mood_$mood', results));
+      unawaited(cacheStore.saveTracks(scope, 'mood_${mood.cacheKey}', results));
       setState(() {
         _moodCache[mood] = results;
         _isLoadingMood = false;
@@ -110,25 +123,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted || gen != _moodRequestGen) return;
       setState(() {
         _isLoadingMood = false;
-        _moodError = 'ムード楽曲を読み込めませんでした: $e';
+        _moodError = '$e';
       });
     }
   }
 
   Future<void> _refreshMoodSilently(
-    String mood, {
+    _HomeMood mood, {
     required String scope,
     required int gen,
   }) async {
     try {
       final results = await ref
           .read(ytmInnerTubeClientProvider)
-          .search('$mood 音楽', filter: YtmSearchFilter.songs);
+          .search(mood.query, filter: YtmSearchFilter.songs);
       if (!mounted || gen != _moodRequestGen) return;
       unawaited(
         ref
             .read(ytmFeedCacheStoreProvider)
-            .saveTracks(scope, 'mood_$mood', results),
+            .saveTracks(scope, 'mood_${mood.cacheKey}', results),
       );
       setState(() {
         _moodCache[mood] = results;
@@ -259,14 +272,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
         scrollDirection: Axis.horizontal,
-        itemCount: _moodOptions.length,
+        itemCount: _HomeMood.values.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
           final surface = context.kotoneTheme;
-          final label = _moodOptions[index];
+          final mood = _HomeMood.values[index];
           final selected =
-              (label == 'すべて' && _selectedMood == null) ||
-              _selectedMood == label;
+              (mood == _HomeMood.all && _selectedMood == null) ||
+              _selectedMood == mood;
           final selectedBg = surface.isDark
               ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
               : surface.foreground;
@@ -301,9 +314,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Material(
                 type: MaterialType.transparency,
                 child: InkWell(
-                  key: Key('home_mood_chip_$label'),
+                  key: Key('home_mood_chip_${mood.name}'),
                   borderRadius: BorderRadius.circular(999),
-                  onTap: () => unawaited(_selectMood(label)),
+                  onTap: () => unawaited(_selectMood(mood)),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -320,7 +333,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                               : FontWeight.w600,
                           color: selected ? selectedFg : surface.fg(0.92),
                         ),
-                        child: Text(_moodDisplayLabel(context.l10n, label)),
+                        child: Text(_moodDisplayLabel(context.l10n, mood)),
                       ),
                     ),
                   ),
@@ -335,7 +348,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildMoodBody(
     BuildContext context,
-    String mood,
+    _HomeMood mood,
     Set<String> pinnedKeys,
   ) {
     final tracks = _moodCache[mood] ?? const <YtmTrack>[];
@@ -346,18 +359,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (_isLoadingMood) {
       return Padding(
-        key: ValueKey<String>('home_mood_${mood}_loading'),
+        key: ValueKey<String>('home_mood_${mood.name}_loading'),
         padding: const EdgeInsets.symmetric(vertical: 64),
         child: const Center(child: CircularProgressIndicator()),
       );
     }
     if (_moodError != null) {
       return Padding(
-        key: ValueKey<String>('home_mood_${mood}_error'),
+        key: ValueKey<String>('home_mood_${mood.name}_error'),
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
-            Text(_moodError!, textAlign: TextAlign.center),
+            Text(
+              context.l10n.homeMoodLoadFailed(_moodError!),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 12),
             IconButton.filledTonal(
               tooltip: context.l10n.commonRefresh,
@@ -373,7 +389,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     if (tracks.isEmpty) {
       return Padding(
-        key: ValueKey<String>('home_mood_${mood}_empty'),
+        key: ValueKey<String>('home_mood_${mood.name}_empty'),
         padding: const EdgeInsets.symmetric(vertical: 64),
         child: Center(child: Text(context.l10n.homeMoodEmpty)),
       );
@@ -383,7 +399,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       growable: false,
     );
     return Column(
-      key: ValueKey<String>('home_mood_${mood}_data_${tracks.length}'),
+      key: ValueKey<String>('home_mood_${mood.name}_data_${tracks.length}'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (playable.isNotEmpty)
@@ -1101,15 +1117,14 @@ class _DiceThreeDotsPainter extends CustomPainter {
       oldDelegate.dotColor != dotColor;
 }
 
-String _moodDisplayLabel(AppLocalizations l10n, String moodKey) {
-  return switch (moodKey) {
-    'すべて' => l10n.homeMoodAll,
-    'リラックス' => l10n.homeMoodRelax,
-    'ワークアウト' => l10n.homeMoodWorkout,
-    '集中' => l10n.homeMoodFocus,
-    'エナジー' => l10n.homeMoodEnergize,
-    '通勤・通学' => l10n.homeMoodCommute,
-    '睡眠' => l10n.homeMoodSleep,
-    _ => moodKey,
+String _moodDisplayLabel(AppLocalizations l10n, _HomeMood mood) {
+  return switch (mood) {
+    _HomeMood.all => l10n.homeMoodAll,
+    _HomeMood.relax => l10n.homeMoodRelax,
+    _HomeMood.workout => l10n.homeMoodWorkout,
+    _HomeMood.focus => l10n.homeMoodFocus,
+    _HomeMood.energize => l10n.homeMoodEnergize,
+    _HomeMood.commute => l10n.homeMoodCommute,
+    _HomeMood.sleep => l10n.homeMoodSleep,
   };
 }

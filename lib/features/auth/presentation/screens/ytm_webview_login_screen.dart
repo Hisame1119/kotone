@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
+import '../../../../l10n/app_message_l10n.dart';
 import '../../data/web_server_auth_client.dart';
 import '../../domain/auth_models.dart';
 import '../providers/auth_providers.dart';
@@ -91,7 +93,7 @@ class _YtmManualCookieLoginBodyState
         (!prevSignedIn || status.pcLoginStatus == 'completed')) {
       _awaitingPcLogin = false;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('YouTube Music アカウントと連携しました')),
+        SnackBar(content: Text(context.l10n.accountSignInSuccess)),
       );
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
@@ -122,7 +124,7 @@ class _YtmManualCookieLoginBodyState
       await ref.read(authControllerProvider.notifier).refreshServerSession();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('YouTube Music アカウントと連携しました')),
+        SnackBar(content: Text(context.l10n.accountSignInSuccess)),
       );
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
@@ -147,9 +149,7 @@ class _YtmManualCookieLoginBodyState
     final raw = _cookieController.text.trim();
     if (YtmAuthCredentials.parseFromCookieHeader(raw) == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('SAPISID または __Secure-3PAPISID を含む Cookie を入力してください'),
-        ),
+        SnackBar(content: Text(context.l10n.authCookieInputRequired)),
       );
       return;
     }
@@ -165,14 +165,17 @@ class _YtmManualCookieLoginBodyState
         Navigator.of(context).pop(true);
       }
     } else {
-      final err =
-          ref.read(authControllerProvider).errorMessage ?? 'ログインに失敗しました';
+      final errorMessage = ref.read(authControllerProvider).errorMessage;
+      final err = errorMessage != null
+          ? context.l10n.resolveAppMessage(errorMessage)
+          : context.l10n.authLoginFailed;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
     }
   }
 
   Widget _buildPcLoginSection(BuildContext context) {
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     final running = _serverStatus.pcLoginRunning;
     final status = _serverStatus.pcLoginStatus;
     final msg = _serverStatus.pcLoginMessage;
@@ -212,7 +215,7 @@ class _YtmManualCookieLoginBodyState
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'PC ブラウザで Google ログイン（かんたん連携）',
+                  l10n.authPcLoginTitle,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                     color: surface.foreground,
@@ -223,7 +226,7 @@ class _YtmManualCookieLoginBodyState
           ),
           const SizedBox(height: 8),
           Text(
-            'PC 上に公式の Google ログイン画面を開き、ログイン完了後に認証を自動連携します（iPhone / PC 両方で同期されます）。',
+            l10n.authPcLoginDescription,
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: surface.fg(0.78), height: 1.45),
           ),
@@ -250,7 +253,11 @@ class _YtmManualCookieLoginBodyState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '連携済み: ${_serverStatus.accountName?.isNotEmpty == true ? _serverStatus.accountName! : 'YouTube Music'}',
+                      l10n.authConnectedAs(
+                        _serverStatus.accountName?.isNotEmpty == true
+                            ? _serverStatus.accountName!
+                            : 'YouTube Music',
+                      ),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -264,16 +271,16 @@ class _YtmManualCookieLoginBodyState
                         Navigator.of(context).pop(true);
                       }
                     },
-                    child: const Text('完了'),
+                    child: Text(l10n.commonDone),
                   ),
                 ],
               ),
             ),
           ],
-          if (msg != null && msg.isNotEmpty) ...[
+          if (msg != null) ...[
             const SizedBox(height: 10),
             Text(
-              msg,
+              l10n.resolveAppMessage(msg),
               style: TextStyle(fontSize: 12, color: accentColor, height: 1.4),
             ),
           ],
@@ -298,8 +305,8 @@ class _YtmManualCookieLoginBodyState
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
-                        const Text(
-                          'ログイン完了を待機中...',
+                        Text(
+                          l10n.authPcLoginWaiting,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -308,11 +315,11 @@ class _YtmManualCookieLoginBodyState
                         OutlinedButton.icon(
                           onPressed: _refreshServerStatus,
                           icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('今すぐ再確認'),
+                          label: Text(l10n.authCheckAgainNow),
                         ),
                         TextButton(
                           onPressed: _cancelPcLogin,
-                          child: const Text('キャンセル'),
+                          child: Text(l10n.commonCancel),
                         ),
                       ],
                     )
@@ -328,8 +335,8 @@ class _YtmManualCookieLoginBodyState
                           : const Icon(Icons.open_in_new_rounded, size: 18),
                       label: Text(
                         _serverStatus.signedIn
-                            ? 'PC で別アカウントにログインし直す'
-                            : 'PC で Google ログイン画面を開く',
+                            ? l10n.authPcLoginDifferentAccount
+                            : l10n.authPcLoginOpen,
                       ),
                     ),
             ),
@@ -344,6 +351,7 @@ class _YtmManualCookieLoginBodyState
     YtmAuthCredentials? parsed,
   ) {
     final surface = context.kotoneTheme;
+    final l10n = context.l10n;
     final okColor = surface.isDark
         ? const Color(0xFF4ADE80)
         : const Color(0xFF15803D);
@@ -359,7 +367,7 @@ class _YtmManualCookieLoginBodyState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Cookie を使ったログイン手順',
+              l10n.authCookieStepsTitle,
               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w700,
                 color: surface.foreground,
@@ -367,9 +375,7 @@ class _YtmManualCookieLoginBodyState
             ),
             const SizedBox(height: 8),
             Text(
-              '1. ブラウザで https://music.youtube.com にログインします。\n'
-              '2. 開発者ツールの Network タブで任意のリクエスト（例: browse）を開き、Cookie ヘッダ値全体をコピーします。\n'
-              '3. 下の欄へ貼り付けて「連携する」を押します（SAPISID と認証 Cookie が安全に保存されます）。',
+              l10n.authCookieSteps,
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: surface.fg(0.78), height: 1.5),
             ),
@@ -383,11 +389,11 @@ class _YtmManualCookieLoginBodyState
         maxLines: _obscure ? 1 : 4,
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
-          labelText: 'YouTube Music Cookie ヘッダ',
+          labelText: l10n.authCookieHeaderLabel,
           hintText: 'SAPISID=...; __Secure-3PAPISID=...; SID=...',
           border: const OutlineInputBorder(),
           suffixIcon: IconButton(
-            tooltip: _obscure ? '表示する' : '隠す',
+            tooltip: _obscure ? l10n.authShow : l10n.authHide,
             onPressed: () => setState(() => _obscure = !_obscure),
             icon: Icon(
               _obscure
@@ -408,12 +414,15 @@ class _YtmManualCookieLoginBodyState
             color: parsed != null ? okColor : surface.fg(0.56),
           ),
           const SizedBox(width: 6),
-          Text(
-            parsed != null
-                ? 'SAPISID を検出しました'
-                : 'SAPISID / __Secure-3PAPISID を待機中',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: parsed != null ? okColor : surface.fg(0.60)),
+          Expanded(
+            child: Text(
+              parsed != null
+                  ? l10n.authSapisidDetected
+                  : l10n.authSapisidWaiting,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: parsed != null ? okColor : surface.fg(0.60),
+              ),
+            ),
           ),
         ],
       ),
@@ -429,7 +438,7 @@ class _YtmManualCookieLoginBodyState
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.login_rounded),
-        label: const Text('YouTube Music と連携する'),
+        label: Text(l10n.authConnectYtm),
       ),
     ];
   }
@@ -441,7 +450,7 @@ class _YtmManualCookieLoginBodyState
     );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('YouTube Music アカウント連携')),
+      appBar: AppBar(title: Text(context.l10n.authYtmAccountLinkTitle)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -464,8 +473,8 @@ class _YtmManualCookieLoginBodyState
                 data: Theme.of(context)
                     .copyWith(dividerColor: Colors.transparent),
                 child: ExpansionTile(
-                  title: const Text(
-                    '上級者向け: Cookie ヘッダを手動貼り付け',
+                  title: Text(
+                    context.l10n.authCookieManualAdvanced,
                     style: TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,

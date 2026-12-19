@@ -59,8 +59,7 @@ class StackedSheetRoute<T> extends PageRoute<T> {
   Color? get barrierColor => null;
 
   @override
-  String? get barrierLabel =>
-      navigator?.context != null ? navigator!.context.l10n.commonClose : '閉じる';
+  String? get barrierLabel => navigator?.context.l10n.commonClose;
 
   @override
   bool get maintainState => true;

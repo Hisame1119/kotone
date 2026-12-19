@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../../../core/app_message.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
@@ -109,7 +110,7 @@ class NativeAudioBackend implements AudioBackend {
       builder: () => _YtmAudioServiceHandler(),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'io.github.hisame1119.ytm_lyrics.audio',
-        androidNotificationChannelName: 'Kotone 再生',
+        androidNotificationChannelName: 'Kotone',
         androidNotificationOngoing: true,
       ),
     );
@@ -208,7 +209,12 @@ class NativeAudioBackend implements AudioBackend {
         AudioBackendState(
           status: PlayerPlaybackStatus.error,
           durationMs: _durationMs,
-          errorMessage: err.message ?? 'ネイティブ再生エラー (code ${err.code})',
+          errorMessage: err.message != null && err.message!.isNotEmpty
+              ? AppMessage.server(err.message!)
+              : AppMessage(
+                  AppMessageKind.nativePlaybackErrorCode,
+                  code: err.code,
+                ),
         ),
       );
     });
@@ -344,7 +350,7 @@ class NativeAudioBackend implements AudioBackend {
           AudioBackendState(
             status: PlayerPlaybackStatus.error,
             durationMs: _durationMs,
-            errorMessage: err.toString(),
+            errorMessage: AppMessage.server(err.toString()),
           ),
         );
       }
@@ -417,8 +423,12 @@ class NativeAudioBackend implements AudioBackend {
           status: PlayerPlaybackStatus.error,
           durationMs: _durationMs,
           errorMessage:
-              originalError.message ??
-              'ネイティブ再生エラー (code ${originalError.code})',
+              originalError.message != null && originalError.message!.isNotEmpty
+              ? AppMessage.server(originalError.message!)
+              : AppMessage(
+                  AppMessageKind.nativePlaybackErrorCode,
+                  code: originalError.code,
+                ),
         ),
       );
     }

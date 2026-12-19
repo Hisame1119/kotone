@@ -10,6 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/floating_glass_nav_bar.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/screens/ytm_webview_login_screen.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
@@ -22,6 +28,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 class _StubHomeShelvesNotifier extends YtmHomeShelvesNotifier {
@@ -37,6 +44,24 @@ class _StubExploreShelvesNotifier extends YtmExploreShelvesNotifier {
 class _StubAccountLibraryNotifier extends YtmAccountLibraryNotifier {
   @override
   Future<List<YtmShelf>> build() async => const [];
+}
+
+class _StaticPlayerController extends PlayerController {
+  @override
+  PlayerQueueState build() {
+    return const PlayerQueueState(
+      queue: [
+        YtmTrack(
+          videoId: 'v_overflow',
+          title: 'A Very Long English Track Title For Overflow Checking',
+          artist: 'Overflow Test Artist With A Long Name',
+          durationSeconds: 180,
+        ),
+      ],
+      currentIndex: 0,
+      durationMs: 180000,
+    );
+  }
 }
 
 Widget _localizedApp({
@@ -92,6 +117,118 @@ void main() {
           isNotEmpty,
           reason: 'en key $key is empty',
         );
+      }
+    });
+
+    test('プレースホルダと複数形がテンプレートメタデータと日英で整合する', () {
+      final jaMap = jsonDecode(
+        File('lib/l10n/app_ja.arb').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final enMap = jsonDecode(
+        File('lib/l10n/app_en.arb').readAsStringSync(),
+      ) as Map<String, dynamic>;
+
+      // ICU メッセージからプレースホルダ名と複数形カテゴリを取り出す。
+      // 複数形は `{name, plural, one{...} other{...}}` の形で、
+      // 内側の `{name}` は同じプレースホルダの再掲として扱う。
+      ({Set<String> names, Map<String, Set<String>> plurals}) parseIcu(
+        String message,
+      ) {
+        final names = <String>{};
+        final plurals = <String, Set<String>>{};
+        var i = 0;
+        while (i < message.length) {
+          if (message[i] != '{') {
+            i++;
+            continue;
+          }
+          final header = RegExp(r'^\{([A-Za-z][A-Za-z0-9_]*)(,\s*plural,)?')
+              .firstMatch(message.substring(i));
+          if (header == null) {
+            i++;
+            continue;
+          }
+          final name = header.group(1)!;
+          names.add(name);
+          if (header.group(2) == null) {
+            i += header.end;
+            continue;
+          }
+          // 複数形ブロック全体を読み、カテゴリ名を集める。
+          var depth = 1;
+          var j = i + header.end;
+          final categories = <String>{};
+          while (j < message.length && depth > 0) {
+            final rest = message.substring(j);
+            final category = RegExp(r'^(zero|one|two|few|many|other)\{')
+                .firstMatch(rest);
+            if (depth == 1 && category != null) {
+              categories.add(category.group(1)!);
+              j += category.end;
+              depth++;
+              continue;
+            }
+            if (message[j] == '{') {
+              depth++;
+              final inner = RegExp(r'^\{([A-Za-z][A-Za-z0-9_]*)\}')
+                  .firstMatch(rest);
+              if (inner != null) names.add(inner.group(1)!);
+            }
+            if (message[j] == '}') depth--;
+            j++;
+          }
+          plurals[name] = categories;
+          i = j;
+        }
+        return (names: names, plurals: plurals);
+      }
+
+      for (final key in jaMap.keys.where((k) => !k.startsWith('@'))) {
+        final ja = parseIcu(jaMap[key] as String);
+        final en = parseIcu(enMap[key] as String);
+        expect(en.names, equals(ja.names), reason: '$key のプレースホルダが日英で一致しない');
+
+        final meta = jaMap['@$key'] as Map<String, dynamic>?;
+        if (ja.names.isNotEmpty) {
+          expect(meta, isNotNull, reason: '$key に @メタデータが無い');
+          final placeholders =
+              (meta!['placeholders'] as Map<String, dynamic>?) ?? const {};
+          expect(
+            placeholders.keys.toSet(),
+            equals(ja.names),
+            reason: '$key のメタデータのプレースホルダが本文と一致しない',
+          );
+          for (final entry in placeholders.entries) {
+            final type =
+                (entry.value as Map<String, dynamic>)['type'] as String?;
+            expect(
+              type,
+              isIn(['String', 'int', 'double', 'num', 'DateTime']),
+              reason: '$key.${entry.key} の型が不正: $type',
+            );
+          }
+        }
+
+        // 複数形カテゴリ: 日本語は other、英語は one/other が必須。
+        for (final entry in ja.plurals.entries) {
+          expect(
+            entry.value,
+            contains('other'),
+            reason: '$key.${entry.key} の日本語複数形に other が無い',
+          );
+          expect(
+            en.plurals[entry.key],
+            containsAll(['one', 'other']),
+            reason: '$key.${entry.key} の英語複数形に one/other が無い',
+          );
+        }
+        for (final name in en.plurals.keys) {
+          expect(
+            ja.plurals.keys,
+            contains(name),
+            reason: '$key.$name が英語だけ複数形になっている',
+          );
+        }
       }
     });
   });
@@ -166,7 +303,7 @@ void main() {
       expect(find.text('一般'), findsOneWidget);
     });
 
-    testWidgets('狭幅（360×800）英語ロケールで設定各画面・ナビ・主要3タブがオーバーフローしない', (tester) async {
+    testWidgets('狭幅（360×800）英語ロケールで設定各画面・ナビ・主要画面がオーバーフローしない', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -226,6 +363,24 @@ void main() {
         (name: 'HomeScreen', widget: const HomeScreen()),
         (name: 'SearchScreen', widget: const SearchScreen()),
         (name: 'LibraryScreen', widget: const LibraryScreen()),
+        (
+          name: 'FullScreenPlayerScreen',
+          widget: const FullScreenPlayerScreen(overlayProgress: 1.0),
+        ),
+        (
+          name: 'YtmCollectionScreen',
+          widget: const YtmCollectionScreen(
+            args: YtmCollectionRouteArgs(
+              title: 'A Very Long English Playlist Title For Overflow',
+              browseId: '',
+              subtitle: 'Overflow Test Artist',
+            ),
+          ),
+        ),
+        (
+          name: 'YtmManualCookieLoginBody',
+          widget: const YtmManualCookieLoginBody(),
+        ),
       ];
 
       for (final page in pages) {
@@ -239,6 +394,10 @@ void main() {
               ),
               ytmAccountLibraryProvider.overrideWith(
                 _StubAccountLibraryNotifier.new,
+              ),
+              audioBackendProvider.overrideWithValue(MockAudioBackend()),
+              playerControllerProvider.overrideWith(
+                _StaticPlayerController.new,
               ),
             ],
             home: page.widget,

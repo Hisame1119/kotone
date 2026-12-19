@@ -1,3 +1,5 @@
+import '../../../core/app_message.dart';
+import '../../../l10n/locale_format.dart';
 import '../../ytm/domain/ytm_models.dart';
 
 /// スマートダウンロードの Offline Mix（最近再生＋高評価）の記録 ID。
@@ -120,7 +122,7 @@ class DownloadProgress {
   final YtmTrack track;
   final DownloadTaskStatus status;
   final double progress;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
   final DownloadPhase phase;
 
   /// 手動（単曲・まとまり保存）はスマートより優先する。
@@ -129,7 +131,7 @@ class DownloadProgress {
   DownloadProgress copyWith({
     DownloadTaskStatus? status,
     double? progress,
-    String? errorMessage,
+    AppMessage? errorMessage,
     bool clearError = false,
     DownloadPhase? phase,
     DownloadPriority? priority,
@@ -492,7 +494,8 @@ class DownloadsState {
   int get totalBytes =>
       items.values.fold<int>(0, (sum, rec) => sum + rec.totalSizeBytes);
 
-  String get formattedTotalSize => formatStorageBytes(totalBytes);
+  String formattedTotalSize(String localeName) =>
+      formatStorageBytes(localeName, totalBytes);
 
   DownloadsState copyWith({
     Map<String, DownloadedTrackRecord>? items,
@@ -562,13 +565,17 @@ List<YtmTrack> mergeCollectionTracks({
 }
 
 /// バイト数を人間が読みやすい容量表記（B / KB / MB / GB）へ変換する。
-String formatStorageBytes(int bytes) {
+String formatStorageBytes(String localeName, int bytes) {
   if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024) return '${formatLocaleInt(localeName, bytes)} B';
   final kb = bytes / 1024;
-  if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+  if (kb < 1024) {
+    return '${formatLocaleDecimal(localeName, kb, fractionDigits: 1)} KB';
+  }
   final mb = kb / 1024;
-  if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+  if (mb < 1024) {
+    return '${formatLocaleDecimal(localeName, mb, fractionDigits: 1)} MB';
+  }
   final gb = mb / 1024;
-  return '${gb.toStringAsFixed(2)} GB';
+  return '${formatLocaleDecimal(localeName, gb, fractionDigits: 2)} GB';
 }

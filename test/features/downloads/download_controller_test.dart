@@ -610,7 +610,7 @@ void main() {
 
       await dl.clearAllDownloads();
       expect(container.read(downloadControllerProvider).count, 0);
-      expect(formatStorageBytes(1536 * 1024), '1.5 MB');
+      expect(formatStorageBytes('en', 1536 * 1024), '1.5 MB');
     });
 
     test('cancel followed immediately by re-download does not interfere with new task', () async {

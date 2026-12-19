@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../../core/app_message.dart';
 import '../../lyrics/presentation/audio/local_audio_player.dart';
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
@@ -59,7 +60,7 @@ class WebAudioBackend implements AudioBackend {
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _expectedDurationMs = 0;
   int _durationMs = 0;
-  String? _errorMessage;
+  AppMessage? _errorMessage;
   bool _disposed = false;
 
   @override
@@ -103,7 +104,7 @@ class WebAudioBackend implements AudioBackend {
     if (_disposed) return;
 
     final err = _player.lastErrorMessage;
-    if (err != null && err.isNotEmpty) {
+    if (err != null) {
       _status = PlayerPlaybackStatus.error;
       _errorMessage = err;
       _emitState();
@@ -131,7 +132,7 @@ class WebAudioBackend implements AudioBackend {
       _errorMessage = null;
       _startPositionTicker();
       _emitState();
-    } else if ((_player.lastErrorMessage ?? '').isNotEmpty) {
+    } else if (_player.lastErrorMessage != null) {
       _status = PlayerPlaybackStatus.paused;
       _errorMessage = _player.lastErrorMessage;
       _emitState();

@@ -74,7 +74,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) {
               final args = state.extra is YtmCollectionRouteArgs
                   ? state.extra as YtmCollectionRouteArgs
-                  : const YtmCollectionRouteArgs(title: 'コレクション', browseId: '');
+                  : YtmCollectionRouteArgs(
+                      title: context.l10n.collectionFallbackTitle,
+                      browseId: '',
+                    );
               return CupertinoPage<void>(
                 key: state.pageKey,
                 child: YtmCollectionScreen(args: args),
@@ -86,7 +89,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) {
               final args = state.extra is YtmArtistRouteArgs
                   ? state.extra as YtmArtistRouteArgs
-                  : const YtmArtistRouteArgs(browseId: '', name: 'アーティスト');
+                  : YtmArtistRouteArgs(
+                      browseId: '',
+                      name: context.l10n.artistFallbackTitle,
+                    );
               return CupertinoPage<void>(
                 key: state.pageKey,
                 child: YtmArtistScreen(args: args),

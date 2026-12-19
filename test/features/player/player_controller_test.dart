@@ -1,3 +1,5 @@
+import 'package:ytm_lyrics_ios/core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -606,9 +608,11 @@ void main() {
     await _flushMicrotasks();
     controller.setSleepTimer(const Duration(minutes: 5));
     // 1回目は自動回復するので、2回目でエラー表示が残る状態にする。
-    mockBackend.simulateError('HTTP 403 Forbidden');
+    mockBackend.simulateError(const AppMessage.server('HTTP 403 Forbidden'));
     await _flushMicrotasks();
-    mockBackend.simulateError('HTTP 403 Forbidden again');
+    mockBackend.simulateError(
+      const AppMessage.server('HTTP 403 Forbidden again'),
+    );
     await _flushMicrotasks();
     expect(container.read(playerControllerProvider).errorMessage, isNotNull);
 
@@ -939,7 +943,7 @@ void main() {
       expect(fakeApi.perTrackStreamCount['track_a'], 1);
 
       mockBackend.simulatePosition(42000);
-      mockBackend.simulateError('HTTP 403 Forbidden');
+      mockBackend.simulateError(const AppMessage.server('HTTP 403 Forbidden'));
       await _flushMicrotasks();
 
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
@@ -950,7 +954,9 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
 
       // 2回目の連続エラーでは無限ループせず停止する
-      mockBackend.simulateError('HTTP 403 Forbidden again');
+      mockBackend.simulateError(
+        const AppMessage.server('HTTP 403 Forbidden again'),
+      );
       await _flushMicrotasks();
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
       expect(

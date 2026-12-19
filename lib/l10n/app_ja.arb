@@ -1,7 +1,5 @@
 {
   "@@locale": "ja",
-  "appTitle": "Kotone",
-
   "commonClose": "閉じる",
   "commonBack": "戻る",
   "commonCancel": "キャンセル",
@@ -18,7 +16,6 @@
   "commonShare": "共有",
   "commonCopy": "コピー",
   "commonDone": "完了",
-  "commonOpen": "開く",
   "commonDetails": "詳細",
   "commonLater": "あとで",
   "commonApply": "適用する",
@@ -31,31 +28,34 @@
   "commonPlayAll": "すべて再生",
   "commonOff": "オフ",
   "commonOn": "オン",
-  "commonSystem": "システム",
-  "commonResetToDefault": "既定に戻す",
-
   "navHome": "ホーム",
   "navSearch": "検索",
   "navLibrary": "ライブラリ",
   "navExpandTab": "{tab}タブを展開",
   "@navExpandTab": {
     "placeholders": {
-      "tab": { "type": "String" }
-    }
+      "tab": {
+        "type": "String"
+      }
+    },
+    "description": "タブ展開の読み上げ。{tab}はタブ名"
   },
-
   "accountTitle": "アカウント",
   "accountSettingsTooltip": "設定・アカウント",
   "accountDownloads": "ダウンロード",
-  "accountDownloadsSummary": "{count} 曲・{size}",
+  "accountDownloadsSummary": "{count, plural, other{{count} 曲・{size}}}",
   "@accountDownloadsSummary": {
     "placeholders": {
-      "count": { "type": "int" },
-      "size": { "type": "String" }
-    }
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    },
+    "description": "アカウント画面のダウンロード要約。{count}は曲数、{size}は容量"
   },
   "accountChangelog": "更新履歴",
-  "accountSettings": "設定",
   "accountSignOut": "ログアウト",
   "accountSignOutConfirm": "YouTube Music アカウントとの連携を解除します。ダウンロード済みの曲と設定は残ります。",
   "accountSignedInFallback": "YouTube Music 連携済み",
@@ -66,7 +66,6 @@
   "accountCookieSheetTitle": "Cookie ヘッダでサインイン",
   "accountCookieSheetHint": "YouTube Music のリクエストに含まれる Cookie 文字列（SAPISID または __Secure-3PAPISID を含む値）を貼り付けてください。端末内のみに保存されます。",
   "accountSignIn": "サインイン",
-
   "settingsTitle": "設定",
   "settingsCatAudio": "再生と品質",
   "settingsCatLyrics": "歌詞",
@@ -75,7 +74,6 @@
   "settingsCatConnections": "連携",
   "settingsCatFeedback": "フィードバック",
   "settingsCatAbout": "Kotone について",
-
   "settingsPlaybackSection": "再生",
   "settingsAutoplayTitle": "自動再生",
   "settingsAutoplaySubtitle": "再生キューが終わったら、似た曲を続けて再生します",
@@ -83,8 +81,11 @@
   "settingsPlaybackSpeedSubtitle": "{speed}（アプリ起動ごとに 1.0x に戻ります）",
   "@settingsPlaybackSpeedSubtitle": {
     "placeholders": {
-      "speed": { "type": "String" }
-    }
+      "speed": {
+        "type": "String"
+      }
+    },
+    "description": "再生速度設定の副題。{speed}は速度ラベル"
   },
   "settingsPlaybackSpeedSessionNote": "アプリを起動するたびに 1.0x に戻ります",
   "settingsPlaybackSpeedReset": "1.0x に戻す",
@@ -101,17 +102,23 @@
   "settingsContentSection": "コンテンツ",
   "settingsHideExplicitTitle": "露骨な表現を含む曲を非表示",
   "settingsHideExplicitFooter": "E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。ダウンロード済みの曲は除外されません。",
-
   "settingsLyricsFetchSection": "歌詞の取得",
   "settingsLyricsProviderOrderTitle": "歌詞の取得順序",
   "settingsLyricsProviderOrderAllOff": "すべてオフ（手動切替のみ）",
   "settingsLyricsProviderOrderSummary": "{enabled}/{total} 件有効・先頭: {first}",
   "@settingsLyricsProviderOrderSummary": {
     "placeholders": {
-      "enabled": { "type": "int" },
-      "total": { "type": "int" },
-      "first": { "type": "String" }
-    }
+      "enabled": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "first": {
+        "type": "String"
+      }
+    },
+    "description": "歌詞取得順序の要約。{enabled}と{total}は件数、{first}は先頭提供元名"
   },
   "settingsLyricsProviderOrderHeader": "ドラッグで優先順を変更・スイッチでオン/オフ",
   "settingsLyricsProviderOrderFooter": "上にあるプロバイダほど優先されます（同じ同期精度の場合）。単語同期が見つかると確定します。オフにしたプロバイダは自動取得から除外されますが、歌詞画面の左上メニューから個別に選択できます。",
@@ -135,7 +142,6 @@
   "settingsLyricsGlobalOffsetTitle": "全体のタイミング調整",
   "settingsLyricsGlobalOffsetFooter": "すべての曲に共通で適用するタイミング調整です。曲別の調整と合算されます（+ で遅く、- で早く）。",
   "settingsLyricsOffsetReset": "0 に戻す",
-
   "settingsAppearanceFooter": "全画面プレイヤーと歌詞画面は視認性のためダーク表示を維持します。",
   "settingsThemeTitle": "テーマ",
   "settingsThemeSystem": "システム",
@@ -165,18 +171,23 @@
   "settingsLandscapeSubtitle": "横向きのときにワイドレイアウトを使います（この端末の初期値: {defaultState}）",
   "@settingsLandscapeSubtitle": {
     "placeholders": {
-      "defaultState": { "type": "String" }
-    }
+      "defaultState": {
+        "type": "String"
+      }
+    },
+    "description": "横画面設定の副題。{defaultState}はオン/オフ表示"
   },
   "settingsPerfOverlayTitle": "フレームタイミング計測（FPS / UI / GPU）",
   "settingsPerfOverlaySubtitle": "画面上部に直近 30 フレームの描画負荷を表示します",
-
   "settingsCacheSection": "端末内歌詞キャッシュ",
-  "settingsCacheCount": "保存済み: {count} 曲",
+  "settingsCacheCount": "{count, plural, other{保存済み: {count} 曲}}",
   "@settingsCacheCount": {
     "placeholders": {
-      "count": { "type": "int" }
-    }
+      "count": {
+        "type": "int"
+      }
+    },
+    "description": "歌詞キャッシュ件数。{count}は曲数"
   },
   "settingsCacheSubtitle": "最大 60 曲を保持します（古いものから入れ替え）",
   "settingsCacheCleared": "歌詞・翻訳キャッシュを消去しました",
@@ -189,17 +200,21 @@
   "settingsSmartDownloadsRefreshSubtitle": "スマートダウンロードの候補を再取得して補充します",
   "settingsOfflineDownloadsSection": "オフラインダウンロード",
   "settingsOfflineDownloadsFooter": "ダウンロードした曲は、通信がなくても再生できます。",
-  "settingsOfflineDownloadsCount": "保存済み: {count} 曲（{size}）",
+  "settingsOfflineDownloadsCount": "{count, plural, other{保存済み: {count} 曲（{size}）}}",
   "@settingsOfflineDownloadsCount": {
     "placeholders": {
-      "count": { "type": "int" },
-      "size": { "type": "String" }
-    }
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    },
+    "description": "ダウンロード保存件数。{count}は曲数、{size}は容量"
   },
   "settingsClearAllDownloads": "すべて削除",
   "settingsClearAllDownloadsTitle": "ダウンロードをすべて削除",
   "settingsClearAllDownloadsMessage": "オフライン保存した曲をすべて端末から削除します。この操作は取り消せません。",
-
   "settingsGeneralFooter": "表示言語は即時反映されます。起動時のページは次回の起動から反映されます。",
   "settingsLanguageTitle": "表示言語",
   "settingsLanguageSystem": "システム",
@@ -215,11 +230,14 @@
   "settingsBackupImportTitle": "設定のインポート",
   "settingsBackupImportPrompt": "Kotone モバイル設定からエクスポートした JSON（version: 1）を貼り付けてください。",
   "settingsBackupImportAction": "確認してインポート",
-  "settingsBackupConfirmMessage": "{count} 件の設定を適用します。よろしいですか？",
+  "settingsBackupConfirmMessage": "{count, plural, other{{count} 件の設定を適用します。よろしいですか？}}",
   "@settingsBackupConfirmMessage": {
     "placeholders": {
-      "count": { "type": "int" }
-    }
+      "count": {
+        "type": "int"
+      }
+    },
+    "description": "設定インポート確認。{count}は設定件数"
   },
   "settingsUnisonCurrentKeyId": "現在の Key ID",
   "settingsUnisonKeyNotGenerated": "未生成（初回投票・リクエスト・エクスポート時に自動作成）",
@@ -227,7 +245,6 @@
   "settingsUnisonImportId": "ID をインポート",
   "settingsUnisonRegistered": "Unison 登録済み",
   "settingsUnisonLocalCreated": "ローカル作成済み",
-
   "settingsUpdateSection": "アップデート",
   "settingsUpdateChannelTitle": "アップデートの受け取り方",
   "settingsUpdateStandard": "通常",
@@ -249,36 +266,41 @@
   "settingsFeedbackReportTitle": "問題を報告",
   "settingsFeedbackReportSubtitle": "不具合や要望を外部ページで受け付けます",
   "settingsFeedbackFooter": "問題を報告するときは、診断ログをコピーして添付すると原因の特定に役立ちます。",
-
   "versionLineText": "Kotone バージョン {version} (beta)",
   "@versionLineText": {
     "placeholders": {
-      "version": { "type": "String" }
+      "version": {
+        "type": "String"
+      }
     }
   },
   "versionBuildLineText": "ビルド {build}",
   "@versionBuildLineText": {
     "placeholders": {
-      "build": { "type": "String" }
+      "build": {
+        "type": "String"
+      }
     }
   },
-
   "updateUpdatedTitle": "アップデートしました",
   "updateUpdatedMessage": "バージョン {version} (beta) にアップデートしました。",
   "@updateUpdatedMessage": {
     "placeholders": {
-      "version": { "type": "String" }
+      "version": {
+        "type": "String"
+      }
     }
   },
   "updateAvailableTitle": "新しいバージョンがあります",
   "updateAvailableMessage": "バージョン {version} (beta) が公開されています。",
   "@updateAvailableMessage": {
     "placeholders": {
-      "version": { "type": "String" }
+      "version": {
+        "type": "String"
+      }
     }
   },
   "updateDontShowAgain": "このバージョンでは二度と表示しない",
-
   "homeMoodAll": "すべて",
   "homeMoodRelax": "リラックス",
   "homeMoodWorkout": "ワークアウト",
@@ -289,8 +311,11 @@
   "homeMoodSpeedDial": "{mood} のスピードダイヤル",
   "@homeMoodSpeedDial": {
     "placeholders": {
-      "mood": { "type": "String" }
-    }
+      "mood": {
+        "type": "String"
+      }
+    },
+    "description": "ホームのスピードダイヤル見出し。{mood}はムード名"
   },
   "homeRecentlyPlayed": "最近再生した曲",
   "homeQuickAccess": "クイックアクセス",
@@ -299,7 +324,6 @@
   "homeEmpty": "表示できるおすすめ項目がありません",
   "homeMoodEmpty": "該当する楽曲が見つかりませんでした",
   "homeRandomPlay": "ランダム再生",
-
   "searchHint": "アーティスト、曲、アルバムを検索",
   "searchCloseTooltip": "検索を閉じる",
   "searchExecuteTooltip": "検索実行",
@@ -315,7 +339,6 @@
   "searchFilterAlbums": "アルバム",
   "searchFilterArtists": "アーティスト",
   "searchFilterPlaylists": "プレイリスト",
-
   "libraryTitle": "ライブラリ",
   "libraryNewPlaylistTooltip": "新しいプレイリスト",
   "libraryHistoryTooltip": "履歴",
@@ -338,34 +361,43 @@
   "libraryEmptyFiltered": "{filter}に表示できる項目がありません",
   "@libraryEmptyFiltered": {
     "placeholders": {
-      "filter": { "type": "String" }
-    }
+      "filter": {
+        "type": "String"
+      }
+    },
+    "description": "ライブラリ空表示。{filter}はフィルタ名"
   },
   "libraryDownloadsEmpty": "曲メニューやプレイヤーのダウンロードボタンからオフライン保存できます",
   "downloadsLyricsFailed": "取得できませんでした",
   "librarySmartDownloadsEnable": "オンにする",
   "librarySmartDownloadsBadgeHint": "スマートダウンロードにはこのアイコンが付きます",
   "smartOfflineMixTitle": "オフラインミックス",
-  "librarySmartDownloadsCardSummary": "オフラインミックス最大 {count} 曲（約 {sizeMb} MB・音声のみ）＋ライブラリのプレイリスト・アルバム全曲",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {sizeMb} MB・音声のみ）＋ライブラリのプレイリスト・アルバム全曲}}",
   "@librarySmartDownloadsCardSummary": {
     "placeholders": {
-      "count": { "type": "int" },
-      "sizeMb": { "type": "int" }
-    }
+      "count": {
+        "type": "int"
+      },
+      "sizeMb": {
+        "type": "int"
+      }
+    },
+    "description": "スマートダウンロード説明。{count}は上限曲数、{sizeMb}は推定MB"
   },
   "librarySmartDownloadsCardDescription": "ライブラリのプレイリスト・アルバムは全曲、オフラインミックスは上限曲数まで自動でオフライン保存します。容量が大きくなる場合があります。",
   "downloadsDeleteSmartCollectionMessage": "「{title}」のスマートダウンロードを削除します（他のまとまりや1曲ずつ保存した曲は残します）。次回の自動更新でも再びダウンロードしません。",
   "@downloadsDeleteSmartCollectionMessage": {
     "placeholders": {
-      "title": { "type": "String" }
-    }
+      "title": {
+        "type": "String"
+      }
+    },
+    "description": "スマートダウンロード削除確認。{title}はまとまり名"
   },
   "downloadsSmartDownloadedTooltip": "スマートダウンロード済み",
   "downloadsManualDownloadedTooltip": "ダウンロード済み（手動）",
   "downloadsAllDownloadedTooltip": "すべてダウンロード済み",
-
   "miniPlayerOtherDevice": "他の端末で再生 · ",
-
   "playerNothingPlaying": "再生中の楽曲はありません",
   "playerTabUpNext": "次の曲",
   "playerTabLyrics": "歌詞",
@@ -373,9 +405,7 @@
   "playerMoreActions": "その他の操作",
   "playerMoreLyricsSettings": "歌詞同期・表示設定",
   "playerSeek": "シーク",
-  "playerLyricsSource": "歌詞ソース",
   "playerLyricsSourceNone": "歌詞がありません",
-  "playerLyricsSourceLoading": "取得中",
   "playerLyricsProviderAuto": "自動（設定の優先順）",
   "playerLyricsProviderOrder": "取得順序を設定",
   "playerLyricsProviderOff": "オフ",
@@ -391,8 +421,11 @@
   "playerLyricsVoteScore": "スコア {score}",
   "@playerLyricsVoteScore": {
     "placeholders": {
-      "score": { "type": "int" }
-    }
+      "score": {
+        "type": "int"
+      }
+    },
+    "description": "歌詞投票スコア。{score}は数値"
   },
   "playerLyricsReport": "問題を報告",
   "playerLyricsReported": "報告済み",
@@ -401,17 +434,29 @@
   "playerLyricsOffsetSummary": "全体 {global} ms ＋ この曲 {track} ms ＝ 合計 {total} ms",
   "@playerLyricsOffsetSummary": {
     "placeholders": {
-      "global": { "type": "String" },
-      "track": { "type": "String" },
-      "total": { "type": "String" }
-    }
+      "global": {
+        "type": "String"
+      },
+      "track": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    },
+    "description": "歌詞タイミング調整の要約。{global}・{track}・{total}はms値"
   },
   "playerLyricsSourceDetail": "取得元: {source} ({sync})",
   "@playerLyricsSourceDetail": {
     "placeholders": {
-      "source": { "type": "String" },
-      "sync": { "type": "String" }
-    }
+      "source": {
+        "type": "String"
+      },
+      "sync": {
+        "type": "String"
+      }
+    },
+    "description": "歌詞取得元の詳細。{source}は提供元名、{sync}は同期精度"
   },
   "playerLyricsFromCache": "端末キャッシュ",
   "playerLyricsFromOnline": "オンライン取得",
@@ -420,23 +465,30 @@
   "playerLyricsEmbeddedTranslationLanguages": "内蔵対訳: あり ({languages})",
   "@playerLyricsEmbeddedTranslationLanguages": {
     "placeholders": {
-      "languages": { "type": "String" }
-    }
+      "languages": {
+        "type": "String"
+      }
+    },
+    "description": "内蔵対訳言語の詳細。{languages}は言語コード一覧"
   },
   "playerLyricsConfidence": "一致度: {confidence}",
   "@playerLyricsConfidence": {
     "placeholders": {
-      "confidence": { "type": "String" }
-    }
+      "confidence": {
+        "type": "String"
+      }
+    },
+    "description": "歌詞一致度の詳細。{confidence}は表示値"
   },
   "playerLyricsAttemptedProviders": "試行経路: {providers}",
   "@playerLyricsAttemptedProviders": {
     "placeholders": {
-      "providers": { "type": "String" }
-    }
+      "providers": {
+        "type": "String"
+      }
+    },
+    "description": "試行した歌詞提供元の詳細。{providers}は提供元名一覧"
   },
-
-  "menuPlayNow": "今すぐ再生",
   "menuPlayNext": "次に再生",
   "menuAddToQueue": "キューに追加",
   "menuAddToPlaylist": "プレイリストに保存",
@@ -451,14 +503,12 @@
   "menuGoToArtist": "アーティストへ移動",
   "menuPinQuickAccess": "クイックアクセスに固定",
   "menuUnpin": "クイックアクセスの固定を解除",
-
   "menuSave": "保存",
   "menuSaved": "保存済み",
   "menuShufflePlay": "シャッフル再生",
   "menuEdit": "編集",
   "menuDeletePlaylist": "プレイリストを削除",
   "menuSaveToLibrary": "ライブラリに保存",
-  "menuRemoveFromLibrary": "ライブラリから削除",
   "menuUnregister": "登録を解除",
   "menuCredits": "クレジットを表示",
   "menuCloseQueue": "キューを閉じる",
@@ -469,31 +519,38 @@
   "menuCreditsUnavailable": "クレジット情報を取得できませんでした",
   "menuCreditsLoading": "クレジットを取得しています",
   "menuPinSyncFailed": "クイックアクセスへの固定の同期に失敗しました",
-  "menuSleepTimerMinutes": "{minutes}分",
+  "menuSleepTimerMinutes": "{minutes, plural, other{{minutes}分}}",
   "@menuSleepTimerMinutes": {
     "placeholders": {
-      "minutes": { "type": "int" }
-    }
+      "minutes": {
+        "type": "int"
+      }
+    },
+    "description": "スリープタイマー選択肢。{minutes}は分数"
   },
-  "menuSleepTimerRemainingMinutes": "残り{minutes}分",
+  "menuSleepTimerRemainingMinutes": "{minutes, plural, other{残り{minutes}分}}",
   "@menuSleepTimerRemainingMinutes": {
     "placeholders": {
-      "minutes": { "type": "int" }
-    }
+      "minutes": {
+        "type": "int"
+      }
+    },
+    "description": "スリープタイマー残り時間。{minutes}は分数"
   },
-  "menuSleepTimerRemainingSeconds": "残り{seconds}秒",
+  "menuSleepTimerRemainingSeconds": "{seconds, plural, other{残り{seconds}秒}}",
   "@menuSleepTimerRemainingSeconds": {
     "placeholders": {
-      "seconds": { "type": "int" }
-    }
+      "seconds": {
+        "type": "int"
+      }
+    },
+    "description": "スリープタイマー残り時間。{seconds}は秒数"
   },
   "menuProviderSelection": "歌詞提供元の選択",
-
   "collectionAddSongs": "曲を追加",
   "collectionSuggestions": "おすすめ",
   "collectionSuggestionsEmpty": "おすすめはありません",
   "collectionEmpty": "楽曲が見つかりませんでした",
-
   "artistSubscribe": "登録",
   "artistSubscribed": "登録済み",
   "artistRadio": "ミックス",
@@ -501,17 +558,17 @@
   "artistUnsubscribeConfirm": "{name} の登録を解除しますか？",
   "@artistUnsubscribeConfirm": {
     "placeholders": {
-      "name": { "type": "String" }
-    }
+      "name": {
+        "type": "String"
+      }
+    },
+    "description": "アーティスト登録解除確認。{name}はアーティスト名"
   },
   "artistUnsubscribeAction": "登録解除",
-
   "playgroundTitle": "歌詞プレイグラウンド",
-
   "accountCookieMissing": "SAPISID / __Secure-3PAPISID が見つかりません",
   "accountSignInSuccess": "YouTube Music アカウントと連携しました",
   "accountSignInFailed": "サインインに失敗しました",
-
   "settingsLyricsFontWeightDefault": "テーマの既定",
   "settingsLyricsFontWeightLight": "細",
   "settingsLyricsFontWeightRegular": "標準",
@@ -519,91 +576,129 @@
   "settingsLyricsFontWeightSemiBold": "中太",
   "settingsLyricsFontWeightBold": "太字",
   "settingsLyricsFontWeightExtraBold": "極太",
-
   "settingsAppIconChangedAndroid": "アプリアイコンを「{name}」へ変更しました（ホーム画面の反映まで数秒かかる場合があります）",
   "@settingsAppIconChangedAndroid": {
     "placeholders": {
-      "name": { "type": "String" }
-    }
+      "name": {
+        "type": "String"
+      }
+    },
+    "description": "アプリアイコン変更完了通知。{name}はアイコン名"
   },
   "settingsAppIconChangedIos": "アプリアイコンを「{name}」へ変更しました",
   "@settingsAppIconChangedIos": {
     "placeholders": {
-      "name": { "type": "String" }
-    }
+      "name": {
+        "type": "String"
+      }
+    },
+    "description": "アプリアイコン変更完了通知。{name}はアイコン名"
   },
   "settingsAppIconChangeFailed": "アイコンの変更に失敗しました",
-
   "settingsDownloadsCleared": "オフラインダウンロードをすべて削除しました",
   "settingsDownloadsClearFailed": "オフラインダウンロードの削除に失敗しました: {error}",
   "@settingsDownloadsClearFailed": {
     "placeholders": {
-      "error": { "type": "String" }
-    }
+      "error": {
+        "type": "String"
+      }
+    },
+    "description": "ダウンロード削除失敗通知。{error}は技術的詳細"
   },
-  "settingsSmartDownloadsSummary": "オフラインミックス最大 {count} 曲（約 {sizeMb} MB）・ライブラリ分は別途・最終更新: {lastRefreshed}",
+  "settingsSmartDownloadsSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {sizeMb} MB）・ライブラリ分は別途・最終更新: {lastRefreshed}}}",
   "@settingsSmartDownloadsSummary": {
     "placeholders": {
-      "count": { "type": "int" },
-      "sizeMb": { "type": "int" },
-      "lastRefreshed": { "type": "String" }
-    }
+      "count": {
+        "type": "int"
+      },
+      "sizeMb": {
+        "type": "int"
+      },
+      "lastRefreshed": {
+        "type": "String"
+      }
+    },
+    "description": "スマートダウンロード要約。{count}は上限曲数、{sizeMb}は推定MB、{lastRefreshed}は最終更新表示"
   },
   "settingsSmartLastRefreshedNever": "未更新",
   "settingsSmartLastRefreshedJustNow": "たった今",
-  "settingsSmartLastRefreshedMinutesAgo": "{minutes} 分前",
+  "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, other{{minutes} 分前}}",
   "@settingsSmartLastRefreshedMinutesAgo": {
     "placeholders": {
-      "minutes": { "type": "int" }
-    }
+      "minutes": {
+        "type": "int"
+      }
+    },
+    "description": "最終更新の相対表示。{minutes}は分数"
   },
-  "settingsSmartLastRefreshedHoursAgo": "{hours} 時間前",
+  "settingsSmartLastRefreshedHoursAgo": "{hours, plural, other{{hours} 時間前}}",
   "@settingsSmartLastRefreshedHoursAgo": {
     "placeholders": {
-      "hours": { "type": "int" }
-    }
+      "hours": {
+        "type": "int"
+      }
+    },
+    "description": "最終更新の相対表示。{hours}は時間数"
   },
-  "settingsSmartLastRefreshedDaysAgo": "{days} 日前",
+  "settingsSmartLastRefreshedDaysAgo": "{days, plural, other{{days} 日前}}",
   "@settingsSmartLastRefreshedDaysAgo": {
     "placeholders": {
-      "days": { "type": "int" }
-    }
+      "days": {
+        "type": "int"
+      }
+    },
+    "description": "最終更新の相対表示。{days}は日数"
   },
-
   "settingsBackupShareSubject": "Kotone 設定バックアップ",
   "settingsBackupCopied": "設定 JSON をクリップボードにコピーしました",
   "settingsBackupExportFailed": "設定のエクスポートに失敗しました: {error}",
   "@settingsBackupExportFailed": {
     "placeholders": {
-      "error": { "type": "String" }
-    }
+      "error": {
+        "type": "String"
+      }
+    },
+    "description": "設定エクスポート失敗通知。{error}は技術的詳細"
   },
-  "settingsBackupIgnoredKeysNote": "\n（未対応の {count} 件のキーは無視されます）",
+  "settingsBackupIgnoredKeysNote": "{count, plural, other{\n（未対応の {count} 件のキーは無視されます）}}",
   "@settingsBackupIgnoredKeysNote": {
     "placeholders": {
-      "count": { "type": "int" }
-    }
+      "count": {
+        "type": "int"
+      }
+    },
+    "description": "設定インポート確認の注記。{count}は無視するキー数"
   },
-  "settingsBackupImported": "{count} 件の設定をインポートしました",
+  "settingsBackupImported": "{count, plural, other{{count} 件の設定をインポートしました}}",
   "@settingsBackupImported": {
     "placeholders": {
-      "count": { "type": "int" }
-    }
+      "count": {
+        "type": "int"
+      }
+    },
+    "description": "設定インポート完了通知。{count}は設定件数"
   },
-  "settingsBackupImportedWithWarning": "{count} 件を適用しました（注意: {warning}）",
+  "settingsBackupImportedWithWarning": "{count, plural, other{{count} 件を適用しました（注意: {warning}）}}",
   "@settingsBackupImportedWithWarning": {
     "placeholders": {
-      "count": { "type": "int" },
-      "warning": { "type": "String" }
-    }
+      "count": {
+        "type": "int"
+      },
+      "warning": {
+        "type": "String"
+      }
+    },
+    "description": "設定インポート完了通知。{count}は設定件数、{warning}は警告文"
   },
   "settingsBackupImportFailed": "設定のインポートに失敗しました: {error}",
   "@settingsBackupImportFailed": {
     "placeholders": {
-      "error": { "type": "String" }
-    }
+      "error": {
+        "type": "String"
+      }
+    },
+    "description": "設定インポート失敗通知。{error}は技術的詳細"
   },
-
   "settingsUnisonFooter": "Unison 歌詞への投票・歌詞リクエスト・問題報告に使う匿名 ECDSA P-256 鍵ペアです。BetterLyrics ブラウザ拡張と JSON 形式で相互に引き継げます。",
   "settingsUnisonExportTitle": "BetterLyrics / Unison ID エクスポート",
   "settingsUnisonExportWarning": "BetterLyrics ブラウザ拡張と互換性のある JSON です。秘密鍵が含まれるため、第三者には共有しないでください。",
@@ -611,8 +706,11 @@
   "settingsUnisonExportFailed": "Unison ID のエクスポートに失敗しました: {error}",
   "@settingsUnisonExportFailed": {
     "placeholders": {
-      "error": { "type": "String" }
-    }
+      "error": {
+        "type": "String"
+      }
+    },
+    "description": "Unison IDエクスポート失敗通知。{error}は技術的詳細"
   },
   "settingsUnisonImportTitle": "BetterLyrics / Unison ID インポート",
   "settingsUnisonImportPrompt": "BetterLyrics 拡張機能または別端末からエクスポートした Identity JSON（version: 1）を貼り付けてください。現在の端末 ID は上書きされます。",
@@ -620,21 +718,25 @@
   "settingsUnisonImported": "Unison ID（{id}）をインポートしました",
   "@settingsUnisonImported": {
     "placeholders": {
-      "id": { "type": "String" }
-    }
+      "id": {
+        "type": "String"
+      }
+    },
+    "description": "Unison IDインポート完了通知。{id}は短縮ID"
   },
   "settingsUnisonImportFailed": "Unison ID のインポートに失敗しました: {error}",
   "@settingsUnisonImportFailed": {
     "placeholders": {
-      "error": { "type": "String" }
-    }
+      "error": {
+        "type": "String"
+      }
+    },
+    "description": "Unison IDインポート失敗通知。{error}は技術的詳細"
   },
-
   "settingsUpdateMissingCredentials": "ユーザー名とパスワードを入力してください",
   "settingsUpdateSaved": "保存しました",
   "settingsUpdateSaveFailed": "保存できませんでした",
   "settingsUpdateDeleted": "削除しました",
-
   "lyricsProviderDescUnison": "単語同期対応・BetterLyrics コミュニティ",
   "lyricsProviderDescBetterLyrics": "Apple / Musixmatch / Spotify 由来の TTML（共用サーバー）",
   "lyricsProviderDescAmll": "有志が手で付けた単語同期（CC0・収録は少なめ）",
@@ -645,5 +747,1694 @@
   "lyricsProviderDescNetease": "単語同期 (YRC) / 行同期",
   "lyricsProviderDescKugou": "行同期 LRC",
   "lyricsProviderDescYtmOfficial": "YouTube Music 公式歌詞",
-  "lyricsProviderDescSample": "ローカルサンプル"
+  "lyricsProviderDescSample": "ローカルサンプル",
+  "collectionFallbackTitle": "コレクション",
+  "@collectionFallbackTitle": {
+    "description": "コレクション画面の既定タイトル（名詞）"
+  },
+  "artistFallbackTitle": "アーティスト",
+  "@artistFallbackTitle": {
+    "description": "アーティスト画面の既定タイトル（名詞）"
+  },
+  "authPcEmptyResponse": "PC サーバから空の応答が返りました",
+  "@authPcEmptyResponse": {
+    "description": "ログイン画面のエラー文"
+  },
+  "authPcBrowserLaunchFailed": "PC ブラウザの起動に失敗しました",
+  "@authPcBrowserLaunchFailed": {
+    "description": "ログイン画面のエラー文"
+  },
+  "authPcServerCommunicationFailed": "PC サーバとの通信に失敗しました",
+  "@authPcServerCommunicationFailed": {
+    "description": "ログイン画面のエラー文"
+  },
+  "authPcBrowserLoginStartFailed": "PC ブラウザログインを開始できませんでした",
+  "@authPcBrowserLoginStartFailed": {
+    "description": "ログイン画面のエラー文"
+  },
+  "authInvalidSapisidCookie": "有効な SAPISID Cookie が含まれていません",
+  "@authInvalidSapisidCookie": {
+    "description": "ログイン画面のエラー文。SAPISIDは固有名詞"
+  },
+  "authLoginIncomplete": "YouTube Music へのログインがまだ完了していません。認証が完了したあと「完了」を押してください。",
+  "@authLoginIncomplete": {
+    "description": "WebViewログイン画面の案内文"
+  },
+  "authCookieManualEntry": "Cookie手入力",
+  "@authCookieManualEntry": {
+    "description": "WebViewログイン画面のボタン（動詞句）"
+  },
+  "authConnectingYtm": "YouTube Music と連携しています...",
+  "@authConnectingYtm": {
+    "description": "ログイン処理中の表示"
+  },
+  "authCookieInputRequired": "SAPISID または __Secure-3PAPISID を含む Cookie を入力してください",
+  "@authCookieInputRequired": {
+    "description": "Cookie手入力のエラー文"
+  },
+  "authLoginFailed": "ログインに失敗しました",
+  "@authLoginFailed": {
+    "description": "ログイン画面のエラー文"
+  },
+  "authPcLoginTitle": "PC ブラウザで Google ログイン（かんたん連携）",
+  "@authPcLoginTitle": {
+    "description": "ログイン画面の見出し"
+  },
+  "authPcLoginDescription": "PC 上に公式の Google ログイン画面を開き、ログイン完了後に認証を自動連携します（iPhone / PC 両方で同期されます）。",
+  "@authPcLoginDescription": {
+    "description": "ログイン画面の説明文"
+  },
+  "authConnectedAs": "連携済み: {name}",
+  "@authConnectedAs": {
+    "description": "ログイン画面。{name}はアカウント名",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "authPcLoginWaiting": "ログイン完了を待機中...",
+  "@authPcLoginWaiting": {
+    "description": "ログイン画面の状態表示"
+  },
+  "authCheckAgainNow": "今すぐ再確認",
+  "@authCheckAgainNow": {
+    "description": "ログイン画面のボタン（動詞句）"
+  },
+  "authPcLoginDifferentAccount": "PC で別アカウントにログインし直す",
+  "@authPcLoginDifferentAccount": {
+    "description": "ログイン画面のボタン（動詞句）"
+  },
+  "authPcLoginOpen": "PC で Google ログイン画面を開く",
+  "@authPcLoginOpen": {
+    "description": "ログイン画面のボタン（動詞句）"
+  },
+  "authCookieStepsTitle": "Cookie を使ったログイン手順",
+  "@authCookieStepsTitle": {
+    "description": "ログイン画面の見出し"
+  },
+  "authCookieSteps": "1. ブラウザで https://music.youtube.com にログインします。\n2. 開発者ツールの Network タブで任意のリクエスト（例: browse）を開き、Cookie ヘッダ値全体をコピーします。\n3. 下の欄へ貼り付けて「連携する」を押します（SAPISID と認証 Cookie が安全に保存されます）。",
+  "@authCookieSteps": {
+    "description": "ログイン画面の手順説明。改行を保持"
+  },
+  "authCookieHeaderLabel": "YouTube Music Cookie ヘッダ",
+  "@authCookieHeaderLabel": {
+    "description": "Cookie入力欄のラベル（名詞）"
+  },
+  "authShow": "表示する",
+  "@authShow": {
+    "description": "Cookie表示切替の読み上げ（動詞）"
+  },
+  "authHide": "隠す",
+  "@authHide": {
+    "description": "Cookie表示切替の読み上げ（動詞）"
+  },
+  "authSapisidDetected": "SAPISID を検出しました",
+  "@authSapisidDetected": {
+    "description": "Cookie入力欄の状態表示"
+  },
+  "authSapisidWaiting": "SAPISID / __Secure-3PAPISID を待機中",
+  "@authSapisidWaiting": {
+    "description": "Cookie入力欄の状態表示"
+  },
+  "authConnectYtm": "YouTube Music と連携する",
+  "@authConnectYtm": {
+    "description": "ログイン画面のボタン（動詞句）"
+  },
+  "authYtmAccountLinkTitle": "YouTube Music アカウント連携",
+  "@authYtmAccountLinkTitle": {
+    "description": "ログイン画面のタイトル"
+  },
+  "authCookieManualAdvanced": "上級者向け: Cookie ヘッダを手動貼り付け",
+  "@authCookieManualAdvanced": {
+    "description": "ログイン画面の折りたたみ見出し"
+  },
+  "errorServerMessage": "{detail}",
+  "@errorServerMessage": {
+    "description": "サーバーが返したエラー文をそのまま表示。{detail}はサーバー文言",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "errorNetwork": "ネットワークエラーが発生しました",
+  "@errorNetwork": {
+    "description": "通信エラー文"
+  },
+  "errorCommunication": "通信中にエラーが発生しました",
+  "@errorCommunication": {
+    "description": "通信エラー文"
+  },
+  "errorRateLimited": "操作が集中しています。しばらく待ってから再試行してください",
+  "@errorRateLimited": {
+    "description": "通信エラー文"
+  },
+  "errorClockSkewAuth": "端末の時刻ずれにより認証できませんでした",
+  "@errorClockSkewAuth": {
+    "description": "通信エラー文"
+  },
+  "errorAlreadyDoneOrUnavailable": "すでに操作済み、またはこの操作は実行できません",
+  "@errorAlreadyDoneOrUnavailable": {
+    "description": "通信エラー文"
+  },
+  "playerExplicitSkipped": "露骨な表現を含む曲をスキップしました",
+  "@playerExplicitSkipped": {
+    "description": "プレイヤーの通知文"
+  },
+  "playerStreamUnavailable": "この楽曲の音声ストリームを取得できませんでした",
+  "@playerStreamUnavailable": {
+    "description": "プレイヤーのエラー文"
+  },
+  "playerStreamLoadFailed": "音声ストリームの読み込みに失敗しました: {detail}",
+  "@playerStreamLoadFailed": {
+    "description": "プレイヤーのエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStartFailed": "再生を開始できませんでした: {detail}",
+  "@playerStartFailed": {
+    "description": "プレイヤーのエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerStreamRefetchFailed": "ストリームの再取得に失敗しました",
+  "@playerStreamRefetchFailed": {
+    "description": "プレイヤーのエラー文"
+  },
+  "playerStreamRefetchFailedDetail": "ストリーム再取得エラー: {detail}",
+  "@playerStreamRefetchFailedDetail": {
+    "description": "プレイヤーのエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerNativeErrorCode": "ネイティブ再生エラー (code {code})",
+  "@playerNativeErrorCode": {
+    "description": "プレイヤーのエラー文。{code}はエラーコード",
+    "placeholders": {
+      "code": {
+        "type": "int"
+      }
+    }
+  },
+  "playerAudioFetchHttpFailed": "音声取得に失敗しました (HTTP {status})",
+  "@playerAudioFetchHttpFailed": {
+    "description": "Web再生のエラー文。{status}はHTTPステータス",
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "playerAudioDecodePrepareFailed": "音声のデコード準備に失敗しました: {detail}",
+  "@playerAudioDecodePrepareFailed": {
+    "description": "Web再生のエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerAutoplayBlocked": "ブラウザの自動再生制限により待機中です。▶ を押して再生してください。",
+  "@playerAutoplayBlocked": {
+    "description": "Web再生の案内文"
+  },
+  "playerPlaybackFailedDetail": "再生に失敗しました: {detail}",
+  "@playerPlaybackFailedDetail": {
+    "description": "Web再生のエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerAudioLoadOrPlaybackFailed": "音声ファイルの読み込みまたは再生に失敗しました",
+  "@playerAudioLoadOrPlaybackFailed": {
+    "description": "Web再生のエラー文"
+  },
+  "playerAudioErrorCode": "音声エラー ({codeLabel})",
+  "@playerAudioErrorCode": {
+    "description": "Web再生のエラー文。{codeLabel}はMEDIA_ERR定数名",
+    "placeholders": {
+      "codeLabel": {
+        "type": "String"
+      }
+    }
+  },
+  "playerAudioErrorCodeDetail": "音声エラー ({codeLabel}): {detail}",
+  "@playerAudioErrorCodeDetail": {
+    "description": "Web再生のエラー文。{codeLabel}は定数名、{detail}はブラウザ詳細",
+    "placeholders": {
+      "codeLabel": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "playerRelatedTracks": "関連トラック",
+  "@playerRelatedTracks": {
+    "description": "自動再生キューの棚タイトル（名詞）"
+  },
+  "playerRepeat": "リピート",
+  "@playerRepeat": {
+    "description": "キュー画面のリピートボタン（名詞・動詞）"
+  },
+  "playerRepeatAll": "全曲リピート",
+  "@playerRepeatAll": {
+    "description": "リピート状態の読み上げ"
+  },
+  "playerRepeatOne": "1曲リピート",
+  "@playerRepeatOne": {
+    "description": "リピート状態の読み上げ"
+  },
+  "playerRepeatOff": "リピートオフ",
+  "@playerRepeatOff": {
+    "description": "リピート状態の読み上げ"
+  },
+  "playerShuffle": "シャッフル",
+  "@playerShuffle": {
+    "description": "キュー画面のシャッフルボタン（動詞）"
+  },
+  "playerClearUpcoming": "次をクリア",
+  "@playerClearUpcoming": {
+    "description": "キュー画面のボタン（動詞句）"
+  },
+  "playerQueueEmpty": "再生キューは空です",
+  "@playerQueueEmpty": {
+    "description": "キュー画面の空表示"
+  },
+  "playerAutoplayDisabledRepeat": "リピート中は自動再生しません",
+  "@playerAutoplayDisabledRepeat": {
+    "description": "キュー画面の注記"
+  },
+  "playerAutoplayDisabledShuffle": "シャッフル中は自動再生しません",
+  "@playerAutoplayDisabledShuffle": {
+    "description": "キュー画面の注記"
+  },
+  "playerAutoplayRelatedNote": "関連するコンテンツを最後に追加します",
+  "@playerAutoplayRelatedNote": {
+    "description": "キュー画面の自動再生注記"
+  },
+  "playerNoRelated": "関連する楽曲・プレイリストはありません",
+  "@playerNoRelated": {
+    "description": "関連タブの空表示"
+  },
+  "playerMute": "ミュート",
+  "@playerMute": {
+    "description": "音量ボタンの読み上げ（動詞）"
+  },
+  "playerUnmute": "ミュート解除",
+  "@playerUnmute": {
+    "description": "音量ボタンの読み上げ（動詞）"
+  },
+  "playerVolume": "音量",
+  "@playerVolume": {
+    "description": "音量スライダーのラベル（名詞）"
+  },
+  "playerVolumeUp": "音量を上げる",
+  "@playerVolumeUp": {
+    "description": "音量ボタンの読み上げ（動詞句）"
+  },
+  "playerDownloadOfflineTooltip": "オフライン保存（ダウンロード）",
+  "@playerDownloadOfflineTooltip": {
+    "description": "プレイヤーのダウンロードボタンの読み上げ"
+  },
+  "playerLyricsNotRegistered": "この楽曲の歌詞はまだ登録されていません",
+  "@playerLyricsNotRegistered": {
+    "description": "歌詞画面の空表示"
+  },
+  "playerLyricsSearchAgain": "歌詞を再検索",
+  "@playerLyricsSearchAgain": {
+    "description": "歌詞画面のボタンの読み上げ（動詞句）"
+  },
+  "playerLyricsProviderNotFound": "{provider} にはこの曲の歌詞が見つかりませんでした",
+  "@playerLyricsProviderNotFound": {
+    "description": "歌詞提供元切替時の通知。{provider}は提供元名",
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadStreamUnavailable": "音声ストリームを取得できませんでした",
+  "@downloadStreamUnavailable": {
+    "description": "ダウンロード失敗の理由"
+  },
+  "downloadNoAudioFormat": "ダウンロード可能な音声形式が見つかりませんでした",
+  "@downloadNoAudioFormat": {
+    "description": "ダウンロード失敗の理由"
+  },
+  "downloadAudioDataEmpty": "音声データが空でした",
+  "@downloadAudioDataEmpty": {
+    "description": "ダウンロード失敗の理由"
+  },
+  "downloadFailedDetail": "ダウンロード失敗: {detail}",
+  "@downloadFailedDetail": {
+    "description": "ダウンロード失敗の理由。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadOfflineStorageUnavailable": "このブラウザではオフライン保存領域（IndexedDB）を利用できません",
+  "@downloadOfflineStorageUnavailable": {
+    "description": "Web版ダウンロード失敗の理由"
+  },
+  "lyricsSyncSyllable": "単語・音節同期",
+  "@lyricsSyncSyllable": {
+    "description": "歌詞同期精度のラベル（名詞）"
+  },
+  "lyricsSyncLine": "行同期",
+  "@lyricsSyncLine": {
+    "description": "歌詞同期精度のラベル（名詞）"
+  },
+  "lyricsSyncPlain": "プレーン",
+  "@lyricsSyncPlain": {
+    "description": "歌詞同期精度のラベル（名詞）"
+  },
+  "lyricsSyncInstrumental": "インストゥルメンタル",
+  "@lyricsSyncInstrumental": {
+    "description": "歌詞同期精度のラベル（名詞）"
+  },
+  "lyricsSyncNone": "歌詞なし",
+  "@lyricsSyncNone": {
+    "description": "歌詞同期精度のラベル（名詞）"
+  },
+  "lyricsInstrumentalTitle": "インストゥルメンタル楽曲",
+  "@lyricsInstrumentalTitle": {
+    "description": "歌詞画面の見出し"
+  },
+  "lyricsInstrumentalMessage": "このトラックには歌唱歌詞が含まれていません。",
+  "@lyricsInstrumentalMessage": {
+    "description": "歌詞画面の説明文"
+  },
+  "lyricsNotFoundTitle": "歌詞が見つかりませんでした",
+  "@lyricsNotFoundTitle": {
+    "description": "歌詞画面の見出し"
+  },
+  "lyricsNotFoundMessage": "Unison・LyricsPlus・LRCHub・LRCLIB・NetEase・KuGou・YouTube Music のいずれからも歌詞を取得できませんでした。",
+  "@lyricsNotFoundMessage": {
+    "description": "歌詞画面の説明文。提供元名は固有名詞"
+  },
+  "lyricsBackToSync": "同期に戻る",
+  "@lyricsBackToSync": {
+    "description": "歌詞画面のボタン（動詞句）"
+  },
+  "lyricsRequestSending": "送信中...",
+  "@lyricsRequestSending": {
+    "description": "歌詞リクエストボタンの状態表示"
+  },
+  "lyricsRequestedCount": "{count, plural, other{リクエスト済み ({count}件)}}",
+  "@lyricsRequestedCount": {
+    "description": "歌詞リクエストボタンの状態表示。{count}は件数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsRequested": "リクエスト済み",
+  "@lyricsRequested": {
+    "description": "歌詞リクエストボタンの状態表示"
+  },
+  "lyricsRequestBetterLyrics": "BetterLyrics に歌詞をリクエスト",
+  "@lyricsRequestBetterLyrics": {
+    "description": "歌詞リクエストボタン（動詞句）"
+  },
+  "lyricsRequestUnison": "Unison に同期歌詞をリクエスト",
+  "@lyricsRequestUnison": {
+    "description": "歌詞リクエストボタン（動詞句）"
+  },
+  "lyricsRequestedUnisonCount": "{count, plural, other{Unison にリクエスト済み ({count}件)}}",
+  "@lyricsRequestedUnisonCount": {
+    "description": "歌詞リクエストボタンの状態表示。{count}は件数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lyricsRequestedUnison": "Unison にリクエスト済み",
+  "@lyricsRequestedUnison": {
+    "description": "歌詞リクエストボタンの状態表示"
+  },
+  "unisonLicenseNotice": "Unison Community License（非営利・オープンソース向け無料提供）",
+  "@unisonLicenseNotice": {
+    "description": "歌詞フッターのライセンス表示"
+  },
+  "unisonReportReasonWrongSong": "別の曲の歌詞",
+  "@unisonReportReasonWrongSong": {
+    "description": "Unison報告理由の選択肢"
+  },
+  "unisonReportReasonBadSync": "タイミングずれ",
+  "@unisonReportReasonBadSync": {
+    "description": "Unison報告理由の選択肢"
+  },
+  "unisonReportReasonOffensive": "不適切な内容",
+  "@unisonReportReasonOffensive": {
+    "description": "Unison報告理由の選択肢"
+  },
+  "unisonReportReasonSpam": "スパム・無関係",
+  "@unisonReportReasonSpam": {
+    "description": "Unison報告理由の選択肢"
+  },
+  "unisonReportReasonOther": "その他",
+  "@unisonReportReasonOther": {
+    "description": "Unison報告理由の選択肢"
+  },
+  "unisonReportDialogTitle": "Unison 歌詞の問題を報告",
+  "@unisonReportDialogTitle": {
+    "description": "報告ダイアログのタイトル"
+  },
+  "unisonReportDetailsHint": "詳細（任意）",
+  "@unisonReportDetailsHint": {
+    "description": "報告ダイアログの入力欄ラベル"
+  },
+  "unisonReportSubmit": "報告する",
+  "@unisonReportSubmit": {
+    "description": "報告ダイアログのボタン（動詞）"
+  },
+  "unisonInvalidVote": "投票値が不正です",
+  "@unisonInvalidVote": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteAcceptedDelayed": "投票を受け付けました（新規アカウントのため反映まで少し時間がかかる場合があります）",
+  "@unisonVoteAcceptedDelayed": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteUpSent": "高評価を送信しました",
+  "@unisonVoteUpSent": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteDownSent": "低評価を送信しました",
+  "@unisonVoteDownSent": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteSendFailed": "投票の送信に失敗しました",
+  "@unisonVoteSendFailed": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteRemoved": "投票を取り消しました",
+  "@unisonVoteRemoved": {
+    "description": "投票結果の通知"
+  },
+  "unisonVoteRemoveFailed": "投票の取り消しに失敗しました",
+  "@unisonVoteRemoveFailed": {
+    "description": "投票結果の通知"
+  },
+  "unisonRequestMissingTrackInfo": "楽曲情報が不足しているためリクエストできません",
+  "@unisonRequestMissingTrackInfo": {
+    "description": "歌詞リクエスト結果の通知"
+  },
+  "unisonRequestAlreadyAvailable": "Unison に歌詞がすでに登録されています。再取得をお試しください",
+  "@unisonRequestAlreadyAvailable": {
+    "description": "歌詞リクエスト結果の通知"
+  },
+  "unisonRequestAlreadyRequestedCount": "{count, plural, other{この曲はすでにリクエスト済みです（計 {count} 件）}}",
+  "@unisonRequestAlreadyRequestedCount": {
+    "description": "歌詞リクエスト結果の通知。{count}は件数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unisonRequestAlreadyRequested": "この曲はすでにリクエスト済みです",
+  "@unisonRequestAlreadyRequested": {
+    "description": "歌詞リクエスト結果の通知"
+  },
+  "unisonRequestSentCount": "{count, plural, other{BetterLyrics (Unison) に歌詞をリクエストしました（計 {count} 件）}}",
+  "@unisonRequestSentCount": {
+    "description": "歌詞リクエスト結果の通知。{count}は件数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "unisonRequestSent": "BetterLyrics (Unison) に歌詞をリクエストしました",
+  "@unisonRequestSent": {
+    "description": "歌詞リクエスト結果の通知"
+  },
+  "unisonRequestSendFailed": "歌詞リクエストの送信に失敗しました",
+  "@unisonRequestSendFailed": {
+    "description": "歌詞リクエスト結果の通知"
+  },
+  "unisonReportSent": "問題を報告しました。ご協力ありがとうございます",
+  "@unisonReportSent": {
+    "description": "報告結果の通知"
+  },
+  "unisonReportSendFailed": "報告の送信に失敗しました",
+  "@unisonReportSendFailed": {
+    "description": "報告結果の通知"
+  },
+  "unisonSending": "送信中です",
+  "@unisonSending": {
+    "description": "投票送信中の通知"
+  },
+  "unisonRequestSending": "リクエスト送信中です",
+  "@unisonRequestSending": {
+    "description": "歌詞リクエスト送信中の通知"
+  },
+  "unisonIdentityJsonInvalid": "JSON の形式が正しくありません",
+  "@unisonIdentityJsonInvalid": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityExportInvalid": "Unison ID エクスポートの形式が正しくありません",
+  "@unisonIdentityExportInvalid": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityExportVersionUnsupported": "未対応のエクスポートバージョンです（version: 1 のみ対応）",
+  "@unisonIdentityExportVersionUnsupported": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityExportMissingFields": "Unison ID エクスポートに必須項目が不足しています",
+  "@unisonIdentityExportMissingFields": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityCertificateInvalid": "certificate フィールドの形式が不正です",
+  "@unisonIdentityCertificateInvalid": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityKeyMismatch": "公開鍵・秘密鍵または Key ID の整合性が一致しません",
+  "@unisonIdentityKeyMismatch": {
+    "description": "Unison IDインポートのエラー文"
+  },
+  "unisonIdentityStoredLoadFailed": "保存済みの Unison ID の読み込みに失敗しました",
+  "@unisonIdentityStoredLoadFailed": {
+    "description": "Unison ID読み込みのエラー文"
+  },
+  "unisonIdentityStoredInvalid": "保存済みの Unison ID の形式が不正です",
+  "@unisonIdentityStoredInvalid": {
+    "description": "Unison ID読み込みのエラー文"
+  },
+  "unisonIdentityStoredCorrupt": "保存済みの Unison ID が破損しています",
+  "@unisonIdentityStoredCorrupt": {
+    "description": "Unison ID読み込みのエラー文"
+  },
+  "settingsBackupEmptyJson": "設定 JSON が空です",
+  "@settingsBackupEmptyJson": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupTooLarge": "設定 JSON が大きすぎます（上限 64 KB）",
+  "@settingsBackupTooLarge": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupJsonInvalid": "JSON の形式が正しくありません",
+  "@settingsBackupJsonInvalid": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupRootMustBeObject": "ルート要素は JSON オブジェクトである必要があります",
+  "@settingsBackupRootMustBeObject": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupNotKotone": "Kotone モバイル設定のバックアップではありません",
+  "@settingsBackupNotKotone": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupVersionFieldInvalid": "version フィールドが不正です",
+  "@settingsBackupVersionFieldInvalid": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupVersionUnsupported": "未対応の設定バージョンです（version: {version}）",
+  "@settingsBackupVersionUnsupported": {
+    "description": "設定インポートの検証エラー。{version}は版番号",
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsBackupSettingsFieldInvalid": "settings フィールドが不正です",
+  "@settingsBackupSettingsFieldInvalid": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupSettingsKeyNotString": "settings のキーが文字列ではありません",
+  "@settingsBackupSettingsKeyNotString": {
+    "description": "設定インポートの検証エラー"
+  },
+  "settingsBackupKeyMustBeBool": "{key} は真偽値である必要があります",
+  "@settingsBackupKeyMustBeBool": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyMustBeBoolOrNull": "{key} は真偽値または null である必要があります",
+  "@settingsBackupKeyMustBeBoolOrNull": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyValueInvalid": "{key} の値が不正です",
+  "@settingsBackupKeyValueInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyIconIdInvalid": "{key} のアイコン識別子が不正です",
+  "@settingsBackupKeyIconIdInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyLanguageCodeInvalid": "{key} の言語コードが不正です",
+  "@settingsBackupKeyLanguageCodeInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyMustBeArray": "{key} は配列である必要があります",
+  "@settingsBackupKeyMustBeArray": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyInvalidProvider": "{key} に無効なプロバイダ名が含まれています",
+  "@settingsBackupKeyInvalidProvider": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyDuplicateProvider": "{key} に重複したプロバイダ名が含まれています",
+  "@settingsBackupKeyDuplicateProvider": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyFontWeightInvalid": "{key} の字の太さが不正です",
+  "@settingsBackupKeyFontWeightInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyMustBeInteger": "{key} は整数である必要があります",
+  "@settingsBackupKeyMustBeInteger": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyOutOfRange": "{key} が許容範囲外です",
+  "@settingsBackupKeyOutOfRange": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyStartupTabInvalid": "{key} の起動時タブが不正です",
+  "@settingsBackupKeyStartupTabInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyThemeModeInvalid": "{key} のテーマモードが不正です",
+  "@settingsBackupKeyThemeModeInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyAccentColorInvalid": "{key} のアクセントカラーが不正です",
+  "@settingsBackupKeyAccentColorInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyDisplayLanguageInvalid": "{key} の表示言語が不正です",
+  "@settingsBackupKeyDisplayLanguageInvalid": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupUnsupportedKey": "未対応のキーです: {key}",
+  "@settingsBackupUnsupportedKey": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupKeyMustBeNumber": "{key} は数値である必要があります",
+  "@settingsBackupKeyMustBeNumber": {
+    "description": "設定インポートの検証エラー。{key}は設定キー名",
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupSaveRolledBack": "設定の保存中にエラーが発生したため元の設定へ戻しました: {detail}",
+  "@settingsBackupSaveRolledBack": {
+    "description": "設定インポートのエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsBackupIconSwitchRolledBack": "アプリアイコンの切替に失敗したため、アイコン設定のみ元の値へ戻しました",
+  "@settingsBackupIconSwitchRolledBack": {
+    "description": "設定インポートの警告文"
+  },
+  "settingsAppIconStyleCurrent": "現行（音符ライン）",
+  "@settingsAppIconStyleCurrent": {
+    "description": "アプリアイコンスタイル名（名詞）"
+  },
+  "settingsAppIconStyleCurrentDescription": "パステルグラデと音符バー",
+  "@settingsAppIconStyleCurrentDescription": {
+    "description": "アプリアイコンスタイルの説明"
+  },
+  "settingsAppIconStyleGlassLyrics": "ガラスと歌詞",
+  "@settingsAppIconStyleGlassLyrics": {
+    "description": "アプリアイコンスタイル名（名詞）"
+  },
+  "settingsAppIconStyleGlassLyricsDescription": "透明感のある歌詞カプセル",
+  "@settingsAppIconStyleGlassLyricsDescription": {
+    "description": "アプリアイコンスタイルの説明"
+  },
+  "settingsAppIconStyleAmbientK": "アンビエント K",
+  "@settingsAppIconStyleAmbientK": {
+    "description": "アプリアイコンスタイル名（名詞）"
+  },
+  "settingsAppIconStyleAmbientKDescription": "Kotone の頭文字 K",
+  "@settingsAppIconStyleAmbientKDescription": {
+    "description": "アプリアイコンスタイルの説明"
+  },
+  "settingsAppIconStyleMusicIos": "ミュージック（iOS 風）",
+  "@settingsAppIconStyleMusicIos": {
+    "description": "アプリアイコンスタイル名（名詞）"
+  },
+  "settingsAppIconStyleMusicIosDescription": "立体グロスとリング・再生マーク",
+  "@settingsAppIconStyleMusicIosDescription": {
+    "description": "アプリアイコンスタイルの説明"
+  },
+  "settingsAppIconStyleMusicAndroid": "ミュージック（Android 風）",
+  "@settingsAppIconStyleMusicAndroid": {
+    "description": "アプリアイコンスタイル名（名詞）"
+  },
+  "settingsAppIconStyleMusicAndroidDescription": "フラットな白枠とリング・再生マーク",
+  "@settingsAppIconStyleMusicAndroidDescription": {
+    "description": "アプリアイコンスタイルの説明"
+  },
+  "settingsAppIconChangeFailedDetail": "アイコンの変更に失敗しました: {detail}",
+  "@settingsAppIconChangeFailedDetail": {
+    "description": "アプリアイコン変更のエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "homeMoodLoadFailed": "ムード楽曲を読み込めませんでした: {detail}",
+  "@homeMoodLoadFailed": {
+    "description": "ホームのムード読み込みエラー。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "searchCategoryAnime": "アニメ",
+  "@searchCategoryAnime": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchCategoryHitsChart": "ヒッツ・チャート",
+  "@searchCategoryHitsChart": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchCategoryJRock": "J-ロック",
+  "@searchCategoryJRock": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchCategoryChillRelax": "チル・リラックス",
+  "@searchCategoryChillRelax": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchCategoryWesternPop": "洋楽ポップス",
+  "@searchCategoryWesternPop": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchCategoryVocaloid": "ボーカロイド",
+  "@searchCategoryVocaloid": {
+    "description": "検索カテゴリ名（名詞）。検索クエリとは別"
+  },
+  "searchFailed": "検索に失敗しました: {detail}",
+  "@searchFailed": {
+    "description": "検索画面のエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryDownloadedSongs": "ダウンロードした曲",
+  "@libraryDownloadedSongs": {
+    "description": "ライブラリの自動まとまり名（名詞）"
+  },
+  "libraryAutoPlaylist": "自動プレイリスト",
+  "@libraryAutoPlaylist": {
+    "description": "ライブラリのまとまり種別（名詞）"
+  },
+  "libraryGroupSubtitleArtist": "{count, plural, other{{type} • {artist} • {count}曲}}",
+  "@libraryGroupSubtitleArtist": {
+    "description": "ライブラリ行の副題。{type}は種別、{artist}はアーティスト名、{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "type": {
+        "type": "String"
+      },
+      "artist": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryGroupSubtitle": "{count, plural, other{{type} • {count}曲}}",
+  "@libraryGroupSubtitle": {
+    "description": "ライブラリ行の副題。{type}は種別、{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "collectionLoadFailed": "読み込みに失敗しました: {detail}",
+  "@collectionLoadFailed": {
+    "description": "コレクション画面のエラー文。{detail}は技術的詳細",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "collectionPlaylistLoadFailedEdit": "プレイリストを読み込めないため編集できません",
+  "@collectionPlaylistLoadFailedEdit": {
+    "description": "コレクション画面の通知"
+  },
+  "collectionOwnPlaylistOnlyEdit": "自分のプレイリストだけ編集できます",
+  "@collectionOwnPlaylistOnlyEdit": {
+    "description": "コレクション画面の通知"
+  },
+  "collectionSaveIncomplete": "すべての曲を読み込めなかったため保存できません",
+  "@collectionSaveIncomplete": {
+    "description": "コレクション画面・メニューの通知"
+  },
+  "collectionDownloadStartedCount": "{count, plural, other{{count} 曲のダウンロードを開始しました}}",
+  "@collectionDownloadStartedCount": {
+    "description": "ダウンロード開始の通知。{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionOpenOnlinePlaylist": "オンラインのプレイリストを開く",
+  "@collectionOpenOnlinePlaylist": {
+    "description": "コレクション画面のボタンの読み上げ（動詞句）"
+  },
+  "collectionOpenOnlineAlbum": "オンラインのアルバムを開く",
+  "@collectionOpenOnlineAlbum": {
+    "description": "コレクション画面のボタンの読み上げ（動詞句）"
+  },
+  "collectionDownloading": "ダウンロード中...",
+  "@collectionDownloading": {
+    "description": "コレクション画面のダウンロードボタン状態"
+  },
+  "collectionDownloadAll": "すべてダウンロード",
+  "@collectionDownloadAll": {
+    "description": "コレクション画面のダウンロードボタン（動詞句）"
+  },
+  "collectionReorder": "並べ替え",
+  "@collectionReorder": {
+    "description": "コレクション画面のボタンの読み上げ（動詞）"
+  },
+  "collectionOtherSuggestions": "別のおすすめ",
+  "@collectionOtherSuggestions": {
+    "description": "コレクション画面の見出し"
+  },
+  "collectionRemoveTrackFailed": "曲を削除できませんでした",
+  "@collectionRemoveTrackFailed": {
+    "description": "コレクション画面の通知"
+  },
+  "collectionReorderSaveFailed": "並べ替えを保存できませんでした",
+  "@collectionReorderSaveFailed": {
+    "description": "コレクション画面の通知"
+  },
+  "collectionTrackCount": "{count, plural, other{{count} 曲}}",
+  "@collectionTrackCount": {
+    "description": "コレクション見出しの曲数。{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionTrackCountMore": "{count, plural, other{{count}+ 曲}}",
+  "@collectionTrackCountMore": {
+    "description": "コレクション見出しの曲数（続きあり）。{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionDurationHoursMinutes": "{hours, plural, other{{hours} 時間}} {minutes, plural, other{{minutes} 分}}",
+  "@collectionDurationHoursMinutes": {
+    "description": "コレクション見出しの総時間。{hours}と{minutes}は数値",
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionDurationMinutes": "{minutes, plural, other{{minutes} 分}}",
+  "@collectionDurationMinutes": {
+    "description": "コレクション見出しの総時間。{minutes}は分数",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionMetaLine": "{countText} ・ {timeText}",
+  "@collectionMetaLine": {
+    "description": "コレクション見出し。{countText}は曲数、{timeText}は総時間",
+    "placeholders": {
+      "countText": {
+        "type": "String"
+      },
+      "timeText": {
+        "type": "String"
+      }
+    }
+  },
+  "collectionSearchSongsHint": "曲を検索して追加",
+  "@collectionSearchSongsHint": {
+    "description": "曲追加シートの入力ヒント"
+  },
+  "collectionAdded": "追加済み",
+  "@collectionAdded": {
+    "description": "曲追加シートのボタン状態"
+  },
+  "artistSubscribeLoginRequired": "登録するにはログインが必要です",
+  "@artistSubscribeLoginRequired": {
+    "description": "アーティスト画面の通知"
+  },
+  "artistSubscribeFailed": "登録できませんでした",
+  "@artistSubscribeFailed": {
+    "description": "アーティスト画面の通知"
+  },
+  "artistUnsubscribeFailed": "登録を解除できませんでした",
+  "@artistUnsubscribeFailed": {
+    "description": "アーティスト画面の通知"
+  },
+  "artistNoPlayableTracks": "再生できる曲が見つかりませんでした",
+  "@artistNoPlayableTracks": {
+    "description": "アーティスト・メニューの通知"
+  },
+  "artistPlaybackStartFailed": "再生を開始できませんでした",
+  "@artistPlaybackStartFailed": {
+    "description": "アーティスト・メニューの通知"
+  },
+  "menuLoading": "読み込み中…",
+  "@menuLoading": {
+    "description": "メニュー操作中の通知"
+  },
+  "menuLoadTracksFailed": "曲を読み込めませんでした",
+  "@menuLoadTracksFailed": {
+    "description": "メニュー操作の通知"
+  },
+  "menuPartialTracksUsed": "一部の曲だけを使いました",
+  "@menuPartialTracksUsed": {
+    "description": "メニュー操作の通知"
+  },
+  "menuNoPlayableTracks": "再生できる曲がありません",
+  "@menuNoPlayableTracks": {
+    "description": "メニュー操作の通知"
+  },
+  "menuPlayNextCount": "{count, plural, other{{count} 曲を次に再生します}}",
+  "@menuPlayNextCount": {
+    "description": "メニュー操作の通知。{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "menuAddedToQueueCount": "{count, plural, other{{count} 曲をキューに追加しました}}",
+  "@menuAddedToQueueCount": {
+    "description": "メニュー操作の通知。{count}は曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "menuNoSavableTracks": "保存できる曲がありません",
+  "@menuNoSavableTracks": {
+    "description": "メニュー操作の通知"
+  },
+  "menuAllSaved": "すべての曲を保存済みです",
+  "@menuAllSaved": {
+    "description": "メニュー操作の通知"
+  },
+  "menuDownloadDeletedTitle": "「{title}」のダウンロードを削除しました",
+  "@menuDownloadDeletedTitle": {
+    "description": "メニュー操作の通知。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuPinnedTitle": "「{title}」をクイックアクセスに固定しました",
+  "@menuPinnedTitle": {
+    "description": "メニュー操作の通知。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuUnpinnedTitle": "「{title}」の固定を解除しました",
+  "@menuUnpinnedTitle": {
+    "description": "メニュー操作の通知。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuShareFailed": "共有できませんでした",
+  "@menuShareFailed": {
+    "description": "メニュー操作の通知"
+  },
+  "menuDeleteDownloadedCollectionMessage": "「{title}」の保存した曲を端末から削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。",
+  "@menuDeleteDownloadedCollectionMessage": {
+    "description": "ダウンロード削除確認の本文。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuDeleteDownloadTitle": "ダウンロードを削除しますか？",
+  "@menuDeleteDownloadTitle": {
+    "description": "ダウンロード削除確認のタイトル"
+  },
+  "menuSavedToLibraryTitle": "「{title}」をライブラリに保存しました",
+  "@menuSavedToLibraryTitle": {
+    "description": "メニュー操作の通知。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuRemovedFromLibraryTitle": "「{title}」をライブラリから削除しました",
+  "@menuRemovedFromLibraryTitle": {
+    "description": "メニュー操作の通知。{title}はまとまり名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "menuLibraryChangeFailed": "ライブラリを変更できませんでした",
+  "@menuLibraryChangeFailed": {
+    "description": "メニュー操作の通知"
+  },
+  "menuMixStartFailed": "ミックスを開始できませんでした",
+  "@menuMixStartFailed": {
+    "description": "曲メニューの通知"
+  },
+  "menuNavigateResolving": "移動先を調べています…",
+  "@menuNavigateResolving": {
+    "description": "移動処理中の通知"
+  },
+  "menuNavigateNotFound": "移動先が見つかりませんでした",
+  "@menuNavigateNotFound": {
+    "description": "移動処理の通知"
+  },
+  "menuSelectArtist": "アーティストを選択",
+  "@menuSelectArtist": {
+    "description": "アーティスト選択シートの見出し"
+  },
+  "playlistTitleField": "タイトル",
+  "@playlistTitleField": {
+    "description": "プレイリスト入力ダイアログの欄ラベル（名詞）"
+  },
+  "playlistDescriptionField": "説明（任意）",
+  "@playlistDescriptionField": {
+    "description": "プレイリスト入力ダイアログの欄ラベル"
+  },
+  "playlistPrivacyField": "公開設定",
+  "@playlistPrivacyField": {
+    "description": "プレイリスト入力ダイアログの欄ラベル（名詞）"
+  },
+  "playlistPrivacyPrivate": "非公開",
+  "@playlistPrivacyPrivate": {
+    "description": "プレイリスト公開設定の選択肢"
+  },
+  "playlistPrivacyUnlisted": "限定公開",
+  "@playlistPrivacyUnlisted": {
+    "description": "プレイリスト公開設定の選択肢"
+  },
+  "playlistPrivacyPublic": "公開",
+  "@playlistPrivacyPublic": {
+    "description": "プレイリスト公開設定の選択肢"
+  },
+  "playlistNew": "新しいプレイリスト",
+  "@playlistNew": {
+    "description": "プレイリスト作成の見出し・項目（名詞）"
+  },
+  "playlistCreateAction": "作成",
+  "@playlistCreateAction": {
+    "description": "プレイリスト作成ダイアログのボタン（動詞）"
+  },
+  "playlistCreatedTitle": "「{title}」を作成しました",
+  "@playlistCreatedTitle": {
+    "description": "プレイリスト作成の通知。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistCreatedAndAddedTitle": "「{title}」を作成して追加しました",
+  "@playlistCreatedAndAddedTitle": {
+    "description": "プレイリスト作成の通知。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistCreateFailed": "プレイリストを作成できませんでした",
+  "@playlistCreateFailed": {
+    "description": "プレイリスト作成の通知"
+  },
+  "playlistChecking": "プレイリストを確認しています…",
+  "@playlistChecking": {
+    "description": "プレイリスト追加処理中の通知"
+  },
+  "playlistAlreadyAddedTitle": "すでに追加されています",
+  "@playlistAlreadyAddedTitle": {
+    "description": "重複確認ダイアログのタイトル"
+  },
+  "playlistAlreadyAddedMessage": "「{title}」にこの曲はすでにあります。追加しますか？",
+  "@playlistAlreadyAddedMessage": {
+    "description": "重複確認ダイアログの本文。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistAddAction": "追加",
+  "@playlistAddAction": {
+    "description": "重複確認ダイアログのボタン（動詞）"
+  },
+  "playlistAddedToTitle": "「{title}」に追加しました",
+  "@playlistAddedToTitle": {
+    "description": "プレイリスト追加の通知。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistAddFailed": "プレイリストに追加できませんでした",
+  "@playlistAddFailed": {
+    "description": "プレイリスト追加の通知"
+  },
+  "playlistAddTitle": "プレイリストに追加",
+  "@playlistAddTitle": {
+    "description": "プレイリスト追加シートの見出し・ボタンの読み上げ"
+  },
+  "playlistLoadFailed": "プレイリストを読み込めませんでした",
+  "@playlistLoadFailed": {
+    "description": "プレイリスト追加シートのエラー表示"
+  },
+  "playlistNoAddable": "追加できるプレイリストがありません",
+  "@playlistNoAddable": {
+    "description": "プレイリスト追加シートの空表示"
+  },
+  "playlistEditTitle": "プレイリストを編集",
+  "@playlistEditTitle": {
+    "description": "プレイリスト編集ダイアログの見出し"
+  },
+  "playlistUpdated": "プレイリストを更新しました",
+  "@playlistUpdated": {
+    "description": "プレイリスト編集の通知"
+  },
+  "playlistUpdateFailed": "プレイリストを更新できませんでした",
+  "@playlistUpdateFailed": {
+    "description": "プレイリスト編集の通知"
+  },
+  "playlistDeleteConfirmTitle": "プレイリストを削除しますか？",
+  "@playlistDeleteConfirmTitle": {
+    "description": "プレイリスト削除確認のタイトル"
+  },
+  "playlistDeleteConfirmMessage": "「{title}」を YouTube Music から削除します。元に戻せません。",
+  "@playlistDeleteConfirmMessage": {
+    "description": "プレイリスト削除確認の本文。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistDeletedTitle": "「{title}」を削除しました",
+  "@playlistDeletedTitle": {
+    "description": "プレイリスト削除の通知。{title}はプレイリスト名",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistDeleteFailed": "プレイリストを削除できませんでした",
+  "@playlistDeleteFailed": {
+    "description": "プレイリスト削除の通知"
+  },
+  "updateReleaseNotesVersion": "バージョン {version}",
+  "@updateReleaseNotesVersion": {
+    "description": "更新ダイアログの版見出し。{version}はバージョン",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateReleaseNotesVersionSummary": "バージョン {version}（{version} までの変更のまとめ）",
+  "@updateReleaseNotesVersionSummary": {
+    "description": "更新ダイアログの版見出し。{version}はバージョン",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateReleaseNotesNew": "新機能",
+  "@updateReleaseNotesNew": {
+    "description": "更新ダイアログの分類見出し（名詞）"
+  },
+  "updateReleaseNotesImproved": "改善",
+  "@updateReleaseNotesImproved": {
+    "description": "更新ダイアログの分類見出し（名詞）"
+  },
+  "updateReleaseNotesFixed": "修正",
+  "@updateReleaseNotesFixed": {
+    "description": "更新ダイアログの分類見出し（名詞）"
+  },
+  "@commonClose": {
+    "description": "閉じるボタン・読み上げ（動詞）"
+  },
+  "@commonBack": {
+    "description": "戻るボタン・読み上げ（動詞）"
+  },
+  "@commonCancel": {
+    "description": "キャンセルボタン（動詞）"
+  },
+  "@commonSave": {
+    "description": "保存ボタン（動詞）"
+  },
+  "@commonDelete": {
+    "description": "削除ボタン（動詞）"
+  },
+  "@commonClear": {
+    "description": "消去ボタン（動詞）"
+  },
+  "@commonClearSearch": {
+    "description": "検索欄クリアの読み上げ（動詞）"
+  },
+  "@commonRetry": {
+    "description": "再試行ボタン・読み上げ（動詞）"
+  },
+  "@commonRefresh": {
+    "description": "再読み込みの読み上げ（動詞）"
+  },
+  "@commonUpdate": {
+    "description": "更新ボタン（動詞）"
+  },
+  "@commonShowAll": {
+    "description": "すべて表示ボタン（動詞句）"
+  },
+  "@commonCollapse": {
+    "description": "折りたたむボタン（動詞）"
+  },
+  "@commonMenu": {
+    "description": "メニューボタンの読み上げ（名詞）"
+  },
+  "@commonShare": {
+    "description": "共有ボタン（動詞）"
+  },
+  "@commonCopy": {
+    "description": "コピーボタン（動詞）"
+  },
+  "@commonDone": {
+    "description": "完了ボタン（名詞・状態）"
+  },
+  "@commonDetails": {
+    "description": "詳細ボタン（名詞）"
+  },
+  "@commonLater": {
+    "description": "あとでボタン（副詞）"
+  },
+  "@commonApply": {
+    "description": "適用ボタン（動詞）"
+  },
+  "@commonDownload": {
+    "description": "ダウンロードボタン（動詞・名詞）"
+  },
+  "@commonPlay": {
+    "description": "再生ボタン・読み上げ（動詞）"
+  },
+  "@commonPause": {
+    "description": "一時停止ボタン・読み上げ（動詞）"
+  },
+  "@commonNext": {
+    "description": "次の曲ボタンの読み上げ（名詞句）"
+  },
+  "@commonPrevious": {
+    "description": "前の曲ボタンの読み上げ（名詞句）"
+  },
+  "@commonShuffle": {
+    "description": "シャッフル再生の読み上げ（動詞句）"
+  },
+  "@commonPlayAll": {
+    "description": "すべて再生ボタン（動詞句）"
+  },
+  "@commonOff": {
+    "description": "オフ状態の表示（名詞）"
+  },
+  "@commonOn": {
+    "description": "オン状態の表示（名詞）"
+  },
+  "@navHome": {
+    "description": "ホームタブ名（名詞）"
+  },
+  "@navSearch": {
+    "description": "検索タブ名（名詞・動詞）"
+  },
+  "@navLibrary": {
+    "description": "ライブラリタブ名（名詞）"
+  },
+  "@settingsThemeSystem": {
+    "description": "テーマ選択肢（名詞）"
+  },
+  "@settingsThemeLight": {
+    "description": "テーマ選択肢（名詞）"
+  },
+  "@settingsThemeDark": {
+    "description": "テーマ選択肢（名詞）"
+  },
+  "@settingsAccentRose": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentSunset": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentAmber": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentEmerald": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentOcean": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentViolet": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@settingsAccentMono": {
+    "description": "アクセントカラー名（名詞）"
+  },
+  "@homeMoodAll": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodRelax": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodWorkout": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodFocus": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodEnergize": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodCommute": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@homeMoodSleep": {
+    "description": "ホームのムード名（名詞）。検索クエリとは別"
+  },
+  "@searchFilterAll": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@searchFilterSongs": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@searchFilterVideos": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@searchFilterAlbums": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@searchFilterArtists": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@searchFilterPlaylists": {
+    "description": "検索フィルタ名（名詞）"
+  },
+  "@libraryFilterDownloads": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@libraryFilterPlaylists": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@libraryFilterSongs": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@libraryFilterAlbums": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@libraryFilterArtists": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@libraryFilterProfiles": {
+    "description": "ライブラリフィルタ名（名詞）"
+  },
+  "@playerTabUpNext": {
+    "description": "プレイヤータブ名（名詞句）"
+  },
+  "@playerTabLyrics": {
+    "description": "プレイヤータブ名（名詞）"
+  },
+  "@playerTabRelated": {
+    "description": "プレイヤータブ名（名詞）"
+  },
+  "@playerLyricsTranslation": {
+    "description": "歌詞メニューの対訳切替（名詞）"
+  },
+  "@playerLyricsTransliteration": {
+    "description": "歌詞メニューの読み・ローマ字切替（名詞）"
+  },
+  "@playerLyricsLowPower": {
+    "description": "歌詞メニューの省電力切替（名詞）"
+  },
+  "@menuPlayNext": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuAddToQueue": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuAddToPlaylist": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuRemoveFromPlaylist": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuStartMix": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuLike": {
+    "description": "曲メニュー項目（動詞）"
+  },
+  "@menuUnlike": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuDownload": {
+    "description": "曲メニュー項目（動詞）"
+  },
+  "@menuRemoveDownload": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuCancelDownload": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuGoToAlbum": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuGoToArtist": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuPinQuickAccess": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuUnpin": {
+    "description": "曲メニュー項目（動詞句）"
+  },
+  "@menuSave": {
+    "description": "メニュー項目（動詞）"
+  },
+  "@menuSaved": {
+    "description": "保存済み状態（形容詞）"
+  },
+  "@menuShufflePlay": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuEdit": {
+    "description": "メニュー項目（動詞）"
+  },
+  "@menuDeletePlaylist": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuSaveToLibrary": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuUnregister": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuCredits": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuCloseQueue": {
+    "description": "メニュー項目（動詞句）"
+  },
+  "@menuSleepTimer": {
+    "description": "メニュー項目（名詞）"
+  },
+  "@menuLyricsSettings": {
+    "description": "メニュー項目（名詞）"
+  },
+  "@settingsLyricsFontWeightDefault": {
+    "description": "字の太さ選択肢（名詞句）"
+  },
+  "@settingsLyricsFontWeightLight": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "@settingsLyricsFontWeightRegular": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "@settingsLyricsFontWeightMedium": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "@settingsLyricsFontWeightSemiBold": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "@settingsLyricsFontWeightBold": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "@settingsLyricsFontWeightExtraBold": {
+    "description": "字の太さ選択肢（形容詞）"
+  },
+  "settingsSmartLastRefreshedOn": "{date}に更新",
+  "@settingsSmartLastRefreshedOn": {
+    "description": "スマートダウンロード最終更新日。{date}はロケール整形した日付",
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "@settingsLanguageJa": {
+    "description": "表示言語の選択肢。自言語表記のため全ロケールで日本語のまま"
+  },
+  "@settingsUpdateStandard": {
+    "description": "アップデートチャンネル名（通常版）"
+  },
+  "@settingsAudioQualityNormal": {
+    "description": "音質の選択肢（通常）"
+  },
+  "@menuSleepTimerOff": {
+    "description": "スリープタイマーを解除するボタン"
+  },
+  "@playerLyricsProviderOff": {
+    "description": "歌詞提供元が無効であることを示すラベル"
+  },
+  "@artistRadio": {
+    "description": "アーティストのミックス再生ボタン"
+  },
+  "@settingsSmartLastRefreshedNever": {
+    "description": "スマートダウンロード最終更新の状態（未更新）"
+  },
+  "@settingsSmartLastRefreshedJustNow": {
+    "description": "スマートダウンロード最終更新の相対表示"
+  }
 }

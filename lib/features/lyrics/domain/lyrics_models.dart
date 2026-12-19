@@ -28,19 +28,16 @@ String _canonicalLangAlias(String normalized) {
 
 /// 歌詞データの同期精度レベル。
 enum LyricsSyncLevel {
-  syllable(priority: 4, label: '単語・音節同期'),
-  line(priority: 3, label: '行同期'),
-  plain(priority: 2, label: 'プレーン'),
-  instrumental(priority: 1, label: 'インストゥルメンタル'),
-  none(priority: 0, label: '歌詞なし');
+  syllable(priority: 4),
+  line(priority: 3),
+  plain(priority: 2),
+  instrumental(priority: 1),
+  none(priority: 0);
 
-  const LyricsSyncLevel({required this.priority, required this.label});
+  const LyricsSyncLevel({required this.priority});
 
   /// プロバイダ間の品質比較に用いる優先度（大きいほど高精度）。
   final int priority;
-
-  /// UI 表示用のラベル。
-  final String label;
 
   /// 時間同期情報を持つかどうか。
   bool get isSynced => this == syllable || this == line;

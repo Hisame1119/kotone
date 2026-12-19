@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:web/web.dart' as web;
 
+import '../../../../core/app_message.dart';
 import 'local_audio_player.dart';
 import 'ogg_opus_sanitizer.dart';
 
@@ -132,7 +133,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   double _volume = 0.85;
   int _loadGeneration = 0;
   String? _ownedBlobUrl;
-  String? _lastErrorMessage;
+  AppMessage? _lastErrorMessage;
   Completer<void>? _pendingLoadCompleter;
   Timer? _pendingLoadTimer;
 
@@ -217,7 +218,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   double get volume => _volume;
 
   @override
-  String? get lastErrorMessage => _lastErrorMessage;
+  AppMessage? get lastErrorMessage => _lastErrorMessage;
 
   @override
   void Function(int durationMs)? onMetadataLoaded;
@@ -232,7 +233,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   void Function()? onEnded;
 
   @override
-  void Function(String message)? onError;
+  void Function(AppMessage message)? onError;
 
   void _syncDurationFromAudio() {
     final rawDur = _audio.duration;
@@ -388,7 +389,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       if (_disposed || generation != _loadGeneration) return;
 
       if (!resp.ok) {
-        final msg = '音声取得に失敗しました (HTTP ${resp.status})';
+        final msg = AppMessage(
+          AppMessageKind.audioFetchHttpFailed,
+          status: resp.status,
+        );
         _lastErrorMessage = msg;
         onError?.call(msg);
         return;
@@ -469,7 +473,10 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       await loadCompleter.future;
     } catch (e) {
       if (_disposed || generation != _loadGeneration) return;
-      final msg = '音声のデコード準備に失敗しました: $e';
+      final msg = AppMessage(
+        AppMessageKind.audioDecodePrepareFailed,
+        detail: '$e',
+      );
       _lastErrorMessage = msg;
       _isLoaded = false;
       onError?.call(msg);
@@ -496,12 +503,12 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
           errLower.contains("user didn't") ||
           errLower.contains('not allowed');
       if (isAutoplayBlocked) {
-        _lastErrorMessage = 'ブラウザの自動再生制限により待機中です。▶ を押して再生してください。';
+        _lastErrorMessage = const AppMessage(AppMessageKind.autoplayBlocked);
       } else {
         final mediaErr = _audio.error;
         _lastErrorMessage = mediaErr != null
             ? _formatMediaError(mediaErr)
-            : '再生に失敗しました: $e';
+            : AppMessage(AppMessageKind.playbackFailedDetail, detail: '$e');
       }
       return false;
     }
@@ -622,9 +629,9 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
         bytes[3] == 0x53;
   }
 
-  String _formatMediaError(web.MediaError? error) {
+  AppMessage _formatMediaError(web.MediaError? error) {
     if (error == null) {
-      return '音声ファイルの読み込みまたは再生に失敗しました';
+      return const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
     }
     final codeLabel = switch (error.code) {
       1 => 'MEDIA_ERR_ABORTED',
@@ -635,9 +642,13 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     };
     final detail = error.message.trim();
     if (detail.isNotEmpty) {
-      return '音声エラー ($codeLabel): $detail';
+      return AppMessage(
+        AppMessageKind.audioErrorCodeDetail,
+        codeLabel: codeLabel,
+        detail: detail,
+      );
     }
-    return '音声エラー ($codeLabel)';
+    return AppMessage(AppMessageKind.audioErrorCode, codeLabel: codeLabel);
   }
 }
 

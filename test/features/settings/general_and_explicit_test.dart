@@ -1,3 +1,4 @@
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -345,7 +346,10 @@ void main() {
         await controller.skipToNext(fromCompletion: true);
         final after = container.read(playerControllerProvider);
         expect(after.status, PlayerPlaybackStatus.paused);
-        expect(after.errorMessage, '露骨な表現を含む曲をスキップしました');
+        expect(
+          after.errorMessage,
+          const AppMessage(AppMessageKind.explicitSkipped),
+        );
       },
     );
   });

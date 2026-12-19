@@ -1,3 +1,5 @@
+import '../../../../core/app_message.dart';
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -220,7 +222,10 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
   }) async {
     final initial = state.voteStateFor(lyricsId, attribution: attribution);
     if (initial.isSubmitting) {
-      return const UnisonVoteResponse(success: false, message: '送信中です');
+      return const UnisonVoteResponse(
+        success: false,
+        message: AppMessage(AppMessageKind.unisonSending),
+      );
     }
 
     final epoch = _identityEpoch;
@@ -239,7 +244,7 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
     } catch (_) {
       result = const UnisonVoteResponse(
         success: false,
-        message: '投票の送信に失敗しました',
+        message: AppMessage(AppMessageKind.unisonVoteSendFailed),
       );
     }
 
@@ -291,7 +296,7 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
     if (initial.isSubmitting) {
       return const UnisonLyricsRequestResponse(
         success: false,
-        message: 'リクエスト送信中です',
+        message: AppMessage(AppMessageKind.unisonRequestSending),
       );
     }
 
@@ -313,7 +318,7 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
     } catch (_) {
       result = const UnisonLyricsRequestResponse(
         success: false,
-        message: '歌詞リクエストの送信に失敗しました',
+        message: AppMessage(AppMessageKind.unisonRequestSendFailed),
       );
     }
 
@@ -359,7 +364,7 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
     } catch (_) {
       result = const UnisonReportResponse(
         success: false,
-        message: '報告の送信に失敗しました',
+        message: AppMessage(AppMessageKind.unisonReportSendFailed),
       );
     }
     final keyId = await _identityManager.getStoredKeyId();

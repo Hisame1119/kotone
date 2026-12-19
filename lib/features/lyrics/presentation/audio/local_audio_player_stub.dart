@@ -1,3 +1,4 @@
+import '../../../../core/app_message.dart';
 import 'local_audio_player.dart';
 
 class _StubLocalAudioPlayer implements LocalAudioPlayer {
@@ -20,7 +21,7 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   double get volume => 1.0;
 
   @override
-  String? get lastErrorMessage => null;
+  AppMessage? get lastErrorMessage => null;
 
   @override
   void Function(int durationMs)? onMetadataLoaded;
@@ -35,7 +36,7 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   void Function()? onEnded;
 
   @override
-  void Function(String message)? onError;
+  void Function(AppMessage message)? onError;
 
   @override
   Future<void> loadUrl(String url, {String? fallbackUrl}) async {}

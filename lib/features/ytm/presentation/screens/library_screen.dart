@@ -36,46 +36,21 @@ import '../widgets/ytm_track_tile.dart';
 
 /// ライブラリのフィルタタグ（未選択 = null で全体表示）。
 enum _LibraryFilter {
-  downloads(label: 'ダウンロード', keyName: 'downloads', browseId: null),
-  playlists(
-    label: 'プレイリスト',
-    keyName: 'playlists',
-    browseId: 'FEmusic_liked_playlists',
-  ),
-  songs(label: '曲', keyName: 'songs', browseId: 'FEmusic_liked_videos'),
-  albums(label: 'アルバム', keyName: 'albums', browseId: 'FEmusic_liked_albums'),
-  artists(
-    label: 'アーティスト',
-    keyName: 'artists',
-    browseId: 'FEmusic_library_corpus_track_artists',
-  ),
-  profiles(
-    label: 'プロフィール',
-    keyName: 'profiles',
-    browseId: 'FEmusic_library_corpus_artists',
-  );
+  downloads(keyName: 'downloads', browseId: null),
+  playlists(keyName: 'playlists', browseId: 'FEmusic_liked_playlists'),
+  songs(keyName: 'songs', browseId: 'FEmusic_liked_videos'),
+  albums(keyName: 'albums', browseId: 'FEmusic_liked_albums'),
+  artists(keyName: 'artists', browseId: 'FEmusic_library_corpus_track_artists'),
+  profiles(keyName: 'profiles', browseId: 'FEmusic_library_corpus_artists');
 
-  const _LibraryFilter({
-    required this.label,
-    required this.keyName,
-    required this.browseId,
-  });
+  const _LibraryFilter({required this.keyName, required this.browseId});
 
-  final String label;
   final String keyName;
   final String? browseId;
 }
 
 /// サーバー側ソート選択肢が無い場合のローカルソート。
-enum _LocalLibrarySort {
-  recent(label: '最近のアクティビティ'),
-  titleAsc(label: 'A〜Z'),
-  titleDesc(label: 'Z〜A');
-
-  const _LocalLibrarySort({required this.label});
-
-  final String label;
-}
+enum _LocalLibrarySort { recent, titleAsc, titleDesc }
 
 /// ライブラリ画面（タグ切替・ソート・ピン止め・履歴／プレイリスト作成ヘッダー）。
 class LibraryScreen extends ConsumerStatefulWidget {
@@ -1014,7 +989,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       groups.add(
         _DownloadedCollectionGroup(
           key: 'downloaded_singles',
-          title: 'ダウンロードした曲',
+          title: context.l10n.libraryDownloadedSongs,
           artist: '',
           isPlaylist: true,
           isAutoDownloadedSongs: true,
@@ -1537,10 +1512,26 @@ String _localSortLabel(AppLocalizations l10n, _LocalLibrarySort sort) {
   };
 }
 
-String _downloadedGroupTypeLabel(_DownloadedCollectionGroup group) =>
-    group.isAutoDownloadedSongs
-    ? '自動プレイリスト'
-    : (group.isPlaylist ? 'プレイリスト' : 'アルバム');
+String _downloadedGroupTypeLabel(
+  AppLocalizations l10n,
+  _DownloadedCollectionGroup group,
+) => group.isAutoDownloadedSongs
+    ? l10n.libraryAutoPlaylist
+    : (group.isPlaylist ? l10n.searchFilterPlaylists : l10n.searchFilterAlbums);
+
+String _downloadedGroupSubtitle(
+  AppLocalizations l10n,
+  _DownloadedCollectionGroup group,
+) {
+  final typeLabel = _downloadedGroupTypeLabel(l10n, group);
+  return group.artist.isNotEmpty
+      ? l10n.libraryGroupSubtitleArtist(
+          group.displayCount,
+          typeLabel,
+          group.artist,
+        )
+      : l10n.libraryGroupSubtitle(group.displayCount, typeLabel);
+}
 
 DownloadedMark _downloadedGroupMark(
   BuildContext context,
@@ -1569,10 +1560,7 @@ class _DownloadedCollectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final typeLabel = _downloadedGroupTypeLabel(group);
-    final subtitle = group.artist.isNotEmpty
-        ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
-        : '$typeLabel • ${group.displayCount}曲';
+    final subtitle = _downloadedGroupSubtitle(context.l10n, group);
     return LibraryCollectionRow(
       key: ValueKey('downloaded_group_${group.key}'),
       title: group.title,
@@ -1638,11 +1626,8 @@ class _DownloadedCollectionGrid extends StatelessWidget {
             itemBuilder: (context, index) {
               final group = groups[index];
               final artworkSize = math.max(80.0, tileWidth);
-              final typeLabel = _downloadedGroupTypeLabel(group);
               // 行と同じ「種類 • アーティスト • 曲数」
-              final subtitle = group.artist.isNotEmpty
-                  ? '$typeLabel • ${group.artist} • ${group.displayCount}曲'
-                  : '$typeLabel • ${group.displayCount}曲';
+              final subtitle = _downloadedGroupSubtitle(context.l10n, group);
               return LibraryGridCard(
                 key: ValueKey('downloaded_grid_${group.key}'),
                 artwork: _DownloadedCollectionArtwork(

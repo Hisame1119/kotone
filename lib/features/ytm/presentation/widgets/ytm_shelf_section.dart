@@ -25,12 +25,16 @@ class YtmShelfSection extends ConsumerWidget {
     this.layout = YtmShelfLayout.carousel,
     this.openPlayerOnPlay = true,
     this.onTrackPlayed,
+    this.titleOverride,
   });
 
   final YtmShelf shelf;
   final YtmShelfLayout layout;
   final bool openPlayerOnPlay;
   final VoidCallback? onTrackPlayed;
+
+  /// 空タイトルの棚（ローカル生成の関連トラック等）に使う表示見出し。
+  final String? titleOverride;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -52,7 +56,9 @@ class YtmShelfSection extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  shelf.title,
+                  shelf.title.isEmpty
+                      ? (titleOverride ?? shelf.title)
+                      : shelf.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -143,12 +149,16 @@ class YtmShelfCard extends ConsumerStatefulWidget {
     required this.queueContext,
     required this.openPlayerOnPlay,
     this.onTrackPlayed,
+    this.titleOverride,
   });
 
   final YtmTrack item;
   final List<YtmTrack> queueContext;
   final bool openPlayerOnPlay;
   final VoidCallback? onTrackPlayed;
+
+  /// 空タイトルの棚（ローカル生成の関連トラック等）に使う表示見出し。
+  final String? titleOverride;
 
   @override
   ConsumerState<YtmShelfCard> createState() => YtmShelfCardState();

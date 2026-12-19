@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../core/app_message.dart';
+
 /// PC 側 `serve_web.mjs` が管理する YouTube Music 認証セッション状態。
 class WebServerAuthStatus {
   const WebServerAuthStatus({
@@ -31,8 +33,9 @@ class WebServerAuthStatus {
       savedAt: savedRaw != null ? DateTime.tryParse(savedRaw) : null,
       pcLoginRunning: json['pcLoginRunning'] as bool? ?? false,
       pcLoginStatus: json['pcLoginStatus'] as String? ?? 'idle',
-      pcLoginMessage:
-          (json['pcLoginMessage'] as String?) ?? (json['error'] as String?),
+      pcLoginMessage: _serverMessage(
+        (json['pcLoginMessage'] as String?) ?? (json['error'] as String?),
+      ),
     );
   }
 
@@ -44,7 +47,12 @@ class WebServerAuthStatus {
   final DateTime? savedAt;
   final bool pcLoginRunning;
   final String pcLoginStatus;
-  final String? pcLoginMessage;
+  final AppMessage? pcLoginMessage;
+}
+
+AppMessage? _serverMessage(String? message) {
+  if (message == null || message.isEmpty) return null;
+  return AppMessage.server(message);
 }
 
 /// Web 版実行時にローカルサーバ（`/api/auth/*`）と連携して
@@ -95,7 +103,7 @@ class WebServerAuthClient {
           available: true,
           signedIn: false,
           pcLoginStatus: 'error',
-          pcLoginMessage: 'PC サーバから空の応答が返りました',
+          pcLoginMessage: AppMessage(AppMessageKind.pcEmptyResponse),
         );
       }
       return WebServerAuthStatus.fromJson(data);
@@ -114,21 +122,23 @@ class WebServerAuthClient {
           savedAt: parsed.savedAt,
           pcLoginRunning: parsed.pcLoginRunning,
           pcLoginStatus: 'error',
-          pcLoginMessage: parsed.pcLoginMessage ?? 'PC ブラウザの起動に失敗しました',
+          pcLoginMessage:
+              parsed.pcLoginMessage ??
+              const AppMessage(AppMessageKind.pcBrowserLaunchFailed),
         );
       }
       return const WebServerAuthStatus(
         available: true,
         signedIn: false,
         pcLoginStatus: 'error',
-        pcLoginMessage: 'PC サーバとの通信に失敗しました',
+        pcLoginMessage: AppMessage(AppMessageKind.pcServerCommunicationFailed),
       );
     } catch (_) {
       return const WebServerAuthStatus(
         available: true,
         signedIn: false,
         pcLoginStatus: 'error',
-        pcLoginMessage: 'PC ブラウザログインを開始できませんでした',
+        pcLoginMessage: AppMessage(AppMessageKind.pcBrowserLoginStartFailed),
       );
     }
   }

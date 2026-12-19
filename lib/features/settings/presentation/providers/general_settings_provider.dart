@@ -5,14 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 起動時に開く初期タブ（PC 版「起動時のページ」に対応）。
 enum StartupTab {
-  home('home', 'ホーム', '/home'),
-  search('search', '検索', '/search'),
-  library('library', 'ライブラリ', '/library');
+  home('home', '/home'),
+  search('search', '/search'),
+  library('library', '/library');
 
-  const StartupTab(this.storageValue, this.label, this.routePath);
+  const StartupTab(this.storageValue, this.routePath);
 
   final String storageValue;
-  final String label;
   final String routePath;
 
   static StartupTab fromStorage(String? raw) {

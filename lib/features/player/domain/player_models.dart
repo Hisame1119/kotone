@@ -1,15 +1,12 @@
+import '../../../core/app_message.dart';
 import '../../lyrics/data/providers/lyrics_repository.dart';
 import '../../ytm/domain/ytm_models.dart';
 
 /// リピート再生モード。
 enum PlayerRepeatMode {
-  off(label: 'リピートオフ'),
-  all(label: '全曲リピート'),
-  one(label: '1曲リピート');
-
-  const PlayerRepeatMode({required this.label});
-
-  final String label;
+  off,
+  all,
+  one;
 
   PlayerRepeatMode next() {
     return switch (this) {
@@ -49,7 +46,7 @@ class AudioBackendState {
 
   final PlayerPlaybackStatus status;
   final int durationMs;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
 }
 
 /// 再生キュー・周辺情報・ライブラリ状態を保持するルート状態。
@@ -89,7 +86,7 @@ class PlayerQueueState {
   final int positionMs;
   final int durationMs;
   final double volume;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
   final List<YtmShelf> relatedShelves;
   final bool isLoadingRelated;
   final LyricsFetchOutcome? lyricsOutcome;
@@ -169,7 +166,7 @@ class PlayerQueueState {
     int? positionMs,
     int? durationMs,
     double? volume,
-    String? errorMessage,
+    AppMessage? errorMessage,
     bool clearErrorMessage = false,
     List<YtmShelf>? relatedShelves,
     bool? isLoadingRelated,

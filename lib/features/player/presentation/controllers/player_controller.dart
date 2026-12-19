@@ -1,3 +1,5 @@
+import '../../../../core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -873,7 +875,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.queue.any((t) => t.isExplicit)) {
         state = state.copyWith(
           status: PlayerPlaybackStatus.paused,
-          errorMessage: '露骨な表現を含む曲をスキップしました',
+          errorMessage: const AppMessage(AppMessageKind.explicitSkipped),
         );
       }
       return;
@@ -1470,7 +1472,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             state = state.copyWith(
               status: PlayerPlaybackStatus.error,
               isLoadingStream: false,
-              errorMessage: 'この楽曲の音声ストリームを取得できませんでした',
+              errorMessage: const AppMessage(AppMessageKind.streamUnavailable),
             );
             return;
           }
@@ -1523,7 +1525,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
-        errorMessage: '音声ストリームの読み込みに失敗しました: ${e.message ?? e.type.name}',
+        errorMessage: AppMessage(
+          AppMessageKind.streamLoadFailed,
+          detail: e.message ?? e.type.name,
+        ),
       );
     } catch (e) {
       if (generation == _playbackGeneration) {
@@ -1541,7 +1546,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
-        errorMessage: '再生を開始できませんでした: $e',
+        errorMessage: AppMessage(
+          AppMessageKind.playbackStartFailed,
+          detail: '$e',
+        ),
       );
     }
   }
@@ -1745,7 +1753,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           if (filtered.isNotEmpty) {
             relatedShelves = [
               YtmShelf(
-                title: '関連トラック',
+                title: '',
                 items: filtered.take(15).toList(growable: false),
               ),
             ];
@@ -1874,7 +1882,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state = state.copyWith(
           status: PlayerPlaybackStatus.error,
           isLoadingStream: false,
-          errorMessage: 'ストリームの再取得に失敗しました',
+          errorMessage: const AppMessage(AppMessageKind.streamRefetchFailed),
         );
         return;
       }
@@ -1905,7 +1913,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state = state.copyWith(
           status: PlayerPlaybackStatus.error,
           isLoadingStream: false,
-          errorMessage: 'ストリーム再取得エラー: $e',
+          errorMessage: AppMessage(
+            AppMessageKind.streamRefetchFailedDetail,
+            detail: '$e',
+          ),
         );
       }
     } finally {
