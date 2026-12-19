@@ -124,6 +124,8 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'de:collectionMetaLine': 'プレースホルダ2件と区切り記号のみで訳す文字列がない',
   'de:updateReleaseNotesVersion': 'Version はドイツ語でも同じ綴りの定訳',
   'de:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
+  'de:versionLineText':
+      'Kotone Version {version} (beta) はドイツ語でも同じ表記（beta は小文字で統一）',
 };
 
 /// 非ラテン文字ロケールで、その文字体系の文字を含まなくてもよい

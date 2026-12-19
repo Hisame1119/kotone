@@ -552,8 +552,8 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   （開始失敗の通知だけ Mix を使ってよい）、連携=Verbindung
   （連携済みは verbunden。アカウント連携の動作は verbinden／verknüpfen）、
   早期アクセス=Vorabzugang、履歴=Verlauf（再生履歴は Wiedergabeverlauf）、
-  非公開（プレイリスト）=Privat（限定公開=Nicht gelistet、
-  公開=Öffentlich）、ログイン情報=Anmeldedaten、この曲=dieser Song、
+  公開設定（フィールド名）=Sichtbarkeit、非公開（プレイリスト）=Privat
+  （限定公開=Nicht gelistet、公開=Öffentlich）、ログイン情報=Anmeldedaten、この曲=dieser Song、
   アイコン=Symbol（アプリアイコンは App-Symbol）、動画=Videos、
   端末=Gerät、画面=Bildschirm。
 - 複数形は one / other の2カテゴリを全て書く
@@ -573,6 +573,16 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   （Wiedergabeliste は女性形、Song は男性形、Bibliothek は女性形等）。
   アーティスト等の性が定まらない対象や、まとまり名のように性が
   定まらないプレースホルダは、性別を決めつけない言い回しにする。
+
+- 通読レビュー（全646キー、ネイティブ確認なし）反映: 起動時のページは
+  Seite beim Start（Startseite はホームと混同するため使わない）、
+  シャッフルは Zufallswiedergabe、リピートは Wiederholung で統一し、
+  再生可能は abspielbar、同期なし（プレーン）は Ohne Synchronisierung、
+  フォールバックは Ausweichoption、更新の受け取り方は Update-Kanal、
+  洋楽ポップスは Internationaler Pop とする。冠詞は省略せず
+  （Zu einer Wiedergabeliste hinzufügen、In der Bibliothek speichern等）、
+  対格の必要な箇所は格を合わせる（deinen Benutzernamen）。
+  beta 表記は小文字で統一する。
 
 ## 定訳スポットチェック表（機械可読）
 
