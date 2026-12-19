@@ -267,7 +267,8 @@ class _UpdateDialogState extends State<_UpdateDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            l10n.updateAvailableMessage(latest.version),
+            // 早期版は 0.2.2-nightly (beta) と差別化して表示する。
+            l10n.updateAvailableMessage(latest.displayVersion),
             style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
           ),
           if (notes.isNotEmpty) ...[
@@ -333,9 +334,10 @@ class _ReleaseNotesVersionSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // 早期版の見出しも本文と同じく -nightly 付きで差別化する。
     final headerText = entry.legacySummary
-        ? l10n.updateReleaseNotesVersionSummary(entry.version)
-        : l10n.updateReleaseNotesVersion(entry.version);
+        ? l10n.updateReleaseNotesVersionSummary(entry.displayVersion)
+        : l10n.updateReleaseNotesVersion(entry.displayVersion);
 
     final groups = <({String label, List<String> items})>[
       if (entry.notes.newItems.isNotEmpty)

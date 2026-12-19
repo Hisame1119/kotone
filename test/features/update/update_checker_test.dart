@@ -336,6 +336,42 @@ void main() {
     );
   });
 
+  group('displayVersionForChannel（早期版の表記差別化）', () {
+    test('通常はそのまま、早期版は -nightly を付ける', () {
+      expect(
+        displayVersionForChannel('0.2.2', UpdateChannel.standard),
+        '0.2.2',
+      );
+      expect(
+        displayVersionForChannel('0.2.2', UpdateChannel.early),
+        '0.2.2-nightly',
+      );
+    });
+
+    test('すでに -nightly 付きなら重ねない', () {
+      expect(
+        displayVersionForChannel('0.2.2-nightly', UpdateChannel.early),
+        '0.2.2-nightly',
+      );
+    });
+
+    test('LatestVersion.displayVersion は取得した受け取り方で決まる', () {
+      const standard = LatestVersion(
+        version: '0.2.2',
+        buildNumber: 170,
+        commitTitle: '',
+      );
+      const early = LatestVersion(
+        version: '0.2.2',
+        buildNumber: 170,
+        commitTitle: '',
+        channel: UpdateChannel.early,
+      );
+      expect(standard.displayVersion, '0.2.2');
+      expect(early.displayVersion, '0.2.2-nightly');
+    });
+  });
+
   group('selectReleaseNotesForUpdate', () {
     const feed = ChangelogFeed(
       format: 2,
@@ -427,6 +463,12 @@ void main() {
       ]);
       expect(selected.first.notes.newItems, ['早期版 0.2.1 ノート']);
       expect(selected.last.legacySummary, isTrue);
+      // 早期版の見出しだけ -nightly 付きになり、changelog 由来は通常表記。
+      expect(selected.first.channel, UpdateChannel.early);
+      expect(selected.first.displayVersion, '0.2.1-nightly');
+      expect(selected[1].channel, UpdateChannel.standard);
+      expect(selected[1].displayVersion, '0.2.0');
+      expect(selected.last.displayVersion, '0.1.48');
     });
 
     test('取得失敗・空・該当なしでは空リストを返す（commitTitle フォールバック用）', () {
