@@ -619,7 +619,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   （複数は artisti）、スリープタイマー=timer di spegnimento、
   キャッシュ=cache、バックアップ=backup（エクスポートは esportare、
   インポートは importare）、ログイン=accedi（名詞は accesso）、
-  ログアウト=esci、検索=ricerca（動詞・タブ名は Cerca）、
+  ログアウト=Esci dall’account、検索=ricerca（動詞・タブ名は Cerca）、
   設定=impostazioni（個別の設定項目も impostazione／impostazioni）、
   アカウント=account、フィードバック=feedback、
   更新履歴=registro delle modifiche（リリースノートは note di
@@ -662,6 +662,18 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   アーティスト等の性が定まらない対象や、まとまり名のように性が
   定まらないプレースホルダは、性別を決めつけない言い回しにする。
   beta 表記は小文字で統一する。
+- 通読レビュー（全646キー、ネイティブ確認なし）反映: 性が定まらない
+  {title} を主語にした完了通知は名詞形の中立表現にする
+  （Fissaggio／Rimozione／Salvataggio di "{title}" … completato／
+  completata。性数一致は名詞側に合わせる）。歌詞なしは
+  Testi non disponibili、提供元で見つからない場合は Testi non
+  trovati per questo brano su {provider} とする。上級者向けは
+  Opzioni avanzate: 〜、登録失敗は Impossibile completare
+  l’iscrizione、関連なしは Nessun contenuto correlato とする。
+  一般カテゴリは Generale、最終更新は Ultimo aggiornamento、
+  エラーコードは codice {code}、バックアップ検証で {key} 自体が
+  主語になる文は Il valore di {key} 〜 で揃える。ムード楽曲は
+  brani per l’atmosfera、空表示は Ancora nessun elemento 〜 とする。
 
 ## 定訳スポットチェック表（機械可読）
 
@@ -922,7 +934,7 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | settingsLowPowerTitle | it | risparmio energetico |
 | menuSleepTimer | it | Timer di spegnimento |
 | settingsBackupSection | it | Backup |
-| accountSignOut | it | Esci |
+| accountSignOut | it | Esci dall’account |
 | navSearch | it | Cerca |
 | settingsTitle | it | Impostazioni |
 | accountTitle | it | Account |
