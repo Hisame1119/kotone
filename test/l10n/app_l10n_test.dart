@@ -470,6 +470,67 @@ void main() {
         reason: 'Overflow or exception in language selection under Chinese (Traditional)',
       );
     });
+    testWidgets('狭幅（360×800）アラビア語ロケールで設定トップ・一般設定・表示言語選択・ナビがオーバーフローしない', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final pages = <({String name, Widget widget})>[
+        (
+          name: 'SettingsTopPage',
+          widget: const Scaffold(body: SettingsTopPage()),
+        ),
+        (
+          name: 'GeneralSettingsPage',
+          widget: const Scaffold(body: GeneralSettingsPage()),
+        ),
+        (
+          name: 'FloatingGlassNavBar',
+          widget: Scaffold(
+            body: Center(
+              child: FloatingGlassNavBar(
+                selectedIndex: 0,
+                lowPowerMode: true,
+                onSelectTab: (_) {},
+                onExpand: () {},
+              ),
+            ),
+          ),
+        ),
+      ];
+
+      for (final page in pages) {
+        await tester.pumpWidget(
+          _localizedApp(locale: const Locale('ar'), home: page.widget),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Overflow or exception in ${page.name} under Arabic locale',
+        );
+      }
+
+      // 表示言語の選択ページ（一般設定から遷移）もアラビア語で確認する。
+      await tester.pumpWidget(
+        _localizedApp(
+          locale: const Locale('ar'),
+          home: const Scaffold(body: GeneralSettingsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_app_locale_tile')));
+      await tester.pumpAndSettle();
+      expect(find.text('العربية'), findsOneWidget);
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'Overflow or exception in language selection under Arabic',
+      );
+    });
   });
 
   group('UpdateCheckHost ロケール連動', () {

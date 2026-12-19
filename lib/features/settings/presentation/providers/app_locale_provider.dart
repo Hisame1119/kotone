@@ -28,7 +28,8 @@ enum AppLocaleOption {
     'zh_Hant',
     Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
     '繁體中文',
-  );
+  ),
+  ar('ar', Locale('ar'), 'العربية');
 
   const AppLocaleOption(this.storageKey, this.locale, this.nativeLabel);
 

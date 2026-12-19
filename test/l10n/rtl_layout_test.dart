@@ -9,21 +9,17 @@ import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearan
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
-/// RTL レイアウトの器（段階K2a基盤）。
+/// RTL レイアウトの確認（段階K2a基盤＋ar 翻訳）。
 ///
-/// ar の翻訳が入る前でも RTL 基盤を検証できるよう、テスト内だけ
-/// ar を対応ロケールとして扱い、表示文言に依存しない部品で確認する。
-/// ar 実装後は通常の対応ロケールでも同じ期待値になる。
+/// ar は実ロケールとして対応済みのため、生成物の supportedLocales と
+/// 全 delegate をそのまま使う。表示文言に依存しない部品で、
+/// レイアウト方向の反転と時間方向要素の非反転を確認する。
 
 Widget _app(Widget home, {Locale locale = const Locale('ar')}) {
   return MaterialApp(
     locale: locale,
-    supportedLocales: const [Locale('ja'), Locale('en'), Locale('ar')],
-    // ar 翻訳前は AppLocalizations が ar 未対応のため、対応する
-    // delegate だけを渡す（文言は日本語フォールバックで表示される）。
-    localizationsDelegates: kAppLocalizationsDelegates
-        .where((d) => d.isSupported(locale))
-        .toList(),
+    supportedLocales: AppLocalizations.supportedLocales,
+    localizationsDelegates: kAppLocalizationsDelegates,
     theme: buildYtmLightTheme(accent: AppAccentColorOption.rose),
     darkTheme: buildYtmDarkTheme(accent: AppAccentColorOption.rose),
     themeMode: ThemeMode.dark,
@@ -33,6 +29,26 @@ Widget _app(Widget home, {Locale locale = const Locale('ar')}) {
 
 void main() {
   group('RTL レイアウト', () {
+    testWidgets('ar ロケールではレイアウト方向が右から左になる', (tester) async {
+      TextDirection? direction;
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) {
+              direction = Directionality.of(context);
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(direction, TextDirection.rtl);
+      // 戻るボタン等の方向性アイコンは matchTextDirection で反転する。
+      expect(Icons.arrow_back_ios_new_rounded.matchTextDirection, isTrue);
+      expect(Icons.chevron_right_rounded.matchTextDirection, isTrue);
+      expect(Icons.arrow_forward_rounded.matchTextDirection, isTrue);
+    });
+
     testWidgets('シートヘッダーの leading / trailing が開始側・末尾側へ反転する', (tester) async {
       const leadingKey = Key('rtl_leading');
       const trailingKey = Key('rtl_trailing');
