@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -6,6 +7,59 @@ import '../domain/download_models.dart';
 import 'offline_media_store_stub.dart'
     if (dart.library.js_interop) 'offline_media_store_web.dart'
     if (dart.library.io) 'offline_media_store_io.dart';
+
+/// 直列チェーンに優先度を持たせた実行待ち行列。
+///
+/// 同時に実行するのは常に 1 件だけで、原子性と失敗時復旧の不変条件は
+/// 従来の直列化と同じ。待機中の高優先（音声保存・削除・インデックス
+/// 更新）を低優先（画像保存）より先に実行し、音声保存が画像保存の
+/// 行列に待たされないようにする。実行中の処理は止めない（低優先でも
+/// 1 件分の待ちは許容する）。同じ優先度内は投入順を保つ。
+class PrioritizedSerialQueue {
+  final List<({bool highPriority, int sequence, Future<void> Function() run})>
+  _pending = [];
+  int _nextSequence = 0;
+  bool _running = false;
+
+  /// [action] を行列へ入れ、順番が来たら実行する。失敗しても行列は
+  /// 止めず、失敗は呼び出し側の将来値へ返す。
+  Future<T> run<T>(Future<T> Function() action, {bool highPriority = false}) {
+    final completer = Completer<T>();
+    _pending.add((
+      highPriority: highPriority,
+      sequence: _nextSequence++,
+      run: () async {
+        try {
+          completer.complete(await action());
+        } catch (e, st) {
+          completer.completeError(e, st);
+        }
+      },
+    ));
+    _pump();
+    return completer.future;
+  }
+
+  void _pump() {
+    if (_running || _pending.isEmpty) return;
+    var pick = 0;
+    for (var i = 1; i < _pending.length; i++) {
+      final candidate = _pending[i];
+      final current = _pending[pick];
+      if (candidate.highPriority && !current.highPriority) {
+        pick = i;
+      }
+    }
+    final next = _pending.removeAt(pick);
+    _running = true;
+    unawaited(
+      next.run().whenComplete(() {
+        _running = false;
+        _pump();
+      }),
+    );
+  }
+}
 
 /// プラットフォーム別（iOS/Android ファイルシステム・Web IndexedDB）のオフライン保存ストア。
 abstract class OfflineMediaStore {

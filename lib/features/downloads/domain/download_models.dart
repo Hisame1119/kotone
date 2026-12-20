@@ -145,6 +145,8 @@ class DownloadProgress {
     this.priority = DownloadPriority.smart,
     this.sequence = 0,
     this.audioReceived = false,
+    this.retryAt,
+    this.retryCount = 0,
   });
 
   final YtmTrack track;
@@ -164,6 +166,20 @@ class DownloadProgress {
   /// 実行開始時に必ず落とし、再実行・待機へ戻す遷移でも引き継がない。
   final bool audioReceived;
 
+  /// スマート自動再試行の再開時刻。再試行待ち（待機状態の一種）のときだけ
+  /// 非 null で、ポンプはこの時刻を過ぎるまで起動しない。手動タスクと
+  /// 通常の待機・実行中では null。
+  final DateTime? retryAt;
+
+  /// スマート自動再試行の試行回数（0〜3）。再試行待ちでは次に実行する
+  /// 試行の番号、実行中はその試行の番号、上限到達後の失敗では 3。
+  /// 手動投入・スマート更新での再候補では 0 に戻る。
+  final int retryCount;
+
+  /// 再試行待ちかどうか。
+  bool get isRetryWaiting =>
+      status == DownloadTaskStatus.queued && retryAt != null;
+
   DownloadProgress copyWith({
     DownloadTaskStatus? status,
     double? progress,
@@ -173,6 +189,9 @@ class DownloadProgress {
     DownloadPriority? priority,
     int? sequence,
     bool? audioReceived,
+    DateTime? retryAt,
+    bool clearRetryAt = false,
+    int? retryCount,
   }) {
     return DownloadProgress(
       track: track,
@@ -183,6 +202,8 @@ class DownloadProgress {
       priority: priority ?? this.priority,
       sequence: sequence ?? this.sequence,
       audioReceived: audioReceived ?? this.audioReceived,
+      retryAt: clearRetryAt ? null : (retryAt ?? this.retryAt),
+      retryCount: retryCount ?? this.retryCount,
     );
   }
 }
@@ -505,6 +526,12 @@ class DownloadsState {
       if (!aRunning) {
         final byPriority = a.task.priority.rank.compareTo(b.task.priority.rank);
         if (byPriority != 0) return byPriority;
+        final aRetryAt = a.task.retryAt;
+        final bRetryAt = b.task.retryAt;
+        if (aRetryAt != null && bRetryAt != null) {
+          final byRetryAt = aRetryAt.compareTo(bRetryAt);
+          if (byRetryAt != 0) return byRetryAt;
+        }
         final bySequence = a.task.sequence.compareTo(b.task.sequence);
         if (bySequence != 0) return bySequence;
       }

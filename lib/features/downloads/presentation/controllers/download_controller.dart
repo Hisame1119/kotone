@@ -41,6 +41,34 @@ Duration downloadArtworkGraceDuration = const Duration(milliseconds: 1500);
 @visibleForTesting
 Duration downloadArtworkDeadlineDuration = const Duration(seconds: 15);
 
+/// ストリーム解決の期限（テストで短縮可能）。
+@visibleForTesting
+Duration downloadResolveDeadlineDuration = const Duration(seconds: 30);
+
+/// 音声受信の無進捗期限。受信バイト数が増えない状態がこの時間続いたら
+/// 失敗にする（コールバックが一度も来ない場合も開始から数える。
+/// Content-Length 不明時も同じ基準。テストで短縮可能）。
+@visibleForTesting
+Duration downloadAudioNoProgressDeadlineDuration = const Duration(seconds: 20);
+
+/// 音声受信全体の上限。少しずつ届く受信を無期限に握らせない
+/// （テストで短縮可能）。
+@visibleForTesting
+Duration downloadAudioOverallDeadlineDuration = const Duration(minutes: 15);
+
+/// 保存局面がこの時間を超えたら診断ログへ残す（失敗にはしない。
+/// テストで短縮可能）。
+@visibleForTesting
+Duration downloadSaveSlowLogDuration = const Duration(seconds: 60);
+
+/// スマート自動再試行の間隔（最大 3 回。テストで短縮可能）。
+@visibleForTesting
+List<Duration> downloadSmartRetryDelays = const [
+  Duration(minutes: 1),
+  Duration(minutes: 5),
+  Duration(minutes: 15),
+];
+
 /// オフライン保存（音声・ジャケット・同期歌詞）のキュー・進捗・削除を管理するコントローラ。
 /// 歌詞は音声とは別のダウンロード枠で並行に取得する。
 class DownloadController extends Notifier<DownloadsState> {
@@ -131,6 +159,17 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 起動時の読み込み前に除外リストを消去した（保存済みの除外を戻さない）。
   bool _excludedClearedDuringLoad = false;
 
+  /// スマート再試行待ちの起床タイマー。最も近い再開時刻へ 1 つだけ持つ。
+  Timer? _retryWakeTimer;
+
+  /// 手動の待機・実行中に後回しにしたコレクション画像取得のまとまり ID。
+  /// 手動キューが空になった時点で再開する（画像を失わない）。
+  final Set<String> _deferredCollectionImageIds = {};
+
+  /// 削除実行中の曲 ID。削除中に再投入された曲は削除完了まで起動せず、
+  /// 削除の後始末で新しい予約・タスクを消さない。
+  final Set<String> _deletingIds = {};
+
   /// 画像を取る作業の番号（まとまりごと）。削除・更新で進める。
   final Map<String, int> _imageJobGen = {};
 
@@ -178,6 +217,9 @@ class DownloadController extends Notifier<DownloadsState> {
 
   void _disposeResources() {
     _disposed = true;
+    _retryWakeTimer?.cancel();
+    _retryWakeTimer = null;
+    _deferredCollectionImageIds.clear();
     for (final tokens in [_audioTokens, _artworkTokens, _lyricsTokens]) {
       for (final token in tokens.values) {
         if (!token.isCancelled) {
@@ -373,12 +415,22 @@ class DownloadController extends Notifier<DownloadsState> {
         if (restoredSequence >= _nextSequence) {
           _nextSequence = restoredSequence + 1;
         }
+        // 再試行待ちは再開時刻・試行回数ごと復元し、再起動直後に
+        // 即時再試行にならないようにする。旧形式（再開時刻なし）は
+        // 通常の待機として復元する。手動へ寄せた曲は再試行を持たない。
+        final restoredRetryAt = restoredPriority == DownloadPriority.smart
+            ? entry.retryAt
+            : null;
         nextTasks[id] = DownloadProgress(
           track: track,
           status: DownloadTaskStatus.queued,
           progress: 0.0,
           priority: restoredPriority,
           sequence: restoredSequence,
+          retryAt: restoredRetryAt,
+          retryCount: restoredPriority == DownloadPriority.smart
+              ? entry.retryCount
+              : 0,
         );
         _pendingQueue.add(track);
         restoredCount++;
@@ -495,6 +547,14 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       if (effectiveSmartSettings.enabled && legacyOrphanIds.isNotEmpty) {
         for (final id in legacyOrphanIds) {
+          // 孤立曲の一覧は読み込み時点の写しのため、削除直前に所有を
+          // 判定し直す。整理中に単曲予約・まとまり所有・手動タスクが
+          // 増えた曲は消さない。
+          final task = state.activeTasks[id];
+          if (_isOwnedForCleanup(id) ||
+              (task != null && task.priority.isManual)) {
+            continue;
+          }
           await _deleteTrackLocked(id);
           if (!ref.mounted) return;
         }
@@ -613,7 +673,17 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 永続化した待機キューを読む。新形式は {track, priority, sequence}、
   /// 旧形式は {track, priority: manual|smart} または曲そのもの
   /// （priority は null で、復元時に所有から推定する）。
-  Future<List<({YtmTrack track, DownloadPriority? priority, int? sequence})>>
+  Future<
+    List<
+      ({
+        YtmTrack track,
+        DownloadPriority? priority,
+        int? sequence,
+        DateTime? retryAt,
+        int retryCount,
+      })
+    >
+  >
   _readPersistedQueue() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -622,7 +692,15 @@ class DownloadController extends Notifier<DownloadsState> {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
       final result =
-          <({YtmTrack track, DownloadPriority? priority, int? sequence})>[];
+          <
+            ({
+              YtmTrack track,
+              DownloadPriority? priority,
+              int? sequence,
+              DateTime? retryAt,
+              int retryCount,
+            })
+          >[];
       final seen = <String>{};
       for (final entry in decoded) {
         if (entry is! Map) continue;
@@ -639,7 +717,16 @@ class DownloadController extends Notifier<DownloadsState> {
           _ => null,
         };
         final sequence = (map['sequence'] as num?)?.toInt();
-        result.add((track: track, priority: priority, sequence: sequence));
+        // 再試行待ちの再開時刻・試行回数。旧形式には無いため通常待機になる。
+        final retryAt = DateTime.tryParse(map['retryAt'] as String? ?? '');
+        final rawRetryCount = (map['retryCount'] as num?)?.toInt() ?? 0;
+        result.add((
+          track: track,
+          priority: priority,
+          sequence: sequence,
+          retryAt: retryAt,
+          retryCount: rawRetryCount.clamp(0, downloadSmartRetryDelays.length),
+        ));
       }
       return result;
     } catch (_) {
@@ -647,17 +734,33 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
-  List<({YtmTrack track, DownloadPriority priority, int sequence})>
+  List<
+    ({
+      YtmTrack track,
+      DownloadPriority priority,
+      int sequence,
+      DateTime? retryAt,
+      int retryCount,
+    })
+  >
   _buildPersistableQueueSnapshot() {
     final result =
-        <({YtmTrack track, DownloadPriority priority, int sequence})>[];
+        <
+          ({
+            YtmTrack track,
+            DownloadPriority priority,
+            int sequence,
+            DateTime? retryAt,
+            int retryCount,
+          })
+        >[];
     final seen = <String>{};
 
     // 実行中の曲を先頭に保持し、再起動時に先頭から再開できるようにする
     for (final id in _runningIds) {
       final task = state.activeTasks[id];
       if (task == null ||
-          state.isDownloaded(id) ||
+          (state.isDownloaded(id) && !_deletingIds.contains(id)) ||
           (task.status != DownloadTaskStatus.downloading &&
               task.status != DownloadTaskStatus.queued)) {
         continue;
@@ -667,6 +770,8 @@ class DownloadController extends Notifier<DownloadsState> {
           track: task.track,
           priority: task.priority,
           sequence: task.sequence,
+          retryAt: task.retryAt,
+          retryCount: task.retryCount,
         ));
       }
     }
@@ -675,7 +780,7 @@ class DownloadController extends Notifier<DownloadsState> {
       final id = track.videoId;
       final task = state.activeTasks[id];
       if (task == null ||
-          state.isDownloaded(id) ||
+          (state.isDownloaded(id) && !_deletingIds.contains(id)) ||
           (task.status != DownloadTaskStatus.downloading &&
               task.status != DownloadTaskStatus.queued)) {
         continue;
@@ -685,6 +790,8 @@ class DownloadController extends Notifier<DownloadsState> {
           track: track,
           priority: task.priority,
           sequence: task.sequence,
+          retryAt: task.retryAt,
+          retryCount: task.retryCount,
         ));
       }
     }
@@ -703,7 +810,16 @@ class DownloadController extends Notifier<DownloadsState> {
   }
 
   Future<void> _writePersistedQueue(
-    List<({YtmTrack track, DownloadPriority priority, int sequence})> entries,
+    List<
+      ({
+        YtmTrack track,
+        DownloadPriority priority,
+        int sequence,
+        DateTime? retryAt,
+        int retryCount,
+      })
+    >
+    entries,
   ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -716,6 +832,9 @@ class DownloadController extends Notifier<DownloadsState> {
               'track': e.track.toJson(),
               'priority': e.priority.name,
               'sequence': e.sequence,
+              if (e.retryAt != null)
+                'retryAt': e.retryAt!.toUtc().toIso8601String(),
+              if (e.retryCount > 0) 'retryCount': e.retryCount,
             },
         ]);
         await prefs.setString(_pendingQueuePrefKey, encoded);
@@ -1418,7 +1537,9 @@ class DownloadController extends Notifier<DownloadsState> {
     );
     _schedulePersistStandalone();
     if (!alreadyReserved) _scheduleStandaloneConfirmation(id);
-    if (state.isDownloaded(id)) return;
+    // 削除実行中は古い記録がまだ残っていても再投入として扱う
+    // （削除完了後に起動する）
+    if (state.isDownloaded(id) && !_deletingIds.contains(id)) return;
 
     final existing = state.activeTasks[id];
     if (existing != null && existing.status == DownloadTaskStatus.downloading) {
@@ -1428,7 +1549,11 @@ class DownloadController extends Notifier<DownloadsState> {
         state = state.copyWith(
           activeTasks: {
             ...state.activeTasks,
-            id: existing.copyWith(priority: DownloadPriority.singleManual),
+            id: existing.copyWith(
+              priority: DownloadPriority.singleManual,
+              clearRetryAt: true,
+              retryCount: 0,
+            ),
           },
         );
         _schedulePersistPendingQueue();
@@ -1442,9 +1567,12 @@ class DownloadController extends Notifier<DownloadsState> {
         state = state.copyWith(
           activeTasks: {
             ...state.activeTasks,
+            // 手動昇格では再試行待ちを取り消して即時対象にする
             id: existing.copyWith(
               priority: DownloadPriority.singleManual,
               sequence: _takeSequence(),
+              clearRetryAt: true,
+              retryCount: 0,
             ),
           },
         );
@@ -1687,6 +1815,7 @@ class DownloadController extends Notifier<DownloadsState> {
       }
     }
     _bumpImageJob(id);
+    _deferredCollectionImageIds.remove(id);
     final nextCollections = Map<String, DownloadedCollectionRecord>.from(
       state.collections,
     )..remove(id);
@@ -1732,7 +1861,7 @@ class DownloadController extends Notifier<DownloadsState> {
     for (final track in tracks) {
       if (!track.isPlayable) continue;
       final id = track.videoId;
-      if (state.isDownloaded(id)) continue;
+      if (state.isDownloaded(id) && !_deletingIds.contains(id)) continue;
       final existingTask = nextTasks[id];
       if (existingTask != null &&
           (existingTask.status == DownloadTaskStatus.queued ||
@@ -1740,11 +1869,15 @@ class DownloadController extends Notifier<DownloadsState> {
         // 昇格は優先度が上がる場合だけ。待機中は昇格時点の順序へ移し、
         // 実行中は順序も実行もそのまま優先度だけ上げる。
         if (priority.rank < existingTask.priority.rank) {
+          // 手動昇格では再試行待ちを取り消して即時対象にする。
+          // スマート投入（同優先度）では再開時刻を維持する。
           nextTasks[id] = existingTask.copyWith(
             priority: priority,
             sequence: existingTask.status == DownloadTaskStatus.queued
                 ? _takeSequence()
                 : existingTask.sequence,
+            clearRetryAt: true,
+            retryCount: 0,
           );
           changed = true;
         }
@@ -1809,6 +1942,10 @@ class DownloadController extends Notifier<DownloadsState> {
       _schedulePruneCollections();
     }
     _schedulePersistPendingQueue();
+    // 再試行待ちの取り消しで起床タイマーを組み直し、手動が空になれば
+    // 後回しにしたコレクション画像取得を再開する
+    _rescheduleRetryWakeTimer();
+    _resumeDeferredCollectionImages();
   }
 
   /// 歌詞枠のタスクを取り消す（世代は呼び出し側で進める）。
@@ -1973,10 +2110,37 @@ class DownloadController extends Notifier<DownloadsState> {
     bool pruneCollections = true,
   }) async {
     _deletedDuringLoad.add(videoId);
+    // 削除実行中は当該曲の再投入を起動させず、削除完了後に始める。
+    // 削除中に単曲予約・新しいタスクが入った場合は、後始末でそれらを
+    // 消さない（下の判定）。
+    _deletingIds.add(videoId);
+    try {
+      await _deleteTrackLockedInner(
+        videoId,
+        pruneCollections: pruneCollections,
+      );
+    } finally {
+      _deletingIds.remove(videoId);
+      if (!_disposed && ref.mounted) {
+        _schedulePersistPendingQueue();
+        _rescheduleRetryWakeTimer();
+        _pumpQueue();
+        _resumeDeferredCollectionImages();
+      }
+    }
+  }
+
+  Future<void> _deleteTrackLockedInner(
+    String videoId, {
+    bool pruneCollections = true,
+  }) async {
     // 世代を進めてから歌詞タスクを取り消し、保存中の歌詞が復活しないようにする
     cancelDownload(videoId);
     await _store.deleteTrack(videoId);
     if (!ref.mounted) return;
+    // 削除中に再投入されたタスクがある場合は、単曲の印と予約を残す。
+    // 古い記録（items）は消し、新しいダウンロードが完了後に登録し直す。
+    final requeuedDuringDelete = state.activeTasks.containsKey(videoId);
     final nextItems = Map<String, DownloadedTrackRecord>.from(state.items)
       ..remove(videoId);
     final nextArt = Map<String, String>.from(state.offlineArtworkUrls)
@@ -1989,8 +2153,11 @@ class DownloadController extends Notifier<DownloadsState> {
             activeTasks: state.activeTasks,
           )
         : state.collections;
-    final standaloneChanged = state.standaloneTrackIds.contains(videoId);
-    final reservationChanged = state.standaloneReservationIds.contains(videoId);
+    final standaloneChanged =
+        !requeuedDuringDelete && state.standaloneTrackIds.contains(videoId);
+    final reservationChanged =
+        !requeuedDuringDelete &&
+        state.standaloneReservationIds.contains(videoId);
     state = state.copyWith(
       items: nextItems,
       offlineArtworkUrls: nextArt,
@@ -2035,6 +2202,9 @@ class DownloadController extends Notifier<DownloadsState> {
       _lyricsQueue.clear();
       _heldLyrics.clear();
       _pendingQueue.clear();
+      _deferredCollectionImageIds.clear();
+      _retryWakeTimer?.cancel();
+      _retryWakeTimer = null;
       if (!ref.mounted) return;
       state = state.copyWith(
         items: const {},
@@ -2096,10 +2266,40 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 失敗したものは飛ばし、次の保存・更新でまた取る。取り終えた時点で記録が
   /// 消えた・作業の番号が変わった（サムネイルはどこからも使われていない）
   /// ときは保存しない。
+  /// 手動（単曲・まとまり）が待機・実行中かどうか。再試行待ちの
+  /// スマートは含めない。
+  bool get _hasManualDownloadActive => state.activeTasks.values.any(
+    (task) =>
+        task.priority.isManual &&
+        (task.status == DownloadTaskStatus.queued ||
+            task.status == DownloadTaskStatus.downloading),
+  );
+
+  /// 後回しにしたコレクション画像取得を、手動キューが空になった時点で
+  /// 再開する（成功・失敗・キャンセルのいずれでも呼ばれる経路に置く）。
+  void _resumeDeferredCollectionImages() {
+    if (_disposed || !ref.mounted) return;
+    if (_hasManualDownloadActive || _deferredCollectionImageIds.isEmpty) {
+      return;
+    }
+    final ids = _deferredCollectionImageIds.toList(growable: false);
+    _deferredCollectionImageIds.clear();
+    for (final id in ids) {
+      unawaited(_fetchCollectionImages(id));
+    }
+  }
+
   Future<void> _fetchCollectionImages(String collectionId) async {
     if (kIsWeb || !ref.mounted) return;
     final rec = state.collections[collectionId];
     if (rec == null) return;
+    // 手動が待機・実行中の間は新規開始を止め、手動キューが空になった
+    // 時点で再開する。単曲手動自身のジャケット取得は止めない
+    // （そちらは音声タスク側の取得で、ここには含まれない）。
+    if (_hasManualDownloadActive) {
+      _deferredCollectionImageIds.add(collectionId);
+      return;
+    }
     final gen = _imageJobGen[collectionId] ?? 0;
     final epoch = _imageEpoch;
     bool recordValid() =>
@@ -2152,6 +2352,12 @@ class DownloadController extends Notifier<DownloadsState> {
 
     Future<void> worker() async {
       while (next < jobs.length) {
+        // 実行中の取得は完了まで続け、新規開始だけを手動の間止める。
+        // 残りは再開時に不足分として取り直すため失われない。
+        if (_hasManualDownloadActive) {
+          _deferredCollectionImageIds.add(collectionId);
+          return;
+        }
         final job = jobs[next++];
         if (!jobValid(job)) continue;
         try {
@@ -2196,14 +2402,58 @@ class DownloadController extends Notifier<DownloadsState> {
     );
   }
 
+  /// スマート再試行待ちの起床タイマーを、最も近い再開時刻へ 1 つだけ
+  /// 設定し直す。再開時刻到達でポンプし、他の投入や終了が無くても
+  /// 再開する。キャンセル・削除・昇格・スマート更新・破棄の各経路から
+  /// 解除／再設定される（ポンプ経由でも毎回組み直す）。
+  void _rescheduleRetryWakeTimer() {
+    _retryWakeTimer?.cancel();
+    _retryWakeTimer = null;
+    if (_disposed || !ref.mounted) return;
+    DateTime? nearest;
+    for (final task in state.activeTasks.values) {
+      final retryAt = task.retryAt;
+      if (task.status != DownloadTaskStatus.queued || retryAt == null) {
+        continue;
+      }
+      if (nearest == null || retryAt.isBefore(nearest)) nearest = retryAt;
+    }
+    if (nearest == null) return;
+    final delay = nearest.difference(DateTime.now());
+    // 既に再開時刻を過ぎた分は、実行枠が空いた時点のポンプで起動する。
+    // ここで 0 秒タイマーを張ると、枠が埋まっている間空回りするため張らない。
+    if (delay <= Duration.zero) return;
+    _retryWakeTimer = Timer(delay, () {
+      _retryWakeTimer = null;
+      if (_disposed || !ref.mounted) return;
+      _pumpQueue();
+    });
+  }
+
+  bool _isEarlierInQueue(DownloadProgress a, DownloadProgress b) {
+    final aRetryAt = a.retryAt;
+    final bRetryAt = b.retryAt;
+    if (aRetryAt != null && bRetryAt != null) {
+      final byRetryAt = aRetryAt.compareTo(bRetryAt);
+      if (byRetryAt != 0) return byRetryAt < 0;
+    }
+    return a.sequence < b.sequence;
+  }
+
   void _pumpQueue() {
     // 割り込み待ちの間は抑止する。待ち手が終了時に改めてポンプする。
-    if (_interruptWaiters > 0) return;
+    if (_interruptWaiters > 0) {
+      _rescheduleRetryWakeTimer();
+      return;
+    }
     while (_runningIds.length < _maxConcurrent && _pendingQueue.isNotEmpty) {
       var launchIdx = -1;
       DownloadProgress? launchTask;
       for (var i = 0; i < _pendingQueue.length; i++) {
         final candidateId = _pendingQueue[i].videoId;
+        // 削除実行中の曲は削除完了まで起動せず、古い記録が残っている
+        // ことを理由に待機列から落とさない
+        if (_deletingIds.contains(candidateId)) continue;
         final task = state.activeTasks[candidateId];
         if (task == null ||
             task.status != DownloadTaskStatus.queued ||
@@ -2217,11 +2467,17 @@ class DownloadController extends Notifier<DownloadsState> {
         if (_runningIds.contains(candidateId)) {
           continue;
         }
-        // 実効順序: 単曲手動 ＞ まとまり手動 ＞ スマート、同優先度内は投入順
+        // 再試行待ちは再開時刻を過ぎたものだけを起動対象にする
+        final retryAt = task.retryAt;
+        if (retryAt != null && retryAt.isAfter(DateTime.now())) {
+          continue;
+        }
+        // 実効順序: 単曲手動 ＞ まとまり手動 ＞ スマート、同優先度内は
+        // 投入順。再試行待ち同士は再開時刻の順にする。
         if (launchTask == null ||
             task.priority.rank < launchTask.priority.rank ||
             (task.priority.rank == launchTask.priority.rank &&
-                task.sequence < launchTask.sequence)) {
+                _isEarlierInQueue(task, launchTask))) {
           launchIdx = i;
           launchTask = task;
         }
@@ -2242,6 +2498,7 @@ class DownloadController extends Notifier<DownloadsState> {
         }),
       );
     }
+    _rescheduleRetryWakeTimer();
   }
 
   void _updateTask(
@@ -2252,6 +2509,7 @@ class DownloadController extends Notifier<DownloadsState> {
     DownloadPhase? phase,
     bool? audioReceived,
     bool resetProgress = false,
+    bool clearRetryAt = false,
   }) {
     if (_disposed || !ref.mounted) return;
     final current = state.activeTasks[videoId];
@@ -2271,6 +2529,7 @@ class DownloadController extends Notifier<DownloadsState> {
       clearError: errorMessage == null,
       phase: phase,
       audioReceived: audioReceived,
+      clearRetryAt: clearRetryAt,
     );
     state = state.copyWith(activeTasks: nextTasks);
   }
@@ -2474,6 +2733,52 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
+  /// 音声タスクの失敗を確定させる。スマートは最大 3 回まで間隔を置いて
+  /// 自動再試行し（再試行待ちは待機状態の一種で、再開時刻と試行回数を
+  /// 永続化する）、上限到達後は失敗として残して自動再試行しない
+  /// （失敗は永続化せず再起動で消える。スマート更新で再候補になれば
+  /// 回数を戻して再投入され、手動投入では即時対象になる）。
+  /// 手動失敗は自動再試行せず、従来どおり表示する。
+  /// 期限切れもここを通り、枠は実行終了で解放されて次が起動する。
+  /// 割り込みによる停止は失敗に数えないため、ここには来ない。
+  void _handleDownloadFailure(String id, AppMessage errorMessage) {
+    _discardLyricsForFailedAudio(id);
+    final task = state.activeTasks[id];
+    if (task != null &&
+        task.priority == DownloadPriority.smart &&
+        task.retryCount < downloadSmartRetryDelays.length) {
+      final delay = downloadSmartRetryDelays[task.retryCount];
+      state = state.copyWith(
+        activeTasks: {
+          ...state.activeTasks,
+          id: task.copyWith(
+            status: DownloadTaskStatus.queued,
+            progress: 0.0,
+            phase: DownloadPhase.normal,
+            audioReceived: false,
+            clearError: true,
+            retryAt: DateTime.now().add(delay),
+            retryCount: task.retryCount + 1,
+          ),
+        },
+      );
+      _pendingQueue.removeWhere((t) => t.videoId == id);
+      _pendingQueue.add(task.track);
+      _schedulePersistPendingQueue();
+      _rescheduleRetryWakeTimer();
+      return;
+    }
+    _updateTask(
+      id,
+      status: DownloadTaskStatus.failed,
+      errorMessage: errorMessage,
+      clearRetryAt: true,
+    );
+    _pruneCollectionsAfterTaskFailure();
+    _schedulePersistPendingQueue();
+    _rescheduleRetryWakeTimer();
+  }
+
   Future<void> _runSingleDownload(YtmTrack track) async {
     final id = track.videoId;
     // 再ダウンロード開始で世代を進め、古い歌詞結果を捨てる。
@@ -2487,6 +2792,32 @@ class DownloadController extends Notifier<DownloadsState> {
     _artworkTokens[id] = artworkToken;
     final artworkStartedAt = DateTime.now();
     Timer? artworkDeadlineTimer;
+    // 局面期限。解決 30 秒・音声受信の無進捗 20 秒・受信全体 15 分。
+    // 期限切れは失敗として枠を解放する。保存局面には失敗期限を付けず、
+    // 60 秒超で診断ログだけ残して完了まで枠を解放しない。
+    String? deadlineReason;
+    final deadlineCompleter = Completer<Never>();
+    Timer? resolveDeadlineTimer;
+    Timer? noProgressTimer;
+    Timer? overallDeadlineTimer;
+    Timer? saveSlowTimer;
+    void expireDeadline(String reason) {
+      if (deadlineReason != null) return;
+      deadlineReason = reason;
+      DeviceLog.write('downloads', 'download deadline exceeded phase=$reason');
+      if (!audioToken.isCancelled) {
+        audioToken.cancel('deadline');
+      }
+      if (!deadlineCompleter.isCompleted) {
+        deadlineCompleter.completeError(
+          TimeoutException('download deadline: $reason'),
+        );
+      }
+    }
+
+    // 取得部品がキャンセルに応じなくても期限で待ちを打ち切る
+    Future<T> raceDeadline<T>(Future<T> future) =>
+        Future.any<T>([future, deadlineCompleter.future]);
 
     try {
       // 実行開始時は音声受信完了フラグを必ず落とす（前回実行・割り込みで
@@ -2498,6 +2829,9 @@ class DownloadController extends Notifier<DownloadsState> {
         phase: DownloadPhase.normal,
         audioReceived: false,
         resetProgress: true,
+        // 再試行の実行開始で再開時刻は外す（試行回数は保持し、
+        // 実行中の永続化でも回数が戻らないようにする）
+        clearRetryAt: true,
       );
 
       // ジャケット取得と音声解決を並行開始し、歌詞は別枠へ投入する
@@ -2519,11 +2853,14 @@ class DownloadController extends Notifier<DownloadsState> {
       });
       _enqueueLyricsTask(track);
 
-      final stream = await _api.resolveAudioStream(
-        id,
-        cancelToken: audioToken,
-        track: track,
+      resolveDeadlineTimer = Timer(
+        downloadResolveDeadlineDuration,
+        () => expireDeadline('resolve'),
       );
+      final stream = await raceDeadline(
+        _api.resolveAudioStream(id, cancelToken: audioToken, track: track),
+      );
+      resolveDeadlineTimer.cancel();
       if (audioToken.isCancelled || !ref.mounted) return;
       if (stream == null) {
         throw const AppMessageException(
@@ -2558,23 +2895,55 @@ class DownloadController extends Notifier<DownloadsState> {
       if (audioToken.isCancelled || !ref.mounted) return;
 
       var lastReportedProgress = state.activeTasks[id]?.progress ?? 0.04;
-      final audioResp = await _fetchBytes(
-        target.url,
-        headers: target.headers,
-        cancelToken: audioToken,
-        onReceiveProgress: (received, total) {
-          if (audioToken.isCancelled || !ref.mounted) return;
-          if (total > 0) {
-            final ratio = (received / total).clamp(0.0, 1.0);
-            final nextProgress = 0.12 + ratio * 0.80;
-            if (ratio >= 1.0 || nextProgress - lastReportedProgress >= 0.02) {
-              lastReportedProgress = nextProgress;
-              _updateTask(id, progress: nextProgress);
-            }
-          }
-          // Content-Length 不明時は進捗を進めず、完了時に 92% へ進める
-        },
+      // 無進捗期限は受信バイト数の増加を基準にする。コールバックが
+      // 一度も来ない場合も開始から数え、Content-Length 不明時も同じ。
+      var lastReceivedBytes = 0;
+      // 受信コールバックごとにタイマーを張り直さないよう、最後に
+      // バイト数が増えた時点だけを記録し、期限到達時に残りを判定する
+      // （ダウンロード速度を落とさないため）。
+      final fetchStopwatch = Stopwatch()..start();
+      var lastProgressElapsed = Duration.zero;
+      void scheduleNoProgressCheck() {
+        final remaining =
+            downloadAudioNoProgressDeadlineDuration -
+            (fetchStopwatch.elapsed - lastProgressElapsed);
+        if (remaining <= Duration.zero) {
+          expireDeadline('no-progress');
+          return;
+        }
+        noProgressTimer = Timer(remaining, scheduleNoProgressCheck);
+      }
+
+      scheduleNoProgressCheck();
+      overallDeadlineTimer = Timer(
+        downloadAudioOverallDeadlineDuration,
+        () => expireDeadline('overall'),
       );
+      final audioResp = await raceDeadline(
+        _fetchBytes(
+          target.url,
+          headers: target.headers,
+          cancelToken: audioToken,
+          onReceiveProgress: (received, total) {
+            if (audioToken.isCancelled || !ref.mounted) return;
+            if (received > lastReceivedBytes) {
+              lastReceivedBytes = received;
+              lastProgressElapsed = fetchStopwatch.elapsed;
+            }
+            if (total > 0) {
+              final ratio = (received / total).clamp(0.0, 1.0);
+              final nextProgress = 0.12 + ratio * 0.80;
+              if (ratio >= 1.0 || nextProgress - lastReportedProgress >= 0.02) {
+                lastReportedProgress = nextProgress;
+                _updateTask(id, progress: nextProgress);
+              }
+            }
+            // Content-Length 不明時は進捗を進めず、完了時に 92% へ進める
+          },
+        ),
+      );
+      noProgressTimer?.cancel();
+      overallDeadlineTimer.cancel();
       if (audioToken.isCancelled || !ref.mounted) return;
       if (audioResp.bytes.isEmpty) {
         throw const AppMessageException(
@@ -2659,14 +3028,19 @@ class DownloadController extends Notifier<DownloadsState> {
         downloadedAt: DateTime.now().toUtc(),
       );
 
-      // 96% は実際の保存開始時点でだけ設定する
+      // 96% は実際の保存開始時点でだけ設定する。保存局面には失敗期限を
+      // 付けず、長引いたら診断ログだけ残して完了まで枠を解放しない。
       _updateTask(id, progress: 0.96, phase: DownloadPhase.saving);
+      saveSlowTimer = Timer(downloadSaveSlowLogDuration, () {
+        DeviceLog.write('downloads', 'download save slow');
+      });
       await _store.saveTrack(
         record: record,
         audioBytes: audioResp.bytes,
         artworkBytes: artworkBytes,
         lyricsOutcome: lyricsOutcome,
       );
+      saveSlowTimer.cancel();
       if (audioToken.isCancelled) {
         try {
           await _store.deleteTrack(id);
@@ -2706,34 +3080,47 @@ class DownloadController extends Notifier<DownloadsState> {
       // 保存完了後に追記する。保持したまま消えないようにする。
       await _flushHeldLyrics(id, generation, track);
     } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel || audioToken.isCancelled) {
+      // 割り込み・利用者キャンセルは失敗に数えない。期限切れだけは
+      // トークンを取消していても失敗として扱う。
+      if (deadlineReason == null &&
+          (e.type == DioExceptionType.cancel || audioToken.isCancelled)) {
         return;
       }
-      _discardLyricsForFailedAudio(id);
-      _updateTask(
+      final task = state.activeTasks[id];
+      if (_interruptingIds.contains(id) ||
+          task == null ||
+          task.status == DownloadTaskStatus.queued) {
+        return;
+      }
+      _handleDownloadFailure(
         id,
-        status: DownloadTaskStatus.failed,
-        errorMessage: AppMessage(
+        AppMessage(
           AppMessageKind.downloadFailedDetail,
-          detail: e.message ?? e.type.name,
+          detail: deadlineReason != null
+              ? 'deadline:$deadlineReason'
+              : (e.message ?? e.type.name),
         ),
       );
-      _pruneCollectionsAfterTaskFailure();
-      _schedulePersistPendingQueue();
     } catch (e) {
-      if (audioToken.isCancelled) return;
-      _discardLyricsForFailedAudio(id);
-      _updateTask(
+      if (deadlineReason == null && audioToken.isCancelled) return;
+      final task = state.activeTasks[id];
+      if (_interruptingIds.contains(id) ||
+          task == null ||
+          task.status == DownloadTaskStatus.queued) {
+        return;
+      }
+      _handleDownloadFailure(
         id,
-        status: DownloadTaskStatus.failed,
-        errorMessage: e is AppMessageException
+        e is AppMessageException
             ? e.message
             : AppMessage(AppMessageKind.downloadFailedDetail, detail: '$e'),
       );
-      _pruneCollectionsAfterTaskFailure();
-      _schedulePersistPendingQueue();
     } finally {
       artworkDeadlineTimer?.cancel();
+      resolveDeadlineTimer?.cancel();
+      noProgressTimer?.cancel();
+      overallDeadlineTimer?.cancel();
+      saveSlowTimer?.cancel();
       if (!artworkToken.isCancelled) {
         artworkToken.cancel('finished');
       }
@@ -2746,6 +3133,9 @@ class DownloadController extends Notifier<DownloadsState> {
       _runningIds.remove(id);
       if (!_disposed && ref.mounted) {
         _pumpQueue();
+        // 手動キューが空になれば後回しにした画像取得を再開する
+        // （成功・失敗・キャンセルのいずれでもここを通る）
+        _resumeDeferredCollectionImages();
       }
     }
   }
