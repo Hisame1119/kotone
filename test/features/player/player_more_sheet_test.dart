@@ -119,7 +119,7 @@ void main() {
                           key: const Key('item_toggle'),
                           icon: Icons.speed_rounded,
                           label: '再生速度',
-                          trailingText: formatPlaybackSpeed(speed),
+                          trailingText: formatPlaybackSpeed('ja', speed),
                           closeOnTap: false,
                           onTap: () {
                             toggled = true;

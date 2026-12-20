@@ -1,19 +1,20 @@
 import 'package:dio/dio.dart';
 
+import '../../../../core/app_message.dart';
+
 import 'unison_identity_manager.dart';
 
 /// Unison 問題報告の理由コード（`better-lyrics/unison` の `VALID_REPORT_REASONS` 準拠）。
 enum UnisonReportReason {
-  wrongSong(apiValue: 'wrong_song', label: '別の曲の歌詞'),
-  badSync(apiValue: 'bad_sync', label: 'タイミングずれ'),
-  offensive(apiValue: 'offensive', label: '不適切な内容'),
-  spam(apiValue: 'spam', label: 'スパム・無関係'),
-  other(apiValue: 'other', label: 'その他');
+  wrongSong(apiValue: 'wrong_song'),
+  badSync(apiValue: 'bad_sync'),
+  offensive(apiValue: 'offensive'),
+  spam(apiValue: 'spam'),
+  other(apiValue: 'other');
 
-  const UnisonReportReason({required this.apiValue, required this.label});
+  const UnisonReportReason({required this.apiValue});
 
   final String apiValue;
-  final String label;
 }
 
 /// Unison 歌詞リクエスト API の結果ステータス。
@@ -30,7 +31,7 @@ class UnisonVoteResponse {
   });
 
   final bool success;
-  final String message;
+  final AppMessage message;
   final bool counted;
   final String? errorCode;
   final int? statusCode;
@@ -48,7 +49,7 @@ class UnisonLyricsRequestResponse {
   });
 
   final bool success;
-  final String message;
+  final AppMessage message;
   final UnisonRequestStatus? status;
   final int? requestCount;
   final String? errorCode;
@@ -65,7 +66,7 @@ class UnisonReportResponse {
   });
 
   final bool success;
-  final String message;
+  final AppMessage message;
   final String? errorCode;
   final int? statusCode;
 }
@@ -140,7 +141,7 @@ class UnisonCommunityService {
     if (vote != 1 && vote != -1) {
       return const UnisonVoteResponse(
         success: false,
-        message: '投票値が不正です',
+        message: AppMessage(AppMessageKind.unisonInvalidVote),
         errorCode: 'INVALID_VOTE',
       );
     }
@@ -153,8 +154,12 @@ class UnisonCommunityService {
       final data = res.data;
       final counted = data is Map ? (data['counted'] != false) : true;
       final message = !counted
-          ? '投票を受け付けました（新規アカウントのため反映まで少し時間がかかる場合があります）'
-          : (vote == 1 ? '高評価を送信しました' : '低評価を送信しました');
+          ? const AppMessage(AppMessageKind.unisonVoteAcceptedDelayed)
+          : AppMessage(
+              vote == 1
+                  ? AppMessageKind.unisonVoteUpSent
+                  : AppMessageKind.unisonVoteDownSent,
+            );
       return UnisonVoteResponse(
         success: true,
         message: message,
@@ -164,7 +169,10 @@ class UnisonCommunityService {
     }
     return UnisonVoteResponse(
       success: false,
-      message: _localizeError(res, fallback: '投票の送信に失敗しました'),
+      message: _localizeError(
+        res,
+        fallback: const AppMessage(AppMessageKind.unisonVoteSendFailed),
+      ),
       errorCode: res.errorCode,
       statusCode: res.statusCode,
     );
@@ -180,13 +188,16 @@ class UnisonCommunityService {
     if (res.success) {
       return UnisonVoteResponse(
         success: true,
-        message: '投票を取り消しました',
+        message: const AppMessage(AppMessageKind.unisonVoteRemoved),
         statusCode: res.statusCode,
       );
     }
     return UnisonVoteResponse(
       success: false,
-      message: _localizeError(res, fallback: '投票の取り消しに失敗しました'),
+      message: _localizeError(
+        res,
+        fallback: const AppMessage(AppMessageKind.unisonVoteRemoveFailed),
+      ),
       errorCode: res.errorCode,
       statusCode: res.statusCode,
     );
@@ -205,7 +216,7 @@ class UnisonCommunityService {
     if (cleanVideoId.isEmpty || cleanSong.isEmpty || cleanArtist.isEmpty) {
       return const UnisonLyricsRequestResponse(
         success: false,
-        message: '楽曲情報が不足しているためリクエストできません',
+        message: AppMessage(AppMessageKind.unisonRequestMissingTrackInfo),
         errorCode: 'INVALID_PAYLOAD',
       );
     }
@@ -238,7 +249,9 @@ class UnisonCommunityService {
           return UnisonLyricsRequestResponse(
             success: true,
             status: UnisonRequestStatus.alreadyAvailable,
-            message: 'Unison に歌詞がすでに登録されています。再取得をお試しください',
+            message: const AppMessage(
+              AppMessageKind.unisonRequestAlreadyAvailable,
+            ),
             statusCode: res.statusCode,
           );
         case 'already_requested':
@@ -246,9 +259,10 @@ class UnisonCommunityService {
             success: true,
             status: UnisonRequestStatus.alreadyRequested,
             requestCount: count,
-            message: count != null
-                ? 'この曲はすでにリクエスト済みです（計 $count 件）'
-                : 'この曲はすでにリクエスト済みです',
+            message: AppMessage(
+              AppMessageKind.unisonRequestAlreadyRequested,
+              count: count,
+            ),
             statusCode: res.statusCode,
           );
         default:
@@ -256,9 +270,7 @@ class UnisonCommunityService {
             success: true,
             status: UnisonRequestStatus.created,
             requestCount: count,
-            message: count != null
-                ? 'BetterLyrics (Unison) に歌詞をリクエストしました（計 $count 件）'
-                : 'BetterLyrics (Unison) に歌詞をリクエストしました',
+            message: AppMessage(AppMessageKind.unisonRequestSent, count: count),
             statusCode: res.statusCode,
           );
       }
@@ -266,7 +278,10 @@ class UnisonCommunityService {
 
     return UnisonLyricsRequestResponse(
       success: false,
-      message: _localizeError(res, fallback: '歌詞リクエストの送信に失敗しました'),
+      message: _localizeError(
+        res,
+        fallback: const AppMessage(AppMessageKind.unisonRequestSendFailed),
+      ),
       errorCode: res.errorCode,
       statusCode: res.statusCode,
     );
@@ -291,13 +306,16 @@ class UnisonCommunityService {
     if (res.success) {
       return UnisonReportResponse(
         success: true,
-        message: '問題を報告しました。ご協力ありがとうございます',
+        message: const AppMessage(AppMessageKind.unisonReportSent),
         statusCode: res.statusCode,
       );
     }
     return UnisonReportResponse(
       success: false,
-      message: _localizeError(res, fallback: '報告の送信に失敗しました'),
+      message: _localizeError(
+        res,
+        fallback: const AppMessage(AppMessageKind.unisonReportSendFailed),
+      ),
       errorCode: res.errorCode,
       statusCode: res.statusCode,
     );
@@ -346,7 +364,7 @@ class UnisonCommunityService {
             success: false,
             statusCode: statusCode,
             errorCode: _extractErrorCode(map),
-            errorMessage: _extractErrorMessage(map),
+            errorMessage: _serverMessage(_extractErrorMessage(map)),
           );
         }
         return _RawSignedResult(
@@ -360,7 +378,7 @@ class UnisonCommunityService {
         success: false,
         statusCode: statusCode,
         errorCode: _extractErrorCode(body),
-        errorMessage: _extractErrorMessage(body),
+        errorMessage: _serverMessage(_extractErrorMessage(body)),
       );
     } on DioException catch (e) {
       final statusCode = e.response?.statusCode;
@@ -369,12 +387,14 @@ class UnisonCommunityService {
         success: false,
         statusCode: statusCode,
         errorCode: _extractErrorCode(body),
-        errorMessage: _extractErrorMessage(body) ?? 'ネットワークエラーが発生しました',
+        errorMessage:
+            _serverMessage(_extractErrorMessage(body)) ??
+            const AppMessage(AppMessageKind.networkError),
       );
     } catch (_) {
       return const _RawSignedResult(
         success: false,
-        errorMessage: '通信中にエラーが発生しました',
+        errorMessage: AppMessage(AppMessageKind.communicationError),
       );
     }
   }
@@ -419,20 +439,25 @@ class UnisonCommunityService {
     return null;
   }
 
-  String _localizeError(_RawSignedResult res, {required String fallback}) {
+  AppMessage? _serverMessage(String? message) {
+    if (message == null || message.isEmpty) return null;
+    return AppMessage.server(message);
+  }
+
+  AppMessage _localizeError(
+    _RawSignedResult res, {
+    required AppMessage fallback,
+  }) {
     if (res.statusCode == 429 || res.errorCode == 'RATE_LIMITED') {
-      return '操作が集中しています。しばらく待ってから再試行してください';
+      return const AppMessage(AppMessageKind.rateLimited);
     }
     if (res.statusCode == 401 && res.errorCode == 'TIMESTAMP_EXPIRED') {
-      return '端末の時刻ずれにより認証できませんでした';
+      return const AppMessage(AppMessageKind.clockSkewAuth);
     }
     if (res.statusCode == 409) {
-      return 'すでに操作済み、またはこの操作は実行できません';
+      return const AppMessage(AppMessageKind.alreadyDoneOrUnavailable);
     }
-    if (res.errorMessage != null && res.errorMessage!.isNotEmpty) {
-      return res.errorMessage!;
-    }
-    return fallback;
+    return res.errorMessage ?? fallback;
   }
 }
 
@@ -449,5 +474,5 @@ class _RawSignedResult {
   final int? statusCode;
   final dynamic data;
   final String? errorCode;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
 }

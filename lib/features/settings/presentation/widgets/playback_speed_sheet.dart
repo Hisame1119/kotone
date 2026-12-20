@@ -67,7 +67,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
             const SizedBox(height: 14),
             Center(
               child: Text(
-                formatPlaybackSpeed(speed),
+                formatPlaybackSpeed(l10n.localeName, speed),
                 key: const Key('playback_speed_value_text'),
                 style: Theme.of(context).textTheme.headlineSmall
                     ?.copyWith(fontWeight: FontWeight.w800),
@@ -83,7 +83,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
                 PlaybackSpeedNotifier.minSpeed,
                 PlaybackSpeedNotifier.maxSpeed,
               ),
-              label: formatPlaybackSpeed(speed),
+              label: formatPlaybackSpeed(l10n.localeName, speed),
               onChanged: (value) => unawaited(notifier.setSpeed(value)),
             ),
             const SizedBox(height: 8),
@@ -95,7 +95,7 @@ class _PlaybackSpeedSheetBody extends ConsumerWidget {
                 for (final preset in PlaybackSpeedNotifier.presets)
                   ChoiceChip(
                     key: Key('playback_speed_preset_$preset'),
-                    label: Text(formatPlaybackSpeed(preset)),
+                    label: Text(formatPlaybackSpeed(l10n.localeName, preset)),
                     selected: (speed - preset).abs() < 0.001,
                     onSelected: (selected) {
                       if (!selected) return;

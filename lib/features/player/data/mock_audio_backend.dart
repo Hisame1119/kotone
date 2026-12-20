@@ -1,3 +1,5 @@
+import '../../../core/app_message.dart';
+
 import 'dart:async';
 
 import '../../ytm/domain/ytm_models.dart';
@@ -140,7 +142,7 @@ class MockAudioBackend implements AudioBackend {
   }
 
   /// テスト用: 再生エラーをシミュレートする。
-  void simulateError(String message) {
+  void simulateError(AppMessage message) {
     if (_disposed) return;
     _status = PlayerPlaybackStatus.error;
     _stateController.add(

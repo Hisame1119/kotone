@@ -120,7 +120,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     if (_subscribing || _isLoading) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (!ref.read(authControllerProvider).isSignedIn) {
-      messenger?.showSnackBar(const SnackBar(content: Text('登録するにはログインが必要です')));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(context.l10n.artistSubscribeLoginRequired)),
+      );
       return;
     }
     final sub = _page?.subscription;
@@ -177,9 +179,12 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         _subscribing = false;
         _page = _page?.copyWith(subscription: previousSub);
       });
+      final l10n = context.l10n;
       final message = e is YtmAuthRequiredException
-          ? '登録するにはログインが必要です'
-          : (targetSubscribed ? '登録できませんでした' : '登録を解除できませんでした');
+          ? l10n.artistSubscribeLoginRequired
+          : (targetSubscribed
+                ? l10n.artistSubscribeFailed
+                : l10n.artistUnsubscribeFailed);
       messenger?.showSnackBar(SnackBar(content: Text(message)));
     }
   }
@@ -207,7 +212,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
       ];
       if (queue.isEmpty) {
         messenger?.showSnackBar(
-          const SnackBar(content: Text('再生できる曲が見つかりませんでした')),
+          SnackBar(content: Text(context.l10n.artistNoPlayableTracks)),
         );
         return;
       }
@@ -216,7 +221,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     } catch (e) {
       if (!mounted || token.isCancelled) return;
       DeviceLog.write('artist', 'play failed kind=${e.runtimeType}');
-      messenger?.showSnackBar(const SnackBar(content: Text('再生を開始できませんでした')));
+      messenger?.showSnackBar(
+        SnackBar(content: Text(context.l10n.artistPlaybackStartFailed)),
+      );
     } finally {
       if (mounted) setState(() => _startingPlayback = false);
     }

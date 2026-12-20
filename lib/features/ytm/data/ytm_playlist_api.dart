@@ -4,14 +4,13 @@ import '../domain/ytm_models.dart';
 
 /// プレイリストの公開設定。
 enum YtmPlaylistPrivacy {
-  private('PRIVATE', '非公開'),
-  unlisted('UNLISTED', '限定公開'),
-  public('PUBLIC', '公開');
+  private('PRIVATE'),
+  unlisted('UNLISTED'),
+  public('PUBLIC');
 
-  const YtmPlaylistPrivacy(this.apiValue, this.label);
+  const YtmPlaylistPrivacy(this.apiValue);
 
   final String apiValue;
-  final String label;
 
   static YtmPlaylistPrivacy? fromApi(String? value) {
     for (final p in values) {

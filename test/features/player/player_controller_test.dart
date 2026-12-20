@@ -1,3 +1,5 @@
+import 'package:ytm_lyrics_ios/core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -650,9 +652,11 @@ void main() {
     await _flushMicrotasks();
     controller.setSleepTimer(const Duration(minutes: 5));
     // 1回目は自動回復するので、2回目でエラー表示が残る状態にする。
-    mockBackend.simulateError('HTTP 403 Forbidden');
+    mockBackend.simulateError(const AppMessage.server('HTTP 403 Forbidden'));
     await _flushMicrotasks();
-    mockBackend.simulateError('HTTP 403 Forbidden again');
+    mockBackend.simulateError(
+      const AppMessage.server('HTTP 403 Forbidden again'),
+    );
     await _flushMicrotasks();
     expect(container.read(playerControllerProvider).errorMessage, isNotNull);
 
@@ -1062,7 +1066,7 @@ void main() {
       expect(fakeApi.historyCalls, isEmpty);
 
       mockBackend.simulatePosition(10000);
-      mockBackend.simulateError('local file broken');
+      mockBackend.simulateError(const AppMessage.server('local file broken'));
       await _flushMicrotasks();
       expect(fakeApi.historyCalls, ['track_a']);
 
@@ -1090,7 +1094,7 @@ void main() {
       expect(fakeApi.historyCalls, isEmpty);
 
       mockBackend.simulatePosition(10000);
-      mockBackend.simulateError('local file broken');
+      mockBackend.simulateError(const AppMessage.server('local file broken'));
       await _flushMicrotasks();
 
       onlineCheckCompleter!.complete(false);
@@ -1303,7 +1307,7 @@ void main() {
       expect(fakeApi.perTrackStreamCount['track_a'], 1);
 
       mockBackend.simulatePosition(42000);
-      mockBackend.simulateError('HTTP 403 Forbidden');
+      mockBackend.simulateError(const AppMessage.server('HTTP 403 Forbidden'));
       await _flushMicrotasks();
 
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
@@ -1316,7 +1320,9 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
 
       // 2回目の連続エラーでは無限ループせず停止する
-      mockBackend.simulateError('HTTP 403 Forbidden again');
+      mockBackend.simulateError(
+        const AppMessage.server('HTTP 403 Forbidden again'),
+      );
       await _flushMicrotasks();
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
       expect(

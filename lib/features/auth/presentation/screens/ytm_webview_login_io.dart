@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../l10n/app_l10n.dart';
 import '../../domain/auth_models.dart';
 import '../providers/auth_providers.dart';
 import 'ytm_webview_login_screen.dart';
@@ -215,11 +216,7 @@ class _NativeYtmWebViewLoginPageState
         YtmAuthCredentials.parseFromCookieHeader(rawCookies) == null) {
       if (!silent) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'YouTube Music へのログインがまだ完了していません。認証が完了したあと「完了」を押してください。',
-            ),
-          ),
+          SnackBar(content: Text(context.l10n.authLoginIncomplete)),
         );
       }
       return;
@@ -237,16 +234,16 @@ class _NativeYtmWebViewLoginPageState
           : Scaffold(
               key: const ValueKey('webview_login'),
               appBar: AppBar(
-                title: const Text('Google でログイン'),
+                title: Text(context.l10n.accountSignInGoogle),
                 actions: [
                   TextButton(
                     onPressed: () => setState(() => _manualFallback = true),
-                    child: const Text('Cookie手入力'),
+                    child: Text(context.l10n.authCookieManualEntry),
                   ),
                   FilledButton(
                     onPressed: () =>
                         unawaited(_tryCaptureCookies(silent: false)),
-                    child: const Text('完了'),
+                    child: Text(context.l10n.commonDone),
                   ),
                   const SizedBox(width: 8),
                 ],
@@ -278,7 +275,7 @@ class _NativeYtmWebViewLoginPageState
                                 const CircularProgressIndicator(),
                                 const SizedBox(height: 16),
                                 Text(
-                                  'YouTube Music と連携しています...',
+                                  context.l10n.authConnectingYtm,
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w600,

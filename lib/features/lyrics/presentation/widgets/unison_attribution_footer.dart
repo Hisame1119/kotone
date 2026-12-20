@@ -227,7 +227,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                     Padding(
                       padding: const EdgeInsets.only(left: 24),
                       child: Text(
-                        'Unison Community License（非営利・オープンソース向け無料提供）',
+                        context.l10n.unisonLicenseNotice,
                         style: TextStyle(
                           fontSize: 11,
                           color: Colors.white.withValues(alpha: 0.54),
@@ -284,12 +284,14 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                             ? Icons.check_circle_outline_rounded
                             : Icons.add_comment_outlined,
                         label: widget.isRequestingLyrics
-                            ? '送信中...'
+                            ? context.l10n.lyricsRequestSending
                             : widget.isLyricsRequested
                             ? (widget.requestCount != null
-                                  ? 'Unison にリクエスト済み (${widget.requestCount}件)'
-                                  : 'Unison にリクエスト済み')
-                            : 'Unison に同期歌詞をリクエスト',
+                                  ? context.l10n.lyricsRequestedUnisonCount(
+                                      widget.requestCount!,
+                                    )
+                                  : context.l10n.lyricsRequestedUnison)
+                            : context.l10n.lyricsRequestUnison,
                         active: widget.isLyricsRequested,
                         activeColor: const Color(0xFF93C5FD),
                         onTap:

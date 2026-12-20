@@ -468,7 +468,14 @@ Future<void> showYtmTrackMenu(
         ),
       );
     case _TrackMenuAction.startMix:
-      unawaited(startYtmTrackMix(container, messenger, track));
+      unawaited(
+        startYtmTrackMix(
+          container,
+          messenger,
+          track,
+          failureMessage: context.l10n.menuMixStartFailed,
+        ),
+      );
   }
 }
 
@@ -480,8 +487,9 @@ String ytmTrackShareUrl(String videoId) =>
 Future<void> startYtmTrackMix(
   ProviderContainer container,
   ScaffoldMessengerState? messenger,
-  YtmTrack track,
-) async {
+  YtmTrack track, {
+  required String failureMessage,
+}) async {
   void notify(String text) {
     if (messenger?.mounted ?? false) {
       messenger!.showSnackBar(SnackBar(content: Text(text)));
@@ -503,7 +511,7 @@ Future<void> startYtmTrackMix(
     container.read(playerOverlayControllerProvider).expand(showLyrics: false);
   } catch (e) {
     DeviceLog.write('track_menu', 'mix failed kind=${e.runtimeType}');
-    notify('ミックスを開始できませんでした');
+    notify(failureMessage);
   }
 }
 

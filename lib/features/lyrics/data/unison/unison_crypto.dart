@@ -10,6 +10,7 @@ import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:pointycastle/macs/hmac.dart';
 import 'package:pointycastle/signers/ecdsa_signer.dart';
 
+import '../../../../core/app_message.dart';
 import 'unison_identity_models.dart';
 
 /// BetterLyrics / Unison 仕様準拠の ECDSA P-256 暗号ユーティリティ。
@@ -207,15 +208,21 @@ class UnisonCrypto {
     try {
       decoded = jsonDecode(rawJson);
     } catch (_) {
-      throw const FormatException('JSON の形式が正しくありません');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityJsonInvalid),
+      );
     }
 
     if (decoded is! Map) {
-      throw const FormatException('Unison ID エクスポートの形式が正しくありません');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityExportInvalid),
+      );
     }
     final map = Map<String, dynamic>.from(decoded);
     if (map['version'] != 1) {
-      throw const FormatException('未対応のエクスポートバージョンです（version: 1 のみ対応）');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityExportVersionUnsupported),
+      );
     }
 
     final keyId = map['keyId'];
@@ -227,14 +234,18 @@ class UnisonCrypto {
         exportedAt is! num ||
         rawPub is! Map ||
         rawPriv is! Map) {
-      throw const FormatException('Unison ID エクスポートに必須項目が不足しています');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityExportMissingFields),
+      );
     }
 
     final publicKey = Map<String, dynamic>.from(rawPub);
     final privateKey = Map<String, dynamic>.from(rawPriv);
     final cert = map['certificate'];
     if (cert != null && cert is! String) {
-      throw const FormatException('certificate フィールドの形式が不正です');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityCertificateInvalid),
+      );
     }
 
     final identity = UnisonKeyIdentity(
@@ -246,7 +257,9 @@ class UnisonCrypto {
     );
 
     if (!isValidIdentity(identity)) {
-      throw const FormatException('公開鍵・秘密鍵または Key ID の整合性が一致しません');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityKeyMismatch),
+      );
     }
     return identity;
   }

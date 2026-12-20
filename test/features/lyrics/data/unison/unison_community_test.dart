@@ -1,3 +1,5 @@
+import 'package:ytm_lyrics_ios/core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -167,14 +169,14 @@ void main() {
           () => UnisonCrypto.parseAndValidateExportJson(
             jsonEncode(mismatchedPriv),
           ),
-          throwsA(isA<FormatException>()),
+          throwsA(isA<AppMessageException>()),
         );
 
         final badKeyId = Map<String, dynamic>.from(identity.toExportJson())
           ..['keyId'] = '0' * 64;
         expect(
           () => UnisonCrypto.parseAndValidateExportJson(jsonEncode(badKeyId)),
-          throwsA(isA<FormatException>()),
+          throwsA(isA<AppMessageException>()),
         );
       },
     );

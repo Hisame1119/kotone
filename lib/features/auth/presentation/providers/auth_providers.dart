@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/dio_provider.dart';
+import '../../../../core/app_message.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/auth_credential_store.dart';
@@ -176,7 +177,7 @@ class AuthController extends Notifier<YtmAuthState> {
     if (parsed == null) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: '有効な SAPISID Cookie が含まれていません',
+        errorMessage: const AppMessage(AppMessageKind.invalidSapisidCookie),
       );
       return false;
     }

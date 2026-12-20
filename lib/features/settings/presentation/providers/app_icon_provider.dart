@@ -6,35 +6,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/app_message.dart';
+
 /// アプリアイコンのデザイン系統。
 enum AppIconStyle {
-  current('current', '現行（音符ライン）', 'パステルグラデと音符バー'),
-  a('a', 'ガラスと歌詞', '透明感のある歌詞カプセル'),
-  k3('k3', 'アンビエント K', 'Kotone の頭文字 K'),
-  ytm('ytm', 'ミュージック（iOS 風）', '立体グロスとリング・再生マーク'),
-  ytmFlat('ytm_flat', 'ミュージック（Android 風）', 'フラットな白枠とリング・再生マーク');
+  current('current'),
+  a('a'),
+  k3('k3'),
+  ytm('ytm'),
+  ytmFlat('ytm_flat');
 
-  const AppIconStyle(this.assetKey, this.label, this.description);
+  const AppIconStyle(this.assetKey);
 
   final String assetKey;
-  final String label;
-  final String description;
 }
 
 /// アプリアイコンのカラーバリエーション。
-enum AppIconColor {
-  rose('ローズ'),
-  sunset('サンセット'),
-  amber('アンバー'),
-  emerald('エメラルド'),
-  ocean('オーシャン'),
-  violet('バイオレット'),
-  mono('モノクロ');
-
-  const AppIconColor(this.label);
-
-  final String label;
-}
+enum AppIconColor { rose, sunset, amber, emerald, ocean, violet, mono }
 
 /// アプリアイコンの 1 バリエーション（5 デザイン × 7 色 = 35 種）。
 class AppIconVariant {
@@ -76,8 +64,6 @@ class AppIconVariant {
   /// 透過にしたアセットパス。ランチャー用アイコンとは別物。
   String get inAppAssetPath =>
       'assets/icons/in_app/${style.assetKey}_${color.name}.png';
-
-  String get displayName => '${style.label} / ${color.label}';
 
   /// ネイティブ名または保存 ID から対応するバリエーションを復元する。
   static AppIconVariant fromNativeName(String? name) {
@@ -159,13 +145,13 @@ class AppIconState {
   final AppIconVariant currentVariant;
   final bool isSupported;
   final bool isApplying;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
 
   AppIconState copyWith({
     AppIconVariant? currentVariant,
     bool? isSupported,
     bool? isApplying,
-    String? errorMessage,
+    AppMessage? errorMessage,
     bool clearError = false,
   }) {
     return AppIconState(
@@ -268,14 +254,19 @@ class AppIconNotifier extends Notifier<AppIconState> {
       if (!ref.mounted) return false;
       state = state.copyWith(
         isApplying: false,
-        errorMessage: e.message ?? 'アイコンの変更に失敗しました',
+        errorMessage: e.message != null && e.message!.isNotEmpty
+            ? AppMessage.server(e.message!)
+            : const AppMessage(AppMessageKind.appIconChangeFailed),
       );
       return false;
     } catch (e) {
       if (!ref.mounted) return false;
       state = state.copyWith(
         isApplying: false,
-        errorMessage: 'アイコンの変更に失敗しました: $e',
+        errorMessage: AppMessage(
+          AppMessageKind.appIconChangeFailedDetail,
+          detail: '$e',
+        ),
       );
       return false;
     }

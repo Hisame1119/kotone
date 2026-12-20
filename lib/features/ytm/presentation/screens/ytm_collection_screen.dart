@@ -202,7 +202,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             setState(() {
               _isLoading = false;
               if (_tracks.isEmpty) {
-                _errorMessage = '読み込みに失敗しました: $e';
+                _errorMessage = '$e';
               }
             });
             if (_tracks.isEmpty) _maybeOpenEdit(failed: true);
@@ -342,13 +342,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (failed) {
       messenger?.showSnackBar(
-        const SnackBar(content: Text('プレイリストを読み込めないため編集できません')),
+        SnackBar(content: Text(context.l10n.collectionPlaylistLoadFailedEdit)),
       );
       return;
     }
     if (!_isEditableNow) {
       messenger?.showSnackBar(
-        const SnackBar(content: Text('自分のプレイリストだけ編集できます')),
+        SnackBar(content: Text(context.l10n.collectionOwnPlaylistOnlyEdit)),
       );
       return;
     }
@@ -374,7 +374,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (_isTruncated) {
       messenger?.showSnackBar(
-        const SnackBar(content: Text('すべての曲を読み込めなかったため保存できません')),
+        SnackBar(content: Text(context.l10n.collectionSaveIncomplete)),
       );
       return;
     }
@@ -397,7 +397,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     if (!mounted) return;
     if (added > 0) {
       messenger?.showSnackBar(
-        SnackBar(content: Text('$added 曲のダウンロードを開始しました')),
+        SnackBar(
+          content: Text(context.l10n.collectionDownloadStartedCount(added)),
+        ),
       );
     }
   }
@@ -517,8 +519,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             IconButton(
               key: const Key('collection_open_online'),
               tooltip: widget.args.isPlaylist
-                  ? 'オンラインのプレイリストを開く'
-                  : 'オンラインのアルバムを開く',
+                  ? context.l10n.collectionOpenOnlinePlaylist
+                  : context.l10n.collectionOpenOnlineAlbum,
               icon: const Icon(Icons.open_in_new_rounded),
               onPressed: () => unawaited(
                 showYtmBrowseSheet(
@@ -676,8 +678,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                     .l10n
                                                     .downloadsManualDownloadedTooltip
                                         : anyDownloading
-                                        ? 'ダウンロード中...'
-                                        : 'すべてダウンロード',
+                                        ? context.l10n.collectionDownloading
+                                        : context.l10n.collectionDownloadAll,
                                     child: SizedBox(
                                       width: 46,
                                       height: 46,
@@ -734,7 +736,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                 TactileScaleTap(
                                   pressedScale: 0.92,
                                   child: Tooltip(
-                                    message: _editMode ? '完了' : '並べ替え',
+                                    message: _editMode
+                                        ? context.l10n.commonDone
+                                        : context.l10n.collectionReorder,
                                     child: SizedBox(
                                       width: 46,
                                       height: 46,
@@ -878,7 +882,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(_errorMessage!, textAlign: TextAlign.center),
+                              Text(
+                                context.l10n.collectionLoadFailed(
+                                  _errorMessage!,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
                               const SizedBox(height: 12),
                               IconButton.filledTonal(
                                 tooltip: context.l10n.commonRetry,
@@ -1018,7 +1027,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               ),
               IconButton(
                 key: const Key('playlist_suggestions_refresh'),
-                tooltip: '別のおすすめ',
+                tooltip: context.l10n.collectionOtherSuggestions,
                 onPressed: _loadingSuggestions || _suggestionReload == null
                     ? null
                     : () => unawaited(_loadSuggestions(refresh: true)),
@@ -1267,7 +1276,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       _locallyModified = true;
     });
     await _mutate(
-      '曲を削除できませんでした',
+      context.l10n.collectionRemoveTrackFailed,
       (api) => api.removeFromPlaylist(
         _playlistId,
         videoId: track.videoId,
@@ -1288,7 +1297,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     setState(() => _tracks = updated);
     unawaited(
       _mutate(
-        '並べ替えを保存できませんでした',
+        context.l10n.collectionReorderSaveFailed,
         (api) => api.movePlaylistItem(
           _playlistId,
           setVideoId: moved.setVideoId!,
@@ -1312,7 +1321,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               ? widget.args.subtitle!.trim()
               : _header.subtitle)
         : _header.subtitle;
-    final count = _itemCountLabel();
+    final count = _itemCountLabel(context.l10n);
     return [
       if (artists.isNotEmpty) ...[
         const SizedBox(height: 6),
@@ -1366,7 +1375,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   }
 
   /// 「N 曲 ・ X 分」。公式の値があればそれを使い、無ければ数えて出す。
-  String? _itemCountLabel() {
+  String? _itemCountLabel(AppLocalizations l10n) {
     final official = _header.secondSubtitle;
     if (!_locallyModified && official != null && official.isNotEmpty) {
       return official;
@@ -1380,13 +1389,17 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       0,
       (sum, t) => sum + (t.durationSeconds ?? 0),
     );
-    final countText = '${playable.length}${_isComplete ? '' : '+'} 曲';
+    final countText = _isComplete
+        ? l10n.collectionTrackCount(playable.length)
+        : l10n.collectionTrackCountMore(playable.length);
     if (totalSeconds <= 0) return countText;
     final totalMinutes = (totalSeconds + 30) ~/ 60;
     final hours = totalMinutes ~/ 60;
     final minutes = totalMinutes % 60;
-    final timeText = hours > 0 ? '$hours 時間 $minutes 分' : '$minutes 分';
-    return '$countText ・ $timeText';
+    final timeText = hours > 0
+        ? l10n.collectionDurationHoursMinutes(hours, minutes)
+        : l10n.collectionDurationMinutes(minutes);
+    return l10n.collectionMetaLine(countText, timeText);
   }
 
   Widget _buildFullBleedArtwork(String? artworkUrl, Color bgColor) {
@@ -1527,11 +1540,11 @@ class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
                 autofocus: true,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: '曲を検索して追加',
+                  hintText: context.l10n.collectionSearchSongsHint,
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: IconButton(
                     key: const Key('add_song_search_btn'),
-                    tooltip: '検索',
+                    tooltip: context.l10n.navSearch,
                     onPressed: () => unawaited(_search()),
                     icon: const Icon(Icons.arrow_forward_rounded),
                   ),
@@ -1552,7 +1565,9 @@ class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
                           queueContext: _results,
                           trailingWidget: IconButton(
                             key: Key('add_song_result_$i'),
-                            tooltip: done ? '追加済み' : 'プレイリストに追加',
+                            tooltip: done
+                                ? context.l10n.collectionAdded
+                                : context.l10n.playlistAddTitle,
                             onPressed: _adding ? null : () => _add(track),
                             icon: Icon(
                               done

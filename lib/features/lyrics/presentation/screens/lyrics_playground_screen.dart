@@ -1,3 +1,6 @@
+import '../../../../l10n/app_l10n.dart';
+import '../../../../l10n/app_message_l10n.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
@@ -156,7 +159,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         setState(() {
           _isPlaying = false;
           _isAudioLoading = false;
-          _audioNotice = message;
+          _audioNotice = context.l10n.resolveAppMessage(message);
         });
       };
 
@@ -353,7 +356,9 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
       setState(() {
         _isAudioLoading = false;
         if (_localAudioPlayer.lastErrorMessage != null) {
-          _audioNotice = _localAudioPlayer.lastErrorMessage;
+          _audioNotice = context.l10n.resolveAppMessage(
+            _localAudioPlayer.lastErrorMessage!,
+          );
         } else if (!autoPlay) {
           _audioNotice = null;
         }
@@ -373,7 +378,11 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         } else {
           setState(() {
             _isPlaying = false;
-            _audioNotice = _localAudioPlayer.lastErrorMessage ?? '▶ を押して再生';
+            _audioNotice = _localAudioPlayer.lastErrorMessage != null
+                ? context.l10n.resolveAppMessage(
+                    _localAudioPlayer.lastErrorMessage!,
+                  )
+                : '▶ を押して再生';
           });
         }
       }
@@ -470,9 +479,11 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         } else {
           setState(() {
             _isPlaying = false;
-            _audioNotice =
-                _localAudioPlayer.lastErrorMessage ??
-                '再生に失敗しました。もう一度 ▶ を押してください。';
+            _audioNotice = _localAudioPlayer.lastErrorMessage != null
+                ? context.l10n.resolveAppMessage(
+                    _localAudioPlayer.lastErrorMessage!,
+                  )
+                : '再生に失敗しました。もう一度 ▶ を押してください。';
           });
         }
       }
@@ -1196,6 +1207,17 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
     );
   }
 
+  String _syncLevelLabel(LyricsSyncLevel level) {
+    final l10n = context.l10n;
+    return switch (level) {
+      LyricsSyncLevel.syllable => l10n.lyricsSyncSyllable,
+      LyricsSyncLevel.line => l10n.lyricsSyncLine,
+      LyricsSyncLevel.plain => l10n.lyricsSyncPlain,
+      LyricsSyncLevel.instrumental => l10n.lyricsSyncInstrumental,
+      LyricsSyncLevel.none => l10n.lyricsSyncNone,
+    };
+  }
+
   Widget _buildSourceBadge(LyricsDocument doc) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1205,7 +1227,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
       ),
       child: Text(
-        '${doc.source.displayName} · ${doc.syncLevel.label}',
+        '${doc.source.displayName} · ${_syncLevelLabel(doc.syncLevel)}',
         style: TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,

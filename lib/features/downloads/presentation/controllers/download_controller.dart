@@ -1,3 +1,5 @@
+import '../../../../core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -1006,7 +1008,7 @@ class DownloadController extends Notifier<DownloadsState> {
           if (chosen.isNotEmpty) {
             offlineRecord = DownloadedCollectionRecord.withTracks(
               id: smartOfflineMixCollectionId,
-              title: 'オフラインミックス',
+              title: 'Offline Mix',
               isPlaylist: true,
               isSmart: true,
               tracks: chosen,
@@ -1948,7 +1950,7 @@ class DownloadController extends Notifier<DownloadsState> {
     String videoId, {
     DownloadTaskStatus? status,
     double? progress,
-    String? errorMessage,
+    AppMessage? errorMessage,
     DownloadPhase? phase,
   }) {
     if (_disposed || !ref.mounted) return;
@@ -2086,12 +2088,16 @@ class DownloadController extends Notifier<DownloadsState> {
       );
       if (audioToken.isCancelled || !ref.mounted) return;
       if (stream == null) {
-        throw StateError('音声ストリームを取得できませんでした');
+        throw const AppMessageException(
+          AppMessage(AppMessageKind.downloadStreamUnavailable),
+        );
       }
 
       final target = _selectDownloadTarget(stream);
       if (target == null) {
-        throw StateError('ダウンロード可能な音声形式が見つかりませんでした');
+        throw const AppMessageException(
+          AppMessage(AppMessageKind.downloadNoAudioFormat),
+        );
       }
 
       // 音声受信前にジャケット完了を猶予（開始起点）までだけ待つ。
@@ -2133,7 +2139,9 @@ class DownloadController extends Notifier<DownloadsState> {
       );
       if (audioToken.isCancelled || !ref.mounted) return;
       if (audioResp.bytes.isEmpty) {
-        throw StateError('音声データが空でした');
+        throw const AppMessageException(
+          AppMessage(AppMessageKind.downloadAudioDataEmpty),
+        );
       }
       _updateTask(id, progress: 0.92);
 
@@ -2254,14 +2262,23 @@ class DownloadController extends Notifier<DownloadsState> {
       _updateTask(
         id,
         status: DownloadTaskStatus.failed,
-        errorMessage: 'ダウンロード失敗: ${e.message ?? e.type.name}',
+        errorMessage: AppMessage(
+          AppMessageKind.downloadFailedDetail,
+          detail: e.message ?? e.type.name,
+        ),
       );
       _pruneCollectionsAfterTaskFailure();
       _schedulePersistPendingQueue();
     } catch (e) {
       if (audioToken.isCancelled) return;
       _discardLyricsForFailedAudio(id);
-      _updateTask(id, status: DownloadTaskStatus.failed, errorMessage: '$e');
+      _updateTask(
+        id,
+        status: DownloadTaskStatus.failed,
+        errorMessage: e is AppMessageException
+            ? e.message
+            : AppMessage(AppMessageKind.downloadFailedDetail, detail: '$e'),
+      );
       _pruneCollectionsAfterTaskFailure();
       _schedulePersistPendingQueue();
     } finally {

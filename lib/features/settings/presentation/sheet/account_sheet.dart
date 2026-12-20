@@ -13,7 +13,10 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/app_message.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../../l10n/app_message_l10n.dart';
+import '../../../../l10n/locale_format.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -326,7 +329,7 @@ class _AccountActions extends ConsumerWidget {
         if (authState.errorMessage != null) ...[
           const SizedBox(height: 8),
           Text(
-            authState.errorMessage!,
+            context.l10n.resolveAppMessage(authState.errorMessage!),
             style: const TextStyle(fontSize: 12, color: Color(0xFFF87171)),
           ),
         ],
@@ -357,8 +360,11 @@ class _AccountActions extends ConsumerWidget {
         content: Text(
           ok
               ? l10n.accountSignInSuccess
-              : (ref.read(authControllerProvider).errorMessage ??
-                    l10n.accountSignInFailed),
+              : (ref.read(authControllerProvider).errorMessage != null
+                    ? l10n.resolveAppMessage(
+                        ref.read(authControllerProvider).errorMessage!,
+                      )
+                    : l10n.accountSignInFailed),
         ),
       ),
     );
@@ -489,7 +495,7 @@ class SettingsTopPage extends ConsumerWidget {
               title: l10n.accountDownloads,
               trailingText: l10n.accountDownloadsSummary(
                 downloads.count,
-                downloads.formattedTotalSize,
+                downloads.formattedTotalSize(l10n.localeName),
               ),
               page: (_) => const DownloadsSettingsPage(),
             ),
@@ -682,7 +688,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        '${(settings.fontScale * 100).round()}%',
+                        formatLocalePercent(
+                          l10n.localeName,
+                          settings.fontScale,
+                        ),
                         key: const Key('settings_lyrics_font_scale_value'),
                         style: TextStyle(
                           fontSize: 13.5,
@@ -708,7 +717,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                       LyricsSettingsState.minFontScale,
                       LyricsSettingsState.maxFontScale,
                     ),
-                    label: '${(settings.fontScale * 100).round()}%',
+                    label: formatLocalePercent(
+                      l10n.localeName,
+                      settings.fontScale,
+                    ),
                     onChanged: (v) => unawaited(notifier.setFontScale(v)),
                   ),
                 ],
@@ -745,7 +757,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                         ),
                       ),
                       Text(
-                        '${(settings.subtextScale * 100).round()}%',
+                        formatLocalePercent(
+                          l10n.localeName,
+                          settings.subtextScale,
+                        ),
                         key: const Key('settings_lyrics_subtext_scale_value'),
                         style: TextStyle(
                           fontSize: 13.5,
@@ -771,7 +786,10 @@ class LyricsSettingsPage extends ConsumerWidget {
                       LyricsSettingsState.minSubtextScale,
                       LyricsSettingsState.maxSubtextScale,
                     ),
-                    label: '${(settings.subtextScale * 100).round()}%',
+                    label: formatLocalePercent(
+                      l10n.localeName,
+                      settings.subtextScale,
+                    ),
                     onChanged: (v) => unawaited(notifier.setSubtextScale(v)),
                   ),
                 ],
@@ -1090,7 +1108,7 @@ class AudioSettingsPage extends ConsumerWidget {
               leadingIcon: Icons.speed_rounded,
               title: l10n.settingsPlaybackSpeedTitle,
               subtitle: l10n.settingsPlaybackSpeedSubtitle(
-                formatPlaybackSpeed(playbackSpeed),
+                formatPlaybackSpeed(l10n.localeName, playbackSpeed),
               ),
               showChevron: true,
               onTap: () => unawaited(showPlaybackSpeedSheet(context)),
@@ -1266,7 +1284,10 @@ class DisplaySettingsPage extends ConsumerWidget {
               SettingsTile(
                 key: const Key('settings_app_icon_tile'),
                 title: l10n.settingsAppIconTitle,
-                subtitle: appIconState.currentVariant.displayName,
+                subtitle: _appIconVariantName(
+                  l10n,
+                  appIconState.currentVariant,
+                ),
                 trailing: const AppIconBadge(
                   key: Key('settings_app_icon_preview_badge'),
                   size: 30,
@@ -1360,16 +1381,21 @@ class AppIconSettingsPage extends ConsumerWidget {
           SnackBar(
             content: Text(
               isAndroid
-                  ? l10n.settingsAppIconChangedAndroid(variant.displayName)
-                  : l10n.settingsAppIconChangedIos(variant.displayName),
+                  ? l10n.settingsAppIconChangedAndroid(
+                      _appIconVariantName(l10n, variant),
+                    )
+                  : l10n.settingsAppIconChangedIos(
+                      _appIconVariantName(l10n, variant),
+                    ),
             ),
             duration: const Duration(seconds: 2),
           ),
         );
       } else {
-        final msg =
-            ref.read(appIconProvider).errorMessage ??
-            l10n.settingsAppIconChangeFailed;
+        final iconError = ref.read(appIconProvider).errorMessage;
+        final msg = iconError != null
+            ? l10n.resolveAppMessage(iconError)
+            : l10n.settingsAppIconChangeFailed;
         messenger?.showSnackBar(
           SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
         );
@@ -1391,8 +1417,8 @@ class AppIconSettingsPage extends ConsumerWidget {
           ),
         for (final style in AppIconStyle.values)
           SettingsGroup(
-            header: style.label,
-            footer: style.description,
+            header: _appIconStyleLabel(l10n, style),
+            footer: _appIconStyleDescription(l10n, style),
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
@@ -1519,7 +1545,7 @@ class _AppIconOptionTile extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                variant.color.label,
+                _appIconColorLabel(context.l10n, variant.color),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -1709,7 +1735,12 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     if (diff.inHours < 24) {
       return l10n.settingsSmartLastRefreshedHoursAgo(diff.inHours);
     }
-    return l10n.settingsSmartLastRefreshedDaysAgo(diff.inDays);
+    if (diff.inDays <= 30) {
+      return l10n.settingsSmartLastRefreshedDaysAgo(diff.inDays);
+    }
+    return l10n.settingsSmartLastRefreshedOn(
+      formatLocaleDate(l10n.localeName, dt),
+    );
   }
 
   @override
@@ -1796,7 +1827,7 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
             SettingsTile(
               title: l10n.settingsOfflineDownloadsCount(
                 downloads.count,
-                downloads.formattedTotalSize,
+                downloads.formattedTotalSize(l10n.localeName),
               ),
               trailing: OutlinedButton(
                 key: const Key('settings_clear_downloads_btn'),
@@ -2060,8 +2091,10 @@ class ConnectionsSettingsPage extends ConsumerWidget {
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.settingsUnisonImported(shortId))),
       );
-    } on FormatException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } on AppMessageException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.resolveAppMessage(e.message))),
+      );
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.settingsUnisonImportFailed('$e'))),
@@ -2172,7 +2205,9 @@ Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
   try {
     parsed = SettingsBackupService.parseAndValidate(raw);
   } on SettingsBackupException catch (e) {
-    messenger?.showSnackBar(SnackBar(content: Text(e.message)));
+    messenger?.showSnackBar(
+      SnackBar(content: Text(l10n.resolveAppMessage(e.message))),
+    );
     return;
   }
   final ignoredNote = parsed.ignoredUnknownKeys.isEmpty
@@ -2192,7 +2227,7 @@ Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
     final summary = result.warningMessage != null
         ? postL10n.settingsBackupImportedWithWarning(
             result.appliedCount,
-            result.warningMessage!,
+            postL10n.resolveAppMessage(result.warningMessage!),
           )
         : postL10n.settingsBackupImported(result.appliedCount);
     messenger?.showSnackBar(SnackBar(content: Text(summary)));
@@ -2770,4 +2805,41 @@ String _localeOptionLabel(AppLocalizations l10n, AppLocaleOption option) {
     AppLocaleOption.ja => l10n.settingsLanguageJa,
     AppLocaleOption.en => l10n.settingsLanguageEn,
   };
+}
+
+String _appIconStyleLabel(AppLocalizations l10n, AppIconStyle style) {
+  return switch (style) {
+    AppIconStyle.current => l10n.settingsAppIconStyleCurrent,
+    AppIconStyle.a => l10n.settingsAppIconStyleGlassLyrics,
+    AppIconStyle.k3 => l10n.settingsAppIconStyleAmbientK,
+    AppIconStyle.ytm => l10n.settingsAppIconStyleMusicIos,
+    AppIconStyle.ytmFlat => l10n.settingsAppIconStyleMusicAndroid,
+  };
+}
+
+String _appIconStyleDescription(AppLocalizations l10n, AppIconStyle style) {
+  return switch (style) {
+    AppIconStyle.current => l10n.settingsAppIconStyleCurrentDescription,
+    AppIconStyle.a => l10n.settingsAppIconStyleGlassLyricsDescription,
+    AppIconStyle.k3 => l10n.settingsAppIconStyleAmbientKDescription,
+    AppIconStyle.ytm => l10n.settingsAppIconStyleMusicIosDescription,
+    AppIconStyle.ytmFlat => l10n.settingsAppIconStyleMusicAndroidDescription,
+  };
+}
+
+String _appIconColorLabel(AppLocalizations l10n, AppIconColor color) {
+  return switch (color) {
+    AppIconColor.rose => l10n.settingsAccentRose,
+    AppIconColor.sunset => l10n.settingsAccentSunset,
+    AppIconColor.amber => l10n.settingsAccentAmber,
+    AppIconColor.emerald => l10n.settingsAccentEmerald,
+    AppIconColor.ocean => l10n.settingsAccentOcean,
+    AppIconColor.violet => l10n.settingsAccentViolet,
+    AppIconColor.mono => l10n.settingsAccentMono,
+  };
+}
+
+String _appIconVariantName(AppLocalizations l10n, AppIconVariant variant) {
+  return '${_appIconStyleLabel(l10n, variant.style)} / '
+      '${_appIconColorLabel(l10n, variant.color)}';
 }

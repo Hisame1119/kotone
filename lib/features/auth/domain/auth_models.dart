@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../../core/app_message.dart';
+
 /// Google / YouTube Music 認証 Cookie とアカウント基本情報。
 class YtmAuthCredentials {
   const YtmAuthCredentials({
@@ -161,7 +163,7 @@ class YtmAuthState {
 
   final YtmAuthCredentials? credentials;
   final bool isLoading;
-  final String? errorMessage;
+  final AppMessage? errorMessage;
   final int feedRevision;
 
   bool get isSignedIn => credentials?.isValid == true;
@@ -182,7 +184,7 @@ class YtmAuthState {
     YtmAuthCredentials? credentials,
     bool clearCredentials = false,
     bool? isLoading,
-    String? errorMessage,
+    AppMessage? errorMessage,
     bool clearErrorMessage = false,
     int? feedRevision,
   }) {

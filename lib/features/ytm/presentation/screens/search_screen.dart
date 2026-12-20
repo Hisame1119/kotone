@@ -17,15 +17,28 @@ import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 
+/// 検索カテゴリ。表示名は ARB（固有名詞は固定）、検索クエリは
+/// 表示言語によらず現行の固定値を使う。
+enum _SearchCategory {
+  jPop,
+  anime,
+  hitsChart,
+  jRock,
+  chillRelax,
+  kPop,
+  westernPop,
+  vocaloid,
+}
+
 class _SearchCategoryItem {
   const _SearchCategoryItem({
-    required this.title,
+    required this.category,
     required this.query,
     required this.colors,
     required this.icon,
   });
 
-  final String title;
+  final _SearchCategory category;
   final String query;
   final List<Color> colors;
   final IconData icon;
@@ -42,49 +55,49 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   static const List<_SearchCategoryItem> _categories = [
     _SearchCategoryItem(
-      title: 'J-Pop',
+      category: _SearchCategory.jPop,
       query: 'J-Pop',
       colors: [Color(0xFF2563EB), Color(0xFF7C3AED)],
       icon: Icons.music_note_rounded,
     ),
     _SearchCategoryItem(
-      title: 'アニメ',
+      category: _SearchCategory.anime,
       query: 'アニメ ソング',
       colors: [Color(0xFFEC4899), Color(0xFFF97316)],
       icon: Icons.auto_awesome_rounded,
     ),
     _SearchCategoryItem(
-      title: 'ヒッツ・チャート',
+      category: _SearchCategory.hitsChart,
       query: '最新 ヒットチャート',
       colors: [Color(0xFFE11D48), Color(0xFFFB7185)],
       icon: Icons.trending_up_rounded,
     ),
     _SearchCategoryItem(
-      title: 'J-ロック',
+      category: _SearchCategory.jRock,
       query: 'J-Rock',
       colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
       icon: Icons.electric_bolt_rounded,
     ),
     _SearchCategoryItem(
-      title: 'チル・リラックス',
+      category: _SearchCategory.chillRelax,
       query: 'チル リラックス 音楽',
       colors: [Color(0xFF059669), Color(0xFF14B8A6)],
       icon: Icons.spa_rounded,
     ),
     _SearchCategoryItem(
-      title: 'K-Pop',
+      category: _SearchCategory.kPop,
       query: 'K-Pop',
       colors: [Color(0xFF9333EA), Color(0xFFEC4899)],
       icon: Icons.stars_rounded,
     ),
     _SearchCategoryItem(
-      title: '洋楽ポップス',
+      category: _SearchCategory.westernPop,
       query: '洋楽 ポップス',
       colors: [Color(0xFFD97706), Color(0xFFEF4444)],
       icon: Icons.public_rounded,
     ),
     _SearchCategoryItem(
-      title: 'ボーカロイド',
+      category: _SearchCategory.vocaloid,
       query: 'ボカロ ボーカロイド',
       colors: [Color(0xFF06B6D4), Color(0xFF3B82F6)],
       icon: Icons.graphic_eq_rounded,
@@ -192,7 +205,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _isSearching = false;
-        _errorMessage = '検索に失敗しました: $e';
+        _errorMessage = '$e';
       });
     }
   }
@@ -711,7 +724,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 itemBuilder: (context, index) {
                   final cat = visibleCategories[index];
                   return StaggeredFadeSlide(
-                    key: ValueKey<String>('search_cat_anim_${cat.title}'),
+                    key: ValueKey<String>(
+                      'search_cat_anim_${cat.category.name}',
+                    ),
                     index: index.clamp(0, 7),
                     beginOffset: const Offset(0, 0.05),
                     child: TactileScaleTap(
@@ -721,7 +736,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         clipBehavior: Clip.antiAlias,
                         color: Colors.transparent,
                         child: InkWell(
-                          key: Key('search_category_${cat.title}'),
+                          key: Key('search_category_${cat.category.name}'),
                           onTap: () {
                             _queryController.text = cat.query;
                             _queryController.selection =
@@ -760,7 +775,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   child: Align(
                                     alignment: Alignment.topLeft,
                                     child: Text(
-                                      cat.title,
+                                      _searchCategoryLabel(
+                                        context.l10n,
+                                        cat.category,
+                                      ),
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -803,7 +821,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_errorMessage!, textAlign: TextAlign.center),
+              Text(
+                context.l10n.searchFailed(_errorMessage!),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 12),
               IconButton.filledTonal(
                 tooltip: context.l10n.commonRetry,
@@ -858,5 +879,18 @@ String _searchFilterLabel(AppLocalizations l10n, YtmSearchFilter filter) {
     YtmSearchFilter.albums => l10n.searchFilterAlbums,
     YtmSearchFilter.artists => l10n.searchFilterArtists,
     YtmSearchFilter.playlists => l10n.searchFilterPlaylists,
+  };
+}
+
+String _searchCategoryLabel(AppLocalizations l10n, _SearchCategory category) {
+  return switch (category) {
+    _SearchCategory.jPop => 'J-Pop',
+    _SearchCategory.anime => l10n.searchCategoryAnime,
+    _SearchCategory.hitsChart => l10n.searchCategoryHitsChart,
+    _SearchCategory.jRock => l10n.searchCategoryJRock,
+    _SearchCategory.chillRelax => l10n.searchCategoryChillRelax,
+    _SearchCategory.kPop => 'K-Pop',
+    _SearchCategory.westernPop => l10n.searchCategoryWesternPop,
+    _SearchCategory.vocaloid => l10n.searchCategoryVocaloid,
   };
 }

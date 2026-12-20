@@ -9,7 +9,7 @@ class _WebUpdateCredentialStore implements UpdateCredentialStore {
 
   @override
   Future<void> save(UpdateCredential credential) async {
-    throw UnsupportedError('Web 版では認証情報を保存できません');
+    throw UnsupportedError('credential_storage_unsupported_on_web');
   }
 
   @override

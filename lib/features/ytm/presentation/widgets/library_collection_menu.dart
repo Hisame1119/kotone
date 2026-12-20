@@ -555,6 +555,7 @@ Future<List<YtmTrack>?> _resolveTracks(
   _Notify notify,
   LibraryCollectionTarget target, {
   required bool forDownload,
+  required AppLocalizations l10n,
 }) async {
   final known = target.knownTracks;
   if (known != null) {
@@ -566,10 +567,10 @@ Future<List<YtmTrack>?> _resolveTracks(
   if (target.fromDownloads && !forDownload) {
     return _savedTracksOf(container.read(downloadControllerProvider), target);
   }
-  notify('読み込み中…');
+  notify(l10n.menuLoading);
   final page = await loadFullYtmCollection(container, target.browseId);
   if (page == null) {
-    notify('曲を読み込めませんでした');
+    notify(l10n.menuLoadTracksFailed);
     return null;
   }
   final playable = [
@@ -578,10 +579,10 @@ Future<List<YtmTrack>?> _resolveTracks(
   ];
   if (page.isTruncated) {
     if (forDownload) {
-      notify('すべての曲を読み込めなかったため保存できません');
+      notify(l10n.collectionSaveIncomplete);
       return null;
     }
-    notify('一部の曲だけを使いました');
+    notify(l10n.menuPartialTracksUsed);
   } else {
     notify(null);
   }
@@ -596,7 +597,8 @@ Future<void> _runAction(
   Rect? shareOrigin,
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final pinSyncFailed = context.l10n.menuPinSyncFailed;
+  final l10n = context.l10n;
+  final pinSyncFailed = l10n.menuPinSyncFailed;
   final container = ProviderScope.containerOf(context, listen: false);
   void notify(String? text) {
     // await の後で画面が閉じていたら、古い画面には出さない
@@ -617,10 +619,11 @@ Future<void> _runAction(
         notify,
         target,
         forDownload: false,
+        l10n: l10n,
       );
       if (tracks == null) return;
       if (tracks.isEmpty) {
-        notify('再生できる曲がありません');
+        notify(l10n.menuNoPlayableTracks);
         return;
       }
       final player = container.read(playerControllerProvider.notifier);
@@ -631,10 +634,10 @@ Future<void> _runAction(
             .expand(showLyrics: false);
       } else if (action == _CollectionMenuAction.playNext) {
         player.enqueueNextAll(tracks);
-        notify('${tracks.length} 曲を次に再生します');
+        notify(l10n.menuPlayNextCount(tracks.length));
       } else {
         player.addAllToQueue(tracks);
-        notify('${tracks.length} 曲をキューに追加しました');
+        notify(l10n.menuAddedToQueueCount(tracks.length));
       }
     case _CollectionMenuAction.download:
       final tracks = await _resolveTracks(
@@ -642,10 +645,11 @@ Future<void> _runAction(
         notify,
         target,
         forDownload: true,
+        l10n: l10n,
       );
       if (tracks == null) return;
       if (tracks.isEmpty) {
-        notify('保存できる曲がありません');
+        notify(l10n.menuNoSavableTracks);
         return;
       }
       final added = await container
@@ -658,7 +662,11 @@ Future<void> _runAction(
             subtitle: target.subtitle,
             artworkUrl: target.artworkUrl,
           );
-      notify(added > 0 ? '$added 曲のダウンロードを開始しました' : 'すべての曲を保存済みです');
+      notify(
+        added > 0
+            ? l10n.collectionDownloadStartedCount(added)
+            : l10n.menuAllSaved,
+      );
     case _CollectionMenuAction.deleteDownload:
       if (!context.mounted) return;
       final ok = await _confirmDeleteDownload(context, target);
@@ -681,7 +689,7 @@ Future<void> _runAction(
       } else {
         await dl.deleteCollection(target.browseId);
       }
-      notify('「${target.title}」のダウンロードを削除しました');
+      notify(l10n.menuDownloadDeletedTitle(target.title));
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
       await setYtmCollectionInLibrary(
@@ -689,6 +697,7 @@ Future<void> _runAction(
         notify,
         target,
         saved: action == _CollectionMenuAction.saveToLibrary,
+        l10n: l10n,
       );
     case _CollectionMenuAction.pin:
     case _CollectionMenuAction.unpin:
@@ -701,8 +710,8 @@ Future<void> _runAction(
       }
       notify(
         nowPinned
-            ? '「${target.title}」をクイックアクセスに固定しました'
-            : '「${target.title}」の固定を解除しました',
+            ? l10n.menuPinnedTitle(target.title)
+            : l10n.menuUnpinnedTitle(target.title),
       );
     case _CollectionMenuAction.edit:
       if (!context.mounted) return;
@@ -747,6 +756,7 @@ Future<void> _runAction(
         notify,
         target,
         mix: action == _CollectionMenuAction.artistMix,
+        l10n: l10n,
       );
     case _CollectionMenuAction.share:
       try {
@@ -756,7 +766,7 @@ Future<void> _runAction(
         );
       } catch (e) {
         DeviceLog.write('library', 'share failed kind=${e.runtimeType}');
-        notify('共有できませんでした');
+        notify(l10n.menuShareFailed);
       }
   }
 }
@@ -767,17 +777,17 @@ Future<bool?> _confirmDeleteDownload(
 ) {
   final body = target.isSmart
       ? context.l10n.downloadsDeleteSmartCollectionMessage(target.title)
-      : '「${target.title}」の保存した曲を端末から削除します（ほかのまとまりや 1 曲ずつ保存した曲は残します）。';
+      : context.l10n.menuDeleteDownloadedCollectionMessage(target.title);
   return showDialog<bool>(
     context: context,
     useRootNavigator: true,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('ダウンロードを削除しますか？'),
+      title: Text(dialogContext.l10n.menuDeleteDownloadTitle),
       content: Text(body),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('キャンセル'),
+          child: Text(dialogContext.l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('collection_delete_download_confirm'),
@@ -786,7 +796,7 @@ Future<bool?> _confirmDeleteDownload(
             foregroundColor: Colors.white,
           ),
           onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: const Text('削除'),
+          child: Text(dialogContext.l10n.commonDelete),
         ),
       ],
     ),
@@ -799,6 +809,7 @@ Future<void> setYtmCollectionInLibrary(
   YtmLibraryNotify notify,
   LibraryCollectionTarget target, {
   required bool saved,
+  required AppLocalizations l10n,
 }) async {
   final api = container.read(ytmPlaylistApiProvider);
   if (api == null) return;
@@ -820,12 +831,12 @@ Future<void> setYtmCollectionInLibrary(
     unawaited(container.read(ytmAccountLibraryProvider.notifier).refresh());
     notify(
       saved
-          ? '「${target.title}」をライブラリに保存しました'
-          : '「${target.title}」をライブラリから削除しました',
+          ? l10n.menuSavedToLibraryTitle(target.title)
+          : l10n.menuRemovedFromLibraryTitle(target.title),
     );
   } catch (e) {
     DeviceLog.write('library', 'library save failed kind=${e.runtimeType}');
-    notify('ライブラリを変更できませんでした');
+    notify(l10n.menuLibraryChangeFailed);
   }
 }
 
@@ -835,6 +846,7 @@ Future<void> _playArtist(
   _Notify notify,
   LibraryCollectionTarget target, {
   required bool mix,
+  required AppLocalizations l10n,
 }) async {
   try {
     final page = await container
@@ -842,7 +854,7 @@ Future<void> _playArtist(
         .fetchArtist(target.browseId);
     final watch = mix ? page.radio : page.shuffle;
     if (watch == null) {
-      notify('再生できる曲が見つかりませんでした');
+      notify(l10n.artistNoPlayableTracks);
       return;
     }
     final result = await container
@@ -857,7 +869,7 @@ Future<void> _playArtist(
         if (t.isPlayable) t,
     ];
     if (queue.isEmpty) {
-      notify('再生できる曲が見つかりませんでした');
+      notify(l10n.artistNoPlayableTracks);
       return;
     }
     unawaited(
@@ -866,6 +878,6 @@ Future<void> _playArtist(
     container.read(playerOverlayControllerProvider).expand(showLyrics: false);
   } catch (e) {
     DeviceLog.write('library', 'artist play failed kind=${e.runtimeType}');
-    notify('再生を開始できませんでした');
+    notify(l10n.artistPlaybackStartFailed);
   }
 }

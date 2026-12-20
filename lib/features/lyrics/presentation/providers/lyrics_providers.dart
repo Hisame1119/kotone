@@ -108,23 +108,21 @@ List<LyricsProviderType> mergeLyricsProviderOrder(
 
 /// 歌詞の字の太さプリセット（PC 版と共通の 7 段階）。
 enum LyricsFontWeightOption {
-  themeDefault('themeDefault', 'テーマの既定', null, null),
-  light('light', '細', FontWeight.w300, FontWeight.w300),
-  regular('regular', '標準', FontWeight.w400, FontWeight.w300),
-  medium('medium', '中', FontWeight.w500, FontWeight.w400),
-  semiBold('semiBold', '中太', FontWeight.w600, FontWeight.w500),
-  bold('bold', '太字', FontWeight.w700, FontWeight.w600),
-  extraBold('extraBold', '極太', FontWeight.w800, FontWeight.w700);
+  themeDefault('themeDefault', null, null),
+  light('light', FontWeight.w300, FontWeight.w300),
+  regular('regular', FontWeight.w400, FontWeight.w300),
+  medium('medium', FontWeight.w500, FontWeight.w400),
+  semiBold('semiBold', FontWeight.w600, FontWeight.w500),
+  bold('bold', FontWeight.w700, FontWeight.w600),
+  extraBold('extraBold', FontWeight.w800, FontWeight.w700);
 
   const LyricsFontWeightOption(
     this.storageValue,
-    this.label,
     this.mainWeight,
     this.backgroundWeight,
   );
 
   final String storageValue;
-  final String label;
   final FontWeight? mainWeight;
   final FontWeight? backgroundWeight;
 

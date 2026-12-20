@@ -15,6 +15,8 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../../l10n/app_message_l10n.dart';
+import '../../../../l10n/locale_format.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/unison/unison_community_service.dart';
@@ -2402,8 +2404,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_menu_mix'),
             icon: Icons.radio_rounded,
             label: l10n.menuStartMix,
-            onTap: () =>
-                unawaited(startYtmTrackMix(container, messenger, target)),
+            onTap: () => unawaited(
+              startYtmTrackMix(
+                container,
+                messenger,
+                target,
+                failureMessage: l10n.menuMixStartFailed,
+              ),
+            ),
           ),
           PlayerMoreSheetItem(
             key: const Key('player_menu_add_to_queue'),
@@ -2416,6 +2424,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             icon: Icons.speed_rounded,
             label: l10n.settingsPlaybackSpeedTitle,
             trailingText: formatPlaybackSpeed(
+              l10n.localeName,
               sheetRef.watch(playbackSpeedProvider),
             ),
             onTap: () => showPlaybackSpeedSheet(context),
@@ -2481,6 +2490,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   inLibrary: albumInLibrary,
                 ),
                 saved: !albumInLibrary,
+                l10n: l10n,
               ),
             ),
           ),
@@ -2495,7 +2505,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ? l10n.menuCancelDownload
                 : l10n.menuDownload,
             trailingText: isDownloading && downloadTask.progress > 0.02
-                ? '${(downloadTask.progress * 100).round()}%'
+                ? formatLocalePercent(l10n.localeName, downloadTask.progress)
                 : null,
             selected: isDownloaded,
             enabled: target.isPlayable,
@@ -2740,7 +2750,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   height: 40,
                   child: IconButton(
                     padding: EdgeInsets.zero,
-                    tooltip: '閉じる',
+                    tooltip: context.l10n.commonClose,
                     onPressed: overlay.collapse,
                     icon: const Icon(
                       Icons.keyboard_arrow_down_rounded,
@@ -2810,11 +2820,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         (task.status == DownloadTaskStatus.queued ||
             task.status == DownloadTaskStatus.downloading);
 
+    final l10n = context.l10n;
     final tooltip = isDownloaded
-        ? 'ダウンロードを削除'
+        ? l10n.menuRemoveDownload
         : isDownloading
-        ? 'ダウンロードをキャンセル'
-        : 'オフライン保存（ダウンロード）';
+        ? l10n.menuCancelDownload
+        : l10n.playerDownloadOfflineTooltip;
 
     return TactileScaleTap(
       pressedScale: 0.88,
@@ -3064,7 +3075,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               height: 40,
               child: IconButton(
                 key: const Key('player_add_to_playlist_btn'),
-                tooltip: 'プレイリストに追加',
+                tooltip: context.l10n.playlistAddTitle,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
                   width: 40,
@@ -3167,8 +3178,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   Future<void> _copyDiagnostics() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final message = context.l10n.settingsCopyDiagnosticsDone;
     await Clipboard.setData(ClipboardData(text: DeviceLog.dump()));
-    messenger?.showSnackBar(const SnackBar(content: Text('診断ログをコピーしました')));
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _buildErrorBanner(PlayerQueueState playerState) {
@@ -3197,7 +3209,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  playerState.errorMessage ?? '',
+                  playerState.errorMessage == null
+                      ? ''
+                      : context.l10n.resolveAppMessage(
+                          playerState.errorMessage!,
+                        ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12, color: Colors.white),
@@ -3205,7 +3221,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
               if (track != null)
                 IconButton(
-                  tooltip: '再試行',
+                  tooltip: context.l10n.commonRetry,
                   onPressed: () => unawaited(
                     ref
                         .read(playerControllerProvider.notifier)
@@ -3242,7 +3258,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         .read(unisonCommunityProvider.notifier)
         .toggleVote(lyricsId: lyricsId, vote: vote, attribution: attribution);
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+    messenger.showSnackBar(
+      SnackBar(content: Text(context.l10n.resolveAppMessage(result.message))),
+    );
   }
 
   Future<void> _handleUnisonRequestLyrics(YtmTrack track) async {
@@ -3259,10 +3277,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (!mounted) return;
     messenger.showSnackBar(
       SnackBar(
-        content: Text(result.message),
+        content: Text(context.l10n.resolveAppMessage(result.message)),
         action: result.status == UnisonRequestStatus.alreadyAvailable
             ? SnackBarAction(
-                label: '再取得',
+                label: context.l10n.playerLyricsRetry,
                 onPressed: () => unawaited(controller.retryCurrentLyrics()),
               )
             : null,
@@ -3290,7 +3308,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           attribution: attribution,
         );
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+    messenger.showSnackBar(
+      SnackBar(content: Text(context.l10n.resolveAppMessage(result.message))),
+    );
   }
 
   /// キューシートの歌詞ページの中身。配線は従来の歌詞表示と同じで、
@@ -3336,7 +3356,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 color: Colors.white.withValues(alpha: 0.62),
               ),
               const SizedBox(height: 12),
-              const Text('この楽曲の歌詞はまだ登録されていません', textAlign: TextAlign.center),
+              Text(
+                context.l10n.playerLyricsNotRegistered,
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 14),
               Wrap(
                 spacing: 10,
@@ -3345,7 +3368,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   IconButton.filledTonal(
-                    tooltip: '歌詞を再検索',
+                    tooltip: context.l10n.playerLyricsSearchAgain,
                     onPressed: () => unawaited(controller.retryCurrentLyrics()),
                     icon: const Icon(Icons.refresh_rounded),
                   ),
@@ -3365,12 +3388,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       ),
                       label: Text(
                         reqState.isSubmitting
-                            ? '送信中...'
+                            ? context.l10n.lyricsRequestSending
                             : reqState.isRequested
                             ? (reqState.requestCount != null
-                                  ? 'リクエスト済み (${reqState.requestCount}件)'
-                                  : 'リクエスト済み')
-                            : 'BetterLyrics に歌詞をリクエスト',
+                                  ? context.l10n.lyricsRequestedCount(
+                                      reqState.requestCount!,
+                                    )
+                                  : context.l10n.lyricsRequested)
+                            : context.l10n.lyricsRequestBetterLyrics,
                       ),
                     ),
                 ],
@@ -3511,7 +3536,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (providerType != null && !found) {
       messenger.showSnackBar(
         SnackBar(
-          content: Text('${providerType.displayName} にはこの曲の歌詞が見つかりませんでした'),
+          content: Text(
+            context.l10n.playerLyricsProviderNotFound(providerType.displayName),
+          ),
         ),
       );
     }
@@ -3765,10 +3792,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final canClearUpcoming =
         playerState.currentIndex >= 0 &&
         playerState.currentIndex < queue.length - 1;
+    final l10n = context.l10n;
     final repeatLabel = switch (playerState.repeatMode) {
-      PlayerRepeatMode.off => 'リピート',
-      PlayerRepeatMode.all => '全曲リピート',
-      PlayerRepeatMode.one => '1曲リピート',
+      PlayerRepeatMode.off => l10n.playerRepeat,
+      PlayerRepeatMode.all => l10n.playerRepeatAll,
+      PlayerRepeatMode.one => l10n.playerRepeatOne,
     };
 
     final quickControls = Padding(
@@ -3778,7 +3806,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           _QueueControlPill(
             buttonKey: const Key('queue_shuffle_pill'),
             icon: Icons.shuffle_rounded,
-            label: 'シャッフル',
+            label: l10n.playerShuffle,
             active: playerState.shuffle,
             onTap: controller.toggleShuffle,
           ),
@@ -3796,7 +3824,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           _QueueControlPill(
             buttonKey: const Key('queue_clear_upcoming_pill'),
             icon: Icons.playlist_remove_rounded,
-            label: '次をクリア',
+            label: l10n.playerClearUpcoming,
             active: false,
             enabled: canClearUpcoming,
             onTap: canClearUpcoming ? controller.clearUpcomingQueue : null,
@@ -3809,7 +3837,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       return Column(
         children: [
           quickControls,
-          const Expanded(child: Center(child: Text('再生キューは空です'))),
+          Expanded(child: Center(child: Text(l10n.playerQueueEmpty))),
         ],
       );
     }
@@ -3818,9 +3846,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final autoplayNote = !autoplayOn
         ? null
         : playerState.repeatMode != PlayerRepeatMode.off
-        ? 'リピート中は自動再生しません'
+        ? l10n.playerAutoplayDisabledRepeat
         : playerState.shuffle
-        ? 'シャッフル中は自動再生しません'
+        ? l10n.playerAutoplayDisabledShuffle
         : null;
 
     return Column(
@@ -3905,9 +3933,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  '自動再生',
-                  style: TextStyle(
+                Text(
+                  context.l10n.settingsAutoplayTitle,
+                  style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: Colors.white,
@@ -3915,7 +3943,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  note ?? '関連するコンテンツを最後に追加します',
+                  note ?? context.l10n.playerAutoplayRelatedNote,
                   style: TextStyle(
                     fontSize: 12,
                     color: Colors.white.withValues(alpha: 0.6),
@@ -3951,7 +3979,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       content = Center(
         key: const ValueKey('related_empty'),
         child: Text(
-          '関連する楽曲・プレイリストはありません',
+          context.l10n.playerNoRelated,
           style: TextStyle(color: Colors.white.withValues(alpha: 0.7)),
         ),
       );
@@ -3972,6 +4000,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               shelf: playerState.relatedShelves[index],
               openPlayerOnPlay: false,
               onTrackPlayed: _closeDrawer,
+              titleOverride: context.l10n.playerRelatedTracks,
             ),
           );
         },
@@ -4123,7 +4152,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         _FrostedTransportToggleButton(
-          tooltip: 'シャッフル',
+          tooltip: context.l10n.playerShuffle,
           icon: Icons.shuffle_rounded,
           iconSize: toggleIconSize,
           active: playerState.shuffle,
@@ -4134,7 +4163,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           height: skipButtonSize,
           child: IconButton(
             padding: EdgeInsets.zero,
-            tooltip: '前の曲',
+            tooltip: context.l10n.commonPrevious,
             onPressed: () => unawaited(controller.skipToPrevious()),
             icon: Icon(
               Icons.skip_previous_rounded,
@@ -4169,7 +4198,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           height: skipButtonSize,
           child: IconButton(
             padding: EdgeInsets.zero,
-            tooltip: '次の曲',
+            tooltip: context.l10n.commonNext,
             onPressed: () => unawaited(controller.skipToNext()),
             icon: Icon(
               Icons.skip_next_rounded,
@@ -4179,7 +4208,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ),
         ),
         _FrostedTransportToggleButton(
-          tooltip: playerState.repeatMode.label,
+          tooltip: _repeatModeTooltip(context.l10n, playerState.repeatMode),
           icon: playerState.repeatMode == PlayerRepeatMode.one
               ? Icons.repeat_one_rounded
               : Icons.repeat_rounded,
@@ -4537,7 +4566,9 @@ class _WebVolumeBar extends StatelessWidget {
               key: Key('${keyPrefix}_volume_mute_btn'),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              tooltip: isMuted ? 'ミュート解除' : 'ミュート',
+              tooltip: isMuted
+                  ? context.l10n.playerUnmute
+                  : context.l10n.playerMute,
               onPressed: onToggleMute,
               icon: Icon(
                 isMuted ? Icons.volume_off_rounded : Icons.volume_down_rounded,
@@ -4550,10 +4581,19 @@ class _WebVolumeBar extends StatelessWidget {
           Expanded(
             child: Semantics(
               slider: true,
-              label: '音量',
-              value: '$percent%',
-              increasedValue: '$increasedPercent%',
-              decreasedValue: '$decreasedPercent%',
+              label: context.l10n.playerVolume,
+              value: formatLocalePercent(
+                context.l10n.localeName,
+                percent / 100,
+              ),
+              increasedValue: formatLocalePercent(
+                context.l10n.localeName,
+                increasedPercent / 100,
+              ),
+              decreasedValue: formatLocalePercent(
+                context.l10n.localeName,
+                decreasedPercent / 100,
+              ),
               onIncrease: () => onStepByWheel(0.05),
               onDecrease: () => onStepByWheel(-0.05),
               child: MouseRegion(
@@ -4624,7 +4664,7 @@ class _WebVolumeBar extends StatelessWidget {
               key: Key('${keyPrefix}_volume_up_btn'),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints.tightFor(width: 28, height: 28),
-              tooltip: '音量を上げる',
+              tooltip: context.l10n.playerVolumeUp,
               onPressed: onStepUp,
               icon: Icon(
                 Icons.volume_up_rounded,
@@ -4860,7 +4900,7 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
     return AlertDialog(
       scrollable: true,
       backgroundColor: const Color(0xFF17171F),
-      title: const Text('Unison 歌詞の問題を報告'),
+      title: Text(context.l10n.unisonReportDialogTitle),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -4873,7 +4913,7 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
               children: [
                 for (final reason in UnisonReportReason.values)
                   ChoiceChip(
-                    label: Text(reason.label),
+                    label: Text(_unisonReportReasonLabel(context.l10n, reason)),
                     selected: _selectedReason == reason,
                     onSelected: (selected) {
                       if (!selected) return;
@@ -4888,9 +4928,9 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
               controller: _detailsController,
               maxLines: 3,
               maxLength: 500,
-              decoration: const InputDecoration(
-                hintText: '詳細（任意）',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                hintText: context.l10n.unisonReportDetailsHint,
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -4899,7 +4939,7 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('キャンセル'),
+          child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('unison_report_submit_btn'),
@@ -4909,7 +4949,7 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
               details: _detailsController.text.trim(),
             ),
           ),
-          child: const Text('報告する'),
+          child: Text(context.l10n.unisonReportSubmit),
         ),
       ],
     );
@@ -5100,7 +5140,10 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
                           child: Text(
                             l10n.playerLyricsSourceDetail(
                               outcome.document.source.displayName,
-                              outcome.document.syncLevel.label,
+                              _lyricsSyncLabel(
+                                l10n,
+                                outcome.document.syncLevel,
+                              ),
                             ),
                             style: const TextStyle(
                               fontSize: 12.5,
@@ -5251,4 +5294,35 @@ class _LyricsProviderSelectionPage extends ConsumerWidget {
       ],
     );
   }
+}
+
+String _repeatModeTooltip(AppLocalizations l10n, PlayerRepeatMode mode) {
+  return switch (mode) {
+    PlayerRepeatMode.off => l10n.playerRepeatOff,
+    PlayerRepeatMode.all => l10n.playerRepeatAll,
+    PlayerRepeatMode.one => l10n.playerRepeatOne,
+  };
+}
+
+String _lyricsSyncLabel(AppLocalizations l10n, LyricsSyncLevel level) {
+  return switch (level) {
+    LyricsSyncLevel.syllable => l10n.lyricsSyncSyllable,
+    LyricsSyncLevel.line => l10n.lyricsSyncLine,
+    LyricsSyncLevel.plain => l10n.lyricsSyncPlain,
+    LyricsSyncLevel.instrumental => l10n.lyricsSyncInstrumental,
+    LyricsSyncLevel.none => l10n.lyricsSyncNone,
+  };
+}
+
+String _unisonReportReasonLabel(
+  AppLocalizations l10n,
+  UnisonReportReason reason,
+) {
+  return switch (reason) {
+    UnisonReportReason.wrongSong => l10n.unisonReportReasonWrongSong,
+    UnisonReportReason.badSync => l10n.unisonReportReasonBadSync,
+    UnisonReportReason.offensive => l10n.unisonReportReasonOffensive,
+    UnisonReportReason.spam => l10n.unisonReportReasonSpam,
+    UnisonReportReason.other => l10n.unisonReportReasonOther,
+  };
 }

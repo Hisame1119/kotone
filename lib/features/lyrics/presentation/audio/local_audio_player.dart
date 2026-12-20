@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../../../../core/app_message.dart';
+
 import 'local_audio_player_stub.dart'
     if (dart.library.js_interop) 'local_audio_player_web.dart'
     as impl;
@@ -32,13 +34,13 @@ abstract interface class LocalAudioPlayer {
   int get currentPositionMs;
   int get durationMs;
   double get volume;
-  String? get lastErrorMessage;
+  AppMessage? get lastErrorMessage;
 
   void Function(int durationMs)? onMetadataLoaded;
   void Function(ExtractedAudioMetadata metadata)? onAudioMetadataExtracted;
   void Function(bool isPlaying)? onPlaybackStateChanged;
   void Function()? onEnded;
-  void Function(String message)? onError;
+  void Function(AppMessage message)? onError;
 
   Future<void> loadUrl(String url, {String? fallbackUrl});
   Future<bool> play();

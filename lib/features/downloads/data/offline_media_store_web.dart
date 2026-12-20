@@ -1,3 +1,5 @@
+import '../../../core/app_message.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
@@ -231,7 +233,9 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   }) async {
     final db = await _openDb();
     if (db == null) {
-      throw StateError('このブラウザではオフライン保存領域（IndexedDB）を利用できません');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.downloadOfflineStorageUnavailable),
+      );
     }
 
     _revokeBlobUrl(_audioBlobUrls, record.videoId);

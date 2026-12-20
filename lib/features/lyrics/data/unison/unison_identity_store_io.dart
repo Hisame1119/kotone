@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/app_message.dart';
 import 'unison_crypto.dart';
 import 'unison_identity_models.dart';
 import 'unison_identity_store.dart';
@@ -39,16 +40,22 @@ class _IoUnisonIdentityStore implements UnisonIdentityStore {
     try {
       decoded = jsonDecode(raw);
     } catch (_) {
-      throw const FormatException('保存済みの Unison ID の読み込みに失敗しました');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityStoredLoadFailed),
+      );
     }
     if (decoded is! Map) {
-      throw const FormatException('保存済みの Unison ID の形式が不正です');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityStoredInvalid),
+      );
     }
     final identity = UnisonKeyIdentity.fromStorageJson(
       Map<String, dynamic>.from(decoded),
     );
     if (!UnisonCrypto.isValidIdentity(identity)) {
-      throw const FormatException('保存済みの Unison ID が破損しています');
+      throw const AppMessageException(
+        AppMessage(AppMessageKind.unisonIdentityStoredCorrupt),
+      );
     }
     return identity;
   }

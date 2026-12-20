@@ -1,3 +1,5 @@
+import '../../../../l10n/app_l10n.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
@@ -97,7 +99,7 @@ class _LibraryCollectionRowState extends State<LibraryCollectionRow> {
                 Builder(
                   builder: (buttonContext) => IconButton(
                     key: const Key('library_collection_menu_btn'),
-                    tooltip: 'メニュー',
+                    tooltip: buttonContext.l10n.commonMenu,
                     icon: Icon(
                       Icons.more_vert_rounded,
                       color: surface.fg(0.68),

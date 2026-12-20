@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../../l10n/locale_format.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import 'horizontal_track_swipe.dart';
 import 'scrub_seek.dart';
@@ -266,9 +267,15 @@ class _QueueMiniBarState extends State<QueueMiniBar> {
         return Semantics(
           slider: true,
           label: context.l10n.playerSeek,
-          value: '$percent%',
-          increasedValue: '${(percent + stepPercent).clamp(0, 100)}%',
-          decreasedValue: '${(percent - stepPercent).clamp(0, 100)}%',
+          value: formatLocalePercent(context.l10n.localeName, percent / 100),
+          increasedValue: formatLocalePercent(
+            context.l10n.localeName,
+            (percent + stepPercent).clamp(0, 100) / 100,
+          ),
+          decreasedValue: formatLocalePercent(
+            context.l10n.localeName,
+            (percent - stepPercent).clamp(0, 100) / 100,
+          ),
           onIncrease: durationMs > 0 ? () => stepBy(10000) : null,
           onDecrease: durationMs > 0 ? () => stepBy(-10000) : null,
           child: LayoutBuilder(

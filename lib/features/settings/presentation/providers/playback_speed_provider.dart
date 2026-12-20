@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../l10n/locale_format.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 
 /// 再生速度（セッション限り・起動ごとに 1.0x へ戻る）。
@@ -36,9 +37,13 @@ final playbackSpeedProvider = NotifierProvider<PlaybackSpeedNotifier, double>(
 );
 
 /// 再生速度の表示ラベル（例: `1.0x`, `1.25x`）。
-String formatPlaybackSpeed(double speed) {
+String formatPlaybackSpeed(String localeName, double speed) {
   final rounded = (speed * 100).round();
-  if (rounded % 100 == 0) return '${(rounded / 100).toStringAsFixed(1)}x';
-  if (rounded % 10 == 0) return '${(rounded / 100).toStringAsFixed(1)}x';
-  return '${(rounded / 100).toStringAsFixed(2)}x';
+  final fractionDigits = rounded % 10 == 0 ? 1 : 2;
+  final value = formatLocaleDecimal(
+    localeName,
+    rounded / 100,
+    fractionDigits: fractionDigits,
+  );
+  return '${value}x';
 }

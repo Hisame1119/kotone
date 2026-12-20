@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../../../l10n/app_l10n.dart';
 import '../../domain/lyrics_models.dart';
 import '../../domain/lyrics_time_utils.dart';
 import '../controllers/lyrics_sync_controller.dart';
@@ -372,8 +373,8 @@ class _LyricsViewState extends State<LyricsView> {
     if (doc.syncLevel == LyricsSyncLevel.instrumental) {
       return _buildStatusView(
         icon: Icons.music_note_rounded,
-        title: 'インストゥルメンタル楽曲',
-        subtitle: 'このトラックには歌唱歌詞が含まれていません。',
+        title: context.l10n.lyricsInstrumentalTitle,
+        subtitle: context.l10n.lyricsInstrumentalMessage,
         doc: doc,
       );
     }
@@ -381,8 +382,8 @@ class _LyricsViewState extends State<LyricsView> {
     if (doc.syncLevel == LyricsSyncLevel.none || doc.lines.isEmpty) {
       return _buildStatusView(
         icon: Icons.lyrics_outlined,
-        title: '歌詞が見つかりませんでした',
-        subtitle: 'Unison・LyricsPlus・LRCHub・LRCLIB・NetEase・KuGou・YouTube Music のいずれからも歌詞を取得できませんでした。',
+        title: context.l10n.lyricsNotFoundTitle,
+        subtitle: context.l10n.lyricsNotFoundMessage,
         doc: doc,
         showRetry: widget.onRetryFetch != null,
         showRequestButton:
@@ -637,9 +638,9 @@ class _LyricsViewState extends State<LyricsView> {
                                 Icons.my_location_rounded,
                                 size: 17,
                               ),
-                              label: const Text(
-                                '同期に戻る',
-                                style: TextStyle(
+                              label: Text(
+                                context.l10n.lyricsBackToSync,
+                                style: const TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -857,7 +858,7 @@ class _LyricsViewState extends State<LyricsView> {
                         ),
                       ),
                       icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('再試行'),
+                      label: Text(context.l10n.commonRetry),
                     ),
                   if (showRequestButton)
                     FilledButton.tonalIcon(
@@ -875,12 +876,14 @@ class _LyricsViewState extends State<LyricsView> {
                       ),
                       label: Text(
                         widget.isRequestingUnisonLyrics
-                            ? '送信中...'
+                            ? context.l10n.lyricsRequestSending
                             : widget.isUnisonLyricsRequested
                             ? (widget.unisonRequestCount != null
-                                  ? 'リクエスト済み (${widget.unisonRequestCount}件)'
-                                  : 'リクエスト済み')
-                            : 'BetterLyrics に歌詞をリクエスト',
+                                  ? context.l10n.lyricsRequestedCount(
+                                      widget.unisonRequestCount!,
+                                    )
+                                  : context.l10n.lyricsRequested)
+                            : context.l10n.lyricsRequestBetterLyrics,
                       ),
                     ),
                 ],

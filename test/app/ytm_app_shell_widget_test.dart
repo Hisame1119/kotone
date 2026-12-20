@@ -1,3 +1,5 @@
+import 'package:ytm_lyrics_ios/core/app_message.dart';
+
 import 'dart:convert';
 import 'dart:async';
 
@@ -403,7 +405,7 @@ class _FakeWebServerAuthClient extends WebServerAuthClient {
           accountHandle: '@pclinked',
           pcLoginRunning: false,
           pcLoginStatus: 'completed',
-          pcLoginMessage: 'YouTube Music と連携しました',
+          pcLoginMessage: AppMessage.server('YouTube Music と連携しました'),
         );
       }
     }
@@ -420,7 +422,7 @@ class _FakeWebServerAuthClient extends WebServerAuthClient {
       signedIn: false,
       pcLoginRunning: true,
       pcLoginStatus: 'running',
-      pcLoginMessage: 'PC 上に Google ログインウィンドウを開きました',
+      pcLoginMessage: AppMessage.server('PC 上に Google ログインウィンドウを開きました'),
     );
     return _status;
   }
@@ -1024,12 +1026,12 @@ void main() {
     expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
 
     // ムードチップで検索切り替え & 再タップ解除
-    await tester.tap(find.byKey(const Key('home_mood_chip_リラックス')));
+    await tester.tap(find.byKey(const Key('home_mood_chip_relax')));
     await _pumpFrames(tester, count: 6);
     expect(ytmClient.searchedQueries, contains('リラックス 音楽'));
     expect(find.text('リラックス のスピードダイヤル'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('home_mood_chip_リラックス')));
+    await tester.tap(find.byKey(const Key('home_mood_chip_relax')));
     await _pumpFrames(tester, count: 6);
     expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
 
@@ -1043,7 +1045,7 @@ void main() {
     await _pumpFrames(tester, count: 6);
     expect(find.text('K-Pop'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('search_category_アニメ')));
+    await tester.tap(find.byKey(const Key('search_category_anime')));
     await _pumpFrames(tester, count: 6);
     expect(ytmClient.searchedQueries, contains('アニメ ソング'));
     expect(find.text('Midnight Velocity'), findsWidgets);
