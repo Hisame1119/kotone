@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -2554,6 +2555,106 @@ void main() {
       expect(
         container.read(playerControllerProvider).currentTrack?.videoId,
         'track_b',
+      );
+    });
+
+    test('超過型の診断ログに型・起算・無音時間が残り識別情報は出ない', () async {
+      await saveDownloaded(
+        fakeApi.trackA.copyWith(durationSeconds: 150),
+        durationMs: 150000,
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      DeviceLog.clearForTest();
+
+      mockBackend.simulatePosition(150800);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      final log = DeviceLog.dump();
+      expect(
+        log,
+        contains(
+          'end detected type=overrun origin=confirmed-duration '
+          'silenceMs=800',
+        ),
+      );
+      expect(log, contains('confirmedMs=150000'));
+      expect(
+        log,
+        contains('track completed source=watch-overrun type=overrun'),
+      );
+      expect(log, isNot(contains('track_a')));
+      expect(log, isNot(contains('Horizon')));
+    });
+
+    test('停止型の診断ログに型・起算・無音時間が残る', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      DeviceLog.clearForTest();
+
+      mockBackend.simulatePosition(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      final log = DeviceLog.dump();
+      expect(
+        log,
+        contains('end detected type=stall origin=position-stall silenceMs=40'),
+      );
+      expect(
+        log,
+        contains('track completed source=watch-offline-stall type=stall'),
+      );
+      expect(log, isNot(contains('track_a')));
+    });
+
+    test('利用者シーク起因の停止はシーク完了を起算として記録する', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      var now = DateTime.utc(2026, 12, 20, 12);
+      controller.clock = () => now;
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      DeviceLog.clearForTest();
+
+      await controller.seekToMs(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      await _flushMicrotasks();
+      expect(
+        DeviceLog.dump(),
+        contains('seek target=60000 clamped=60000 dur=150000'),
+      );
+      expect(DeviceLog.dump(), contains('userSeek=true'));
+
+      now = now.add(const Duration(milliseconds: 1100));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+      expect(
+        DeviceLog.dump(),
+        contains(
+          'end detected type=stall origin=user-seek-complete '
+          'silenceMs=1100',
+        ),
       );
     });
   });

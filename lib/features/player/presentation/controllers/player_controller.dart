@@ -96,6 +96,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 利用者が最後にシークした時刻（内部シークでは null に戻す）。
   DateTime? _lastUserSeekAt;
 
+  /// 利用者シークが完了した時刻（診断ログの無音起算用。内部シークでは null）。
+  DateTime? _lastUserSeekCompletedAt;
+
   /// 最近再生の尺掃除の世代（古い掃除結果を捨てる）。
   int _recentCleanGeneration = 0;
   bool _suppressBackendEvents = false;
@@ -596,6 +599,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         resolveDuration(entryDurationSeconds: track.durationSeconds);
     _expectedDurationMs = _confirmedDuration.durationMs;
     _lastUserSeekAt = null;
+    _lastUserSeekCompletedAt = null;
     _activeStreamInfo = null;
     _rawLyricsOutcome = null;
     _activeOverrideUrl = overrideStreamUrl;
@@ -705,6 +709,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _expectedDurationMs = 0;
     _confirmedDuration = const ResolvedDuration.none();
     _lastUserSeekAt = null;
+    _lastUserSeekCompletedAt = null;
     _activeStreamInfo = null;
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
@@ -896,6 +901,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endWatchStallTicks = 0;
     _endWatchLastPositionMs = -1;
     _lastUserSeekAt = userSeek ? clock() : null;
+    _lastUserSeekCompletedAt = null;
     // 曲の長さは実際の音声より少し長いことがあり、その外へ飛ぶと iOS は
     // 終了の合図を出さないため、終わりの 0.5 秒手前までにする。
     final maxMs = state.durationMs > 1500
@@ -912,9 +918,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _flushHistorySegment();
     DeviceLog.write(
       'player',
-      'seek target=$positionMs clamped=$clamped dur=${state.durationMs}',
+      'seek target=$positionMs clamped=$clamped dur=${state.durationMs} '
+          'confirmedMs=${_confirmedDuration.durationMs} '
+          'source=${_confirmedDuration.source.name} '
+          'offline=$_isPlayingOfflineTrack userSeek=$userSeek',
     );
+    final seekStartedAt = _lastUserSeekAt;
     await _backend.seek(clamped);
+    if (userSeek && _lastUserSeekAt == seekStartedAt) {
+      _lastUserSeekCompletedAt = clock();
+    }
     if (wasListening && state.isPlaying && _historySession != null) {
       _historySegmentStartMs = clamped;
     }
@@ -1299,6 +1312,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _confirmedDuration = const ResolvedDuration.none();
     _expectedDurationMs = 0;
     _lastUserSeekAt = null;
+    _lastUserSeekCompletedAt = null;
     _unshuffledQueue = null;
     _autoplayGeneration++;
     _autoplayToken?.cancel('queue cleared');
@@ -2205,7 +2219,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
           ? pos
           : (duration > 0 ? duration : null),
     );
-    DeviceLog.write('player', 'track completed source=$source');
+    // 実機 A/B で、自然な完了か見張りの超過型・停止型かを判別できる形にする。
+    final completedType = switch (source) {
+      'watch-overrun' => 'overrun',
+      'watch' || 'watch-offline-stall' => 'stall',
+      _ => 'completed',
+    };
+    DeviceLog.write(
+      'player',
+      'track completed source=$source type=$completedType pos=$pos '
+          'dur=$duration confirmedMs=${_confirmedDuration.durationMs} '
+          'offline=$_isPlayingOfflineTrack',
+    );
     if (state.sleepTimerAtTrackEnd) {
       clearSleepTimer();
       unawaited(_backend.pause());
@@ -2250,9 +2275,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final overrunTolerance = _confirmedDuration.overrunToleranceMs;
     if (overrunTolerance != null &&
         pos >= _confirmedDuration.durationMs + overrunTolerance) {
+      // 無音の起算は確定尺を位置が超えた時点。silenceMs はその超過量で、
+      // 再生速度 1 倍では実音声終了からの無音時間の目安になる。
       DeviceLog.write(
         'player',
-        'end overrun detected status=${state.status.name} pos=$pos dur=$duration',
+        'end detected type=overrun origin=confirmed-duration '
+            'silenceMs=${pos - _confirmedDuration.durationMs} '
+            'pos=$pos dur=$duration '
+            'confirmedMs=${_confirmedDuration.durationMs} '
+            'toleranceMs=$overrunTolerance '
+            'source=${_confirmedDuration.source.name} '
+            'status=${state.status.name} offline=$_isPlayingOfflineTrack',
       );
       _onTrackCompleted(source: 'watch-overrun');
       return;
@@ -2292,9 +2325,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ? _offlineConfirmedStallSeconds
         : _offlineStallSeconds;
     if (_endWatchStallTicks >= stallThreshold) {
+      // 無音の起算は、利用者シーク起因ならシーク完了時刻、それ以外は
+      // 位置停止を数え始めた時点（silenceMs は停止を数えた時間）。
+      final seekCompletedAt = _lastUserSeekCompletedAt;
+      final seekCaused =
+          confirmedOffline &&
+          sinceSeek != null &&
+          sinceSeek < _userSeekStallWindow &&
+          seekCompletedAt != null;
+      final silenceMs = seekCaused
+          ? clock().difference(seekCompletedAt).inMilliseconds
+          : _endWatchStallTicks * endWatchInterval.inMilliseconds;
       DeviceLog.write(
         'player',
-        'end stall detected status=${state.status.name} remainingMs=${duration - pos} offline=$_isPlayingOfflineTrack',
+        'end detected type=stall '
+            'origin=${seekCaused ? 'user-seek-complete' : 'position-stall'} '
+            'silenceMs=$silenceMs pos=$pos dur=$duration '
+            'confirmedMs=${_confirmedDuration.durationMs} '
+            'remainingMs=${duration - pos} nearEnd=$nearEnd '
+            'stallTicks=$_endWatchStallTicks thresholdTicks=$stallThreshold '
+            'sinceSeekMs=${sinceSeek?.inMilliseconds} '
+            'status=${state.status.name} offline=$_isPlayingOfflineTrack',
       );
       _onTrackCompleted(source: nearEnd ? 'watch' : 'watch-offline-stall');
     }
