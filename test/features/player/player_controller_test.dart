@@ -61,6 +61,11 @@ class _FakeYtmApiClient implements YtmApiClient {
 
   /// 解決したストリームの有効期限（既定 6 時間後）。期限切れの再現用。
   Duration streamExpiresIn = const Duration(hours: 6);
+
+  /// ストリーム尺の差し替え（null は既定 180 秒）。
+  int? streamDurationSecondsOverride;
+  bool streamNoDuration = false;
+  Completer<void>? resolveGate;
   Completer<YtmWatchNextResult>? delayedWatchNextCompleter;
   final Map<String, int> perTrackStreamCount = {};
 
@@ -283,6 +288,8 @@ class _FakeYtmApiClient implements YtmApiClient {
   }) async {
     resolveStreamCallCount++;
     allowPremiumCalls.add(allowPremium);
+    final gate = resolveGate;
+    if (gate != null) await gate.future;
     final count = (perTrackStreamCount[videoId] ?? 0) + 1;
     perTrackStreamCount[videoId] = count;
     return YtmStreamInfo(
@@ -291,7 +298,9 @@ class _FakeYtmApiClient implements YtmApiClient {
           'https://rr1.googlevideo.com/videoplayback?v=$videoId&attempt=$count',
       mimeType: 'audio/mp4',
       bitrate: 129000,
-      durationSeconds: 180,
+      durationSeconds: streamNoDuration
+          ? null
+          : (streamDurationSecondsOverride ?? 180),
       expiresAt: DateTime.now().add(streamExpiresIn),
     );
   }
@@ -393,12 +402,13 @@ void main() {
     return fakeOnline;
   }
 
-  Future<void> saveDownloaded(YtmTrack track) {
+  Future<void> saveDownloaded(YtmTrack track, {int? durationMs}) {
     return offlineStore.saveTrack(
       record: DownloadedTrackRecord(
         track: track,
         mimeType: 'audio/mp4',
         audioSizeBytes: 4,
+        durationMs: durationMs,
         downloadedAt: DateTime.utc(2026),
       ),
       audioBytes: Uint8List.fromList([0, 1, 2, 3]),
@@ -2164,6 +2174,387 @@ void main() {
       final state = c.read(playerControllerProvider);
       expect(state.resumeCandidate?.videoId, 'track_a');
       expect(state.resumeFromOtherDevice, isFalse);
+    });
+  });
+
+  group('尺の正本一本化', () {
+    YtmTrack pollutedA([int seconds = 450]) =>
+        fakeApi.trackA.copyWith(durationSeconds: seconds);
+
+    Future<List<dynamic>> savedRecentJson() async {
+      final prefs = await SharedPreferences.getInstance();
+      return jsonDecode(prefs.getString('ytm_recent_tracks_v1')!) as List;
+    }
+
+    test('旧記録は入口の 3 倍尺ではなく記録の秒数で再生し最近再生へも残す', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      final controller = container.read(playerControllerProvider.notifier);
+      final polluted = pollutedA();
+      await controller.playTrack(
+        polluted,
+        queue: [polluted, fakeApi.trackB, polluted],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+
+      var state = container.read(playerControllerProvider);
+      expect(state.durationMs, 150000);
+      expect(
+        state.queue
+            .where((t) => t.videoId == 'track_a')
+            .map((t) => t.durationSeconds),
+        [150, 150],
+      );
+      expect(state.localRecentTracks.first.durationSeconds, 150);
+      expect(state.recentTracks.first.durationSeconds, 150);
+      final saved = await savedRecentJson();
+      expect((saved.first as Map)['durationSeconds'], 150);
+
+      // バックエンドが 3 倍のコンテナ長を報告しても表示尺は戻らない
+      mockBackend.simulateDuration(450000);
+      await _flushMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.durationMs, 150000);
+    });
+
+    test('新記録は durationMs を入口より優先し入口が違っても同じ尺', () async {
+      await saveDownloaded(
+        fakeApi.trackA.copyWith(durationSeconds: 300),
+        durationMs: 150500,
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+
+      await controller.playTrack(
+        fakeApi.trackA.copyWith(durationSeconds: 151),
+        queue: [fakeApi.trackA, fakeApi.trackB],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      final fromRecordPage = container
+          .read(playerControllerProvider)
+          .durationMs;
+      expect(fromRecordPage, closeTo(150500, 500));
+
+      await controller.playTrack(
+        pollutedA(),
+        queue: [pollutedA(), fakeApi.trackB],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.durationMs, fromRecordPage);
+      expect(state.currentTrack?.durationSeconds, 151);
+      expect(state.localRecentTracks.first.durationSeconds, 151);
+    });
+
+    test('記録に尺が無ければ入口の尺を正本化せず尺なしで残す', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(clearDurationSeconds: true));
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        pollutedA(),
+        queue: [pollutedA(), fakeApi.trackB],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.durationSeconds, isNull);
+      expect(state.localRecentTracks.first.durationSeconds, isNull);
+      expect(state.durationMs, isNot(450000));
+      final saved = await savedRecentJson();
+      expect((saved.first as Map).containsKey('durationSeconds'), isFalse);
+    });
+
+    test('記録が無ければストリーム尺でキュー全項目と最近再生を確定する', () async {
+      fakeApi.streamDurationSecondsOverride = 150;
+      final controller = container.read(playerControllerProvider.notifier);
+      final polluted = pollutedA();
+      await controller.playTrack(
+        polluted,
+        queue: [polluted, fakeApi.trackB, polluted],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.durationMs, 150000);
+      expect(
+        state.queue
+            .where((t) => t.videoId == 'track_a')
+            .map((t) => t.durationSeconds),
+        [150, 150],
+      );
+      expect(state.localRecentTracks.first.durationSeconds, 150);
+      final saved = await savedRecentJson();
+      expect((saved.first as Map)['durationSeconds'], 150);
+    });
+
+    test('尺がどこにも無ければ報告尺を表示し尺を捏造しない', () async {
+      fakeApi.streamNoDuration = true;
+      final controller = container.read(playerControllerProvider.notifier);
+      final noDuration = fakeApi.trackA.copyWith(clearDurationSeconds: true);
+      await controller.playTrack(
+        noDuration,
+        queue: [noDuration, fakeApi.trackB],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      mockBackend.simulateDuration(123000);
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.durationMs, 123000);
+      expect(state.currentTrack?.durationSeconds, isNull);
+      expect(state.localRecentTracks.first.durationSeconds, isNull);
+    });
+
+    test('汚染した端末内最近再生は記録と照合できる曲だけ掃除する', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      SharedPreferences.setMockInitialValues({
+        'ytm_recent_tracks_v1': jsonEncode([
+          pollutedA().toJson(),
+          fakeApi.trackB.toJson(),
+        ]),
+        'ytm_recent_played_at_v1': jsonEncode({
+          'track_a': DateTime.utc(2026, 12, 20).millisecondsSinceEpoch,
+          'track_b': DateTime.utc(2026, 12, 19).millisecondsSinceEpoch,
+        }),
+      });
+      container.read(playerControllerProvider.notifier);
+      await _flushMicrotasks();
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.localRecentTracks.map((t) => t.durationSeconds), [150, 200]);
+      final saved = await savedRecentJson();
+      expect((saved.first as Map)['durationSeconds'], 150);
+    });
+
+    test('公式履歴表示の汚染尺も記録で掃除し公式側は保存しない', () async {
+      await saveDownloaded(fakeApi.trackB.copyWith(durationSeconds: 200));
+      fakeApi.playbackHistory = [fakeApi.trackB.copyWith(durationSeconds: 600)];
+      final c = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+          authControllerProvider.overrideWith(() => _TestAuth(_signedIn('s1'))),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(playerControllerProvider.notifier);
+      await _flushMicrotasks();
+      await _flushMicrotasks();
+
+      final state = c.read(playerControllerProvider);
+      expect(state.recentTracks.single.durationSeconds, 200);
+      expect(state.localRecentTracks, isEmpty);
+    });
+
+    test('watch-next 補完で汚染尺が戻らない', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      fakeApi.watchNextQueue = [
+        pollutedA().copyWith(albumBrowseId: 'MPREb_a', album: 'Album A'),
+        fakeApi.trackB,
+      ];
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(pollutedA());
+      await _flushMicrotasks();
+
+      final state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.durationSeconds, 150);
+      expect(state.currentTrack?.albumBrowseId, 'MPREb_a');
+      expect(state.localRecentTracks.first.durationSeconds, 150);
+    });
+
+    test('シャッフル中に確定した尺は解除後も戻らない', () async {
+      final gate = Completer<void>();
+      fakeApi.resolveGate = gate;
+      final controller = container.read(playerControllerProvider.notifier);
+      final polluted = pollutedA();
+      final playing = controller.playTrack(
+        polluted,
+        queue: [
+          polluted,
+          fakeApi.trackB,
+          fakeApi.trackA.copyWith(
+            videoId: 'track_c',
+            title: 'Horizon Three',
+            durationSeconds: 210,
+          ),
+        ],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      controller.toggleShuffle();
+      expect(container.read(playerControllerProvider).shuffle, isTrue);
+      gate.complete();
+      await playing;
+      await _flushMicrotasks();
+      var state = container.read(playerControllerProvider);
+      expect(
+        state.queue.firstWhere((t) => t.videoId == 'track_a').durationSeconds,
+        180,
+      );
+
+      controller.toggleShuffle();
+      state = container.read(playerControllerProvider);
+      expect(state.shuffle, isFalse);
+      expect(
+        state.queue.firstWhere((t) => t.videoId == 'track_a').durationSeconds,
+        180,
+      );
+      expect(state.localRecentTracks.first.durationSeconds, 180);
+    });
+
+    test('超過許容は記録 ms で 700ms、記録の秒数で 1500ms', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 50);
+
+      // 記録の秒数由来: 許容 1500ms 未満の超過ではまだ進まない
+      // （位置を少しずつ進めて、停止判定ではなく超過判定だけを見る）
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      for (final pos in [150800, 151100, 151400]) {
+        mockBackend.simulatePosition(pos);
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+      mockBackend.simulatePosition(151600);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('記録 ms 由来は +800ms の超過で次へ進む', () async {
+      await saveDownloaded(
+        fakeApi.trackA.copyWith(durationSeconds: 150),
+        durationMs: 150000,
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 50);
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(150800);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('確定尺が無ければ位置が表示尺を超えて進み続けても切らない', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(clearDurationSeconds: true));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 100);
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      for (var i = 0; i < 6; i++) {
+        mockBackend.simulatePosition(190000 + i * 1000);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+    });
+
+    test('オフライン停止は確定尺ありで 2 秒相当、なしで従来どおり長め', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('確定尺なしのオフライン停止はすぐには進まない', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(clearDurationSeconds: true));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+      mockBackend.simulatePosition(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('利用者シーク後は猶予 1 秒の後に停止 1 秒相当で進む', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      var now = DateTime.utc(2026, 12, 20, 12);
+      controller.clock = () => now;
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      await controller.seekToMs(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+
+      now = now.add(const Duration(milliseconds: 1100));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
+    });
+
+    test('内部シークには猶予を適用しない', () async {
+      await saveDownloaded(fakeApi.trackA.copyWith(durationSeconds: 150));
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      var now = DateTime.utc(2026, 12, 20, 12);
+      controller.clock = () => now;
+      await controller.playQueue([pollutedA(), fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      await controller.seekToMs(60000, userSeek: false);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_b',
+      );
     });
   });
 

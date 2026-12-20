@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/network/online_status.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
@@ -16,10 +17,12 @@ import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../../player/domain/duration_resolution.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../data/offline_media_store.dart';
 import '../../domain/download_models.dart';
 import '../providers/download_providers.dart';
+import '../providers/duration_backfill_providers.dart';
 
 /// ダウンロード済みのバイナリ取得関数（テスト差し替え可能）。
 typedef DownloadBytesFetcher =
@@ -59,6 +62,12 @@ class DownloadController extends Notifier<DownloadsState> {
   static const int _imageFetchParallelism = 4;
   static const Duration _smartAutoRefreshInterval = Duration(hours: 6);
 
+  /// 旧記録の尺補完を 1 回の実行で試みる上限（失敗も数える）。
+  static const int _durationBackfillMaxPerRun = 20;
+
+  /// 旧記録の尺補完の並行数。
+  static const int _durationBackfillParallelism = 2;
+
   late YtmApiClient _api;
   late OfflineMediaStore _store;
   late LyricsRepository _lyricsRepository;
@@ -80,6 +89,7 @@ class DownloadController extends Notifier<DownloadsState> {
   final Map<String, ({int generation, LyricsFetchOutcome outcome})>
   _heldLyrics = {};
   bool _disposed = false;
+  bool _durationBackfillRunning = false;
   bool _lyricsPersistDirty = false;
   final Set<String> _deletedDuringLoad = {};
   final Set<String> _cancelledDuringLoad = {};
@@ -389,6 +399,8 @@ class DownloadController extends Notifier<DownloadsState> {
         _pumpQueue();
       }
       _pumpLyricsQueue();
+      _bumpRecordsRevision();
+      unawaited(_backfillRecordDurations());
       if (state.smartSettings.enabled) {
         final last = state.smartSettings.lastRefreshedAt;
         if (last == null ||
@@ -930,6 +942,7 @@ class DownloadController extends Notifier<DownloadsState> {
       return 0;
     }
     _smartRefreshPendingAuth = false;
+    var refreshStarted = true;
     state = state.copyWith(isSmartRefreshing: true);
     final generation = _smartGeneration;
     _removedDuringSmartRefresh.clear();
@@ -1225,6 +1238,9 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       return totalAdded;
     } finally {
+      if (refreshStarted) {
+        unawaited(_backfillRecordDurations());
+      }
       if (ref.mounted) {
         state = state.copyWith(isSmartRefreshing: false);
         // 取得中にログインし直していたら、見送った更新を改めて試みる
@@ -1729,6 +1745,7 @@ class DownloadController extends Notifier<DownloadsState> {
       unawaited(_cleanupUnusedImages());
     }
     if (standaloneChanged) _schedulePersistStandalone();
+    _bumpRecordsRevision();
   }
 
   /// 保存済みの全楽曲・記録・画像を削除する。
@@ -1769,6 +1786,7 @@ class DownloadController extends Notifier<DownloadsState> {
       _schedulePersistStandalone();
       await _persistChain;
       await _store.clearAll();
+      _bumpRecordsRevision();
     });
   }
 
@@ -2045,6 +2063,131 @@ class DownloadController extends Notifier<DownloadsState> {
     return null;
   }
 
+  /// ダウンロード記録が変わったことを、最近再生・ピン側の掃除へ知らせる。
+  void _bumpRecordsRevision() {
+    try {
+      ref.read(downloadedRecordsRevisionProvider.notifier).bump();
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  Future<int> backfillRecordDurationsForTest() => _backfillRecordDurations();
+
+  /// 旧記録（durationMs が無い記録）の尺をメタデータだけで補完する。
+  ///
+  /// 音声は再ダウンロードせず、ストリーム解決で得た尺をストアの原子的な
+  /// 尺更新で書き込む。1 回の実行で試みるのは最大 20 曲（失敗も数える）、
+  /// 並行 2 件。最近再生・ピンの曲を優先する。オフラインでは開始せず、
+  /// 失敗した曲は暫定尺のまま次回に再試行する。
+  Future<int> _backfillRecordDurations() async {
+    if (_disposed || !ref.mounted || _durationBackfillRunning) return 0;
+    final candidates = <DownloadedTrackRecord>[
+      for (final item in state.items.values)
+        if ((item.durationMs ?? 0) <= 0) item,
+    ];
+    if (candidates.isEmpty) return 0;
+    _durationBackfillRunning = true;
+    try {
+      var online = false;
+      try {
+        online = await ref.read(onlineCheckerProvider)();
+      } catch (_) {
+        online = false;
+      }
+      if (!online || _disposed || !ref.mounted) return 0;
+
+      List<String> priorityIds = const [];
+      try {
+        priorityIds = ref
+            .read(durationBackfillPriorityProvider.notifier)
+            .priorityIds;
+      } catch (_) {}
+      final rank = <String, int>{
+        for (var i = 0; i < priorityIds.length; i++) priorityIds[i]: i,
+      };
+      final indexed =
+          <({int index, DownloadedTrackRecord record})>[
+            for (var i = 0; i < candidates.length; i++)
+              (index: i, record: candidates[i]),
+          ]..sort((a, b) {
+            final ra = rank[a.record.videoId] ?? priorityIds.length;
+            final rb = rank[b.record.videoId] ?? priorityIds.length;
+            if (ra != rb) return ra.compareTo(rb);
+            return a.index.compareTo(b.index);
+          });
+      final selected = [
+        for (final entry in indexed.take(_durationBackfillMaxPerRun))
+          entry.record,
+      ];
+
+      var applied = 0;
+      var nextIndex = 0;
+      Future<void> worker() async {
+        while (true) {
+          if (_disposed || !ref.mounted) return;
+          if (nextIndex >= selected.length) return;
+          final candidate = selected[nextIndex++];
+          try {
+            final stream = await _api.resolveAudioStream(
+              candidate.videoId,
+              track: candidate.track,
+            );
+            final durationMs = stream?.effectiveDurationMs ?? 0;
+            if (durationMs <= 0 || _disposed || !ref.mounted) continue;
+            final didApply = await _withRecordLock(() async {
+              final ok = await _store.updateRecordDuration(
+                videoId: candidate.videoId,
+                expectedDownloadedAt: candidate.downloadedAt,
+                expectedDurationMs: candidate.durationMs,
+                expectedDurationSeconds: candidate.track.durationSeconds,
+                durationMs: durationMs,
+              );
+              if (!ok || !ref.mounted) return false;
+              final current = state.items[candidate.videoId];
+              if (current != null &&
+                  current.downloadedAt.millisecondsSinceEpoch ==
+                      candidate.downloadedAt.millisecondsSinceEpoch &&
+                  (current.durationMs ?? 0) <= 0 &&
+                  current.track.durationSeconds ==
+                      candidate.track.durationSeconds) {
+                state = state.copyWith(
+                  items: {
+                    ...state.items,
+                    candidate.videoId: current.copyWith(
+                      durationMs: durationMs,
+                      track: current.track.copyWith(
+                        durationSeconds: (durationMs / 1000).round(),
+                      ),
+                    ),
+                  },
+                );
+              }
+              return true;
+            });
+            if (didApply) applied++;
+          } catch (_) {
+            // 失敗した曲は暫定尺のまま残し、次回の契機で再試行する
+          }
+        }
+      }
+
+      final workers = selected.length < _durationBackfillParallelism
+          ? selected.length
+          : _durationBackfillParallelism;
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+      if (applied > 0) {
+        DeviceLog.write(
+          'downloads',
+          'duration backfill applied=$applied attempted=${selected.length}',
+        );
+        _bumpRecordsRevision();
+      }
+      return applied;
+    } finally {
+      _durationBackfillRunning = false;
+    }
+  }
+
   Future<void> _runSingleDownload(YtmTrack track) async {
     final id = track.videoId;
     // 再ダウンロード開始で世代を進め、古い歌詞結果を捨てる。
@@ -2185,16 +2328,27 @@ class DownloadController extends Notifier<DownloadsState> {
           : null;
       if (held != null) _heldLyrics.remove(id);
 
-      // 保存する音声ストリーム自体の長さを優先する。一覧・履歴・スマート
-      // ダウンロード候補のメタデータ秒数は実ファイルとずれることがあり、
-      // それを記録するとオフライン再生のシークバーが曲長と同期しない。
-      final resolvedDurationSec = stream.effectiveDurationMs > 0
-          ? (stream.effectiveDurationMs / 1000).round()
-          : ((track.durationSeconds != null && track.durationSeconds! > 0)
-                ? track.durationSeconds
-                : null);
-      final savedTrack = track.copyWith(durationSeconds: resolvedDurationSec);
-      final existing = state.items[id];
+      // 保存する尺はストリーム尺を正とし、取れなければ既存記録の確定尺を
+      // 引き継ぐ。入口（一覧・履歴・スマート候補）の秒数は実ファイルと
+      // ずれることがあるため、記録へ正本化しない。確定尺が無ければ
+      // 尺なしで保存し、後のメタデータ補完に任せる。
+      var existing = state.items[id];
+      if (existing == null) {
+        try {
+          existing = await _store.getRecord(id);
+        } catch (_) {
+          existing = null;
+        }
+        if (audioToken.isCancelled || !ref.mounted) return;
+      }
+      final savedResolved = resolveDuration(
+        streamDurationMs: stream.effectiveDurationMs,
+        recordDurationMs: existing?.durationMs,
+        recordDurationSeconds: existing?.track.durationSeconds,
+        entryDurationSeconds: track.durationSeconds,
+        allowEntryFallback: false,
+      );
+      final savedTrack = applyResolvedDuration(track, savedResolved);
       final record = DownloadedTrackRecord(
         track: savedTrack,
         mimeType: audioMime,
@@ -2205,7 +2359,7 @@ class DownloadController extends Notifier<DownloadsState> {
         hasLyrics: lyricsOutcome != null || (existing?.hasLyrics ?? false),
         durationMs: stream.effectiveDurationMs > 0
             ? stream.effectiveDurationMs
-            : existing?.durationMs,
+            : ((existing?.durationMs ?? 0) > 0 ? existing!.durationMs : null),
         downloadedAt: DateTime.now().toUtc(),
       );
 
@@ -2250,6 +2404,7 @@ class DownloadController extends Notifier<DownloadsState> {
         activeTasks: nextTasks,
         offlineArtworkUrls: nextArt,
       );
+      _bumpRecordsRevision();
       _schedulePersistPendingQueue();
       // 音声保存中（items 登録前）に歌詞が完了して保持されていた分を、
       // 保存完了後に追記する。保持したまま消えないようにする。

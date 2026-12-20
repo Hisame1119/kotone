@@ -13,6 +13,21 @@ abstract class OfflineMediaStore {
 
   Future<DownloadedTrackRecord?> getRecord(String videoId);
 
+  /// 音声バイトなしで記録の尺だけを原子的に更新する（メタデータ補完用）。
+  ///
+  /// 期待する記録の同定情報（保存日時と現行の durationMs／秒数）と現在の
+  /// 記録が合う場合だけ、durationMs と track.durationSeconds の両方を
+  /// [durationMs] で更新して true を返す。削除・再保存・別の補完が先に
+  /// 適用されていた場合は何も書かずに false を返す。音声・ジャケット・
+  /// 歌詞には触らない。
+  Future<bool> updateRecordDuration({
+    required String videoId,
+    required DateTime expectedDownloadedAt,
+    required int? expectedDurationMs,
+    required int? expectedDurationSeconds,
+    required int durationMs,
+  });
+
   Future<void> saveTrack({
     required DownloadedTrackRecord record,
     required Uint8List audioBytes,
@@ -117,6 +132,30 @@ class InMemoryOfflineMediaStore implements OfflineMediaStore {
   @override
   Future<DownloadedTrackRecord?> getRecord(String videoId) async {
     return _records[videoId];
+  }
+
+  @override
+  Future<bool> updateRecordDuration({
+    required String videoId,
+    required DateTime expectedDownloadedAt,
+    required int? expectedDurationMs,
+    required int? expectedDurationSeconds,
+    required int durationMs,
+  }) async {
+    // await を挟まない同期実行で、読み取り→照合→書き込みを原子的に行う。
+    final prev = _records[videoId];
+    if (prev == null ||
+        prev.downloadedAt.millisecondsSinceEpoch !=
+            expectedDownloadedAt.millisecondsSinceEpoch ||
+        prev.durationMs != expectedDurationMs ||
+        prev.track.durationSeconds != expectedDurationSeconds) {
+      return false;
+    }
+    _records[videoId] = prev.copyWith(
+      durationMs: durationMs,
+      track: prev.track.copyWith(durationSeconds: (durationMs / 1000).round()),
+    );
+    return true;
   }
 
   @override

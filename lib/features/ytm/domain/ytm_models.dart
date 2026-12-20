@@ -240,6 +240,7 @@ class YtmTrack {
     String? artist,
     String? album,
     int? durationSeconds,
+    bool clearDurationSeconds = false,
     String? artworkUrl,
     String? browseId,
     String? playlistId,
@@ -268,7 +269,9 @@ class YtmTrack {
       title: title ?? this.title,
       artist: artist ?? this.artist,
       album: album ?? this.album,
-      durationSeconds: durationSeconds ?? this.durationSeconds,
+      durationSeconds: clearDurationSeconds
+          ? null
+          : (durationSeconds ?? this.durationSeconds),
       artworkUrl: artworkUrl ?? this.artworkUrl,
       browseId: browseId ?? this.browseId,
       playlistId: playlistId ?? this.playlistId,

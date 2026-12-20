@@ -17,7 +17,9 @@ import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
+import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../downloads/presentation/providers/duration_backfill_providers.dart';
 import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
@@ -28,6 +30,7 @@ import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/audio_backend.dart';
+import '../../domain/duration_resolution.dart';
 import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
 import '../providers/player_providers.dart';
@@ -86,6 +89,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int _streamRecoveryAttempts = 0;
   int _lastStatePositionSyncMs = -1000;
   int _expectedDurationMs = 0;
+
+  /// 現在の曲の確定尺と出所（終了見張りの許容・閾値は出所で決める）。
+  ResolvedDuration _confirmedDuration = const ResolvedDuration.none();
+
+  /// 利用者が最後にシークした時刻（内部シークでは null に戻す）。
+  DateTime? _lastUserSeekAt;
+
+  /// 最近再生の尺掃除の世代（古い掃除結果を捨てる）。
+  int _recentCleanGeneration = 0;
   bool _suppressBackendEvents = false;
   bool _awaitingInitialPlayback = false;
   YtmStreamInfo? _activeStreamInfo;
@@ -109,16 +121,24 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 見張りで終了とみなすまでの、終わり際で止まっている時間（秒）。
   static const int _endWatchStallSeconds = 2;
 
-  /// ダウンロード済み曲が曲長より手前で止まったとみなすまでの時間（秒）。
-  /// シーク直後の読み込みと誤認しないよう、終わり際より長めに取る。
+  /// 確定尺が無いダウンロード済み曲が曲長より手前で止まったとみなすまでの
+  /// 時間（秒）。シーク直後の読み込みと誤認しないよう長めに取る。
   static const int _offlineStallSeconds = 4;
+
+  /// 確定尺があるダウンロード済み曲の位置停止を見張る時間（秒）。
+  static const int _offlineConfirmedStallSeconds = 2;
+
+  /// 利用者シーク後の猶予を過ぎてから位置停止を見張る時間（秒）。
+  static const int _seekStallSeconds = 1;
+
+  /// 利用者シーク後に停止判定を数えない猶予（確定尺のあるオフライン再生）。
+  static const Duration _userSeekGrace = Duration(seconds: 1);
+
+  /// 利用者シーク起因の停止として短い閾値を使う範囲。
+  static const Duration _userSeekStallWindow = Duration(milliseconds: 2500);
 
   /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め・実音声長差も含めて拾う。
   static const int _endWatchMarginMs = 3000;
-
-  /// just_audio の補間位置が曲長をこの時間（ms）以上超過したら、終了合図の
-  /// 取りこぼしとみなして次へ進める（duration 未報告時に位置が増え続ける対策）。
-  static const int _endWatchOverrunMs = 1500;
 
   /// テスト用: 見張りの間隔。
   @visibleForTesting
@@ -196,6 +216,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!enabled) _dropHistorySession();
     });
     ref.listen(autoplayProvider, (_, _) => _scheduleAutoplaySync());
+    // ダウンロード記録の追加・削除・補完で、最近再生の尺を掃除し直す。
+    ref.listen(downloadedRecordsRevisionProvider, (_, _) {
+      scheduleMicrotask(() {
+        if (ref.mounted) unawaited(_cleanRecentDurationsFromRecords());
+      });
+    });
     ref.listen(hideExplicitProvider, (_, hide) {
       if (hide && state.autoplayTracks.any((t) => t.isExplicit)) {
         state = state.copyWith(
@@ -469,6 +495,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         recentTracks: _mergedRecent(mergedRecent),
         volume: resolvedVolume,
       );
+      _publishRecentPriority(mergedRecent);
+      unawaited(_cleanRecentDurationsFromRecords());
     } catch (_) {
       // 永続化ストレージが使えない環境ではメモリ状態のみで継続する
     }
@@ -525,12 +553,49 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken?.cancel('superseded');
     final cancelToken = CancelToken();
     _activeCancelToken = cancelToken;
+    // 記録の読み取りを待つ間も前曲の完了合図を二重に処理しない。
+    _suppressBackendEvents = true;
+    _awaitingInitialPlayback = true;
+
+    // ダウンロード記録がある曲は、入口の尺ではなく記録側の確定尺を
+    // 再生開始時点から使う。入口ごとに個別に補わず、どの入口から来ても
+    // 同じ尺になるよう、ここ（再生の共通経路）で一本化する。
+    DownloadedTrackRecord? knownRecord;
+    var recordChecked = false;
+    if (overrideStreamUrl == null && track.isPlayable) {
+      recordChecked = true;
+      try {
+        knownRecord = await _offlineStore.getRecord(track.videoId);
+      } catch (_) {
+        knownRecord = null;
+        recordChecked = false;
+      }
+      if (!ref.mounted || generation != _playbackGeneration) return;
+    }
+    final startResolved = knownRecord == null
+        ? null
+        : resolveDuration(
+            recordDurationMs: knownRecord.durationMs,
+            recordDurationSeconds: knownRecord.track.durationSeconds,
+            entryDurationSeconds: track.durationSeconds,
+            allowEntryFallback: false,
+          );
+    final startTrack = startResolved == null
+        ? track
+        : applyResolvedDuration(track, startResolved);
+    if (startResolved != null) {
+      _logResolvedDuration(startResolved);
+    }
 
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = true;
-    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
+    _confirmedDuration =
+        startResolved ??
+        resolveDuration(entryDurationSeconds: track.durationSeconds);
+    _expectedDurationMs = _confirmedDuration.durationMs;
+    _lastUserSeekAt = null;
     _activeStreamInfo = null;
     _rawLyricsOutcome = null;
     _activeOverrideUrl = overrideStreamUrl;
@@ -539,10 +604,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).setImmediate(0);
     final wasPlaying = state.isPlaying;
 
-    final nextQueue = _buildInitialQueue(track, explicitQueue: queue);
+    final nextQueue = _buildInitialQueue(
+      startTrack,
+      explicitQueue: queue == null || startResolved == null
+          ? queue
+          : [
+              for (final item in queue)
+                item.videoId == track.videoId
+                    ? applyResolvedDuration(item, startResolved)
+                    : item,
+            ],
+    );
     final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
     _hasMutatedRecent = true;
-    final updatedRecent = _prependRecentTrack(track);
+    // 確定前は尺なしで最近再生へ入れ、確定後に更新する。記録で確定済み
+    // ならその尺で入れる。入口の尺をそのまま保存しない。
+    final updatedRecent = _prependRecentTrack(
+      startResolved == null
+          ? track.copyWith(clearDurationSeconds: true)
+          : startTrack,
+    );
 
     state = state.copyWith(
       queue: nextQueue,
@@ -550,7 +631,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       status: PlayerPlaybackStatus.loading,
       isLoadingStream: true,
       positionMs: 0,
-      durationMs: (track.durationSeconds ?? 0) * 1000,
+      durationMs: _confirmedDuration.durationMs,
       clearErrorMessage: true,
       clearLyricsOutcome: true,
       isLoadingLyrics: true,
@@ -572,14 +653,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await Future.wait([
       _resolveAndStartAudio(
         generation: generation,
-        track: track,
+        track: startTrack,
         overrideStreamUrl: overrideStreamUrl,
         fallbackStreamUrl: fallbackStreamUrl,
         cancelToken: cancelToken,
+        knownRecord: knownRecord,
+        recordChecked: recordChecked,
       ),
       _loadLyricsForTrack(
         generation: generation,
-        track: track,
+        track: startTrack,
         cancelToken: cancelToken,
       ),
       if (fetchWatchNextContext &&
@@ -587,7 +670,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           track.isPlayable)
         _loadWatchNextAndRelated(
           generation: generation,
-          track: track,
+          track: startTrack,
           preserveExplicitQueue: queue != null,
           cancelToken: cancelToken,
         ),
@@ -620,6 +703,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = true;
     _expectedDurationMs = 0;
+    _confirmedDuration = const ResolvedDuration.none();
+    _lastUserSeekAt = null;
     _activeStreamInfo = null;
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
@@ -782,7 +867,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (state.status == PlayerPlaybackStatus.completed ||
         _completionHandledGeneration == _playbackGeneration) {
       _restartHistoryForReplay();
-      await seekToMs(0);
+      await seekToMs(0, userSeek: false);
     }
 
     if (_activeOverrideUrl == null &&
@@ -801,13 +886,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _backend.play();
   }
 
-  Future<void> seekToMs(int positionMs) async {
+  /// [userSeek] が false の内部シーク（頭出し・リピート等）では、終了見張りの
+  /// シーク後猶予を適用せず、停止判定の数え直しだけを行う。
+  Future<void> seekToMs(int positionMs, {bool userSeek = true}) async {
     _userPlaybackActionSerial++;
     // 頭出し（1 曲リピート・終了後の再生し直し）では、終了の処理をやり直せる
     // ようにする。
     _completionHandledGeneration = -1;
     _endWatchStallTicks = 0;
     _endWatchLastPositionMs = -1;
+    _lastUserSeekAt = userSeek ? clock() : null;
     // 曲の長さは実際の音声より少し長いことがあり、その外へ飛ぶと iOS は
     // 終了の合図を出さないため、終わりの 0.5 秒手前までにする。
     final maxMs = state.durationMs > 1500
@@ -865,7 +953,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // （playing 状態で解除される）。
       _awaitingInitialPlayback = true;
       _restartHistoryForReplay();
-      await seekToMs(0);
+      await seekToMs(0, userSeek: false);
       await _backend.play();
       if (ref.mounted && state.status == PlayerPlaybackStatus.playing) {
         _startEndWatch();
@@ -1085,13 +1173,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     final currentPos = _currentPositionForSkipMs();
     if (currentPos > 3000) {
-      await seekToMs(0);
+      await seekToMs(0, userSeek: false);
       return;
     }
 
     final prevIndex = _previousIndex();
     if (prevIndex == state.currentIndex && currentPos > 0) {
-      await seekToMs(0);
+      await seekToMs(0, userSeek: false);
       return;
     }
 
@@ -1208,6 +1296,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken?.cancel('queue cleared');
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = false;
+    _confirmedDuration = const ResolvedDuration.none();
+    _expectedDurationMs = 0;
+    _lastUserSeekAt = null;
     _unshuffledQueue = null;
     _autoplayGeneration++;
     _autoplayToken?.cancel('queue cleared');
@@ -1395,31 +1486,83 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
-  YtmTrack _applyResolvedStreamDuration(
+  /// 確定尺を期待値・表示尺・キュー内の同一曲の全項目・シャッフル副本・
+  /// 端末内最近再生へ反映し、バックエンドへ渡す曲を返す。
+  YtmTrack _applyConfirmedDuration(
     YtmTrack track,
-    YtmStreamInfo streamInfo,
-  ) {
-    final streamDurMs = streamInfo.effectiveDurationMs;
-    if (streamDurMs <= 0) {
-      return track;
+    ResolvedDuration resolved, {
+    bool keepDisplayWhenNone = false,
+  }) {
+    _confirmedDuration = resolved;
+    _expectedDurationMs = resolved.durationMs;
+    _logResolvedDuration(resolved);
+    List<YtmTrack> fixAll(List<YtmTrack> tracks) => [
+      for (final item in tracks)
+        item.videoId == track.videoId
+            ? applyResolvedDuration(item, resolved)
+            : item,
+    ];
+    final nextQueue = fixAll(state.queue);
+    final unshuffled = _unshuffledQueue;
+    if (unshuffled != null) {
+      _unshuffledQueue = fixAll(unshuffled);
     }
-    _expectedDurationMs = streamDurMs;
-    var effectiveTrack = track;
-    var nextQueue = state.queue;
-    if (effectiveTrack.durationSeconds == null ||
-        effectiveTrack.durationSeconds! <= 0) {
-      effectiveTrack = effectiveTrack.copyWith(
-        durationSeconds: (streamDurMs / 1000).round(),
-      );
-      final idx = state.currentIndex;
-      if (idx >= 0 &&
-          idx < nextQueue.length &&
-          nextQueue[idx].videoId == effectiveTrack.videoId) {
-        nextQueue = [...nextQueue]..[idx] = effectiveTrack;
+    final nextLocal = fixAll(state.localRecentTracks);
+    final localChanged = !trackListsEqual(nextLocal, state.localRecentTracks);
+    state = state.copyWith(
+      queue: nextQueue,
+      localRecentTracks: nextLocal,
+      recentTracks: _mergedRecent(nextLocal),
+      durationMs: resolved.hasDuration
+          ? resolved.durationMs
+          : (keepDisplayWhenNone ? state.durationMs : 0),
+    );
+    if (localChanged) {
+      unawaited(_saveRecentTracks());
+    }
+    return applyResolvedDuration(track, resolved);
+  }
+
+  /// 確定尺の出所を診断ログへ残す（曲名・URL は出さない）。
+  void _logResolvedDuration(ResolvedDuration resolved) {
+    DeviceLog.write(
+      'player',
+      'duration source=${resolved.source.name} ms=${resolved.durationMs} '
+          'recordDisagree=${resolved.recordValuesDisagree}',
+    );
+  }
+
+  /// ストリーミング解決の尺を、記録・入口との優先順位で確定して反映する。
+  Future<YtmTrack> _applyStreamDuration(
+    YtmTrack track,
+    YtmStreamInfo streamInfo, {
+    DownloadedTrackRecord? knownRecord,
+    bool recordChecked = false,
+    int? generation,
+  }) async {
+    var record = knownRecord;
+    if (record == null && !recordChecked) {
+      try {
+        record = await _offlineStore.getRecord(track.videoId);
+      } catch (_) {
+        record = null;
+      }
+      // 読み取り中に別の曲へ移っていたら、古い曲の確定尺を反映しない
+      if (!ref.mounted ||
+          (generation != null && generation != _playbackGeneration)) {
+        return track;
       }
     }
-    state = state.copyWith(queue: nextQueue, durationMs: streamDurMs);
-    return effectiveTrack;
+    return _applyConfirmedDuration(
+      track,
+      resolveDuration(
+        streamDurationMs: streamInfo.effectiveDurationMs,
+        recordDurationMs: record?.durationMs,
+        recordDurationSeconds: record?.track.durationSeconds,
+        entryDurationSeconds: track.durationSeconds,
+        allowEntryFallback: record == null,
+      ),
+    );
   }
 
   ({String url, String? fallbackUrl}) _selectPlaybackUrls(
@@ -1453,6 +1596,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required String? overrideStreamUrl,
     required String? fallbackStreamUrl,
     required CancelToken cancelToken,
+    DownloadedTrackRecord? knownRecord,
+    bool recordChecked = false,
   }) async {
     try {
       String urlToPlay;
@@ -1463,6 +1608,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _isPlayingOfflineTrack = false;
       if (overrideStreamUrl != null && overrideStreamUrl.isNotEmpty) {
         urlToPlay = overrideStreamUrl;
+        effectiveTrack = _applyConfirmedDuration(
+          track,
+          resolveDuration(entryDurationSeconds: track.durationSeconds),
+          keepDisplayWhenNone: true,
+        );
       } else {
         String? offlineUrl;
         try {
@@ -1475,6 +1625,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
           urlToPlay = offlineUrl;
           effectiveFallback = null;
           _isPlayingOfflineTrack = true;
+          // 音源差し替え前に必ず記録から確定尺を作る。旧記録で
+          // durationMs が無くても track.durationSeconds を使う。記録が
+          // ある曲では入口の尺へ戻さない。
+          var record = knownRecord;
+          if (record == null && !recordChecked) {
+            try {
+              record = await _offlineStore.getRecord(track.videoId);
+            } catch (_) {
+              record = null;
+            }
+          }
+          if (!ref.mounted || generation != _playbackGeneration) return;
+          effectiveTrack = _applyConfirmedDuration(
+            track,
+            resolveDuration(
+              recordDurationMs: record?.durationMs,
+              recordDurationSeconds: record?.track.durationSeconds,
+              entryDurationSeconds: track.durationSeconds,
+              allowEntryFallback: record == null,
+            ),
+          );
           // 永続モデル（queue / recentTracks）へ一時URLを混ぜず、ネイティブ通知用にのみ渡す
           String? offlineArt;
           try {
@@ -1484,24 +1655,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
           }
           if (offlineArt != null && offlineArt.isNotEmpty) {
             effectiveTrack = effectiveTrack.copyWith(artworkUrl: offlineArt);
-          }
-          // 保存時に記録した音声ストリーム自体の長さがあれば、キュー側の
-          // メタデータ秒数（スマートダウンロード候補・履歴由来など）より
-          // 優先して曲長に使う。シークバーを実ファイルと同期させるため。
-          try {
-            final record = await _offlineStore.getRecord(track.videoId);
-            final recordedMs = record?.durationMs ?? 0;
-            if (recordedMs > 0 &&
-                ref.mounted &&
-                generation == _playbackGeneration) {
-              _expectedDurationMs = recordedMs;
-              effectiveTrack = effectiveTrack.copyWith(
-                durationSeconds: (recordedMs / 1000).round(),
-              );
-              state = state.copyWith(durationMs: recordedMs);
-            }
-          } catch (_) {
-            // 記録が読めなくても従来のメタデータ秒数で再生する
           }
         } else {
           final streamInfo = await _api.resolveAudioStream(
@@ -1522,7 +1675,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
             return;
           }
           _activeStreamInfo = streamInfo;
-          effectiveTrack = _applyResolvedStreamDuration(track, streamInfo);
+          effectiveTrack = await _applyStreamDuration(
+            track,
+            streamInfo,
+            knownRecord: knownRecord,
+            recordChecked: recordChecked,
+            generation: generation,
+          );
+          if (!ref.mounted || generation != _playbackGeneration) return;
           final selected = _selectPlaybackUrls(
             streamInfo,
             explicitFallback: fallbackStreamUrl,
@@ -1989,7 +2149,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
       _activeStreamInfo = refreshed;
       _suppressBackendEvents = true;
-      final effectiveTrack = _applyResolvedStreamDuration(track, refreshed);
+      final effectiveTrack = await _applyStreamDuration(
+        track,
+        refreshed,
+        generation: generation,
+      );
+      if (!ref.mounted || generation != _playbackGeneration) return;
       final selected = _selectPlaybackUrls(
         refreshed,
         explicitFallback: _activeFallbackUrl,
@@ -2080,7 +2245,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final duration = state.durationMs;
     if (duration <= 0) return;
     final pos = _backend.currentPositionMs;
-    if (pos >= duration + _endWatchOverrunMs) {
+    // 超過型: 確定尺を超えて位置が進み続ける場合は、無音後半を待たずに
+    // 次へ進める。許容は出所で変え、確定尺が無ければ判定しない。
+    final overrunTolerance = _confirmedDuration.overrunToleranceMs;
+    if (overrunTolerance != null &&
+        pos >= _confirmedDuration.durationMs + overrunTolerance) {
       DeviceLog.write(
         'player',
         'end overrun detected status=${state.status.name} pos=$pos dur=$duration',
@@ -2098,13 +2267,29 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // ストリーミングは通信待ちと区別できないため従来どおり終わり際のみ。
     final offlineStalledMidTrack =
         _isPlayingOfflineTrack && pos > 0 && !nearEnd;
+    final confirmedOffline =
+        _isPlayingOfflineTrack && _confirmedDuration.hasDuration;
+    final seekAt = _lastUserSeekAt;
+    final sinceSeek = seekAt == null ? null : clock().difference(seekAt);
+    // 利用者シーク直後の読み込みを停止と誤認しない（内部シークは対象外）。
+    if (confirmedOffline && sinceSeek != null && sinceSeek < _userSeekGrace) {
+      _endWatchStallTicks = 0;
+      return;
+    }
     if ((nearEnd || offlineStalledMidTrack) && stalled) {
       _endWatchStallTicks++;
     } else {
       _endWatchStallTicks = 0;
     }
-    final stallThreshold = nearEnd
+    final stallThreshold =
+        confirmedOffline &&
+            sinceSeek != null &&
+            sinceSeek < _userSeekStallWindow
+        ? _seekStallSeconds
+        : nearEnd
         ? _endWatchStallSeconds
+        : confirmedOffline
+        ? _offlineConfirmedStallSeconds
         : _offlineStallSeconds;
     if (_endWatchStallTicks >= stallThreshold) {
       DeviceLog.write(
@@ -2213,7 +2398,59 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ..._recentPlayedAtMs,
       track.videoId: clock().millisecondsSinceEpoch,
     }, updated);
+    _publishRecentPriority(updated);
     return updated;
+  }
+
+  /// メタデータ補完の優先対象として最近再生の曲 ID を公開する。
+  void _publishRecentPriority(List<YtmTrack> recent) {
+    try {
+      ref.read(durationBackfillPriorityProvider.notifier).setRecentIds([
+        for (final t in recent) t.videoId,
+      ]);
+    } catch (_) {}
+  }
+
+  Map<String, ResolvedDuration> _recordDurationsById(
+    List<DownloadedTrackRecord> records,
+  ) => {
+    for (final record in records)
+      record.videoId: resolveDuration(
+        recordDurationMs: record.durationMs,
+        recordDurationSeconds: record.track.durationSeconds,
+        allowEntryFallback: false,
+      ),
+  };
+
+  /// すでに汚染された端末内最近再生と公式履歴表示の尺を、ダウンロード
+  /// 記録と照合できる曲だけ記録側の値へ上書きする（冪等）。記録と
+  /// 照合できない曲の尺は消さない。公式履歴自体は書き換えない。
+  Future<void> _cleanRecentDurationsFromRecords() async {
+    final generation = ++_recentCleanGeneration;
+    try {
+      final records = await _offlineStore.listRecords();
+      if (!ref.mounted || generation != _recentCleanGeneration) return;
+      final byId = _recordDurationsById(records);
+      final nextLocal = applyRecordDurations(state.localRecentTracks, byId);
+      final remote = _remoteHistory;
+      final nextRemote = remote == null
+          ? null
+          : applyRecordDurations(remote, byId);
+      final localChanged = !trackListsEqual(nextLocal, state.localRecentTracks);
+      final remoteChanged =
+          remote != null && !trackListsEqual(nextRemote!, remote);
+      if (!localChanged && !remoteChanged) return;
+      if (remoteChanged) _remoteHistory = nextRemote;
+      state = state.copyWith(
+        localRecentTracks: nextLocal,
+        recentTracks: _mergedRecent(nextLocal),
+      );
+      if (localChanged) {
+        unawaited(_saveRecentTracks());
+      }
+    } catch (_) {
+      // 記録が読めない環境では表示を保つ
+    }
   }
 
   List<YtmTrack> _mergedRecent(List<YtmTrack> local) => mergeRecentTracks(
@@ -2309,6 +2546,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           ? null
           : startedAt.millisecondsSinceEpoch;
       _applyMergedRecent();
+      unawaited(_cleanRecentDurationsFromRecords());
       if (result != null) {
         DeviceLog.write(
           'history',

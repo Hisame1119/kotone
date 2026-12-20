@@ -3,17 +3,11 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/offline_media_store.dart';
 import '../../domain/download_models.dart';
 import '../controllers/download_controller.dart';
 
-final offlineMediaStoreProvider = Provider<OfflineMediaStore>((ref) {
-  final store = createOfflineMediaStore();
-  ref.onDispose(() {
-    store.dispose();
-  });
-  return store;
-});
+export '../../data/offline_media_store_provider.dart'
+    show offlineMediaStoreProvider;
 
 final downloadBytesFetcherProvider = Provider<DownloadBytesFetcher>((ref) {
   final dio = Dio(

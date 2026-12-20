@@ -87,18 +87,21 @@ class DownloadedTrackRecord {
   int get totalSizeBytes => audioSizeBytes + artworkSizeBytes;
 
   DownloadedTrackRecord copyWith({
+    YtmTrack? track,
     bool? hasLyrics,
     int? artworkSizeBytes,
     String? artworkMimeType,
+    int? durationMs,
+    bool clearDurationMs = false,
   }) {
     return DownloadedTrackRecord(
-      track: track,
+      track: track ?? this.track,
       mimeType: mimeType,
       audioSizeBytes: audioSizeBytes,
       artworkSizeBytes: artworkSizeBytes ?? this.artworkSizeBytes,
       artworkMimeType: artworkMimeType ?? this.artworkMimeType,
       hasLyrics: hasLyrics ?? this.hasLyrics,
-      durationMs: durationMs,
+      durationMs: clearDurationMs ? null : (durationMs ?? this.durationMs),
       downloadedAt: downloadedAt,
     );
   }
