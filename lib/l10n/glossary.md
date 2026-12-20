@@ -1843,3 +1843,21 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | downloadsQueueSmartSummary | th | การดาวน์โหลดอัจฉริยะ |
 | downloadsQueueSmartSummary | vi | Tải xuống thông minh |
 | downloadsQueueSmartSummary | tr | Akıllı indirmeler |
+| menuOpen | ja | 開く |
+| menuOpen | en | Open |
+| menuOpen | ko | 열기 |
+| menuOpen | zh | 打开 |
+| menuOpen | zh_Hant | 開啟 |
+| menuOpen | ar | فتح |
+| menuOpen | es | Abrir |
+| menuOpen | pt | Abrir |
+| menuOpen | fr | Ouvrir |
+| menuOpen | de | Öffnen |
+| menuOpen | it | Apri |
+| menuOpen | ru | Открыть |
+| menuOpen | uk | Відкрити |
+| menuOpen | hi | खोलें |
+| menuOpen | id | Buka |
+| menuOpen | th | เปิด |
+| menuOpen | vi | Mở |
+| menuOpen | tr | Aç |

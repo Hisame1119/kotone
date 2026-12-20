@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "शामिल अनुवाद: उपलब्ध है ({languages})",
   "playerLyricsConfidence": "मिलान विश्वास: {confidence}",
   "playerLyricsAttemptedProviders": "आज़माए गए स्रोत: {providers}",
+  "menuOpen": "खोलें",
   "menuPlayNext": "अगला चलाएं",
   "menuAddToQueue": "कतार में जोड़ें",
   "menuAddToPlaylist": "प्लेलिस्ट में सेव करें",

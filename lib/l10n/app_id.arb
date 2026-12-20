@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Terjemahan tertanam: tersedia ({languages})",
   "playerLyricsConfidence": "Tingkat kecocokan: {confidence}",
   "playerLyricsAttemptedProviders": "Penyedia yang dicoba: {providers}",
+  "menuOpen": "Buka",
   "menuPlayNext": "Putar berikutnya",
   "menuAddToQueue": "Tambahkan ke antrean",
   "menuAddToPlaylist": "Simpan ke playlist",

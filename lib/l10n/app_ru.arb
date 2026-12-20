@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Встроенный перевод: доступен ({languages})",
   "playerLyricsConfidence": "Степень совпадения: {confidence}",
   "playerLyricsAttemptedProviders": "Опробованные источники: {providers}",
+  "menuOpen": "Открыть",
   "menuPlayNext": "Воспроизвести далее",
   "menuAddToQueue": "Добавить в очередь",
   "menuAddToPlaylist": "Сохранить в плейлист",

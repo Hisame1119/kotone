@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Gömülü çeviri: mevcut ({languages})",
   "playerLyricsConfidence": "Eşleşme güveni: {confidence}",
   "playerLyricsAttemptedProviders": "Denenen sağlayıcılar: {providers}",
+  "menuOpen": "Aç",
   "menuPlayNext": "Sırada çal",
   "menuAddToQueue": "Sıraya ekle",
   "menuAddToPlaylist": "Çalma listesine kaydet",

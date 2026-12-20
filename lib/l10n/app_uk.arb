@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Вбудований переклад: доступний ({languages})",
   "playerLyricsConfidence": "Ступінь збігу: {confidence}",
   "playerLyricsAttemptedProviders": "Перевірені джерела: {providers}",
+  "menuOpen": "Відкрити",
   "menuPlayNext": "Відтворити наступною",
   "menuAddToQueue": "Додати до черги",
   "menuAddToPlaylist": "Додати до плейлиста",
