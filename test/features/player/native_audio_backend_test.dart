@@ -37,21 +37,30 @@ void main() {
     );
   });
 
-  test('buildNativeAudioSource preserves local asset and file URIs without remote headers', () {
-    final assetSource = buildNativeAudioSource(
-      'asset:///assets/audio/demo.mp3',
-    );
-    expect(assetSource, isA<UriAudioSource>());
-    expect(assetSource.headers, isNull);
-    if (assetSource is ProgressiveAudioSource) {
-      expect(assetSource.options, isNull);
-    }
+  test(
+    'buildNativeAudioSource preserves local asset URIs without remote headers',
+    () {
+      final assetSource = buildNativeAudioSource(
+        'asset:///assets/audio/demo.mp3',
+      );
+      expect(assetSource, isA<UriAudioSource>());
+      expect(assetSource.headers, isNull);
+      if (assetSource is ProgressiveAudioSource) {
+        expect(assetSource.options, isNull);
+      }
+    },
+  );
 
+  test('buildNativeAudioSource enables Darwin precise timing for downloaded local files', () {
+    // ダウンロード済み曲（断片化 MP4 を保存した .m4a）でも、シークバーが
+    // 実音声の長さと同期するようストリーミングと同じ precise timing を付ける。
     final fileSource = buildNativeAudioSource('file:///tmp/demo.m4a');
-    expect(fileSource, isA<UriAudioSource>());
+    expect(fileSource, isA<ProgressiveAudioSource>());
     expect(fileSource.headers, isNull);
-    if (fileSource is ProgressiveAudioSource) {
-      expect(fileSource.options, isNull);
-    }
+    final progressive = fileSource as ProgressiveAudioSource;
+    expect(
+      progressive.options?.darwinAssetOptions?.preferPreciseDurationAndTiming,
+      isTrue,
+    );
   });
 }

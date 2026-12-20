@@ -2185,11 +2185,13 @@ class DownloadController extends Notifier<DownloadsState> {
           : null;
       if (held != null) _heldLyrics.remove(id);
 
-      final resolvedDurationSec =
-          (track.durationSeconds != null && track.durationSeconds! > 0)
-          ? track.durationSeconds
-          : (stream.effectiveDurationMs > 0
-                ? (stream.effectiveDurationMs / 1000).round()
+      // 保存する音声ストリーム自体の長さを優先する。一覧・履歴・スマート
+      // ダウンロード候補のメタデータ秒数は実ファイルとずれることがあり、
+      // それを記録するとオフライン再生のシークバーが曲長と同期しない。
+      final resolvedDurationSec = stream.effectiveDurationMs > 0
+          ? (stream.effectiveDurationMs / 1000).round()
+          : ((track.durationSeconds != null && track.durationSeconds! > 0)
+                ? track.durationSeconds
                 : null);
       final savedTrack = track.copyWith(durationSeconds: resolvedDurationSec);
       final existing = state.items[id];
@@ -2201,6 +2203,9 @@ class DownloadController extends Notifier<DownloadsState> {
             artworkBytes?.length ?? existing?.artworkSizeBytes ?? 0,
         artworkMimeType: artworkMime ?? existing?.artworkMimeType,
         hasLyrics: lyricsOutcome != null || (existing?.hasLyrics ?? false),
+        durationMs: stream.effectiveDurationMs > 0
+            ? stream.effectiveDurationMs
+            : existing?.durationMs,
         downloadedAt: DateTime.now().toUtc(),
       );
 
