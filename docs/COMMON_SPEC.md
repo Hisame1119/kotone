@@ -1,0 +1,194 @@
+# 共通仕様（COMMON_SPEC）
+
+実装前に読んで守る規約。`main` の実コードを正とし、ここと食い違えばコードを確認してこのファイルを直す。毎回このファイルを上書き更新する（日付付きの写しは作らない。経緯は Git・`docs/plans/`・`docs/reports/`）。
+
+- 基準: `main` `3815a07`（2026-12-21）
+- 製品全体の設計・歌詞仕様の詳細: `docs/SPEC.md`
+- 作業ルール（計画・監査・報告・コミット名義）: グローバルルールと `docs/HANDOFF.md`
+
+---
+
+## 0. 着工前チェック（監査で毎回差し戻される点）
+
+1. 下記「4. 再利用すべき共通部品」に同じ役割の部品があれば使う。新しく作らない。
+2. 寸法を変えるときは、その寸法を前提にした**見積もり値・釣り合い余白・位置の定数**と、テストの `expect` で比べる値を同じ変更で直す（「5. 同時更新が必要なファイル群」）。
+3. 文言は ARB に足す。18 ロケールすべてに入れ、用語集に従う（「1.3 多言語」）。日本語の直書きは `test/l10n/hardcoded_japanese_test.dart` で落ちる。
+4. 永続化・ダウンロード・再生の状態に触るときは「2. 正本」「3. 不変条件」の該当行を読み、順序と競合の規則を守る。
+5. 狭幅 360pt・RTL（ar）・文字拡大 1.3・横長レイアウト（915×412 など）でオーバーフローしないことを確認する。既存の一式テストがある（`test/l10n/locale_final_acceptance_test.dart`、`test/l10n/rtl_layout_test.dart`、`test/app/ytm_app_shell_widget_test.dart` の `Landscape layout phase 3`）。
+6. 完了の条件は `pwsh ~/Developments/.ai/scripts/ai-verify.ps1` の全通過（`.agents/verify.json`: `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze` → `flutter test`）と、受け入れ基準ごとの証拠。
+
+---
+
+## 1. UI/UX 共通仕様
+
+### 1.1 タップ領域・当たり判定
+
+- タップ領域は 44×44pt 以上。定数と部品は `lib/app/tap_target.dart` だけを使う。
+  - `kMinTapTarget`（44）、`kMinTapTargetConstraints`（`IconButton` の `constraints` 用）。
+  - `MinTapTarget`: 見た目の子をそのまま中央に置き、外側 44 でタップを受ける。`semanticLabel` を渡すと読み上げを外側にまとめ、内側の読み上げは除外する。
+- **見た目は変えず、タップ領域だけ広げる。** 背景のあるボタン（ピル・円）は、見た目の部品を `IgnorePointer` で下に敷き、44 のボタンを重ねる（例: `full_screen_player_screen.dart` の `_BottomActionIcon` はピル 46×36＋タップ 46×44、`sheet_route.dart` の `SheetCircleButton` は円 34＋タップ 44）。
+- 40・34・36 などの固定寸法でタップ領域を書かない。`MaterialTapTargetSize.shrinkWrap` を使う場合は `minimumSize` を `kMinTapTarget` にする。
+- 隣接ボタンはタップ領域を重ねない。誤操作の影響が大きい対（歌詞ヘッダーの高評価・低評価）は中心間距離 44 以上で隣接させる。
+- 文字列の一部がリンクの行（`TextSpan` の一部を押す）は、行の高さを変えずに当たり判定を重ねる。再生中画面のアーティスト・アルバム行は `lib/features/player/presentation/widgets/track_artist_album_line.dart`:
+  - 断片は `buildTrackArtistAlbumSegments` で 1 か所から作り、表示 `TrackArtistAlbumLine` と当たり判定 `TrackArtistAlbumHitLayer` で共有する。
+  - 当たり判定はタイトル列に `Stack`＋`Positioned.fill` で重ね、描画と同じスタイル・`textScaler`・`textAlign`・文字方向・幅の `TextPainter` で各名前の範囲を求め、高さ 44 の箱を行の下端にそろえて置く。
+  - 表示側の `Text.rich` は読み上げ除外・`TapGestureRecognizer` なし。名前が 1 つも無い行だけ表示側が読み上げを持つ。
+- スクロールでタブバーを折りたたむのは仕様（`lib/app/nav_bar_scroll_tracker.dart` の `NavBarScrollTracker`）。折りたたみ中は元のタブ位置にミニプレイヤーが広がる。
+- リスト末尾の余白は `PlayerArtworkLayout.floatingBottomInset(isMainTabRoute:, hasTrack:)`＋`MediaQuery.paddingOf(context).bottom`（`player_overlay_provider.dart`）。スクロール途中に行がミニプレイヤー・タブの下へ潜るのは仕様。
+
+### 1.2 アクセシビリティ
+
+- アイコンだけのボタンには読み上げ名を付ける。`IconButton.tooltip` だけでは iOS の読み上げ名が空になった実績がある（build188 のダウンロードボタン）ため、主要操作は `Semantics(label:, button: true)` を明示し、内側は `excludeSemantics: true` で二重にしない。
+  - 再生／一時停止: `Key('player_play_pause_semantics')`、ラベルは `commonPlay`／`commonPause`／読み込み中 `menuLoading`。
+  - ダウンロード: `Key('player_download_semantics')`、ラベルはツールチップと同じ文言（状態・待機順序を含む）。
+- 選択状態のあるチップは `MinTapTarget(selected:)` で選択状態を読み上げに出す。
+- 設定シートのヘッダー（`SheetHeaderBar`）は、先頭側に戻る（`SheetCircleButton` 塗りあり）、下位ページの末尾側に閉じる（`filled: false`、シート全体を閉じる）。配置は変えない。両端の置き位置は見た目の円の端が 12 になる 7（`_edgeInset`）。
+- 破壊的操作（ログアウト・削除）は確認ダイアログを挟む（`account_sheet.dart` の `_confirmSignOut`、`destructive: true`）。
+- 再生時間 `mm:ss`、シークバー、再生操作の並びは RTL でも反転しない（`Directionality(textDirection: TextDirection.ltr)` で固定）。
+
+### 1.3 多言語（i18n）
+
+- ロケールは 18: ja（テンプレート `lib/l10n/app_ja.arb`）、en、ko、zh、zh_Hant、ar、es、pt、fr、de、it、ru、uk、hi、id、th、vi、tr。生成は `l10n.yaml`（出力 `lib/l10n/generated/`、クラス `AppLocalizations`）。
+- 表示言語の選択肢は `AppLocaleOption`（`app_locale_provider.dart`、system＋18）。iOS の宣言は `ios/Runner/Info.plist` の `CFBundleLocalizations`。
+- 新規キーの必須手順:
+  1. `app_ja.arb` にキーと `@キー` メタデータ（表示画面・品詞・プレースホルダの意味）を足す。
+  2. 残り 17 ロケールすべてに同じキーを足す。空文字・未翻訳を残さない。
+  3. 英語と同じ値にする場合は、`test/l10n/arb_consistency_test.dart` の許可リスト（ロケールとキーの組）に理由付きで足す。
+  4. 定訳が新しく決まったら `lib/l10n/glossary.md` に追記し、スポットチェック表の対象なら表も更新する。
+  5. `flutter gen-l10n`（または `flutter pub get` 時の生成）後に `test/l10n/` 一式を通す。
+- `test/l10n/arb_consistency_test.dart` が強制すること: ロケール集合の一致（ARB・生成物・enum）、キー集合の完全一致、ICU 構文・プレースホルダ名と型・複数形カテゴリの整合、英語同一値は許可リストのみ、非ラテン文字ロケールの文字体系、用語集スポットチェック。
+- 用語統一: `lib/l10n/glossary.md`（核用語、訳さない固有名詞、文体方針、数字・表記）。ラベルは名詞、ボタンは動詞。感嘆符なし。数を含む文は ICU 複数形。
+- 表示言語は、歌詞の対訳言語・ローマ字設定・YouTube Music への検索クエリ・InnerTube のリクエスト言語を変えない。ムード名・ジャンル名は表示ラベルだけ訳し、クエリ文字列は固定。
+- エラー文言は `AppMessage`／`AppMessageKind`（`lib/core/app_message.dart`）で種別として持ち、表示時に `app_message_l10n.dart` で翻訳する。例外文字列を直接表示しない。
+- 件数・日付・時刻はロケール整形（`lib/l10n/locale_format.dart`）。再生時間・容量単位・ビットレート・バージョン番号はラテン数字のまま。
+
+### 1.4 描画制約・アセット
+
+- 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。
+- 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。
+- 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。
+- ダウンロードページの 3 リストの絵は同梱アセット固定（`download_models.dart` の定数、`pubspec.yaml` に個別登録）:
+  - 最近再生した曲: `recentlyPlayedArtworkAsset` = `assets/downloads/recently_played.png`
+  - ダウンロードミックス: `downloadMixArtworkAsset` = `assets/downloads/download_mix.png`
+  - ダウンロードした曲: `downloadedSongsArtworkAsset` = `assets/downloads/downloaded_songs.png`
+- まとまりの絵の解決は `DownloadsState.collectionArtworkUrlFor` だけを通す。上の 3 リストは同梱アセットを最優先し、代表曲のジャケットへ戻さない（行・グリッド・ヘッダー・メニューで同じ）。新しいアセットは `pubspec.yaml` へ個別に登録する。
+
+---
+
+## 2. データ管理・永続化・正本
+
+### 2.1 正本と解決順
+
+| データ | 正本 | 解決・規則 |
+|---|---|---|
+| ダウンロード曲の尺 | ダウンロード記録 `DownloadedTrackRecord.durationMs`（保存時のストリーム尺） | `resolveDuration`（`lib/features/player/domain/duration_resolution.dart`）: ストリーム尺 ＞ 記録 ms ＞ 記録の `track.durationSeconds` ＞ 入口の秒数。記録がある曲では入口へ戻さない（`allowEntryFallback: false`）。どれも無ければ尺なし（推測しない） |
+| 確定尺の反映 | `ResolvedDuration`（ms＋出所） | 報告尺の照合基準（`PlayerController._expectedDurationMs`）・表示・バックエンドへ渡す曲・キュー・シャッフル副本・最近再生を同じ値から作る（`applyResolvedDuration`）。掃除は `applyRecordDurations`（記録と照合できる曲だけ上書き、照合できない曲の尺は消さない） |
+| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
+| 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
+| 歌詞のタイミング補正 | `LyricsOffsetStore`（キー `lyrics_offset_ms::<videoId>`） | 曲ごと。同期評価は `playbackPosMs + offsetMs` |
+| ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
+| ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
+| 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`） | SharedPreferences やログへ出さない |
+| 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
+| YouTube Music 再生履歴 | サーバー（`fetchPlaybackHistory`） | 公式履歴は書き換えない。表示上の尺だけ記録で補正する |
+
+### 2.2 永続化順序・原子的更新・汚染防止
+
+- `OfflineMediaStore` の書き込みは直列化する（IO・Web とも `PrioritizedSerialQueue`、`offline_media_store.dart`）。音声保存・削除・インデックス更新は高優先、画像保存（`saveImage`）だけ低優先。同一優先度内は投入順。**画像保存と同じキーの削除が逆順に実行され得る**ので、画像を保存したら保存後に有効性を再確認し、無効なら削除する（`_fetchCollectionImages` の形）。
+- `saveTrack` は一時ファイルへ書いてから置き換える。歌詞・ジャケットを渡さない保存では既存を保持する（null で上書きして消さない）。明示的に消すのは `deleteTrack`／`clearAll` だけ。
+- 記録の部分更新は照合つきの原子的更新を使う（例: `updateRecordDuration` は保存日時と現在の尺が一致した時だけ書き、適用／破棄を返す）。コントローラの状態は適用が返った時だけ更新する。
+- ダウンロードコントローラの記録の変更は `_withRecordLock`（`_recordChain`）で直列化する。中で鍵を取る公開関数を呼ばない（待ち合わせで止まる）。
+- SharedPreferences への書き込みは `_persistChain` に投入順で積む。単曲の印（standalone）→ 待機キューの順に投入する。読み込み完了前の要求は dirty フラグで保留し、読み込み後に同じ順で書く。
+- 保存時の尺はストリーム尺、無ければ既存記録の確定尺。入口（一覧・履歴・スマート候補）の秒数を記録へ正本化しない。
+- 診断ログ `DeviceLog.write`（`lib/core/diagnostics/device_log.dart`）に曲名・videoId・URL・Cookie を出さない（経路名・状態・件数・時間だけ）。
+
+---
+
+## 3. コアロジックの不変条件
+
+### 3.1 再生
+
+- 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。`queue` を渡さなければ単曲＋自動再生（`_buildInitialQueue` が `[track]`、続きは `_fetchAutoplay`）、渡せばそのリストをキューにする（プレイリスト・アルバムの全体再生）。曲行は `YtmTrackTile` の `queueContext` で切り替える。
+- 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
+- 主音源の読み込みに失敗したら `fallbackUrl` で読み直す（`_selectPlaybackUrls`、`loadNativeAudioSourceWithFallback`）。フォールバック時のログは実際に読み込んだ音源の種別で出す。
+- 一時 URL（ダウンロード音源のファイル URL・オフラインのジャケット URL）をキュー・最近再生などの永続モデルへ混ぜない。
+- 終了見張り（`_checkEndWatch`）: 確定尺を超えて位置が進み続けたら次へ（許容は出所で 700／1500ms、`ResolvedDuration.overrunToleranceMs`）。オフラインで位置が止まり続けたら次へ（利用者シーク後は猶予 1 秒）。内部シークには猶予を付けない。
+- YouTube Music 再生履歴への記録: 音が出始めた時点で 1 再生 1 回、ログイン中かつ記録設定オンのときだけ。ダウンロード音源の流用再生は `onlineCheckerProvider`（`lib/core/network/online_status.dart`、IO は `music.youtube.com` の名前解決 3 秒、Web は `navigator.onLine`）でオンラインを確認できた時だけ記録し、オフライン分を後から送らない。失敗しても再生に影響させない。
+- iOS ローカルファイル再生の `preferPreciseDurationAndTiming` は `resolvePreciseTiming`（`native_audio_backend.dart`）で決める（下記「保留・一時切替」）。
+
+### 3.2 ダウンロード
+
+- 音声の同時実行は 1（`DownloadController._maxConcurrent`）。歌詞は別枠で 1 件ずつ（`_pumpLyricsQueue`）。
+- 優先順位は `DownloadPriority`（`rank` が小さいほど先）: `singleManual`（単曲手動）＞ `manual`（まとまり手動）＞ `smart`。同じ優先度内は投入・昇格の連番 `sequence` 順。再試行待ち同士は再開時刻順。
+- 昇格・投入の遷移（`downloadTrack` 等）:
+  - 待機中の低い優先度は昇格する（単曲手動の昇格では連番を取り直す）。高い優先度を下げない。
+  - 実行中の同曲は再起動せず、優先度だけ上げる。
+  - 失敗した曲の再投入は新しいタスク（進捗・局面・受信完了フラグを戻す）。
+  - 保存済みの曲はタスクを作らず、単曲の印だけ付ける。
+- 割り込み（`_interruptSmartForSingleManual`）: 単曲手動の投入時、実行中がスマートで音声受信完了前（`audioReceived == false`）なら待機へ戻す。進捗は 0、歌詞は破棄して世代を進め、失敗・再試行回数に数えない。旧実行の終了を待つ間はポンプを止め（`_interruptWaiters`）、戻したスマートを先に再起動させない。受信完了後（ジャケット待ち・保存中）と実行中の手動には割り込まない。
+- 受信完了フラグ `audioReceived` は実行開始時に必ず落とす。
+- 期限（`download_controller.dart` 先頭の定数）: ストリーム解決 30 秒、音声受信の無進捗 20 秒（受信バイト数が増えない時間、開始から数える）、受信全体 15 分。期限切れは失敗として枠を解放する。保存局面には失敗期限を付けず、60 秒超で診断ログだけ残し、完了まで枠を持つ。ジャケットは猶予 1.5 秒・期限 15 秒で、間に合わなければ無しで保存する。
+- スマートの自動再試行: 最大 3 回、間隔 1／5／15 分（`downloadSmartRetryDelays`）。再試行待ちは待機の一種で、`retryAt`・`retryCount` を永続化し、起床タイマーは最も近い再開時刻へ 1 つだけ（`_rescheduleRetryWakeTimer`）。上限後は失敗として残し、永続化しない。手動の失敗は自動再試行しない。手動昇格では再開時刻と回数を戻して即時対象にする。
+- 所有判定（まとまり削除・スマート整理・上限追い出し）は、単曲の印 `standaloneTrackIds` と予約 `standaloneReservationIds` の両方を見て、削除の直前に再判定する。削除実行中の曲（`_deletingIds`）は削除完了まで起動しない。
+- 待機キューの永続化形式は `{track, priority, sequence, retryAt?, retryCount?}`。旧形式の `manual` は、単曲の印があれば単曲手動、無ければまとまり手動として復元する。形式を足す時は旧形式の読み込みを壊さない。
+- コレクション画像の取得（並行 4、`_imageFetchParallelism`）は、手動（単曲・まとまり）が待機・実行中の間は新規開始を止め、手動キューが空になったら再開する（`_resumeDeferredCollectionImages`）。単曲自身のジャケット取得は止めない。
+- 旧記録の尺の補完（`_backfillRecordDurations`）は、オンラインの時だけ、1 回 20 曲・並行 2、最近再生・ピンを優先する（`durationBackfillPriorityProvider`）。
+- ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+
+---
+
+## 4. 再利用すべき共通部品・共通経路
+
+| 用途 | 使うもの |
+|---|---|
+| タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
+| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない |
+| ガラス表現 | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐） |
+| 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
+| レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
+| 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
+| タブバーの折りたたみ | `NavBarScrollTracker` |
+| 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| 再生中の…メニュー | `showPlayerMoreSheet`（`player_more_sheet.dart`） |
+| まとまりのメニュー | `showLibraryCollectionMenu`／`showYtmItemMenu`（`library_collection_menu.dart`） |
+| アーティスト・アルバムへ移動 | `goToTrackArtist`／`goToTrackAlbum`（`ytm_track_navigation.dart`） |
+| プレイリストへ追加 | `showAddToPlaylistSheet`（`ytm_playlist_actions.dart`） |
+| 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
+| 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
+| 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
+| ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
+| オンライン判定 | `onlineCheckerProvider` |
+| エラー | `AppMessage`／`AppMessageException` |
+| 診断ログ | `DeviceLog.write` |
+
+---
+
+## 5. 同時更新が必要なファイル群
+
+| 変更 | 同じ変更で直すもの |
+|---|---|
+| 再生中画面のボタン・列の寸法 | `PlayerArtworkLayout.wideMetrics` の見積もり（`actionBarHeight`、`titleHeight`、各間隔）、タイトル行の `rightButtonsWidth`、縦画面の `_MobileQueueGeometry`（`full_screen_player_screen.dart` 先頭、高さ 700 未満は `isCompactHeight`）、`test/app/ytm_app_shell_widget_test.dart` の寸法・横長テスト |
+| ボタン列の高さを 44 にした分 | 前後の間隔を同じ量だけ詰めて見た目の間隔を保つ（現行: 横長 `titleGap`／`actionGap` 通常 6・コンパクト 0、縦画面 8／4） |
+| 設定ヘッダーのボタン寸法 | `SheetHeaderBar._edgeInset`、`settings_account_integration_test.dart` で位置を比べる `expect` の値 |
+| 文字リンクの上に当たり判定を重ねる | テストは `tapOnText` で文字を押せなくなる。当たり判定（`Semantics(link)`）を押す形にする（例: `_tapArtistAlbumLink`） |
+| 新しい文言 | 18 ロケールの ARB、`glossary.md`（定訳）、必要なら `arb_consistency_test.dart` の許可リスト |
+| 新しいロケール | ARB、`AppLocaleOption`、`Info.plist` の `CFBundleLocalizations`、`glossary.md` の言語節、狭幅・RTL の一式テスト |
+| 新しい同梱アセット | `pubspec.yaml` の `assets:`、参照定数（`download_models.dart` 等） |
+| 新しいシェーダー | `pubspec.yaml` の `shaders:`、省電力時の停止 |
+| ダウンロードの永続化形式 | 旧形式の読み込み（`_loadSavedRecords` 周辺）、復元テスト |
+| 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
+| 新しい設定キーをバックアップ対象にする | `SettingsBackupService.allowedKeys` と値の検証 |
+| ストアの API | IO（`offline_media_store_io.dart`）・Web（`offline_media_store_web.dart`）・インメモリの 3 系統 |
+
+### 必須検証
+
+- `pwsh ~/Developments/.ai/scripts/ai-verify.ps1`（format → analyze → test。証跡は `docs/verifications/`、Git 管理外）
+- UI 変更は、上記の狭幅・RTL・文字拡大・横長の既存テストが通ること。実機での寸法・見た目は報告書に未確認として残し、main のビルドで確認する。
+
+---
+
+## 現行の保留・一時切替
+
+- `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
+- `KOTONE_BUILD_CHANNEL`（`update_models.dart`）: タグビルドだけ `stable` を埋め込む。main・手動ビルドは不明扱い。
+- 段階D（ホーム全リスト・最近再生の単曲再生統一）は保留中で未実装。再開の指示があるまで、ホームのリストから再生する挙動を変えない。
