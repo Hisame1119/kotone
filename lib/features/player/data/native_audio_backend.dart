@@ -11,6 +11,66 @@ import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
 
+/// iOS のローカルファイル再生だけに効く検証用切り替え（段階A2）。
+///
+/// 既定値は現行どおり有効。実機で有無を比べる検証用ビルドだけ
+/// `--dart-define=KOTONE_IOS_LOCAL_PRECISE_TIMING=false` で無効化する。
+/// 利用者向け設定にはせず、実機判断の後にこの切り替え自体を撤去する。
+const bool iosLocalPreciseTimingEnabled = bool.fromEnvironment(
+  'KOTONE_IOS_LOCAL_PRECISE_TIMING',
+  defaultValue: true,
+);
+
+/// [DarwinAssetOptions.preferPreciseDurationAndTiming] の値を決める。
+///
+/// 検証用切り替えが効くのは iOS のローカルファイル再生だけ。HTTP
+/// ストリーミングと Android（を含む iOS 以外）の経路は、切り替えの値に
+/// かかわらず現行どおり有効のままにする。
+@visibleForTesting
+bool resolvePreciseTiming({
+  required bool isLocalFile,
+  required TargetPlatform platform,
+  bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+}) {
+  if (isLocalFile && platform == TargetPlatform.iOS) {
+    return iosLocalPreciseTiming;
+  }
+  return true;
+}
+
+bool _isManifestUri(Uri uri) {
+  final lowerPath = uri.path.toLowerCase();
+  final lowerFrag = uri.fragment.toLowerCase();
+  return lowerPath.endsWith('.m3u8') ||
+      lowerFrag.endsWith('.m3u8') ||
+      lowerPath.endsWith('.mpd') ||
+      lowerFrag.endsWith('.mpd');
+}
+
+/// 診断ログ用の音源種別と precise timing の有無（URL 自体は出さない）。
+///
+/// 例: `kind=local precise=false` / `kind=http precise=true` /
+/// `kind=manifest precise=na`。実機 A/B で、どちらの側のビルドで
+/// 報告尺・照合結果が出たかをログから判別するために使う。
+@visibleForTesting
+String describeNativeAudioSourceForLog(
+  String url, {
+  TargetPlatform? platform,
+  bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+}) {
+  final uri = Uri.parse(url);
+  final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
+  final isLocalFile = uri.scheme == 'file';
+  if (_isManifestUri(uri)) return 'kind=manifest precise=na';
+  if (!isHttp && !isLocalFile) return 'kind=other precise=na';
+  final precise = resolvePreciseTiming(
+    isLocalFile: isLocalFile,
+    platform: platform ?? defaultTargetPlatform,
+    iosLocalPreciseTiming: iosLocalPreciseTiming,
+  );
+  return 'kind=${isLocalFile ? 'local' : 'http'} precise=$precise';
+}
+
 /// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
 ///
 /// Direct HTTP(S) MP4/AAC ストリームとダウンロード済みローカルファイルは、
@@ -18,30 +78,32 @@ import 'audio_backend.dart';
 /// [DarwinAssetOptions.preferPreciseDurationAndTiming] 付き [ProgressiveAudioSource] を使用する。
 /// ローカルファイル（断片化 MP4 をそのまま保存したもの）でこれが無いと、
 /// コンテナの長さ情報が実音声より長く報告され、シークバーが曲の長さと
-/// 同期しないまま実音声だけ先に終わって止まることがある。
+/// 同期しないまま実音声だけ先に終わって止まることがある。一方で有効な
+/// 場合に無音後半まで位置が進む形も観測されているため、iOS ローカル
+/// ファイルだけ検証用切り替え（[iosLocalPreciseTimingEnabled]）で
+/// 有無を比べられるようにしている。既定は現行どおり有効。
 @visibleForTesting
 UriAudioSource buildNativeAudioSource(
   String url, {
   Map<String, String> headers = const {},
+  TargetPlatform? platform,
+  bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
 }) {
   final uri = Uri.parse(url);
   final effectiveHeaders = headers.isEmpty ? null : headers;
   final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
   final isLocalFile = uri.scheme == 'file';
-  final lowerPath = uri.path.toLowerCase();
-  final lowerFrag = uri.fragment.toLowerCase();
-  final isManifest =
-      lowerPath.endsWith('.m3u8') ||
-      lowerFrag.endsWith('.m3u8') ||
-      lowerPath.endsWith('.mpd') ||
-      lowerFrag.endsWith('.mpd');
-  if ((isHttp || isLocalFile) && !isManifest) {
+  if ((isHttp || isLocalFile) && !_isManifestUri(uri)) {
     return ProgressiveAudioSource(
       uri,
       headers: effectiveHeaders,
-      options: const ProgressiveAudioSourceOptions(
+      options: ProgressiveAudioSourceOptions(
         darwinAssetOptions: DarwinAssetOptions(
-          preferPreciseDurationAndTiming: true,
+          preferPreciseDurationAndTiming: resolvePreciseTiming(
+            isLocalFile: isLocalFile,
+            platform: platform ?? defaultTargetPlatform,
+            iosLocalPreciseTiming: iosLocalPreciseTiming,
+          ),
         ),
       ),
     );
@@ -335,7 +397,8 @@ class NativeAudioBackend implements AudioBackend {
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
-            'reconciled=$_durationMs playing=${handler.player.playing} '
+            'reconciled=$_durationMs ${describeNativeAudioSourceForLog(url)} '
+            'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
       if (!_stateController.isClosed) {
@@ -404,7 +467,9 @@ class NativeAudioBackend implements AudioBackend {
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
-            'reconciled=$_durationMs playing=${handler.player.playing} '
+            'reconciled=$_durationMs '
+            '${describeNativeAudioSourceForLog(fallbackUrl)} '
+            'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
       if (!_stateController.isClosed) {

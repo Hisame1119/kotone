@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
@@ -62,5 +63,121 @@ void main() {
       progressive.options?.darwinAssetOptions?.preferPreciseDurationAndTiming,
       isTrue,
     );
+  });
+
+  group('precise timing 検証用切り替え（段階A2）', () {
+    bool? preciseOf(UriAudioSource source) => (source as ProgressiveAudioSource)
+        .options
+        ?.darwinAssetOptions
+        ?.preferPreciseDurationAndTiming;
+
+    test('既定値は現行どおり有効', () {
+      // ビルド時定義を渡さない通常ビルド・テストでは現行維持になる。
+      expect(iosLocalPreciseTimingEnabled, isTrue);
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'file:///tmp/demo.m4a',
+            platform: TargetPlatform.iOS,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('切り替えは iOS のローカルファイル再生だけに効く', () {
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'file:///tmp/demo.m4a',
+            platform: TargetPlatform.iOS,
+            iosLocalPreciseTiming: false,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'file:///tmp/demo.m4a',
+            platform: TargetPlatform.iOS,
+            iosLocalPreciseTiming: true,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('HTTP ストリーミングは切り替えの影響を受けない', () {
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=140',
+              platform: platform,
+              iosLocalPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+      }
+    });
+
+    test('Android のローカルファイルは切り替えの影響を受けない', () {
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'file:///tmp/demo.m4a',
+            platform: TargetPlatform.android,
+            iosLocalPreciseTiming: false,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test('マニフェストは切り替えにかかわらず従来経路のまま', () {
+      final source = buildNativeAudioSource(
+        'https://example.com/playlist/index.m3u8',
+        platform: TargetPlatform.iOS,
+        iosLocalPreciseTiming: false,
+      );
+      expect(source, isA<HlsAudioSource>());
+    });
+
+    test('診断ログ用の種別表示は URL を含まず種別と有無だけを出す', () {
+      expect(
+        describeNativeAudioSourceForLog(
+          'file:///tmp/private-name.m4a',
+          platform: TargetPlatform.iOS,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=local precise=false',
+      );
+      expect(
+        describeNativeAudioSourceForLog(
+          'https://example.com/videoplayback?token=dummy',
+          platform: TargetPlatform.iOS,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=http precise=true',
+      );
+      expect(
+        describeNativeAudioSourceForLog(
+          'file:///tmp/demo.m4a',
+          platform: TargetPlatform.android,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=local precise=true',
+      );
+      expect(
+        describeNativeAudioSourceForLog(
+          'https://example.com/playlist/index.m3u8',
+          platform: TargetPlatform.iOS,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=manifest precise=na',
+      );
+    });
   });
 }
