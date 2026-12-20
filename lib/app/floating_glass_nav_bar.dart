@@ -11,7 +11,7 @@ import 'ui_motion.dart';
 
 /// 下部の 3 タブ（ホーム・検索・ライブラリ）の浮いたガラスのバー。
 ///
-/// [collapsed] のときは左端の丸いボタン（現在タブのアイコン）に縮み、タップで
+/// [collapsed] のときは開始側の丸いボタン（現在タブのアイコン）に縮み、タップで
 /// [onExpand] を呼ぶ。タブ画面では [pageController] の横スワイプに選択表示が追従する。
 /// プレイリスト・アーティスト画面など PageView の無い画面では null を渡す。
 class FloatingGlassNavBar extends StatelessWidget {
@@ -80,7 +80,7 @@ class FloatingGlassNavBar extends StatelessWidget {
                   ? PlayerArtworkLayout.floatingNavHeight
                   : fullWidth;
               return Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: AnimatedContainer(
                   duration: AppMotion.page,
                   curve: AppMotion.standard,
@@ -143,7 +143,12 @@ class FloatingGlassNavBar extends StatelessWidget {
                                           2.0,
                                         );
                                       }
-                                      final pillAlignmentX = -1.0 + page;
+                                      // RTL ではタブ順が反転するため、ピルの位置も鏡映しにする。
+                                      final pillAlignmentX =
+                                          Directionality.of(context) ==
+                                              TextDirection.rtl
+                                          ? 1.0 - page
+                                          : -1.0 + page;
 
                                       return Stack(
                                         fit: StackFit.expand,

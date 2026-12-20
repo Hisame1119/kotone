@@ -255,7 +255,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             AnimatedSize(
               duration: AppMotion.fast,
               curve: AppMotion.standard,
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: AnimatedSwitcher(
                 duration: AppMotion.fast,
                 switchInCurve: AppMotion.standard,
@@ -275,7 +275,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 child: showBack
                     ? Padding(
                         key: const ValueKey('search_back_visible'),
-                        padding: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsetsDirectional.only(end: 6),
                         child: TactileScaleTap(
                           pressedScale: 0.90,
                           child: IconButton(
@@ -548,7 +548,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         children: [
           if (_isSearchFocused && history.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 8, 2),
               child: Row(
                 children: [
                   Icon(
@@ -660,7 +660,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 6),
           child: Row(
             children: [
               Expanded(
@@ -773,7 +773,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 Padding(
                                   padding: const EdgeInsets.all(12),
                                   child: Align(
-                                    alignment: Alignment.topLeft,
+                                    alignment: AlignmentDirectional.topStart,
                                     child: Text(
                                       _searchCategoryLabel(
                                         context.l10n,

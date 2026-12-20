@@ -183,7 +183,9 @@ void main() {
 
   testWidgets('更新報告に、前回から今回までの版の更新内容を新しい順に載せる', (tester) async {
     tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    tester.platformDispatcher.localesTestValue = const [Locale('ja', 'JP')];
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
     SharedPreferences.setMockInitialValues({lastSeenBuildKey: 36});
     ChangelogVersionEntry entry(String version, int build, String item) =>
         ChangelogVersionEntry(
@@ -247,7 +249,9 @@ void main() {
 
   testWidgets('changelog.json の複数版を日本語で新しい順に表示し、空カテゴリを出さない', (tester) async {
     tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    tester.platformDispatcher.localesTestValue = const [Locale('ja', 'JP')];
     addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
 
     const latest = LatestVersion(
       version: '0.2.0',

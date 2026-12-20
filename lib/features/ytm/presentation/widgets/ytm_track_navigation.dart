@@ -104,7 +104,7 @@ Future<void> goToTrackArtist(
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                 child: Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: AlignmentDirectional.centerStart,
                   child: Text(
                     sheetContext.l10n.menuSelectArtist,
                     style: const TextStyle(fontWeight: FontWeight.w700),

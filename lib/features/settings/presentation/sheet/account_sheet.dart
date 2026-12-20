@@ -285,7 +285,7 @@ class _AccountSummary extends ConsumerWidget {
         ),
         if (showChevron)
           Padding(
-            padding: const EdgeInsets.only(left: 6),
+            padding: const EdgeInsetsDirectional.only(start: 6),
             child: Icon(
               Icons.chevron_right_rounded,
               size: 22,
@@ -1954,7 +1954,7 @@ class ConnectionsSettingsPage extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Align(
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: Text(
                   unisonState.shortKeyId ?? l10n.settingsUnisonKeyNotGenerated,
                   key: const Key('settings_unison_key_id_text'),
@@ -2480,7 +2480,7 @@ class AboutSettingsPage extends StatelessWidget {
                   SizedBox(width: 14),
                   Expanded(
                     child: Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.centerStart,
                       child: VersionLine(showBuild: true),
                     ),
                   ),
@@ -2800,11 +2800,9 @@ String _startupTabLabel(AppLocalizations l10n, StartupTab tab) {
 }
 
 String _localeOptionLabel(AppLocalizations l10n, AppLocaleOption option) {
-  return switch (option) {
-    AppLocaleOption.system => l10n.settingsLanguageSystem,
-    AppLocaleOption.ja => l10n.settingsLanguageJa,
-    AppLocaleOption.en => l10n.settingsLanguageEn,
-  };
+  // 言語名は自言語表記の固定ラベル（表示中ロケールで訳し替えない）。
+  // 「システム」だけは表示中ロケールの文言を使う。
+  return option.nativeLabel ?? l10n.settingsLanguageSystem;
 }
 
 String _appIconStyleLabel(AppLocalizations l10n, AppIconStyle style) {

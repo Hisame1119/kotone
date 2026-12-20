@@ -137,7 +137,7 @@ class _QueueMiniBarState extends State<QueueMiniBar> {
                               child: SmoothContentSwitcher(
                                 duration: const Duration(milliseconds: 220),
                                 beginOffset: const Offset(0.05, 0),
-                                alignment: Alignment.centerLeft,
+                                alignment: AlignmentDirectional.centerStart,
                                 child: Column(
                                   key: ValueKey<String>(
                                     'drawer_meta_${track.videoId}:${track.title}',
@@ -324,6 +324,7 @@ class _QueueMiniBarState extends State<QueueMiniBar> {
                             ColoredBox(
                               color: Colors.white.withValues(alpha: 0.22),
                             ),
+                            // 再生進捗は時間方向として固定する（RTL でも左から進む）。
                             FractionallySizedBox(
                               alignment: Alignment.centerLeft,
                               widthFactor: ratio.clamp(0.0, 1.0),

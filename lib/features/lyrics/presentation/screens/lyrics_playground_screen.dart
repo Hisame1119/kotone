@@ -895,9 +895,14 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
               Expanded(
                 flex: 45,
                 child: Align(
-                  alignment: Alignment.bottomLeft,
+                  alignment: AlignmentDirectional.bottomStart,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(32, 12, 24, 28),
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      32,
+                      12,
+                      24,
+                      28,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -995,7 +1000,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
               Expanded(
                 flex: 55,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 16),
+                  padding: const EdgeInsetsDirectional.only(end: 16),
                   child: _buildLyricsStage(doc, settings),
                 ),
               ),
@@ -1067,7 +1072,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
           child: Align(
-            alignment: Alignment.centerRight,
+            alignment: AlignmentDirectional.centerEnd,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: _buildActionPill(
@@ -1540,16 +1545,23 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
                     inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
                     thumbColor: Colors.white,
                   ),
-                  child: Slider(
-                    value: clamped.toDouble(),
-                    min: 0,
-                    max: _durationMs.toDouble(),
-                    onChanged: (v) => _seekToMs(v.round()),
+                  // シークは時間方向として固定する（本画面と同じ決め。
+                  // 開発画面でも RTL で反転させない）。
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Slider(
+                      value: clamped.toDouble(),
+                      min: 0,
+                      max: _durationMs.toDouble(),
+                      onChanged: (v) => _seekToMs(v.round()),
+                    ),
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
+                  // 再生時間は経過が左・全体が右で固定する。
                   child: Row(
+                    textDirection: TextDirection.ltr,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
@@ -1587,7 +1599,9 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
         const SizedBox(height: 6),
         FittedBox(
           fit: BoxFit.scaleDown,
+          // 再生操作の並びは RTL でも鏡映しにしない。
           child: Row(
+            textDirection: TextDirection.ltr,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
@@ -1686,11 +1700,14 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
                       inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
                       thumbColor: Colors.white,
                     ),
-                    child: Slider(
-                      value: _volume,
-                      min: 0.0,
-                      max: 1.0,
-                      onChanged: _setVolume,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Slider(
+                        value: _volume,
+                        min: 0.0,
+                        max: 1.0,
+                        onChanged: _setVolume,
+                      ),
                     ),
                   ),
                 ),

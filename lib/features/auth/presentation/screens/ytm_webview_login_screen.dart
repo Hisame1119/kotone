@@ -288,11 +288,11 @@ class _YtmManualCookieLoginBodyState
           AnimatedSize(
             duration: AppMotion.fast,
             curve: AppMotion.standard,
-            alignment: Alignment.topLeft,
+            alignment: AlignmentDirectional.topStart,
             child: SmoothContentSwitcher(
               duration: AppMotion.fast,
               beginOffset: const Offset(0, 0.04),
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: running
                   ? Wrap(
                       key: const ValueKey('pc_login_running'),

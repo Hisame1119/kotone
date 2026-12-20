@@ -1,0 +1,411 @@
+# 翻訳用語集（glossary）
+
+表示言語の翻訳はこの用語集に従う。新しい定訳を決めたら、翻訳と同じ変更で
+ここへ追記する。原文は日本語テンプレート（app_ja.arb）と英語（app_en.arb）の
+両方を参照して訳す。日本語の省略・含意は英語で補い、英語の言い回しには
+引きずられない。短いラベルはテンプレート ARB の `@キー` メタデータ
+（表示画面・品詞・プレースホルダの意味）を根拠にする。
+
+言語追加の手順は報告書の「翻訳担当への引き継ぎ」を参照。対象言語の
+定訳・文体は、その言語の翻訳に入る前にこのファイルへ確定してから訳す。
+
+## 核用語（日英定義）
+
+| 日本語 | English | 定義・使い分け |
+| --- | --- | --- |
+| 歌詞 | lyrics | 曲に付く歌詞本文。同期歌詞は synced lyrics、単語同期は word-synced |
+| 対訳 | translation | 歌詞データに付属する翻訳行。UI の翻訳や自動翻訳とは区別する。自動翻訳は machine translation |
+| ローマ字・読み仮名 | romanization / reading | 原文の読みをラテン文字等で示す行。音訳全般は transliteration |
+| キュー | queue | 次に再生する曲の並び。再生キューは playback queue |
+| プレイリスト | playlist | 曲のまとまり。保存先としての登録も playlist |
+| アルバム | album | 収録アルバム |
+| ライブラリ | library | 利用者の保存済みコンテンツ全体 |
+| ダウンロード | download | 端末への保存。名詞は downloads、動詞は download。オフライン保存も同じ行為を指す |
+| オフライン | offline | 通信なしで再生できる状態。オフラインミックスは Offline Mix（固有名詞） |
+| スマートダウンロード | smart downloads | ライブラリ分と Offline Mix を自動で端末へ保存する仕組み |
+| 提供元 | provider | 歌詞の取得先サービス。歌詞提供元は lyrics provider |
+| 投票 | vote / voting | Unison 歌詞への高評価・低評価。スコアは score |
+| 再生速度 | playback speed | 0.5x〜2.0x の再生倍率 |
+| 省電力モード | low power mode | 描画負荷を落とす表示モード。発熱時の自動切替は auto low power |
+| 曲 | song | 1曲を指す一般語。件数は songs。track は技術的な文脈（音声トラック等）だけ |
+| アーティスト | artist | 演奏者・歌手 |
+| スリープタイマー | sleep timer | 指定時間後に再生を止める機能 |
+| キャッシュ | cache | 端末内の歌詞キャッシュ等。ダウンロード済み曲とは区別する |
+| バックアップ | backup | 設定の書き出し・取り込み。エクスポートは export、インポートは import |
+| ログイン / ログアウト | sign in / sign out | YouTube Music アカウントへの接続。連携は connection、連携済みは connected |
+| 検索 | search | 曲・アーティスト・アルバムの検索 |
+| 設定 | settings | アプリ設定全体。項目名は名詞で揃える |
+| アカウント | account | YouTube Music / Google アカウント |
+| フィードバック | feedback | 問題報告・診断ログの入口 |
+| 更新履歴 | changelog | 版ごとの更新内容。更新情報そのものは release notes |
+| 音質 | audio quality | 高音質は high quality（Premium） |
+| テーマ | theme | 外観テーマ。アクセントカラーは accent color |
+| 同期 | sync | 歌詞の時刻同期と、ライブラリの同期の両方。文脈で区別できる訳にする |
+| ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |
+| ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
+
+## 訳さない固有名詞
+
+Kotone、YouTube Music、YouTube、Unison、Better Lyrics（BetterLyrics）、
+Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレイリスト名
+などの利用者コンテンツ、鍵 ID やバージョン番号などの識別子。
+これらは全ロケールで原文のまま置く。
+
+## 文体方針（共通）
+
+- 短いラベルは品詞を揃える。設定項目名・セクション名は名詞、ボタンは
+  動詞（または動詞句）。テンプレートのメタデータに品詞が書かれている
+  ものはそれに従う。
+- 説明文は1文を短くし、破壊的操作・ログインまわりは結果を明示する
+  （「取り消せません」等）。エラー文は原因と次の行動が分かる形にする。
+- 感嘆符は使わない。三点リーダは各言語の慣習に従うが、進行中表示は
+  省略記号で統一する。
+- プレースホルダの語順は言語に合わせて自由に変えてよい。文を
+  プレースホルダで分断して連結する前提の訳にしない。
+- 数を含む文は ICU 複数形（plural）を言語の規則に合わせて使う。
+  `other` のみの訳で済ませない（機械チェックでカテゴリ充足を強制する）。
+- 曲名・人名などのプレースホルダ前後で語順・句読点が崩れないよう、
+  右から左の言語では必要に応じて双方向分離記号を使う。
+- 表示言語の追加は、歌詞の対訳言語・ローマ字設定、YouTube Music への
+  検索クエリ、InnerTube のリクエスト言語を変えない。ホームのムード名・
+  検索のジャンル名は表示ラベルだけを訳し、クエリ文字列は固定する。
+
+## 数字・表記の決め
+
+- 再生時間の `mm:ss`（残り時間の `-mm:ss` を含む）は全言語でラテン数字・
+  左から右のまま固定する。シークバーと再生操作も時間方向として固定し、
+  RTL でも反転しない。
+- 件数・日付・時刻は表示ロケールの整形（NumberFormat / DateFormat）に従う。
+  アラビア語の件数・日付の数字もロケール整形に従い、再生時間だけ例外。
+- 容量の単位（MB / GB）、ビットレート（kbps）、バージョン番号、鍵 ID は
+  ラテン文字・数字のまま置く。
+- パーセントと倍率（1.0x 等）はロケール整形に従う。ただし再生速度の
+  選択肢ラベルは現行表記を維持する。
+
+## 言語ごとの定訳・文体
+
+翻訳担当が、その言語の翻訳に入る前にここへ確定する。決めること:
+敬体／常体の別（ドイツ語の du/Sie、スペイン語の tú/usted 等は1つに固定）、
+核用語の定訳、数字・句読点の決め、短いラベルの品詞の揃え方。
+
+### ko（韓国語）
+
+- 文体: 説明文・通知・エラー文・確認文は丁寧な해요体（〜해요・〜했어요・
+  〜할 수 없어요、依頼は〜해 주세요、確認は〜할까요?）に固定する。
+  韓国語のアプリUIで最も一般的で、합니다体より柔らかく、반말より丁寧な
+  ため。短いラベルは해요体にせず、設定項目名・セクション名は名詞、
+  ボタン・メニュー項目は名詞形・動詞の名詞形（닫기、취소、저장、삭제、
+  대기열에 추가等）で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=가사、対訳=가사 번역（歌詞付属の翻訳行。自動翻訳は기계 번역）、ローマ字=로마자 표기、読み仮名=읽기、
+  キュー=대기열（再生キューは재생 대기열）、プレイリスト=재생목록、
+  アルバム=앨범、ライブラリ=라이브러리、ダウンロード=다운로드、
+  オフライン=오프라인、スマートダウンロード=스마트 다운로드、
+  提供元=제공처（歌詞提供元は가사 제공처）、投票=투표、
+  再生速度=재생 속도、省電力モード=절전 모드、曲=곡（件数は「{count}곡」）、
+  アーティスト=아티스트、スリープタイマー=취침 타이머、キャッシュ=캐시、
+  バックアップ=백업、ログイン=로그인、ログアウト=로그아웃、検索=검색、
+  設定=설정、アカウント=계정、フィードバック=피드백、
+  更新履歴=업데이트 내역、音質=음질、テーマ=테마、同期=동기화、
+  ムード=무드（表示ラベルは휴식・집중等の具体名）、ジャンル=장르、
+  いいね=좋아요、登録（アーティスト）=구독、クレジット=크레딧、
+  単語同期=단어 단위 동기화（行同期=줄 동기화、単語・音節同期は
+  단어 단위 / 음절 단위 동기화）、まとまり／コレクション=컬렉션、
+  投票の高評価／低評価=추천／비추천（投票そのものは투표）。
+- 複数形は `other` のみ（韓国語に複数形カテゴリの区別はない）。
+  件数は助数詞곡・개・건を付け、プレースホルダ直後の助詞は
+  은(는)・을(를)・이(가) のように両形を併記して語尾の有無に耐える。
+- 引用は “ ”、括弧は半角 () で括弧前の空白は入れない（(beta) を含む）。
+  区切りは「 · 」、スラッシュは前後に空白を入れる（URL・識別子・
+  件数の分数表記は例外）。進行中表示は原文どおり「...」または「…」を保持する。
+
+### zh（中国語・簡体）
+
+- 文体: 簡体字・大陸の用語で統一し、繁体字・台湾/香港の語彙と混ぜない。
+  説明文・通知・エラー文・確認文は簡潔な书面寄りの口语（「将〜」「无法〜」
+  「请〜」「要〜吗？」、結果の明示は「此操作无法撤销」等）に固定し、
+  「您」は使わない。短いラベルは設定項目名・セクション名を名詞、
+  ボタン・メニュー項目を動詞・動詞句（关闭、取消、保存、删除、添加到队列等）
+  で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=歌词、対訳=歌词翻译（歌詞付属の翻訳行。自動翻訳は
+  机器翻译、内蔵対訳は内嵌歌词翻译）、ローマ字=罗马字、読み仮名=读音、
+  音訳=音译、キュー=队列（再生キューは播放队列）、プレイリスト=播放列表、
+  アルバム=专辑、ライブラリ=音乐库、ダウンロード=下载、
+  オフライン=离线、スマートダウンロード=智能下载、
+  提供元=提供方（歌詞提供元は歌词提供方）、投票=投票、
+  再生速度=播放速度、省電力モード=省电模式、曲=歌曲（件数は「{count}首」）、
+  アーティスト=艺人、スリープタイマー=睡眠定时器、キャッシュ=缓存、
+  バックアップ=备份、ログイン=登录、ログアウト=退出登录、検索=搜索、
+  設定=设置、アカウント=账号、フィードバック=反馈、
+  更新履歴=更新日志、音質=音质、テーマ=主题、同期=同步、
+  ムード=氛围（表示ラベルは放松・专注等の具体名）、ジャンル=流派、
+  いいね=喜欢、登録（アーティスト）=订阅、クレジット=制作信息、
+  単語同期=单词同步（行同期=逐行同步、単語・音節同期は
+  单词 / 音节同步）、まとまり／コレクション=合集、
+  投票の高評価／低評価=好评／差评（投票そのものは投票、送信済みは已提交）、
+  ミックス／ラジオ=电台、連携=连接（連携済みは已连接）、
+  早期アクセス=抢先版（抢先体验は使わない）、履歴=历史记录、
+  非公開（プレイリスト）=私人、ログイン情報=登录凭据、
+  歌詞の登録=收录（注册は使わない）、この曲=这首歌。
+- 複数形は `other` のみ（中国語に複数形カテゴリの区別はない）。
+  件数は量詞を付ける（曲は首、設定・キー・リクエストは项／个／条）。
+  量詞（项・个・条・首等）の前には空白を入れない（{count}项、{count}+首）。
+- 句読点は全角（。、，：；？）を基本とし、引用は “ ”、説明的な括弧は
+  全角（）。固有名詞・技術表記・(beta) 等は半角括弧のまま置く。
+  区切りは「 · 」、スラッシュは前後に空白を入れる（URL・識別子は例外）。
+  漢字とラテン文字・数字の間は読みやすさのため空白を入れることがあるが、
+  量詞・単位の前（{count}首、{minutes}分钟）には入れない。
+  進行中表示は原文どおり「...」または「…」を保持する。
+
+### zh_Hant（中国語・繁体）
+
+- 文体: 繁体字・台湾の用語で統一し、簡体字・大陸の語彙と混ぜない。
+  説明文・通知・エラー文・確認文は簡潔な書面寄りの口語（「將〜」「無法〜」
+  「請〜」「要〜嗎？」、結果の明示は「此操作無法復原」等）に固定し、
+  「您」は使わない。短いラベルは設定項目名・セクション名を名詞、
+  ボタン・メニュー項目を動詞・動詞句（關閉、取消、儲存、刪除、加入佇列等）
+  で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=歌詞、対訳=歌詞翻譯（歌詞付属の翻訳行。自動翻訳は
+  機器翻譯、内蔵対訳は內嵌歌詞翻譯）、ローマ字=羅馬字、読み仮名=讀音、
+  音訳=音譯、キュー=佇列（再生キューは播放佇列）、プレイリスト=播放清單、
+  アルバム=專輯、ライブラリ=音樂庫、ダウンロード=下載、
+  オフライン=離線、スマートダウンロード=智慧型下載、
+  提供元=提供者（歌詞提供元は歌詞提供者）、投票=投票、
+  再生速度=播放速度、省電力モード=省電模式、曲=歌曲（件数は「{count}首」）、
+  アーティスト=藝人、スリープタイマー=睡眠計時器、キャッシュ=快取、
+  バックアップ=備份、ログイン=登入、ログアウト=登出、検索=搜尋、
+  設定=設定、アカウント=帳號、フィードバック=意見回饋、
+  更新履歴=更新紀錄、音質=音質、テーマ=主題、同期=同步、
+  ムード=氛圍（表示ラベルは放鬆・專注等の具体名）、ジャンル=類型、
+  いいね=喜歡、登録（アーティスト）=訂閱、クレジット=製作資訊、
+  単語同期=逐字同步（行同期=逐行同步、単語・音節同期は
+  逐字 / 逐音節同步）、まとまり／コレクション=合輯、
+  投票の高評価／低評価=正評／負評（投票そのものは投票、送信済みは已送出）、
+  ミックス／ラジオ=電台、連携=連結（連携済みは已連結）、
+  早期アクセス=搶先版、履歴=歷史紀錄（名詞は紀錄、動詞は記錄）、
+  非公開（プレイリスト）=私人、ログイン情報=登入憑證、
+  歌詞の登録=收錄、この曲=這首歌。
+- 簡体（zh）との語彙差の例: 队列→佇列、播放列表→播放清單、
+  设置→設定、账号→帳號、登录／退出登录→登入／登出、搜索→搜尋、
+  智能下载→智慧型下載、睡眠定时器→睡眠計時器、缓存→快取、
+  默认→預設、文件→檔案、信息→資訊、数据→資料、网络→網路、
+  软件→軟體、屏幕→螢幕、菜单→選單、保存→儲存、添加→新增／加入、
+  创建→建立、导入／导出→匯入／匯出、链接→連結、查看→檢視、
+  刷新→重新整理、加载→載入、提交→送出、反馈→意見回饋、
+  历史记录→歷史紀錄、单曲・曲目→歌曲、获取→取得、当前→目前、
+  本地→本機、检测→偵測、撤销→復原。字形変換だけで済ませず、
+  台湾の言い回し（〜中、尚無、找不到、無法〜等）に合わせる。
+- 複数形は `other` のみ（中国語に複数形カテゴリの区別はない）。
+  件数は量詞を付ける（曲は首、設定は項、リクエストは則）。
+  量詞（項・個・則・首等）の前には空白を入れない（{count}項、{count}首）。
+- 句読点は全角（。、，：；？）を基本とし、引用は “ ”、説明的な括弧は
+  全角（）。固有名詞・技術表記・(beta) 等は半角括弧のまま置く。
+  区切りは「 · 」、スラッシュは前後に空白を入れる（URL・識別子は例外）。
+  漢字とラテン文字・数字の間は読みやすさのため空白を入れることがあるが、
+  量詞・単位の前（{count}首、{minutes}分鐘）には入れない。
+  進行中表示は原文どおり「...」または「…」を保持する。
+
+### ar（アラビア語）
+
+- 文体: 現代標準アラビア語（MSA）に固定し、方言は使わない。
+  説明文・通知・エラー文・確認文は簡潔な標準語（「تعذّر〜」「فشل〜」
+  「هل تريد〜؟」に相当する疑問形は「〜؟」、「لا يمكن التراجع عن
+  هذا الإجراء」で破壊的操作の結果を明示）に固定する。短いラベルは
+  設定項目名・セクション名を名詞、ボタン・メニュー項目を動名詞
+  （مصدر。إغلاق、إلغاء、حفظ、حذف、الإضافة إلى قائمة الانتظار等）
+  で揃える。感嘆符は使わない。
+- 核用語の定訳: 歌詞=كلمات الأغنية（同期歌詞はكلمات أغنية متزامنة）、
+  対訳=ترجمة كلمات الأغنية（歌詞付属の翻訳行。自動翻訳はالترجمة الآلية、
+  内蔵対訳はالترجمة المضمّنة）、ローマ字=النقحرة اللاتينية、
+  読み仮名=النطق、音訳=النقحرة、キュー=قائمة الانتظار
+  （再生キューはقائمة انتظار التشغيل、キューを閉じるは意味に寄せて
+  مسح قائمة الانتظار）、プレイリスト=قائمة تشغيل（複数はقوائم التشغيل）、
+  アルバム=ألبوم、ライブラリ=المكتبة、ダウンロード=تنزيل
+  （名詞はالتنزيلات、ダウンロード済みはتم تنزيله相当の表現）、
+  オフライン=دون اتصال、スマートダウンロード=التنزيل الذكي、
+  提供元=المزوّد（歌詞提供元はمزوّد كلمات الأغنية）、投票=التصويت、
+  再生速度=سرعة التشغيل、省電力モード=وضع توفير الطاقة、
+  曲=أغنية（複数はأغانٍ）、アーティスト=فنان、
+  スリープタイマー=مؤقّت النوم、キャッシュ=ذاكرة التخزين المؤقت、
+  バックアップ=النسخة الاحتياطية、ログイン=تسجيل الدخول、
+  ログアウト=تسجيل الخروج、検索=بحث、設定=الإعدادات、
+  アカウント=الحساب、フィードバック=الملاحظات、
+  更新履歴=سجل التحديثات、音質=جودة الصوت、テーマ=المظهر、
+  同期=المزامنة、ムード=الحالة المزاجية（表示ラベルは具体名）、
+  ジャンル=النوع、いいね=إعجاب、登録（アーティスト）=اشتراك、
+  クレジット=الاعتمادات、単語同期=مزامنة على مستوى الكلمة
+  （行同期=مزامنة على مستوى السطر、単語・音節同期は
+  مزامنة على مستوى الكلمة / المقطع）、まとまり／コレクション=مجموعة、
+  投票の高評価／低評価=تصويت إيجابي／تصويت سلبي（投票そのものはالتصويت）、
+  ミックス／ラジオ=راديو（開始失敗も含めالمزيجは使わない）、
+  連携=الاتصال／الربط（連携済みはمتصل）、早期アクセス=الوصول المبكر、
+  履歴=السجل、非公開（プレイリスト）=خاصة（قائمة تشغيلに性数一致。限定公開=غير مدرجة、公開=عامة）、
+  ログイン情報=بيانات تسجيل الدخول、この曲=هذه الأغنية。
+- 複数形は zero / one / two / few / many / other の6カテゴリを全て書く。
+  two は数値を表示せず双数のみで示し、格は文脈に合わせる
+  （主語・独立表示は主格 أغنيتان・دقيقتان・طلبان、目的語・
+  前置詞の後は対格／属格 أغنيتين・دقيقتين・إعدادين・مفتاحين。
+  例: قبل دقيقتين、حتى أغنيتين、بدأ تنزيل أغنيتين、
+  残り時間は تبقّت دقيقتان／ثانيتان）。
+  two 以外は数値を表示し、名詞の形をカテゴリで変える
+  （曲: zero/one/other=أغنية、few=أغانٍ、many=أغنيةً。
+  分・時間・秒も many は単数対格のタンウィーン
+  （دقيقةً・ساعةً・ثانيةً）、設定・リクエスト・日・キーも
+  many は إعدادًا・طلبًا・يومًا・مفتاحًا に統一する。
+  few は複数形（دقائق・ساعات・أيام・ثوانٍ・إعدادات・
+  طلبات・مفاتيح）にする）。
+- 数字はロケール整形に従う。再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量・ビットレート・バージョン・
+  鍵ID・パーセント・倍率（1.0x等）のリテラル表記はラテン文字・数字の
+  まま置く。
+- 句読点はアラビア語の慣習（、は「،」、?は「؟」）を使い、引用は
+  「« »」、区切りは「 · 」、スラッシュは前後に空白を入れる
+  （URL・識別子は例外）。進行中表示は原文どおり「...」または「…」を保持する。
+- 曲名・人名・提供元名・設定キー名などのプレースホルダは、前後の
+  語順・句読点が崩れないよう双方向分離記号（FSI U+2068 / PDI U+2069）
+  で囲む。固有名詞（Kotone、YouTube Music、Unison、Offline Mix等）は
+  ラテン文字のまま置き、文頭・文末でも方向が崩れないよう前置詞や
+  語順で調整する。
+
+## 定訳スポットチェック表（機械可読）
+
+テスト（test/l10n/arb_consistency_test.dart）がこの表を読み、
+対象キーの値に定訳が含まれることを照合する。言語追加時は、
+その言語の核用語の行を翻訳と同じ変更で追加する。
+表の直前のマーカー行は消さないこと。
+
+<!-- spot-check-table -->
+| キー | ロケール | 含まれるべき定訳 |
+| --- | --- | --- |
+| settingsCatLyrics | ja | 歌詞 |
+| settingsCatLyrics | en | Lyrics |
+| playerLyricsTranslation | ja | 対訳 |
+| playerLyricsTranslation | en | Translation |
+| settingsLyricsSubtextSection | ja | ローマ字 |
+| settingsLyricsSubtextSection | en | Romanization |
+| menuAddToQueue | ja | キュー |
+| menuAddToQueue | en | queue |
+| searchFilterPlaylists | ja | プレイリスト |
+| searchFilterPlaylists | en | Playlists |
+| navLibrary | ja | ライブラリ |
+| navLibrary | en | Library |
+| commonDownload | ja | ダウンロード |
+| commonDownload | en | Download |
+| settingsOfflineDownloadsSection | ja | オフライン |
+| settingsOfflineDownloadsSection | en | Offline |
+| menuProviderSelection | ja | 提供元 |
+| menuProviderSelection | en | provider |
+| playerLyricsVoteUnavailable | ja | 投票 |
+| playerLyricsVoteUnavailable | en | Voting |
+| settingsPlaybackSpeedTitle | ja | 再生速度 |
+| settingsPlaybackSpeedTitle | en | Playback speed |
+| settingsLowPowerTitle | ja | 省電力 |
+| settingsLowPowerTitle | en | Low power |
+| menuSleepTimer | ja | スリープタイマー |
+| menuSleepTimer | en | Sleep timer |
+| settingsBackupSection | ja | バックアップ |
+| settingsBackupSection | en | backup |
+| accountSignOut | ja | ログアウト |
+| accountSignOut | en | Sign out |
+| navSearch | ja | 検索 |
+| navSearch | en | Search |
+| settingsTitle | ja | 設定 |
+| settingsTitle | en | Settings |
+| accountTitle | ja | アカウント |
+| accountTitle | en | Account |
+| settingsCatLyrics | ko | 가사 |
+| playerLyricsTranslation | ko | 가사 번역 |
+| settingsLyricsSubtextSection | ko | 로마자 |
+| menuAddToQueue | ko | 대기열 |
+| searchFilterPlaylists | ko | 재생목록 |
+| navLibrary | ko | 라이브러리 |
+| commonDownload | ko | 다운로드 |
+| settingsOfflineDownloadsSection | ko | 오프라인 |
+| menuProviderSelection | ko | 제공처 |
+| playerLyricsVoteUnavailable | ko | 투표 |
+| settingsPlaybackSpeedTitle | ko | 재생 속도 |
+| settingsLowPowerTitle | ko | 절전 |
+| menuSleepTimer | ko | 취침 타이머 |
+| settingsBackupSection | ko | 백업 |
+| accountSignOut | ko | 로그아웃 |
+| navSearch | ko | 검색 |
+| settingsTitle | ko | 설정 |
+| accountTitle | ko | 계정 |
+| lyricsProviderDescUnison | ko | 단어 단위 동기화 |
+| playerLyricsVoteUp | ko | 추천 |
+| playerLyricsVoteDown | ko | 비추천 |
+| menuDeleteDownloadedCollectionMessage | ko | 컬렉션 |
+| settingsCatLyrics | zh | 歌词 |
+| playerLyricsTranslation | zh | 歌词翻译 |
+| settingsLyricsSubtextSection | zh | 罗马字 |
+| menuAddToQueue | zh | 队列 |
+| searchFilterPlaylists | zh | 播放列表 |
+| navLibrary | zh | 音乐库 |
+| commonDownload | zh | 下载 |
+| settingsOfflineDownloadsSection | zh | 离线 |
+| menuProviderSelection | zh | 提供方 |
+| playerLyricsVoteUnavailable | zh | 投票 |
+| settingsPlaybackSpeedTitle | zh | 播放速度 |
+| settingsLowPowerTitle | zh | 省电 |
+| menuSleepTimer | zh | 睡眠定时器 |
+| settingsBackupSection | zh | 备份 |
+| accountSignOut | zh | 退出登录 |
+| navSearch | zh | 搜索 |
+| settingsTitle | zh | 设置 |
+| accountTitle | zh | 账号 |
+| lyricsProviderDescUnison | zh | 单词同步 |
+| playerLyricsVoteUp | zh | 好评 |
+| playerLyricsVoteDown | zh | 差评 |
+| menuDeleteDownloadedCollectionMessage | zh | 合集 |
+| settingsUpdateEarly | zh | 抢先版 |
+| libraryHistoryTitle | zh | 历史记录 |
+| playlistPrivacyPrivate | zh | 私人 |
+| settingsCatLyrics | zh_Hant | 歌詞 |
+| playerLyricsTranslation | zh_Hant | 歌詞翻譯 |
+| settingsLyricsSubtextSection | zh_Hant | 羅馬字 |
+| menuAddToQueue | zh_Hant | 佇列 |
+| searchFilterPlaylists | zh_Hant | 播放清單 |
+| navLibrary | zh_Hant | 音樂庫 |
+| commonDownload | zh_Hant | 下載 |
+| settingsOfflineDownloadsSection | zh_Hant | 離線 |
+| menuProviderSelection | zh_Hant | 提供者 |
+| playerLyricsVoteUnavailable | zh_Hant | 投票 |
+| settingsPlaybackSpeedTitle | zh_Hant | 播放速度 |
+| settingsLowPowerTitle | zh_Hant | 省電 |
+| menuSleepTimer | zh_Hant | 睡眠計時器 |
+| settingsBackupSection | zh_Hant | 備份 |
+| accountSignOut | zh_Hant | 登出 |
+| navSearch | zh_Hant | 搜尋 |
+| settingsTitle | zh_Hant | 設定 |
+| accountTitle | zh_Hant | 帳號 |
+| lyricsProviderDescUnison | zh_Hant | 逐字同步 |
+| playerLyricsVoteUp | zh_Hant | 正評 |
+| playerLyricsVoteDown | zh_Hant | 負評 |
+| menuDeleteDownloadedCollectionMessage | zh_Hant | 合輯 |
+| settingsUpdateEarly | zh_Hant | 搶先版 |
+| libraryHistoryTitle | zh_Hant | 歷史紀錄 |
+| playlistPrivacyPrivate | zh_Hant | 私人 |
+| settingsCatLyrics | ar | كلمات الأغنية |
+| playerLyricsTranslation | ar | ترجمة كلمات الأغنية |
+| settingsLyricsSubtextSection | ar | النقحرة اللاتينية |
+| menuAddToQueue | ar | قائمة الانتظار |
+| searchFilterPlaylists | ar | قوائم التشغيل |
+| navLibrary | ar | المكتبة |
+| commonDownload | ar | تنزيل |
+| settingsOfflineDownloadsSection | ar | دون اتصال |
+| menuProviderSelection | ar | مزوّد |
+| playerLyricsVoteUnavailable | ar | التصويت |
+| settingsPlaybackSpeedTitle | ar | سرعة التشغيل |
+| settingsLowPowerTitle | ar | توفير الطاقة |
+| menuSleepTimer | ar | مؤقّت النوم |
+| settingsBackupSection | ar | النسخة الاحتياطية |
+| accountSignOut | ar | تسجيل الخروج |
+| navSearch | ar | بحث |
+| settingsTitle | ar | الإعدادات |
+| accountTitle | ar | الحساب |
+| lyricsProviderDescUnison | ar | مزامنة على مستوى الكلمة |
+| playerLyricsVoteUp | ar | تصويت إيجابي |
+| playerLyricsVoteDown | ar | تصويت سلبي |
+| menuDeleteDownloadedCollectionMessage | ar | المجموعات |
+| settingsUpdateEarly | ar | الوصول المبكر |
+| libraryHistoryTitle | ar | السجل |
+| playlistPrivacyPrivate | ar | خاصة |

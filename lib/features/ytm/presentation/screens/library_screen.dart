@@ -520,7 +520,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         : _localSortLabel(l10n, _localSort);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 10, 4),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 10, 4),
       child: Row(
         children: [
           PopupMenuButton<Object>(

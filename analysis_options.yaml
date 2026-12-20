@@ -11,6 +11,9 @@ include: package:flutter_lints/flutter.yaml
 
 analyzer:
   exclude:
+    # gen-l10n 生成物（git 管理外）。ar の双方向分離記号（FSI/PDI）を
+    # 含むため、生成コードへの text_direction_code_point 警告を除く。
+    - lib/l10n/generated/**
     - build/**
     - ios/**
     - web/**

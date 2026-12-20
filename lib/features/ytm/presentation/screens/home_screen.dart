@@ -675,7 +675,7 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
       children: [
         if (widget.showHeader)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 8, 8),
             child: Row(
               children: [
                 Expanded(
@@ -750,7 +750,7 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
             final currentPage = _currentPage.clamp(0, pages.length - 1);
 
             return Align(
-              alignment: Alignment.centerLeft,
+              alignment: AlignmentDirectional.centerStart,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: gridWidth + horizontalPad * 2,

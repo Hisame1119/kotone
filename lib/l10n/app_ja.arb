@@ -218,8 +218,6 @@
   "settingsGeneralFooter": "表示言語は即時反映されます。起動時のページは次回の起動から反映されます。",
   "settingsLanguageTitle": "表示言語",
   "settingsLanguageSystem": "システム",
-  "settingsLanguageJa": "日本語",
-  "settingsLanguageEn": "English",
   "settingsStartupTabTitle": "起動時のページ",
   "settingsBackupSection": "設定のバックアップ",
   "settingsBackupFooter": "アプリの表示・再生・歌詞などの設定を JSON 形式で書き出します。ログイン情報・Unison 秘密鍵・キャッシュは含まれません。",
@@ -2412,9 +2410,6 @@
         "type": "String"
       }
     }
-  },
-  "@settingsLanguageJa": {
-    "description": "表示言語の選択肢。自言語表記のため全ロケールで日本語のまま"
   },
   "@settingsUpdateStandard": {
     "description": "アップデートチャンネル名（通常版）"
