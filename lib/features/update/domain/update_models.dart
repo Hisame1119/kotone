@@ -2,14 +2,31 @@ import 'dart:convert';
 
 /// アップデートの受け取り方。
 ///
-/// 画面表示では中立なラベル（通常 / 早めに受け取る）だけを使い、
-/// この区分名そのものは表示しない。
+/// 設定画面のラベルでは中立な表現（通常 / 早めに受け取る）だけを使い、
+/// この区分名そのものは表示しない。ただし起動時の更新通知では、
+/// 早期版であることが一目で分かるようバージョン表記に
+/// `-nightly` を付けて差別化する（[displayVersionForChannel]）。
 enum UpdateChannel {
   /// 通常の受け取り方。初期値。
   standard,
 
   /// 認証情報を入力した場合だけ使う、早めの受け取り方。
   early,
+}
+
+/// 受け取り方に応じた表示用バージョン文字列。
+///
+/// 早期版は `0.2.2-nightly` のように `-nightly` を付け、安定版
+/// （`0.2.2`）と混同しない形にする。`nightly` はバージョン識別子
+/// そのものなので翻訳せず全ロケールで原文のまま使う。末尾の
+/// `(beta)` は既存の ARB 文言側に含まれているため、ここでは付けない
+/// （例: `バージョン 0.2.2-nightly (beta) が公開されています。`）。
+/// 配布側がすでに `-nightly` 付きで返した場合は重ねない。
+String displayVersionForChannel(String version, UpdateChannel channel) {
+  if (channel != UpdateChannel.early || version.endsWith('-nightly')) {
+    return version;
+  }
+  return '$version-nightly';
 }
 
 /// 早めの受け取り方で使う認証情報。
@@ -179,12 +196,20 @@ class UpdateNotesEntry {
     required this.notes,
     this.buildNumber,
     this.legacySummary = false,
+    this.channel = UpdateChannel.standard,
   });
 
   final String version;
   final int? buildNumber;
   final bool legacySummary;
   final LocalizedReleaseNotes notes;
+
+  /// この版の受け取り方。早期版のリリースノートだけが
+  /// [UpdateChannel.early] になり、changelog 由来の版は通常のまま。
+  final UpdateChannel channel;
+
+  /// 見出し表示用バージョン。早期版は `0.2.2-nightly` になる。
+  String get displayVersion => displayVersionForChannel(version, channel);
 }
 
 /// 配布サイトの `version.json` が返す最新版情報。
@@ -215,6 +240,9 @@ class LatestVersion {
 
   /// 早期版 `/early/version.json` に含まれるリリースノート（無ければ null）。
   final EarlyReleaseNotes? releaseNotes;
+
+  /// 更新通知の表示用バージョン。早期版は `0.2.2-nightly` になる。
+  String get displayVersion => displayVersionForChannel(version, channel);
 
   LatestVersion copyWith({
     UpdateChannel? channel,
@@ -273,6 +301,7 @@ List<UpdateNotesEntry> selectReleaseNotesForUpdate({
           version: early.version,
           buildNumber: latest.buildNumber,
           notes: localized,
+          channel: UpdateChannel.early,
         ),
       );
     }

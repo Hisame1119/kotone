@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/widgets/update_check_host.dart';
@@ -16,10 +18,28 @@ const _latest39 = LatestVersion(
   commitTitle: 'feat: something',
 );
 
+class _FakeCredentialStore implements UpdateCredentialStore {
+  UpdateCredential? credential;
+
+  @override
+  Future<UpdateCredential?> load() async => credential;
+
+  @override
+  Future<void> save(UpdateCredential value) async {
+    credential = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    credential = null;
+  }
+}
+
 Widget _harness({
   required LatestVersionFetcher fetcher,
   ChangelogFetcher? changelogFetcher,
   bool attachNavigator = true,
+  UpdateChannelStore? channelStore,
 }) {
   return ProviderScope(
     overrides: [
@@ -37,6 +57,7 @@ Widget _harness({
           dio: Dio(),
           fetcher: fetcher,
           changelogFetcher: changelogFetcher ?? () async => null,
+          channelStore: channelStore,
         ),
       ),
     ],
@@ -95,9 +116,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsOneWidget);
     expect(find.textContaining('0.1.39 (beta)'), findsOneWidget);
+    // 通常の受け取り方では -nightly を付けない。
+    expect(find.textContaining('nightly'), findsNothing);
     expect(find.text('このバージョンでは二度と表示しない'), findsOneWidget);
     expect(find.text('あとで'), findsOneWidget);
     expect(find.text('ダウンロード'), findsOneWidget);
+  });
+
+  testWidgets('早期版の更新通知は 0.2.2-nightly (beta) と差別化される', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('ja', 'JP');
+    tester.platformDispatcher.localesTestValue = const [Locale('ja', 'JP')];
+    addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    SharedPreferences.setMockInitialValues({
+      updateChannelKey: UpdateChannel.early.name,
+    });
+    const latest = LatestVersion(
+      version: '0.2.2',
+      buildNumber: 170,
+      commitTitle: 'feat: early 0.2.2',
+      releaseNotes: EarlyReleaseNotes(
+        version: '0.2.2',
+        notes: BilingualReleaseNotes(
+          ja: LocalizedReleaseNotes(newItems: ['早期版の新機能']),
+          en: LocalizedReleaseNotes(newItems: ['Early feature']),
+        ),
+      ),
+    );
+    const feed = ChangelogFeed(
+      format: 2,
+      versions: [
+        ChangelogVersionEntry(
+          version: '0.2.1',
+          buildNumber: 163,
+          notes: BilingualReleaseNotes(
+            ja: LocalizedReleaseNotes(fixedItems: ['安定版の修正']),
+            en: LocalizedReleaseNotes(fixedItems: ['Stable fix']),
+          ),
+        ),
+      ],
+    );
+    final credentialStore = _FakeCredentialStore()
+      ..credential = const UpdateCredential(username: 'user', password: 'pass');
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) async => latest,
+        changelogFetcher: () async => feed,
+        channelStore: UpdateChannelStore(credentialStore: credentialStore),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('新しいバージョンがあります'), findsOneWidget);
+    // 本文は早期版と分かる表記、安定版の素の表記とは混同しない。
+    expect(find.text('バージョン 0.2.2-nightly (beta) が公開されています。'), findsOneWidget);
+    expect(find.textContaining('バージョン 0.2.2 (beta)'), findsNothing);
+    // 早期版リリースノートの見出しも -nightly 付き。
+    expect(find.text('バージョン 0.2.2-nightly'), findsOneWidget);
+    expect(find.text('早期版の新機能'), findsOneWidget);
+    // changelog 由来の安定版見出しは通常表記のまま。
+    expect(find.text('バージョン 0.2.1'), findsOneWidget);
+    expect(find.text('安定版の修正'), findsOneWidget);
   });
 
   testWidgets('未チェックで閉じると記録されず、次回も表示される', (tester) async {

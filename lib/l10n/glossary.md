@@ -970,6 +970,24 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   定まらないプレースホルダは、性別を決めつけない言い回しに
   する（"{title}" हटाई गई のように対象名詞に寄せるか、
   名詞形にする）。beta 表記は原文どおり「beta」と置く。
+- 通読レビュー反映（2026-12-19、全646キー、必須M1〜M19・軽微指摘）:
+  表示するは hiển thị に統一し、hiện は「現在の」等の形容用法
+  （hiện tại）に限る。「利用可能」の直訳 khả dụng は避け、
+  chỉ có thể〜／không thể〜／có sẵn 等の自然形にする。
+  「&」の後ろと phiên bản（バージョン）は小文字にし、文頭大文字
+  慣行を徹底する。全体のタイミング調整は độ lệch thời gian chung
+  （toàn cục は使わない）、候補は danh sách bài hát ứng viên と
+  明示する。アーティスト登録の定訳は đăng ký theo dõi へ変更した
+  （上記）。高評価／低評価の動詞は đánh giá tích cực／tiêu cực を
+  目的語の前に置き、取り消しは hủy phiếu〜、投票取り消し完了は
+  đã thu hồi phiếu bình chọn とする。フォントウェイトは
+  Vừa（Medium）・Hơi đậm（SemiBold）・Siêu đậm（ExtraBold）、
+  リクエスト件数は（tổng cộng {count} yêu cầu）、移動先は
+  trang đích、プレーン（同期なし）は không đồng bộ、通勤は
+  trên đường đi làm、スピードダイヤルは lựa chọn nhanh とする。
+  最終更新の未更新は chưa cập nhật とし、要約文
+  「Đã cập nhật: {lastRefreshed}」への埋め込みでも意味が通ることを
+  確認した。ネイティブ確認は無い。
 - 通読レビュー反映（2026-12-19、全646キー、条件付き承認）:
   説明文・サブタイトル／フッターは命令形にせず平叙形にする
   （〜होता है／होते हैं／दिखाया जाता है／रखे जाते हैं 等。
@@ -985,6 +1003,373 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
   登録済みは दर्ज、匿名鍵は अनाम ECDSA P-256 कुंजी जोड़ी、
   単語同期は शब्द-दर-शब्द सिंक に統一し、区切りは「 · 」
   （• は使わない）。軽微指摘58キーも反映し、見送りは無し。
+
+### id（インドネシア語）
+
+- 文体: 標準インドネシア語に固定し、マレー語（ms）の語彙・綴りと
+  混ぜない（例: perpustakaan・unduhan・pengaturan・telusuri を使い、
+  pustaka・muat turun・tetapan・cari 等のマレー語寄りの形は使わない。
+  ただし cari 自体はインドネシア語でも自然なため、検索ボタンは
+  Google 系UIの慣行に合わせて telusuri、名詞は pencarian とする）。
+  二人称は Anda に固定する（kamu は使わない）が、主語・所有は
+  必要な箇所だけに置き、多くは主語を省略する。説明文・通知・
+  エラー文・確認文は簡潔な平叙文にし、破壊的操作は
+  「Tindakan ini tidak dapat dibatalkan」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句（Lirik、
+  Kecepatan pemutaran、Cadangan pengaturan等）、ボタン・
+  メニュー項目を接頭辞なしの命令形・語根形（Tutup、Batal、Simpan、
+  Hapus、Tambahkan ke antrean等）で揃え、状態表示は名詞句・
+  完了形（Tersimpan、Sudah berlangganan等）にする。
+  感嘆符は使わない。引用は " "、区切りは「 · 」とする。
+- 核用語の定訳: 歌詞=lirik、対訳=terjemahan lirik
+  （歌詞付属の翻訳行。自動翻訳は terjemahan mesin、内蔵対訳は
+  terjemahan tertanam）、ローマ字=romanisasi、読み仮名=bacaan、
+  音訳=transliterasi、キュー=antrean（再生キューは antrean
+  pemutaran、キューを閉じるは意味に寄せて Kosongkan antrean）、
+  プレイリスト=playlist（daftar putar は使わず、音楽アプリの
+  慣行に合わせる）、アルバム=album、ライブラリ=perpustakaan、
+  ダウンロード=unduhan（動詞は unduh／mengunduh、ダウンロード済みは
+  terunduh）、オフライン=offline（luring は使わず、音楽アプリの
+  慣行に合わせる）、スマートダウンロード=unduhan pintar、
+  提供元=penyedia（歌詞提供元は penyedia lirik、取得元表示は sumber）、
+  投票=suara（動詞は beri suara、投票行為は pemungutan suara）、
+  再生速度=kecepatan pemutaran、省電力モード=mode hemat baterai、
+  曲=lagu、アーティスト=artis、スリープタイマー=timer tidur、
+  キャッシュ=cache、バックアップ=cadangan
+  （エクスポートは ekspor、インポートは impor）、ログイン=masuk、
+  ログアウト=keluar、検索=telusuri（名詞は pencarian）、
+  設定=pengaturan、アカウント=akun、フィードバック=masukan、
+  更新履歴=riwayat pembaruan（リリースノートは ringkasan perubahan）、
+  音質=kualitas audio、テーマ=tema、同期=sinkronisasi
+  （同期済みの形容は tersinkron）、ムード=suasana
+  （表示ラベルは Santai・Fokus 等の具体名）、ジャンル=genre、
+  いいね=suka（解除は hapus suka）、登録（アーティスト）=
+  berlangganan（登録済みは sudah berlangganan、解除は berhenti
+  berlangganan）、クレジット=kredit、単語同期=tersinkron per kata
+  （行同期は tersinkron per baris、単語・音節同期は sinkronisasi
+  per kata/suku kata）、まとまり／コレクション=koleksi、
+  投票の高評価／低評価=suara positif／suara negatif
+  （スコアは skor）、ミックス／ラジオ=radio、
+  連携=hubungkan／terhubung（連携済みは terhubung）、
+  早期アクセス=akses awal、履歴=riwayat、
+  公開設定（フィールド名）=privasi、
+  非公開（プレイリスト）=pribadi（限定公開=tidak terdaftar、
+  公開=publik）、ログイン情報=kredensial masuk、
+  この曲=lagu ini、アイコン=ikon、動画=video、
+  端末=perangkat、画面=layar、シャッフル=acak、
+  リピート=ulangi、ホーム=beranda、明示的コンテンツ（E）=
+  lagu eksplisit。
+- 複数形は `other` のみ（インドネシア語に複数形カテゴリの区別は
+  ない）。名詞は件数によらず単数形のまま置き、重複形
+  （lagu-lagu等）は使わない。件数は全て数値を表示する。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う。再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒の略記は mnt・dtk とする。
+- 句読点はインドネシア語の慣習に従い、疑問符・コロンの前に
+  空白は入れない。引用は " " を使う。スラッシュは前後に空白を
+  入れる（URL・識別子・per kata/suku kata のような複合表記は例外）。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  beta 表記は原文どおり「beta」と置く。
+
+- 通読レビュー反映（2026-12-19、全646キー、条件付き承認）:
+  必須8件を反映した（settingsGeneralFooter の berlaku mulai
+  peluncuran berikutnya、authPcLoginOpen の halaman masuk、
+  settingsLowPowerSubtitle の pendaran cahaya、
+  unisonVoteAcceptedDelayed の untuk akun baru, suara mungkin
+  perlu sedikit waktu agar tercermin、
+  downloadsDeleteSmartCollectionMessage 第2文の
+  Koleksi tersebut tidak akan diunduh lagi…、
+  settingsLyricsProviderOrderAllOff の hanya pilihan manual、
+  playerLyricsVoteUnavailable の Pemungutan suara hanya
+  tersedia untuk lirik Unison、homeMoreToExplore の
+  Jelajahi lainnya）。軽微指摘52キーも反映し、見送りは
+  settingsSmartLastRefreshedNever の1件（Diperbarui: の後ろに
+  埋め込まれるため Belum pernah のままが自然）。
+  表記統一として、セクション名・名詞句は文頭大文字
+  （sentence case）に揃える。Akses cepat は全キーでこの形とし
+  （Akses Cepat としない）、「&」の後ろも小文字に統一する
+  （Akun & pengaturan、Pemutaran & kualitas、
+  Lisensi & atribusi。他の「&」表記は既にこの形）。
+  アクセント色名は他色（Mawar・Zamrud・Samudra等）と揃えて
+  Kuning ambar・Violet とし、Violet は英語同一値許可リストへ
+  理由付きで追加した（id は計19件）。歌詞リクエストは
+  permintaan lirik（動詞は mengajukan permintaan lirik）、
+  モバイル設定は pengaturan aplikasi seluler Kotone、
+  ミックス開始失敗は radio に寄せる。
+
+### th（タイ語）
+
+- 文体: 標準タイ語に固定する。丁寧助詞 ครับ / ค่ะ は付けず、
+  二人称 คุณ も原則使わない中立形にし、主語・所有は必要な箇所
+  だけに置く（タイ語アプリUIの通常形）。説明文・通知・エラー文・
+  確認文は簡潔な平叙文にし、破壊的操作は
+  「การดำเนินการนี้ย้อนกลับไม่ได้」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句
+  （เนื้อเพลง、ความเร็วในการเล่น、การสำรองข้อมูลการตั้งค่า等）、
+  ボタン・メニュー項目を動詞句の命令形
+  （ปิด、ยกเลิก、บันทึก、ลบ、เพิ่มลงในคิว等）で揃え、
+  状態表示は完了形（บันทึกแล้ว、ติดตามแล้ว等）にする。
+  感嘆符は使わない。引用は " "、区切りは「 · 」とする。
+- 核用語の定訳: 歌詞=เนื้อเพลง、対訳=คำแปลเนื้อเพลง
+  （歌詞付属の翻訳行。自動翻訳は แปลด้วยเครื่อง、内蔵対訳は
+  คำแปลที่ฝังอยู่）、ローマ字=อักษรโรมัน
+  （การถอดเสียงเป็นอักษรโรมัน）、読み仮名=คำอ่าน、
+  音訳=การทับศัพท์、キュー=คิว（再生キューは คิวการเล่น、
+  キューを閉じるは意味に寄せて ล้างคิว）、
+  プレイリスト=เพลย์ลิสต์、アルバム=อัลบั้ม、
+  ライブラリ=คลัง（文脈により คลังเพลง とも書く）、
+  ダウンロード=ดาวน์โหลด（名詞は รายการดาวน์โหลด、
+  ダウンロード済みは ดาวน์โหลดแล้ว）、オフライン=ออฟไลน์、
+  スマートダウンロード=การดาวน์โหลดอัจฉริยะ、
+  提供元=ผู้ให้บริการ（歌詞提供元は ผู้ให้บริการเนื้อเพลง、
+  取得元表示は แหล่งที่มา）、投票=การโหวต
+  （動詞は โหวต）、再生速度=ความเร็วในการเล่น、
+  省電力モード=โหมดประหยัดแบตเตอรี่、曲=เพลง、
+  アーティスト=ศิลปิน、スリープタイマー=ตัวตั้งเวลาหยุดเล่น、
+  キャッシュ=แคช、バックアップ=การสำรองข้อมูล
+  （エクスポートは ส่งออก、インポートは นำเข้า）、
+  ログイン=ลงชื่อเข้าใช้、ログアウト=ออกจากระบบ、
+  検索=ค้นหา、設定=การตั้งค่า、アカウント=บัญชี、
+  フィードバック=ความคิดเห็น、更新履歴=ประวัติการอัปเดต
+  （リリースノートはสรุปการเปลี่ยนแปลง）、
+  音質=คุณภาพเสียง、テーマ=ธีม、同期=การซิงค์
+  （同期済みの形容は ซิงค์แล้ว）、ムード=อารมณ์
+  （表示ラベルは ผ่อนคลาย・โฟกัส 等の具体名）、
+  ジャンル=แนวเพลง、いいね=ถูกใจ（解除は ยกเลิกถูกใจ）、
+  登録（アーティスト）=ติดตาม（登録済みは ติดตามแล้ว、
+  解除は เลิกติดตาม）、クレジット=เครดิต、
+  単語同期=ซิงค์ตามคำ（行同期は ซิงค์ตามบรรทัด、
+  単語・音節同期は ซิงค์ตามคำ / พยางค์）、
+  まとまり／コレクション=คอลเลกชัน、
+  投票の高評価／低評価=โหวตบวก／โหวตลบ
+  （スコアは คะแนน）、ミックス／ラジオ=วิทยุ、
+  連携=เชื่อมต่อ（連携済みは เชื่อมต่อแล้ว）、
+  早期アクセス=การเข้าถึงก่อนใคร、履歴=ประวัติ、
+  公開設定（フィールド名）=ความเป็นส่วนตัว、
+  非公開（プレイリスト）=ส่วนตัว
+  （限定公開=ไม่แสดงในรายการ、公開=สาธารณะ）、
+  ログイン情報=ข้อมูลเข้าสู่ระบบ、この曲=เพลงนี้、
+  アイコン=ไอคอน、動画=วิดีโอ、端末=อุปกรณ์、
+  画面=หน้าจอ、シャッフル=สุ่ม、リピート=เล่นซ้ำ、
+  ホーム=หน้าแรก、明示的コンテンツ（E）=
+  เพลงที่มีเนื้อหาไม่เหมาะสม。
+- 複数形は `other` のみ（タイ語に複数形カテゴリの区別はない）。
+  件数は類別詞を付けて「{count} เพลง」とし、名詞は件数に
+  よらず同じ形に置く。件数は全て数値を表示する。
+- スペースはタイ語UIの慣行に合わせ、語間には入れず、句・文の
+  区切り、プレースホルダ・ラテン文字・数字の前後、コロンの
+  後ろに入れる。文末のピリオドは付けず、文の区切りはスペース
+  とする。疑問文は末尾に ? を付ける（หรือไม่ 形）。
+- 数字はラテン数字を使い、タイ数字は使わない。件数・日付・
+  パーセントはロケール整形に従う。再生時間の mm:ss は
+  ラテン数字・LTR固定（「数字・表記の決め」参照）。容量
+  （MB・GB・KB）・ビットレート（kbps）・バージョン・鍵ID・
+  倍率（1.0x等）のリテラル表記はラテン文字・数字のまま置く。
+  分・秒は นาที・วินาที と略さず書く。
+- 英語借用語はタイ文字音写で統一する（เพลย์ลิสต์・อัลบั้ม・
+  ดาวน์โหลด・ออฟไลน์・แคช・ธีม・ไอคอน・วิดีโอ・วิทยุ は
+  慣用形、คิว・ซิงค์・โหวต・มิกซ์等）。固有名詞と
+  Ambient K・J-Rock・Vocaloid は原文のまま置く。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  beta 表記は原文どおり「beta」と置く。
+
+- 通読レビュー反映（2026-12-19、全646キー、条件付き承認、
+  ネイティブ確認なし）: 必須17件（21キー）を反映した。
+  疑問文は glossary 方針どおり文末に「 ?」を付ける形を確認し、
+  หรือไม่ 形の確認文5キー（settingsBackupConfirmMessage・
+  artistUnsubscribeConfirm・menuDeleteDownloadTitle・
+  playlistAlreadyAddedMessage・playlistDeleteConfirmTitle）へ
+  付けた（例: ลบเพลย์ลิสต์นี้หรือไม่ ?）。意味の明確化として
+  เนื้อเพลงที่ซิงค์ตามคำจะถูกเลือกก่อน（lock in は
+  「固定」ではなく「先に選ばれる」）、
+  เครดิตผู้คัดสรรเนื้อเพลง（curator credits）、
+  โหลดส่วนสำรวจไม่สำเร็จ（ชั้นสำรวจ としない）、
+  เริ่มวิทยุไม่ได้／เริ่มเล่นวิทยุ（มิกซ์ ではなくวิทยุ に寄せる）、
+  บันทึกลงเพลย์ลิสต์、ไม่มีเพลย์ลิสต์ให้เพิ่มเพลงลงไป、
+  บันทึกการเล่น…ลงในประวัติ（รายงาน としない）、
+  หน้าจอหลัก（ตัวเรียกใช้แอป としない）等に統一した。
+  軽微指摘61キーも反映し、見送りは無し
+  （settingsSmartDownloadsSummary は อัปเดตล่าสุด:、
+  settingsSmartLastRefreshedNever は ยังไม่เคยอัปเดต とし、
+  埋め込みでも「อัปเดตล่าสุด: ยังไม่เคยอัปเดต」で重複しない）。
+  表記統一として、スラッシュは前後に空白
+  （ซิงค์ตามคำ / พยางค์）、区切りは「 · 」（• は使わない）、
+  フォントウェイトは ความหนาของตัวอักษร（Medium は ปานกลาง）、
+  おすすめ曲は เพลงแนะนำ、関連曲は เพลงที่เกี่ยวข้อง、
+  通勤は ระหว่างเดินทาง、最近再生は เพลงที่เล่นล่าสุด とする。
+
+### vi（ベトナム語）
+
+- 文体: 標準ベトナム語に固定する。二人称 bạn は所有・呼びかけが
+  必要な箇所（「thư viện của bạn」等）だけに置き、主語は原則省略する
+  中立形にし、説明文・通知・エラー文・確認文は簡潔な平叙文、
+  破壊的操作は「Không thể hoàn tác」等で結果を明示する。
+  短いラベルは設定項目名・セクション名を名詞句
+  （Lời bài hát、Tốc độ phát、Sao lưu cài đặt等）、
+  ボタン・メニュー項目を動詞句の命令形
+  （Đóng、Hủy、Lưu、Xóa、Thêm vào hàng đợi等）で揃え、
+  状態表示は完了形（Đã lưu、Đã đăng ký theo dõi等）にする。
+  感嘆符は使わない。引用は " "、区切りは「 · 」とする。
+  文頭・固有名詞・見出し語だけ大文字化し、他は小文字を基本とする
+  （ベトナム語UIの文頭大文字慣行）。
+- 核用語の定訳: 歌詞=lời bài hát、対訳=bản dịch lời bài hát
+  （歌詞付属の翻訳行。自動翻訳は dịch máy、内蔵対訳は
+  bản dịch nhúng）、ローマ字=phiên âm
+  （読み仮名は cách đọc、音訳は chuyển tự）、
+  キュー=hàng đợi（再生キューも hàng đợi phát、
+  キューを閉じるは意味に寄せて Xóa hàng đợi）、
+  プレイリスト=danh sách phát、アルバム=album、
+  ライブラリ=thư viện、ダウンロード=tải xuống
+  （名詞は bản tải xuống、ダウンロード済みは đã tải xuống）、
+  オフライン=ngoại tuyến、スマートダウンロード=
+  tải xuống thông minh、提供元=nhà cung cấp
+  （歌詞提供元は nhà cung cấp lời bài hát、取得元表示は nguồn）、
+  投票=bình chọn（高評価は phiếu tích cực／đánh giá tích cực、
+  低評価は phiếu tiêu cực／đánh giá tiêu cực、スコアは điểm）、
+  再生速度=tốc độ phát、省電力モード=chế độ tiết kiệm pin、
+  曲=bài hát、アーティスト=nghệ sĩ、
+  スリープタイマー=hẹn giờ tắt nhạc、キャッシュ=bộ nhớ đệm、
+  バックアップ=sao lưu（エクスポートは xuất、インポートは nhập）、
+  ログイン=đăng nhập、ログアウト=đăng xuất、検索=tìm kiếm、
+  設定=cài đặt、アカウント=tài khoản、フィードバック=phản hồi、
+  更新履歴=lịch sử cập nhật（リリースノートは tóm tắt thay đổi）、
+  音質=chất lượng âm thanh、テーマ=chủ đề、同期=đồng bộ
+  （同期済みの形容は đã đồng bộ）、ムード=tâm trạng
+  （表示ラベルは Thư giãn・Tập trung 等の具体名）、
+  ジャンル=thể loại、いいね=thích（解除は bỏ thích）、
+  登録（アーティスト）=đăng ký theo dõi
+  （登録済みは đã đăng ký theo dõi、解除は hủy đăng ký theo dõi。
+  Unison への登録は đăng ký のまま区別する）、クレジット=ghi công、
+  単語同期=đồng bộ theo từ（行同期は đồng bộ theo dòng、
+  単語・音節同期は đồng bộ theo từ / âm tiết）、
+  まとまり／コレクション=bộ sưu tập、ミックス／ラジオ=đài
+  （ミックス開始失敗等、固有名詞でない mix は bản phối）、
+  連携=kết nối（連携済みは đã kết nối）、
+  早期アクセス=truy cập sớm、履歴=lịch sử、
+  公開設定（フィールド名）=quyền riêng tư、
+  非公開（プレイリスト）=riêng tư
+  （限定公開=không công khai、公開=công khai）、
+  ログイン情報=thông tin đăng nhập、この曲=bài hát này、
+  アイコン=biểu tượng、動画=video、端末=thiết bị、
+  画面=màn hình、シャッフル=ngẫu nhiên、リピート=lặp lại、
+  ホーム=trang chủ、明示的コンテンツ（E）=
+  bài hát có nội dung nhạy cảm。
+- 複数形は `other` のみ（ベトナム語に複数形カテゴリの区別はない）。
+  件数は類別詞 bài を含む「{count} bài hát」とし、名詞は件数に
+  よらず同じ形に置く。件数は全て数値を表示する。
+- 声調記号（à á ả ã ạ 等）と母音記号（ă â ê ô ơ ư đ）の正書法を
+  厳密に守り、記号なし表記にしない。スラッシュは前後に空白
+  （đồng bộ theo từ / âm tiết）、コロンの後ろに空白を入れる。
+  文末ピリオドは説明文に付け、短いラベル・ボタン・状態表示には
+  付けない。疑問文は末尾に ? を付ける。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う。再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒は phút・giây と略さず書く。
+- 英語借用語はベトナム語化した形を優先し（album・video・menu は
+  慣用形として原文綴り）、固有名詞と Anime・J-Rock・Vocaloid・
+  Ambient K は原文のまま置く。進行中表示は原文どおり「...」または
+  「…」を保持する。beta 表記は原文どおり「beta」と置く。
+
+### tr（トルコ語）
+
+- 文体: 標準トルコ語に固定する。説明文・通知・エラー文・確認文は
+  siz 形（〜iniz、〜in、疑問は 〜misiniz?／〜mi?）と中立な受動・
+  平叙文で揃え、sen は使わない。短いラベルは設定項目名・
+  セクション名を名詞句（Şarkı sözleri、Çalma hızı、Ayarlar yedeği等）、
+  ボタン・メニュー項目をトルコ語UI慣行の裸の命令形
+  （Kapat、İptal、Kaydet、Sil、Sıraya ekle等）で揃え、
+  状態表示は完了形（Kaydedildi、İndirildi等）にする。
+  感嘆符は使わない。引用は “ ”、区切りは「 · 」とする。
+  文頭・固有名詞・見出し語だけ大文字化し、他は小文字を基本とする。
+- 核用語の定訳: 歌詞=şarkı sözleri、対訳=şarkı sözleri çevirisi
+  （歌詞付属の翻訳行。自動翻訳は makine çevirisi、内蔵対訳は
+  gömülü çeviri）、ローマ字=Latin harfleriyle yazım
+  （読み仮名は okunuş、音訳は çeviri yazımı）、
+  キュー=sıra（再生キューは çalma sırası、
+  キューを閉じるは意味に寄せて Sırayı temizle）、
+  プレイリスト=çalma listesi、アルバム=albüm、
+  ライブラリ=kitaplık、ダウンロード=indirme
+  （動詞は indir、ダウンロード済みは indirildi／indirilenler）、
+  オフライン=çevrimdışı、スマートダウンロード=
+  akıllı indirmeler、提供元=sağlayıcı
+  （歌詞提供元は şarkı sözü sağlayıcısı、取得元表示は kaynak）、
+  投票=oylama（高評価は olumlu oy、低評価は olumsuz oy、
+  スコアは puan）、再生速度=çalma hızı、
+  省電力モード=güç tasarrufu modu、曲=şarkı、
+  アーティスト=sanatçı、スリープタイマー=uyku zamanlayıcısı、
+  キャッシュ=önbellek、バックアップ=yedek
+  （エクスポートは dışa aktar、インポートは içe aktar）、
+  ログイン=oturum aç（名詞は oturum açma）、
+  ログアウト=oturumu kapat、検索=ara（名詞は arama）、
+  設定=ayarlar、アカウント=hesap、フィードバック=geri bildirim、
+  更新履歴=güncelleme geçmişi（リリースノートは sürüm notları）、
+  音質=ses kalitesi、テーマ=tema、同期=senkronizasyon
+  （ライブラリの同期は eşitleme、同期済みの形容は senkronize）、
+  ムード=ruh hali（表示ラベルは Rahatlama・Odaklanma 等の具体名）、
+  ジャンル=tür、いいね=beğen（解除は beğenmeyi kaldır）、
+  登録（アーティスト）=abone ol（登録済みは abone olundu、
+  解除は aboneliği iptal et。Unison への登録は kayıtlı のまま区別する）、
+  クレジット=emeği geçenler、
+  単語同期=kelime düzeyinde senkronizasyon
+  （行同期は satır düzeyinde senkronizasyon、単語・音節同期は
+  kelime/hece senkronizasyonu）、まとまり／コレクション=koleksiyon、
+  ミックス／ラジオ=radyo（固有名詞でない mix も radyo に寄せる）、
+  連携=bağlantı（連携済みは bağlı）、早期アクセス=erken erişim、
+  履歴=geçmiş、公開設定（フィールド名）=gizlilik、
+  非公開（プレイリスト）=gizli（限定公開=liste dışı、
+  公開=herkese açık）、ログイン情報=oturum açma bilgileri、
+  この曲=bu şarkı、アイコン=simge、動画=video、端末=cihaz、
+  画面=ekran、シャッフル=karışık çal、リピート=tekrarla、
+  ホーム=ana sayfa、明示的コンテンツ（E）=müstehcen şarkılar。
+- 複数形は `one` / `other` の両カテゴリを書く。トルコ語では
+  数詞の後に名詞を複数形にしないため、件数は
+  「{count} şarkı」「{minutes} dakika」のように単数形で統一し、
+  one と other は同じ文面になる。件数は全て数値を表示する。
+- トルコ語特有文字 ı İ ş ğ ü ö ç の正書法を厳密に守り、
+  大文字小文字変換は i→İ、ı→I とする（Izgara、İndir、İptal等）。
+  母音調和と接尾辞（-de/-da/-te/-ta、-e/-a、所有・格）を守り、
+  数値・固有名詞への接尾辞は右単一引用符 ’ で分ける
+  （YouTube Music’e、Unison’a、PC’de等。ICU のアポストロフィ
+  引用と衝突しないよう ASCII の ' は使わない）。
+  プレースホルダ直後には接尾辞を付けず、{title}・{name} 等は
+  “{title}” や {name} adlı sanatçı のように後置詞・説明語で受ける。
+  スラッシュは前後に空白（Kelime/hece は複合ラベルのため例外）、
+  コロンの後ろに空白を入れる。文末ピリオドは説明文に付け、
+  短いラベル・ボタン・状態表示には付けない。疑問文は末尾に ? を付ける。
+- 数字はラテン数字を使い、件数・日付・パーセントはロケール整形に
+  従う（パーセントはトルコ語慣行で %100 のように前に置く）。
+  再生時間の mm:ss はラテン数字・LTR固定
+  （「数字・表記の決め」参照）。容量（MB・GB・KB）・ビットレート
+  （kbps）・バージョン・鍵ID・倍率（1.0x等）のリテラル表記は
+  ラテン文字・数字のまま置く。分・秒は dakika・saniye と略さず書く。
+- 英語借用語はトルコ語化した形を優先し（albüm・video・menü・radyo）、
+  固有名詞と Anime・J-Rock・Vocaloid・Ambient K は原文のまま置く。
+  進行中表示は原文どおり「...」または「…」を保持する。
+  beta 表記は原文どおり「beta」と置く。
+- 通読レビュー反映（2026-12-19、全646キー、条件付き承認・必須14項目）:
+  プラットフォーム名への üzerinde／üzerinden の直訳は避け、
+  位格（BetterLyrics’te、Unison’da）や奪格
+  （YouTube Music’ten）・kaynağında 等の自然な格で受ける。
+  クレジットは emeği geçenler bilgisi と明示し
+  （alınamadı／yükleniyor／gösterilir）、省電力は
+  güç tasarrufu moduna geçer／güç tasarrufu modu etkin と
+  モード名で受ける（görüntülemesi は使わない）。
+  再生中の曲は sona kadar çalar、リピート1曲は
+  Tek şarkıyı tekrarla、並び替え保存は
+  Yeni sıralama kaydedilemedi、保存件数は Kaydedilen: とする。
+  早期アクセスの認証情報は kimlik bilgileri と明示し、
+  ID の入出力は ID’yi dışa aktar／içe aktar と対格を付け、
+  現在の ID は Mevcut Key ID／Mevcut cihaz ID’nizin とする。
+  リセット系は sıfırla ではなく 〜değerine döndür／
+  Varsayılan sıraya döndür 等の döndür 形に統一する。
+  区切りは「 · 」に統一し（• は使わない）、
+  リリースノート見出しは İyileştirmeler／Düzeltmeler、
+  歌詞なしは Şarkı sözleri yok とする。
+  ネイティブ確認は無い。
 
 ## 定訳スポットチェック表（機械可読）
 
@@ -1335,3 +1720,108 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | hi | इतिहास |
 | playlistPrivacyPrivate | hi | निजी |
 | settingsCatFeedback | hi | फ़ीडबैक |
+| settingsCatLyrics | id | Lirik |
+| playerLyricsTranslation | id | Terjemahan lirik |
+| settingsLyricsSubtextSection | id | romanisasi |
+| menuAddToQueue | id | antrean |
+| searchFilterPlaylists | id | Playlist |
+| navLibrary | id | Perpustakaan |
+| commonDownload | id | Unduh |
+| settingsOfflineDownloadsSection | id | offline |
+| menuProviderSelection | id | Penyedia |
+| playerLyricsVoteUnavailable | id | suara |
+| settingsPlaybackSpeedTitle | id | Kecepatan pemutaran |
+| settingsLowPowerTitle | id | hemat baterai |
+| menuSleepTimer | id | Timer tidur |
+| settingsBackupSection | id | Cadangan |
+| accountSignOut | id | Keluar |
+| navSearch | id | Telusuri |
+| settingsTitle | id | Pengaturan |
+| accountTitle | id | Akun |
+| lyricsProviderDescUnison | id | Tersinkron per kata |
+| playerLyricsVoteUp | id | suara positif |
+| playerLyricsVoteDown | id | suara negatif |
+| menuDeleteDownloadedCollectionMessage | id | koleksi |
+| settingsUpdateEarly | id | Akses awal |
+| libraryHistoryTitle | id | Riwayat |
+| playlistPrivacyPrivate | id | Pribadi |
+| settingsCatFeedback | id | Masukan |
+| settingsCatLyrics | th | เนื้อเพลง |
+| playerLyricsTranslation | th | คำแปลเนื้อเพลง |
+| settingsLyricsSubtextSection | th | อักษรโรมัน |
+| menuAddToQueue | th | คิว |
+| searchFilterPlaylists | th | เพลย์ลิสต์ |
+| navLibrary | th | คลัง |
+| commonDownload | th | ดาวน์โหลด |
+| settingsOfflineDownloadsSection | th | ออฟไลน์ |
+| menuProviderSelection | th | ผู้ให้บริการ |
+| playerLyricsVoteUnavailable | th | โหวต |
+| settingsPlaybackSpeedTitle | th | ความเร็วในการเล่น |
+| settingsLowPowerTitle | th | ประหยัดแบตเตอรี่ |
+| menuSleepTimer | th | ตัวตั้งเวลาหยุดเล่น |
+| settingsBackupSection | th | การสำรองข้อมูล |
+| accountSignOut | th | ออกจากระบบ |
+| navSearch | th | ค้นหา |
+| settingsTitle | th | การตั้งค่า |
+| accountTitle | th | บัญชี |
+| lyricsProviderDescUnison | th | ซิงค์ตามคำ |
+| playerLyricsVoteUp | th | โหวตบวก |
+| playerLyricsVoteDown | th | โหวตลบ |
+| menuDeleteDownloadedCollectionMessage | th | คอลเลกชัน |
+| settingsUpdateEarly | th | การเข้าถึงก่อนใคร |
+| libraryHistoryTitle | th | ประวัติ |
+| playlistPrivacyPrivate | th | ส่วนตัว |
+| settingsCatFeedback | th | ความคิดเห็น |
+| settingsCatLyrics | vi | Lời bài hát |
+| playerLyricsTranslation | vi | Bản dịch lời bài hát |
+| settingsLyricsSubtextSection | vi | phiên âm |
+| menuAddToQueue | vi | hàng đợi |
+| searchFilterPlaylists | vi | Danh sách phát |
+| navLibrary | vi | Thư viện |
+| commonDownload | vi | Tải xuống |
+| settingsOfflineDownloadsSection | vi | ngoại tuyến |
+| menuProviderSelection | vi | Nhà cung cấp |
+| playerLyricsVoteUnavailable | vi | bình chọn |
+| settingsPlaybackSpeedTitle | vi | Tốc độ phát |
+| settingsLowPowerTitle | vi | tiết kiệm pin |
+| menuSleepTimer | vi | Hẹn giờ tắt nhạc |
+| settingsBackupSection | vi | Sao lưu |
+| accountSignOut | vi | Đăng xuất |
+| navSearch | vi | Tìm kiếm |
+| settingsTitle | vi | Cài đặt |
+| accountTitle | vi | Tài khoản |
+| lyricsProviderDescUnison | vi | Đồng bộ theo từ |
+| playerLyricsVoteUp | vi | tích cực |
+| playerLyricsVoteDown | vi | tiêu cực |
+| menuDeleteDownloadedCollectionMessage | vi | bộ sưu tập |
+| settingsUpdateEarly | vi | Truy cập sớm |
+| libraryHistoryTitle | vi | Lịch sử |
+| playlistPrivacyPrivate | vi | Riêng tư |
+| settingsCatFeedback | vi | Phản hồi |
+
+| settingsCatLyrics | tr | Şarkı sözleri |
+| playerLyricsTranslation | tr | Şarkı sözleri çevirisi |
+| settingsLyricsSubtextSection | tr | Latin harfleriyle yazım |
+| menuAddToQueue | tr | Sıraya |
+| searchFilterPlaylists | tr | Çalma listeleri |
+| navLibrary | tr | Kitaplık |
+| commonDownload | tr | İndir |
+| settingsOfflineDownloadsSection | tr | Çevrimdışı |
+| menuProviderSelection | tr | sağlayıcısı |
+| playerLyricsVoteUnavailable | tr | Oylama |
+| settingsPlaybackSpeedTitle | tr | Çalma hızı |
+| settingsLowPowerTitle | tr | Güç tasarrufu |
+| menuSleepTimer | tr | Uyku zamanlayıcısı |
+| settingsBackupSection | tr | yedeği |
+| accountSignOut | tr | Oturumu kapat |
+| navSearch | tr | Ara |
+| settingsTitle | tr | Ayarlar |
+| accountTitle | tr | Hesap |
+| lyricsProviderDescUnison | tr | Kelime düzeyinde senkronizasyon |
+| playerLyricsVoteUp | tr | olumlu oy |
+| playerLyricsVoteDown | tr | olumsuz oy |
+| menuDeleteDownloadedCollectionMessage | tr | koleksiyon |
+| settingsUpdateEarly | tr | Erken erişim |
+| libraryHistoryTitle | tr | Geçmiş |
+| playlistPrivacyPrivate | tr | Gizli |
+| settingsCatFeedback | tr | Geri bildirim |
