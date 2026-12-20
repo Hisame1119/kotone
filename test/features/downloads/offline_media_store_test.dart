@@ -10,17 +10,29 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
-const _track = YtmTrack(videoId: 'store_1', title: 'Song', artist: 'A');
+const _track = YtmTrack(
+  videoId: 'store_1',
+  title: 'Song',
+  artist: 'A',
+  durationSeconds: 300,
+);
 
-DownloadedTrackRecord _record({bool hasLyrics = false, int artwork = 0}) {
+DownloadedTrackRecord _record({
+  bool hasLyrics = false,
+  int artwork = 0,
+  int? durationMs,
+  DateTime? downloadedAt,
+  YtmTrack track = _track,
+}) {
   return DownloadedTrackRecord(
-    track: _track,
+    track: track,
     mimeType: 'audio/mp4',
     audioSizeBytes: 4,
     artworkSizeBytes: artwork,
     artworkMimeType: artwork > 0 ? 'image/jpeg' : null,
     hasLyrics: hasLyrics,
-    downloadedAt: DateTime.utc(2026, 12, 18),
+    durationMs: durationMs,
+    downloadedAt: downloadedAt ?? DateTime.utc(2026, 12, 18),
   );
 }
 
@@ -257,6 +269,190 @@ void main() {
       expect(rec.hasLyrics, isTrue);
       expect(rec.artworkSizeBytes, 2);
       expect(second['lyrics'], isNotNull);
+    });
+  });
+
+  group('updateRecordDuration', () {
+    test('in-memory: 尺だけを原子的に更新し他を保つ', () async {
+      final store = InMemoryOfflineMediaStore();
+      await store.saveTrack(
+        record: _record(hasLyrics: true, artwork: 2),
+        audioBytes: Uint8List.fromList([1, 2, 3, 4]),
+        artworkBytes: Uint8List.fromList([9, 9]),
+        lyricsOutcome: _lyrics,
+      );
+      final ok = await store.updateRecordDuration(
+        videoId: 'store_1',
+        expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+        expectedDurationMs: null,
+        expectedDurationSeconds: 300,
+        durationMs: 150500,
+      );
+      expect(ok, isTrue);
+      final rec = await store.getRecord('store_1');
+      expect(rec!.durationMs, 150500);
+      expect(rec.track.durationSeconds, 151);
+      expect(rec.hasLyrics, isTrue);
+      expect(rec.artworkSizeBytes, 2);
+      expect(await store.readLyrics('store_1'), isNotNull);
+      expect(store.artworkBytesFor('store_1'), [9, 9]);
+      expect(await store.resolvePlaybackUrl('store_1'), isNotNull);
+    });
+
+    test('in-memory: 同定情報が合わなければ書かずに false', () async {
+      final store = InMemoryOfflineMediaStore();
+      await store.saveTrack(
+        record: _record(),
+        audioBytes: Uint8List.fromList([1, 2, 3, 4]),
+      );
+      // 保存日時違い・現行尺違い・削除済みはすべて false
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 17),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 300,
+          durationMs: 150000,
+        ),
+        isFalse,
+      );
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: 123000,
+          expectedDurationSeconds: 300,
+          durationMs: 150000,
+        ),
+        isFalse,
+      );
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 150,
+          durationMs: 150000,
+        ),
+        isFalse,
+      );
+      var rec = await store.getRecord('store_1');
+      expect(rec!.durationMs, isNull);
+      expect(rec.track.durationSeconds, 300);
+
+      // 再保存された記録は古い同定情報では上書きできない
+      await store.saveTrack(
+        record: _record(
+          downloadedAt: DateTime.utc(2026, 12, 19),
+          durationMs: 160000,
+          track: _track.copyWith(durationSeconds: 160),
+        ),
+        audioBytes: Uint8List.fromList([5, 6, 7, 8]),
+      );
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 300,
+          durationMs: 150000,
+        ),
+        isFalse,
+      );
+      rec = await store.getRecord('store_1');
+      expect(rec!.durationMs, 160000);
+
+      await store.deleteTrack('store_1');
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 19),
+          expectedDurationMs: 160000,
+          expectedDurationSeconds: 160,
+          durationMs: 150000,
+        ),
+        isFalse,
+      );
+    });
+
+    test('io: 更新が再オープン後も残り、不一致では書かない', () async {
+      final tempDir = await Directory.systemTemp.createTemp('ytm_store_dur');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final store = IoOfflineMediaStore(baseDirectoryOverride: tempDir);
+      await store.saveTrack(
+        record: _record(hasLyrics: true, artwork: 2),
+        audioBytes: Uint8List.fromList([1, 2, 3, 4]),
+        artworkBytes: Uint8List.fromList([9, 9]),
+        lyricsOutcome: _lyrics,
+      );
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 999,
+          durationMs: 150500,
+        ),
+        isFalse,
+      );
+      expect(
+        await store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 300,
+          durationMs: 150500,
+        ),
+        isTrue,
+      );
+      final reopened = IoOfflineMediaStore(baseDirectoryOverride: tempDir);
+      final rec = await reopened.getRecord('store_1');
+      expect(rec!.durationMs, 150500);
+      expect(rec.track.durationSeconds, 151);
+      expect(rec.hasLyrics, isTrue);
+      expect(await reopened.readLyrics('store_1'), isNotNull);
+      expect(await reopened.resolveArtworkUrl('store_1'), isNotNull);
+      final audioUrl = await reopened.resolvePlaybackUrl('store_1');
+      expect(await File.fromUri(Uri.parse(audioUrl!)).readAsBytes(), [
+        1,
+        2,
+        3,
+        4,
+      ]);
+    });
+
+    test('io: index 保存失敗では尺更新を巻き戻す', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'ytm_store_dur_fail',
+      );
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final store = IoOfflineMediaStore(baseDirectoryOverride: tempDir);
+      await store.saveTrack(
+        record: _record(),
+        audioBytes: Uint8List.fromList([1, 2, 3, 4]),
+      );
+      store.debugFailNextIndexSave = true;
+      await expectLater(
+        store.updateRecordDuration(
+          videoId: 'store_1',
+          expectedDownloadedAt: DateTime.utc(2026, 12, 18),
+          expectedDurationMs: null,
+          expectedDurationSeconds: 300,
+          durationMs: 150500,
+        ),
+        throwsStateError,
+      );
+      var rec = await store.getRecord('store_1');
+      expect(rec!.durationMs, isNull);
+      expect(rec.track.durationSeconds, 300);
+      final reopened = IoOfflineMediaStore(baseDirectoryOverride: tempDir);
+      rec = await reopened.getRecord('store_1');
+      expect(rec!.durationMs, isNull);
+      expect(rec.track.durationSeconds, 300);
     });
   });
 }

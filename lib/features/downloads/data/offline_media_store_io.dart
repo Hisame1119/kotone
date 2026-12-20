@@ -189,6 +189,40 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   }
 
   @override
+  Future<bool> updateRecordDuration({
+    required String videoId,
+    required DateTime expectedDownloadedAt,
+    required int? expectedDurationMs,
+    required int? expectedDurationSeconds,
+    required int durationMs,
+  }) {
+    return _serialized(() async {
+      final index = await _loadIndex();
+      final prev = index[videoId];
+      if (prev == null ||
+          prev.downloadedAt.millisecondsSinceEpoch !=
+              expectedDownloadedAt.millisecondsSinceEpoch ||
+          prev.durationMs != expectedDurationMs ||
+          prev.track.durationSeconds != expectedDurationSeconds) {
+        return false;
+      }
+      index[videoId] = prev.copyWith(
+        durationMs: durationMs,
+        track: prev.track.copyWith(
+          durationSeconds: (durationMs / 1000).round(),
+        ),
+      );
+      try {
+        await _saveIndex(index);
+      } catch (_) {
+        index[videoId] = prev;
+        rethrow;
+      }
+      return true;
+    });
+  }
+
+  @override
   Future<void> saveTrack({
     required DownloadedTrackRecord record,
     required Uint8List audioBytes,

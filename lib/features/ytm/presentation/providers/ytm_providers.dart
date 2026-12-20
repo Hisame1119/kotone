@@ -12,6 +12,9 @@ import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
+import '../../../downloads/data/offline_media_store_provider.dart';
+import '../../../downloads/presentation/providers/duration_backfill_providers.dart';
+import '../../../player/domain/duration_resolution.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/audio_quality_provider.dart';
 
@@ -362,6 +365,7 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
   @override
   Future<List<YtmTrack>> build() async {
     _generation++;
+    final gen = _generation;
     final authReady = ref.watch(
       authControllerProvider.select((s) => !s.isLoading),
     );
@@ -369,10 +373,73 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       authControllerProvider.select((s) => s.feedCacheScope),
     );
     _tokenCache.clear();
+    // ダウンロード記録の追加・補完で、ピンの尺を掃除し直す。
+    ref.listen(downloadedRecordsRevisionProvider, (_, _) {
+      scheduleMicrotask(() {
+        if (ref.mounted) unawaited(_recleanPins());
+      });
+    });
     if (!authReady) {
       return Completer<List<YtmTrack>>().future;
     }
-    return ref.read(ytmQuickAccessStoreProvider).loadPins(scope);
+    final store = ref.read(ytmQuickAccessStoreProvider);
+    final pins = await store.loadPins(scope);
+    final cleaned = await _cleanPinDurations(pins);
+    if (!trackListsEqual(cleaned, pins) &&
+        ref.mounted &&
+        gen == _generation &&
+        ref.read(authControllerProvider).feedCacheScope == scope) {
+      await store.savePins(scope, cleaned);
+    }
+    _publishPinPriority(cleaned);
+    return cleaned;
+  }
+
+  /// ピンの尺を、ダウンロード記録と照合できる曲だけ記録側へ上書きする。
+  /// 記録が読めない環境ではピンをそのまま返す。
+  Future<List<YtmTrack>> _cleanPinDurations(List<YtmTrack> pins) async {
+    if (pins.isEmpty) return pins;
+    try {
+      final records = await ref.read(offlineMediaStoreProvider).listRecords();
+      return applyRecordDurations(pins, {
+        for (final record in records)
+          record.videoId: resolveDuration(
+            recordDurationMs: record.durationMs,
+            recordDurationSeconds: record.track.durationSeconds,
+            allowEntryFallback: false,
+          ),
+      });
+    } catch (_) {
+      return pins;
+    }
+  }
+
+  /// メタデータ補完の優先対象としてピンの曲 ID を公開する。
+  void _publishPinPriority(List<YtmTrack> pins) {
+    try {
+      ref.read(durationBackfillPriorityProvider.notifier).setPinIds([
+        for (final t in pins) t.videoId,
+      ]);
+    } catch (_) {}
+  }
+
+  Future<void> _recleanPins() async {
+    final current = state.asData?.value;
+    if (current == null) return;
+    final gen = _generation;
+    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final cleaned = await _cleanPinDurations(current);
+    if (!ref.mounted ||
+        gen != _generation ||
+        ref.read(authControllerProvider).feedCacheScope != scope ||
+        !identical(state.asData?.value, current)) {
+      return;
+    }
+    if (!trackListsEqual(cleaned, current)) {
+      state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
+      await ref.read(ytmQuickAccessStoreProvider).savePins(scope, cleaned);
+    }
+    _publishPinPriority(cleaned);
   }
 
   bool isPinned(YtmTrack track) {
@@ -439,8 +506,15 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       }
     }
 
-    state = AsyncData(List<YtmTrack>.unmodifiable(merged));
-    await store.savePins(scope, merged);
+    final cleaned = await _cleanPinDurations(merged);
+    if (!ref.mounted ||
+        gen != _generation ||
+        ref.read(authControllerProvider).feedCacheScope != scope) {
+      return;
+    }
+    state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
+    await store.savePins(scope, cleaned);
+    _publishPinPriority(cleaned);
   }
 
   /// 削除したプレイリストなど、[browseId] のピンを外す（無ければ何もしない）。
@@ -454,8 +528,11 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final before = current.length;
     current.removeWhere((t) => t.browseId == browseId);
     if (current.length == before) return;
-    state = AsyncData(List<YtmTrack>.unmodifiable(current));
-    await store.savePins(scope, current);
+    final cleaned = await _cleanPinDurations(current);
+    if (!ref.mounted) return;
+    state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
+    await store.savePins(scope, cleaned);
+    _publishPinPriority(cleaned);
   }
 
   /// ピン止め状態を切り替え、上限 9 枠を超えた場合は最も古いピンを押し出して保存する。
@@ -504,8 +581,15 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       );
     }
 
-    state = AsyncData(List<YtmTrack>.unmodifiable(current));
-    await store.savePins(scope, current);
+    final cleaned = await _cleanPinDurations(current);
+    if (!ref.mounted ||
+        gen != _generation ||
+        ref.read(authControllerProvider).feedCacheScope != scope) {
+      return false;
+    }
+    state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
+    await store.savePins(scope, cleaned);
+    _publishPinPriority(cleaned);
 
     final feedbackToken = nowPinned ? pinToken : unpinToken;
     if (auth.isSignedIn && feedbackToken != null && feedbackToken.isNotEmpty) {
@@ -534,8 +618,15 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
         } else {
           latest.removeWhere((t) => quickAccessTrackKey(t) == targetKey);
         }
-        state = AsyncData(List<YtmTrack>.unmodifiable(latest));
-        await store.savePins(scope, latest);
+        final cleanedLatest = await _cleanPinDurations(latest);
+        if (!ref.mounted ||
+            gen != _generation ||
+            ref.read(authControllerProvider).feedCacheScope != scope) {
+          return;
+        }
+        state = AsyncData(List<YtmTrack>.unmodifiable(cleanedLatest));
+        await store.savePins(scope, cleanedLatest);
+        _publishPinPriority(cleanedLatest);
       }
 
       try {

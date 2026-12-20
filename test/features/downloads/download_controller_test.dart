@@ -15,6 +15,7 @@ import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store_io.da
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/duration_backfill_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
@@ -31,6 +32,13 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   int resolveStreamCalls = 0;
   bool returnHlsWithFallback = false;
   int? streamDurationMs;
+  final List<String> resolveOrder = [];
+  final Set<String> failResolveIds = {};
+  final Set<String> nullResolveIds = {};
+  final Set<String> noDurationIds = {};
+  Completer<void>? resolveGate;
+  int resolveInFlight = 0;
+  int resolveMaxInFlight = 0;
   List<YtmTrack> likedSongs = const [];
   List<YtmTrack> playbackHistory = const [];
   List<YtmShelf> libraryShelves = const [];
@@ -186,6 +194,25 @@ class _FakeDownloadYtmClient implements YtmApiClient {
     bool allowPremium = true,
   }) async {
     resolveStreamCalls++;
+    resolveOrder.add(videoId);
+    resolveInFlight++;
+    if (resolveInFlight > resolveMaxInFlight) {
+      resolveMaxInFlight = resolveInFlight;
+    }
+    try {
+      final gate = resolveGate;
+      if (gate != null) await gate.future;
+      if (failResolveIds.contains(videoId)) {
+        throw StateError('resolve failed');
+      }
+      if (nullResolveIds.contains(videoId)) return null;
+      return await _resolveAudioStreamInner(videoId);
+    } finally {
+      resolveInFlight--;
+    }
+  }
+
+  Future<YtmStreamInfo?> _resolveAudioStreamInner(String videoId) async {
     if (returnHlsWithFallback) {
       return YtmStreamInfo(
         videoId: videoId,
@@ -197,13 +224,14 @@ class _FakeDownloadYtmClient implements YtmApiClient {
         isHls: true,
       );
     }
+    final noDuration = noDurationIds.contains(videoId);
     return YtmStreamInfo(
       videoId: videoId,
       url: 'https://rr1.googlevideo.com/audio/$videoId.m4a',
       mimeType: 'audio/mp4; codecs="mp4a.40.2"',
       bitrate: 128000,
-      durationSeconds: 200,
-      durationMs: streamDurationMs,
+      durationSeconds: noDuration ? null : 200,
+      durationMs: noDuration ? null : streamDurationMs,
     );
   }
 }
@@ -1273,6 +1301,309 @@ void main() {
       expect(afterOffline.isDownloaded('manual_1'), isTrue);
       expect(afterOffline.isDownloaded('sm_rec_1'), isFalse);
       expect(afterOffline.isDownloaded('sm_like_1'), isFalse);
+    });
+  });
+
+  group('尺の補完と保存時の汚染防止', () {
+    ProviderContainer makeContainer({
+      required InMemoryOfflineMediaStore store,
+      required _FakeDownloadYtmClient api,
+      bool online = true,
+      bool signedIn = false,
+    }) {
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => online),
+          if (signedIn)
+            authControllerProvider.overrideWith(
+              () => _TestAuth(
+                YtmAuthState(
+                  credentials: YtmAuthCredentials(
+                    rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
+                    sapisid: 'test_sapisid',
+                    savedAt: DateTime.utc(2026, 12, 16),
+                  ),
+                ),
+              ),
+            ),
+          offlineMediaStoreProvider.overrideWithValue(store),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(MockAudioBackend()),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(
+              providers: [_CountingLyricsProvider()..returnNull = true],
+              missCacheTtl: Duration.zero,
+            ),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpTranslationService(),
+          ),
+          downloadBytesFetcherProvider.overrideWithValue((
+            String url, {
+            Map<String, String> headers = const {},
+            CancelToken? cancelToken,
+            void Function(int received, int total)? onReceiveProgress,
+          }) async {
+            return (
+              bytes: Uint8List.fromList([1, 2, 3, 4]),
+              contentType: 'audio/mp4',
+            );
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    Future<void> seedOld(
+      InMemoryOfflineMediaStore store,
+      String id, {
+      int seconds = 300,
+    }) {
+      return store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: YtmTrack(
+            videoId: id,
+            title: 'Song $id',
+            artist: 'X',
+            durationSeconds: seconds,
+          ),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+    }
+
+    Future<void> waitLoaded(ProviderContainer container) {
+      return _waitFor(
+        () => container.read(downloadControllerProvider).isLoaded,
+        label: 'loaded',
+      );
+    }
+
+    test('読み込み時に旧記録の尺を補完し状態と記録を更新する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await seedOld(store, 'old_1');
+      await seedOld(store, 'old_2');
+      final api = _FakeDownloadYtmClient()..streamDurationMs = 150500;
+      final container = makeContainer(store: store, api: api);
+      container.read(downloadControllerProvider);
+      await waitLoaded(container);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .items['old_1']
+                ?.durationMs ==
+            150500,
+        label: 'backfilled',
+      );
+      final state = container.read(downloadControllerProvider);
+      expect(state.items['old_1']?.track.durationSeconds, 151);
+      expect(state.items['old_2']?.durationMs, 150500);
+      expect((await store.getRecord('old_2'))?.durationMs, 150500);
+      expect(container.read(downloadedRecordsRevisionProvider), greaterThan(0));
+    });
+
+    test('最近再生とピンの曲を優先して補完する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await seedOld(store, 'old_a');
+      await seedOld(store, 'old_b');
+      await seedOld(store, 'old_c');
+      final api = _FakeDownloadYtmClient();
+      final container = makeContainer(store: store, api: api);
+      final priority = container.read(
+        durationBackfillPriorityProvider.notifier,
+      );
+      priority.setRecentIds(['old_c']);
+      priority.setPinIds(['old_b']);
+      container.read(downloadControllerProvider);
+      await waitLoaded(container);
+      await _waitFor(() => api.resolveOrder.length >= 3, label: 'resolved');
+      expect(api.resolveOrder.take(2), containsAll(['old_c', 'old_b']));
+      expect(api.resolveOrder.last, 'old_a');
+    });
+
+    test('1 回の補完は最大 20 曲で並行 2 件まで', () async {
+      final store = InMemoryOfflineMediaStore();
+      for (var i = 0; i < 25; i++) {
+        await seedOld(store, 'old_$i');
+      }
+      final api = _FakeDownloadYtmClient();
+      final gate = Completer<void>();
+      api.resolveGate = gate;
+      final container = makeContainer(store: store, api: api);
+      container.read(downloadControllerProvider);
+      await waitLoaded(container);
+      await _waitFor(() => api.resolveOrder.length >= 2, label: 'started');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(api.resolveMaxInFlight, 2);
+      expect(api.resolveOrder, hasLength(2));
+      gate.complete();
+      await _waitFor(() => api.resolveOrder.length >= 20, label: 'capped');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(api.resolveOrder, hasLength(20));
+    });
+
+    test('オフラインでは補完を開始しない', () async {
+      final store = InMemoryOfflineMediaStore();
+      await seedOld(store, 'old_1');
+      final api = _FakeDownloadYtmClient();
+      final container = makeContainer(store: store, api: api, online: false);
+      container.read(downloadControllerProvider);
+      await waitLoaded(container);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(api.resolveStreamCalls, 0);
+      expect((await store.getRecord('old_1'))?.durationMs, isNull);
+    });
+
+    test('補完の失敗と尺なしは暫定のまま残し他は適用する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await seedOld(store, 'old_fail');
+      await seedOld(store, 'old_none');
+      await seedOld(store, 'old_ok');
+      final api = _FakeDownloadYtmClient()
+        ..failResolveIds.add('old_fail')
+        ..noDurationIds.add('old_none')
+        ..streamDurationMs = 150500;
+      final container = makeContainer(store: store, api: api);
+      container.read(downloadControllerProvider);
+      await waitLoaded(container);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .items['old_ok']
+                ?.durationMs ==
+            150500,
+        label: 'ok backfilled',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect((await store.getRecord('old_fail'))?.durationMs, isNull);
+      expect((await store.getRecord('old_fail'))?.track.durationSeconds, 300);
+      expect((await store.getRecord('old_none'))?.durationMs, isNull);
+    });
+
+    test('スマート更新時にも補完する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await seedOld(store, 'old_1');
+      final api = _FakeDownloadYtmClient()..streamDurationMs = 150500;
+      // 読み込み時の補完を失敗させ、スマート更新で再試行させる
+      api.failResolveIds.add('old_1');
+      final container = makeContainer(store: store, api: api, signedIn: true);
+      final dl = container.read(downloadControllerProvider.notifier);
+      await waitLoaded(container);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect((await store.getRecord('old_1'))?.durationMs, isNull);
+
+      api.failResolveIds.clear();
+      await dl.setSmartDownloadsEnabled(true, maxTracks: 20);
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .items['old_1']
+                ?.durationMs ==
+            150500,
+        label: 'smart backfilled',
+      );
+    });
+
+    test('保存時にストリーム尺が無ければ入口の尺を記録しない', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _FakeDownloadYtmClient()..noDurationIds.add('dl_none');
+      final container = makeContainer(store: store, api: api);
+      final dl = container.read(downloadControllerProvider.notifier);
+      await waitLoaded(container);
+      await dl.downloadTrack(
+        const YtmTrack(
+          videoId: 'dl_none',
+          title: 'No Duration',
+          artist: 'X',
+          durationSeconds: 450,
+        ),
+      );
+      await _waitFor(
+        () =>
+            container.read(downloadControllerProvider).isDownloaded('dl_none'),
+        label: 'downloaded',
+      );
+      final record = await store.getRecord('dl_none');
+      expect(record?.durationMs, isNull);
+      expect(record?.track.durationSeconds, isNull);
+    });
+
+    test('再保存でストリーム尺が無ければ既存記録の確定尺を引き継ぐ', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _FakeDownloadYtmClient()
+        ..noDurationIds.addAll(['dl_keep', 'dl_keep_sec']);
+      final container = makeContainer(store: store, api: api);
+      final dl = container.read(downloadControllerProvider.notifier);
+      await waitLoaded(container);
+      // 読み込み後に記録だけがある状態を作り、再保存経路へ入れる
+      await store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: const YtmTrack(
+            videoId: 'dl_keep',
+            title: 'Keep',
+            artist: 'X',
+            durationSeconds: 151,
+          ),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          durationMs: 150500,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      await store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: const YtmTrack(
+            videoId: 'dl_keep_sec',
+            title: 'Keep Seconds',
+            artist: 'X',
+            durationSeconds: 151,
+          ),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      await dl.downloadTrack(
+        const YtmTrack(
+          videoId: 'dl_keep',
+          title: 'Keep',
+          artist: 'X',
+          durationSeconds: 450,
+        ),
+      );
+      await dl.downloadTrack(
+        const YtmTrack(
+          videoId: 'dl_keep_sec',
+          title: 'Keep Seconds',
+          artist: 'X',
+          durationSeconds: 450,
+        ),
+      );
+      await _waitFor(
+        () =>
+            container
+                .read(downloadControllerProvider)
+                .isDownloaded('dl_keep') &&
+            container
+                .read(downloadControllerProvider)
+                .isDownloaded('dl_keep_sec'),
+        label: 're-saved',
+      );
+      var record = await store.getRecord('dl_keep');
+      expect(record?.durationMs, 150500);
+      expect(record?.track.durationSeconds, 151);
+      record = await store.getRecord('dl_keep_sec');
+      expect(record?.durationMs, isNull);
+      expect(record?.track.durationSeconds, 151);
     });
   });
 

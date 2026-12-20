@@ -209,6 +209,55 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   }
 
   @override
+  Future<bool> updateRecordDuration({
+    required String videoId,
+    required DateTime expectedDownloadedAt,
+    required int? expectedDurationMs,
+    required int? expectedDurationSeconds,
+    required int durationMs,
+  }) {
+    return _serialized(() async {
+      final db = await _openDb();
+      if (db == null) return false;
+      final tx = db.transaction(_recordsStore.toJS, 'readwrite');
+      final txDone = _awaitTransaction(tx);
+      unawaited(txDone.catchError((_) {}));
+      final store = tx.objectStore(_recordsStore);
+      final raw = await _awaitRequest(store.get(videoId.toJS));
+      final env = _decodeEnvelope(raw);
+      final rawRec = env?['record'];
+      if (env == null || rawRec is! Map) {
+        await txDone;
+        return false;
+      }
+      final prev = DownloadedTrackRecord.fromJson(
+        Map<String, dynamic>.from(rawRec),
+      );
+      if (prev.downloadedAt.millisecondsSinceEpoch !=
+              expectedDownloadedAt.millisecondsSinceEpoch ||
+          prev.durationMs != expectedDurationMs ||
+          prev.track.durationSeconds != expectedDurationSeconds) {
+        await txDone;
+        return false;
+      }
+      final next = <String, dynamic>{
+        ...env,
+        'record': prev
+            .copyWith(
+              durationMs: durationMs,
+              track: prev.track.copyWith(
+                durationSeconds: (durationMs / 1000).round(),
+              ),
+            )
+            .toJson(),
+      };
+      store.put(jsonEncode(next).toJS, videoId.toJS);
+      await txDone;
+      return true;
+    });
+  }
+
+  @override
   Future<void> saveTrack({
     required DownloadedTrackRecord record,
     required Uint8List audioBytes,

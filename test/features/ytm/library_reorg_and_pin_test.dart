@@ -8,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/duration_backfill_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
@@ -214,6 +216,8 @@ class _TestAuthController extends AuthController {
 
   @override
   YtmAuthState build() => _initial;
+
+  void set(YtmAuthState next) => state = next;
 }
 
 class _TestPlayerController extends PlayerController {
@@ -483,6 +487,143 @@ void main() {
       expect(afterOk, isFalse);
       expect(fakeClient.feedbackCalls, ['UNPIN_1', 'UNPIN_1']);
       expect(container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
+    });
+  });
+
+  group('ピンの尺掃除', () {
+    const polluted = YtmTrack(
+      videoId: 'pin_a',
+      title: 'Pin A',
+      artist: 'X',
+      durationSeconds: 450,
+    );
+    const unmatched = YtmTrack(
+      videoId: 'pin_b',
+      title: 'Pin B',
+      artist: 'X',
+      durationSeconds: 200,
+    );
+
+    Future<void> saveRecord(
+      InMemoryOfflineMediaStore store, {
+      int seconds = 150,
+    }) {
+      return store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: polluted.copyWith(durationSeconds: seconds),
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+    }
+
+    ProviderContainer makeContainer(
+      InMemoryOfflineMediaStore store, {
+      _TestAuthController? auth,
+    }) {
+      final container = ProviderContainer(
+        overrides: [
+          offlineMediaStoreProvider.overrideWithValue(store),
+          authControllerProvider.overrideWith(
+            () => auth ?? _TestAuthController(const YtmAuthState()),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    Future<List<dynamic>> savedPins(String scope) async {
+      final prefs = await SharedPreferences.getInstance();
+      return jsonDecode(prefs.getString('ytm_quick_access_pins_v1_$scope')!)
+          as List;
+    }
+
+    test('読み込み時に記録と照合できるピンだけ掃除して保存し直す', () async {
+      final store = InMemoryOfflineMediaStore();
+      await saveRecord(store);
+      SharedPreferences.setMockInitialValues({
+        'ytm_quick_access_pins_v1_guest': jsonEncode([
+          polluted.toJson(),
+          unmatched.toJson(),
+        ]),
+      });
+      final container = makeContainer(store);
+      final pins = await container.read(ytmQuickAccessPinsProvider.future);
+      expect(pins.map((t) => t.durationSeconds), [150, 200]);
+      final saved = await savedPins('guest');
+      expect((saved.first as Map)['durationSeconds'], 150);
+      expect(
+        container.read(durationBackfillPriorityProvider.notifier).priorityIds,
+        contains('pin_a'),
+      );
+    });
+
+    test('アカウント切替後の読み込みでも掃除する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await saveRecord(store);
+      final signedScope = YtmAuthState(credentials: _validCreds).feedCacheScope;
+      SharedPreferences.setMockInitialValues({
+        'ytm_quick_access_pins_v1_guest': jsonEncode([unmatched.toJson()]),
+        'ytm_quick_access_pins_v1_$signedScope': jsonEncode([
+          polluted.toJson(),
+        ]),
+      });
+      final auth = _TestAuthController(const YtmAuthState());
+      final container = makeContainer(store, auth: auth);
+      await container.read(ytmQuickAccessPinsProvider.future);
+      auth.set(YtmAuthState(credentials: _validCreds));
+      final pins = await container.read(ytmQuickAccessPinsProvider.future);
+      expect(pins.single.durationSeconds, 150);
+      final saved = await savedPins(signedScope);
+      expect((saved.first as Map)['durationSeconds'], 150);
+    });
+
+    test('サーバー同期とピン追加でも保存前に掃除する', () async {
+      final store = InMemoryOfflineMediaStore();
+      await saveRecord(store);
+      SharedPreferences.setMockInitialValues({});
+      final auth = _TestAuthController(YtmAuthState(credentials: _validCreds));
+      final container = makeContainer(store, auth: auth);
+      await container.read(ytmQuickAccessPinsProvider.future);
+      await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .syncFromRemoteItems([polluted.copyWith(isPinned: true)]);
+      var pins = container.read(ytmQuickAccessPinsProvider).asData!.value;
+      expect(pins.single.durationSeconds, 150);
+
+      await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .togglePin(polluted);
+      await container
+          .read(ytmQuickAccessPinsProvider.notifier)
+          .togglePin(polluted);
+      pins = container.read(ytmQuickAccessPinsProvider).asData!.value;
+      expect(pins.single.durationSeconds, 150);
+    });
+
+    test('記録が増えた通知でピンを掃除し直す', () async {
+      final store = InMemoryOfflineMediaStore();
+      SharedPreferences.setMockInitialValues({
+        'ytm_quick_access_pins_v1_guest': jsonEncode([polluted.toJson()]),
+      });
+      final container = makeContainer(store);
+      var pins = await container.read(ytmQuickAccessPinsProvider.future);
+      expect(pins.single.durationSeconds, 450);
+
+      await saveRecord(store);
+      container.read(downloadedRecordsRevisionProvider.notifier).bump();
+      for (var i = 0; i < 50; i++) {
+        pins = container.read(ytmQuickAccessPinsProvider).asData!.value;
+        if (pins.single.durationSeconds == 150) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      pins = container.read(ytmQuickAccessPinsProvider).asData!.value;
+      expect(pins.single.durationSeconds, 150);
+      final saved = await savedPins('guest');
+      expect((saved.first as Map)['durationSeconds'], 150);
     });
   });
 
