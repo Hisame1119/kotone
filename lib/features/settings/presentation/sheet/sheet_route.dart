@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 
@@ -506,6 +507,9 @@ class SheetHeaderBar extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
 
+  static const double _edgeInset =
+      12 - (kMinTapTarget - SheetCircleButton.visualSize) / 2;
+
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
@@ -532,7 +536,9 @@ class SheetHeaderBar extends StatelessWidget {
           ),
           if (leading != null)
             PositionedDirectional(
-              start: 12,
+              // 見た目の円（34）の端を従来どおり 12 に置き、タップ領域
+              // （44）は外側へ 5 はみ出させる
+              start: _edgeInset,
               top: 0,
               bottom: 0,
               child: Align(
@@ -543,7 +549,9 @@ class SheetHeaderBar extends StatelessWidget {
             ),
           if (trailing != null)
             PositionedDirectional(
-              end: 12,
+              // 見た目の円（34）の端を従来どおり 12 に置き、タップ領域
+              // （44）は外側へ 5 はみ出させる
+              end: _edgeInset,
               top: 0,
               bottom: 0,
               child: Align(
@@ -558,7 +566,11 @@ class SheetHeaderBar extends StatelessWidget {
   }
 }
 
-/// ヘッダー開始側の丸いボタン（× や ‹）。
+/// ヘッダーの丸いボタン（× や ‹）。
+///
+/// 見た目の円は 34 のまま、タップ領域は [kMinTapTarget] 四方にする。
+/// [filled] が false のときは塗りなし（アイコンのみ）にし、下位ページの
+/// 末尾側の閉じる（シート全体を閉じる）を、先頭側の戻るより控えめに見せる。
 class SheetCircleButton extends StatelessWidget {
   const SheetCircleButton({
     super.key,
@@ -566,32 +578,58 @@ class SheetCircleButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.buttonKey,
+    this.filled = true,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
   final Key? buttonKey;
+  final bool filled;
+
+  /// 見た目の円の直径。
+  static const double visualSize = 34;
 
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
     return TactileScaleTap(
       pressedScale: 0.90,
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: surface.fill(0.12),
-          shape: BoxShape.circle,
-        ),
-        child: IconButton(
-          key: buttonKey,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-          tooltip: tooltip,
-          onPressed: onPressed,
-          icon: Icon(icon, size: 19, color: surface.foreground),
+      child: SizedBox(
+        width: kMinTapTarget,
+        height: kMinTapTarget,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (filled)
+              IgnorePointer(
+                child: Container(
+                  width: visualSize,
+                  height: visualSize,
+                  decoration: BoxDecoration(
+                    color: surface.fill(0.12),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            IconButton(
+              key: buttonKey,
+              padding: EdgeInsets.zero,
+              constraints: kMinTapTargetConstraints,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              tooltip: tooltip,
+              onPressed: onPressed,
+              icon: Icon(
+                icon,
+                size: 19,
+                color: filled
+                    ? surface.foreground
+                    : surface.foreground.withValues(alpha: 0.72),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -889,6 +927,7 @@ class SheetPage extends StatelessWidget {
                       ? null
                       : SheetCircleButton(
                           buttonKey: const Key('sheet_page_close_btn'),
+                          filled: false,
                           icon: Icons.close_rounded,
                           tooltip: context.l10n.commonClose,
                           onPressed: () =>

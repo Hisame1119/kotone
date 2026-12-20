@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/floating_glass_nav_bar.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
@@ -217,12 +218,21 @@ void main() {
     );
     expect(find.text('オーシャン'), findsOneWidget);
 
-    // 7 色すべてのスウォッチが存在する
+    // 7 色すべてのスウォッチが存在し、タップ領域は 44 以上
+    Rect? previous;
     for (final option in AppAccentColorOption.values) {
-      expect(
-        find.byKey(Key('settings_accent_color_${option.storageKey}')),
-        findsOneWidget,
+      final swatch = find.byKey(
+        Key('settings_accent_color_${option.storageKey}'),
       );
+      expect(swatch, findsOneWidget);
+      final rect = tester.getRect(swatch);
+      expect(rect.width, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+      expect(rect.height, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+      // 同じ行で隣り合う見本の円（34）の見た目の間隔は従来どおり 14
+      if (previous != null && (rect.top - previous.top).abs() < 0.5) {
+        expect(rect.left - previous.right, closeTo(4, 0.5));
+      }
+      previous = rect;
     }
   });
 

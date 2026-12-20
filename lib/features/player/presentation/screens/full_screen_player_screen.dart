@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
@@ -726,11 +727,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         IconButton(
           key: const Key('lyrics_provider_btn'),
           tooltip: context.l10n.menuProviderSelection,
-          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          constraints: kMinTapTargetConstraints,
           padding: EdgeInsets.zero,
           style: IconButton.styleFrom(
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            minimumSize: const Size(40, 40),
+            minimumSize: const Size(kMinTapTarget, kMinTapTarget),
           ),
           onPressed: () =>
               unawaited(_showLyricsProviderSelectionSheet(context)),
@@ -758,11 +759,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         IconButton(
           key: const Key('lyrics_more_btn'),
           tooltip: context.l10n.playerMoreActions,
-          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          constraints: kMinTapTargetConstraints,
           padding: EdgeInsets.zero,
           style: IconButton.styleFrom(
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            minimumSize: const Size(40, 40),
+            minimumSize: const Size(kMinTapTarget, kMinTapTarget),
           ),
           onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
           icon: Icon(
@@ -776,11 +777,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       IconButton(
         key: const Key('queue_more_btn'),
         tooltip: context.l10n.playerMoreActions,
-        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        constraints: kMinTapTargetConstraints,
         padding: EdgeInsets.zero,
         style: IconButton.styleFrom(
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: const Size(40, 40),
+          minimumSize: const Size(kMinTapTarget, kMinTapTarget),
         ),
         onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
         icon: Icon(
@@ -821,11 +822,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ? l10n.playerLyricsVoteUpCancel
                 : l10n.playerLyricsVoteDownCancel)
           : (isUp ? l10n.playerLyricsVoteUp : l10n.playerLyricsVoteDown),
-      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      constraints: kMinTapTargetConstraints,
       padding: EdgeInsets.zero,
       style: IconButton.styleFrom(
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        minimumSize: const Size(40, 40),
+        minimumSize: const Size(kMinTapTarget, kMinTapTarget),
       ),
       onPressed: (canVote && !submitting)
           ? () => unawaited(
@@ -1755,8 +1756,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                       track,
                                       centered: false,
                                     ),
+                                    // ボタン列はピルの上下に 4 ずつ透明な
+                                    // タップ領域を持つため、その分詰めて
+                                    // 見た目の間隔を保つ
                                     SizedBox(
-                                      height: geom.isCompactHeight ? 8 : 12,
+                                      height: geom.isCompactHeight ? 4 : 8,
                                     ),
                                     _buildBottomActionBar(overlay),
                                   ],
@@ -2758,8 +2762,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             Row(
               children: [
                 SizedBox(
-                  width: 40,
-                  height: 40,
+                  width: kMinTapTarget,
+                  height: kMinTapTarget,
                   child: IconButton(
                     padding: EdgeInsets.zero,
                     tooltip: context.l10n.commonClose,
@@ -2773,8 +2777,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
                 const Spacer(),
                 SizedBox(
-                  width: 40,
-                  height: 40,
+                  width: kMinTapTarget,
+                  height: kMinTapTarget,
                   child: IconButton(
                     key: const Key('player_more_btn'),
                     padding: EdgeInsets.zero,
@@ -2846,74 +2850,88 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ' · ${l10n.menuCancelDownload}'
         : l10n.playerDownloadOfflineTooltip;
 
+    // ツールチップだけでは iOS の読み上げ名が空になる（実機監査
+    // build188）ため、同じ文言を明示的な読み上げラベルにする。内側
+    // （ツールチップ・待機順序バッジ）の読み上げは除外して二重にしない。
     return TactileScaleTap(
       pressedScale: 0.88,
       child: SizedBox(
-        width: 40,
-        height: 40,
-        child: IconButton(
-          key: buttonKey,
-          padding: EdgeInsets.zero,
-          tooltip: tooltip,
-          onPressed: () => _toggleDownload(
+        width: kMinTapTarget,
+        height: kMinTapTarget,
+        child: Semantics(
+          key: const Key('player_download_semantics'),
+          button: true,
+          label: tooltip,
+          excludeSemantics: true,
+          onTap: () => _toggleDownload(
             track,
             isDownloaded: isDownloaded,
             isDownloading: isDownloading,
           ),
-          icon: isQueued
-              ? Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Icon(
-                      Icons.schedule_rounded,
-                      size: 22,
-                      color: Colors.white.withValues(alpha: 0.88),
-                    ),
-                    if (waitingPosition != null)
-                      Positioned(
-                        right: -6,
-                        top: -6,
-                        child: Container(
-                          key: const Key('player_download_queue_position'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF4DA3FF),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '$waitingPosition',
-                            style: const TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
+          child: IconButton(
+            key: buttonKey,
+            padding: EdgeInsets.zero,
+            tooltip: tooltip,
+            onPressed: () => _toggleDownload(
+              track,
+              isDownloaded: isDownloaded,
+              isDownloading: isDownloading,
+            ),
+            icon: isQueued
+                ? Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 22,
+                        color: Colors.white.withValues(alpha: 0.88),
+                      ),
+                      if (waitingPosition != null)
+                        Positioned(
+                          right: -6,
+                          top: -6,
+                          child: Container(
+                            key: const Key('player_download_queue_position'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF4DA3FF),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '$waitingPosition',
+                              style: const TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
-                )
-              : isDownloading
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                    value: task.progress > 0.02 ? task.progress : null,
+                    ],
+                  )
+                : isDownloading
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                      value: task.progress > 0.02 ? task.progress : null,
+                    ),
+                  )
+                : Icon(
+                    isDownloaded
+                        ? Icons.download_done_rounded
+                        : Icons.download_rounded,
+                    size: 22,
+                    color: isDownloaded
+                        ? const Color(0xFF4ADE80)
+                        : Colors.white.withValues(alpha: 0.88),
                   ),
-                )
-              : Icon(
-                  isDownloaded
-                      ? Icons.download_done_rounded
-                      : Icons.download_rounded,
-                  size: 22,
-                  color: isDownloaded
-                      ? const Color(0xFF4ADE80)
-                      : Colors.white.withValues(alpha: 0.88),
-                ),
+          ),
         ),
       ),
     );
@@ -3066,13 +3084,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final showPlaylistButton =
         canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
-    // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 40）の合計幅。
+    // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 kMinTapTarget）の合計幅。
     // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
     // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
     final rightButtonsWidth =
-        (track.isPlayable ? 40.0 : 0.0) +
-        (showPlaylistButton ? 40.0 : 0.0) +
-        40.0;
+        (track.isPlayable ? kMinTapTarget : 0.0) +
+        (showPlaylistButton ? kMinTapTarget : 0.0) +
+        kMinTapTarget;
+
+    final artistLineStyle = Theme.of(context).textTheme.bodyMedium
+        ?.copyWith(fontSize: 15, color: Colors.white.withValues(alpha: 0.70));
 
     return SmoothContentSwitcher(
       duration: const Duration(milliseconds: 240),
@@ -3087,32 +3108,44 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               width: rightButtonsWidth,
             ),
           Expanded(
-            child: Column(
-              crossAxisAlignment: centered
-                  ? CrossAxisAlignment.center
-                  : CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+            // アーティスト行の各名前は、行の高さ（約 20）では 44 の
+            // タップ領域が取れないため、列に重ねた当たり判定で受ける
+            // （レイアウトは変えず、上側は曲名の下部に重ねる）。
+            child: Stack(
               children: [
-                AutoScrollText(
-                  key: const Key('player_track_title'),
-                  text: track.title,
-                  textAlign: centered ? TextAlign.center : TextAlign.start,
-                  lowPowerMode: lowPowerMode,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontSize: 22,
-                    height: 1.22,
-                    letterSpacing: -0.3,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                  ),
+                Column(
+                  crossAxisAlignment: centered
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AutoScrollText(
+                      key: const Key('player_track_title'),
+                      text: track.title,
+                      textAlign: centered ? TextAlign.center : TextAlign.start,
+                      lowPowerMode: lowPowerMode,
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
+                            fontSize: 22,
+                            height: 1.22,
+                            letterSpacing: -0.3,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                    ),
+                    const SizedBox(height: 5),
+                    TrackArtistAlbumLine(
+                      track: track,
+                      textAlign: centered ? TextAlign.center : TextAlign.start,
+                      style: artistLineStyle,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 5),
-                TrackArtistAlbumLine(
-                  track: track,
-                  textAlign: centered ? TextAlign.center : TextAlign.start,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontSize: 15,
-                    color: Colors.white.withValues(alpha: 0.70),
+                Positioned.fill(
+                  child: TrackArtistAlbumHitLayer(
+                    track: track,
+                    centered: centered,
+                    style: artistLineStyle,
                   ),
                 ),
               ],
@@ -3125,16 +3158,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ),
           if (showPlaylistButton)
             SizedBox(
-              width: 40,
-              height: 40,
+              width: kMinTapTarget,
+              height: kMinTapTarget,
               child: IconButton(
                 key: const Key('player_add_to_playlist_btn'),
                 tooltip: context.l10n.playlistAddTitle,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(
-                  width: 40,
-                  height: 40,
-                ),
+                constraints: kMinTapTargetConstraints,
                 onPressed: () =>
                     unawaited(showAddToPlaylistSheet(context, ref, track)),
                 icon: Icon(
@@ -3159,12 +3189,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return TactileScaleTap(
       pressedScale: 0.88,
       child: SizedBox(
-        width: 40,
-        height: 40,
+        width: kMinTapTarget,
+        height: kMinTapTarget,
         child: IconButton(
           key: buttonKey,
           padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+          constraints: kMinTapTargetConstraints,
           tooltip: playerState.isCurrentLiked
               ? context.l10n.menuUnlike
               : context.l10n.menuLike,
@@ -4350,18 +4380,29 @@ class PlayerTransportControls extends StatelessWidget {
             child: SizedBox(
               width: playSize,
               height: playSize,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: Colors.black,
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
-                ),
-                onPressed: onTogglePlayPause,
-                child: buildPlayPauseSwitcher(
-                  iconSize: playIconSize,
-                  spinnerSize: compact ? 22 : 26,
-                  color: Colors.black,
+              // 読み上げは状態に応じた 1 つのラベルにまとめる
+              // （アイコン・スピナー側には読み上げが無い）
+              child: Semantics(
+                key: const Key('player_play_pause_semantics'),
+                button: true,
+                label: showLoading
+                    ? context.l10n.menuLoading
+                    : isPlaying
+                    ? context.l10n.commonPause
+                    : context.l10n.commonPlay,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black,
+                    padding: EdgeInsets.zero,
+                    shape: const CircleBorder(),
+                  ),
+                  onPressed: onTogglePlayPause,
+                  child: buildPlayPauseSwitcher(
+                    iconSize: playIconSize,
+                    spinnerSize: compact ? 22 : 26,
+                    color: Colors.black,
+                  ),
                 ),
               ),
             ),
@@ -4921,12 +4962,25 @@ class _BottomActionIcon extends StatelessWidget {
   final bool active;
   final VoidCallback onPressed;
 
+  /// 見た目のピルの大きさ。タップ領域は高さ [kMinTapTarget] へ広げる。
+  static const double _pillWidth = 46;
+  static const double _pillHeight = 36;
+
   @override
   Widget build(BuildContext context) {
+    // タップ領域（46×44）を受け持つボタン。ピルの見た目は下に敷き、
+    // ボタン自身の押下表示は出さない（押下はピルの縮みで見せる）。
     final button = IconButton(
       key: buttonKey,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 46, height: 36),
+      constraints: const BoxConstraints.tightFor(
+        width: _pillWidth,
+        height: kMinTapTarget,
+      ),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        overlayColor: Colors.transparent,
+      ),
       tooltip: tooltip,
       onPressed: onPressed,
       icon: Icon(
@@ -4936,38 +4990,47 @@ class _BottomActionIcon extends StatelessWidget {
       ),
     );
 
+    final Widget pill;
     if (AppGlass.isLiquidGlass) {
-      return TactileScaleTap(
-        pressedScale: 0.90,
-        child: SizedBox(
-          width: 46,
-          height: 36,
-          child: LiquidGlassPill(
-            selected: active,
-            borderRadius: BorderRadius.circular(12),
-            tintColor: active
-                ? Colors.white.withValues(alpha: 0.24)
-                : Colors.white.withValues(alpha: 0.06),
-            child: button,
-          ),
+      pill = SizedBox(
+        width: _pillWidth,
+        height: _pillHeight,
+        child: LiquidGlassPill(
+          selected: active,
+          borderRadius: BorderRadius.circular(12),
+          tintColor: active
+              ? Colors.white.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.06),
+          child: const SizedBox.expand(),
         ),
       );
-    }
-
-    return TactileScaleTap(
-      pressedScale: 0.90,
-      child: AnimatedContainer(
+    } else {
+      pill = AnimatedContainer(
         duration: AppMotion.fast,
         curve: AppMotion.standard,
-        width: 46,
-        height: 36,
+        width: _pillWidth,
+        height: _pillHeight,
         decoration: BoxDecoration(
           color: active
               ? Colors.white.withValues(alpha: 0.22)
               : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: button,
+      );
+    }
+
+    return TactileScaleTap(
+      pressedScale: 0.90,
+      child: SizedBox(
+        width: _pillWidth,
+        height: kMinTapTarget,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            IgnorePointer(child: pill),
+            button,
+          ],
+        ),
       ),
     );
   }

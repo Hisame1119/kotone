@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -459,7 +460,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return SizedBox(
       height: 50,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        // 見た目のピルは高さ 34 のまま、タップ領域は 44（上下 3 の余白で
+        // 列の高さ 50 に収める）
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
         scrollDirection: Axis.horizontal,
         itemCount: YtmSearchFilter.values.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -468,56 +471,61 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           final f = YtmSearchFilter.values[index];
           final selected = f == _filter;
           final filterLabel = _searchFilterLabel(context.l10n, f);
-          return Semantics(
-            label: filterLabel,
-            button: true,
+          void selectFilter() {
+            _dismissKeyboard();
+            if (_filter == f) return;
+            setState(() => _filter = f);
+            if (_queryController.text.trim().isNotEmpty) {
+              unawaited(_executeSearch(_queryController.text));
+            }
+          }
+
+          return MinTapTarget(
+            onTap: selectFilter,
+            semanticLabel: filterLabel,
             selected: selected,
-            child: Tooltip(
-              message: filterLabel,
-              child: TactileScaleTap(
-                pressedScale: 0.92,
-                child: AnimatedContainer(
-                  duration: AppMotion.fast,
-                  curve: AppMotion.standard,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? surface.accent.withValues(
-                            alpha: surface.isDark ? 0.24 : 0.16,
-                          )
-                        : surface.fill(0.08),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
+            child: SizedBox(
+              height: 34,
+              child: Tooltip(
+                message: filterLabel,
+                child: TactileScaleTap(
+                  pressedScale: 0.92,
+                  child: AnimatedContainer(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    decoration: BoxDecoration(
                       color: selected
-                          ? surface.accent.withValues(alpha: 0.60)
-                          : surface.hairline(0.12),
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
+                          ? surface.accent.withValues(
+                              alpha: surface.isDark ? 0.24 : 0.16,
+                            )
+                          : surface.fill(0.08),
                       borderRadius: BorderRadius.circular(999),
-                      onTap: () {
-                        _dismissKeyboard();
-                        if (_filter == f) return;
-                        setState(() => _filter = f);
-                        if (_queryController.text.trim().isNotEmpty) {
-                          unawaited(_executeSearch(_queryController.text));
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 6,
-                        ),
-                        child: Icon(
-                          _filterIcon(f),
-                          size: 18,
-                          color: selected
-                              ? (surface.isDark
-                                    ? surface.foreground
-                                    : surface.accent)
-                              : surface.fg(0.70),
+                      border: Border.all(
+                        color: selected
+                            ? surface.accent.withValues(alpha: 0.60)
+                            : surface.hairline(0.12),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: selectFilter,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 6,
+                          ),
+                          child: Icon(
+                            _filterIcon(f),
+                            size: 18,
+                            color: selected
+                                ? (surface.isDark
+                                      ? surface.foreground
+                                      : surface.accent)
+                                : surface.fg(0.70),
+                          ),
                         ),
                       ),
                     ),
