@@ -1717,6 +1717,42 @@
   "@collectionDownloading": {
     "description": "コレクション画面のダウンロードボタン状態"
   },
+  "downloadsQueueWaiting": "待機中（{position}番目）",
+  "@downloadsQueueWaiting": {
+    "description": "ダウンロードキューの待機状態。{position}は待機中の順序（1から）",
+    "placeholders": {
+      "position": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsQueueDownloading": "ダウンロード中 {percent}",
+  "@downloadsQueueDownloading": {
+    "description": "ダウンロードキューの取得中状態。{percent}はロケール整形済みの進捗率",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadsQueueSaving": "保存中 {percent}",
+  "@downloadsQueueSaving": {
+    "description": "ダウンロードキューの保存中状態（ジャケット待ちを含む）。{percent}はロケール整形済みの進捗率",
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "downloadsQueueSmartSummary": "{count, plural, other{スマートダウンロード {count}曲（実行中・待機中）}}",
+  "@downloadsQueueSmartSummary": {
+    "description": "ダウンロードページのスマートダウンロード要約。{count}は実行中・待機中の合計曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "collectionDownloadAll": "すべてダウンロード",
   "@collectionDownloadAll": {
     "description": "コレクション画面のダウンロードボタン（動詞句）"

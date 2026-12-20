@@ -8,8 +8,22 @@ const String smartOfflineMixCollectionId = 'smart:offline-mix';
 /// Offline Mix の生成タイル（参考画像をもとに生成した画像アセット）。
 const String offlineMixArtworkAsset = 'assets/downloads/offline_mix.png';
 
-/// ダウンロードの優先度。手動はスマートより先に実行する。
-enum DownloadPriority { manual, smart }
+/// ダウンロードの優先度。単曲手動 ＞ まとまり手動 ＞ スマートの順に実行する。
+///
+/// [manual] はプレイリスト・アルバム等のまとまり手動を表す。旧形式の
+/// 永続化値 `manual` もこの値として読み、単曲の印がある曲だけ単曲手動へ
+/// 寄せる（復元側の互換処理）。
+enum DownloadPriority {
+  singleManual,
+  manual,
+  smart;
+
+  /// 手動（単曲・まとまり）かどうか。
+  bool get isManual => this != DownloadPriority.smart;
+
+  /// 小さいほど先に実行する。
+  int get rank => index;
+}
 
 /// 旧版のスマートダウンロードのまとまり（初回更新で Offline Mix へ寄せる）。
 const Set<String> legacySmartCollectionIds = {'smart:recent', 'smart:liked'};
@@ -129,6 +143,8 @@ class DownloadProgress {
     this.errorMessage,
     this.phase = DownloadPhase.normal,
     this.priority = DownloadPriority.smart,
+    this.sequence = 0,
+    this.audioReceived = false,
   });
 
   final YtmTrack track;
@@ -137,8 +153,16 @@ class DownloadProgress {
   final AppMessage? errorMessage;
   final DownloadPhase phase;
 
-  /// 手動（単曲・まとまり保存）はスマートより優先する。
+  /// 投入種別。単曲手動 ＞ まとまり手動 ＞ スマート。
   final DownloadPriority priority;
+
+  /// 同じ優先度内での投入順（小さいほど先）。昇格時はその時点の順序へ
+  /// 移し、永続化して再起動後も順序を保つ。
+  final int sequence;
+
+  /// 音声受信が完了したか。割り込み可否の境界で、局面表示とは分けて持つ。
+  /// 実行開始時に必ず落とし、再実行・待機へ戻す遷移でも引き継がない。
+  final bool audioReceived;
 
   DownloadProgress copyWith({
     DownloadTaskStatus? status,
@@ -147,6 +171,8 @@ class DownloadProgress {
     bool clearError = false,
     DownloadPhase? phase,
     DownloadPriority? priority,
+    int? sequence,
+    bool? audioReceived,
   }) {
     return DownloadProgress(
       track: track,
@@ -155,8 +181,29 @@ class DownloadProgress {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       phase: phase ?? this.phase,
       priority: priority ?? this.priority,
+      sequence: sequence ?? this.sequence,
+      audioReceived: audioReceived ?? this.audioReceived,
     );
   }
+}
+
+/// 公開するダウンロードキューの 1 要素。実行中が先頭、待機中は実効順序
+/// （優先順位、次に投入順）で並ぶ。歌詞タスクと失敗は含めない。
+class DownloadQueueEntry {
+  const DownloadQueueEntry({required this.task, this.waitingPosition});
+
+  final DownloadProgress task;
+
+  /// 待機中の順序（1 から）。実行中は null で順序に含めない。
+  final int? waitingPosition;
+
+  YtmTrack get track => task.track;
+  DownloadPriority get priority => task.priority;
+  DownloadTaskStatus get status => task.status;
+  DownloadPhase get phase => task.phase;
+  double get progress => task.progress;
+  bool get isRunning => task.status == DownloadTaskStatus.downloading;
+  bool get isWaiting => task.status == DownloadTaskStatus.queued;
 }
 
 /// スマートダウンロードの設定。[SmartDownloadSettings.maxTracks] は
@@ -384,6 +431,7 @@ class DownloadsState {
     this.offlineImageUrls = const {},
     this.collections = const {},
     this.standaloneTrackIds = const {},
+    this.standaloneReservationIds = const {},
     this.smartSettings = const SmartDownloadSettings(),
     this.smartExcludedCollectionIds = const {},
     this.isSmartRefreshing = false,
@@ -402,6 +450,10 @@ class DownloadsState {
 
   /// 1 曲だけで保存した曲（まとまりの削除では消さない）。
   final Set<String> standaloneTrackIds;
+
+  /// 単曲の印の予約（印付け確定前）。所有判定とまとまり削除は
+  /// [standaloneTrackIds] とこの予約集合の両方を見る。
+  final Set<String> standaloneReservationIds;
   final SmartDownloadSettings smartSettings;
 
   /// 削除したスマートのまとまりの ID（次回更新で再び拾わない）。
@@ -421,6 +473,65 @@ class DownloadsState {
   }
 
   DownloadProgress? taskFor(String videoId) => activeTasks[videoId];
+
+  /// 単曲の印またはその予約があるか（所有判定用）。
+  bool isStandaloneOwned(String videoId) =>
+      standaloneTrackIds.contains(videoId) ||
+      standaloneReservationIds.contains(videoId);
+
+  /// 単曲の印と予約を合わせた所有集合。
+  Set<String> get standaloneOwnedIds => {
+    ...standaloneTrackIds,
+    ...standaloneReservationIds,
+  };
+
+  /// 実行中を先頭に、待機中を実効順序で並べたキュー状態。
+  /// 失敗・完了・歌詞タスクは含めない。
+  List<DownloadQueueEntry> get downloadQueue {
+    final tasks = activeTasks.values.toList(growable: false);
+    final indexed = <({int index, DownloadProgress task})>[
+      for (var i = 0; i < tasks.length; i++)
+        if (tasks[i].status == DownloadTaskStatus.downloading ||
+            tasks[i].status == DownloadTaskStatus.queued)
+          (index: i, task: tasks[i]),
+    ];
+    int compare(
+      ({int index, DownloadProgress task}) a,
+      ({int index, DownloadProgress task}) b,
+    ) {
+      final aRunning = a.task.status == DownloadTaskStatus.downloading;
+      final bRunning = b.task.status == DownloadTaskStatus.downloading;
+      if (aRunning != bRunning) return aRunning ? -1 : 1;
+      if (!aRunning) {
+        final byPriority = a.task.priority.rank.compareTo(b.task.priority.rank);
+        if (byPriority != 0) return byPriority;
+        final bySequence = a.task.sequence.compareTo(b.task.sequence);
+        if (bySequence != 0) return bySequence;
+      }
+      return a.index.compareTo(b.index);
+    }
+
+    indexed.sort(compare);
+    var waiting = 0;
+    return [
+      for (final entry in indexed)
+        DownloadQueueEntry(
+          task: entry.task,
+          waitingPosition: entry.task.status == DownloadTaskStatus.queued
+              ? ++waiting
+              : null,
+        ),
+    ];
+  }
+
+  /// 曲のキュー要素（実行中・待機中のみ）。待機順序は
+  /// [DownloadQueueEntry.waitingPosition] で分かる。
+  DownloadQueueEntry? queueEntryFor(String videoId) {
+    for (final entry in downloadQueue) {
+      if (entry.track.videoId == videoId) return entry;
+    }
+    return null;
+  }
 
   String? offlineArtworkUrlFor(String videoId) => offlineArtworkUrls[videoId];
 
@@ -517,6 +628,7 @@ class DownloadsState {
     Map<String, String>? offlineImageUrls,
     Map<String, DownloadedCollectionRecord>? collections,
     Set<String>? standaloneTrackIds,
+    Set<String>? standaloneReservationIds,
     SmartDownloadSettings? smartSettings,
     Set<String>? smartExcludedCollectionIds,
     bool? isSmartRefreshing,
@@ -530,6 +642,8 @@ class DownloadsState {
       offlineImageUrls: offlineImageUrls ?? this.offlineImageUrls,
       collections: collections ?? this.collections,
       standaloneTrackIds: standaloneTrackIds ?? this.standaloneTrackIds,
+      standaloneReservationIds:
+          standaloneReservationIds ?? this.standaloneReservationIds,
       smartSettings: smartSettings ?? this.smartSettings,
       smartExcludedCollectionIds:
           smartExcludedCollectionIds ?? this.smartExcludedCollectionIds,
