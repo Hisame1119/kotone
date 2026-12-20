@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -453,6 +454,56 @@ void main() {
       rec = await reopened.getRecord('store_1');
       expect(rec!.durationMs, isNull);
       expect(rec.track.durationSeconds, 300);
+    });
+  });
+  group('PrioritizedSerialQueue', () {
+    test(
+      'high priority waiting jobs run before low priority, '
+      'running job is not interrupted, order within priority is kept',
+      () async {
+        final queue = PrioritizedSerialQueue();
+        final order = <String>[];
+        final gate = Completer<void>();
+        Future<void> job(String name, {bool high = false, bool gated = false}) {
+          return queue.run(() async {
+            order.add(name);
+            if (gated) await gate.future;
+          }, highPriority: high);
+        }
+
+        final first = job('image-running', gated: true);
+        final low1 = job('image-1');
+        final high1 = job('audio-1', high: true);
+        final low2 = job('image-2');
+        final high2 = job('delete-1', high: true);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(order, ['image-running'], reason: '実行中は止めない・直列');
+        gate.complete();
+        await Future.wait([first, low1, high1, low2, high2]);
+        expect(order, [
+          'image-running',
+          'audio-1',
+          'delete-1',
+          'image-1',
+          'image-2',
+        ]);
+      },
+    );
+
+    test('failure does not stop the queue', () async {
+      final queue = PrioritizedSerialQueue();
+      final order = <String>[];
+      final failing = queue.run(() async {
+        order.add('failing');
+        throw StateError('boom');
+      }, highPriority: true);
+      final next = queue.run(() async {
+        order.add('next');
+        return 42;
+      });
+      await expectLater(failing, throwsStateError);
+      expect(await next, 42);
+      expect(order, ['failing', 'next']);
     });
   });
 }

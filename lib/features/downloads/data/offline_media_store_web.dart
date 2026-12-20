@@ -24,21 +24,16 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
   final Map<String, String> _audioBlobUrls = {};
   final Map<String, String> _artworkBlobUrls = {};
   bool _disposed = false;
-  Future<void> _opChain = Future<void>.value();
+  final PrioritizedSerialQueue _opQueue = PrioritizedSerialQueue();
 
   /// 書き込み系操作を直列化する（競合でエンベロープを壊さない）。
   /// 失敗してもチェーンは止めない。
-  Future<T> _serialized<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    _opChain = _opChain.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
-    return completer.future;
-  }
+  /// 書き込み系操作を優先度付きで直列化する。音声保存・削除・
+  /// インデックス更新は高優先、画像保存だけ低優先にする。
+  Future<T> _serialized<T>(
+    Future<T> Function() action, {
+    bool highPriority = true,
+  }) => _opQueue.run(action, highPriority: highPriority);
 
   Future<web.IDBDatabase?> _openDb() {
     if (_disposed) return Future.value(null);
@@ -474,13 +469,18 @@ class WebIndexedDbOfflineMediaStore implements OfflineMediaStore {
 
   // Web 版は解体予定のため、まとまりの画像・サムネイルは保存しない（ネットの画像を使う）。
   @override
-  Future<void> saveImage(String key, Uint8List bytes, String mimeType) async {}
+  Future<void> saveImage(String key, Uint8List bytes, String mimeType) {
+    // IO 版と同じ優先度規則を通す（Web では保存自体を行わない）。
+    return _serialized(highPriority: false, () async {});
+  }
 
   @override
   Future<String?> resolveImageUrl(String key) async => null;
 
   @override
-  Future<void> deleteImage(String key) async {}
+  Future<void> deleteImage(String key) {
+    return _serialized(() async {});
+  }
 
   @override
   Future<List<String>> listImageKeys() async => const [];

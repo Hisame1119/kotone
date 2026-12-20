@@ -22,19 +22,14 @@ class IoOfflineMediaStore implements OfflineMediaStore {
   Directory? _rootDir;
   Map<String, DownloadedTrackRecord>? _cachedIndex;
   Future<Map<String, DownloadedTrackRecord>>? _loadIndexFuture;
-  Future<void> _opChain = Future<void>.value();
+  final PrioritizedSerialQueue _opQueue = PrioritizedSerialQueue();
 
-  Future<T> _serialized<T>(Future<T> Function() action) {
-    final completer = Completer<T>();
-    _opChain = _opChain.then((_) async {
-      try {
-        completer.complete(await action());
-      } catch (e, st) {
-        completer.completeError(e, st);
-      }
-    });
-    return completer.future;
-  }
+  /// 書き込み系操作を優先度付きで直列化する。音声保存・削除・
+  /// インデックス更新は高優先、画像保存だけ低優先にする。
+  Future<T> _serialized<T>(
+    Future<T> Function() action, {
+    bool highPriority = true,
+  }) => _opQueue.run(action, highPriority: highPriority);
 
   Future<Directory> _ensureRootDir() async {
     final existing = _rootDir;
@@ -472,7 +467,9 @@ class IoOfflineMediaStore implements OfflineMediaStore {
 
   @override
   Future<void> saveImage(String key, Uint8List bytes, String mimeType) {
-    return _serialized(() async {
+    // 画像保存は低優先。待機中の音声保存・削除・インデックス更新を
+    // 先に実行し、実行中の画像保存は止めない。
+    return _serialized(highPriority: false, () async {
       final root = await _ensureRootDir();
       final target = _imageFile(root, key);
       final tmp = File('${target.path}.tmp');

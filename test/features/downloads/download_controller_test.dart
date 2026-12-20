@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
@@ -40,6 +41,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   final Set<String> nullResolveIds = {};
   final Set<String> noDurationIds = {};
   Completer<void>? resolveGate;
+  final Set<String> resolveGateIds = {};
   int resolveInFlight = 0;
   int resolveMaxInFlight = 0;
   List<YtmTrack> likedSongs = const [];
@@ -204,7 +206,10 @@ class _FakeDownloadYtmClient implements YtmApiClient {
     }
     try {
       final gate = resolveGate;
-      if (gate != null) await gate.future;
+      if (gate != null &&
+          (resolveGateIds.isEmpty || resolveGateIds.contains(videoId))) {
+        await gate.future;
+      }
       if (failResolveIds.contains(videoId)) {
         throw StateError('resolve failed');
       }
@@ -2770,13 +2775,13 @@ void main() {
         await dl.downloadTracks([
           tr('fail_smart'),
         ], priority: DownloadPriority.smart);
+        // スマート失敗は即時失敗表示ではなく再試行待ちになる（段階B2）
         await _waitFor(
-          () =>
-              state().activeTasks['fail_smart']?.status ==
-              DownloadTaskStatus.failed,
-          label: 'smart failed',
+          () => state().activeTasks['fail_smart']?.isRetryWaiting ?? false,
+          label: 'smart retry waiting',
         );
         api.nullResolveIds.remove('fail_smart');
+        // まとまり手動への昇格で再試行待ちを取り消して即時実行する
         await dl.downloadTracks([tr('fail_smart')]);
         await _waitFor(
           () => state().isDownloaded('fail_smart'),
@@ -3533,6 +3538,603 @@ void main() {
         expect(ja.downloadsQueueSmartSummary(3), contains('スマートダウンロード'));
         expect(en.downloadsQueueSmartSummary(1), contains('1 song'));
         expect(en.downloadsQueueSmartSummary(2), contains('2 songs'));
+      });
+    });
+    group('期限・再試行・保存と画像の競合（段階B2）', () {
+      YtmTrack tr(String id, {String? artworkUrl}) =>
+          YtmTrack(videoId: id, title: id, artist: 'A', artworkUrl: artworkUrl);
+
+      void useShortDeadlines({
+        Duration resolve = const Duration(seconds: 10),
+        Duration noProgress = const Duration(seconds: 10),
+        Duration overall = const Duration(seconds: 10),
+        Duration saveSlow = const Duration(seconds: 60),
+        List<Duration> retryDelays = const [
+          Duration(seconds: 30),
+          Duration(seconds: 30),
+          Duration(seconds: 30),
+        ],
+      }) {
+        final prevResolve = downloadResolveDeadlineDuration;
+        final prevNoProgress = downloadAudioNoProgressDeadlineDuration;
+        final prevOverall = downloadAudioOverallDeadlineDuration;
+        final prevSaveSlow = downloadSaveSlowLogDuration;
+        final prevRetry = downloadSmartRetryDelays;
+        downloadResolveDeadlineDuration = resolve;
+        downloadAudioNoProgressDeadlineDuration = noProgress;
+        downloadAudioOverallDeadlineDuration = overall;
+        downloadSaveSlowLogDuration = saveSlow;
+        downloadSmartRetryDelays = retryDelays;
+        addTearDown(() {
+          downloadResolveDeadlineDuration = prevResolve;
+          downloadAudioNoProgressDeadlineDuration = prevNoProgress;
+          downloadAudioOverallDeadlineDuration = prevOverall;
+          downloadSaveSlowLogDuration = prevSaveSlow;
+          downloadSmartRetryDelays = prevRetry;
+        });
+      }
+
+      test('B4: 解決が返らなければ期限で枠を解放し次の手動が開始する', () async {
+        useShortDeadlines(resolve: const Duration(milliseconds: 60));
+        final api = _FakeDownloadYtmClient()
+          ..resolveGate = Completer<void>()
+          ..resolveGateIds.add('smart_stuck');
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_stuck'),
+        ], priority: DownloadPriority.smart);
+        await dl.downloadTracks([tr('manual_next')]);
+        await _waitFor(
+          () => state().isDownloaded('manual_next'),
+          label: 'manual after resolve deadline',
+        );
+        final smart = state().activeTasks['smart_stuck']!;
+        expect(smart.isRetryWaiting, isTrue);
+        expect(smart.retryCount, 1);
+        expect(smart.retryAt!.isAfter(DateTime.now()), isTrue);
+      });
+
+      test('B4: 無進捗（同じバイト数の通知だけ）で期限切れになり次が開始する', () async {
+        useShortDeadlines(noProgress: const Duration(milliseconds: 70));
+        final started = <String>[];
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async {
+                final id = url.split('/').last.replaceAll('.m4a', '');
+                started.add(id);
+                if (id == 'smart_stall') {
+                  // Content-Length 不明で、同じバイト数の通知だけが来る
+                  for (var i = 0; i < 20; i++) {
+                    onReceiveProgress?.call(100, -1);
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 20),
+                    );
+                    if (cancelToken?.isCancelled ?? false) {
+                      throw DioException(
+                        requestOptions: RequestOptions(path: url),
+                        type: DioExceptionType.cancel,
+                      );
+                    }
+                  }
+                }
+                return (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  contentType: 'audio/mp4',
+                );
+              },
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_stall'),
+        ], priority: DownloadPriority.smart);
+        await dl.downloadTracks([tr('manual_next')]);
+        await _waitFor(
+          () => state().isDownloaded('manual_next'),
+          label: 'manual after no-progress deadline',
+        );
+        expect(state().activeTasks['smart_stall']?.isRetryWaiting, isTrue);
+        expect(started, containsAllInOrder(['smart_stall', 'manual_next']));
+      });
+
+      test('受信バイト数が増え続ければ無進捗期限では切れない', () async {
+        useShortDeadlines(noProgress: const Duration(milliseconds: 70));
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async {
+                var received = 0;
+                for (var i = 0; i < 6; i++) {
+                  received += 100;
+                  onReceiveProgress?.call(received, -1);
+                  await Future<void>.delayed(const Duration(milliseconds: 30));
+                }
+                return (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  contentType: 'audio/mp4',
+                );
+              },
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_slow'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => state().isDownloaded('smart_slow'),
+          label: 'slow but progressing download',
+        );
+        expect(state().activeTasks.containsKey('smart_slow'), isFalse);
+      });
+
+      test('B4: 少しずつ届いても全体上限で期限切れになり次が開始する', () async {
+        useShortDeadlines(
+          noProgress: const Duration(seconds: 10),
+          overall: const Duration(milliseconds: 90),
+        );
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int, int)? onReceiveProgress,
+              }) async {
+                final id = url.split('/').last.replaceAll('.m4a', '');
+                if (id == 'smart_trickle') {
+                  var received = 0;
+                  for (var i = 0; i < 30; i++) {
+                    received += 10;
+                    onReceiveProgress?.call(received, 100000);
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 20),
+                    );
+                    if (cancelToken?.isCancelled ?? false) {
+                      throw DioException(
+                        requestOptions: RequestOptions(path: url),
+                        type: DioExceptionType.cancel,
+                      );
+                    }
+                  }
+                }
+                return (
+                  bytes: Uint8List.fromList([1, 2, 3, 4]),
+                  contentType: 'audio/mp4',
+                );
+              },
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_trickle'),
+        ], priority: DownloadPriority.smart);
+        await dl.downloadTracks([tr('manual_next')]);
+        await _waitFor(
+          () => state().isDownloaded('manual_next'),
+          label: 'manual after overall deadline',
+        );
+        expect(state().activeTasks['smart_trickle']?.isRetryWaiting, isTrue);
+      });
+
+      test('保存局面は期限で失敗にせず、長引けば診断ログだけ残して枠を保持する', () async {
+        useShortDeadlines(saveSlow: const Duration(milliseconds: 40));
+        DeviceLog.clearForTest();
+        final store = _GatedSaveStore()..saveGate = Completer<void>();
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([tr('save_slow'), tr('manual_next')]);
+        await _waitFor(() => store.saveEntered, label: 'save entered');
+        await _waitFor(
+          () => DeviceLog.dump().contains('download save slow'),
+          label: 'save slow log',
+        );
+        // 保存中は失敗にならず、次の手動もまだ開始しない
+        final task = state().activeTasks['save_slow']!;
+        expect(task.status, DownloadTaskStatus.downloading);
+        expect(task.phase, DownloadPhase.saving);
+        expect(fetcher.started, isNot(contains('manual_next')));
+
+        store.saveGate!.complete();
+        store.saveGate = null;
+        await _waitFor(
+          () => state().isDownloaded('save_slow'),
+          label: 'save completed',
+        );
+        await _waitFor(
+          () => state().isDownloaded('manual_next'),
+          label: 'next after save',
+        );
+      });
+
+      test('B8: 再試行待ちは起床タイマーで再開し、上限後は失敗として残る', () async {
+        useShortDeadlines(
+          retryDelays: const [
+            Duration(milliseconds: 50),
+            Duration(milliseconds: 50),
+            Duration(milliseconds: 50),
+          ],
+        );
+        final api = _FakeDownloadYtmClient()..nullResolveIds.add('smart_fail');
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_fail'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => state().activeTasks['smart_fail']?.isRetryWaiting ?? false,
+          label: 'first retry waiting',
+        );
+        expect(state().activeTasks['smart_fail']!.retryCount, 1);
+        // 他に何も起きなくても再開時刻到達で再試行し、最大3回で失敗確定
+        await _waitFor(
+          () =>
+              state().activeTasks['smart_fail']?.status ==
+              DownloadTaskStatus.failed,
+          label: 'retry exhausted',
+        );
+        expect(state().activeTasks['smart_fail']!.retryCount, 3);
+        expect(state().activeTasks['smart_fail']!.retryAt, isNull);
+        final resolveCalls = api.resolveOrder
+            .where((id) => id == 'smart_fail')
+            .length;
+        expect(resolveCalls, 4, reason: '初回＋再試行3回');
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        expect(
+          api.resolveOrder.where((id) => id == 'smart_fail').length,
+          resolveCalls,
+          reason: '上限後は自動再試行しない',
+        );
+        // 失敗は永続化されず、再起動で消える形になっている
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString('download_pending_queue_v1') ?? '';
+        expect(raw.contains('smart_fail'), isFalse);
+        // 手動投入では即時対象になる
+        api.nullResolveIds.remove('smart_fail');
+        await dl.downloadTrack(tr('smart_fail'));
+        await _waitFor(
+          () => state().isDownloaded('smart_fail'),
+          label: 'manual after exhausted',
+        );
+      });
+
+      test('B8: 再試行待ちは永続化され再起動後も即時再試行にならない', () async {
+        useShortDeadlines();
+        final api = _FakeDownloadYtmClient()..nullResolveIds.add('smart_fail');
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final first = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+          api: api,
+        );
+        final dl = first.read(downloadControllerProvider.notifier);
+        await dl.downloadTracks([
+          tr('smart_fail'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () =>
+              first
+                  .read(downloadControllerProvider)
+                  .activeTasks['smart_fail']
+                  ?.isRetryWaiting ??
+              false,
+          label: 'retry waiting before restart',
+        );
+        // 永続化に再開時刻と試行回数が入るまで待つ
+        final prefs = await SharedPreferences.getInstance();
+        await _waitFor(
+          () => (prefs.getString('download_pending_queue_v1') ?? '').contains(
+            'retryAt',
+          ),
+          label: 'retry persisted',
+        );
+        final persisted =
+            jsonDecode(prefs.getString('download_pending_queue_v1')!) as List;
+        final entry = Map<String, dynamic>.from(persisted.single as Map);
+        expect(entry['retryCount'], 1);
+        expect(
+          DateTime.parse(entry['retryAt'] as String).isAfter(DateTime.now()),
+          isTrue,
+        );
+        first.dispose();
+
+        final api2 = _FakeDownloadYtmClient()..nullResolveIds.add('smart_fail');
+        final second = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: _GatedFetcher().call,
+          api: api2,
+        );
+        addTearDown(second.dispose);
+        second.read(downloadControllerProvider);
+        DownloadsState state() => second.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'restored');
+        final restored = state().activeTasks['smart_fail']!;
+        expect(restored.isRetryWaiting, isTrue);
+        expect(restored.retryCount, 1);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        expect(api2.resolveOrder, isNot(contains('smart_fail')));
+        // キャンセルで再試行待ちも取り消される
+        second
+            .read(downloadControllerProvider.notifier)
+            .cancelDownload('smart_fail');
+        expect(state().activeTasks.containsKey('smart_fail'), isFalse);
+      });
+
+      test('B8: 復元した再試行待ちは再開時刻到達で起床する', () async {
+        useShortDeadlines();
+        SharedPreferences.setMockInitialValues({
+          'download_pending_queue_v1': jsonEncode([
+            {
+              'track': tr('smart_wake').toJson(),
+              'priority': 'smart',
+              'sequence': 7,
+              'retryAt': DateTime.now()
+                  .add(const Duration(milliseconds: 80))
+                  .toUtc()
+                  .toIso8601String(),
+              'retryCount': 2,
+            },
+            {'track': tr('old_format').toJson(), 'priority': 'smart'},
+          ]),
+        });
+        final api = _FakeDownloadYtmClient()..nullResolveIds.add('smart_wake');
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final oldGate = fetcher.gateNext('old_format');
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        container.read(downloadControllerProvider);
+        DownloadsState state() => container.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'loaded');
+        // 旧形式は通常待機として復元され、再試行待ちにはならない
+        // （再開時刻を待たずに実行が始まっている）
+        await _waitFor(
+          () => fetcher.started.contains('old_format'),
+          label: 'old format started immediately',
+        );
+        expect(state().activeTasks['old_format']?.retryAt, isNull);
+        expect(state().activeTasks['old_format']?.retryCount, 0);
+        oldGate.complete();
+        // 再開時刻到達で起床して再試行し、失敗で回数が進む
+        await _waitFor(
+          () => api.resolveOrder.contains('smart_wake'),
+          label: 'woke after restore',
+        );
+        await _waitFor(
+          () => state().activeTasks['smart_wake']?.retryCount == 3,
+          label: 'retry count advanced',
+        );
+      });
+
+      test('B8: キャンセル・削除・すべて削除で再試行待ちが取り消される', () async {
+        useShortDeadlines(
+          retryDelays: const [
+            Duration(milliseconds: 60),
+            Duration(milliseconds: 60),
+            Duration(milliseconds: 60),
+          ],
+        );
+        final api = _FakeDownloadYtmClient()
+          ..nullResolveIds.addAll(['retry_a', 'retry_b', 'retry_c']);
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: _GatedFetcher().call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        Future<void> makeRetryWaiting(String id) async {
+          await dl.downloadTracks([tr(id)], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => state().activeTasks[id]?.isRetryWaiting ?? false,
+            label: 'retry waiting $id',
+          );
+        }
+
+        await makeRetryWaiting('retry_a');
+        dl.cancelDownload('retry_a');
+        expect(state().activeTasks.containsKey('retry_a'), isFalse);
+
+        await makeRetryWaiting('retry_b');
+        await dl.deleteTracks(['retry_b']);
+        expect(state().activeTasks.containsKey('retry_b'), isFalse);
+
+        await makeRetryWaiting('retry_c');
+        await dl.clearAllDownloads();
+        expect(state().activeTasks.containsKey('retry_c'), isFalse);
+
+        final calls = api.resolveOrder.length;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(api.resolveOrder.length, calls, reason: '取り消し後は起床しない');
+      });
+
+      test('B8: 単曲手動への昇格で再試行待ちを取り消して即時実行する', () async {
+        useShortDeadlines();
+        final api = _FakeDownloadYtmClient()..nullResolveIds.add('smart_fail');
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: _GatedFetcher().call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_fail'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => state().activeTasks['smart_fail']?.isRetryWaiting ?? false,
+          label: 'retry waiting',
+        );
+        api.nullResolveIds.remove('smart_fail');
+        await dl.downloadTrack(tr('smart_fail'));
+        await _waitFor(
+          () => state().isDownloaded('smart_fail'),
+          label: 'promoted immediately',
+        );
+        expect(state().standaloneTrackIds, contains('smart_fail'));
+      });
+
+      test('手動失敗は自動再試行しない', () async {
+        useShortDeadlines(
+          retryDelays: const [
+            Duration(milliseconds: 40),
+            Duration(milliseconds: 40),
+            Duration(milliseconds: 40),
+          ],
+        );
+        final api = _FakeDownloadYtmClient()..nullResolveIds.add('manual_fail');
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: _GatedFetcher().call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([tr('manual_fail')]);
+        await _waitFor(
+          () =>
+              state().activeTasks['manual_fail']?.status ==
+              DownloadTaskStatus.failed,
+          label: 'manual failed',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        expect(api.resolveOrder.where((id) => id == 'manual_fail').length, 1);
+        expect(state().activeTasks['manual_fail']?.retryAt, isNull);
+      });
+
+      test('割り込みで戻したスマートは再試行回数を数えない', () async {
+        useShortDeadlines();
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        fetcher.gateNext('smart_1');
+        await dl.downloadTracks([
+          tr('smart_1'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('smart_1'),
+          label: 'smart started',
+        );
+        await dl.downloadTrack(tr('single_1'));
+        await _waitFor(
+          () => state().isDownloaded('single_1'),
+          label: 'single done',
+        );
+        final smart = state().activeTasks['smart_1'];
+        // スマートは失敗でも再試行待ちでもなく、通常待機か再開済み
+        if (smart != null) {
+          expect(smart.retryCount, 0);
+          expect(smart.retryAt, isNull);
+          expect(smart.status, isNot(DownloadTaskStatus.failed));
+        }
+        await _waitFor(
+          () => state().isDownloaded('smart_1'),
+          label: 'smart resumed',
+        );
+      });
+
+      test('削除実行中に再投入された単曲は削除完了後に保存され印も残る', () async {
+        final store = _GatedDeleteStore();
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTrack(tr('victim'));
+        await _waitFor(() => state().isDownloaded('victim'), label: 'saved');
+
+        store.deleteGate = Completer<void>();
+        final deleting = dl.deleteDownload('victim');
+        await _waitFor(() => store.deleteEntered, label: 'delete entered');
+        // 削除実行中に単曲を再投入する
+        await dl.downloadTrack(tr('victim'));
+        expect(
+          state().activeTasks['victim']?.status,
+          DownloadTaskStatus.queued,
+        );
+        store.deleteGate!.complete();
+        store.deleteGate = null;
+        await deleting;
+        await _waitFor(
+          () => state().isDownloaded('victim'),
+          label: 're-downloaded after delete',
+        );
+        expect(state().standaloneTrackIds, contains('victim'));
+        expect(await store.getRecord('victim'), isNotNull);
       });
     });
   });

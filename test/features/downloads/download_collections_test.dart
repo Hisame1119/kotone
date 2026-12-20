@@ -1454,4 +1454,185 @@ void main() {
     expect(_state(c).collections['VLPL_P']?.trackIds, ['p1']);
     expect(_state(c).isDownloaded('p1'), isTrue);
   });
+  group('段階B2: 再試行遷移と画像後回し', () {
+    void useLongRetryDelays() {
+      final prev = downloadSmartRetryDelays;
+      downloadSmartRetryDelays = const [
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+        Duration(seconds: 30),
+      ];
+      addTearDown(() => downloadSmartRetryDelays = prev);
+    }
+
+    Future<void> waitRetryWaiting(ProviderContainer c, String id) async {
+      for (var i = 0; i < 100; i++) {
+        if (_state(c).activeTasks[id]?.isRetryWaiting ?? false) return;
+        await _settle(10);
+      }
+      fail('retry waiting not reached: $id');
+    }
+
+    test('smart refresh keeps retry waiting candidate and cancels '
+        'candidate that drops out', () async {
+      useLongRetryDelays();
+      final api = _Api()..likedSongs = [_t('s1')];
+      final fetcher = _Fetcher()..failing.add('s1.m4a');
+      final c = _container(InMemoryOfflineMediaStore(), api, fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      await waitRetryWaiting(c, 's1');
+      final retryAt = _state(c).activeTasks['s1']!.retryAt;
+
+      // 候補に残るスマート更新では再開時刻を維持する
+      await _dl(c).refreshSmartDownloads();
+      await _settle(120);
+      expect(_state(c).activeTasks['s1']?.isRetryWaiting, isTrue);
+      expect(_state(c).activeTasks['s1']?.retryAt, retryAt);
+      expect(_state(c).activeTasks['s1']?.retryCount, 1);
+
+      // 候補から外れたら再試行待ちも取り消される
+      api.likedSongs = [_t('s2')];
+      await _dl(c).refreshSmartDownloads();
+      await _settle(150);
+      expect(_state(c).activeTasks.containsKey('s1'), isFalse);
+      expect(_state(c).isDownloaded('s2'), isTrue);
+    });
+
+    test('deleting smart collection cancels retry waiting', () async {
+      useLongRetryDelays();
+      final api = _Api()..likedSongs = [_t('s1')];
+      final fetcher = _Fetcher()..failing.add('s1.m4a');
+      final c = _container(InMemoryOfflineMediaStore(), api, fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      await waitRetryWaiting(c, 's1');
+
+      await _dl(c).deleteCollection(smartOfflineMixCollectionId);
+      await _settle();
+      expect(_state(c).activeTasks.containsKey('s1'), isFalse);
+      expect(
+        _state(c).collections.containsKey(smartOfflineMixCollectionId),
+        isFalse,
+      );
+    });
+
+    test('exhausted smart failure is re-enqueued with reset count '
+        'when smart refresh makes it a candidate again', () async {
+      final prev = downloadSmartRetryDelays;
+      downloadSmartRetryDelays = const [
+        Duration(milliseconds: 40),
+        Duration(milliseconds: 40),
+        Duration(milliseconds: 40),
+      ];
+      addTearDown(() => downloadSmartRetryDelays = prev);
+      final api = _Api()..likedSongs = [_t('s1')];
+      final fetcher = _Fetcher()..failing.add('s1.m4a');
+      final c = _container(InMemoryOfflineMediaStore(), api, fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      for (var i = 0; i < 100; i++) {
+        if (_state(c).activeTasks['s1']?.status == DownloadTaskStatus.failed) {
+          break;
+        }
+        await _settle(10);
+      }
+      expect(_state(c).activeTasks['s1']?.status, DownloadTaskStatus.failed);
+      expect(_state(c).activeTasks['s1']?.retryCount, 3);
+
+      // スマート更新で再び候補に入ったら新しい試行として回数を戻す
+      fetcher.failing.remove('s1.m4a');
+      await _dl(c).refreshSmartDownloads();
+      await _settle(200);
+      expect(_state(c).isDownloaded('s1'), isTrue);
+    });
+
+    test('collection images wait while manual is active and resume '
+        'when manual queue empties; single jacket is not stopped', () async {
+      final store = InMemoryOfflineMediaStore();
+      final fetcher = _Fetcher();
+      fetcher.gates['single1.m4a'] = Completer<void>();
+      final c = _container(store, _Api(), fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+
+      await _dl(c).downloadTrack(_t('single1'));
+      await _settle();
+      // 単曲手動自身のジャケット取得は止めない
+      expect(fetcher.requested.any((u) => u.contains('single1.jpg')), isTrue);
+
+      await _save(c, 'A', ['i1']);
+      await _settle(120);
+      // 手動が待機・実行中の間、コレクション画像の新規開始は止まる
+      expect(
+        fetcher.requested.any((u) => u.contains('col_A')),
+        isFalse,
+        reason: 'collection image must wait for manual queue',
+      );
+      expect(store.imageBytesFor('collection:A'), isNull);
+
+      fetcher.gates['single1.m4a']!.complete();
+      // 手動キューが空になった時点で再開し、画像が保存される
+      for (var i = 0; i < 100; i++) {
+        if (store.imageBytesFor('collection:A') != null) break;
+        await _settle(10);
+      }
+      expect(store.imageBytesFor('collection:A'), isNotNull);
+      expect(store.imageBytesFor('thumb:i1'), isNotNull);
+      expect(_state(c).isDownloaded('i1'), isTrue);
+    });
+
+    test('collection image fetch already running finishes current jobs '
+        'but starts no new ones while manual is active', () async {
+      final store = InMemoryOfflineMediaStore();
+      final api = _Api()
+        ..likedSongs = [_t('m1')]
+        ..libraryShelves = _shelves([_col('VLPL_IMG')])
+        ..browseTracks = {
+          'VLPL_IMG': [for (var i = 1; i <= 8; i++) _t('img$i')],
+        };
+      final fetcher = _Fetcher();
+      // 画像取得を途中で止めておく（並行4件が実行中になる）
+      fetcher.gates['img.example'] = Completer<void>();
+      final c = _container(store, api, fetcher);
+      addTearDown(c.dispose);
+      await _settle();
+      await _dl(c).setSmartDownloadsEnabled(true, maxTracks: 20);
+      await _settle(250);
+      final imageRequestsBefore = fetcher.requested
+          .where((u) => u.contains('img.example'))
+          .length;
+      expect(imageRequestsBefore, greaterThan(0));
+
+      // 手動を投入してから画像ゲートを開く。実行中分は完了するが、
+      // 手動が空になるまで新規の画像取得は始まらない。
+      fetcher.gates['manual1.m4a'] = Completer<void>();
+      await _dl(c).downloadTrack(_t('manual1'));
+      await _settle();
+      fetcher.gates.remove('img.example')!.complete();
+      await _settle(200);
+      final thumbCountDuringManual = (await store.listImageKeys())
+          .where((k) => k.startsWith('thumb:img'))
+          .length;
+      expect(
+        thumbCountDuringManual,
+        lessThan(8),
+        reason: 'new image jobs must wait while manual is active',
+      );
+
+      fetcher.gates['manual1.m4a']!.complete();
+      for (var i = 0; i < 150; i++) {
+        final keys = await store.listImageKeys();
+        if (keys.where((k) => k.startsWith('thumb:img')).length >= 8) break;
+        await _settle(10);
+      }
+      final thumbCountAfter = (await store.listImageKeys())
+          .where((k) => k.startsWith('thumb:img'))
+          .length;
+      expect(thumbCountAfter, 8, reason: 'deferred images resume and finish');
+    });
+  });
 }
