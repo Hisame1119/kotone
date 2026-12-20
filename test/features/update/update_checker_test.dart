@@ -1,8 +1,27 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
+import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
+
+class _FakeCredentialStore implements UpdateCredentialStore {
+  UpdateCredential? credential;
+
+  @override
+  Future<UpdateCredential?> load() async => credential;
+
+  @override
+  Future<void> save(UpdateCredential value) async {
+    credential = value;
+  }
+
+  @override
+  Future<void> clear() async {
+    credential = null;
+  }
+}
 
 void main() {
   group('LatestVersion.tryParse', () {
@@ -137,6 +156,48 @@ void main() {
       await checker.recordDismissed(39);
       final result = await checker.check(currentBuildNumber: 38);
       expect(result, isNull);
+    });
+
+    test('通常の確認成功で安定版ビルド番号の記録を更新する', () async {
+      SharedPreferences.setMockInitialValues({stableBuildKey: 37});
+      await checkerReturning(latest39).check(currentBuildNumber: 38);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), 39);
+    });
+
+    test('早期版の確認では安定版ビルド番号の記録を書かない', () async {
+      // 早期版の最新ビルドを安定版記録へ書くと、未昇格ビルドを
+      // 安定版と誤判定するため、記録は既存値のままにする。
+      SharedPreferences.setMockInitialValues({
+        updateChannelKey: UpdateChannel.early.name,
+        stableBuildKey: 37,
+      });
+      final credentialStore = _FakeCredentialStore()
+        ..credential = const UpdateCredential(
+          username: 'user',
+          password: 'pass',
+        );
+      final checker = UpdateChecker(
+        dio: Dio(),
+        fetcher: (_, _) async => latest39,
+        channelStore: UpdateChannelStore(credentialStore: credentialStore),
+      );
+      final result = await checker.check(currentBuildNumber: 38);
+      expect(result?.channel, UpdateChannel.early);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), 37);
+    });
+
+    test('安定版記録が0以下なら破損として null に倒して削除する', () async {
+      SharedPreferences.setMockInitialValues({stableBuildKey: 0});
+      final checker = checkerReturning(null);
+      expect(await checker.loadCachedStableBuildNumber(), isNull);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(stableBuildKey), isNull);
+
+      SharedPreferences.setMockInitialValues({stableBuildKey: -1});
+      expect(await checker.loadCachedStableBuildNumber(), isNull);
+      expect(prefs.getInt(stableBuildKey), isNull);
     });
 
     test('記録の型が壊れていたら削除して通常判定に戻る', () async {
@@ -369,6 +430,102 @@ void main() {
       );
       expect(standard.displayVersion, '0.2.2');
       expect(early.displayVersion, '0.2.2-nightly');
+    });
+  });
+
+  group('インストール済みビルドの素性判定', () {
+    test('埋め込み種別は stable / early だけ確定し、他は不明に倒す', () {
+      expect(parseEmbeddedBuildChannel('stable'), BuildChannel.stable);
+      expect(parseEmbeddedBuildChannel('early'), BuildChannel.early);
+      expect(parseEmbeddedBuildChannel('nightly'), BuildChannel.early);
+      expect(parseEmbeddedBuildChannel(''), BuildChannel.unknown);
+      expect(parseEmbeddedBuildChannel('dev'), BuildChannel.unknown);
+    });
+
+    test('埋め込みが確定していれば照合より優先する', () {
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.stable,
+          currentBuildNumber: 170,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.stable,
+      );
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.early,
+          currentBuildNumber: 163,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.early,
+      );
+    });
+
+    test('不明な場合は安定版ビルド番号との照合で判定する', () {
+      // 安定版より新しい＝未昇格の早期版。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.early,
+      );
+      // 安定版と同一＝安定版そのもの。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 163,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.stable,
+      );
+      // 安定版より古い旧ビルドは判定できない。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 160,
+          stableBuildNumber: 163,
+        ),
+        BuildChannel.unknown,
+      );
+      // 安定版情報が無い（オフライン等）場合は不明。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: null,
+        ),
+        BuildChannel.unknown,
+      );
+      // 0 以下の記録値は破損として不明に倒す。
+      expect(
+        resolveInstalledBuildChannel(
+          embedded: BuildChannel.unknown,
+          currentBuildNumber: 170,
+          stableBuildNumber: 0,
+        ),
+        BuildChannel.unknown,
+      );
+    });
+
+    test('表示は早期版だけ -nightly を付け、安定版・不明は通常表記', () {
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.early),
+        '0.2.2-nightly',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.stable),
+        '0.2.2',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2', BuildChannel.unknown),
+        '0.2.2',
+      );
+      expect(
+        displayVersionForBuildChannel('0.2.2-nightly', BuildChannel.early),
+        '0.2.2-nightly',
+      );
     });
   });
 

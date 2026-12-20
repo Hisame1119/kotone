@@ -78,10 +78,29 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
             supportedLocales: AppLocalizations.supportedLocales,
           );
       final languageCode = resolvedLocale.languageCode == 'ja' ? 'ja' : 'en';
+      // 安定版ビルド番号は、入っているビルドの素性判定と記録の更新に使う。
+      var stableFetched = false;
       if (previousBuild != null) {
         // 取れなければ（オフラインなど）更新内容なしで報告だけ出す。
-        changelog = await checker.fetchChangelog();
+        // 安定版情報も並行取得し、安定版へ更新した直後に古い記録で
+        // 早期版と誤表示しないよう、報告の判定は取得直後の値だけを使う
+        // （取れなければ不明＝通常表記。記録へは倒さない）。
+        final fetched = await Future.wait<Object?>([
+          checker.fetchChangelog(),
+          checker.fetchStableBuildNumber(),
+        ]);
+        changelog = fetched[0] as ChangelogFeed?;
+        final stableBuild = fetched[1] as int?;
+        stableFetched = true;
+        // 記録が更新されたので、取得前に古い記録で判定済みの
+        // バージョン行も再判定させる（再起動まで誤表示が残らないように）。
+        if (mounted) ref.invalidate(installedBuildChannelProvider);
         changelogFetched = true;
+        final installedChannel = resolveInstalledBuildChannel(
+          embedded: ref.read(embeddedBuildChannelProvider),
+          currentBuildNumber: currentBuild,
+          stableBuildNumber: stableBuild,
+        );
         final installedNotes = selectReleaseNotesSinceUpdate(
           previousBuildNumber: previousBuild,
           currentBuildNumber: currentBuild,
@@ -93,7 +112,10 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
           final viewChangelog = await showDialog<bool>(
             context: context,
             builder: (context) => _UpdatedDialog(
-              version: info.version,
+              version: displayVersionForBuildChannel(
+                info.version,
+                installedChannel,
+              ),
               releaseNotes: installedNotes,
             ),
           );
@@ -109,7 +131,16 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         }
       }
 
-      final latest = await checker.check(currentBuildNumber: currentBuild);
+      // 早めの受け取り方でも安定版ビルド番号の記録を最新化し、
+      // 設定のバージョン行の素性判定が古い記録に引きずられないようにする。
+      final checked = await Future.wait<Object?>([
+        checker.check(currentBuildNumber: currentBuild),
+        if (!stableFetched) checker.fetchStableBuildNumber(),
+      ]);
+      final latest = checked[0] as LatestVersion?;
+      // 通常の確認・安定版取得のどちらでも記録が更新され得るため、
+      // 取得前に古い記録で判定済みのバージョン行を再判定させる。
+      if (mounted) ref.invalidate(installedBuildChannelProvider);
       if (latest == null) return;
       if (!changelogFetched || changelog == null) {
         changelog = await checker.fetchChangelog();

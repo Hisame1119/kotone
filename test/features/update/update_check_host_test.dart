@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/widgets/update_check_host.dart';
+import 'package:ytm_lyrics_ios/features/update/presentation/widgets/version_line.dart';
 
 const _latest39 = LatestVersion(
   version: '0.1.39',
@@ -40,6 +43,7 @@ Widget _harness({
   ChangelogFetcher? changelogFetcher,
   bool attachNavigator = true,
   UpdateChannelStore? channelStore,
+  Widget homeChild = const Text('home'),
 }) {
   return ProviderScope(
     overrides: [
@@ -68,7 +72,7 @@ Widget _harness({
           navigatorKey: attachNavigator
               ? ref.watch(rootNavigatorKeyProvider)
               : null,
-          home: const UpdateCheckHost(child: Scaffold(body: Text('home'))),
+          home: UpdateCheckHost(child: Scaffold(body: homeChild)),
         );
       },
     ),
@@ -316,6 +320,109 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsNothing);
     expect(find.text('home'), findsOneWidget);
+  });
+
+  testWidgets('早期版へ更新した直後の更新報告は -nightly 表記になる', (tester) async {
+    SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
+    // 入っているビルド 38 に対し、公開中の安定版は 37（未昇格）。
+    const stable37 = LatestVersion(
+      version: '0.1.37',
+      buildNumber: 37,
+      commitTitle: '',
+    );
+    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable37));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(
+      find.text('バージョン 0.1.38-nightly (beta) にアップデートしました。'),
+      findsOneWidget,
+    );
+    // 安定版ビルド番号の記録も更新される。
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(stableBuildKey), 37);
+  });
+
+  testWidgets('安定版へ更新した直後の更新報告は通常表記になる', (tester) async {
+    // 古い記録（安定版 37）が残っていても、取得直後の安定版 38 で判定する。
+    SharedPreferences.setMockInitialValues({
+      lastSeenBuildKey: 37,
+      stableBuildKey: 37,
+    });
+    const stable38 = LatestVersion(
+      version: '0.1.38',
+      buildNumber: 38,
+      commitTitle: '',
+    );
+    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable38));
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
+  });
+
+  testWidgets('旧記録で一度読んだバージョン行は安定版取得完了で通常表記へ戻る', (tester) async {
+    // 記録は安定版 37 のまま、自ビルド 38 へ更新して起動した直後を再現する。
+    // 取得完了前にバージョン行を開くと旧記録で -nightly と出るが、
+    // 取得完了（安定版 38）後は再起動なしで通常表記へ戻ること。
+    SharedPreferences.setMockInitialValues({stableBuildKey: 37});
+    final gate = Completer<LatestVersion?>();
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) => gate.future,
+        homeChild: const VersionLine(showBuild: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.1.38-nightly (beta)'), findsOneWidget);
+
+    gate.complete(
+      const LatestVersion(version: '0.1.38', buildNumber: 38, commitTitle: ''),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.1.38 (beta)'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(stableBuildKey), 38);
+  });
+
+  testWidgets('旧記録で通常表記だったバージョン行は安定版取得完了で -nightly へ変わる', (tester) async {
+    // 逆向き: 記録が安定版 38（自ビルドと同一）で通常表記だったが、
+    // 取得した安定版が 37 なら未昇格の早期版として再判定されること。
+    SharedPreferences.setMockInitialValues({stableBuildKey: 38});
+    final gate = Completer<LatestVersion?>();
+    await tester.pumpWidget(
+      _harness(
+        fetcher: (_, _) => gate.future,
+        homeChild: const VersionLine(showBuild: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.1.38 (beta)'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
+
+    gate.complete(
+      const LatestVersion(version: '0.1.37', buildNumber: 37, commitTitle: ''),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Kotone バージョン 0.1.38-nightly (beta)'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(stableBuildKey), 37);
+  });
+
+  testWidgets('安定版取得失敗時の更新報告は古い記録へ倒さず通常表記になる', (tester) async {
+    // 古い記録（安定版 37）が残っていても、取得できなければ
+    // 判定不能として通常表記で報告する。
+    SharedPreferences.setMockInitialValues({
+      lastSeenBuildKey: 37,
+      stableBuildKey: 37,
+    });
+    await tester.pumpWidget(
+      _harness(fetcher: (_, _) async => throw Exception('offline')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('アップデートしました'), findsOneWidget);
+    expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
+    expect(find.textContaining('nightly'), findsNothing);
   });
 
   testWidgets('初回インストールでは更新報告が出ない', (tester) async {

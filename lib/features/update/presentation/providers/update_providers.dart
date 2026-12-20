@@ -55,3 +55,29 @@ final updateChannelProvider =
     NotifierProvider<UpdateChannelNotifier, UpdateChannel>(
       UpdateChannelNotifier.new,
     );
+
+/// ビルドへ埋め込まれた種別。テストでは差し替える。
+final embeddedBuildChannelProvider = Provider<BuildChannel>((ref) {
+  return parseEmbeddedBuildChannel(embeddedBuildChannelValue);
+});
+
+/// インストール済みビルドの素性（設定のバージョン行の表示判定）。
+///
+/// 埋め込み種別が確定していればそれを使い、不明な場合は記録済みの
+/// 安定版ビルド番号と自ビルド番号を照合する。記録は起動時の更新確認で
+/// 更新され、更新完了時にホストがこのプロバイダを無効化するため、
+/// 取得前に古い記録で判定済みでも取得完了後に再判定される。
+/// 判定できない場合は [BuildChannel.unknown]（通常表記）。
+final installedBuildChannelProvider = FutureProvider<BuildChannel>((ref) async {
+  final embedded = ref.watch(embeddedBuildChannelProvider);
+  if (embedded != BuildChannel.unknown) return embedded;
+  final info = await ref.watch(packageInfoProvider.future);
+  final stableBuild = await ref
+      .watch(updateCheckerProvider)
+      .loadCachedStableBuildNumber();
+  return resolveInstalledBuildChannel(
+    embedded: embedded,
+    currentBuildNumber: int.tryParse(info.buildNumber),
+    stableBuildNumber: stableBuild,
+  );
+});
