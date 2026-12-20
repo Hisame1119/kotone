@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/network/online_status.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
@@ -65,6 +66,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 記録中の再生の履歴セッション（再生時間の報告に使う）。
   Future<YtmPlaybackHistorySession?>? _historySession;
 
+  /// オンライン確認で履歴記録を見送った再生世代。後からストリーミングへ
+  /// 切り替わったら、その世代だけ記録判定をやり直す。
+  int _historySkippedOfflineGeneration = -1;
+
+  /// 記録試行の無効化エポック。記録オフ・ログアウト（[_dropHistorySession]）
+  /// とリピート再生（[_restartHistoryForReplay]）でのみ進め、進行中の試行を
+  /// 無効化する。曲送りでは進めない（確認中の旧曲の記録も送るため）。
+  int _historyAttemptEpoch = 0;
+
   /// いま聴いている区間の開始位置（ms）。再生中でなければ null。
   int? _historySegmentStartMs;
 
@@ -98,6 +108,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 見張りで終了とみなすまでの、終わり際で止まっている時間（秒）。
   static const int _endWatchStallSeconds = 2;
+
+  /// ダウンロード済み曲が曲長より手前で止まったとみなすまでの時間（秒）。
+  /// シーク直後の読み込みと誤認しないよう、終わり際より長めに取る。
+  static const int _offlineStallSeconds = 4;
 
   /// 「終わり際」とみなす残り時間（ms）。メタデータの秒丸め・実音声長差も含めて拾う。
   static const int _endWatchMarginMs = 3000;
@@ -300,6 +314,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: isError ? backendState.errorMessage : null,
         clearErrorMessage: !isError,
       );
+
+      // 完了イベントを取りこぼしても、状態が completed なら終了として扱う。
+      // 次曲の読み込み中・再生開始前に届く前曲分の completed は捨てる
+      // （完了イベント側と同じガード。二重処理は世代ガードで防ぐ）。
+      if (backendState.status == PlayerPlaybackStatus.completed &&
+          !_awaitingInitialPlayback &&
+          state.currentTrack != null) {
+        _onTrackCompleted(source: 'state');
+      }
 
       if (isError &&
           !_recoveringStream &&
@@ -837,6 +860,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (state.queue.isEmpty) return;
 
     if (fromCompletion && state.repeatMode == PlayerRepeatMode.one) {
+      // seekToMs が終了処理済み世代を戻すため、直後に届く完了イベント／
+      // completed 状態の再発行で二重に再開しないよう、再生開始確認中にする
+      // （playing 状態で解除される）。
+      _awaitingInitialPlayback = true;
       _restartHistoryForReplay();
       await seekToMs(0);
       await _backend.play();
@@ -1456,7 +1483,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
             offlineArt = null;
           }
           if (offlineArt != null && offlineArt.isNotEmpty) {
-            effectiveTrack = track.copyWith(artworkUrl: offlineArt);
+            effectiveTrack = effectiveTrack.copyWith(artworkUrl: offlineArt);
+          }
+          // 保存時に記録した音声ストリーム自体の長さがあれば、キュー側の
+          // メタデータ秒数（スマートダウンロード候補・履歴由来など）より
+          // 優先して曲長に使う。シークバーを実ファイルと同期させるため。
+          try {
+            final record = await _offlineStore.getRecord(track.videoId);
+            final recordedMs = record?.durationMs ?? 0;
+            if (recordedMs > 0 &&
+                ref.mounted &&
+                generation == _playbackGeneration) {
+              _expectedDurationMs = recordedMs;
+              effectiveTrack = effectiveTrack.copyWith(
+                durationSeconds: (recordedMs / 1000).round(),
+              );
+              state = state.copyWith(durationMs: recordedMs);
+            }
+          } catch (_) {
+            // 記録が読めなくても従来のメタデータ秒数で再生する
           }
         } else {
           final streamInfo = await _api.resolveAudioStream(
@@ -1775,23 +1820,75 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 音が出始めた時点で、YouTube Music の再生履歴へ 1 再生 1 回だけ記録する
   /// （実際に聴いた時間は区間ごとに [_flushHistorySegment] で報告する）。
-  /// ログイン中・設定オン・オンライン再生（ダウンロード済みのオフライン再生は
-  /// 除く）のときのみ。同じ再生の一時停止・再開・ストリーム再取得では
+  /// ログイン中・設定オンのときのみ。ダウンロード済み音源の流用再生は、
+  /// オンライン確認が取れたときだけ記録し、オフライン時は見送る
+  /// （後送りはしない）。同じ再生の一時停止・再開・ストリーム再取得では
   /// 記録しない（リピート再生は新しい再生として記録される）。失敗しても再生には影響させない。
   void _maybeRecordPlaybackHistory() {
-    if (_historyRecordedGeneration == _playbackGeneration) return;
+    if (_historyRecordedGeneration == _playbackGeneration) {
+      // オンライン確認で見送った再生がストリーミングへ切り替わったら、
+      // その世代だけ記録判定をやり直す。
+      if (_historySkippedOfflineGeneration == _playbackGeneration &&
+          !_isPlayingOfflineTrack &&
+          _activeOverrideUrl == null &&
+          state.currentTrack != null) {
+        _historyRecordedGeneration = -1;
+        _historySkippedOfflineGeneration = -1;
+      } else {
+        return;
+      }
+    }
     final track = state.currentTrack;
-    // オフライン再生と、ローカル音源を直接指定した再生（デモ等）は対象外。
-    if (track == null || _isPlayingOfflineTrack || _activeOverrideUrl != null) {
+    // ローカル音源を直接指定した再生（デモ等）は対象外。
+    if (track == null || _activeOverrideUrl != null) {
       return;
     }
-    _historyRecordedGeneration = _playbackGeneration;
+    final generation = _playbackGeneration;
+    _historyRecordedGeneration = generation;
+    _historySkippedOfflineGeneration = -1;
+    final isOfflineTrack = _isPlayingOfflineTrack;
+    final epoch = _historyAttemptEpoch;
+    // 認証スコープは await より前に同期的に捕捉する。
+    final startScope = ref.read(authControllerProvider).feedCacheScope;
+    final checkOnline = ref.read(onlineCheckerProvider);
     // ログイン状態はクライアント側で確認する（未ログインなら null）。
     final api = _api;
     final settings = ref.read(playbackHistoryProvider.notifier);
     _historySession = () async {
       try {
         if (!await settings.isEnabledAfterLoad()) return null;
+        if (epoch != _historyAttemptEpoch || !ref.mounted) return null;
+        if (isOfflineTrack) {
+          var online = false;
+          try {
+            online = await checkOnline();
+          } catch (_) {
+            online = false;
+          }
+          if (!online) {
+            if (epoch == _historyAttemptEpoch &&
+                generation == _playbackGeneration) {
+              if (!_isPlayingOfflineTrack &&
+                  _activeOverrideUrl == null &&
+                  state.isPlaying) {
+                // 確認中にストリーミングへ回復していたら、その場で
+                // ストリーミング記録として判定し直す。
+                _historyRecordedGeneration = -1;
+                _maybeRecordPlaybackHistory();
+              } else {
+                _historySkippedOfflineGeneration = generation;
+              }
+            }
+            return null;
+          }
+        }
+        if (epoch != _historyAttemptEpoch || !ref.mounted) return null;
+        if (!ref.read(playbackHistoryProvider)) return null;
+        // 開始時点で署名済み（guest 以外）だった場合のスコープ変化
+        // （ログアウト・アカウント切替）だけを弾く。認証読み込み完了や
+        // 新規ログイン（guest から署名済み）は見送らない。
+        final scopeNow = ref.read(authControllerProvider).feedCacheScope;
+        if (startScope != 'guest' && scopeNow != startScope) return null;
         return await api.startPlaybackHistory(track.videoId);
       } catch (_) {
         return null;
@@ -1834,6 +1931,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void _restartHistoryForReplay() {
     _endHistorySession();
     _historyRecordedGeneration = -1;
+    _historySkippedOfflineGeneration = -1;
+    _historyAttemptEpoch++;
   }
 
   /// ログアウト・記録オフでは、報告せずにセッションを捨てる（古い認証情報で
@@ -1841,6 +1940,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void _dropHistorySession() {
     _historySegmentStartMs = null;
     _historySession = null;
+    _historyAttemptEpoch++;
   }
 
   /// ストリームを取り直して同じ位置から再開する。
@@ -1992,17 +2092,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final stalled =
         _endWatchLastPositionMs >= 0 && pos - _endWatchLastPositionMs < 200;
     _endWatchLastPositionMs = pos;
-    if (nearEnd && stalled) {
+    // ダウンロード済み曲はローカルファイル再生でバッファ待ちが起きないため、
+    // 曲長より手前で位置が止まり続けるのは、実音声がコンテナ／メタデータの
+    // 長さより短く終わって終了の合図も来ていない状態とみなす。
+    // ストリーミングは通信待ちと区別できないため従来どおり終わり際のみ。
+    final offlineStalledMidTrack =
+        _isPlayingOfflineTrack && pos > 0 && !nearEnd;
+    if ((nearEnd || offlineStalledMidTrack) && stalled) {
       _endWatchStallTicks++;
     } else {
       _endWatchStallTicks = 0;
     }
-    if (_endWatchStallTicks >= _endWatchStallSeconds) {
+    final stallThreshold = nearEnd
+        ? _endWatchStallSeconds
+        : _offlineStallSeconds;
+    if (_endWatchStallTicks >= stallThreshold) {
       DeviceLog.write(
         'player',
-        'end stall detected status=${state.status.name} remainingMs=${duration - pos}',
+        'end stall detected status=${state.status.name} remainingMs=${duration - pos} offline=$_isPlayingOfflineTrack',
       );
-      _onTrackCompleted(source: 'watch');
+      _onTrackCompleted(source: nearEnd ? 'watch' : 'watch-offline-stall');
     }
   }
 
