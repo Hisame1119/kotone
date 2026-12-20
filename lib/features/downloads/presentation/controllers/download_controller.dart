@@ -306,12 +306,27 @@ class DownloadController extends Notifier<DownloadsState> {
 
       final mergedItems = {...items, ...state.items};
       final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks);
+      // 読み込み完了前に投入されたタスク。連番は復元分の最大値より
+      // 後ろへ付け替えるため、投入・昇格順（現行の連番順）で控える。
+      final preLoadTaskIds =
+          <String>[
+            for (final task in state.activeTasks.values)
+              if (task.status == DownloadTaskStatus.queued ||
+                  task.status == DownloadTaskStatus.downloading)
+                task.track.videoId,
+          ]..sort(
+            (a, b) => state.activeTasks[a]!.sequence.compareTo(
+              state.activeTasks[b]!.sequence,
+            ),
+          );
       var restoredCount = 0;
       var prunedPersisted = false;
 
       // 旧形式は投入種別が分からないため所有から推定する。単曲の印・
       // 予約がある曲は単曲手動、手動のまとまり所属はまとまり手動、
-      // それ以外はスマート。旧 `manual` も同じ規則で寄せる。
+      // それ以外はスマート。旧 `manual`（連番なし）も同じ規則で寄せる。
+      // 新形式の `manual`（連番あり）はまとまり手動として確定している
+      // ため、単曲の印が併存していても単曲手動へ寄せない。
       final standaloneOwnedIds = <String>{
         ...persistedStandalone,
         ...state.standaloneOwnedIds,
@@ -343,7 +358,7 @@ class DownloadController extends Notifier<DownloadsState> {
         final restoredPriority = switch (entry.priority) {
           DownloadPriority.singleManual => DownloadPriority.singleManual,
           DownloadPriority.manual =>
-            standaloneOwnedIds.contains(id)
+            entry.sequence == null && standaloneOwnedIds.contains(id)
                 ? DownloadPriority.singleManual
                 : DownloadPriority.manual,
           DownloadPriority.smart => DownloadPriority.smart,
@@ -367,6 +382,15 @@ class DownloadController extends Notifier<DownloadsState> {
         );
         _pendingQueue.add(track);
         restoredCount++;
+      }
+      // 読み込み前投入の連番は、復元した連番の最大値より後ろへ
+      // 付け替える（読み込み前に振った小さい連番のままだと、復元分と
+      // 衝突したり復元分より先に割り込んだりするため）。読み込み前
+      // 投入同士の相対順序は保つ。
+      for (final id in preLoadTaskIds) {
+        final task = nextTasks[id];
+        if (task == null) continue;
+        nextTasks[id] = task.copyWith(sequence: _takeSequence());
       }
 
       // 歌詞の自動再取得は再生時まで行わない。起動時に歌詞キューは
@@ -988,6 +1012,16 @@ class DownloadController extends Notifier<DownloadsState> {
     );
   }
 
+  /// 削除・整理の対象曲が、いま単曲保存または残っているまとまりの
+  /// どちらかに所有されているか。削除ループは 1 曲ごとに待ちが入る
+  /// ため、所有判定はループ開始時の写しで済ませず、削除直前に
+  /// その時点の状態で判定し直す（削除中に単曲予約が入った曲を
+  /// 古い判定で消さないため）。呼び出し側は対象のまとまり記録を
+  /// 先に状態から外しておくこと。
+  bool _isOwnedForCleanup(String videoId) =>
+      state.isStandaloneOwned(videoId) ||
+      state.collections.values.any((rec) => rec.trackIds.contains(videoId));
+
   /// Offline Mix が上限曲数を超えている分だけ古い順に外す
   /// （記録の順番待ちの中で呼ぶ）。ライブラリのまとまりの曲は追い出さない。
   Future<void> _evictExcessSmartTracks() async {
@@ -1014,12 +1048,9 @@ class DownloadController extends Notifier<DownloadsState> {
     _bumpImageJob(rec.id);
     state = state.copyWith(collections: nextCollections);
     _schedulePersistCollections();
-    final owned = <String>{
-      ...state.standaloneOwnedIds,
-      for (final other in nextCollections.values) ...other.trackIds,
-    };
     for (final id in evicted) {
-      if (owned.contains(id)) continue;
+      // 追い出し中に単曲予約・他まとまり所有が増えた曲は消さない
+      if (_isOwnedForCleanup(id)) continue;
       if (state.isDownloaded(id) || state.activeTasks.containsKey(id)) {
         await _deleteTrackLocked(id);
         if (!ref.mounted) return;
@@ -1307,13 +1338,11 @@ class DownloadController extends Notifier<DownloadsState> {
               _schedulePersistCollections();
               if (succeeded) _schedulePersistSmartSettings(updatedSettings);
 
-              // 外れた曲は、他の所有が無ければ実体削除する
-              final owned = <String>{
-                ...state.standaloneOwnedIds,
-                for (final rec in nextCollections.values) ...rec.trackIds,
-              };
+              // 外れた曲は、他の所有が無ければ実体削除する。所有は
+              // 削除直前に判定し直し、整理中に単曲予約・他まとまり
+              // 所有が増えた曲は消さない
               for (final id in cleanupCandidates) {
-                if (owned.contains(id) ||
+                if (_isOwnedForCleanup(id) ||
                     _removedDuringSmartRefresh.contains(id)) {
                   continue;
                 }
@@ -1657,11 +1686,6 @@ class DownloadController extends Notifier<DownloadsState> {
         _schedulePersistSmartExcluded();
       }
     }
-    final owned = <String>{
-      ...state.standaloneOwnedIds,
-      for (final other in state.collections.values)
-        if (other.id != id) ...other.trackIds,
-    };
     _bumpImageJob(id);
     final nextCollections = Map<String, DownloadedCollectionRecord>.from(
       state.collections,
@@ -1669,7 +1693,8 @@ class DownloadController extends Notifier<DownloadsState> {
     state = state.copyWith(collections: nextCollections);
     _schedulePersistCollections();
     for (final vid in rec.trackIds) {
-      if (owned.contains(vid)) continue;
+      // 削除中に単曲予約・他まとまり所有が増えた曲は消さない
+      if (_isOwnedForCleanup(vid)) continue;
       if (state.isDownloaded(vid) || state.activeTasks.containsKey(vid)) {
         await _deleteTrackLocked(vid);
         if (!ref.mounted) return;
@@ -1694,8 +1719,9 @@ class DownloadController extends Notifier<DownloadsState> {
   ///
   /// 遷移は投入種別を保持して行う。待機中・実行中スマートはまとまり
   /// 手動で昇格し（実行中は再起動しない）、単曲手動は降格しない。
-  /// 失敗は同等以上の優先度で再投入し、それより低い投入では失敗表示を
-  /// 残す。保存済みは何もしない。
+  /// 失敗は手動投入（単曲・まとまり）で再投入し、優先度は降格させず
+  /// 失敗タスクと投入種別の高い方を保つ。スマート投入では手動失敗を
+  /// 消したり降格したりせず、失敗表示を残す。保存済みは何もしない。
   Future<int> downloadTracks(
     List<YtmTrack> tracks, {
     DownloadPriority priority = DownloadPriority.manual,
@@ -1726,15 +1752,24 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       if (existingTask != null &&
           existingTask.status == DownloadTaskStatus.failed &&
-          priority.rank > existingTask.priority.rank) {
-        // 低い優先度の投入で手動失敗を消したり降格したりしない
+          priority == DownloadPriority.smart &&
+          existingTask.priority.isManual) {
+        // スマート投入では手動失敗を消したり降格したりしない
         continue;
       }
+      // 失敗の再投入では優先度を降格させない。単曲手動で失敗した曲を
+      // まとまり手動に含めて再投入しても、単曲手動のまま再開する。
+      final effectivePriority =
+          existingTask != null &&
+              existingTask.status == DownloadTaskStatus.failed &&
+              existingTask.priority.rank < priority.rank
+          ? existingTask.priority
+          : priority;
       nextTasks[id] = DownloadProgress(
         track: track,
         status: DownloadTaskStatus.queued,
         progress: 0.0,
-        priority: priority,
+        priority: effectivePriority,
         sequence: _takeSequence(),
       );
       _cancelledDuringLoad.remove(id);

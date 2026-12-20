@@ -24,6 +24,7 @@ import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
@@ -441,6 +442,7 @@ Widget _buildTestApp(
   OfflineMediaStore? offlineStore,
   LyricsProvider? lyricsProvider,
   YtmPlaylistApi? playlistApi,
+  DownloadBytesFetcher? downloadFetcher,
 }) {
   return ProviderScope(
     overrides: [
@@ -451,18 +453,21 @@ Widget _buildTestApp(
       offlineMediaStoreProvider.overrideWithValue(
         offlineStore ?? InMemoryOfflineMediaStore(),
       ),
-      downloadBytesFetcherProvider.overrideWithValue((
-        String url, {
-        Map<String, String> headers = const {},
-        CancelToken? cancelToken,
-        void Function(int received, int total)? onReceiveProgress,
-      }) async {
-        onReceiveProgress?.call(2048, 2048);
-        return (
-          bytes: Uint8List.fromList(List<int>.filled(2048, 1)),
-          contentType: 'audio/mp4',
-        );
-      }),
+      downloadBytesFetcherProvider.overrideWithValue(
+        downloadFetcher ??
+            (
+              String url, {
+              Map<String, String> headers = const {},
+              CancelToken? cancelToken,
+              void Function(int received, int total)? onReceiveProgress,
+            }) async {
+              onReceiveProgress?.call(2048, 2048);
+              return (
+                bytes: Uint8List.fromList(List<int>.filled(2048, 1)),
+                contentType: 'audio/mp4',
+              );
+            },
+      ),
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(
           providers: [lyricsProvider ?? _WidgetTestLyricsProvider()],
@@ -5022,6 +5027,86 @@ void main() {
       );
       final rowCenter = (balanceRect.left + likeRect.right) / 2;
       expect(titleRect.center.dx, closeTo(rowCenter, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('プレイヤーボタンと…シートにダウンロード待機順序が出る', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final blockerGate = Completer<void>();
+      await tester.pumpWidget(
+        _buildTestApp(
+          MockAudioBackend(),
+          downloadFetcher:
+              (
+                String url, {
+                Map<String, String> headers = const {},
+                CancelToken? cancelToken,
+                void Function(int received, int total)? onReceiveProgress,
+              }) async {
+                if (url.contains('blocker_dl')) await blockerGate.future;
+                onReceiveProgress?.call(2048, 2048);
+                return (
+                  bytes: Uint8List.fromList(List<int>.filled(2048, 1)),
+                  contentType: 'audio/mp4',
+                );
+              },
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // 実行中を塞いで、再生中曲を単曲手動で待機させる
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(FullScreenPlayerScreen)),
+      );
+      final dl = container.read(downloadControllerProvider.notifier);
+      await dl.downloadTracks([
+        const YtmTrack(videoId: 'blocker_dl', title: 'Blocker', artist: 'A'),
+      ]);
+      await _pumpFrames(tester, count: 4);
+      await dl.downloadTrack(
+        const YtmTrack(
+          videoId: 'wt_song_1',
+          title: 'Midnight Velocity',
+          artist: 'TestWave',
+        ),
+      );
+      await _pumpFrames(tester, count: 4);
+
+      // ボタンに待機順序バッジと説明文が出る
+      final badge = find.byKey(const Key('player_download_queue_position'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.text('1')),
+        findsOneWidget,
+      );
+      final button = tester.widget<IconButton>(
+        find.byKey(const Key('player_download_btn')),
+      );
+      expect(button.tooltip, contains('待機中（1番目）'));
+
+      // …シートのダウンロード項目にも同じ状態ラベルが出る
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.ensureVisible(find.byKey(const Key('lyrics_more_download')));
+      await _pumpFrames(tester, count: 4);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('lyrics_more_download')),
+          matching: find.text('待機中（1番目）'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 8);
+
+      // 実行が進めば待機バッジは消える
+      blockerGate.complete();
+      await _pumpFrames(tester, count: 40);
+      expect(
+        find.byKey(const Key('player_download_queue_position')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     });
 
