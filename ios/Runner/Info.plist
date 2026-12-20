@@ -13,6 +13,10 @@
 		<string>ko</string>
 		<string>zh-Hans</string>
 		<string>zh-Hant</string>
+		<string>es</string>
+		<string>pt</string>
+		<string>fr</string>
+		<string>de</string>
 		<string>ar</string>
 	</array>
 	<key>CFBundleDisplayName</key>
