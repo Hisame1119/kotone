@@ -17,6 +17,7 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -637,12 +638,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     required List<YtmTrack> downloadedTracks,
     required Set<String> pinnedKeys,
   }) {
-    // 手動の曲ダウンロード失敗だけを見せる。ダウンロード中・スマート・
-    // 歌詞の待機／取得中／失敗は出さない（歌詞は再生時に再取得する）。
+    // キュー要約と手動失敗を見せる。手動の実行中・待機中は曲ごとの行、
+    // スマートは合計件数の 1 行に留め、歌詞タスクは含めない。
+    // 手動失敗の既存行はそのまま残し、要約には含めない。
+    final queue = downloadsState.downloadQueue;
+    final manualQueue = [
+      for (final entry in queue)
+        if (entry.priority.isManual) entry,
+    ];
+    final smartQueueCount = queue
+        .where((entry) => entry.priority == DownloadPriority.smart)
+        .length;
     final manualFailures = [
       for (final task in downloadsState.activeTasks.values)
-        if (task.status == DownloadTaskStatus.failed &&
-            task.priority == DownloadPriority.manual)
+        if (task.status == DownloadTaskStatus.failed && task.priority.isManual)
           task,
     ];
     return Column(
@@ -651,6 +660,85 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (!downloadsState.smartSettings.enabled &&
             !downloadsState.smartSettings.bannerDismissed)
           _buildSmartDownloadCard(context, downloadsState),
+        for (final entry in manualQueue)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Container(
+              key: Key('download_queue_${entry.track.videoId}'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: context.kotoneTheme.fill(0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
+              ),
+              child: Row(
+                children: [
+                  if (entry.isRunning)
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        value: entry.progress > 0.02 ? entry.progress : null,
+                      ),
+                    )
+                  else
+                    Icon(
+                      Icons.schedule_rounded,
+                      size: 18,
+                      color: context.kotoneTheme.fg(0.70),
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${entry.track.title} · '
+                      '${downloadQueueStatusLabel(context.l10n, entry)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.kotoneTheme.fg(0.70),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (smartQueueCount > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Container(
+              key: const Key('download_queue_smart_summary'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: context.kotoneTheme.fill(0.06),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.auto_awesome_outlined,
+                    size: 18,
+                    color: context.kotoneTheme.fg(0.70),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      context.l10n.downloadsQueueSmartSummary(smartQueueCount),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.kotoneTheme.fg(0.70),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         for (final task in manualFailures)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -694,9 +782,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
           ),
-        if (downloadedTracks.isEmpty &&
-            manualFailures.isEmpty &&
-            downloadsState.collections.isEmpty)
+        // ダウンロード済みが無くてもキュー要約は出し、空表示と併存させる
+        if (downloadedTracks.isEmpty && downloadsState.collections.isEmpty)
           _buildEmptyNotice(context, context.l10n.libraryDownloadsEmpty)
         else ...[
           ...() {

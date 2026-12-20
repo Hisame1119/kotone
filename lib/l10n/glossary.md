@@ -1825,3 +1825,21 @@ Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレ
 | libraryHistoryTitle | tr | Geçmiş |
 | playlistPrivacyPrivate | tr | Gizli |
 | settingsCatFeedback | tr | Geri bildirim |
+| downloadsQueueSmartSummary | ja | スマートダウンロード |
+| downloadsQueueSmartSummary | en | Smart downloads |
+| downloadsQueueSmartSummary | ko | 스마트 다운로드 |
+| downloadsQueueSmartSummary | zh | 智能下载 |
+| downloadsQueueSmartSummary | zh_Hant | 智慧型下載 |
+| downloadsQueueSmartSummary | ar | التنزيل الذكي |
+| downloadsQueueSmartSummary | es | Descargas inteligentes |
+| downloadsQueueSmartSummary | pt | Downloads inteligentes |
+| downloadsQueueSmartSummary | fr | Téléchargements intelligents |
+| downloadsQueueSmartSummary | de | Intelligente Downloads |
+| downloadsQueueSmartSummary | it | Download intelligenti |
+| downloadsQueueSmartSummary | ru | Умные загрузки |
+| downloadsQueueSmartSummary | uk | Розумні завантаження |
+| downloadsQueueSmartSummary | hi | स्मार्ट डाउनलोड |
+| downloadsQueueSmartSummary | id | Unduhan pintar |
+| downloadsQueueSmartSummary | th | การดาวน์โหลดอัจฉริยะ |
+| downloadsQueueSmartSummary | vi | Tải xuống thông minh |
+| downloadsQueueSmartSummary | tr | Akıllı indirmeler |

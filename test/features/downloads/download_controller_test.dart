@@ -14,6 +14,9 @@ import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart'
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store_io.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/download_queue_labels.dart';
+import 'package:ytm_lyrics_ios/l10n/generated/app_localizations.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/duration_backfill_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
@@ -355,16 +358,96 @@ class _GatedSaveStore extends InMemoryOfflineMediaStore {
   }
 }
 
+/// deleteTrack の途中で止められるストア（記録の順番待ち境界検証用）。
+class _GatedDeleteStore extends InMemoryOfflineMediaStore {
+  Completer<void>? deleteGate;
+  bool deleteEntered = false;
+
+  @override
+  Future<void> deleteTrack(String videoId) async {
+    deleteEntered = true;
+    final gate = deleteGate;
+    if (gate != null) await gate.future;
+    await super.deleteTrack(videoId);
+  }
+}
+
+/// 音声・ジャケット取得を曲ごとに止められる取得部品。
+/// [cancelAware] のときはキャンセルで即座に失敗し、そうでないときは
+/// ゲートが開くまで返らない（キャンセル完了待ちの検証用）。
+class _GatedFetcher {
+  final List<String> started = [];
+  final Map<String, List<Completer<void>>> _gates = {};
+  bool cancelAware = false;
+  int inFlight = 0;
+  int maxInFlight = 0;
+
+  Completer<void> gateNext(String key) {
+    final gate = Completer<void>();
+    (_gates[key] ??= []).add(gate);
+    return gate;
+  }
+
+  Future<({Uint8List bytes, String? contentType})> call(
+    String url, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+    void Function(int, int)? onReceiveProgress,
+  }) async {
+    final isArtwork = url.contains('img.example');
+    final id = url
+        .split('/')
+        .last
+        .replaceAll('.m4a', '')
+        .replaceAll('.jpg', '');
+    if (!isArtwork) {
+      started.add(id);
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+    }
+    try {
+      onReceiveProgress?.call(1, 2);
+      final gates = _gates[isArtwork ? 'art:$id' : id];
+      if (gates != null && gates.isNotEmpty) {
+        final gate = gates.removeAt(0);
+        if (cancelAware && cancelToken != null) {
+          await Future.any<void>([
+            gate.future,
+            cancelToken.whenCancel.then<void>((e) => throw e),
+          ]);
+        } else {
+          await gate.future;
+        }
+      }
+      if (cancelToken?.isCancelled ?? false) {
+        throw DioException(
+          requestOptions: RequestOptions(path: url),
+          type: DioExceptionType.cancel,
+        );
+      }
+      return (
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+        contentType: isArtwork ? 'image/jpeg' : 'audio/mp4',
+      );
+    } finally {
+      if (!isArtwork) inFlight--;
+    }
+  }
+}
+
 ProviderContainer _lyricsQueueContainer({
-  required InMemoryOfflineMediaStore store,
+  required OfflineMediaStore store,
   required _CountingLyricsProvider lyricsProvider,
   required DownloadBytesFetcher fetcher,
+  _FakeDownloadYtmClient? api,
 }) {
   return ProviderContainer(
     overrides: [
       onlineCheckerProvider.overrideWithValue(() async => true),
       offlineMediaStoreProvider.overrideWithValue(store),
-      ytmInnerTubeClientProvider.overrideWithValue(_FakeDownloadYtmClient()),
+      ytmInnerTubeClientProvider.overrideWithValue(
+        api ?? _FakeDownloadYtmClient(),
+      ),
       audioBackendProvider.overrideWithValue(MockAudioBackend()),
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(
@@ -2094,7 +2177,7 @@ void main() {
       },
     );
 
-    test('manual downloads run before waiting smart downloads', () async {
+    test('single manual interrupts running smart and runs before waiting collection manual', () async {
       final store = InMemoryOfflineMediaStore();
       final lyricsProvider = _CountingLyricsProvider()..returnNull = true;
       final gates = <String, Completer<void>>{};
@@ -2136,15 +2219,22 @@ void main() {
         tr('manual_1'),
       ], priority: DownloadPriority.smart);
       final state = container.read(downloadControllerProvider);
-      expect(state.activeTasks['smart_2']?.priority, DownloadPriority.manual);
+      expect(
+        state.activeTasks['smart_2']?.priority,
+        DownloadPriority.singleManual,
+      );
       expect(state.activeTasks['manual_1']?.priority, DownloadPriority.manual);
+      // 実行中スマートは失敗にならず待機へ戻る。取得部品はキャンセルを
+      // 見ないため、旧実行が終わるまで単曲は開始しない。
+      expect(state.activeTasks['smart_1']?.status, DownloadTaskStatus.queued);
+      expect(state.activeTasks['smart_1']?.progress, 0.0);
       gates['smart_1']!.complete();
       await _waitFor(
         () => container.read(downloadControllerProvider).count == 3,
         label: 'all downloaded',
       );
-      // 実行中スマートの次は手動（昇格分→新規手動の順）。
-      expect(started, ['smart_1', 'smart_2', 'manual_1']);
+      // 単曲手動 → まとまり手動 → 戻したスマートの順で再開する。
+      expect(started, ['smart_1', 'smart_2', 'manual_1', 'smart_1']);
     });
 
     test('old persisted queue infers priority from ownership', () async {
@@ -2191,7 +2281,7 @@ void main() {
       );
       final tasks = container.read(downloadControllerProvider).activeTasks;
       expect(tasks['old_smart']?.priority, DownloadPriority.smart);
-      expect(tasks['old_manual']?.priority, DownloadPriority.manual);
+      expect(tasks['old_manual']?.priority, DownloadPriority.singleManual);
       expect(tasks['old_collection']?.priority, DownloadPriority.manual);
       gate.complete();
     });
@@ -2248,6 +2338,9 @@ void main() {
         for (final e in persisted!)
           ((e as Map)['track']['videoId'] as String, e['priority'] as String),
       ];
+      expect([
+        for (final e in persisted) (e as Map)['sequence'],
+      ], everyElement(isA<int>()));
       expect(persistedEntries, [
         ('smart_a', 'smart'),
         ('smart_b', 'smart'),
@@ -2327,6 +2420,722 @@ void main() {
         ),
         'https://example.com/a.jpg',
       );
+    });
+    group('手動優先とキュー可視化（段階B1）', () {
+      YtmTrack tr(String id, {String? artworkUrl}) =>
+          YtmTrack(videoId: id, title: id, artist: 'A', artworkUrl: artworkUrl);
+
+      test('割り込み: スマートは待機へ戻り単曲が先に開始し同時実行しない', () async {
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final lyrics = _CountingLyricsProvider()..returnNull = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: lyrics,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        final smartGate = fetcher.gateNext('smart_1');
+        await dl.downloadTracks([
+          tr('smart_1'),
+          tr('smart_2'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('smart_1'),
+          label: 'smart',
+        );
+        await dl.downloadTracks([tr('collection_1')]);
+        expect(state().activeTasks['smart_1']?.progress, greaterThan(0.4));
+
+        await dl.downloadTrack(tr('single_1'));
+        // 割り込み直後: スマートは待機・進捗0・失敗でなく、歌詞は破棄済み
+        final returned = state().activeTasks['smart_1']!;
+        expect(returned.status, DownloadTaskStatus.queued);
+        expect(returned.progress, 0.0);
+        expect(returned.phase, DownloadPhase.normal);
+        expect(returned.audioReceived, isFalse);
+        expect(returned.errorMessage, isNull);
+        expect(state().lyricsTasks.containsKey('smart_1'), isFalse);
+        expect(state().standaloneTrackIds, contains('single_1'));
+        // 実効順序: 単曲1番目、まとまり2番目、戻したスマートが
+        // 待機スマートより先
+        expect(
+          [for (final e in state().downloadQueue) e.track.videoId],
+          ['single_1', 'collection_1', 'smart_1', 'smart_2'],
+        );
+        // キャンセルが即完了する取得部品では単曲が既に実行中のこともある。
+        // その場合も待機順序はまとまり→戻したスマート→待機スマート。
+        expect(
+          [for (final e in state().downloadQueue) e.waitingPosition],
+          anyOf([
+            [1, 2, 3, 4],
+            [null, 1, 2, 3],
+          ]),
+        );
+        smartGate.complete();
+        await _waitFor(() => state().count == 4, label: 'all downloaded');
+        expect(fetcher.started, [
+          'smart_1',
+          'single_1',
+          'collection_1',
+          'smart_1',
+          'smart_2',
+        ]);
+        expect(fetcher.maxInFlight, 1, reason: '同時実行は1曲だけ');
+      });
+
+      test('割り込み待ち中に単曲をキャンセルしてもスマートが再開する', () async {
+        final fetcher = _GatedFetcher();
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        final smartGate = fetcher.gateNext('smart_1');
+        await dl.downloadTracks([
+          tr('smart_1'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('smart_1'),
+          label: 'smart',
+        );
+        await dl.downloadTrack(tr('single_1'));
+        // 取得部品がキャンセル完了まで返らない間、単曲は開始しない
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(fetcher.started, ['smart_1']);
+        dl.cancelDownload('single_1');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(fetcher.started, ['smart_1'], reason: '旧実行の完了前に再開しない');
+        smartGate.complete();
+        await _waitFor(() => state().isDownloaded('smart_1'), label: 'resumed');
+        expect(fetcher.started, ['smart_1', 'smart_1']);
+        expect(state().isDownloaded('single_1'), isFalse);
+        expect(fetcher.maxInFlight, 1);
+      });
+
+      test('保存局面では割り込まず完了直後に単曲が開始する', () async {
+        final fetcher = _GatedFetcher();
+        final store = _GatedSaveStore()..saveGate = Completer<void>();
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([
+          tr('smart_1'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(() => store.saveEntered, label: 'saving');
+        final saving = state().activeTasks['smart_1']!;
+        expect(saving.audioReceived, isTrue);
+        expect(saving.phase, DownloadPhase.saving);
+
+        await dl.downloadTrack(tr('single_1'));
+        expect(
+          state().activeTasks['smart_1']?.status,
+          DownloadTaskStatus.downloading,
+        );
+        expect(state().queueEntryFor('single_1')?.waitingPosition, 1);
+        expect(fetcher.started, ['smart_1']);
+        store.saveGate!.complete();
+        await _waitFor(() => state().count == 2, label: 'both downloaded');
+        expect(fetcher.started, ['smart_1', 'single_1']);
+      });
+
+      test('ジャケット待ち（受信完了後）では割り込まない', () async {
+        final prevGrace = downloadArtworkGraceDuration;
+        final prevDeadline = downloadArtworkDeadlineDuration;
+        downloadArtworkGraceDuration = const Duration(milliseconds: 30);
+        downloadArtworkDeadlineDuration = const Duration(seconds: 5);
+        addTearDown(() {
+          downloadArtworkGraceDuration = prevGrace;
+          downloadArtworkDeadlineDuration = prevDeadline;
+        });
+        final fetcher = _GatedFetcher();
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        final artworkGate = fetcher.gateNext('art:smart_1');
+        await dl.downloadTracks([
+          tr('smart_1', artworkUrl: 'https://img.example/smart_1.jpg'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => state().activeTasks['smart_1']?.phase == DownloadPhase.artwork,
+          label: 'artwork phase',
+        );
+        expect(state().activeTasks['smart_1']?.audioReceived, isTrue);
+        await dl.downloadTrack(tr('single_1'));
+        expect(
+          state().activeTasks['smart_1']?.status,
+          DownloadTaskStatus.downloading,
+        );
+        expect(fetcher.started, ['smart_1']);
+        artworkGate.complete();
+        await _waitFor(() => state().count == 2, label: 'both downloaded');
+        expect(fetcher.started, ['smart_1', 'single_1']);
+      });
+
+      test('まとまり手動実行中は割り込まず単曲が残りの先頭になる', () async {
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        final gate = fetcher.gateNext('collection_1');
+        await dl.downloadTracks([tr('collection_1'), tr('collection_2')]);
+        await dl.downloadTracks([
+          tr('smart_1'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('collection_1'),
+          label: 'collection running',
+        );
+        await dl.downloadTrack(tr('single_1'));
+        expect(
+          state().activeTasks['collection_1']?.status,
+          DownloadTaskStatus.downloading,
+        );
+        expect(
+          [for (final e in state().downloadQueue) e.track.videoId],
+          ['collection_1', 'single_1', 'collection_2', 'smart_1'],
+        );
+        expect(state().queueEntryFor('collection_1')?.waitingPosition, isNull);
+        expect(state().queueEntryFor('single_1')?.waitingPosition, 1);
+        gate.complete();
+        await _waitFor(() => state().count == 4, label: 'all downloaded');
+        expect(fetcher.started, [
+          'collection_1',
+          'single_1',
+          'collection_2',
+          'smart_1',
+        ]);
+      });
+
+      test('遷移表: 待機・実行中の昇格と降格しない投入', () async {
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+        DownloadPriority? priorityOf(String id) =>
+            state().activeTasks[id]?.priority;
+
+        final gate = fetcher.gateNext('blocker');
+        await dl.downloadTracks([tr('blocker')]);
+        await _waitFor(
+          () => fetcher.started.contains('blocker'),
+          label: 'blocker',
+        );
+        await dl.downloadTracks([
+          tr('waiting_smart'),
+          tr('waiting_collection'),
+        ], priority: DownloadPriority.smart);
+        // 待機スマート → まとまり手動 → 単曲手動
+        await dl.downloadTracks([tr('waiting_smart')]);
+        expect(priorityOf('waiting_smart'), DownloadPriority.manual);
+        await dl.downloadTrack(tr('waiting_smart'));
+        expect(priorityOf('waiting_smart'), DownloadPriority.singleManual);
+        // 待機スマート（まとまり投入前）→ 単曲手動
+        await dl.downloadTrack(tr('waiting_collection'));
+        expect(priorityOf('waiting_collection'), DownloadPriority.singleManual);
+        // スマート・まとまり投入では単曲を降格しない
+        await dl.downloadTracks([
+          tr('waiting_smart'),
+        ], priority: DownloadPriority.smart);
+        await dl.downloadTracks([tr('waiting_smart')]);
+        expect(priorityOf('waiting_smart'), DownloadPriority.singleManual);
+        gate.complete();
+        await _waitFor(() => state().count == 3, label: 'waiting downloaded');
+
+        // 実行中スマート（同曲）→ まとまり手動へ昇格し再起動しない。
+        // その後の単曲押下では優先度はそのまま、印だけ付く。
+        final smartGate = fetcher.gateNext('running_smart');
+        await dl.downloadTracks([
+          tr('running_smart'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('running_smart'),
+          label: 'running smart',
+        );
+        await dl.downloadTracks([tr('running_smart')]);
+        expect(priorityOf('running_smart'), DownloadPriority.manual);
+        await dl.downloadTrack(tr('running_smart'));
+        expect(priorityOf('running_smart'), DownloadPriority.manual);
+        expect(state().standaloneTrackIds, contains('running_smart'));
+        smartGate.complete();
+        await _waitFor(
+          () => state().isDownloaded('running_smart'),
+          label: 'running smart saved',
+        );
+        expect(
+          fetcher.started.where((id) => id == 'running_smart'),
+          hasLength(1),
+        );
+
+        // 実行中スマート（同曲）→ 単曲手動へ昇格し再起動しない
+        final smartGate2 = fetcher.gateNext('running_smart_2');
+        await dl.downloadTracks([
+          tr('running_smart_2'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('running_smart_2'),
+          label: 'running smart 2',
+        );
+        await dl.downloadTrack(tr('running_smart_2'));
+        expect(priorityOf('running_smart_2'), DownloadPriority.singleManual);
+        smartGate2.complete();
+        await _waitFor(
+          () => state().isDownloaded('running_smart_2'),
+          label: 'running smart 2 saved',
+        );
+        expect(
+          fetcher.started.where((id) => id == 'running_smart_2'),
+          hasLength(1),
+        );
+
+        // 保存済み: 単曲は印だけ、まとまりは何もしない
+        await dl.downloadTrack(tr('blocker'));
+        expect(state().activeTasks.containsKey('blocker'), isFalse);
+        expect(state().standaloneTrackIds, contains('blocker'));
+        await dl.downloadTracks([tr('waiting_smart')]);
+        expect(state().activeTasks.containsKey('waiting_smart'), isFalse);
+      });
+
+      test('遷移表: 失敗の再投入と低い優先度で失敗を消さない', () async {
+        final api = _FakeDownloadYtmClient()
+          ..nullResolveIds.addAll(['fail_manual', 'fail_smart']);
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+          api: api,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+
+        await dl.downloadTracks([tr('fail_manual')]);
+        await _waitFor(
+          () =>
+              state().activeTasks['fail_manual']?.status ==
+              DownloadTaskStatus.failed,
+          label: 'manual failed',
+        );
+        // スマート投入では手動失敗を降格・消去しない
+        await dl.downloadTracks([
+          tr('fail_manual'),
+        ], priority: DownloadPriority.smart);
+        expect(
+          state().activeTasks['fail_manual']?.status,
+          DownloadTaskStatus.failed,
+        );
+        expect(
+          state().activeTasks['fail_manual']?.priority,
+          DownloadPriority.manual,
+        );
+        // 単曲で再投入すると新しいタスクになる
+        api.nullResolveIds.remove('fail_manual');
+        await dl.downloadTrack(tr('fail_manual'));
+        await _waitFor(
+          () => state().isDownloaded('fail_manual'),
+          label: 'manual retried',
+        );
+        expect(state().standaloneTrackIds, contains('fail_manual'));
+
+        await dl.downloadTracks([
+          tr('fail_smart'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () =>
+              state().activeTasks['fail_smart']?.status ==
+              DownloadTaskStatus.failed,
+          label: 'smart failed',
+        );
+        api.nullResolveIds.remove('fail_smart');
+        await dl.downloadTracks([tr('fail_smart')]);
+        await _waitFor(
+          () => state().isDownloaded('fail_smart'),
+          label: 'smart retried as collection',
+        );
+      });
+
+      test('単曲の印の予約は記録の順番待ちを待たず所有を守る', () async {
+        final store = _GatedDeleteStore();
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final container = _lyricsQueueContainer(
+          store: store,
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        DownloadsState state() => container.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'loaded');
+
+        await dl.saveCollection(
+          id: 'VLPL_A',
+          title: 'A',
+          isPlaylist: true,
+          tracks: [tr('a1')],
+        );
+        await dl.saveCollection(
+          id: 'VLPL_B',
+          title: 'B',
+          isPlaylist: true,
+          tracks: [tr('b1')],
+        );
+        await _waitFor(() => state().count == 2, label: 'collections saved');
+
+        // まとまりAの削除で記録の順番待ちを塞ぐ
+        store.deleteGate = Completer<void>();
+        final deleteA = dl.deleteCollection('VLPL_A');
+        await _waitFor(() => store.deleteEntered, label: 'delete entered');
+        // 順番待ちが塞がっていても単曲投入は即座に予約・投入される
+        final singleGate = fetcher.gateNext('b1');
+        await dl.downloadTrack(tr('b1'));
+        expect(state().standaloneReservationIds, contains('b1'));
+        expect(state().standaloneTrackIds, contains('b1'));
+        // 続けてまとまりBを削除しても、予約と印がある曲は消えない
+        final deleteB = dl.deleteCollection('VLPL_B');
+        store.deleteGate!.complete();
+        store.deleteGate = null;
+        await deleteA;
+        await deleteB;
+        expect(state().isDownloaded('b1'), isTrue);
+        expect(state().standaloneTrackIds, contains('b1'));
+        expect(state().standaloneReservationIds, isNot(contains('b1')));
+        singleGate.complete();
+      });
+
+      test('読み込み前の単曲投入でも永続化済みの印とキューを上書きしない', () async {
+        SharedPreferences.setMockInitialValues({
+          'downloads_standalone_track_ids_v1': ['old_single'],
+          'download_pending_queue_v1': jsonEncode([
+            {'track': tr('old_single').toJson(), 'priority': 'manual'},
+            {'track': tr('old_smart').toJson(), 'priority': 'smart'},
+          ]),
+        });
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        fetcher.gateNext('new_single');
+        fetcher.gateNext('old_single');
+        fetcher.gateNext('old_smart');
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        final dl = container.read(downloadControllerProvider.notifier);
+        // 読み込み完了前に単曲を投入する（合流前の状態で書かない）
+        await dl.downloadTrack(tr('new_single'));
+        DownloadsState state() => container.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'loaded');
+        expect(
+          state().standaloneTrackIds,
+          containsAll(['old_single', 'new_single']),
+        );
+        expect(
+          state().activeTasks['old_single']?.priority,
+          DownloadPriority.singleManual,
+        );
+        expect(
+          state().activeTasks['new_single']?.priority,
+          DownloadPriority.singleManual,
+        );
+        expect(
+          state().activeTasks['old_smart']?.priority,
+          DownloadPriority.smart,
+        );
+        // 永続化にも既存分と新規分の両方が残る
+        List<String>? persistedStandalone;
+        List<dynamic>? persistedQueue;
+        for (var i = 0; i < 200; i++) {
+          final prefs = await SharedPreferences.getInstance();
+          persistedStandalone = prefs.getStringList(
+            'downloads_standalone_track_ids_v1',
+          );
+          final raw = prefs.getString('download_pending_queue_v1');
+          if (raw != null) persistedQueue = jsonDecode(raw) as List<dynamic>;
+          if (persistedStandalone != null &&
+              persistedStandalone.length == 2 &&
+              persistedQueue != null &&
+              persistedQueue.length == 3) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(persistedStandalone, containsAll(['old_single', 'new_single']));
+        expect(persistedQueue, isNotNull);
+        expect([
+          for (final e in persistedQueue!) (e as Map)['track']['videoId'],
+        ], containsAll(['old_single', 'new_single', 'old_smart']));
+      });
+
+      test('旧形式キューは印の有無で単曲・まとまりを復元する', () async {
+        SharedPreferences.setMockInitialValues({
+          'downloads_standalone_track_ids_v1': ['old_single'],
+          'download_pending_queue_v1': jsonEncode([
+            {'track': tr('old_single').toJson(), 'priority': 'manual'},
+            {'track': tr('old_collection').toJson(), 'priority': 'manual'},
+            {'track': tr('old_smart').toJson(), 'priority': 'smart'},
+            {'track': tr('new_single').toJson(), 'priority': 'singleManual'},
+          ]),
+        });
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        for (final id in [
+          'old_single',
+          'old_collection',
+          'old_smart',
+          'new_single',
+        ]) {
+          fetcher.gateNext(id);
+        }
+        final container = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        addTearDown(container.dispose);
+        container.read(downloadControllerProvider);
+        DownloadsState state() => container.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'loaded');
+        expect(
+          state().activeTasks['old_single']?.priority,
+          DownloadPriority.singleManual,
+        );
+        expect(
+          state().activeTasks['old_collection']?.priority,
+          DownloadPriority.manual,
+        );
+        expect(
+          state().activeTasks['old_smart']?.priority,
+          DownloadPriority.smart,
+        );
+        expect(
+          state().activeTasks['new_single']?.priority,
+          DownloadPriority.singleManual,
+        );
+        // 実行中が先頭、待機は単曲（投入順）→まとまり→スマート
+        expect(
+          [for (final e in state().downloadQueue) e.track.videoId],
+          ['old_single', 'new_single', 'old_collection', 'old_smart'],
+        );
+      });
+
+      test('再起動復元で昇格順序と優先順位が保たれる', () async {
+        final fetcher = _GatedFetcher()..cancelAware = true;
+        final first = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher.call,
+        );
+        final dl = first.read(downloadControllerProvider.notifier);
+        fetcher.gateNext('blocker');
+        await dl.downloadTracks([tr('blocker')]);
+        await dl.downloadTracks([
+          tr('smart_a'),
+          tr('smart_b'),
+        ], priority: DownloadPriority.smart);
+        await _waitFor(
+          () => fetcher.started.contains('blocker'),
+          label: 'blocker',
+        );
+        // B → A の順に単曲へ昇格する（昇格順が実効順序になる）
+        await dl.downloadTrack(tr('smart_b'));
+        await dl.downloadTrack(tr('smart_a'));
+        List<dynamic>? persisted;
+        for (var i = 0; i < 200; i++) {
+          final prefs = await SharedPreferences.getInstance();
+          final raw = prefs.getString('download_pending_queue_v1');
+          if (raw != null) {
+            final decoded = jsonDecode(raw) as List<dynamic>;
+            if (decoded.length == 3 &&
+                decoded.every((e) => (e as Map)['priority'] != 'smart')) {
+              persisted = decoded;
+              break;
+            }
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(persisted, isNotNull, reason: 'promoted queue persisted');
+        first.dispose();
+
+        final fetcher2 = _GatedFetcher()..cancelAware = true;
+        fetcher2.gateNext('blocker');
+        fetcher2.gateNext('smart_a');
+        fetcher2.gateNext('smart_b');
+        final second = _lyricsQueueContainer(
+          store: InMemoryOfflineMediaStore(),
+          lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+          fetcher: fetcher2.call,
+        );
+        addTearDown(second.dispose);
+        second.read(downloadControllerProvider);
+        DownloadsState state() => second.read(downloadControllerProvider);
+        await _waitFor(() => state().isLoaded, label: 'restored');
+        expect(
+          state().activeTasks['smart_a']?.priority,
+          DownloadPriority.singleManual,
+        );
+        expect(
+          state().activeTasks['smart_b']?.priority,
+          DownloadPriority.singleManual,
+        );
+        expect(state().standaloneTrackIds, containsAll(['smart_a', 'smart_b']));
+        expect(
+          [for (final e in state().downloadQueue) e.track.videoId],
+          ['smart_b', 'smart_a', 'blocker'],
+        );
+      });
+
+      test('公開キュー状態は実行中先頭・待機順序付きで失敗と歌詞を含めない', () {
+        DownloadProgress task(
+          String id,
+          DownloadTaskStatus status,
+          DownloadPriority priority,
+          int sequence, {
+          DownloadPhase phase = DownloadPhase.normal,
+          double progress = 0,
+        }) => DownloadProgress(
+          track: tr(id),
+          status: status,
+          priority: priority,
+          sequence: sequence,
+          phase: phase,
+          progress: progress,
+        );
+        final state = DownloadsState(
+          activeTasks: {
+            'smart_wait': task(
+              'smart_wait',
+              DownloadTaskStatus.queued,
+              DownloadPriority.smart,
+              1,
+            ),
+            'failed_manual': task(
+              'failed_manual',
+              DownloadTaskStatus.failed,
+              DownloadPriority.singleManual,
+              2,
+            ),
+            'collection_wait': task(
+              'collection_wait',
+              DownloadTaskStatus.queued,
+              DownloadPriority.manual,
+              3,
+            ),
+            'running': task(
+              'running',
+              DownloadTaskStatus.downloading,
+              DownloadPriority.smart,
+              4,
+              phase: DownloadPhase.saving,
+              progress: 0.96,
+            ),
+            'single_wait': task(
+              'single_wait',
+              DownloadTaskStatus.queued,
+              DownloadPriority.singleManual,
+              5,
+            ),
+          },
+          lyricsTasks: {
+            'lyrics_wait': LyricsDownloadTask(
+              track: tr('lyrics_wait'),
+              status: LyricsTaskStatus.queued,
+            ),
+          },
+        );
+        final queue = state.downloadQueue;
+        expect(
+          [for (final e in queue) e.track.videoId],
+          ['running', 'single_wait', 'collection_wait', 'smart_wait'],
+        );
+        expect([for (final e in queue) e.waitingPosition], [null, 1, 2, 3]);
+        expect(queue.first.phase, DownloadPhase.saving);
+        expect(queue.first.progress, 0.96);
+        expect(state.queueEntryFor('failed_manual'), isNull);
+        expect(state.queueEntryFor('lyrics_wait'), isNull);
+      });
+
+      test('状態ラベルは待機順序と局面・進捗を区別する', () async {
+        final ja = await AppLocalizations.delegate.load(const Locale('ja'));
+        final en = await AppLocalizations.delegate.load(const Locale('en'));
+        DownloadQueueEntry entry(
+          DownloadTaskStatus status, {
+          DownloadPhase phase = DownloadPhase.normal,
+          double progress = 0,
+          int? waitingPosition,
+        }) => DownloadQueueEntry(
+          task: DownloadProgress(
+            track: tr('x'),
+            status: status,
+            phase: phase,
+            progress: progress,
+          ),
+          waitingPosition: waitingPosition,
+        );
+        expect(
+          downloadQueueStatusLabel(
+            ja,
+            entry(DownloadTaskStatus.queued, waitingPosition: 2),
+          ),
+          '待機中（2番目）',
+        );
+        expect(
+          downloadQueueStatusLabel(
+            ja,
+            entry(DownloadTaskStatus.downloading, progress: 0.5),
+          ),
+          contains('ダウンロード中'),
+        );
+        expect(
+          downloadQueueStatusLabel(
+            ja,
+            entry(
+              DownloadTaskStatus.downloading,
+              phase: DownloadPhase.artwork,
+              progress: 0.92,
+            ),
+          ),
+          contains('保存中'),
+        );
+        expect(
+          downloadQueueStatusLabel(
+            en,
+            entry(DownloadTaskStatus.queued, waitingPosition: 1),
+          ),
+          'Waiting (#1)',
+        );
+        expect(ja.downloadsQueueSmartSummary(3), contains('スマートダウンロード'));
+        expect(en.downloadsQueueSmartSummary(1), contains('1 song'));
+        expect(en.downloadsQueueSmartSummary(2), contains('2 songs'));
+      });
     });
   });
 }

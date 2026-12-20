@@ -18,6 +18,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
 import '../../../../l10n/locale_format.dart';
 import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/unison/unison_community_service.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
@@ -2375,6 +2376,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final downloadTask = sheetRef.watch(
           downloadControllerProvider.select((s) => s.taskFor(target.videoId)),
         );
+        final waitingPosition = sheetRef.watch(
+          downloadControllerProvider.select(
+            (s) => s.queueEntryFor(target.videoId)?.waitingPosition,
+          ),
+        );
         final isDownloading =
             downloadTask != null &&
             (downloadTask.status == DownloadTaskStatus.queued ||
@@ -2504,8 +2510,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 : isDownloading
                 ? l10n.menuCancelDownload
                 : l10n.menuDownload,
-            trailingText: isDownloading && downloadTask.progress > 0.02
-                ? formatLocalePercent(l10n.localeName, downloadTask.progress)
+            trailingText: isDownloading
+                ? downloadQueueStatusLabel(
+                    l10n,
+                    DownloadQueueEntry(
+                      task: downloadTask,
+                      waitingPosition: waitingPosition,
+                    ),
+                  )
                 : null,
             selected: isDownloaded,
             enabled: target.isPlayable,
@@ -2815,16 +2827,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final task = ref.watch(
       downloadControllerProvider.select((s) => s.taskFor(track.videoId)),
     );
+    final waitingPosition = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.queueEntryFor(track.videoId)?.waitingPosition,
+      ),
+    );
     final isDownloading =
         task != null &&
         (task.status == DownloadTaskStatus.queued ||
             task.status == DownloadTaskStatus.downloading);
+    final isQueued = task?.status == DownloadTaskStatus.queued;
 
     final l10n = context.l10n;
     final tooltip = isDownloaded
         ? l10n.menuRemoveDownload
         : isDownloading
-        ? l10n.menuCancelDownload
+        ? '${downloadQueueStatusLabel(l10n, DownloadQueueEntry(task: task, waitingPosition: waitingPosition))}'
+              ' · ${l10n.menuCancelDownload}'
         : l10n.playerDownloadOfflineTooltip;
 
     return TactileScaleTap(
@@ -2841,7 +2860,42 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             isDownloaded: isDownloaded,
             isDownloading: isDownloading,
           ),
-          icon: isDownloading
+          icon: isQueued
+              ? Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      Icons.schedule_rounded,
+                      size: 22,
+                      color: Colors.white.withValues(alpha: 0.88),
+                    ),
+                    if (waitingPosition != null)
+                      Positioned(
+                        right: -6,
+                        top: -6,
+                        child: Container(
+                          key: const Key('player_download_queue_position'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF4DA3FF),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '$waitingPosition',
+                            style: const TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                )
+              : isDownloading
               ? SizedBox(
                   width: 18,
                   height: 18,

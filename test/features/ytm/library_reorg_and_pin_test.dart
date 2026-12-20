@@ -774,7 +774,7 @@ void main() {
       expect(artworks.last.borderRadius, BorderRadius.circular(8));
     });
 
-    testWidgets('ダウンロード画面は手動失敗だけ出し、スマート・歌詞失敗は出さない', (tester) async {
+    testWidgets('ダウンロード画面は手動キューと手動失敗を出し、スマート・歌詞失敗は出さない', (tester) async {
       YtmTrack tr(String id, String title) =>
           YtmTrack(videoId: id, title: title, artist: 'A');
       final downloads = DownloadsState(
@@ -795,6 +795,7 @@ void main() {
             track: tr('manual_busy', 'Manual Busy'),
             status: DownloadTaskStatus.downloading,
             priority: DownloadPriority.manual,
+            progress: 0.5,
           ),
         },
         lyricsTasks: {
@@ -840,7 +841,142 @@ void main() {
       expect(find.byKey(const Key('download_failed_smart_fail')), findsNothing);
       expect(find.textContaining('Smart Fail'), findsNothing);
       expect(find.textContaining('Lyrics Fail'), findsNothing);
-      expect(find.textContaining('Manual Busy'), findsNothing);
+      // 手動の実行中は曲ごとの行で見える
+      expect(
+        find.byKey(const Key('download_queue_manual_busy')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Manual Busy'), findsOneWidget);
+    });
+    testWidgets('ダウンロード画面のキュー要約は手動行とスマート合計1行で空表示と併存する', (tester) async {
+      YtmTrack tr(String id, String title) =>
+          YtmTrack(videoId: id, title: title, artist: 'A');
+      DownloadProgress task(
+        String id,
+        String title,
+        DownloadTaskStatus status,
+        DownloadPriority priority,
+        int sequence, {
+        double progress = 0,
+      }) => DownloadProgress(
+        track: tr(id, title),
+        status: status,
+        priority: priority,
+        sequence: sequence,
+        progress: progress,
+      );
+      final downloads = DownloadsState(
+        isLoaded: true,
+        smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+        activeTasks: {
+          'manual_running': task(
+            'manual_running',
+            'Manual Running',
+            DownloadTaskStatus.downloading,
+            DownloadPriority.manual,
+            1,
+            progress: 0.5,
+          ),
+          'single_wait': task(
+            'single_wait',
+            'Single Wait',
+            DownloadTaskStatus.queued,
+            DownloadPriority.singleManual,
+            2,
+          ),
+          'collection_wait': task(
+            'collection_wait',
+            'Collection Wait',
+            DownloadTaskStatus.queued,
+            DownloadPriority.manual,
+            3,
+          ),
+          'smart_wait_1': task(
+            'smart_wait_1',
+            'Smart Wait One',
+            DownloadTaskStatus.queued,
+            DownloadPriority.smart,
+            4,
+          ),
+          'smart_wait_2': task(
+            'smart_wait_2',
+            'Smart Wait Two',
+            DownloadTaskStatus.queued,
+            DownloadPriority.smart,
+            5,
+          ),
+          'manual_fail': task(
+            'manual_fail',
+            'Manual Fail',
+            DownloadTaskStatus.failed,
+            DownloadPriority.singleManual,
+            6,
+          ),
+        },
+        lyricsTasks: {
+          'lyrics_wait': LyricsDownloadTask(
+            track: tr('lyrics_wait', 'Lyrics Wait'),
+            status: LyricsTaskStatus.queued,
+          ),
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(_FakeLibraryClient()),
+            authControllerProvider.overrideWith(
+              () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+            ),
+            playerControllerProvider.overrideWith(_TestPlayerController.new),
+            downloadControllerProvider.overrideWith(
+              () => _TestDownloadController(downloads),
+            ),
+            playerOverlayControllerProvider.overrideWithValue(
+              PlayerOverlayController(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: const LibraryScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library_filter_downloads')));
+      await tester.pumpAndSettle();
+
+      // 手動は曲ごとの行（実行中は進捗、待機中は順序つき）
+      expect(
+        find.byKey(const Key('download_queue_manual_running')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Manual Running'), findsOneWidget);
+      expect(find.textContaining('ダウンロード中'), findsWidgets);
+      expect(
+        find.byKey(const Key('download_queue_single_wait')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('待機中（1番目）'), findsOneWidget);
+      expect(
+        find.byKey(const Key('download_queue_collection_wait')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('待機中（2番目）'), findsOneWidget);
+      // スマートは合計件数の1行だけ（曲名は出さない）
+      expect(
+        find.byKey(const Key('download_queue_smart_summary')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('スマートダウンロード 2曲'), findsOneWidget);
+      expect(find.textContaining('Smart Wait'), findsNothing);
+      // 歌詞タスクは含めない。手動失敗行は既存どおり
+      expect(find.textContaining('Lyrics Wait'), findsNothing);
+      expect(
+        find.byKey(const Key('download_failed_manual_fail')),
+        findsOneWidget,
+      );
+      // ダウンロード済みが無くても要約と空表示が併存する
+      expect(find.textContaining('オフライン保存できます'), findsOneWidget);
     });
   });
 
