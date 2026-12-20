@@ -111,6 +111,40 @@ UriAudioSource buildNativeAudioSource(
   return AudioSource.uri(uri, headers: effectiveHeaders);
 }
 
+/// 主音源を読み込み、失敗したらフォールバック音源で読み直す。
+///
+/// 戻り値は実際に読み込めた音源の URL。読み込み完了ログの音源種別は
+/// 主音源ではなくこの戻り値で出す（主音源がローカルでフォールバックが
+/// ストリーム URL の場合に、実際は HTTP 再生なのに `kind=local` と
+/// 記録されて実機 A/B の記録が汚れるのを防ぐ）。
+/// [canFallback] が false の場合（世代交代・破棄済み等）と、フォール
+/// バック先が無い・主音源と同一の場合は、主音源の失敗をそのまま伝える。
+/// [onFallback] はフォールバックの読み込みを始める直前に呼ばれる。
+@visibleForTesting
+Future<String> loadNativeAudioSourceWithFallback({
+  required String url,
+  required String? fallbackUrl,
+  required Future<void> Function(String url) load,
+  bool Function()? canFallback,
+  void Function()? onFallback,
+}) async {
+  try {
+    await load(url);
+    return url;
+  } catch (_) {
+    final fallback = fallbackUrl;
+    if (fallback == null ||
+        fallback.isEmpty ||
+        fallback == url ||
+        !(canFallback?.call() ?? true)) {
+      rethrow;
+    }
+    onFallback?.call();
+    await load(fallback);
+    return fallback;
+  }
+}
+
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
 /// `just_audio` (`AVPlayer` / `ExoPlayer`)、`audio_service`（ロック画面・コントロールセンター）、
@@ -366,26 +400,21 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed || generation != _loadGeneration) return;
 
     try {
-      try {
-        await handler.loadTrack(
-          url: url,
+      final loadedUrl = await loadNativeAudioSourceWithFallback(
+        url: url,
+        fallbackUrl: hasFallback ? fallbackUrl : null,
+        canFallback: () => !_disposed && generation == _loadGeneration,
+        onFallback: () {
+          _fallbackAttempted = true;
+          _suppressingErrorsForFallback = false;
+        },
+        load: (sourceUrl) => handler.loadTrack(
+          url: sourceUrl,
           track: track,
           headers: headers,
           initialPositionMs: initialPositionMs,
-        );
-      } catch (_) {
-        if (!hasFallback || _disposed || generation != _loadGeneration) {
-          rethrow;
-        }
-        _fallbackAttempted = true;
-        _suppressingErrorsForFallback = false;
-        await handler.loadTrack(
-          url: fallbackUrl,
-          track: track,
-          headers: headers,
-          initialPositionMs: initialPositionMs,
-        );
-      }
+        ),
+      );
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
@@ -397,7 +426,8 @@ class NativeAudioBackend implements AudioBackend {
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
-            'reconciled=$_durationMs ${describeNativeAudioSourceForLog(url)} '
+            'reconciled=$_durationMs '
+            '${describeNativeAudioSourceForLog(loadedUrl)} '
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
@@ -742,7 +772,17 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pauseFromBackend() => player.pause();
 
   @override
-  Future<void> seek(Duration position) => player.seek(position);
+  Future<void> seek(Duration position) async {
+    await player.seek(position);
+    // 実機 A/B で 50% / 90% シークの着地点誤差を記録できるよう、
+    // 着地後の位置を目標との差と合わせて 1 行残す。
+    final landedMs = player.position.inMilliseconds;
+    DeviceLog.write(
+      'audio',
+      'seek landed target=${position.inMilliseconds} '
+          'position=$landedMs diff=${landedMs - position.inMilliseconds}',
+    );
+  }
 
   @override
   Future<void> stop() async {

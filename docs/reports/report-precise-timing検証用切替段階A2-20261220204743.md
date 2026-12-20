@@ -3,7 +3,7 @@
 - 作成日: 2026-12-20
 - 対象計画: [ダウンロード曲の尺と手動ダウンロード待機とダウンロードページ表示 基本計画](../plans/plan-基本計画-ダウンロード曲の尺と手動ダウンロード待機とダウンロードページ表示-20261220193125.md) の段階A2（段階Aの6、M3、R3、再々監査反映4、受け入れ基準A5・A6）
 - ブランチ: `fix/precise-timing-ab-a2`（起点は段階A1 `fix/downloaded-duration-canonical-a1` `c9dabf4` の上に積む）
-- 状態: 要確認（切替と診断ログの実装・自動テスト・verify は完了。実機 A/B の判断は未実施で、判断が要るため切替の既定値は現行維持。実行監査は別担当で未実施。マージ・公開・昇格・タグは未実施）
+- 状態: 要確認（切替と診断ログの実装・自動テスト・verify は完了。実機 A/B の判断は未実施で、判断が要るため切替の既定値は現行維持。実行監査の REVISE 必須1件（フォールバック読み直し時の音源種別ログ）と軽微指摘2件（シーク着地行・DASH テスト）は対応済みで、再監査待ち。マージ・公開・昇格・タグは未実施）
 
 ## 実施内容
 
@@ -13,10 +13,10 @@
   - HTTP ストリーミング（iOS・Android とも）と Android のローカルファイル再生は、切替の値にかかわらず現行どおり有効のまま変わらない。マニフェスト（HLS / DASH）も従来経路のまま。
   - 利用者向け設定は追加していない。実機判断の後に切替自体を撤去することが残件である（後述）。
 - 診断ログを最小限拡張した。曲名・URL・曲IDは出さない。
-  - 読み込み完了行へ音源種別と precise timing の有無を追加した。例: `[audio] loaded expected=150000 reported=300000 reconciled=150000 kind=local precise=false ...`。報告尺（`reported`）と照合結果（`reconciled`、期待値 `expected`）は従来どおり残し、どちらの側のビルドで出た記録かを `kind` / `precise` で判別できる。フォールバック音源でも実際の音源種別で出す。
+  - 読み込み完了行へ音源種別と precise timing の有無を追加した。例: `[audio] loaded expected=150000 reported=300000 reconciled=150000 kind=local precise=false ...`。報告尺（`reported`）と照合結果（`reconciled`、期待値 `expected`）は従来どおり残し、どちらの側のビルドで出た記録かを `kind` / `precise` で判別できる。フォールバック音源でも実際の音源種別で出す。主音源の読み込みに失敗してフォールバック音源で読み直した場合も、実際に読み込めた URL を保持してその種別を出す（主音源がローカルでフォールバックがストリーム URL のときに、実際は HTTP 再生なのに `kind=local precise=false` と記録されて A/B 記録が汚れるのを防ぐ）。再生中のエラーからの実行時フォールバックも同様にフォールバック音源の種別で出す。
   - 終了見張りの検知行を型で区別できる形にした。超過型は `end detected type=overrun origin=confirmed-duration silenceMs=<確定尺からの超過量> ...`、停止型は `end detected type=stall origin=position-stall|user-seek-complete silenceMs=<無音時間> ...`。無音の起算は、超過型が確定尺を位置が超えた時点、停止型が位置停止を数え始めた時点、利用者シーク起因の停止型がシーク完了時刻である。確定尺・許容・残り時間・停止を数えた回数と閾値・シークからの経過も併記する。
   - 完了行へも `type=completed|overrun|stall` と位置・表示尺・確定尺・オフライン有無を追加し、自然な完了か見張りによる完了かを判別できるようにした。
-  - シーク行へ確定尺・出所・オフライン有無・利用者シークかどうかを追加し、50%／90%シークの目標位置（`clamped`）と合わせて着地点の誤差を記録できるようにした。
+  - シーク行へ確定尺・出所・オフライン有無・利用者シークかどうかを追加し、50%／90%シークの目標位置（`clamped`）と合わせて着地点の誤差を記録できるようにした。加えてシーク完了時に着地後の位置を `[audio] seek landed target=<目標> position=<着地後位置> diff=<差>` の1行で残す。
 - remux へは踏み込んでいない。保存ファイル・ダウンロード経路・表示尺の解決（段階A1）も変更していない。
 
 ## 切替の使い方
@@ -56,12 +56,12 @@
 ## 変更ファイル概要
 
 - 再生: `lib/features/player/data/native_audio_backend.dart`（検証用切替、音源種別の診断表示、読み込み完了行への追加）、`lib/features/player/presentation/controllers/player_controller.dart`（終了検知・完了・シークの診断行、シーク完了時刻の保持）
-- テスト: `test/features/player/native_audio_backend_test.dart`、`test/features/player/player_controller_test.dart` へ回帰テスト9件を追加
+- テスト: `test/features/player/native_audio_backend_test.dart`、`test/features/player/player_controller_test.dart` へ回帰テスト12件を追加
 - 文書: 本文書、`docs/INDEX.md`、`docs/INDEX-archive.md`
 
 ## 検証
 
-- 対象テストを個別に実行し合格（切替の適用範囲6件、診断ログの型区別3件）。
+- 対象テストを個別に実行し合格（切替の適用範囲6件、診断ログの型区別3件、フォールバック読み直し時の実際の音源種別と DASH マニフェスト3件。`native_audio_backend_test.dart` は13件合格）。
 - `.agents/verify.json` を `ai-verify.ps1` で実行し全通過（format・analyze・test）。検証記録は `docs/verifications/` 配下（git 管理外）。
 
 ## 受け入れ基準ごとの証拠
@@ -78,5 +78,5 @@
 - 実機 A/B の実施と採用判断（A5・A6）。判断までは切替の既定値を現行維持とする。
 - 判断後に検証用切替（ビルド時定義 `KOTONE_IOS_LOCAL_PRECISE_TIMING` と分岐）を撤去し、採用した側へ固定する。本番経路へ切替を残さない。
 - どちらでもシーク誤差が基準を超えた場合は remux の別計画を立てる（段階Aは完了扱いにしない）。
-- 別担当による実行監査。
+- 別担当による実行監査の再監査（REVISE 必須1件・軽微指摘2件の対応分）。
 - マージ・公開・昇格・タグは別承認で未実施。

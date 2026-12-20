@@ -179,5 +179,82 @@ void main() {
         'kind=manifest precise=na',
       );
     });
+
+    test('DASH マニフェストも切り替えにかかわらず従来経路のまま', () {
+      final source = buildNativeAudioSource(
+        'https://example.com/manifest.mpd',
+        platform: TargetPlatform.iOS,
+        iosLocalPreciseTiming: false,
+      );
+      expect(source, isA<DashAudioSource>());
+      expect(
+        describeNativeAudioSourceForLog(
+          'https://example.com/manifest.mpd',
+          platform: TargetPlatform.iOS,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=manifest precise=na',
+      );
+    });
+
+    test('主音源の読み込み失敗時は実際に読み込んだフォールバック音源を返す', () async {
+      // オフライン再生では主音源がローカル、フォールバックがストリーム
+      // URL になり得る。読み込み完了ログの種別が主音源側のまま残ると、
+      // 実際は HTTP 再生なのに kind=local と記録されて A/B 記録が汚れる。
+      final attempts = <String>[];
+      var fallbackNotified = false;
+      final loadedUrl = await loadNativeAudioSourceWithFallback(
+        url: 'file:///tmp/demo.m4a',
+        fallbackUrl: 'https://example.com/videoplayback?itag=140',
+        load: (url) async {
+          attempts.add(url);
+          if (url.startsWith('file:')) {
+            throw StateError('local load failed');
+          }
+        },
+        onFallback: () => fallbackNotified = true,
+      );
+
+      expect(attempts, [
+        'file:///tmp/demo.m4a',
+        'https://example.com/videoplayback?itag=140',
+      ]);
+      expect(fallbackNotified, isTrue);
+      expect(loadedUrl, 'https://example.com/videoplayback?itag=140');
+      expect(
+        describeNativeAudioSourceForLog(
+          loadedUrl,
+          platform: TargetPlatform.iOS,
+          iosLocalPreciseTiming: false,
+        ),
+        'kind=http precise=true',
+      );
+    });
+
+    test('主音源が読めた場合とフォールバック不可の場合は読み直さない', () async {
+      final attempts = <String>[];
+      final loadedUrl = await loadNativeAudioSourceWithFallback(
+        url: 'file:///tmp/demo.m4a',
+        fallbackUrl: 'https://example.com/videoplayback?itag=140',
+        load: (url) async => attempts.add(url),
+      );
+      expect(attempts, ['file:///tmp/demo.m4a']);
+      expect(loadedUrl, 'file:///tmp/demo.m4a');
+
+      attempts.clear();
+      await expectLater(
+        loadNativeAudioSourceWithFallback(
+          url: 'file:///tmp/demo.m4a',
+          fallbackUrl: 'https://example.com/videoplayback?itag=140',
+          canFallback: () => false,
+          load: (url) async {
+            attempts.add(url);
+            throw StateError('local load failed');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(attempts, ['file:///tmp/demo.m4a']);
+    });
   });
 }
