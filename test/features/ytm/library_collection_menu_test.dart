@@ -28,6 +28,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/downloaded_mark.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_menu.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_row.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_shelf_section.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
@@ -208,12 +209,13 @@ class _PlaylistApi implements YtmPlaylistApi {
 }
 
 class _Player extends PlayerController {
+  List<YtmTrack> recent = const [];
   final List<List<String>> played = [];
   final List<List<String>> nextAll = [];
   final List<List<String>> queuedAll = [];
 
   @override
-  PlayerQueueState build() => const PlayerQueueState();
+  PlayerQueueState build() => PlayerQueueState(recentTracks: recent);
 
   @override
   Future<void> playQueue(
@@ -283,13 +285,14 @@ Future<_Harness> _pump(
   DownloadController Function()? downloads,
   String initialLocation = '/',
   Object? initialExtra,
+  List<YtmTrack> recentTracks = const [],
 }) async {
   tester.view.physicalSize = const Size(430, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   final api = client ?? _Client();
-  final player = _Player();
+  final player = _Player()..recent = recentTracks;
   final playlistApi = _PlaylistApi();
   final shared = <String>[];
   final container = ProviderContainer(
@@ -424,6 +427,14 @@ DownloadedTrackRecord _savedRecord(String id) => DownloadedTrackRecord(
   audioSizeBytes: 3,
   downloadedAt: DateTime.utc(2026),
 );
+
+DownloadedTrackRecord _savedTrackRecord(YtmTrack track) =>
+    DownloadedTrackRecord(
+      track: track,
+      mimeType: 'audio/mp4',
+      audioSizeBytes: 3,
+      downloadedAt: DateTime.utc(2026),
+    );
 
 /// 保存状態を固定してコレクション画面を開く（ヘッダーの印の確認用）。
 Future<void> _pumpCollectionHeader(
@@ -1226,5 +1237,448 @@ void main() {
     final mark = tester.widget<DownloadedMark>(find.byType(DownloadedMark));
     expect(mark.kind, DownloadedMarkKind.complete);
     expect(find.byTooltip('すべてダウンロード済み'), findsOneWidget);
+  });
+  testWidgets('downloads page: recent / mix / downloaded songs order, '
+      'artwork, subtitle, marks and badges; recent menu is open-only and '
+      'the opened screen has no bulk delete', (tester) async {
+    YtmTrack albumTrack(String id) => YtmTrack(
+      videoId: id,
+      title: 'Song $id',
+      artist: 'Band',
+      album: 'Big Album',
+      albumBrowseId: 'MPREb_big',
+      artworkUrl: 'https://img.example/$id.jpg',
+    );
+    final mix = DownloadedCollectionRecord.withTracks(
+      id: smartOfflineMixCollectionId,
+      title: 'オフラインミックス',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('m1'), _t('m2')],
+      downloadedAt: DateTime.utc(2026, 1, 3),
+    );
+    final saved = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      subtitle: 'Me',
+      tracks: [_t('a'), _t('b')],
+      downloadedAt: DateTime.utc(2026, 1, 2),
+    );
+    final state = DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: {
+        'a': _savedRecord('a'),
+        'b': _savedRecord('b'),
+        'single': _savedRecord('single'),
+        'm1': _savedRecord('m1'),
+        'alb1': _savedTrackRecord(albumTrack('alb1')),
+        'alb2': _savedTrackRecord(albumTrack('alb2')),
+      },
+      collections: {smartOfflineMixCollectionId: mix, 'VLPL_MY': saved},
+      activeTasks: {
+        'wait1': DownloadProgress(
+          track: _t('wait1'),
+          status: DownloadTaskStatus.queued,
+          priority: DownloadPriority.singleManual,
+          sequence: 1,
+        ),
+        'm2': DownloadProgress(
+          track: _t('m2'),
+          status: DownloadTaskStatus.queued,
+          priority: DownloadPriority.smart,
+          sequence: 2,
+        ),
+      },
+    );
+    final h = await _pump(
+      tester,
+      downloads: () => _SlowDownloads(state),
+      recentTracks: [_t('single'), _t('x'), _t('a'), _t('single')],
+    );
+    await _filter(tester, 'downloads');
+
+    // 並び: 最近再生 → ミックス → ダウンロードした曲 → 保存 → アルバム集約
+    const rowKeys = [
+      'downloaded_group_recently_played_downloads',
+      'downloaded_group_col:smart:offline-mix',
+      'downloaded_group_downloaded_singles',
+      'downloaded_group_col:VLPL_MY',
+      'downloaded_group_alb:id:MPREb_big',
+    ];
+    double? prevY;
+    for (final k in rowKeys) {
+      final finder = find.byKey(Key(k));
+      expect(finder, findsOneWidget, reason: k);
+      final y = tester.getTopLeft(finder).dy;
+      if (prevY != null) expect(y, greaterThan(prevY), reason: k);
+      prevY = y;
+    }
+    // 意匠: 3 リストは同梱アセット、保存・アルバムは従来どおり
+    final rowArt = [
+      for (final a in tester.widgetList<YtmArtwork>(find.byType(YtmArtwork)))
+        if (a.size == 52) a.artworkUrl,
+    ];
+    expect(rowArt, [
+      recentlyPlayedArtworkAsset,
+      downloadMixArtworkAsset,
+      downloadedSongsArtworkAsset,
+      'https://img.example/a.jpg',
+      'https://img.example/alb1.jpg',
+    ]);
+    // 最近再生の副題は自動プレイリスト＋曲数、種別マークなし。
+    // 他リストから曲は消えない（a は保存、single はダウンロードした曲にも出る）
+    final recentRow = find.byKey(
+      const Key('downloaded_group_recently_played_downloads'),
+    );
+    expect(
+      find.descendant(
+        of: recentRow,
+        matching: find.textContaining('自動プレイリスト • 2曲'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: recentRow, matching: find.byType(DownloadedMark)),
+      findsNothing,
+    );
+    expect(find.textContaining('プレイリスト • Me • 2曲'), findsOneWidget);
+    expect(find.textContaining('自動プレイリスト • 1曲'), findsOneWidget);
+    // バッジ: 最近再生なし、ミックス（未保存所属曲あり）と
+    // ダウンロードした曲（単曲手動待機あり）はあり
+    expect(
+      find.descendant(
+        of: recentRow,
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    for (final k in [
+      'downloaded_group_col:smart:offline-mix',
+      'downloaded_group_downloaded_singles',
+    ]) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key(k)),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+        reason: k,
+      );
+    }
+
+    // 最近再生の行メニューは開く操作のみ（ピン・一括削除なし）、
+    // メニューの画像も同じアセット
+    await _openMenuOf(tester, '最近再生した曲');
+    expect(_menuItems(), ['open']);
+    final menuArt = [
+      for (final a in tester.widgetList<YtmArtwork>(find.byType(YtmArtwork)))
+        a.artworkUrl,
+    ];
+    expect(menuArt, contains(recentlyPlayedArtworkAsset));
+    await _tapMenu(tester, 'open');
+    await _settle(tester, 20);
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    expect(tileOf('Song single'), findsOneWidget);
+    expect(tileOf('Song a'), findsOneWidget);
+    expect(tileOf('Song x'), findsNothing);
+    // ヘッダー画像も同じアセット。ダウンロードボタンは出さない
+    final headerImages = [
+      for (final im in tester.widgetList<Image>(find.byType(Image)))
+        if (im.image is AssetImage) (im.image as AssetImage).assetName,
+    ];
+    expect(headerImages, contains(recentlyPlayedArtworkAsset));
+    expect(find.byKey(const Key('collection_download_all_btn')), findsNothing);
+
+    // 開いた先の…メニューは明示操作（全体対象）のみで一括削除なし
+    await tester.tap(find.byKey(const Key('collection_playlist_menu')));
+    await _settle(tester);
+    expect(_menuItems(), ['playNext', 'shuffle', 'addToQueue']);
+    await _tapMenu(tester, 'playNext');
+    expect(h.player.nextAll.last, ['single', 'a']);
+
+    // ヘッダーの全曲再生もリスト全体が対象
+    await tester.tap(find.byTooltip('すべて再生'));
+    await _settle(tester);
+    expect(h.player.played.last, ['single', 'a']);
+  });
+
+  testWidgets('downloads grid keeps the same order and artwork, and long '
+      'press on recent is open-only', (tester) async {
+    final mix = DownloadedCollectionRecord.withTracks(
+      id: smartOfflineMixCollectionId,
+      title: 'オフラインミックス',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('m1')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    final state = DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: {'single': _savedRecord('single'), 'm1': _savedRecord('m1')},
+      collections: {smartOfflineMixCollectionId: mix},
+    );
+    await _pump(
+      tester,
+      downloads: () => _SlowDownloads(state),
+      recentTracks: [_t('single')],
+    );
+    await _filter(tester, 'downloads');
+    await tester.tap(find.byKey(const Key('library_view_mode_toggle')));
+    await _settle(tester);
+
+    const gridKeys = [
+      'downloaded_grid_recently_played_downloads',
+      'downloaded_grid_col:smart:offline-mix',
+      'downloaded_grid_downloaded_singles',
+    ];
+    Offset? prevPos;
+    for (final k in gridKeys) {
+      final finder = find.byKey(Key(k));
+      expect(finder, findsOneWidget, reason: k);
+      final pos = tester.getTopLeft(finder);
+      if (prevPos != null) {
+        expect(
+          pos.dy > prevPos.dy || (pos.dy == prevPos.dy && pos.dx > prevPos.dx),
+          isTrue,
+          reason: k,
+        );
+      }
+      prevPos = pos;
+    }
+    final gridArt = [
+      for (final a in tester.widgetList<YtmArtwork>(find.byType(YtmArtwork)))
+        if (a.size > 52) a.artworkUrl,
+    ];
+    expect(gridArt, [
+      recentlyPlayedArtworkAsset,
+      downloadMixArtworkAsset,
+      downloadedSongsArtworkAsset,
+    ]);
+    // 最近再生カードに種別マークなし
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('downloaded_grid_recently_played_downloads')),
+        matching: find.byType(DownloadedMark),
+      ),
+      findsNothing,
+    );
+
+    await tester.longPress(find.text('最近再生した曲'));
+    await _settle(tester);
+    expect(_menuItems(), ['open']);
+  });
+
+  testWidgets('missing lists do not break the remaining order or artwork, '
+      'and no recent match hides the list', (tester) async {
+    Future<void> pumpState(
+      DownloadsState state, {
+      List<YtmTrack> recent = const [],
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      await _pump(
+        tester,
+        downloads: () => _SlowDownloads(state),
+        recentTracks: recent,
+      );
+      await _filter(tester, 'downloads');
+    }
+
+    Future<void> reset() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _settle(tester, 2);
+    }
+
+    DownloadsState base({
+      Map<String, DownloadedTrackRecord> items = const {},
+      Map<String, DownloadedCollectionRecord> collections = const {},
+      Map<String, DownloadProgress> activeTasks = const {},
+    }) => DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: items,
+      collections: collections,
+      activeTasks: activeTasks,
+    );
+
+    // ダウンロードした曲だけ（最近再生該当なし・ミックスなし）
+    await pumpState(
+      base(items: {'single': _savedRecord('single')}),
+      recent: [_t('x')],
+    );
+    expect(find.text('最近再生した曲'), findsNothing);
+    expect(find.text('オフラインミックス'), findsNothing);
+    expect(
+      find.byKey(const Key('downloaded_group_downloaded_singles')),
+      findsOneWidget,
+    );
+    expect(
+      [
+        for (final a in tester.widgetList<YtmArtwork>(find.byType(YtmArtwork)))
+          if (a.size == 52) a.artworkUrl,
+      ],
+      [downloadedSongsArtworkAsset],
+    );
+    await reset();
+
+    // ミックスだけ
+    final mix = DownloadedCollectionRecord.withTracks(
+      id: smartOfflineMixCollectionId,
+      title: 'オフラインミックス',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('m1')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await pumpState(
+      base(
+        items: {'m1': _savedRecord('m1')},
+        collections: {smartOfflineMixCollectionId: mix},
+      ),
+    );
+    expect(find.text('最近再生した曲'), findsNothing);
+    expect(find.text('ダウンロードした曲'), findsNothing);
+    expect(
+      find.byKey(const Key('downloaded_group_col:smart:offline-mix')),
+      findsOneWidget,
+    );
+    await reset();
+
+    // 最近再生＋保存コレクションだけ（単体曲なし・ミックスなし）
+    final saved = DownloadedCollectionRecord.withTracks(
+      id: 'VLPL_MY',
+      title: 'My List',
+      isPlaylist: true,
+      tracks: [_t('a')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    await pumpState(
+      base(items: {'a': _savedRecord('a')}, collections: {'VLPL_MY': saved}),
+      recent: [_t('a')],
+    );
+    expect(find.text('オフラインミックス'), findsNothing);
+    expect(find.text('ダウンロードした曲'), findsNothing);
+    final recentY = tester
+        .getTopLeft(
+          find.byKey(const Key('downloaded_group_recently_played_downloads')),
+        )
+        .dy;
+    final savedY = tester
+        .getTopLeft(find.byKey(const Key('downloaded_group_col:VLPL_MY')))
+        .dy;
+    expect(recentY, lessThan(savedY));
+    await reset();
+
+    // 単体曲が無く待機中単曲だけ: グループは出さずキュー要約で見せる
+    await pumpState(
+      base(
+        activeTasks: {
+          'wait1': DownloadProgress(
+            track: _t('wait1'),
+            status: DownloadTaskStatus.queued,
+            priority: DownloadPriority.singleManual,
+            sequence: 1,
+          ),
+        },
+      ),
+      recent: [_t('wait1')],
+    );
+    expect(
+      find.byKey(const Key('downloaded_group_downloaded_singles')),
+      findsNothing,
+    );
+    expect(find.text('最近再生した曲'), findsNothing);
+    expect(find.byKey(const Key('download_queue_wait1')), findsOneWidget);
+    expect(find.textContaining('オフライン保存できます'), findsOneWidget);
+  });
+
+  testWidgets('downloaded songs and mix keep bulk delete, and their opened '
+      'headers use the same asset', (tester) async {
+    final mix = DownloadedCollectionRecord.withTracks(
+      id: smartOfflineMixCollectionId,
+      title: 'オフラインミックス',
+      isPlaylist: true,
+      isSmart: true,
+      tracks: [_t('m1')],
+      downloadedAt: DateTime.utc(2026),
+    );
+    final state = DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: {'single': _savedRecord('single'), 'm1': _savedRecord('m1')},
+      collections: {smartOfflineMixCollectionId: mix},
+    );
+    await _pump(tester, downloads: () => _SlowDownloads(state));
+    await _filter(tester, 'downloads');
+
+    // ダウンロードした曲の行メニューに一括削除あり、バッジはなし
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('downloaded_group_downloaded_singles')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    await _openMenuOf(tester, 'ダウンロードした曲');
+    expect(_menuItems(), contains('deleteDownload'));
+    final menuArt = [
+      for (final a in tester.widgetList<YtmArtwork>(find.byType(YtmArtwork)))
+        a.artworkUrl,
+    ];
+    expect(menuArt, contains(downloadedSongsArtworkAsset));
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+
+    // 開いた先のヘッダーも同じアセット、…メニューにも一括削除あり
+    await tester.tap(find.text('ダウンロードした曲'));
+    await _settle(tester, 20);
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    final headerImages = [
+      for (final im in tester.widgetList<Image>(find.byType(Image)))
+        if (im.image is AssetImage) (im.image as AssetImage).assetName,
+    ];
+    expect(headerImages, contains(downloadedSongsArtworkAsset));
+    await tester.tap(find.byKey(const Key('collection_playlist_menu')));
+    await _settle(tester);
+    expect(_menuItems(), contains('deleteDownload'));
+    await tester.tapAt(const Offset(5, 5));
+    await _settle(tester);
+    await tester.tap(find.byTooltip('戻る'));
+    await _settle(tester, 20);
+
+    // ミックスも開いた先のヘッダーが新意匠で、一括削除あり
+    await tester.tap(find.text('オフラインミックス'));
+    await _settle(tester, 20);
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    final mixHeaderImages = [
+      for (final im in tester.widgetList<Image>(find.byType(Image)))
+        if (im.image is AssetImage) (im.image as AssetImage).assetName,
+    ];
+    expect(mixHeaderImages, contains(downloadMixArtworkAsset));
+    await tester.tap(find.byKey(const Key('collection_playlist_menu')));
+    await _settle(tester);
+    expect(_menuItems(), contains('deleteDownload'));
+  });
+
+  testWidgets('history screen recent display is unchanged', (tester) async {
+    final state = DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: {'single': _savedRecord('single')},
+    );
+    await _pump(
+      tester,
+      downloads: () => _SlowDownloads(state),
+      recentTracks: [_t('x'), _t('single')],
+    );
+    await tester.tap(find.byKey(const Key('library_history_btn')));
+    await _settle(tester);
+    expect(find.byKey(const Key('library_history_list')), findsOneWidget);
+    expect(find.text('Song x'), findsOneWidget);
+    expect(find.text('Song single'), findsOneWidget);
+    final tiles = tester.widgetList<YtmTrackTile>(find.byType(YtmTrackTile));
+    expect(tiles.first.queueContext!.map((t) => t.videoId), ['x', 'single']);
   });
 }

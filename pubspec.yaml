@@ -87,7 +87,9 @@ flutter:
     - assets/branding/wordmark.png
     - assets/icons/previews/
     - assets/icons/in_app/
-    - assets/downloads/offline_mix.png
+    - assets/downloads/recently_played.png
+    - assets/downloads/download_mix.png
+    - assets/downloads/downloaded_songs.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

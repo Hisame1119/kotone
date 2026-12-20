@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "คำแปลที่ฝังอยู่: มี ({languages})",
   "playerLyricsConfidence": "ความเชื่อมั่น: {confidence}",
   "playerLyricsAttemptedProviders": "ผู้ให้บริการที่ลองแล้ว: {providers}",
+  "menuOpen": "เปิด",
   "menuPlayNext": "เล่นถัดไป",
   "menuAddToQueue": "เพิ่มลงในคิว",
   "menuAddToPlaylist": "บันทึกลงเพลย์ลิสต์",

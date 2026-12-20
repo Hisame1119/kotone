@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "内嵌歌词翻译：有（{languages}）",
   "playerLyricsConfidence": "匹配度：{confidence}",
   "playerLyricsAttemptedProviders": "已尝试的提供方：{providers}",
+  "menuOpen": "打开",
   "menuPlayNext": "下一首播放",
   "menuAddToQueue": "添加到队列",
   "menuAddToPlaylist": "保存到播放列表",

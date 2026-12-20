@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Embedded translation: available ({languages})",
   "playerLyricsConfidence": "Confidence: {confidence}",
   "playerLyricsAttemptedProviders": "Providers tried: {providers}",
+  "menuOpen": "Open",
   "menuPlayNext": "Play next",
   "menuAddToQueue": "Add to queue",
   "menuAddToPlaylist": "Save to playlist",

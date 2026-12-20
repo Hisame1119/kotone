@@ -45,6 +45,8 @@ class LibraryCollectionTarget {
     this.localTrackIds = const [],
     this.fromDownloads = false,
     this.isSmart = false,
+    this.downloadedGroupKind,
+    this.isCollectionHeaderMenu = false,
     this.inLibrary = false,
     this.isOwnPlaylist,
     this.header,
@@ -102,6 +104,16 @@ class LibraryCollectionTarget {
   final bool fromDownloads;
   final bool isSmart;
 
+  /// ダウンロードページのグループ種別（最近再生・ミックス・
+  /// ダウンロードした曲・保存コレクション・アルバム集約）。
+  /// 開いた先のコレクション画面の…メニューまで持ち回る。
+  final DownloadedCollectionGroupKind? downloadedGroupKind;
+
+  /// 開いた先のコレクション画面の…メニューか（ダウンロードページ側の
+  /// 行メニュー／グリッド長押しと出し分けを変える。最近再生はページ側
+  /// では開く操作のみ、開いた先では明示操作を出す）。
+  final bool isCollectionHeaderMenu;
+
   /// ライブラリの一覧から開いた（本家のライブラリに入っている）か。
   final bool inLibrary;
 
@@ -141,6 +153,8 @@ class LibraryCollectionTarget {
       localTrackIds: localTrackIds,
       fromDownloads: fromDownloads,
       isSmart: isSmart,
+      downloadedGroupKind: downloadedGroupKind,
+      isCollectionHeaderMenu: isCollectionHeaderMenu,
       inLibrary: inLibrary,
       isOwnPlaylist: isOwnPlaylist ?? this.isOwnPlaylist,
       header: header ?? this.header,
@@ -174,6 +188,7 @@ class LibraryCollectionTarget {
 }
 
 enum _CollectionMenuAction {
+  open,
   shuffle,
   playNext,
   addToQueue,
@@ -255,14 +270,18 @@ Future<void> showLibraryCollectionMenu(
   if (quickActions.isEmpty && items.isEmpty) return;
   target = resolved;
   final recordId = target.downloadedCollectionId ?? target.browseId;
-  final offlineArt = recordId.isEmpty
-      ? null
-      : ref
-            .read(downloadControllerProvider)
-            .collectionArtworkUrlFor(
-              recordId,
-              onlineArtworkUrl: target.artworkUrl,
-            );
+  // 3 リストは記録 ID の有無によらず同梱アセットを渡す
+  final offlineArt =
+      target.downloadedGroupKind?.artworkAsset ??
+      (recordId.isEmpty
+          ? target.artworkUrl
+          : ref
+                .read(downloadControllerProvider)
+                .collectionArtworkUrlFor(
+                  recordId,
+                  groupKind: target.downloadedGroupKind,
+                  onlineArtworkUrl: target.artworkUrl,
+                ));
   final isArtist = target.kind == LibraryCollectionKind.artist;
   final action = await showYtmMenuSheet<_CollectionMenuAction>(
     context,
@@ -330,6 +349,11 @@ YtmMenuSheetAction<_CollectionMenuAction> _item(
 
 /// 手動のまとまりの記録があり、その全曲が保存済みなら「ダウンロードを削除」。
 bool _showsDeleteDownload(DownloadsState dl, LibraryCollectionTarget target) {
+  // 最近再生は表示専用で一括削除を出さない
+  if (target.downloadedGroupKind ==
+      DownloadedCollectionGroupKind.recentlyPlayed) {
+    return false;
+  }
   if (target.kind == LibraryCollectionKind.auto) return true;
   final recordId = target.downloadedCollectionId ?? target.browseId;
   return recordId.isNotEmpty && dl.isCollectionFullyDownloaded(recordId);
@@ -428,6 +452,26 @@ _buildItems(
     Icons.queue_music_rounded,
     l10n.menuAddToQueue,
   );
+
+  if (target.downloadedGroupKind ==
+      DownloadedCollectionGroupKind.recentlyPlayed) {
+    // ダウンロードページ側は開く操作のみ（ピン・一括削除なし）。
+    // 開いた先の…メニューは明示操作としてリスト全体を対象にし、
+    // 一括削除は出さない。
+    if (!target.isCollectionHeaderMenu) {
+      return (
+        [
+          _item(
+            _CollectionMenuAction.open,
+            Icons.open_in_new_rounded,
+            l10n.menuOpen,
+          ),
+        ],
+        const [],
+      );
+    }
+    return ([playNext], [shuffle, addToQueue]);
+  }
 
   if (target.kind == LibraryCollectionKind.auto) {
     return (
@@ -611,6 +655,26 @@ Future<void> _runAction(
   }
 
   switch (action) {
+    case _CollectionMenuAction.open:
+      if (!context.mounted) return;
+      unawaited(
+        context.push(
+          '/browse',
+          extra: YtmCollectionRouteArgs(
+            title: target.title,
+            browseId: target.browseId,
+            artworkUrl:
+                target.downloadedGroupKind?.artworkAsset ?? target.artworkUrl,
+            subtitle: target.subtitle,
+            isPlaylist: target.kind != LibraryCollectionKind.album,
+            downloadedCollectionId: target.downloadedCollectionId,
+            downloadedTrackIds: target.downloadedCollectionId == null
+                ? target.localTrackIds
+                : null,
+            downloadedGroupKind: target.downloadedGroupKind,
+          ),
+        ),
+      );
     case _CollectionMenuAction.shuffle:
     case _CollectionMenuAction.playNext:
     case _CollectionMenuAction.addToQueue:
@@ -668,6 +732,11 @@ Future<void> _runAction(
             : l10n.menuAllSaved,
       );
     case _CollectionMenuAction.deleteDownload:
+      // 最近再生は表示専用で一括削除しない（防御）
+      if (target.downloadedGroupKind ==
+          DownloadedCollectionGroupKind.recentlyPlayed) {
+        return;
+      }
       if (!context.mounted) return;
       final ok = await _confirmDeleteDownload(context, target);
       if (ok != true) return;

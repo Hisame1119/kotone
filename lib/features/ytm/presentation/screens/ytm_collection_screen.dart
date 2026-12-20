@@ -35,6 +35,7 @@ class YtmCollectionRouteArgs {
     this.subtitle,
     this.downloadedCollectionId,
     this.downloadedTrackIds,
+    this.downloadedGroupKind,
     this.isPlaylist = true,
     this.openEditOnLoad = false,
   });
@@ -52,6 +53,10 @@ class YtmCollectionRouteArgs {
 
   /// 記録の無い自動のまとまり（「ダウンロードした曲」など）の保存済みの曲。
   final List<String>? downloadedTrackIds;
+
+  /// ダウンロードページのグループ種別。ヘッダー画像と…メニューの
+  /// 出し分け（最近再生は一括削除なし等）に使う。
+  final DownloadedCollectionGroupKind? downloadedGroupKind;
 
   /// 保存したまとまりの種類（オンラインで開くときの見た目に使う）。
   final bool isPlaylist;
@@ -272,8 +277,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     void apply() {
       _tracks = tracks;
       _offlineArtworkUrl = rec == null
-          ? null
-          : dl.collectionArtworkUrlFor(rec.id);
+          ? widget.args.downloadedGroupKind?.artworkAsset
+          : dl.collectionArtworkUrlFor(
+              rec.id,
+              groupKind: widget.args.downloadedGroupKind,
+            );
       _isComplete = true;
       _isTruncated = false;
       _isLoading = false;
@@ -476,9 +484,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
     // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
     final recordId = widget.args.downloadedCollectionId;
+    // 3 リストは同梱アセット最優先で、行・グリッド・ヘッダー・メニューで
+    // 同じ意匠にする（代表曲ジャケットへ戻らない）
     final headerArt =
+        widget.args.downloadedGroupKind?.artworkAsset ??
         dlState?.collectionArtworkUrlFor(
           recordId,
+          groupKind: widget.args.downloadedGroupKind,
           onlineArtworkUrl: _offlineArtworkUrl ?? widget.args.artworkUrl,
           memberArtworkUrls: [for (final tr in _tracks) tr.artworkUrl],
         ) ??
@@ -546,16 +558,35 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       context,
                       ref,
                       LibraryCollectionTarget(
-                        kind: widget.args.isPlaylist
-                            ? LibraryCollectionKind.playlist
-                            : LibraryCollectionKind.album,
+                        // 最近再生・ミックス・ダウンロードした曲は自動の
+                        // まとまりとして扱う（保存・アルバム集約は従来どおり）
+                        kind:
+                            widget.args.downloadedGroupKind ==
+                                    DownloadedCollectionGroupKind
+                                        .recentlyPlayed ||
+                                widget.args.downloadedGroupKind ==
+                                    DownloadedCollectionGroupKind.downloadMix ||
+                                widget.args.downloadedGroupKind ==
+                                    DownloadedCollectionGroupKind
+                                        .downloadedSongs
+                            ? LibraryCollectionKind.auto
+                            : (widget.args.isPlaylist
+                                  ? LibraryCollectionKind.playlist
+                                  : LibraryCollectionKind.album),
                         title: displayTitle,
                         browseId: widget.args.browseId,
                         subtitle: widget.args.subtitle,
                         artworkUrl: headerArt,
                         downloadedCollectionId:
                             widget.args.downloadedCollectionId,
+                        localTrackIds: [for (final t in playable) t.videoId],
                         fromDownloads: isDownloadedView,
+                        isSmart:
+                            targetRecord?.isSmart ??
+                            widget.args.downloadedGroupKind ==
+                                DownloadedCollectionGroupKind.downloadMix,
+                        downloadedGroupKind: widget.args.downloadedGroupKind,
+                        isCollectionHeaderMenu: true,
                         isOwnPlaylist: _isEditablePlaylist,
                         header: _header,
                         knownTracks: playable,
@@ -661,6 +692,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                           child: Row(
                             children: [
                               if (playable.isNotEmpty &&
+                                  widget.args.downloadedGroupKind !=
+                                      DownloadedCollectionGroupKind
+                                          .recentlyPlayed &&
                                   (!isDownloadedView || allDownloaded)) ...[
                                 TactileScaleTap(
                                   pressedScale: 0.92,

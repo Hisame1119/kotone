@@ -487,6 +487,10 @@
     },
     "description": "試行した歌詞提供元の詳細。{providers}は提供元名一覧"
   },
+  "menuOpen": "開く",
+  "@menuOpen": {
+    "description": "まとまりを開くメニュー項目（動詞）"
+  },
   "menuPlayNext": "次に再生",
   "menuAddToQueue": "キューに追加",
   "menuAddToPlaylist": "プレイリストに保存",

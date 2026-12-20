@@ -30,9 +30,9 @@ void main() {
   );
 
   test('同梱アセットは AssetImage として解決する（Offline Mix ヘッダー）', () {
-    final provider = resolveArtworkImageProvider(offlineMixArtworkAsset);
+    final provider = resolveArtworkImageProvider(downloadMixArtworkAsset);
     expect(provider, isA<AssetImage>());
-    expect((provider! as AssetImage).assetName, offlineMixArtworkAsset);
+    expect((provider! as AssetImage).assetName, downloadMixArtworkAsset);
     expect(resolveArtworkImageProvider(null), isNull);
     expect(resolveArtworkImageProvider('  '), isNull);
   });
@@ -42,13 +42,13 @@ void main() {
       const Directionality(
         textDirection: TextDirection.ltr,
         child: Center(
-          child: YtmArtwork(artworkUrl: offlineMixArtworkAsset, size: 52),
+          child: YtmArtwork(artworkUrl: downloadMixArtworkAsset, size: 52),
         ),
       ),
     );
     final image = tester.widget<Image>(find.byType(Image)).image;
     final delegate = image is ResizeImage ? image.imageProvider : image;
     expect(delegate, isA<AssetImage>());
-    expect((delegate as AssetImage).assetName, offlineMixArtworkAsset);
+    expect((delegate as AssetImage).assetName, downloadMixArtworkAsset);
   });
 }

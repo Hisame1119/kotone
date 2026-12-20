@@ -727,7 +727,7 @@ void main() {
     );
     expect(
       _state(c).offlineCollectionImageUrlFor(smartOfflineMixCollectionId),
-      offlineMixArtworkAsset,
+      downloadMixArtworkAsset,
     );
   });
 

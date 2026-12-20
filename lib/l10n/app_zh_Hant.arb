@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "內嵌歌詞翻譯：有（{languages}）",
   "playerLyricsConfidence": "吻合度：{confidence}",
   "playerLyricsAttemptedProviders": "已嘗試的提供者：{providers}",
+  "menuOpen": "開啟",
   "menuPlayNext": "下一首播放",
   "menuAddToQueue": "加入佇列",
   "menuAddToPlaylist": "儲存至播放清單",

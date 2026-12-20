@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "내장 가사 번역: 있음({languages})",
   "playerLyricsConfidence": "일치도: {confidence}",
   "playerLyricsAttemptedProviders": "시도한 제공처: {providers}",
+  "menuOpen": "열기",
   "menuPlayNext": "다음에 재생",
   "menuAddToQueue": "대기열에 추가",
   "menuAddToPlaylist": "재생목록에 저장",

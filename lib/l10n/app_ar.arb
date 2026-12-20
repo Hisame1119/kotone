@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "الترجمة المضمّنة: متاحة (⁨{languages}⁩)",
   "playerLyricsConfidence": "درجة التطابق: ⁨{confidence}⁩",
   "playerLyricsAttemptedProviders": "المزوّدون الذين تمت تجربتهم: ⁨{providers}⁩",
+  "menuOpen": "فتح",
   "menuPlayNext": "التشغيل تاليًا",
   "menuAddToQueue": "الإضافة إلى قائمة الانتظار",
   "menuAddToPlaylist": "الحفظ في قائمة تشغيل",

@@ -2408,7 +2408,7 @@ void main() {
       );
       expect(
         state.offlineCollectionImageUrlFor(smartOfflineMixCollectionId),
-        offlineMixArtworkAsset,
+        downloadMixArtworkAsset,
       );
       expect(
         state.collectionArtworkUrlFor(
@@ -2416,7 +2416,7 @@ void main() {
           onlineArtworkUrl: 'https://example.com/a.jpg',
           memberArtworkUrls: const ['https://example.com/b.jpg'],
         ),
-        offlineMixArtworkAsset,
+        downloadMixArtworkAsset,
       );
       expect(
         state.collectionArtworkUrlFor(

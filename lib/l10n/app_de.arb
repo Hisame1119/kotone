@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Enthaltene Übersetzung: verfügbar ({languages})",
   "playerLyricsConfidence": "Übereinstimmung: {confidence}",
   "playerLyricsAttemptedProviders": "Geprüfte Anbieter: {providers}",
+  "menuOpen": "Öffnen",
   "menuPlayNext": "Als Nächstes wiedergeben",
   "menuAddToQueue": "Zur Warteschlange hinzufügen",
   "menuAddToPlaylist": "In einer Wiedergabeliste speichern",

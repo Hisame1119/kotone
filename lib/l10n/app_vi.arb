@@ -291,6 +291,7 @@
   "playerLyricsEmbeddedTranslationLanguages": "Bản dịch nhúng: có ({languages})",
   "playerLyricsConfidence": "Độ tin cậy: {confidence}",
   "playerLyricsAttemptedProviders": "Các nhà cung cấp đã thử: {providers}",
+  "menuOpen": "Mở",
   "menuPlayNext": "Phát tiếp theo",
   "menuAddToQueue": "Thêm vào hàng đợi",
   "menuAddToPlaylist": "Lưu vào danh sách phát",

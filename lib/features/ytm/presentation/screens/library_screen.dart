@@ -379,6 +379,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       context,
                       downloadsState: downloadsState,
                       downloadedTracks: sortedDownloads,
+                      recentTracks: playerState.recentTracks,
                       pinnedKeys: pinnedKeys,
                     ),
                   ] else ...[
@@ -636,6 +637,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     BuildContext context, {
     required DownloadsState downloadsState,
     required List<YtmTrack> downloadedTracks,
+    required List<YtmTrack> recentTracks,
     required Set<String> pinnedKeys,
   }) {
     // キュー要約と手動失敗を見せる。手動の実行中・待機中は曲ごとの行、
@@ -790,6 +792,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             final groups = _groupDownloadedCollections(
               downloadedTracks,
               downloadsState,
+              recentTracks,
             );
             if (_isGridView) {
               return [
@@ -936,17 +939,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     return 'name:${albumName.toLowerCase()}|${track.artist.trim().toLowerCase()}';
   }
 
+  /// グループ組み立て。取り込み判定は保存コレクションを先に処理し、
+  /// 表示順は最近再生 → ダウンロードミックス → ダウンロードした曲 →
+  /// 保存コレクション／アルバム集約（従来順）に並べ替える。最近再生は
+  /// 表示専用で取り込み判定に参加しない（同じ曲が他リストにも出る）。
   List<_DownloadedCollectionGroup> _groupDownloadedCollections(
     List<YtmTrack> tracks,
     DownloadsState downloadsState,
+    List<YtmTrack> recentTracks,
   ) {
     final trackById = <String, YtmTrack>{
       for (final track in tracks) track.videoId: track,
     };
     final claimedIds = <String>{};
-    final groups = <_DownloadedCollectionGroup>[];
+    _DownloadedCollectionGroup? mixGroup;
+    final savedGroups = <_DownloadedCollectionGroup>[];
+    final albumGroups = <_DownloadedCollectionGroup>[];
+    _DownloadedCollectionGroup? downloadedSongsGroup;
 
-    // 1. プレイリスト・アルバム単位で一括ダウンロードされたコレクションを優先表示
+    // 1. プレイリスト・アルバム単位で一括ダウンロードされたコレクションを取り込む
     final savedCollections = downloadsState.collections.values.toList()
       ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
     for (final col in savedCollections) {
@@ -979,24 +990,30 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             downloadsState.activeTasks[id]?.track.artworkUrl,
         ],
       );
-      groups.add(
-        _DownloadedCollectionGroup(
-          key: 'col:${col.id}',
-          title: col.id == smartOfflineMixCollectionId
-              ? context.l10n.smartOfflineMixTitle
-              : col.title,
-          artist: col.subtitle ?? '',
-          isPlaylist: col.isPlaylist,
-          isSmart: col.isSmart,
-          isDownloading: downloadingCount > 0,
-          totalExpectedCount: members.length + downloadingCount,
-          browseId: col.browseId.isEmpty ? null : col.browseId,
-          recordId: col.id,
-          artworkUrl: artUrl,
-          onlineArtworkUrl: col.artworkUrl,
-          tracks: List.unmodifiable(members),
-        ),
+      final isMix = col.id == smartOfflineMixCollectionId;
+      final group = _DownloadedCollectionGroup(
+        key: 'col:${col.id}',
+        kind: isMix
+            ? DownloadedCollectionGroupKind.downloadMix
+            : DownloadedCollectionGroupKind.savedCollection,
+        title: isMix ? context.l10n.smartOfflineMixTitle : col.title,
+        artist: col.subtitle ?? '',
+        isPlaylist: col.isPlaylist,
+        isSmart: col.isSmart,
+        isDownloading: downloadingCount > 0,
+        totalExpectedCount: members.length + downloadingCount,
+        browseId: col.browseId.isEmpty ? null : col.browseId,
+        recordId: col.id,
+        // ミックスは同梱アセット最優先（代表曲ジャケットへ戻らない）
+        artworkUrl: isMix ? downloadMixArtworkAsset : artUrl,
+        onlineArtworkUrl: isMix ? null : col.artworkUrl,
+        tracks: List.unmodifiable(members),
       );
+      if (isMix) {
+        mixGroup = group;
+      } else {
+        savedGroups.add(group);
+      }
     }
 
     // 2. 残りの曲のうち、同じアルバムが 2 曲以上あるものはアルバムでまとめる
@@ -1044,9 +1061,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               (id) => id != null && id.isNotEmpty,
               orElse: () => null,
             );
-        groups.add(
+        albumGroups.add(
           _DownloadedCollectionGroup(
             key: 'alb:$key',
+            kind: DownloadedCollectionGroupKind.albumGroup,
             title: members.first.album!.trim(),
             artist: albumArtist,
             isPlaylist: false,
@@ -1060,32 +1078,52 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       }
     }
 
-    // 3. 単体でダウンロードした曲は「ダウンロードした曲」プレイリストに自動集約
+    // 3. 単体でダウンロードした曲は「ダウンロードした曲」プレイリストに自動集約。
+    //    単体曲が無く待機中単曲だけの場合はグループを出さず、キュー要約で見せる。
     if (singleTracks.isNotEmpty) {
-      String? artUrl;
-      for (final member in singleTracks) {
-        final offline = downloadsState.offlineArtworkUrlFor(member.videoId);
-        if (offline != null && offline.isNotEmpty) {
-          artUrl = offline;
-          break;
-        }
-      }
-      artUrl ??= singleTracks
-          .map((t) => t.artworkUrl)
-          .firstWhere((u) => u != null && u.isNotEmpty, orElse: () => null);
-      groups.add(
-        _DownloadedCollectionGroup(
-          key: 'downloaded_singles',
-          title: context.l10n.libraryDownloadedSongs,
-          artist: '',
-          isPlaylist: true,
-          isAutoDownloadedSongs: true,
-          tracks: List.unmodifiable(singleTracks),
-        ),
+      final hasSingleManualTask = downloadsState.activeTasks.values.any(
+        (task) =>
+            task.priority == DownloadPriority.singleManual &&
+            (task.status == DownloadTaskStatus.queued ||
+                task.status == DownloadTaskStatus.downloading),
+      );
+      downloadedSongsGroup = _DownloadedCollectionGroup(
+        key: 'downloaded_singles',
+        kind: DownloadedCollectionGroupKind.downloadedSongs,
+        title: context.l10n.libraryDownloadedSongs,
+        artist: '',
+        isPlaylist: true,
+        isDownloading: hasSingleManualTask,
+        artworkUrl: downloadedSongsArtworkAsset,
+        tracks: List.unmodifiable(singleTracks),
       );
     }
 
-    return groups;
+    // 4. 最近再生した曲（表示専用）。合流後の最近再生のうちダウンロード
+    //    済みだけを最近再生順に出し、他リストから曲を取り除かない。
+    final recentDownloaded = recentlyPlayedDownloadedTracks(
+      recentTracks: recentTracks,
+      items: downloadsState.items,
+    );
+    final recentGroup = recentDownloaded.isEmpty
+        ? null
+        : _DownloadedCollectionGroup(
+            key: 'recently_played_downloads',
+            kind: DownloadedCollectionGroupKind.recentlyPlayed,
+            title: context.l10n.homeRecentlyPlayed,
+            artist: '',
+            isPlaylist: true,
+            artworkUrl: recentlyPlayedArtworkAsset,
+            tracks: List.unmodifiable(recentDownloaded),
+          );
+
+    return [
+      ?recentGroup,
+      ?mixGroup,
+      ?downloadedSongsGroup,
+      ...savedGroups,
+      ...albumGroups,
+    ];
   }
 
   /// 保存したまとまりを、プレイリストと同じ画面で開く。
@@ -1096,13 +1134,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         extra: YtmCollectionRouteArgs(
           title: group.title,
           browseId: group.browseId ?? '',
-          artworkUrl: group.onlineArtworkUrl ?? group.artworkUrl,
+          artworkUrl:
+              group.kind.artworkAsset ??
+              group.onlineArtworkUrl ??
+              group.artworkUrl,
           subtitle: group.artist.isEmpty ? null : group.artist,
           isPlaylist: group.isPlaylist,
           downloadedCollectionId: group.recordId,
           downloadedTrackIds: group.recordId == null
               ? [for (final t in group.tracks) t.videoId]
               : null,
+          downloadedGroupKind: group.kind,
         ),
       ),
     );
@@ -1123,11 +1165,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       title: group.title,
       browseId: isAuto ? '' : (group.browseId ?? ''),
       subtitle: group.artist.isEmpty ? null : group.artist,
-      artworkUrl: group.onlineArtworkUrl ?? group.artworkUrl,
+      artworkUrl:
+          group.kind.artworkAsset ?? group.onlineArtworkUrl ?? group.artworkUrl,
       downloadedCollectionId: group.recordId,
       localTrackIds: [for (final t in group.tracks) t.videoId],
       fromDownloads: true,
       isSmart: group.isSmart,
+      downloadedGroupKind: group.kind,
     );
     unawaited(
       showLibraryCollectionMenu(
@@ -1444,11 +1488,11 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
 class _DownloadedCollectionGroup {
   const _DownloadedCollectionGroup({
     required this.key,
+    required this.kind,
     required this.title,
     required this.artist,
     required this.isPlaylist,
     required this.tracks,
-    this.isAutoDownloadedSongs = false,
     this.isSmart = false,
     this.isDownloading = false,
     this.totalExpectedCount,
@@ -1459,10 +1503,10 @@ class _DownloadedCollectionGroup {
   });
 
   final String key;
+  final DownloadedCollectionGroupKind kind;
   final String title;
   final String artist;
   final bool isPlaylist;
-  final bool isAutoDownloadedSongs;
   final bool isSmart;
   final bool isDownloading;
   final int? totalExpectedCount;
@@ -1478,8 +1522,13 @@ class _DownloadedCollectionGroup {
 
   int get displayCount => totalExpectedCount ?? tracks.length;
 
-  /// ピン止めのキー（本家にある手動のまとまりだけ。自動のまとまりは対象外）。
-  String? get pinKey => recordId != null && browseId != null && !isSmart
+  /// ピン止めのキー（本家にある手動のまとまりだけ。最近再生・ミックス・
+  /// ダウンロードした曲など自動のまとまりは対象外）。
+  String? get pinKey =>
+      kind == DownloadedCollectionGroupKind.savedCollection &&
+          recordId != null &&
+          browseId != null &&
+          !isSmart
       ? 'b:$browseId:$title'
       : null;
 }
@@ -1497,47 +1546,15 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget base;
-    if (group.isAutoDownloadedSongs) {
-      base = ClipRRect(
-        borderRadius: borderRadius,
-        child: Container(
-          width: size,
-          height: size,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFFB794F4), Color(0xFF5A6EE8), Color(0xFF3E4EB8)],
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Container(
-            width: size * 0.56,
-            height: size * 0.56,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.check_rounded,
-              size: size * 0.36,
-              color: const Color(0xFF5A6EE8),
-            ),
-          ),
-        ),
-      );
-    } else {
-      base = YtmArtwork(
-        artworkUrl: group.artworkUrl,
-        size: size,
-        borderRadius: borderRadius,
-        fallbackIcon: group.isPlaylist
-            ? Icons.queue_music_rounded
-            : Icons.album_rounded,
-      );
-    }
+    // 3 リストは同梱アセットを最優先し、行・グリッドで同じ意匠にする
+    final Widget base = YtmArtwork(
+      artworkUrl: group.kind.artworkAsset ?? group.artworkUrl,
+      size: size,
+      borderRadius: borderRadius,
+      fallbackIcon: group.isPlaylist
+          ? Icons.queue_music_rounded
+          : Icons.album_rounded,
+    );
 
     if (!group.isDownloading) return base;
     final badgeSize = math.max(24.0, math.min(36.0, size * 0.28));
@@ -1602,7 +1619,9 @@ String _localSortLabel(AppLocalizations l10n, _LocalLibrarySort sort) {
 String _downloadedGroupTypeLabel(
   AppLocalizations l10n,
   _DownloadedCollectionGroup group,
-) => group.isAutoDownloadedSongs
+) =>
+    group.kind == DownloadedCollectionGroupKind.recentlyPlayed ||
+        group.kind == DownloadedCollectionGroupKind.downloadedSongs
     ? l10n.libraryAutoPlaylist
     : (group.isPlaylist ? l10n.searchFilterPlaylists : l10n.searchFilterAlbums);
 
@@ -1620,16 +1639,22 @@ String _downloadedGroupSubtitle(
       : l10n.libraryGroupSubtitle(group.displayCount, typeLabel);
 }
 
-DownloadedMark _downloadedGroupMark(
+/// ダウンロード種別マーク。最近再生は保存済み曲だけの表示専用リストの
+/// ため付けない。
+DownloadedMark? _downloadedGroupMark(
   BuildContext context,
   _DownloadedCollectionGroup group, {
   required double size,
   required Color color,
-}) => DownloadedMark(
-  kind: group.isSmart ? DownloadedMarkKind.smart : DownloadedMarkKind.manual,
-  size: size,
-  color: color,
-);
+}) => group.kind == DownloadedCollectionGroupKind.recentlyPlayed
+    ? null
+    : DownloadedMark(
+        kind: group.isSmart
+            ? DownloadedMarkKind.smart
+            : DownloadedMarkKind.manual,
+        size: size,
+        color: color,
+      );
 
 /// 「ダウンロード」タブの 1 行（ライブラリのまとまりの行と同じ見た目）。
 class _DownloadedCollectionRow extends StatelessWidget {

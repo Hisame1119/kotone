@@ -5,8 +5,64 @@ import '../../ytm/domain/ytm_models.dart';
 /// スマートダウンロードの Offline Mix（最近再生＋高評価）の記録 ID。
 const String smartOfflineMixCollectionId = 'smart:offline-mix';
 
-/// Offline Mix の生成タイル（参考画像をもとに生成した画像アセット）。
-const String offlineMixArtworkAsset = 'assets/downloads/offline_mix.png';
+/// 「最近再生した曲」リストの生成タイル（桃〜紫＋巻き戻し矢印と音符）。
+const String recentlyPlayedArtworkAsset =
+    'assets/downloads/recently_played.png';
+
+/// ダウンロードミックス（Offline Mix）の生成タイル
+/// （紫〜桃＋ダウンロード矢印とディスク）。
+const String downloadMixArtworkAsset = 'assets/downloads/download_mix.png';
+
+/// 「ダウンロードした曲」リストの生成タイル（紫〜青＋白丸チェック）。
+const String downloadedSongsArtworkAsset =
+    'assets/downloads/downloaded_songs.png';
+
+/// ダウンロードページのグループ種別。
+///
+/// 最近再生・ダウンロードミックス・ダウンロードした曲は同梱アセットを
+/// 最優先で使い、代表曲ジャケットへは戻らない。最近再生は表示専用で
+/// 一括削除を持たない。
+enum DownloadedCollectionGroupKind {
+  /// 最近再生した曲（表示専用・自動リスト）。
+  recentlyPlayed,
+
+  /// ダウンロードミックス（現行 Offline Mix）。
+  downloadMix,
+
+  /// ダウンロードした曲（単体曲の自動集約）。
+  downloadedSongs,
+
+  /// 保存コレクション（プレイリスト・アルバム等の記録）。
+  savedCollection,
+
+  /// アルバム集約（同じアルバムの単体曲のまとまり）。
+  albumGroup;
+
+  /// 同梱アセットのパス（3 リスト以外は null）。
+  String? get artworkAsset => switch (this) {
+    DownloadedCollectionGroupKind.recentlyPlayed => recentlyPlayedArtworkAsset,
+    DownloadedCollectionGroupKind.downloadMix => downloadMixArtworkAsset,
+    DownloadedCollectionGroupKind.downloadedSongs =>
+      downloadedSongsArtworkAsset,
+    DownloadedCollectionGroupKind.savedCollection ||
+    DownloadedCollectionGroupKind.albumGroup => null,
+  };
+}
+
+/// 合流後の最近再生（最大 50 曲）のうちダウンロード済みの曲だけを、
+/// 最近再生順・重複なしで返す。曲情報はダウンロード記録側を使う。
+/// 新規の保存記録は作らない（表示専用）。
+List<YtmTrack> recentlyPlayedDownloadedTracks({
+  required List<YtmTrack> recentTracks,
+  required Map<String, DownloadedTrackRecord> items,
+}) {
+  final seen = <String>{};
+  return [
+    for (final track in recentTracks.take(50))
+      if (seen.add(track.videoId) && items[track.videoId] != null)
+        items[track.videoId]!.track,
+  ];
+}
 
 /// ダウンロードの優先度。単曲手動 ＞ まとまり手動 ＞ スマートの順に実行する。
 ///
@@ -567,22 +623,26 @@ class DownloadsState {
       offlineArtworkUrls[videoId] ??
       offlineImageUrls[trackThumbImageKey(videoId)];
 
-  /// まとまりの画像（取っておいた画像）。Offline Mix は生成タイルを
-  /// 最優先し、保存済みの代表曲ジャケットには戻らない。
+  /// まとまりの画像（取っておいた画像）。ダウンロードミックスは生成
+  /// タイルを最優先し、保存済みの代表曲ジャケットには戻らない。
   String? offlineCollectionImageUrlFor(String collectionId) =>
       collectionId == smartOfflineMixCollectionId
-      ? offlineMixArtworkAsset
+      ? downloadMixArtworkAsset
       : offlineImageUrls[collectionImageKey(collectionId)];
 
-  /// まとまりの表示画像を一元解決する。Offline Mix は生成タイル、
-  /// それ以外は保存済み画像 → オンライン画像 → 代表曲の順。
+  /// まとまりの表示画像を一元解決する。最近再生・ダウンロードミックス・
+  /// ダウンロードした曲は種別の同梱アセットを最優先し（記録 ID の有無に
+  /// よらない）、それ以外は保存済み画像 → オンライン画像 → 代表曲の順。
   String? collectionArtworkUrlFor(
     String? collectionId, {
+    DownloadedCollectionGroupKind? groupKind,
     String? onlineArtworkUrl,
     Iterable<String?> memberArtworkUrls = const [],
   }) {
+    final asset = groupKind?.artworkAsset;
+    if (asset != null) return asset;
     if (collectionId == smartOfflineMixCollectionId) {
-      return offlineMixArtworkAsset;
+      return downloadMixArtworkAsset;
     }
     final saved = collectionId == null
         ? null
