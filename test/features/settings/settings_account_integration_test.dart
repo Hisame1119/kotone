@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
@@ -210,8 +211,28 @@ void main() {
     );
     final backRect = tester.getRect(back);
     final closeRect = tester.getRect(close);
-    expect(backRect.left - pageRect.left, closeTo(12, 0.5));
-    expect(pageRect.right - closeRect.right, closeTo(12, 0.5));
+    // U3: 戻るは塗りあり、閉じるは塗りなしで重みを変える
+    expect(
+      tester
+          .widget<SheetCircleButton>(
+            find.ancestor(of: back, matching: find.byType(SheetCircleButton)),
+          )
+          .filled,
+      isTrue,
+    );
+    expect(
+      tester
+          .widget<SheetCircleButton>(
+            find.ancestor(of: close, matching: find.byType(SheetCircleButton)),
+          )
+          .filled,
+      isFalse,
+    );
+    // タップ領域は 44、見た目の円（34）の端が左右端から 12
+    expect(backRect.width, closeTo(kMinTapTarget, 0.5));
+    expect(closeRect.width, closeTo(kMinTapTarget, 0.5));
+    expect(backRect.left - pageRect.left, closeTo(_headerVisualInset, 0.5));
+    expect(pageRect.right - closeRect.right, closeTo(_headerVisualInset, 0.5));
     expect(backRect.center.dy, closeTo(closeRect.center.dy, 0.5));
 
     // 戻ると設定トップへ
@@ -421,9 +442,14 @@ void main() {
     final leadingRect = tester.getRect(find.byKey(const Key('leading')));
     final trailingRect = tester.getRect(find.byKey(const Key('trailing')));
     final titleRect = tester.getRect(find.text('タイトル'));
-    expect(leadingRect.left, closeTo(12, 0.5));
-    expect(800 - trailingRect.right, closeTo(12, 0.5));
+    expect(leadingRect.left, closeTo(_headerVisualInset, 0.5));
+    expect(800 - trailingRect.right, closeTo(_headerVisualInset, 0.5));
     expect(titleRect.center.dx, closeTo(400, 0.5));
     expect(tester.takeException(), isNull);
   });
 }
+
+/// ヘッダーの両端ボタンの置き位置。見た目の円（34）の端を 12 に置くため、
+/// タップ領域（44）の端は 12 − 5 = 7。
+const double _headerVisualInset =
+    12 - (kMinTapTarget - SheetCircleButton.visualSize) / 2;

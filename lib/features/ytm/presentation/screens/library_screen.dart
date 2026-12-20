@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 
@@ -441,62 +442,71 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
         : surface.foreground;
     final selectedFg = surface.isDark ? Colors.black : Colors.white;
+    // 各チップはタップ領域の高さ 44（見た目のピルは従来の高さのまま中央）。
+    // 上下の余白を減らして、ピルの位置と行の高さをほぼ従来どおりに保つ。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
             for (final f in _LibraryFilter.values) ...[
-              TactileScaleTap(
-                pressedScale: 0.94,
-                child: AnimatedContainer(
-                  duration: AppMotion.fast,
-                  curve: AppMotion.standard,
-                  decoration: BoxDecoration(
-                    color: _filter == f
-                        ? selectedBg
-                        : surface.fill(isLiquid ? 0.14 : 0.10),
-                    gradient: (_filter != f && isLiquid && surface.isDark)
-                        ? LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.white.withValues(alpha: 0.22),
-                              Colors.white.withValues(alpha: 0.08),
-                            ],
-                          )
-                        : null,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
+              MinTapTarget(
+                onTap: () => _onFilterTapped(f),
+                semanticLabel: _libraryFilterLabel(context.l10n, f),
+                selected: _filter == f,
+                child: TactileScaleTap(
+                  pressedScale: 0.94,
+                  child: AnimatedContainer(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    decoration: BoxDecoration(
                       color: _filter == f
                           ? selectedBg
-                          : surface.hairline(isLiquid ? 0.28 : 0.14),
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      key: Key('library_filter_${f.keyName}'),
+                          : surface.fill(isLiquid ? 0.14 : 0.10),
+                      gradient: (_filter != f && isLiquid && surface.isDark)
+                          ? LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.white.withValues(alpha: 0.22),
+                                Colors.white.withValues(alpha: 0.08),
+                              ],
+                            )
+                          : null,
                       borderRadius: BorderRadius.circular(999),
-                      onTap: () => _onFilterTapped(f),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 7,
-                        ),
-                        child: AnimatedDefaultTextStyle(
-                          duration: AppMotion.fast,
-                          curve: AppMotion.standard,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: _filter == f
-                                ? FontWeight.w700
-                                : FontWeight.w600,
-                            color: _filter == f ? selectedFg : surface.fg(0.90),
+                      border: Border.all(
+                        color: _filter == f
+                            ? selectedBg
+                            : surface.hairline(isLiquid ? 0.28 : 0.14),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        key: Key('library_filter_${f.keyName}'),
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => _onFilterTapped(f),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
                           ),
-                          child: Text(_libraryFilterLabel(context.l10n, f)),
+                          child: AnimatedDefaultTextStyle(
+                            duration: AppMotion.fast,
+                            curve: AppMotion.standard,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: _filter == f
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: _filter == f
+                                  ? selectedFg
+                                  : surface.fg(0.90),
+                            ),
+                            child: Text(_libraryFilterLabel(context.l10n, f)),
+                          ),
                         ),
                       ),
                     ),

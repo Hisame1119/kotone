@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/app_message.dart';
@@ -1259,8 +1260,10 @@ class DisplaySettingsPage extends ConsumerWidget {
                   const SizedBox(height: 10),
                   Wrap(
                     key: const Key('settings_accent_color_swatches'),
-                    spacing: 10,
-                    runSpacing: 10,
+                    // 各見本はタップ領域 44（見た目の円 34＋余白 5）。円と円の
+                    // 見た目の間隔は従来どおり 14 にする。
+                    spacing: 4,
+                    runSpacing: 4,
                     children: [
                       for (final option in AppAccentColorOption.values)
                         _AccentColorSwatch(
@@ -1575,6 +1578,9 @@ class _AccentColorSwatch extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// 見た目の円の直径。タップ領域は [kMinTapTarget]。
+  static const double _circleSize = 34;
+
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
@@ -1588,11 +1594,13 @@ class _AccentColorSwatch extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(999),
         child: Padding(
-          padding: const EdgeInsets.all(2),
+          padding: const EdgeInsets.all(
+            (kMinTapTarget - _AccentColorSwatch._circleSize) / 2,
+          ),
           child: AnimatedContainer(
             duration: AppMotion.fast,
-            width: 34,
-            height: 34,
+            width: _circleSize,
+            height: _circleSize,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: fillColor,

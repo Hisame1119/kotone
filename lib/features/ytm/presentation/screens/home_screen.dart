@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -270,7 +271,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return SizedBox(
       height: 46,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+        // 見た目のピルは高さ 36 のまま、タップ領域は 44（上下 1 の余白で
+        // 列の高さ 46 に収める）
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 1),
         scrollDirection: Axis.horizontal,
         itemCount: _HomeMood.values.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -284,56 +287,64 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
               : surface.foreground;
           final selectedFg = surface.isDark ? Colors.black : Colors.white;
-          return TactileScaleTap(
-            pressedScale: 0.94,
-            child: AnimatedContainer(
-              duration: AppMotion.fast,
-              curve: AppMotion.standard,
-              decoration: BoxDecoration(
-                color: selected
-                    ? selectedBg
-                    : surface.fill(isLiquid ? 0.14 : 0.10),
-                gradient: (!selected && isLiquid && surface.isDark)
-                    ? LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.white.withValues(alpha: 0.22),
-                          Colors.white.withValues(alpha: 0.08),
-                        ],
-                      )
-                    : null,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: selected
-                      ? selectedBg
-                      : surface.hairline(isLiquid ? 0.28 : 0.14),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  key: Key('home_mood_chip_${mood.name}'),
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => unawaited(_selectMood(mood)),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
+          return MinTapTarget(
+            onTap: () => unawaited(_selectMood(mood)),
+            semanticLabel: _moodDisplayLabel(context.l10n, mood),
+            selected: selected,
+            child: SizedBox(
+              height: 36,
+              child: TactileScaleTap(
+                pressedScale: 0.94,
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? selectedBg
+                        : surface.fill(isLiquid ? 0.14 : 0.10),
+                    gradient: (!selected && isLiquid && surface.isDark)
+                        ? LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.white.withValues(alpha: 0.22),
+                              Colors.white.withValues(alpha: 0.08),
+                            ],
+                          )
+                        : null,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: selected
+                          ? selectedBg
+                          : surface.hairline(isLiquid ? 0.28 : 0.14),
                     ),
-                    child: Center(
-                      child: AnimatedDefaultTextStyle(
-                        duration: AppMotion.fast,
-                        curve: AppMotion.standard,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w600,
-                          color: selected ? selectedFg : surface.fg(0.92),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: Key('home_mood_chip_${mood.name}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => unawaited(_selectMood(mood)),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
                         ),
-                        child: Text(_moodDisplayLabel(context.l10n, mood)),
+                        child: Center(
+                          child: AnimatedDefaultTextStyle(
+                            duration: AppMotion.fast,
+                            curve: AppMotion.standard,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: selected ? selectedFg : surface.fg(0.92),
+                            ),
+                            child: Text(_moodDisplayLabel(context.l10n, mood)),
+                          ),
+                        ),
                       ),
                     ),
                   ),

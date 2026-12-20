@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/tap_target.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 
 /// プレイヤー遷移時にミニ・展開・歌詞表示で一致させるアートワーク配置定数・座標計算。
@@ -134,8 +135,10 @@ class PlayerArtworkLayout {
     if (compact) {
       topGap = 4.0;
       titleHeight = 54.0; // 曲名 1 行＋アーティスト
-      titleGap = 2.0;
-      actionGap = 2.0;
+      // ボタン列はピル（36）の上下に 4 ずつ透明なタップ領域を持つため、
+      // 前後の間隔をその分詰めて、見た目の間隔を保つ（下限 0）。
+      titleGap = 0.0;
+      actionGap = 0.0;
       scrubGap = 0.0;
       transportHeight = 58.0;
       volumeGap = 4.0;
@@ -143,14 +146,17 @@ class PlayerArtworkLayout {
     } else {
       topGap = 16.0;
       titleHeight = 80.0;
-      titleGap = 10.0;
-      actionGap = 10.0;
+      // ボタン列のタップ領域（上下 4 ずつ）の分、間隔を詰めて見た目を保つ
+      titleGap = 6.0;
+      actionGap = 6.0;
       scrubGap = 6.0;
       transportHeight = 72.0;
       volumeGap = 10.0;
       bottomGap = 10.0;
     }
-    const actionBarHeight = 36.0;
+    // 歌詞・キュー・関連のボタン列。見た目のピルは 36 だが、タップ領域を
+    // kMinTapTarget（44）にしているため列の高さは 44。
+    const actionBarHeight = kMinTapTarget;
     const scrubBarHeight = 44.0;
     const errorBannerHeight = 56.0;
     const webVolumeBarHeight = 28.0;

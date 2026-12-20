@@ -16,6 +16,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_scre
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/ui_glass.dart';
@@ -1030,6 +1031,30 @@ void main() {
     expect(find.byKey(const Key('floating_glass_nav_bar')), findsOneWidget);
     expect(find.byKey(const Key('home_speed_dial_section')), findsOneWidget);
 
+    // U1: ムードチップのタップ領域は高さ 44（見た目のピルは 36）
+    final moodTarget = find.ancestor(
+      of: find.byKey(const Key('home_mood_chip_relax')),
+      matching: find.byType(MinTapTarget),
+    );
+    expect(
+      tester.getSize(moodTarget).height,
+      greaterThanOrEqualTo(kMinTapTarget - 0.5),
+    );
+    // 見た目のピル（36、枠線 1 の内側の押下面は 34）は変えない
+    expect(
+      tester.getSize(find.byKey(const Key('home_mood_chip_relax'))).height,
+      closeTo(34, 0.5),
+    );
+    // チップの余白（ピルの外側）を押しても選択される
+    final moodPill = tester.getRect(
+      find.byKey(const Key('home_mood_chip_relax')),
+    );
+    await tester.tapAt(Offset(moodPill.center.dx, moodPill.top - 3));
+    await _pumpFrames(tester, count: 6);
+    expect(ytmClient.searchedQueries, contains('リラックス 音楽'));
+    await tester.tap(find.byKey(const Key('home_mood_chip_relax')));
+    await _pumpFrames(tester, count: 6);
+
     // ムードチップで検索切り替え & 再タップ解除
     await tester.tap(find.byKey(const Key('home_mood_chip_relax')));
     await _pumpFrames(tester, count: 6);
@@ -1857,7 +1882,7 @@ void main() {
 
     testWidgets('全画面プレイヤーのアーティスト名を押すと全画面を閉じてアーティスト画面へ', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _tapArtistAlbumLink(tester, 'Guest');
       await _pumpFrames(tester, count: 14);
       expect(client.artistCalls, ['UCguest']);
       expect(find.byKey(const Key('artist_name')), findsOneWidget);
@@ -1868,7 +1893,7 @@ void main() {
 
     testWidgets('アーティスト画面では下のタブバーが折りたたんだ形で出て、広げてタブへ移れる', (tester) async {
       await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _tapArtistAlbumLink(tester, 'Guest');
       await _pumpFrames(tester, count: 14);
       expect(find.byKey(const Key('artist_name')), findsOneWidget);
 
@@ -1935,7 +1960,7 @@ void main() {
 
     testWidgets('同じ種類の画面（別のアーティスト）へ移っても、戻っても折りたたんだ形から始まる', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('Guest').first);
+      await _tapArtistAlbumLink(tester, 'Guest');
       await _pumpFrames(tester, count: 14);
       await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
       await _pumpFrames(tester, count: 8);
@@ -1970,7 +1995,7 @@ void main() {
 
     testWidgets('別のサブ画面へ移ると、また折りたたんだ形から始まる', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _tapArtistAlbumLink(tester, 'SynthEP');
       await _pumpFrames(tester, count: 14);
       await tester.tap(find.byKey(const Key('nav_bar_expand_btn')));
       await _pumpFrames(tester, count: 8);
@@ -1986,7 +2011,7 @@ void main() {
 
     testWidgets('アルバム名でアルバム画面へ、見出しの曲数とアーティストのリンク', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _tapArtistAlbumLink(tester, 'SynthEP');
       await _pumpFrames(tester, count: 14);
       expect(
         tester
@@ -2045,7 +2070,7 @@ void main() {
 
     testWidgets('補完しても移動先が無い曲は案内を出す', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _tapArtistAlbumLink(tester, 'SynthEP');
       await _pumpFrames(tester, count: 14);
       // 2 曲目（Dawn Horizon）は watch-next にも ID が無い
       await tester.tap(find.byTooltip('メニュー').at(1));
@@ -2058,7 +2083,7 @@ void main() {
 
     testWidgets('⋮メニューの「アーティストに移動」は複数いれば選ぶ', (tester) async {
       final client = await openPlayer(tester);
-      await tester.tapOnText(find.textRange.ofSubstring('SynthEP').first);
+      await _tapArtistAlbumLink(tester, 'SynthEP');
       await _pumpFrames(tester, count: 14);
       await tester.tap(find.byTooltip('メニュー').first);
       await _pumpFrames(tester, count: 8);
@@ -3692,6 +3717,63 @@ void main() {
           expect(voteUpRect.right, lessThanOrEqualTo(voteDownRect.left + 1));
           expect(voteDownRect.right, lessThanOrEqualTo(moreRect.left + 1));
           expect(moreRect.right, lessThanOrEqualTo(scenario.width));
+          // U1: ヘッダーの各ボタンとタブはタップ領域 44 以上
+          for (final rect in [
+            providerRect,
+            voteUpRect,
+            voteDownRect,
+            moreRect,
+          ]) {
+            expect(rect.width, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+            expect(rect.height, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+          }
+          for (final key in const [
+            'drawer_tab_lyrics_btn',
+            'drawer_tab_queue_btn',
+            'drawer_tab_related_btn',
+          ]) {
+            final tab = tester.getRect(find.byKey(Key(key)));
+            expect(
+              tab.height,
+              greaterThanOrEqualTo(kMinTapTarget - 0.5),
+              reason: key,
+            );
+          }
+          // U2: 高評価・低評価は重ならず、中心間距離 44 以上。境界の内側
+          // 1pt を押すと、それぞれ自分のボタンが当たる
+          expect(voteUpRect.right, lessThanOrEqualTo(voteDownRect.left + 0.5));
+          expect(
+            voteDownRect.center.dx - voteUpRect.center.dx,
+            greaterThanOrEqualTo(kMinTapTarget - 0.5),
+          );
+          bool hits(Offset at, Finder target) {
+            final targetObject = tester.renderObject(target);
+            final result = tester.hitTestOnBinding(at);
+            return result.path.any((e) => identical(e.target, targetObject));
+          }
+
+          final upFinder = find.byKey(const Key('lyrics_vote_up_btn'));
+          final downFinder = find.byKey(const Key('lyrics_vote_down_btn'));
+          final edgeY = voteUpRect.center.dy;
+          expect(hits(Offset(voteUpRect.right - 1, edgeY), upFinder), isTrue);
+          expect(
+            hits(Offset(voteUpRect.right - 1, edgeY), downFinder),
+            isFalse,
+          );
+          expect(
+            hits(Offset(voteDownRect.left + 1, edgeY), downFinder),
+            isTrue,
+          );
+          expect(hits(Offset(voteDownRect.left + 1, edgeY), upFinder), isFalse);
+          // U6: 狭幅でもヘッダーは 1 行に収まる（タブと右側ボタンが同じ高さ）
+          final lyricsTab = tester.getRect(
+            find.byKey(const Key('drawer_tab_lyrics_btn')),
+          );
+          expect(lyricsTab.right, lessThanOrEqualTo(providerRect.left));
+          expect(
+            (lyricsTab.center.dy - providerRect.center.dy).abs(),
+            lessThan(1),
+          );
           final voteUpButton = tester.widget<IconButton>(
             find.byKey(const Key('lyrics_vote_up_btn')),
           );
@@ -5011,7 +5093,7 @@ void main() {
       final balanceRect = tester.getRect(
         find.byKey(const Key('player_title_center_balance')),
       );
-      expect(balanceRect.width, closeTo(120, 0.5));
+      expect(balanceRect.width, closeTo(kMinTapTarget * 3, 0.5));
       final downloadRect = tester.getRect(
         find.byKey(const Key('player_download_btn')),
       );
@@ -5110,6 +5192,81 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('再生中画面のボタンはタップ領域44以上で、再生とダウンロードに読み上げ名がある', (tester) async {
+      setViewport(tester, const Size(390, 844));
+      final backend = MockAudioBackend();
+      await tester.pumpWidget(
+        _buildTestApp(
+          backend,
+          authStore: signedIn(),
+          playlistApi: _FakePlaylistApi(),
+        ),
+      );
+      await _pumpFrames(tester);
+      await openPlayer(tester);
+
+      // U1: 上部（閉じる・…）、タイトル行（ダウンロード・追加・いいね）、
+      // 歌詞／次の曲／関連の列
+      final player = find.byType(FullScreenPlayerScreen);
+      final targets = <String, Finder>{
+        'close': find.descendant(of: player, matching: find.byTooltip('閉じる')),
+        'more': find.byKey(const Key('player_more_btn')),
+        'download': find.byKey(const Key('player_download_btn')),
+        'add': find.byKey(const Key('player_add_to_playlist_btn')),
+        'like': find.byKey(const Key('player_like_btn')),
+        'lyrics': find.byKey(const Key('player_lyrics_toggle_btn')),
+        'queue': find.byKey(const Key('player_queue_btn')),
+        'related': find.byKey(const Key('player_related_btn')),
+      };
+      for (final entry in targets.entries) {
+        if (entry.key == 'like' && entry.value.evaluate().isEmpty) {
+          // いいねはキーなし（タイトル行と上部ミニバーで共有）。
+          // ダウンロードと同じ高さにあるものを使う。
+          final like = likeRectNear(
+            tester,
+            tester.getRect(find.byKey(const Key('player_download_btn'))),
+          );
+          expect(like.width, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+          expect(like.height, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+          continue;
+        }
+        expect(entry.value, findsWidgets, reason: entry.key);
+        final rect = tester.getRect(entry.value.first);
+        expect(
+          rect.width,
+          greaterThanOrEqualTo(kMinTapTarget - 0.5),
+          reason: entry.key,
+        );
+        expect(
+          rect.height,
+          greaterThanOrEqualTo(kMinTapTarget - 0.5),
+          reason: entry.key,
+        );
+      }
+
+      // U5: 再生／一時停止は状態に応じた読み上げ名を持つ
+      Semantics playPause() => tester.widget<Semantics>(
+        find.byKey(const Key('player_play_pause_semantics')).first,
+      );
+      expect(playPause().properties.label, anyOf('再生', '一時停止', '読み込み中…'));
+      final playerState = ProviderScope.containerOf(tester.element(player))
+          .read(playerControllerProvider);
+      expect(
+        playPause().properties.label,
+        playerState.isPlaying
+            ? '一時停止'
+            : (playerState.isLoadingStream ? '読み込み中…' : '再生'),
+      );
+      // ダウンロードは明示的な読み上げ名（ツールチップと同じ文言）を持ち、
+      // 内側の読み上げは除外して二重にしない
+      final download = tester.widget<Semantics>(
+        find.byKey(const Key('player_download_semantics')),
+      );
+      expect(download.properties.label, 'オフライン保存（ダウンロード）');
+      expect(download.excludeSemantics, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('ワイドでプレイリスト追加が無いとき釣り合い余白も狭まる', (tester) async {
       setViewport(tester, const Size(1024, 768));
       await tester.pumpWidget(
@@ -5122,7 +5279,7 @@ void main() {
       final balanceRect = tester.getRect(
         find.byKey(const Key('player_title_center_balance')),
       );
-      expect(balanceRect.width, closeTo(80, 0.5));
+      expect(balanceRect.width, closeTo(kMinTapTarget * 2, 0.5));
       final downloadRect = tester.getRect(
         find.byKey(const Key('player_download_btn')),
       );
@@ -5495,4 +5652,17 @@ class _TrackingAuthYtmClient extends _WidgetTestYtmClient {
     }
     return const [_WidgetTestYtmClient._song2];
   }
+}
+
+/// 全画面プレイヤーのアーティスト行の名前（当たり判定の箱）を押す。
+/// 名前は行に重ねた高さ 44 の箱が受け、読み上げ（リンク）もそこにある。
+Future<void> _tapArtistAlbumLink(WidgetTester tester, String name) async {
+  final box = find.byWidgetPredicate(
+    (w) =>
+        w is Semantics &&
+        w.properties.link == true &&
+        w.properties.label == name,
+  );
+  expect(box, findsWidgets);
+  await tester.tap(box.first);
 }

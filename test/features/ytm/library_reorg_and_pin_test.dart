@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -682,6 +683,16 @@ void main() {
       for (final k in expectedKeys) {
         final finder = find.byKey(Key(k));
         expect(finder, findsOneWidget);
+        // U1: タップ領域は高さ 44 以上
+        final target = find.ancestor(
+          of: finder,
+          matching: find.byType(MinTapTarget),
+        );
+        expect(
+          tester.getSize(target).height,
+          greaterThanOrEqualTo(kMinTapTarget - 0.5),
+          reason: k,
+        );
         final x = tester.getTopLeft(finder).dx;
         if (prevX != null) expect(x, greaterThan(prevX));
         prevX = x;
