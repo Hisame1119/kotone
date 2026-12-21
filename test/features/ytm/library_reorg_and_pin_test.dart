@@ -26,6 +26,8 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_shelf_section.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this._handler);
@@ -226,8 +228,22 @@ class _TestPlayerController extends PlayerController {
   final List<YtmTrack> recent;
   final List<List<YtmTrack>> playedQueues = [];
 
+  /// playTrack で渡されたキュー（曲 ID の並び）。
+  final List<List<String>> playedTrackQueues = [];
+
   @override
   PlayerQueueState build() => PlayerQueueState(recentTracks: recent);
+
+  @override
+  Future<void> playTrack(
+    YtmTrack track, {
+    List<YtmTrack>? queue,
+    String? overrideStreamUrl,
+    String? fallbackStreamUrl,
+    bool fetchWatchNextContext = true,
+  }) async {
+    playedTrackQueues.add([for (final t in queue ?? const []) t.videoId]);
+  }
 
   @override
   Future<void> playQueue(
@@ -318,6 +334,7 @@ class _FakeLibraryClient implements YtmApiClient {
 }
 
 void main() {
+  _singleTrackQueueTests();
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
@@ -1061,10 +1078,210 @@ void main() {
   });
 }
 
+YtmTrack _homeTrack(String id) =>
+    YtmTrack(videoId: id, title: 'Track $id', artist: 'Artist $id');
+
+Future<_TestPlayerController> _pumpHome(
+  WidgetTester tester, {
+  required List<YtmShelf> shelves,
+  List<YtmTrack> recent = const [],
+  List<YtmTrack> moodTracks = const [],
+}) async {
+  tester.view.physicalSize = const Size(390, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final player = _TestPlayerController(recent: recent);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        ytmInnerTubeClientProvider.overrideWithValue(
+          _FakeHomeSpeedDialClient(shelves: shelves, moodTracks: moodTracks),
+        ),
+        authControllerProvider.overrideWith(
+          () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+        ),
+        playerControllerProvider.overrideWith(() => player),
+        downloadControllerProvider.overrideWith(_TestDownloadController.new),
+        playerOverlayControllerProvider.overrideWithValue(
+          PlayerOverlayController(),
+        ),
+      ],
+      child: MaterialApp(theme: ThemeData.dark(), home: const HomeScreen()),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return player;
+}
+
+Finder _inShelf(String shelfTitle, String text) => find.descendant(
+  of: find.byWidgetPredicate(
+    (w) => w is YtmShelfSection && w.shelf.title == shelfTitle,
+  ),
+  matching: find.text(text),
+);
+
+/// 棚部品だけを組む（ホーム以外の画面と同じ既定の使い方を含む）。
+Future<_TestPlayerController> _pumpShelf(
+  WidgetTester tester,
+  YtmShelfSection section,
+) async {
+  final player = _TestPlayerController();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        playerControllerProvider.overrideWith(() => player),
+        downloadControllerProvider.overrideWith(_TestDownloadController.new),
+        playerOverlayControllerProvider.overrideWithValue(
+          PlayerOverlayController(),
+        ),
+      ],
+      child: MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(body: SingleChildScrollView(child: section)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return player;
+}
+
+void _singleTrackQueueTests() {
+  group('ホームと最近再生の単曲再生（段階D）', () {
+    final quick = [
+      for (final id in ['q1', 'q2', 'q3']) _homeTrack(id),
+    ];
+    final others = [
+      for (final id in ['o1', 'o2', 'o3']) _homeTrack(id),
+    ];
+    final shelves = [
+      YtmShelf(title: 'もう一度聴く', items: quick),
+      YtmShelf(title: 'あなたへのおすすめ', items: others),
+    ];
+
+    testWidgets('クイックアクセスのタイルは選んだ1曲だけ、サイコロは全体', (tester) async {
+      final player = await _pumpHome(tester, shelves: shelves);
+      final section = find.byKey(const Key('home_speed_dial_section'));
+      await tester.tap(
+        find.descendant(of: section, matching: find.text('Track q2')),
+      );
+      await tester.pumpAndSettle();
+      expect(player.playedTrackQueues, [
+        ['q2'],
+      ]);
+      await tester.tap(find.byKey(const Key('home_speed_dial_dice')));
+      await tester.pumpAndSettle();
+      expect(player.playedQueues.single.length, greaterThan(1));
+    });
+
+    testWidgets('最近再生した曲の棚とその他の棚は選んだ1曲だけ', (tester) async {
+      final recent = [
+        for (final id in ['r1', 'r2', 'r3']) _homeTrack(id),
+      ];
+      final player = await _pumpHome(tester, shelves: shelves, recent: recent);
+      await tester.tap(_inShelf('最近再生した曲', 'Track r2'));
+      await tester.pumpAndSettle();
+      await tester.tap(_inShelf('あなたへのおすすめ', 'Track o3'));
+      await tester.pumpAndSettle();
+      expect(player.playedTrackQueues, [
+        ['r2'],
+        ['o3'],
+      ]);
+    });
+
+    testWidgets('ムード表示は先頭タイルも残りの行も選んだ1曲だけ、サイコロは全体', (tester) async {
+      final mood = [for (var i = 1; i <= 12; i++) _homeTrack('m$i')];
+      final player = await _pumpHome(
+        tester,
+        shelves: shelves,
+        moodTracks: mood,
+      );
+      await tester.tap(find.byKey(const Key('home_mood_chip_relax')));
+      await tester.pumpAndSettle();
+      final section = find.byKey(const Key('home_speed_dial_section'));
+      await tester.tap(
+        find.descendant(of: section, matching: find.text('Track m1')),
+      );
+      await tester.pumpAndSettle();
+      final row = find.ancestor(
+        of: find.text('Track m11'),
+        matching: find.byType(YtmTrackTile),
+      );
+      expect(
+        tester.widget<YtmTrackTile>(row).queueContext!.single.videoId,
+        'm11',
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(player.playedTrackQueues, [
+        ['m1'],
+        ['m11'],
+      ]);
+      // 9 曲＋サイコロのため、サイコロは 2 ページ目
+      await tester.drag(
+        find.descendant(of: section, matching: find.byType(PageView)),
+        const Offset(-350, 0),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home_speed_dial_dice')));
+      await tester.pumpAndSettle();
+      // サイコロは先頭タイルの 9 曲全体をシャッフル再生する（現行どおり）
+      expect(player.playedQueues.single, hasLength(9));
+    });
+
+    for (final layout in YtmShelfLayout.values) {
+      for (final single in [true, false]) {
+        testWidgets('棚部品 ${layout.name} 単曲指定=$single', (tester) async {
+          var played = 0;
+          final player = await _pumpShelf(
+            tester,
+            YtmShelfSection(
+              shelf: YtmShelf(title: '棚', items: others),
+              layout: layout,
+              singleTrackQueue: single,
+              // リストでは部品内部から直接 playTrack する上書き経路を通す
+              onTrackPlayed: () => played++,
+            ),
+          );
+          await tester.tap(find.text('Track o2'));
+          await tester.pumpAndSettle();
+          expect(played, 1);
+          expect(player.playedTrackQueues, [
+            single ? ['o2'] : ['o1', 'o2', 'o3'],
+          ]);
+        });
+      }
+    }
+
+    testWidgets('棚部品の既定（検索・アーティスト等）は棚全体をキューにする', (tester) async {
+      await _pumpShelf(
+        tester,
+        YtmShelfSection(
+          shelf: YtmShelf(title: '棚', items: others),
+          layout: YtmShelfLayout.list,
+        ),
+      );
+      for (final tile in tester.widgetList<YtmTrackTile>(
+        find.byType(YtmTrackTile),
+      )) {
+        expect(tile.queueContext!.map((t) => t.videoId), ['o1', 'o2', 'o3']);
+      }
+    });
+  });
+}
+
 class _FakeHomeSpeedDialClient extends _FakeLibraryClient {
-  _FakeHomeSpeedDialClient({required this.shelves});
+  _FakeHomeSpeedDialClient({required this.shelves, this.moodTracks = const []});
   final List<YtmShelf> shelves;
+  final List<YtmTrack> moodTracks;
 
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => shelves;
+
+  @override
+  Future<List<YtmTrack>> search(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async => moodTracks;
 }

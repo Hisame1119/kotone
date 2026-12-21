@@ -441,7 +441,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               beginOffset: const Offset(0, 0.04),
               child: YtmTrackTile(
                 track: extraTracks[i],
-                queueContext: playable,
+                // ホームのリストは選んだ 1 曲だけをキューにする（続きは自動再生）
+                queueContext: [extraTracks[i]],
               ),
             ),
         ],
@@ -472,6 +473,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               title: l10n.homeRecentlyPlayed,
               items: recentTracks.take(10).toList(growable: false),
             ),
+            singleTrackQueue: true,
           ),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 48),
@@ -506,6 +508,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               title: l10n.homeRecentlyPlayed,
               items: recentTracks.take(10).toList(growable: false),
             ),
+            singleTrackQueue: true,
           ),
         Padding(
           padding: const EdgeInsets.all(24),
@@ -631,13 +634,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 title: l10n.homeRecentlyPlayed,
                 items: visibleRecent.take(10).toList(growable: false),
               ),
+              singleTrackQueue: true,
             ),
           ),
         for (var i = 0; i < shelves.length; i++)
           if (i != speedDialIndex)
             StaggeredFadeSlide(
               index: staggerOffset++,
-              child: YtmShelfSection(shelf: shelves[i]),
+              child: YtmShelfSection(shelf: shelves[i], singleTrackQueue: true),
             ),
       ],
     );
@@ -801,7 +805,6 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                                 }
                                 return _SpeedDialTile(
                                   item: track,
-                                  queueContext: playableItems,
                                   isPinned: widget.pinnedKeys.contains(
                                     quickAccessTrackKey(track),
                                   ),
@@ -845,14 +848,9 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
 }
 
 class _SpeedDialTile extends ConsumerStatefulWidget {
-  const _SpeedDialTile({
-    required this.item,
-    required this.queueContext,
-    this.isPinned = false,
-  });
+  const _SpeedDialTile({required this.item, this.isPinned = false});
 
   final YtmTrack item;
-  final List<YtmTrack> queueContext;
   final bool isPinned;
 
   @override
@@ -916,7 +914,9 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                   unawaited(
                     ref
                         .read(playerControllerProvider.notifier)
-                        .playTrack(item, queue: widget.queueContext),
+                        // 選んだ 1 曲だけをキューにする（続きは自動再生）。
+                        // サイコロは明示的なシャッフルとして全体をキューにする
+                        .playTrack(item, queue: [item]),
                   );
                   ref
                       .read(playerOverlayControllerProvider)

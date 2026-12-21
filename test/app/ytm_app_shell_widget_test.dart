@@ -495,6 +495,17 @@ String? _currentVideoId(WidgetTester tester) =>
         .currentTrack
         ?.videoId;
 
+/// ホームの曲タップは選んだ 1 曲だけのキューになるため、曲送り（ジャケットの
+/// 横スワイプ）を確かめるテストは 2 曲のキューを明示的に組み直す。
+Future<void> _playTwoTrackQueue(WidgetTester tester) async {
+  await ProviderScope.containerOf(tester.element(find.byType(Navigator).first))
+      .read(playerControllerProvider.notifier)
+      .playQueue(const [
+        _WidgetTestYtmClient._song1,
+        _WidgetTestYtmClient._song2,
+      ]);
+}
+
 Future<void> _pumpFrames(WidgetTester tester, {int count = 6}) async {
   for (var i = 0; i < count; i++) {
     await tester.pump(const Duration(milliseconds: 60));
@@ -724,6 +735,8 @@ void main() {
       expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
 
       // サムネイル左スワイプで次の曲へ切り替え
+      await _playTwoTrackQueue(tester);
+      await _pumpFrames(tester, count: 6);
       final artworkPager = find.byKey(const Key('player_artwork_pageview'));
       expect(artworkPager, findsOneWidget);
       await tester.fling(artworkPager, const Offset(-260, 0), 900);
@@ -1238,6 +1251,26 @@ void main() {
     },
   );
 
+  testWidgets('ホームで1曲選ぶとキューはその1曲だけになり、続きは自動再生候補になる', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    await _pumpFrames(tester);
+
+    await tester.tap(find.text('Midnight Velocity').first);
+    await _pumpFrames(tester, count: 10);
+    final state = ProviderScope.containerOf(
+      tester.element(find.byType(Navigator).first),
+    ).read(playerControllerProvider);
+    expect(state.queue.map((t) => t.videoId), ['wt_song_1']);
+    expect(state.autoplayTracks.map((t) => t.videoId), ['wt_song_2']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'artwork pager keeps swiped track after lyrics page and home track tap always opens artwork mode',
     (tester) async {
@@ -1253,9 +1286,11 @@ void main() {
       await tester.pumpWidget(_buildTestApp(backend, ytmClient: ytmClient));
       await _pumpFrames(tester);
 
-      // 1曲目を開き、横スワイプで2曲目（Dawn Horizon）へ移動
+      // 1曲目を開き、2曲のキューで横スワイプして2曲目（Dawn Horizon）へ移動
       await tester.tap(find.text('Midnight Velocity').first);
       await _pumpFrames(tester, count: 10);
+      await _playTwoTrackQueue(tester);
+      await _pumpFrames(tester, count: 6);
       final pagerFinder = find.byKey(const Key('player_artwork_pageview'));
       expect(pagerFinder, findsOneWidget);
       await tester.fling(pagerFinder, const Offset(-260, 0), 900);

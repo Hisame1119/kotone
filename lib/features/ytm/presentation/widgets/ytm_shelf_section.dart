@@ -26,6 +26,7 @@ class YtmShelfSection extends ConsumerWidget {
     this.openPlayerOnPlay = true,
     this.onTrackPlayed,
     this.titleOverride,
+    this.singleTrackQueue = false,
   });
 
   final YtmShelf shelf;
@@ -35,6 +36,14 @@ class YtmShelfSection extends ConsumerWidget {
 
   /// 空タイトルの棚（ローカル生成の関連トラック等）に使う表示見出し。
   final String? titleOverride;
+
+  /// true のとき、曲を選ぶと選んだ 1 曲だけを明示キューにする（続きは自動再生）。
+  /// 既定の false は棚の再生可能曲全体をキューにする。ホームの棚だけが true。
+  final bool singleTrackQueue;
+
+  /// [item] を選んだときに渡すキュー。
+  List<YtmTrack> _queueFor(YtmTrack item, List<YtmTrack> playableItems) =>
+      singleTrackQueue ? [item] : playableItems;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -94,7 +103,7 @@ class YtmShelfSection extends ConsumerWidget {
                   beginOffset: const Offset(0, 0.04),
                   child: YtmTrackTile(
                     track: shelf.items[i],
-                    queueContext: playableItems,
+                    queueContext: _queueFor(shelf.items[i], playableItems),
                     openPlayerOnPlay: openPlayerOnPlay,
                     onTap: (shelf.items[i].isPlayable && onTrackPlayed != null)
                         ? () {
@@ -103,7 +112,10 @@ class YtmShelfSection extends ConsumerWidget {
                                   .read(playerControllerProvider.notifier)
                                   .playTrack(
                                     shelf.items[i],
-                                    queue: playableItems,
+                                    queue: _queueFor(
+                                      shelf.items[i],
+                                      playableItems,
+                                    ),
                                   ),
                             );
                             onTrackPlayed?.call();
@@ -128,7 +140,7 @@ class YtmShelfSection extends ConsumerWidget {
                   beginOffset: const Offset(0.06, 0),
                   child: YtmShelfCard(
                     item: item,
-                    queueContext: playableItems,
+                    queueContext: _queueFor(item, playableItems),
                     openPlayerOnPlay: openPlayerOnPlay,
                     onTrackPlayed: onTrackPlayed,
                   ),
