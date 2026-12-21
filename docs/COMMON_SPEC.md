@@ -2,7 +2,7 @@
 
 実装前に読んで守る規約。`main` の実コードを正とし、ここと食い違えばコードを確認してこのファイルを直す。毎回このファイルを上書き更新する（日付付きの写しは作らない。経緯は Git・`docs/plans/`・`docs/reports/`）。
 
-- 基準: `main` `3815a07`（2026-12-21）
+- 基準: `main` `200d528`＋段階D（ホーム・最近再生の単曲再生統一）（2026-12-21）
 - 製品全体の設計・歌詞仕様の詳細: `docs/SPEC.md`
 - 作業ルール（計画・監査・報告・コミット名義）: グローバルルールと `docs/HANDOFF.md`
 
@@ -108,7 +108,11 @@
 
 ### 3.1 再生
 
-- 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。`queue` を渡さなければ単曲＋自動再生（`_buildInitialQueue` が `[track]`、続きは `_fetchAutoplay`）、渡せばそのリストをキューにする（プレイリスト・アルバムの全体再生）。曲行は `YtmTrackTile` の `queueContext` で切り替える。
+- 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。曲行は `YtmTrackTile` の `queueContext`、棚は `YtmShelfSection` で渡すキューを決める。
+  - `queue` に選んだ 1 曲だけを渡す（明示キュー）: キューはその 1 曲のまま保たれ、続きは自動再生（`_syncAutoplay` が末尾の曲を種に `RDAMVM<videoId>` を取得して `autoplayTracks` へ）になる。検索・ホームの全リスト・最近再生はこの形。
+  - `queue` にリストを渡す: そのリストがキューになる（プレイリスト・アルバム・アーティスト詳細、ダウンロードミックス、ダウンロードした曲、保存コレクション、明示的な全曲再生・シャッフル・サイコロ）。
+  - `queue` を渡さない（null）: watch-next の結果でキューが作り直される（`preserveExplicitQueue: false`）。1 曲だけ再生したい入口で null を使わない。
+- 1 曲選んだら単曲再生にする入口（段階D）: ホームのクイックアクセスのタイル、ホームの棚（最近再生した曲・おすすめのミュージックビデオ・その他すべて。`YtmShelfSection(singleTrackQueue: true)`）、ムード表示の先頭タイルと残りの行、ライブラリの再生履歴、ダウンロードページの最近再生リスト（`downloadedGroupKind == recentlyPlayed` のコレクション画面）。`YtmShelfSection` の既定（`singleTrackQueue: false`）は棚全体がキューで、検索の探索棚・アーティスト画面・プレイヤーの関連棚はこの既定を使う。新しい入口を足す時は、どちらの形か決めてテストで固定する。
 - 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
 - 主音源の読み込みに失敗したら `fallbackUrl` で読み直す（`_selectPlaybackUrls`、`loadNativeAudioSourceWithFallback`）。フォールバック時のログは実際に読み込んだ音源の種別で出す。
 - 一時 URL（ダウンロード音源のファイル URL・オフラインのジャケット URL）をキュー・最近再生などの永続モデルへ混ぜない。
@@ -191,4 +195,3 @@
 
 - `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
 - `KOTONE_BUILD_CHANNEL`（`update_models.dart`）: タグビルドだけ `stable` を埋め込む。main・手動ビルドは不明扱い。
-- 段階D（ホーム全リスト・最近再生の単曲再生統一）は保留中で未実装。再開の指示があるまで、ホームのリストから再生する挙動を変えない。

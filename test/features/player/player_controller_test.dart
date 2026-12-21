@@ -1880,6 +1880,93 @@ void main() {
     });
   });
 
+  group('1 曲だけの明示キュー（ホーム・最近再生から選んだ場合）', () {
+    Future<PlayerController> playSingle() async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(fakeApi.trackA, queue: [fakeApi.trackA]);
+      await _flushMicrotasks();
+      return controller;
+    }
+
+    List<String> ids(List<YtmTrack> tracks) => [
+      for (final t in tracks) t.videoId,
+    ];
+
+    test('キューは選んだ 1 曲のまま、選んだ曲を種に自動再生へ流れる', () async {
+      await playSingle();
+      var state = container.read(playerControllerProvider);
+      expect(ids(state.queue), ['track_a']);
+      expect(fakeApi.autoplaySeeds, ['track_a']);
+      expect(ids(state.autoplayTracks), isNotEmpty);
+      expect(state.autoplayTracks.any((t) => t.videoId == 'track_a'), isFalse);
+      final firstAutoplay = state.autoplayTracks.first.videoId;
+
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, firstAutoplay);
+      expect(ids(state.queue), ['track_a', firstAutoplay]);
+    });
+
+    test('自動再生オフなら 1 曲で終わる', () async {
+      await container.read(autoplayProvider.notifier).setEnabled(false);
+      await playSingle();
+      expect(fakeApi.autoplaySeeds, isEmpty);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(ids(state.queue), ['track_a']);
+      expect(state.currentTrack?.videoId, 'track_a');
+      expect(state.isPlaying, isFalse);
+    });
+
+    test('取得に失敗しても選んだ曲は再生し、1 曲で終わる', () async {
+      fakeApi.autoplayError = DioException(
+        requestOptions: RequestOptions(path: '/next'),
+        type: DioExceptionType.connectionError,
+      );
+      await playSingle();
+      var state = container.read(playerControllerProvider);
+      expect(state.currentTrack?.videoId, 'track_a');
+      expect(state.isPlaying, isTrue);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(ids(state.queue), ['track_a']);
+      expect(state.currentTrack?.videoId, 'track_a');
+      expect(state.isPlaying, isFalse);
+    });
+
+    test('リピート・シャッフル中は自動再生を取らない（キューは 1 曲のまま）', () async {
+      final controller = await playSingle();
+      controller.cycleRepeatMode(); // 全曲リピート
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).autoplayTracks, isEmpty);
+      controller.cycleRepeatMode(); // 1 曲リピート
+      controller.cycleRepeatMode(); // オフ
+      controller.toggleShuffle();
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.autoplayTracks, isEmpty);
+      expect(ids(state.queue), ['track_a']);
+    });
+
+    test('キューを閉じるとキューと自動再生候補の両方が消えて止まる', () async {
+      final controller = await playSingle();
+      expect(
+        container.read(playerControllerProvider).autoplayTracks,
+        isNotEmpty,
+      );
+      await controller.clearQueueAndStop();
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.queue, isEmpty);
+      expect(state.autoplayTracks, isEmpty);
+      expect(state.currentTrack, isNull);
+      expect(state.isPlaying, isFalse);
+    });
+  });
+
   group('再生中の曲のアーティスト・アルバムの補完', () {
     const refsA = YtmTrack(
       videoId: 'track_a',

@@ -460,6 +460,10 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             for (final t in allPlayable)
               if (dlState.isDownloaded(t.videoId)) t,
           ];
+    // ダウンロードページの最近再生リストは、1 曲選んだら単曲再生にする
+    final isRecentlyPlayedGroup =
+        widget.args.downloadedGroupKind ==
+        DownloadedCollectionGroupKind.recentlyPlayed;
     final dlSummary = ref.watch(
       downloadControllerProvider.select(
         (s) => (
@@ -1015,8 +1019,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                     beginOffset: const Offset(0, 0.04),
                     child: YtmTrackTile(
                       track: track,
+                      // 最近再生は選んだ 1 曲だけ（続きは自動再生）。それ以外は
                       // 保存した曲は保存した曲の中で、灰色の曲は全曲の中で再生する
-                      queueContext: saved ? playable : allPlayable,
+                      queueContext: isRecentlyPlayedGroup
+                          ? [track]
+                          : (saved ? playable : allPlayable),
                       dimmed: !saved,
                       onRemoveFromPlaylist: canRemove
                           ? () => unawaited(_removeTrack(track.setVideoId!))

@@ -1311,9 +1311,10 @@ class _LibraryHistoryScreen extends ConsumerWidget {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.only(bottom: bottomInset),
                 itemCount: recentTracks.length,
+                // 選んだ 1 曲だけをキューにする（続きは自動再生）
                 itemBuilder: (context, index) => YtmTrackTile(
                   track: recentTracks[index],
-                  queueContext: recentTracks,
+                  queueContext: [recentTracks[index]],
                 ),
               ),
       ),

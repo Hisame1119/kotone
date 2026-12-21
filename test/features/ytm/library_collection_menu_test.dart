@@ -1383,6 +1383,11 @@ void main() {
     expect(tileOf('Song single'), findsOneWidget);
     expect(tileOf('Song a'), findsOneWidget);
     expect(tileOf('Song x'), findsNothing);
+    // 開いた先で 1 曲選んだら選んだ曲だけをキューにする（段階D）
+    for (final title in ['Song single', 'Song a']) {
+      final tile = tester.widget<YtmTrackTile>(tileOf(title));
+      expect(tile.queueContext!.map((t) => t.title), [title], reason: title);
+    }
     // ヘッダー画像も同じアセット。ダウンロードボタンは出さない
     final headerImages = [
       for (final im in tester.widgetList<Image>(find.byType(Image)))
@@ -1662,7 +1667,34 @@ void main() {
     expect(_menuItems(), contains('deleteDownload'));
   });
 
-  testWidgets('history screen recent display is unchanged', (tester) async {
+  testWidgets('downloaded songs opened from downloads keep the whole-list '
+      'queue (single-track play is recent only)', (tester) async {
+    final state = DownloadsState(
+      isLoaded: true,
+      smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+      items: {'s1': _savedRecord('s1'), 's2': _savedRecord('s2')},
+    );
+    await _pump(
+      tester,
+      downloads: () => _SlowDownloads(state),
+      recentTracks: [_t('s1')],
+    );
+    await _filter(tester, 'downloads');
+    await tester.tap(find.text('ダウンロードした曲'));
+    await _settle(tester, 20);
+    expect(find.byType(YtmCollectionScreen), findsOneWidget);
+    for (final title in ['Song s1', 'Song s2']) {
+      final tile = tester.widget<YtmTrackTile>(tileOf(title));
+      expect(tile.queueContext!.map((t) => t.videoId).toSet(), {
+        's1',
+        's2',
+      }, reason: title);
+    }
+  });
+
+  testWidgets('history screen keeps the list and plays the chosen track only', (
+    tester,
+  ) async {
     final state = DownloadsState(
       isLoaded: true,
       smartSettings: const SmartDownloadSettings(bannerDismissed: true),
@@ -1679,6 +1711,10 @@ void main() {
     expect(find.text('Song x'), findsOneWidget);
     expect(find.text('Song single'), findsOneWidget);
     final tiles = tester.widgetList<YtmTrackTile>(find.byType(YtmTrackTile));
-    expect(tiles.first.queueContext!.map((t) => t.videoId), ['x', 'single']);
+    // 表示は従来どおり全件。1 曲選んだら選んだ曲だけをキューにする（段階D）
+    expect(tiles.map((t) => t.queueContext!.map((q) => q.videoId).toList()), [
+      ['x'],
+      ['single'],
+    ]);
   });
 }
