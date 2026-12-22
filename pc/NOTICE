@@ -27,10 +27,10 @@ Modified by Kotone (Hisame1119) on 2026-12-16:
   (`kotone`), single-instance named pipe (`kotone-jam-*`), autostart entry (`kotone`),
   and URL protocol registration (`kotone://`, while keeping `ytm-rs://` parsing compatibility)
   so Kotone PC can coexist cleanly alongside an existing ytm-rs installation.
-- Pointed release/update checks to `Hisame1119/ytm-lyrics-ios` releases.
+- Pointed release/update checks to `Hisame1119/kotone` releases.
 - Added GPL-3.0 upstream attribution in the in-app Settings > About screen.
 
 Source Code Availability
 ------------------------
 Full corresponding source code for Kotone PC Edition is published at:
-https://github.com/Hisame1119/ytm-lyrics-ios (under `pc/`).
+https://github.com/Hisame1119/kotone (under `pc/`).

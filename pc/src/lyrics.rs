@@ -967,7 +967,7 @@ impl Client {
             .get(LRCLIB_SEARCH)
             .query(&params)
             // LRCLib asks clients to say who they are.
-            .header(reqwest::header::USER_AGENT, concat!("kotone/", env!("CARGO_PKG_VERSION"), " (https://github.com/Hisame1119/ytm-lyrics-ios)"))
+            .header(reqwest::header::USER_AGENT, concat!("kotone/", env!("CARGO_PKG_VERSION"), " (https://github.com/Hisame1119/kotone)"))
             .timeout(Duration::from_secs(10))
             .send()
             .await?
@@ -978,7 +978,7 @@ impl Client {
 
 }
 
-const USER_AGENT: &str = concat!("kotone/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Hisame1119/ytm-lyrics-ios)");
+const USER_AGENT: &str = concat!("kotone/", env!("CARGO_PKG_VERSION"), " (+https://github.com/Hisame1119/kotone)");
 
 /// The public API's query: title, artist and album always (they are its cache key), and
 /// the length in whole seconds when it's known.

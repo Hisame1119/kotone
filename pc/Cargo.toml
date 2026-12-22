@@ -3,7 +3,7 @@ name = "kotone"
 version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/Hisame1119/ytm-lyrics-ios"
+repository = "https://github.com/Hisame1119/kotone"
 description = "Kotone PC — Native YouTube Music client with synchronized lyrics (based on grapedjuice/ytm-rs)"
 
 [dependencies]

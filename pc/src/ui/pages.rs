@@ -6518,7 +6518,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-about-privacy"), Some(tr!("settings-about-privacy-desc")), |ui| {
             if pill(ui, tr!("settings-open"), Some(icon::LINK), false).clicked() {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(
-                    "https://github.com/Hisame1119/ytm-lyrics-ios/blob/main/pc/PRIVACY.md",
+                    "https://github.com/Hisame1119/kotone/blob/main/pc/PRIVACY.md",
                 ));
             }
         });

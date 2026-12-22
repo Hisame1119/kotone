@@ -1,4 +1,4 @@
-# ytm-lyrics-ios 技術仕様書 (SPEC)
+# Kotone 技術仕様書 (SPEC)
 
 - 作成日: 2026-12-05
 - ステータス: 現行仕様（v0.2.0）
@@ -8,7 +8,7 @@
 
 ## 1. 概要・目的
 
-`ytm-lyrics-ios` は、YouTube Music 公式 iOS アプリの貧弱な歌詞表示体験（プレーンテキスト中心・単語同期非対応・視覚的没入感の欠如）を解決することを目的とした、個人開発・OSS 志向の YouTube Music iOS クライアントである。
+`Kotone` は、YouTube Music 公式 iOS アプリの貧弱な歌詞表示体験（プレーンテキスト中心・単語同期非対応・視覚的没入感の欠如）を解決することを目的とした、個人開発・OSS 志向の YouTube Music iOS クライアントである。
 
 ### 設計方針の原点
 - **思想的ベース**: `grapedjuice/ytm-rs` の設計思想（特に Better Lyrics / Unison を軸とした高品質な同期歌詞体験、マルチプロバイダ・フォールバック、ローマ字／翻訳・オフセット調整の統合）に着想を得ている。
@@ -94,7 +94,7 @@
 Feature-first かつ Clean Architecture 寄りのレイヤー分離（`domain` / `data` / `presentation`）を採用し、歌詞エンジンを再生や UI から独立させて単体テスト容易性を確保する。
 
 ```text
-ytm-lyrics-ios/
+kotone/
 ├── .github/
 │   └── workflows/               # CI (analyze/test) および macos-latest .ipa ビルド
 ├── docs/

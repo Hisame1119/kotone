@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/Hisame1119/ytm-lyrics-ios/releases";
-const BY_TAG: &str = "https://api.github.com/repos/Hisame1119/ytm-lyrics-ios/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/Hisame1119/ytm-lyrics-ios/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/Hisame1119/kotone/releases";
+const BY_TAG: &str = "https://api.github.com/repos/Hisame1119/kotone/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/Hisame1119/kotone/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
