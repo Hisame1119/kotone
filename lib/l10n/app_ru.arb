@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Новое",
   "updateReleaseNotesImproved": "Улучшено",
   "updateReleaseNotesFixed": "Исправлено",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Станции",
+  "stationLiveBadge": "В ЭФИРЕ",
+  "stationOpenInYouTube": "Открыть в YouTube",
+  "stationClose": "Закрыть станцию",
+  "stationEmptyTitle": "Станций пока нет",
+  "stationEmptyHint": "Здесь появятся станции, закреплённые в быстром доступе на главной, а также запущенные из поиска или истории.",
+  "stationPlaybackFailed": "Не удалось воспроизвести эту станцию"
 }

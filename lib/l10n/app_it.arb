@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Novità",
   "updateReleaseNotesImproved": "Miglioramenti",
   "updateReleaseNotesFixed": "Correzioni",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Stazioni",
+  "stationLiveBadge": "IN DIRETTA",
+  "stationOpenInYouTube": "Apri in YouTube",
+  "stationClose": "Chiudi stazione",
+  "stationEmptyTitle": "Ancora nessuna stazione",
+  "stationEmptyHint": "Qui compaiono le stazioni fissate nell’Accesso rapido della Home o riprodotte dalla ricerca o dalla cronologia.",
+  "stationPlaybackFailed": "Impossibile riprodurre questa stazione"
 }

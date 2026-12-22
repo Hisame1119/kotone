@@ -25,6 +25,7 @@ import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 
 /// YouTube Music × Apple Music 融合ホーム画面（ムードチップ＋3×3スピードダイヤル＋カルーセル棚）。
 class HomeScreen extends ConsumerStatefulWidget {
@@ -162,9 +163,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recentTracks = ref.watch(
       playerControllerProvider.select((s) => s.recentTracks),
     );
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-    );
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,

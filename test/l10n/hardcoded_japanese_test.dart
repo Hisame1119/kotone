@@ -20,6 +20,9 @@ const Map<String, String> _excludedFiles = {
 
 /// ファイル単位ではなくリテラル単位の除外（検索クエリ・判定用など）。
 const Map<String, Set<String>> _excludedLiterals = {
+  // ステーションを見つける検索クエリ（表示言語で変えない固定値）。
+  'lib/features/station/presentation/providers/station_catalog_providers.dart':
+      {'ステーション'},
   // ホームのムード: 検索クエリと既存ディスクキャッシュキーは表示言語で
   // 変えない固定値。「もう一度聴く」はサーバー棚タイトルの判定用。
   'lib/features/ytm/presentation/screens/home_screen.dart': {

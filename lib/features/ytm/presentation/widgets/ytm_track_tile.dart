@@ -315,6 +315,7 @@ Future<void> showYtmTrackMenu(
       .isPinned(track);
   final dlState = ref.read(downloadControllerProvider);
   final isDownloaded = dlState.isDownloaded(track.videoId);
+  final live = track.isLiveStream;
   final isDownloading = dlState.isDownloading(track.videoId);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final accent = context.kotoneTheme.accent;
@@ -340,13 +341,15 @@ Future<void> showYtmTrackMenu(
       ),
     ],
     quickActions: [
-      YtmMenuSheetAction(
-        key: const Key('track_menu_play_next'),
-        value: _TrackMenuAction.playNext,
-        icon: Icons.playlist_play_rounded,
-        label: l10n.menuPlayNext,
-      ),
-      if (canEditPlaylists)
+      // ライブ配信（ステーション）は曲のキュー・プレイリストに入れない。
+      if (!live)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_play_next'),
+          value: _TrackMenuAction.playNext,
+          icon: Icons.playlist_play_rounded,
+          label: l10n.menuPlayNext,
+        ),
+      if (canEditPlaylists && !live)
         YtmMenuSheetAction(
           key: const Key('track_menu_add_to_playlist'),
           value: _TrackMenuAction.addToPlaylist,
@@ -362,32 +365,37 @@ Future<void> showYtmTrackMenu(
         ),
     ],
     actions: [
-      YtmMenuSheetAction(
-        key: const Key('track_menu_start_mix'),
-        value: _TrackMenuAction.startMix,
-        icon: Icons.radio_rounded,
-        iconWidget: const MixIcon(),
-        label: l10n.menuStartMix,
-      ),
-      YtmMenuSheetAction(
-        value: _TrackMenuAction.addToQueue,
-        icon: Icons.queue_music_rounded,
-        label: l10n.menuAddToQueue,
-      ),
-      YtmMenuSheetAction(
-        value: _TrackMenuAction.toggleDownload,
-        icon: isDownloaded
-            ? Icons.delete_outline_rounded
-            : isDownloading
-            ? Icons.cancel_outlined
-            : Icons.download_rounded,
-        iconColor: isDownloaded ? accent : null,
-        label: isDownloaded
-            ? l10n.menuRemoveDownload
-            : isDownloading
-            ? l10n.menuCancelDownload
-            : l10n.menuDownload,
-      ),
+      if (!live)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_start_mix'),
+          value: _TrackMenuAction.startMix,
+          icon: Icons.radio_rounded,
+          iconWidget: const MixIcon(),
+          label: l10n.menuStartMix,
+        ),
+      if (!live)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_add_to_queue'),
+          value: _TrackMenuAction.addToQueue,
+          icon: Icons.queue_music_rounded,
+          label: l10n.menuAddToQueue,
+        ),
+      if (!live)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_download'),
+          value: _TrackMenuAction.toggleDownload,
+          icon: isDownloaded
+              ? Icons.delete_outline_rounded
+              : isDownloading
+              ? Icons.cancel_outlined
+              : Icons.download_rounded,
+          iconColor: isDownloaded ? accent : null,
+          label: isDownloaded
+              ? l10n.menuRemoveDownload
+              : isDownloading
+              ? l10n.menuCancelDownload
+              : l10n.menuDownload,
+        ),
       // 動画にはアルバムが無い（ID がある時だけ出す）
       if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
         YtmMenuSheetAction(

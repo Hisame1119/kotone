@@ -33,6 +33,7 @@ import '../../data/audio_backend.dart';
 import '../../domain/duration_resolution.dart';
 import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
+import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
 
 /// キュー制御、音声ストリーム解決・自動復帰、歌詞・関連曲連動を担うコントローラ。
@@ -59,6 +60,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
   StreamSubscription<void>? _pauseRequestedSub;
+  StreamSubscription<void>? _playRequestedSub;
+
+  /// ステーションへ再生エンジンを譲った後、曲の音源を読み直す必要があるか。
+  /// 再生エンジンの音源はステーションへ差し替わっているため、次に再生する
+  /// ときは音源を決め直して [_stationResumePositionMs] から再開する。
+  bool _needsAudioReloadAfterStation = false;
+
+  /// ステーションへ譲った時点の曲の位置（読み直し時の再開位置）。
+  int _stationResumePositionMs = 0;
+
+  /// 曲の音源の読み直し中か（二重に読み直さない）。
+  bool _reloadingAfterStation = false;
 
   CancelToken? _activeCancelToken;
   int _playbackGeneration = 0;
@@ -210,6 +223,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _offlineStore = ref.watch(offlineMediaStoreProvider);
 
     _bindBackendListeners();
+    ref.listen(playbackOwnerProvider, (_, _) => _syncRemotePlayRouting());
     ref.onDispose(_disposeResources);
     unawaited(_loadPersistedData());
     ref.listen(authControllerProvider.select((s) => s.isSignedIn), (_, next) {
@@ -283,9 +297,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _skipNextSub?.cancel();
     _skipPrevSub?.cancel();
     _pauseRequestedSub?.cancel();
+    _playRequestedSub?.cancel();
 
     _stateSub = _backend.stateStream.listen((backendState) {
-      if (!ref.mounted || _suppressBackendEvents) return;
+      if (!ref.mounted || _suppressBackendEvents || _stationOwnsBackend) {
+        return;
+      }
       final isError = backendState.status == PlayerPlaybackStatus.error;
       if (backendState.status == PlayerPlaybackStatus.playing || isError) {
         _awaitingInitialPlayback = false;
@@ -363,7 +380,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
 
     _positionSub = _backend.positionMsStream.listen((posMs) {
-      if (!ref.mounted || _suppressBackendEvents) return;
+      if (!ref.mounted || _suppressBackendEvents || _stationOwnsBackend) {
+        return;
+      }
       // 長く聴き続けている間も、落ちたときに聴いた時間が失われないよう
       // 一定間隔で区間を区切って報告する（公式 Web も定期的に報告する）。
       final segmentStart = _historySegmentStartMs;
@@ -386,7 +405,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
 
     _completedSub = _backend.completedStream.listen((_) {
-      if (!ref.mounted || _suppressBackendEvents) return;
+      if (!ref.mounted || _suppressBackendEvents || _stationOwnsBackend) {
+        return;
+      }
       // 次曲の音源差し替え中・再生開始前に届く完了は、前曲の完了の
       // 再発行とみなして捨てる（次曲の終了と誤認して飛ばさない）。
       if (_awaitingInitialPlayback) return;
@@ -394,23 +415,140 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
 
     _skipNextSub = _backend.skipToNextRequestedStream.listen((_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _stationOwnsBackend) return;
       unawaited(skipToNext());
     });
 
     _skipPrevSub = _backend.skipToPreviousRequestedStream.listen((_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _stationOwnsBackend) return;
       unawaited(skipToPrevious());
     });
 
     _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || _stationOwnsBackend) return;
       // OS のメディア操作による一時停止は、再生開始の空振りと
       // 状態だけでは区別できないため、開始確認を取り消す。
       _awaitingInitialPlayback = false;
       _playbackStartWatchdog?.cancel();
       _stopEndWatch();
     });
+
+    // OS の再生要求は、曲の音源を読み直す必要があるときだけここへ来る
+    // （それ以外はバックエンドが直接再生する）。
+    _playRequestedSub = _backend.playRequestedStream.listen((_) {
+      if (!ref.mounted || _stationOwnsBackend) return;
+      if (_needsAudioReloadAfterStation && !state.isPlaying) {
+        unawaited(togglePlayPause());
+      }
+    });
+  }
+
+  /// ステーションが再生エンジンを使っているか。
+  bool get _stationOwnsBackend =>
+      ref.read(playbackOwnerProvider) == PlaybackOwner.station;
+
+  /// OS の再生要求を外部処理（所有者への振り分け）にするかを反映する。
+  void _syncRemotePlayRouting() {
+    if (!ref.mounted) return;
+    _backend.setRemotePlayHandledExternally(
+      _stationOwnsBackend || _needsAudioReloadAfterStation,
+    );
+  }
+
+  /// 曲の再生を始める前に、ステーションから再生エンジンを取り戻す。
+  /// 新しく音源を読み込むので、読み直しの印は落とす。
+  void _takeBackendFromStation() {
+    _needsAudioReloadAfterStation = false;
+    ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+    _syncRemotePlayRouting();
+  }
+
+  /// ステーションへ再生エンジンを譲る。曲は一時停止し、位置・キュー・状態は
+  /// 保持する。次に曲を再生するときは音源を決め直して、この位置から再開する。
+  Future<void> suspendForStation() async {
+    final hadTrack = state.currentTrack != null;
+    final position = _backend.currentPositionMs > 0 && !_suppressBackendEvents
+        ? _backend.currentPositionMs
+        : state.positionMs;
+    // 読み込み中の解決・開始確認・終了見張りを止める。
+    final oldGeneration = _playbackGeneration;
+    final generation = ++_playbackGeneration;
+    if (_historyRecordedGeneration == oldGeneration) {
+      // 同じ再生の再開では履歴を二重に記録しない。
+      _historyRecordedGeneration = generation;
+    }
+    _activeCancelToken?.cancel('station');
+    _activeCancelToken = null;
+    _playbackStartWatchdog?.cancel();
+    _stopEndWatch();
+    _awaitingInitialPlayback = false;
+    _recoveringStream = false;
+    _flushHistorySegment(endMs: position);
+    if (state.isPlaying || state.status == PlayerPlaybackStatus.loading) {
+      await _backend.pause();
+    }
+    if (!ref.mounted) return;
+    _stationResumePositionMs = position;
+    _needsAudioReloadAfterStation = hadTrack;
+    _suppressBackendEvents = false;
+    if (hadTrack) {
+      ref.read(playerPositionNotifierProvider).setImmediate(position);
+      _lastStatePositionSyncMs = position;
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.paused,
+        isLoadingStream: false,
+        positionMs: position,
+        clearErrorMessage: true,
+      );
+    }
+    _syncRemotePlayRouting();
+  }
+
+  /// ステーションが使った再生エンジンを曲へ戻した後、曲の音源を決め直して
+  /// 保存位置から再生する。
+  Future<void> _reloadAfterStation() async {
+    final track = state.currentTrack;
+    if (track == null || _reloadingAfterStation) return;
+    _reloadingAfterStation = true;
+    try {
+      ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+      final generation = _playbackGeneration;
+      final cancelToken = CancelToken();
+      _activeCancelToken?.cancel('superseded');
+      _activeCancelToken = cancelToken;
+      _streamRecoveryAttempts = 0;
+      _suppressBackendEvents = true;
+      _awaitingInitialPlayback = true;
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.loading,
+        isLoadingStream: true,
+        clearErrorMessage: true,
+      );
+      await _resolveAndStartAudio(
+        generation: generation,
+        track: track,
+        overrideStreamUrl: _activeOverrideUrl,
+        fallbackStreamUrl: _activeFallbackUrl,
+        cancelToken: cancelToken,
+        initialPositionMs: _stationResumePositionMs,
+      );
+    } finally {
+      _reloadingAfterStation = false;
+    }
+  }
+
+  /// 再生に影響させずに、ライブ配信（ステーション）を端末内の最近再生へ入れる。
+  void recordExternalRecent(YtmTrack track) {
+    if (!track.isPlayable) return;
+    _hasMutatedRecent = true;
+    final updated = _prependRecentTrack(
+      track.copyWith(clearDurationSeconds: true),
+    );
+    state = state.copyWith(
+      localRecentTracks: updated,
+      recentTracks: _mergedRecent(updated),
+    );
+    unawaited(_saveRecentTracks());
   }
 
   Future<void> _disposeResources() async {
@@ -436,6 +574,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
     await _pauseRequestedSub?.cancel();
+    await _playRequestedSub?.cancel();
   }
 
   Future<void> _loadPersistedData() async {
@@ -545,10 +684,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
     String? overrideStreamUrl,
     String? fallbackStreamUrl,
     bool fetchWatchNextContext = true,
+    bool routeLiveToStation = true,
   }) async {
     if (!track.isPlayable && overrideStreamUrl == null) {
       return;
     }
+    // 画面から選ばれたライブ配信（ステーション・配信中ライブ）は、曲の
+    // 状態・キューに触れずにステーション専用プレイヤーへ渡す。キュー内の
+    // 遷移（次へ・前へ・自動再生）では渡さず、現行どおり扱う。
+    if (routeLiveToStation && track.isLiveStream && overrideStreamUrl == null) {
+      ref.read(stationOpenRequestProvider.notifier).request(track);
+      return;
+    }
+    _takeBackendFromStation();
 
     _endHistorySession();
     _stopEndWatch();
@@ -608,12 +756,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).setImmediate(0);
     final wasPlaying = state.isPlaying;
 
+    // 画面から渡された明示キューにはライブ配信を入れない（キュー内の遷移で
+    // 渡し直すキューは、そのまま保つ）。
+    final explicitQueue = queue == null || !routeLiveToStation
+        ? queue
+        : [
+            for (final item in queue)
+              if (!item.isLiveStream || item.videoId == track.videoId) item,
+          ];
     final nextQueue = _buildInitialQueue(
       startTrack,
-      explicitQueue: queue == null || startResolved == null
-          ? queue
+      explicitQueue: explicitQueue == null || startResolved == null
+          ? explicitQueue
           : [
-              for (final item in queue)
+              for (final item in explicitQueue)
                 item.videoId == track.videoId
                     ? applyResolvedDuration(item, startResolved)
                     : item,
@@ -683,6 +839,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// ローカルバンドル済みデモ楽曲を全画面プレイヤーで再生する。
   Future<void> playLocalDemo(LoadedLocalDemo demo) async {
+    _takeBackendFromStation();
     final track = YtmTrack(
       videoId: demo.manifest.videoId,
       title: demo.manifest.title,
@@ -770,19 +927,30 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 指定されたキューを先頭または指定インデックスから再生する。
   Future<void> playQueue(List<YtmTrack> tracks, {int initialIndex = 0}) async {
+    if (tracks.isEmpty) return;
+    // 選んだ項目がライブ配信なら、曲のキューに触れずステーションへ渡す。
+    final selected = tracks[initialIndex.clamp(0, tracks.length - 1)];
+    if (selected.isPlayable && selected.isLiveStream) {
+      await playTrack(selected);
+      return;
+    }
+    // ライブ配信（ステーション）は曲のキューに入れない。
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable) t,
+        if (t.isPlayable && !t.isLiveStream) t,
     ];
     if (playable.isEmpty) return;
     _unshuffledQueue = null;
-    final safeIndex = initialIndex.clamp(0, playable.length - 1);
+    var safeIndex = playable.indexWhere(
+      (t) => identical(t, selected) || t.videoId == selected.videoId,
+    );
+    if (safeIndex < 0) safeIndex = 0;
     await playTrack(playable[safeIndex], queue: playable);
   }
 
   /// 「次に再生」として現在位置の直後に楽曲を挿入する。
   void enqueueNext(YtmTrack track) {
-    if (!track.isPlayable) return;
+    if (!track.isPlayable || track.isLiveStream) return;
     if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
@@ -796,7 +964,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// キュー末尾に楽曲を追加する。
   void addToQueue(YtmTrack track) {
-    if (!track.isPlayable) return;
+    if (!track.isPlayable || track.isLiveStream) return;
     if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
@@ -811,7 +979,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
+        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
+          t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {
@@ -829,7 +998,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
+        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
+          t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {
@@ -856,7 +1026,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // キュー内の曲を手で選ぶのも手動スキップとして扱う。
     clearSleepTimer();
     final target = state.queue[index];
-    await playTrack(target, queue: state.queue, fetchWatchNextContext: true);
+    await playTrack(
+      target,
+      queue: state.queue,
+      fetchWatchNextContext: true,
+      routeLiveToStation: false,
+    );
   }
 
   /// 再生・一時停止を切り替える（ストリーム期限切れ時は自動再解決）。
@@ -874,6 +1049,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _restartHistoryForReplay();
       await seekToMs(0, userSeek: false);
     }
+
+    // ステーションの後は再生エンジンの音源が差し替わっているため、音源を
+    // 決め直して保存位置から再開する（期限切れの取り直しとは別経路）。
+    if (_needsAudioReloadAfterStation && state.currentTrack != null) {
+      await _reloadAfterStation();
+      return;
+    }
+    // 再開する曲が無いままステーションの音源を鳴らさない。
+    if (_stationOwnsBackend) return;
 
     if (_activeOverrideUrl == null &&
         (_activeStreamInfo?.isExpired == true ||
@@ -895,6 +1079,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// シーク後猶予を適用せず、停止判定の数え直しだけを行う。
   Future<void> seekToMs(int positionMs, {bool userSeek = true}) async {
     _userPlaybackActionSerial++;
+    if (_needsAudioReloadAfterStation) {
+      // 再生エンジンにはステーションの音源が入っているため触らない。
+      // 位置だけ覚えて、次の再生で音源を決め直すときに使う。
+      final clamped = positionMs < 0 ? 0 : positionMs;
+      _stationResumePositionMs = clamped;
+      ref.read(playerPositionNotifierProvider).setImmediate(clamped);
+      _lastStatePositionSyncMs = clamped;
+      state = state.copyWith(positionMs: clamped);
+      return;
+    }
     // 頭出し（1 曲リピート・終了後の再生し直し）では、終了の処理をやり直せる
     // ようにする。
     _completionHandledGeneration = -1;
@@ -1013,6 +1207,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state.queue[nextIndex],
       queue: state.queue,
       fetchWatchNextContext: true,
+      routeLiveToStation: false,
     );
   }
 
@@ -1050,7 +1245,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // 移した曲が新しい種になる。残りの自動再生の曲はそのまま使う。
     _autoplaySeedId = moving.last.videoId;
     state = state.copyWith(autoplayTracks: auto.sublist(index + 1));
-    await playTrack(moving.last, queue: nextQueue, fetchWatchNextContext: true);
+    await playTrack(
+      moving.last,
+      queue: nextQueue,
+      fetchWatchNextContext: true,
+      routeLiveToStation: false,
+    );
   }
 
   bool _autoplayEligible() =>
@@ -1200,6 +1400,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state.queue[prevIndex],
       queue: state.queue,
       fetchWatchNextContext: true,
+      routeLiveToStation: false,
     );
   }
 
@@ -1612,6 +1813,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required CancelToken cancelToken,
     DownloadedTrackRecord? knownRecord,
     bool recordChecked = false,
+    int initialPositionMs = 0,
   }) async {
     try {
       String urlToPlay;
@@ -1714,8 +1916,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
         url: urlToPlay,
         track: effectiveTrack,
         headers: headers,
+        initialPositionMs: initialPositionMs,
         fallbackUrl: effectiveFallback,
       );
+      if (_needsAudioReloadAfterStation && generation == _playbackGeneration) {
+        // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
+        _needsAudioReloadAfterStation = false;
+        _syncRemotePlayRouting();
+      }
       // 音源差し替えが終わるまでイベント抑制を解かない。差し替え前の
       // pause 等で前曲の完了が再発行されても次曲の終了と誤認しない。
       if (generation == _playbackGeneration) {

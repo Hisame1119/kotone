@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "جديد",
   "updateReleaseNotesImproved": "تحسينات",
   "updateReleaseNotesFixed": "إصلاحات",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "المحطات",
+  "stationLiveBadge": "مباشر",
+  "stationOpenInYouTube": "فتح في YouTube",
+  "stationClose": "إغلاق المحطة",
+  "stationEmptyTitle": "لا توجد محطات بعد",
+  "stationEmptyHint": "تظهر هنا المحطات التي تثبّتها في الوصول السريع في الصفحة الرئيسية، أو التي تشغّلها من البحث أو السجل.",
+  "stationPlaybackFailed": "تعذّر تشغيل هذه المحطة"
 }

@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Yeni",
   "updateReleaseNotesImproved": "İyileştirmeler",
   "updateReleaseNotesFixed": "Düzeltmeler",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "İstasyonlar",
+  "stationLiveBadge": "CANLI",
+  "stationOpenInYouTube": "YouTube’da aç",
+  "stationClose": "İstasyonu kapat",
+  "stationEmptyTitle": "Henüz istasyon yok",
+  "stationEmptyHint": "Ana sayfada Hızlı erişime sabitlediğiniz ya da aramadan veya geçmişten oynattığınız istasyonlar burada görünür.",
+  "stationPlaybackFailed": "Bu istasyon oynatılamadı"
 }

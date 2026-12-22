@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Mới",
   "updateReleaseNotesImproved": "Cải tiến",
   "updateReleaseNotesFixed": "Sửa lỗi",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Đài phát",
+  "stationLiveBadge": "TRỰC TIẾP",
+  "stationOpenInYouTube": "Mở trong YouTube",
+  "stationClose": "Đóng đài phát",
+  "stationEmptyTitle": "Chưa có đài phát nào",
+  "stationEmptyHint": "Các đài phát bạn ghim vào Truy cập nhanh ở Trang chủ, hoặc phát từ tìm kiếm hay lịch sử, sẽ hiển thị ở đây.",
+  "stationPlaybackFailed": "Không thể phát đài phát này"
 }

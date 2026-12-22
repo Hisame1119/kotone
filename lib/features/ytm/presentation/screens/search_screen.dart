@@ -17,6 +17,7 @@ import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 
 /// 検索カテゴリ。表示名は ARB（固有名詞は固定）、検索クエリは
 /// 表示言語によらず現行の固定値を使う。
@@ -233,9 +234,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final searchHistory = ref.watch(
       playerControllerProvider.select((s) => s.searchHistory),
     );
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-    );
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,

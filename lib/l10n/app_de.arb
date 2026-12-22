@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Neu",
   "updateReleaseNotesImproved": "Verbessert",
   "updateReleaseNotesFixed": "Behoben",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Stationen",
+  "stationLiveBadge": "Live",
+  "stationOpenInYouTube": "In YouTube öffnen",
+  "stationClose": "Station schließen",
+  "stationEmptyTitle": "Noch keine Stationen",
+  "stationEmptyHint": "Hier erscheinen Stationen, die du im Schnellzugriff auf der Startseite anheftest oder über die Suche bzw. den Verlauf abspielst.",
+  "stationPlaybackFailed": "Diese Station kann nicht abgespielt werden"
 }

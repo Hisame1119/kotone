@@ -7,8 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/downloads/presentation/providers/download_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
-import '../features/player/presentation/providers/player_providers.dart';
 import '../features/settings/presentation/providers/thermal_power_provider.dart';
+import '../features/station/presentation/screens/station_screen.dart';
+import '../features/station/presentation/widgets/station_mini_player.dart';
 import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
@@ -19,8 +20,22 @@ import 'nav_bar_scroll_tracker.dart';
 import 'ui_motion.dart';
 
 /// 横スワイプ連動の 3 タブ（ホーム・検索・ライブラリ）統合シェル。
+///
+/// ホームの左隣（横スワイプの左端）にステーションページを置く。タブの番号
+/// （0=ホーム、1=検索、2=ライブラリ）は変えず、ステーションは
+/// [stationTabIndex]。横スワイプのページ番号はタブ番号 + 1。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.targetTabIndex});
+
+  /// ステーションページを表す [targetTabIndex]。
+  static const int stationTabIndex = -1;
+
+  /// 横スワイプでタブより左にあるページの数（ステーション）。
+  static const int leadingPageCount = 1;
+
+  static int pageIndexForTab(int tabIndex) => tabIndex + leadingPageCount;
+
+  static int tabIndexForPage(int pageIndex) => pageIndex - leadingPageCount;
 
   final int targetTabIndex;
 
@@ -30,6 +45,9 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   static const List<String> _tabPaths = ['/home', '/search', '/library'];
+
+  static String _pathForTab(int tabIndex) =>
+      tabIndex == AppShell.stationTabIndex ? '/station' : _tabPaths[tabIndex];
 
   late final PageController _pageController;
   ProviderSubscription<({bool ready, bool signedIn, String scope})>?
@@ -42,7 +60,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(initialPage: widget.targetTabIndex);
+    _pageController = PageController(
+      initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
+    );
     _authWarmUpSubscription = ref.listenManual(
       authControllerProvider.select(
         (s) => (
@@ -87,13 +107,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         FocusManager.instance.primaryFocus?.unfocus();
       }
       if (_pageController.hasClients) {
+        final targetPage = AppShell.pageIndexForTab(widget.targetTabIndex);
         final currentPage = _pageController.page?.round();
-        if (currentPage == widget.targetTabIndex) return;
+        if (currentPage == targetPage) return;
         final gen = ++_pageSyncGen;
         _isSyncingPage = true;
         _pageController
             .animateToPage(
-              widget.targetTabIndex,
+              targetPage,
               duration: AppMotion.medium,
               curve: AppMotion.standard,
             )
@@ -128,9 +149,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   Widget build(BuildContext context) {
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-    );
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final navCollapsed = ref.watch(appNavBarCollapsedProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);
@@ -163,21 +182,24 @@ class _AppShellState extends ConsumerState<AppShell> {
                 return false;
               },
               child: PageView(
+                key: const Key('app_shell_page_view'),
                 controller: _pageController,
-                onPageChanged: (index) {
+                onPageChanged: (page) {
                   if (_isSyncingPage) return;
+                  final index = AppShell.tabIndexForPage(page);
                   _navScrollTracker.resetAccumulation();
                   ref.read(appNavBarCollapsedProvider.notifier).expand();
                   if (index != 1) {
                     FocusManager.instance.primaryFocus?.unfocus();
                   }
                   if (index != widget.targetTabIndex &&
-                      index >= 0 &&
+                      index >= AppShell.stationTabIndex &&
                       index < _tabPaths.length) {
-                    context.go(_tabPaths[index]);
+                    context.go(_pathForTab(index));
                   }
                 },
                 children: const [
+                  _KeepAliveTab(child: StationScreen()),
                   _KeepAliveTab(child: HomeScreen()),
                   _KeepAliveTab(child: SearchScreen()),
                   _KeepAliveTab(child: LibraryScreen()),
@@ -195,17 +217,21 @@ class _AppShellState extends ConsumerState<AppShell> {
                 safePadding.bottom +
                 ((hasTrack && !navCollapsed) ? 168.0 : 88.0),
             child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      surface.scaffoldBg.withValues(alpha: 0.0),
-                      surface.navGradientMid,
-                      surface.navGradientEnd,
-                    ],
-                    stops: const [0.0, 0.55, 1.0],
+              child: _TabsChromeVisibility(
+                pageController: _pageController,
+                initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        surface.scaffoldBg.withValues(alpha: 0.0),
+                        surface.navGradientMid,
+                        surface.navGradientEnd,
+                      ],
+                      stops: const [0.0, 0.55, 1.0],
+                    ),
                   ),
                 ),
               ),
@@ -241,6 +267,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 }
                 final navBar = FloatingGlassNavBar(
                   pageController: _pageController,
+                  leadingPageCount: AppShell.leadingPageCount,
                   selectedIndex: selectedIndex,
                   lowPowerMode: lowPowerMode,
                   enableBlur: opacity >= 0.99,
@@ -251,13 +278,17 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ref.read(appNavBarCollapsedProvider.notifier).expand();
                   },
                 );
-                return IgnorePointer(
-                  ignoring: hasTrack && progress > 0.15,
-                  child: Opacity(
-                    opacity: opacity,
-                    child: Transform.translate(
-                      offset: Offset(0, slideY),
-                      child: navBar,
+                return _TabsChromeVisibility(
+                  pageController: _pageController,
+                  initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
+                  child: IgnorePointer(
+                    ignoring: hasTrack && progress > 0.15,
+                    child: Opacity(
+                      opacity: opacity,
+                      child: Transform.translate(
+                        offset: Offset(0, slideY),
+                        child: navBar,
+                      ),
                     ),
                   ),
                 );
@@ -266,6 +297,44 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// タブバーと下端のグラデーションを、ステーションページへ横スワイプする
+/// 量に合わせて消す（ステーションページ自体がプレイヤーのため）。
+class _TabsChromeVisibility extends StatelessWidget {
+  const _TabsChromeVisibility({
+    required this.pageController,
+    required this.initialPage,
+    required this.child,
+  });
+
+  final PageController pageController;
+  final int initialPage;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: pageController,
+      child: child,
+      builder: (context, child) {
+        var page = initialPage.toDouble();
+        if (pageController.hasClients &&
+            pageController.position.haveDimensions) {
+          page = pageController.page ?? page;
+        }
+        // ページ 0 がステーション、1 がホーム。
+        final visibility = page.clamp(0.0, 1.0);
+        if (visibility <= 0.01) {
+          return const SizedBox.shrink(key: Key('tabs_chrome_hidden'));
+        }
+        return IgnorePointer(
+          ignoring: visibility < 0.5,
+          child: Opacity(opacity: visibility, child: child),
+        );
+      },
     );
   }
 }

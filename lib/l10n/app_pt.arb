@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Novidades",
   "updateReleaseNotesImproved": "Melhorias",
   "updateReleaseNotesFixed": "Correções",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Estações",
+  "stationLiveBadge": "AO VIVO",
+  "stationOpenInYouTube": "Abrir no YouTube",
+  "stationClose": "Fechar estação",
+  "stationEmptyTitle": "Ainda não há estações",
+  "stationEmptyHint": "As estações que você fixa no Acesso rápido do Início ou reproduz pela pesquisa ou pelo histórico aparecem aqui.",
+  "stationPlaybackFailed": "Não foi possível reproduzir esta estação"
 }

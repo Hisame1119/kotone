@@ -58,6 +58,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           );
         },
         routes: [
+          // ステーションページ（ホームの左隣。下のタブには置かない）。
+          GoRoute(
+            path: '/station',
+            pageBuilder: (context, state) =>
+                _buildMainTabsPage(AppShell.stationTabIndex),
+          ),
           GoRoute(
             path: '/home',
             pageBuilder: (context, state) => _buildMainTabsPage(0),

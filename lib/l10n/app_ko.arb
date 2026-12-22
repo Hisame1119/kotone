@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "새 기능",
   "updateReleaseNotesImproved": "개선",
   "updateReleaseNotesFixed": "수정",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "스테이션",
+  "stationLiveBadge": "라이브",
+  "stationOpenInYouTube": "YouTube에서 열기",
+  "stationClose": "스테이션 닫기",
+  "stationEmptyTitle": "아직 스테이션이 없어요",
+  "stationEmptyHint": "홈의 빠른 액세스에 고정했거나 검색·기록에서 재생한 스테이션이 여기에 표시돼요.",
+  "stationPlaybackFailed": "이 스테이션을 재생할 수 없어요"
 }

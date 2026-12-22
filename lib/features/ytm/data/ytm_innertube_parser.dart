@@ -850,6 +850,7 @@ class YtmInnerTubeParser {
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       isExplicit: _hasExplicitBadge(card),
+      liveKind: liveKindOf(card),
     );
   }
 
@@ -997,6 +998,7 @@ class YtmInnerTubeParser {
     }
 
     final videoDetails = _asMap(json['videoDetails']);
+    final isLive = videoDetails?['isLive'] == true;
     final durationSeconds = int.tryParse(
       _asString(videoDetails?['lengthSeconds']) ?? '',
     );
@@ -1056,6 +1058,7 @@ class YtmInnerTubeParser {
         hlsUrl: hlsUrl,
         expiresAt: parseStreamExpiry(url),
         isHls: false,
+        isLive: isLive,
         headers: headers,
       );
     }
@@ -1075,6 +1078,7 @@ class YtmInnerTubeParser {
         hlsUrl: hlsUrl,
         expiresAt: parseStreamExpiry(hlsUrl),
         isHls: true,
+        isLive: isLive,
         headers: headers,
       );
     }
@@ -1519,6 +1523,7 @@ class YtmInnerTubeParser {
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
       isExplicit: _hasExplicitBadge(item),
+      liveKind: liveKindOf(item),
     );
   }
 
@@ -1603,6 +1608,7 @@ class YtmInnerTubeParser {
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
       isExplicit: _hasExplicitBadge(item),
+      liveKind: liveKindOf(item),
     );
   }
 
@@ -1618,6 +1624,49 @@ class YtmInnerTubeParser {
       }
     }
     return false;
+  }
+
+  /// ステーションの LIVE バッジのラベル。InnerTube のリクエスト言語は
+  /// `hl: ja` 固定のため、この文字列で判定できる。
+  static const String stationBadgeLabel = 'ステーション';
+
+  /// 項目の LIVE バッジ（`liveBadgeRenderer` / `liveBadge`）からライブ配信の
+  /// 種類を判定する。ラベルが [stationBadgeLabel] ならステーション、それ以外の
+  /// LIVE バッジは配信中ライブ。メニュー・遷移先・再生ボタン（`menu` /
+  /// `navigationEndpoint` / `thumbnailOverlay`）の中は見ない。
+  static YtmLiveKind liveKindOf(Map<String, dynamic> obj) {
+    var found = YtmLiveKind.none;
+    void visit(Object? node, int depth) {
+      if (found == YtmLiveKind.station || depth > 12) return;
+      if (node is List) {
+        for (final child in node) {
+          visit(child, depth + 1);
+        }
+        return;
+      }
+      if (node is! Map) return;
+      for (final entry in node.entries) {
+        final key = entry.key;
+        if (key == 'menu' ||
+            key == 'navigationEndpoint' ||
+            key == 'thumbnailOverlay') {
+          continue;
+        }
+        if (key == 'liveBadgeRenderer' || key == 'liveBadge') {
+          final badge = _asMap(entry.value);
+          final label = _extractText(badge?['label'])?.trim();
+          found = label == stationBadgeLabel
+              ? YtmLiveKind.station
+              : YtmLiveKind.live;
+          if (found == YtmLiveKind.station) return;
+          continue;
+        }
+        visit(entry.value, depth + 1);
+      }
+    }
+
+    visit(obj, 0);
+    return found;
   }
 
   /// メニュー内の `KEEP` / `KEEP_OFF` トグルから YTM 同期ピン留め状態とトークンを抽出する。
@@ -1706,6 +1755,7 @@ class YtmInnerTubeParser {
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       isExplicit: _hasExplicitBadge(panel),
+      liveKind: liveKindOf(panel),
     );
   }
 

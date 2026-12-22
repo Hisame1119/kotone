@@ -43,6 +43,7 @@
 | 同期 | sync | 歌詞の時刻同期と、ライブラリの同期の両方。文脈で区別できる訳にする |
 | ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |
 | ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
+| ステーション | station | YouTube Music のチャンネルごとの無限 MV ライブ配信。ページ名は複数形（Stations）。各言語の定訳: ko 스테이션、zh 电台、zh_Hant 電台、ar محطة、es estación、pt estação、fr station、de Station、it stazione、ru станция、uk станція、hi स्टेशन、id stasiun、th สถานี、vi đài phát、tr istasyon。ライブのバッジ（LIVE）は配信中の印 |
 
 ## 訳さない固有名詞
 

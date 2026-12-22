@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "नई सुविधाएं",
   "updateReleaseNotesImproved": "सुधार",
   "updateReleaseNotesFixed": "बग फ़िक्स",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "स्टेशन",
+  "stationLiveBadge": "लाइव",
+  "stationOpenInYouTube": "YouTube में खोलें",
+  "stationClose": "स्टेशन बंद करें",
+  "stationEmptyTitle": "अभी कोई स्टेशन नहीं है",
+  "stationEmptyHint": "होम के त्वरित एक्सेस में पिन किए गए, या खोज या इतिहास से चलाए गए स्टेशन यहाँ दिखेंगे।",
+  "stationPlaybackFailed": "यह स्टेशन नहीं चलाया जा सका"
 }

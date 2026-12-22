@@ -20,14 +20,27 @@ abstract class AudioBackend {
   /// 要求されたときに通知される。アプリ内操作による pause() では通知されない。
   Stream<void> get pauseRequestedStream;
 
+  /// OS のメディア操作（ロック画面・ヘッドホン等）からの再生要求のうち、
+  /// [setRemotePlayHandledExternally] で外部処理に切り替えている間のもの。
+  /// 外部処理中は、バックエンドは自分では再生を始めずにここへ流す。
+  Stream<void> get playRequestedStream;
+
+  /// OS からの再生要求を、バックエンドで再生せずに [playRequestedStream] へ
+  /// 流すかどうか。ステーション再生中と、ステーション後の曲の音源読み直し
+  /// 待ちの間だけ true にする。アプリ内からの [play] には影響しない。
+  void setRemotePlayHandledExternally(bool value);
+
   int get currentPositionMs;
 
+  /// [isLive] はライブ配信（長さなし・シーク不可）。ロック画面に長さと
+  /// シーク操作を出さない。
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
     Map<String, String> headers = const {},
     int initialPositionMs = 0,
     String? fallbackUrl,
+    bool isLive = false,
   });
 
   Future<void> play();

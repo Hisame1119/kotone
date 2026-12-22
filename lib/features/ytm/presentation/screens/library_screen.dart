@@ -35,6 +35,7 @@ import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_track_tile.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 
 /// ライブラリのフィルタタグ（未選択 = null で全体表示）。
 enum _LibraryFilter {
@@ -290,7 +291,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         const <YtmTrack>[];
     final pinnedKeys = {for (final p in pinnedTracks) quickAccessTrackKey(p)};
 
-    final hasTrack = playerState.hasMiniPlayerContent;
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
@@ -1292,7 +1293,7 @@ class LibraryHistoryScreen extends ConsumerWidget {
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: playerState.hasMiniPlayerContent,
+          hasTrack: ref.watch(miniPlayerVisibleProvider),
         ) +
         MediaQuery.paddingOf(context).bottom;
 

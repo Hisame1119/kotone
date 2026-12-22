@@ -2471,5 +2471,33 @@
   },
   "@settingsSmartLastRefreshedJustNow": {
     "description": "スマートダウンロード最終更新の相対表示"
+  },
+  "stationTitle": "ステーション",
+  "@stationTitle": {
+    "description": "ステーションページの名前と読み上げ（名詞）。ステーションはチャンネルごとの無限 MV ライブ配信"
+  },
+  "stationLiveBadge": "ライブ",
+  "@stationLiveBadge": {
+    "description": "ステーション・配信中ライブに付けるバッジ（短いラベル）"
+  },
+  "stationOpenInYouTube": "YouTube で開く",
+  "@stationOpenInYouTube": {
+    "description": "ステーションの…メニュー項目。YouTube で動画を開く（動詞）"
+  },
+  "stationClose": "ステーションを閉じる",
+  "@stationClose": {
+    "description": "ステーション表示のミニプレイヤーの閉じるボタン（動詞）。閉じると曲の再生に戻れる"
+  },
+  "stationEmptyTitle": "ステーションはまだありません",
+  "@stationEmptyTitle": {
+    "description": "ステーションページの一覧が空のときの見出し"
+  },
+  "stationEmptyHint": "ホームのクイックアクセスに固定したステーションや、検索・履歴から再生したステーションがここに並びます。",
+  "@stationEmptyHint": {
+    "description": "ステーションページの一覧が空のときの説明"
+  },
+  "stationPlaybackFailed": "このステーションを再生できませんでした",
+  "@stationPlaybackFailed": {
+    "description": "ステーションを再生できなかったときの案内"
   }
 }

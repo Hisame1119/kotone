@@ -81,7 +81,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     void playCandidate({required bool expand}) {
       // 先に再生を始めてキューを入れる（曲が無いと全画面はすぐ閉じるため）。
       unawaited(controller.playTrack(track));
-      if (expand) overlay.expand();
+      // ライブ配信はステーションページで再生するため、曲用の全画面は開かない。
+      if (expand && !track.isLiveStream) overlay.expand();
     }
 
     return GestureDetector(

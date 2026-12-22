@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "ฟีเจอร์ใหม่",
   "updateReleaseNotesImproved": "การปรับปรุง",
   "updateReleaseNotesFixed": "การแก้ไข",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "สถานี",
+  "stationLiveBadge": "สด",
+  "stationOpenInYouTube": "เปิดใน YouTube",
+  "stationClose": "ปิดสถานี",
+  "stationEmptyTitle": "ยังไม่มีสถานี",
+  "stationEmptyHint": "สถานีที่ปักหมุดไว้ในการเข้าถึงด่วนของหน้าแรก หรือที่เล่นจากการค้นหาหรือประวัติจะแสดงที่นี่",
+  "stationPlaybackFailed": "เล่นสถานีนี้ไม่ได้"
 }

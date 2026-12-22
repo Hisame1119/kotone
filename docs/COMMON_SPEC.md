@@ -2,7 +2,7 @@
 
 実装前に読んで守る規約。`main` の実コードを正とし、ここと食い違えばコードを確認してこのファイルを直す。毎回このファイルを上書き更新する（日付付きの写しは作らない。経緯は Git・`docs/plans/`・`docs/reports/`）。
 
-- 基準: `main` `200d528`＋段階D（ホーム・最近再生の単曲再生統一）（2026-12-21）
+- 基準: `main` `200d528`＋段階D（ホーム・最近再生の単曲再生統一）（2026-12-21）＋#93（ステーション専用プレイヤー、2026-12-22）
 - 製品全体の設計・歌詞仕様の詳細: `docs/SPEC.md`
 - 作業ルール（計画・監査・報告・コミット名義）: グローバルルールと `docs/HANDOFF.md`
 
@@ -115,6 +115,10 @@
 - 1 曲選んだら単曲再生にする入口（段階D）: ホームのクイックアクセスのタイル、ホームの棚（最近再生した曲・おすすめのミュージックビデオ・その他すべて。`YtmShelfSection(singleTrackQueue: true)`）、ムード表示の先頭タイルと残りの行、ライブラリの再生履歴、ダウンロードページの最近再生リスト（`downloadedGroupKind == recentlyPlayed` のコレクション画面）。`YtmShelfSection` の既定（`singleTrackQueue: false`）は棚全体がキューで、検索の探索棚・アーティスト画面・プレイヤーの関連棚はこの既定を使う。新しい入口を足す時は、どちらの形か決めてテストで固定する。
 - ホームのミックス（#81）: 段階Dの例外として、ミックス項目（自動生成ミックスへの参照を曲として扱うもの、`YtmTrack.isMixReference`）と「曲のミックス」棚（全項目が自分のミックス `RDAMVM<videoId>` を再生先に持つ棚、`ytmIsSongMixShelf`。見出しの文言では判定しない）の曲は `queue` を渡さず（null）、watch-next でそのミックスの曲群をキューにする（判定は `ytmShouldQueueMix`）。クイックアクセスはミックス項目だけが対象。ホームの他の項目がまとめてキューに入ることはない。
 - 曲とコレクションの判定（`YtmTrack.isCollection` / `isPlayable` / `opensCollectionPage`）: browseId を持つ項目はコレクション（タップで画面遷移）、それ以外で videoId を持つ項目は曲（タップで再生）。例外として、自動生成のミックス（`VL` を除いて `RD` で始まり `RDCLAK` 以外。例 `RDAMVM<videoId>`）は browse で中身が取れないため、起点の曲（再生ボタンの videoId、無ければ `RDAMVM` の後ろ 11 文字）が分かればコレクションとして扱わず曲として再生する（#80）。アルバム・プレイリストのカード（ホームのクイックアクセスと棚、アーティスト画面の棚）はタイトル横に遷移アイコン（`chevron_right_rounded`）を出し、曲・ミックス・アーティストには出さない（#79）。
+- ステーション・配信中ライブ（#93）: 一覧の LIVE バッジから `YtmTrack.liveKind`（`station` / `live`、`isLiveStream`）を判定する（`YtmInnerTubeParser.liveKindOf`、ラベル「ステーション」は `hl: ja` 固定前提）。画面から選んだライブ配信は `playTrack` の先頭で `stationOpenRequestProvider` へ渡し、曲の状態・キューに触れない（`routeLiveToStation`、既定 true）。キュー内の遷移（次へ・前へ・キュー選択・自動再生・完了時）は `routeLiveToStation: false` で、ライブは現行どおり長さ 0 秒で次へ進む。明示キュー・`playQueue`・次に再生／キューに追加・ダウンロード（`downloadTrack` / `downloadTracks`）からライブ配信を除く。曲メニューでもキュー・プレイリスト・ダウンロード・ミックスを出さない。
+  - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 6 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
+  - OS の再生要求は、ステーション所有中と曲の読み直し待ちの間だけ `setRemotePlayHandledExternally(true)` で `playRequestedStream` へ流し、所有者が再生する。アプリ内の再生は `playFromBackend()` で外部処理の判定を通らない。ライブは `setAudioSource(isLive: true)` で長さとシーク操作を出さない。
+  - ステーションの音源は `YtmLiveStreamApi.resolveLiveAudioStream`（匿名経路、HLS の音声だけのプレイリスト、Premium・代替曲なし）。履歴は音が出た時点で 1 再生 1 回（ステーション履歴 `station_history_v1`、端末内の最近再生、ログイン中は YouTube Music の開始記録のみ）。
 - 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
 - 主音源の読み込みに失敗したら `fallbackUrl` で読み直す（`_selectPlaybackUrls`、`loadNativeAudioSourceWithFallback`）。フォールバック時のログは実際に読み込んだ音源の種別で出す。
 - 一時 URL（ダウンロード音源のファイル URL・オフラインのジャケット URL）をキュー・最近再生などの永続モデルへ混ぜない。
@@ -161,6 +165,7 @@
 | プレイリストへ追加 | `showAddToPlaylistSheet`（`ytm_playlist_actions.dart`） |
 | 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
 | 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
+| ステーション（ライブ配信） | `stationControllerProvider`（再生・縦スワイプ・閉じる）、`stationCatalogProvider`（一覧）。開くのは `playTrack` 経由（`stationOpenRequestProvider`）。ミニプレイヤーの表示判定は `miniPlayerVisibleProvider` |
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |

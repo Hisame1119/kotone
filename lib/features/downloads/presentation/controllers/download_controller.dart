@@ -1523,7 +1523,8 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 永続化は単曲の印 → 待機キューの順で同じ直列チェーンへ投入する。
   /// 実行中スマートが音声受信完了前なら待機へ戻して割り込む。
   Future<void> downloadTrack(YtmTrack track) async {
-    if (!track.isPlayable || !ref.mounted) return;
+    // ライブ配信（ステーション）は保存できない。
+    if (!track.isPlayable || track.isLiveStream || !ref.mounted) return;
     final id = track.videoId;
     // すでに保存済み・保存中でも先に単曲の印を付ける（まとまりで保存中の曲を
     // 単曲でも保存した場合に、後のまとまりの削除で消えないように）
@@ -1859,7 +1860,8 @@ class DownloadController extends Notifier<DownloadsState> {
     var changed = false;
     final nextTasks = Map<String, DownloadProgress>.from(state.activeTasks);
     for (final track in tracks) {
-      if (!track.isPlayable) continue;
+      // ライブ配信（ステーション）は保存できない（まとまり・スマートも同じ）。
+      if (!track.isPlayable || track.isLiveStream) continue;
       final id = track.videoId;
       if (state.isDownloaded(id) && !_deletingIds.contains(id)) continue;
       final existingTask = nextTasks[id];

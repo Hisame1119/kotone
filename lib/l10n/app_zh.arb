@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "新功能",
   "updateReleaseNotesImproved": "改进",
   "updateReleaseNotesFixed": "修复",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "电台",
+  "stationLiveBadge": "直播",
+  "stationOpenInYouTube": "在 YouTube 中打开",
+  "stationClose": "关闭电台",
+  "stationEmptyTitle": "暂无电台",
+  "stationEmptyHint": "固定到主页快捷访问的电台，以及从搜索或历史记录中播放的电台会显示在这里。",
+  "stationPlaybackFailed": "无法播放此电台"
 }

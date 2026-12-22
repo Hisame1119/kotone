@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Нове",
   "updateReleaseNotesImproved": "Покращено",
   "updateReleaseNotesFixed": "Виправлено",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Станції",
+  "stationLiveBadge": "НАЖИВО",
+  "stationOpenInYouTube": "Відкрити в YouTube",
+  "stationClose": "Закрити станцію",
+  "stationEmptyTitle": "Станцій поки немає",
+  "stationEmptyHint": "Тут з’являться станції, закріплені у швидкому доступі на головній, а також запущені з пошуку чи історії.",
+  "stationPlaybackFailed": "Не вдалося відтворити цю станцію"
 }

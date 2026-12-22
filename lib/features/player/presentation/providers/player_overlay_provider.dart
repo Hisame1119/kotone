@@ -360,6 +360,18 @@ class PlayerOverlayController extends ChangeNotifier {
 
   bool get isExpanded => progress > 0.5;
 
+  /// ライブ配信をステーションページへ回した直後の、曲用全画面を開く要求を
+  /// 捨てる期限。一覧の項目は「再生 → 全画面を開く」を続けて呼ぶため、
+  /// 回した直後の要求は開かない。
+  DateTime? _suppressExpandUntil;
+
+  /// 直後（[window] の間）の [expand] を無視する。
+  void suppressExpandBriefly({
+    Duration window = const Duration(milliseconds: 500),
+  }) {
+    _suppressExpandUntil = DateTime.now().add(window);
+  }
+
   bool get isVisible => progress > 0.0;
 
   Rect? get flightSourceRect => _flightSourceRect;
@@ -416,6 +428,10 @@ class PlayerOverlayController extends ChangeNotifier {
     bool? showLyrics,
     int? openDrawerTab,
   }) {
+    final suppressUntil = _suppressExpandUntil;
+    if (suppressUntil != null && DateTime.now().isBefore(suppressUntil)) {
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     _flightSourceRect = fromArtworkRect;
     _flightSourceRadius = fromRadius;
