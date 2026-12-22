@@ -2,10 +2,6 @@
 
 extra-renderer-desc = Usa { $api } (wgpu) no lugar de OpenGL. Usa cerca de três vezes mais memória. Experimente se houver problemas na imagem com OpenGL. Se { $api } não iniciar, o aplicação volta para OpenGL.
 extra-channel-release-desc = Versões estáveis estão prontas para uso diário. Compilações noturnas são experimentais e podem falhar.
-extra-theme-accessible-name = Tema: { $name }
-extra-built-in = Integrado
-extra-theme-author = por { $name }
-extra-theme-source = De { $source }
 extra-system-shortcuts = Atalhos globais
 extra-system-shortcuts-desc = Funcionam com outra aplicação em primeiro plano ou com a janela minimizada ou no tabuleiro.
 extra-shortcut-failed = Não foi possível guardar o atalho

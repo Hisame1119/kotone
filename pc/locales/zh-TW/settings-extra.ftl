@@ -2,10 +2,6 @@
 
 extra-renderer-desc = 使用 { $api }（wgpu）而非 OpenGL。它大約使用三倍記憶體，適合 OpenGL 無法正常繪製的時候。如果 { $api } 無法啟動，會退回 OpenGL。
 extra-channel-release-desc = 穩定版適合日常收聽。Nightly 是實驗版本，可能會壞掉。
-extra-theme-accessible-name = 主題：{ $name }
-extra-built-in = 內建
-extra-theme-author = 作者：{ $name }
-extra-theme-source = 來源：{ $source }
 extra-system-shortcuts = 全域快速鍵
 extra-system-shortcuts-desc = 即使別的應用程式在前面，或視窗最小化、收到系統匣裡，都能用。
 extra-shortcut-failed = 無法儲存這組快速鍵

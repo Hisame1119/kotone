@@ -25,9 +25,6 @@ pub struct Prefs {
     pub weight: Option<Weight>,
     /// Translations' and romanizations' size, as a multiple of their own against the line.
     pub deco_scale: f32,
-    /// The theme whose lyrics look the lyrics take (its fonts, sweep, glow, blur and
-    /// breaks), the rest of the app keeping its own. `None`: the theme in use.
-    pub look: Option<String>,
 }
 
 /// The range and step of the lyrics text size setting.
@@ -80,7 +77,6 @@ impl Prefs {
             weight: get("lyric_weight").and_then(|v| Weight::from_key(&v)),
             deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
             // A theme since removed: the one in use.
-            look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
             song_offsets: get("lyric_song_offsets")
                 .and_then(|s| serde_json::from_str::<HashMap<String, f32>>(&s).ok())
                 .map(|m| m.into_iter().map(|(k, v)| (saved_offset_key(k), v)).collect())
@@ -111,7 +107,6 @@ impl Prefs {
         storage.set_string("lyric_scale", format!("{:.2}", self.text_scale));
         storage.set_string("lyric_weight", self.weight.map_or("", Weight::key).to_owned());
         storage.set_string("lyric_deco_scale", format!("{:.2}", self.deco_scale));
-        storage.set_string("lyric_look", self.look.clone().unwrap_or_default());
         // Sorted, so the same settings always save as the same text (a `HashMap`'s order
         // changes from run to run, which would rewrite the file with nothing changed).
         let offsets: BTreeMap<&String, &f32> = self.song_offsets.iter().collect();
@@ -120,9 +115,9 @@ impl Prefs {
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());
     }
 
-    /// The lyrics look: the picked theme's, else `theme`'s own.
+    /// The lyrics look: always the theme's own (the app has one theme, Kotone).
     pub fn style(&self, theme: &'static Preset) -> &'static LyricStyle {
-        self.look.as_deref().map_or(&theme.lyrics, |id| &crate::preset::get(id).lyrics)
+        &theme.lyrics
     }
 
     /// Sources that have lyrics for this song, in the listener's order (switched-off ones
@@ -302,21 +297,6 @@ mod tests {
         let back = Prefs::load(&|k| a.0.get(k).cloned());
         assert_eq!(back.pins.len(), ids.len());
         assert_eq!(back.song_offsets.len(), ids.len());
-    }
-
-    /// The lyrics look follows the theme until another theme's is picked, and one that's
-    /// no longer there is the theme's again.
-    #[test]
-    fn the_lyrics_look_is_the_themes_unless_another_is_picked() {
-        let theme = crate::preset::get("classic");
-        let spicy = crate::preset::get("spicy-for-ytm");
-        assert_eq!(spicy.id, "spicy-for-ytm");
-        let p = Prefs::load(&|_| None);
-        assert!(p.look.is_none() && std::ptr::eq(p.style(theme), &theme.lyrics));
-        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "spicy-for-ytm".to_owned()));
-        assert!(std::ptr::eq(p.style(theme), &spicy.lyrics));
-        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "gone".to_owned()));
-        assert!(p.look.is_none());
     }
 
     /// Unsaved, or saved as anything unreadable, the weight and translation size are the theme's own.

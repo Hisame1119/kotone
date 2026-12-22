@@ -34,12 +34,12 @@ pub const KEYS: &[&str] = &[
     // Storage
     "audio_cache", "audio_cache_gb",
     // Look
-    "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
+    "language", "appearance", "custom_accent", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "keep_mini_in_np", "reactive_bg", "visualizer", "dim_bright",
     "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "artist_column", "time_left", "sidebar_collapsed", "library_grid_view", "np_art",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_offset",
-    "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
+    "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_font",
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
     "mini_all_spaces", "mini_lyrics", "mini_lyrics_autohide", "mini_swipe_to_corner", "mini_cover_bg", "mini_pill_extended", "mini_cover_blur",
@@ -58,8 +58,8 @@ const NUMBERS: &[&str] = &[
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
     "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
-    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_weight",
-    "lyric_look", "lyric_font", "update_channel",
+    "download_format", "language", "appearance", "custom_accent", "font", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_weight",
+    "lyric_font", "update_channel",
 ];
 /// No text preference comes close to this long.
 const MAX_TEXT: usize = 1000;
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn a_file_holds_preferences_and_never_the_account_or_this_computers() {
         let saved: BTreeMap<&str, &str> = BTreeMap::from([
-            ("theme", "midnight"),
+            ("font", "midnight"),
             ("lyric_skip_languages", "de,ro"),
             ("eq_gains", "1,2,3"),
             ("lyric_pins", "{\"song\":\"pinned\"}"),
@@ -248,13 +248,21 @@ mod tests {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
-        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned())]));
+        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("font".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned())]));
+    }
+
+    /// A file exported before themes went (#88) still comes in: its theme and lyrics look
+    /// are left out and the rest is taken.
+    #[test]
+    fn an_older_file_with_a_theme_still_imports() {
+        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"classic","lyric_look":"spicy-for-ytm","font":"Inter"}}"#;
+        assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "Inter".to_owned())]));
     }
 
     #[test]
     fn no_key_outside_the_preferences_is_ever_imported() {
-        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
-        assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
+        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"font":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
+        assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "output_device", "output_device_name", "autostart", "jam_name",
             "remote_enabled", "kept_downloaded", "pinned_playlists", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
@@ -269,15 +277,15 @@ mod tests {
     fn a_bad_file_is_an_error_not_a_change() {
         assert_eq!(parse(""), Err(Bad::NotSettings));
         assert_eq!(parse("not json {"), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"theme":"midnight"}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"other","version":1,"settings":{"theme":"x"}}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":1}}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"font":"midnight"}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"other","version":1,"settings":{"font":"x"}}"#), Err(Bad::NotSettings));
+        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"font":1}}"#), Err(Bad::NotSettings));
         assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":[]}"#), Err(Bad::NotSettings));
-        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":2,"settings":{"theme":"x"}}"#), Err(Bad::Newer));
+        assert_eq!(parse(r#"{"app":"ytm-rs settings","version":2,"settings":{"font":"x"}}"#), Err(Bad::Newer));
         assert_eq!(parse(r#"{"app":"ytm-rs settings","version":1,"settings":{"session":"x"}}"#), Err(Bad::Empty));
         // A value the app wouldn't have saved fails the file, and names the setting.
         let with = |k: &str, v: &str| {
-            let settings = serde_json::json!({ "theme": "x", k: v });
+            let settings = serde_json::json!({ "font": "x", k: v });
             parse(&serde_json::json!({ "app": APP, "version": VERSION, "settings": settings }).to_string())
         };
         for (k, v) in [
@@ -288,7 +296,7 @@ mod tests {
             ("discord", "{not json"),
             ("flat_color", "red"),
             ("anim_speed", "fast"),
-            ("theme", "a\nb"),
+            ("font", "a\nb"),
         ] {
             assert_eq!(with(k, v), Err(Bad::Value(k.to_owned())), "{k}");
         }
@@ -307,7 +315,7 @@ mod tests {
             assert!(with(k, v).is_ok(), "{k}");
         }
         // Saved by an editor with a byte-order mark, it still reads.
-        assert!(parse("\u{feff}{\"app\":\"ytm-rs settings\",\"version\":1,\"settings\":{\"theme\":\"x\"}}").is_ok());
+        assert!(parse("\u{feff}{\"app\":\"ytm-rs settings\",\"version\":1,\"settings\":{\"font\":\"x\"}}").is_ok());
     }
 
     #[test]

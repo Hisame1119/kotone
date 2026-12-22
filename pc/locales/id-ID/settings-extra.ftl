@@ -2,10 +2,6 @@
 
 extra-renderer-desc = Gunakan { $api } (wgpu) alih-alih OpenGL. Opsi ini memakan memori sekitar tiga kali lipat dan berguna jika tampilan OpenGL bermasalah. Otomatis kembali ke OpenGL jika { $api } tidak dapat dimulai.
 extra-channel-release-desc = Rilis Stable siap digunakan sehari-hari. Build Nightly bersifat eksperimental dan dapat terjadi kendala.
-extra-theme-accessible-name = Tema: { $name }
-extra-built-in = Bawaan
-extra-theme-author = oleh { $name }
-extra-theme-source = Dari { $source }
 extra-system-shortcuts = Pintasan seluruh sistem
 extra-system-shortcuts-desc = Pintasan ini tetap berfungsi saat aplikasi lain berada di depan, atau saat jendela diminimalkan maupun berada di tray.
 extra-shortcut-failed = Pintasan itu gagal disimpan

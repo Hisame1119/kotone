@@ -207,7 +207,7 @@ fn sections() -> [(&'static str, SettingsTab); 30] {
         (tr!("settings-lyrics-sources"), Lyrics),
         (tr!("settings-content"), Content),
         (tr!("settings-song-ratings"), Content),
-        (tr!("settings-colours"), Themes),
+        (tr!("settings-accent-colour"), Colours),
         (crate::tr!("transfer-import"), Connections),
         (tr!("settings-window"), General),
         (crate::tr!("extra-system-shortcuts"), Shortcuts),

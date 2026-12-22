@@ -2,10 +2,6 @@
 
 extra-renderer-desc = שימוש ב-{ $api } (wgpu) במקום ב-OpenGL. הוא צורך בערך פי שלושה זיכרון ומתאים למקרים ש-OpenGL מצייר לא נכון. אם { $api } לא מצליח לעלות, המערכת תחזור ל-OpenGL.
 extra-channel-release-desc = גרסאות יציבות מתאימות להאזנה יומיומית. גרסאות Nightly הן ניסיוניות ועלולות להיתקע.
-extra-theme-accessible-name = ערכת נושא: { $name }
-extra-built-in = מובנית
-extra-theme-author = מאת { $name }
-extra-theme-source = מתוך { $source }
 extra-system-shortcuts = קיצורי מקשים גלובליים
 extra-system-shortcuts-desc = הם פועלים גם כשאפליקציה אחרת בחזית, או כשהחלון ממוזער או נמצא במגש המערכת.
 extra-shortcut-failed = לא ניתן לשמור את קיצור המקשים הזה

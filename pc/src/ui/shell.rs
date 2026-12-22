@@ -2027,7 +2027,6 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
                 Link::Page(Target::Artist(_)) | Link::SongArtist { .. } => (icon::USER, crate::tr!("link-open-artist")),
                 Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
-                Link::Theme(_) => (icon::DOWNLOAD, crate::tr!("themes-link-install")),
             };
             let line = matches!(link, Link::Song { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
             // With a line under it, as tall as with its song.
@@ -4540,7 +4539,9 @@ mod tests {
     /// open sidebar has it at its top already (#414).
     #[test]
     fn the_apps_name_shows_once() {
-        let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
+        // Kotone is the only theme now (#88); the field still works for the format.
+        let bar: crate::preset::TopBarLook = serde_json::from_str(r#"{"logo_in_bar": true, "logo_text": "Kotone"}"#).unwrap();
+        let bar = &bar;
         assert!(logo_in_bar(bar, true, 1200.0));
         assert!(!logo_in_bar(bar, false, 1200.0));
         assert!(!logo_in_bar(bar, true, 500.0));
@@ -4682,10 +4683,13 @@ mod tests {
     /// left, whatever the theme spreads and scales it to and however much has folded.
     #[test]
     fn the_cover_keeps_clear_of_the_transport_left_of_it() {
-        let middle: Vec<_> = crate::preset::all().iter().filter(|p| p.chrome.bar_layout == crate::preset::BarLayout::SongMiddle).collect();
-        assert!(middle.iter().any(|p| p.name == "Lucid"));
-        for preset in middle {
-            let c = &preset.chrome;
+        // Lucid's bar (song in the middle), kept as data now that it isn't a theme (#88).
+        let lucid: crate::preset::Chrome = serde_json::from_str(
+            r##"{"bar_color": "#141414", "progress_at": "top", "progress_px": 4, "progress_color": "white", "progress_radius": 60, "progress_track": 0.15, "progress_thumb": true, "progress_thumb_px": 8, "play_button": "bare", "bar_layout": "song_middle"}"##,
+        )
+        .unwrap();
+        assert!(lucid.bar_layout == crate::preset::BarLayout::SongMiddle);
+        for (name, c) in [("Lucid", &lucid)] {
             let look = [c.transport_gap.clamp(0.7, 1.5), c.icon_scale.clamp(0.75, 1.5) * c.transport_scale.clamp(0.75, 1.5)];
             let x = 146.0;
             for fold in 0..=6 {
@@ -4696,7 +4700,7 @@ mod tests {
                         let next = transport_button(egui::pos2(x, 0.0), inner, 22.0, look);
                         let repeat = transport_button(egui::pos2(x, 0.0), outer, 18.0, look);
                         let end = if fold < 4 { next.right().max(repeat.right()) } else { next.right() };
-                        assert!(cover_left >= end + 10.0 - 0.01, "{}: fold {fold}, cover {art_side}", preset.name);
+                        assert!(cover_left >= end + 10.0 - 0.01, "{name}: fold {fold}, cover {art_side}");
                     }
                 }
             }

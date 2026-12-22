@@ -3708,7 +3708,7 @@ pub(super) enum SettingsTab {
     Lyrics,
     Videos,
     Content,
-    Themes,
+    Colours,
     Appearance,
     Mini,
     AppIcon,
@@ -3753,7 +3753,7 @@ impl SettingsTab {
         Self::Lyrics,
         Self::Videos,
         Self::Content,
-        Self::Themes,
+        Self::Colours,
         Self::Appearance,
         Self::Mini,
         Self::AppIcon,
@@ -3772,7 +3772,7 @@ impl SettingsTab {
         use SettingsTab::*;
         [
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
-            (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
+            (tr!("settings-group-look"), &[Colours, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
             (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
         ]
@@ -3786,7 +3786,7 @@ impl SettingsTab {
             Self::Lyrics => tr!("settings-lyrics"),
             Self::Videos => tr!("settings-music-videos"),
             Self::Content => tr!("settings-content-and-ratings"),
-            Self::Themes => tr!("settings-themes"),
+            Self::Colours => tr!("settings-colours"),
             Self::Appearance => tr!("settings-appearance"),
             Self::Mini => tr!("settings-mini-player"),
             Self::AppIcon => tr!("settings-app-icon"),
@@ -3811,7 +3811,7 @@ impl SettingsTab {
             Self::Lyrics => Glyph(icon::MIC_VOCAL),
             Self::Videos => Path(tab_icons::CLAPPERBOARD),
             Self::Content => Path(tab_icons::SHIELD),
-            Self::Themes => Path(tab_icons::PALETTE),
+            Self::Colours => Path(tab_icons::PALETTE),
             Self::Appearance => Path(tab_icons::PAINTBRUSH),
             Self::Mini => Glyph(icon::PICTURE_IN_PICTURE),
             Self::AppIcon => Path(tab_icons::IMAGE),
@@ -3861,10 +3861,6 @@ fn words_match(words: &[String], section: &str, text: &str) -> bool {
 /// [`words_match`] for a theme's card. Its description is prose, which has a short word
 /// inside a longer one often ("mini" in "Minimal"), so there a short word must be a
 /// whole one.
-fn theme_match(words: &[String], section: &str, text: &str) -> bool {
-    words_in(words, section, text, true)
-}
-
 fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
     let (section, text) = (section.to_lowercase(), text.to_lowercase());
     let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
@@ -4601,7 +4597,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Lyrics => settings_lyrics(app, ui),
         SettingsTab::Videos => settings_videos(app, ui),
         SettingsTab::Content => settings_content(app, ui),
-        SettingsTab::Themes => settings_themes(app, ui),
+        SettingsTab::Colours => settings_colours(app, ui),
         SettingsTab::Appearance => settings_appearance(app, ui),
         SettingsTab::Mini => settings_mini(app, ui),
         SettingsTab::AppIcon => settings_app_icon(app, ui),
@@ -5347,31 +5343,6 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             translation_exceptions(ui, label, &mut app.lyric_prefs);
         });
         divider(ui);
-        // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
-        setting_row(ui, tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), |ui| {
-            let theme_default = tr!("settings-theme-default");
-            let now = app.lyric_prefs.look.as_deref().map_or(theme_default, |id| crate::preset::get(id).name.as_str());
-            let btn = dropdown_button(ui, now, 210.0, tr!("settings-lyrics-look"));
-            widgets::menu_popup(&btn).show(|ui| {
-                widgets::menu_body(ui, 260.0);
-                dropdown_list(ui, 320.0, |ui| {
-                    let looks = std::iter::once(None).chain(crate::preset::all().iter().map(Some));
-                    for p in looks {
-                        let id = p.map(|p| p.id.clone());
-                        let checked = id == app.lyric_prefs.look;
-                        let row = option_row(ui, p.map_or(theme_default, |p| p.name.as_str()), checked);
-                        if checked && btn.clicked() {
-                            row.scroll_to_me(Some(egui::Align::Center));
-                        }
-                        if row.clicked() {
-                            app.lyric_prefs.look = id;
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
-        divider(ui);
         setting_row(ui, tr!("settings-text-size"), Some(tr!("settings-text-size-desc")), |ui| {
             percent_stepper(ui, &mut app.lyric_prefs.text_scale, super::lyric_prefs::TEXT_SCALE, tr!("settings-larger"), tr!("settings-smaller"));
         });
@@ -5542,9 +5513,9 @@ fn anim_speed_stepper(ui: &mut Ui, v: &mut f32) {
     }
 }
 
-/// Settings › Themes: light or dark, the accent colour, and the themes to pick from.
-fn settings_themes(app: &mut App, ui: &mut Ui) {
-    let was_theme = app.theme_id.clone();
+/// Settings › Colours: light or dark and the accent colour. The look itself is always the
+/// app's own theme (Kotone).
+fn settings_colours(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-colours"), None, None, |ui| {
         let desc = if cfg!(windows) {
             tr!("settings-mode-desc-windows")
@@ -5628,31 +5599,8 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.accent_controls, tr!("settings-accent-coloured-controls"));
         });
     });
-
-    // The installed ones first: they're the ones that were asked for.
-    installed_themes(app, ui);
-    let current = crate::preset::get(&app.theme_id).name.clone();
-    // Not a card of rows, so it's narrowed here: to the themes that match.
-    let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
-        f.section = tr!("settings-themes").to_owned();
-        crate::preset::all().iter().filter(|p| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
-    });
-    if !shown.is_empty() {
-        FILTER.with_borrow_mut(|f| f.total += shown.len());
-        section_label(ui, tr!("settings-themes"), settings_value(Some(&current)).as_deref());
-        if !filtering() {
-            widgets::note(ui, tr!("settings-themes-note"), theme::regular(13.0), theme::text_dim());
-            ui.add_space(12.0);
-        }
-        themes(app, ui, &shown);
-    }
-    community_themes(app, ui);
-    if was_theme != app.theme_id {
-        // The blur is baked into the art when it arrives: the same song needs it again.
-        app.art_key = None;
-        app.request_art();
-    }
 }
+
 
 /// Settings › Appearance: the background, the window and the type.
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
@@ -7750,232 +7698,6 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     rect.left()
 }
 
-/// Theme preset gallery: one card per preset with its cover, name and creators.
-fn themes(app: &mut App, ui: &mut Ui, shown: &[&crate::preset::Preset]) {
-    let mut picked = None;
-    theme_grid(ui, |ui, w| {
-        for p in shown {
-            let selected = app.theme_id == p.id;
-            if theme_card(ui, p, w, selected, app.accent_color()).clicked() {
-                picked = Some(p.id.clone());
-            }
-        }
-    });
-    if let Some(id) = picked {
-        app.theme_id = id;
-    }
-}
-
-/// A grid of theme cards: `cards` adds them, each as wide as it's told.
-fn theme_grid(ui: &mut Ui, cards: impl FnOnce(&mut Ui, f32)) {
-    let avail = ui.available_width();
-    let gap = 16.0;
-    let cols = ((avail + gap) / (200.0 + gap)).floor().max(1.0);
-    let w = ((avail + gap) / cols - gap).floor();
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(gap, gap + 4.0);
-        ui.horizontal_wrapped(|ui| cards(ui, w));
-    });
-}
-
-/// Settings › Themes: the themes installed on top of the app's own. A right-click on one
-/// has Remove.
-fn installed_themes(app: &mut App, ui: &mut Ui) {
-    let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
-        f.section = tr!("themes-installed").to_owned();
-        crate::preset::installed().into_iter().filter(|p| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
-    });
-    if shown.is_empty() {
-        return;
-    }
-    FILTER.with_borrow_mut(|f| f.total += shown.len());
-    section_label(ui, tr!("themes-installed"), settings_value(None).as_deref());
-    ui.add_space(12.0);
-    let (mut picked, mut removed) = (None, None);
-    theme_grid(ui, |ui, w| {
-        for p in &shown {
-            let image = app.theme_image(&p.id);
-            let by = if p.creators.is_empty() { String::new() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
-            let tip = if p.source.is_empty() { String::new() } else { tr!("extra-theme-source", source = p.source.as_str()) };
-            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Remote(image.as_deref()) };
-            let resp = theme_card_of(ui, card, w, app.theme_id == p.id, app.accent_color());
-            if resp.clicked() {
-                picked = Some(p.id.clone());
-            }
-            widgets::right_click_menu(&resp).show(|ui| {
-                widgets::menu_body(ui, 170.0);
-                if widgets::menu_action(ui, Some(icon::TRASH_2), tr!("themes-remove")) {
-                    removed = Some(p.id.clone());
-                }
-            });
-        }
-    });
-    if let Some(id) = picked {
-        app.theme_id = id;
-    }
-    if let Some(id) = removed {
-        app.remove_theme(&id);
-    }
-}
-
-/// Settings › Themes: the most downloaded themes where they're shared, installed and
-/// changed to with a click, then the way to the rest and to a theme in a file. Without
-/// the list (not there yet, or not to be had) it's only those two. While the site has no
-/// address, it's only the theme in a file, under the themes.
-fn community_themes(app: &mut App, ui: &mut Ui) {
-    let Some(gallery) = crate::themes_site::gallery_url() else {
-        let import = FILTER.with_borrow_mut(|f| {
-            f.section = tr!("settings-themes").to_owned();
-            let import = f.words.is_empty() || words_match(&f.words, &f.section, tr!("themes-import"));
-            f.total += usize::from(import);
-            import
-        });
-        if import {
-            ui.add_space(20.0);
-            if pill(ui, tr!("themes-import"), Some(icon::FOLDER_OPEN), false).clicked() {
-                app.pick_theme_file(ui.ctx());
-            }
-        }
-        return;
-    };
-    let title = tr!("themes-top");
-    // A search shows what's here already: it's the page itself that asks for the list.
-    let cards = if filtering() { app.top_themes_known() } else { app.top_themes(ui.ctx()) };
-    let (cards, browse, import) = FILTER.with_borrow_mut(|f| {
-        f.section = title.to_owned();
-        let cards: Vec<_> = cards.into_iter().filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
-        let button = |label: &str| f.words.is_empty() || words_match(&f.words, &f.section, label);
-        (cards, button(tr!("themes-browse")), button(tr!("themes-import")))
-    });
-    if cards.is_empty() && !browse && !import {
-        return;
-    }
-    FILTER.with_borrow_mut(|f| f.total += cards.len() + usize::from(browse) + usize::from(import));
-    section_label(ui, title, settings_value(None).as_deref());
-    ui.add_space(12.0);
-    if !cards.is_empty() {
-        let (mut picked, mut wanted) = (None, None);
-        theme_grid(ui, |ui, w| {
-            for c in &cards {
-                let image = c.image.as_deref().and_then(crate::themes_site::image_url);
-                let downloads = tr!("themes-downloads", count = c.downloads);
-                let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
-                let card = ThemeCard { name: &c.name, by: &by, tip: "", art: ThemeArt::Remote(image.as_deref()) };
-                if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
-                    // One that's here already is only picked.
-                    if crate::preset::is_installed(&c.slug) {
-                        picked = Some(c.slug.clone());
-                    } else {
-                        wanted = Some(c.slug.clone());
-                    }
-                }
-            }
-        });
-        if let Some(id) = picked {
-            app.theme_id = id;
-        }
-        if let Some(slug) = wanted {
-            app.install_theme(slug, false);
-        }
-        ui.add_space(16.0);
-    }
-    ui.horizontal(|ui| {
-        if browse && pill(ui, tr!("themes-browse"), Some(icon::LINK), false).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(gallery.clone()));
-        }
-        if import && pill(ui, tr!("themes-import"), Some(icon::FOLDER_OPEN), false).clicked() {
-            app.pick_theme_file(ui.ctx());
-        }
-    });
-}
-
-/// What a theme's card says and shows.
-struct ThemeCard<'a> {
-    name: &'a str,
-    /// The line under the name.
-    by: &'a str,
-    /// Said when pointed at, if anything.
-    tip: &'a str,
-    art: ThemeArt<'a>,
-}
-
-/// Where a card's picture is from.
-enum ThemeArt<'a> {
-    /// A built-in theme's own screenshot, by its id.
-    Cover(&'a str),
-    /// A picture where themes are shared, if the theme has one there.
-    Remote(Option<&'a str>),
-}
-
-fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, accent: Color32) -> egui::Response {
-    let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
-    // Just where it comes from, on one small line: the card already has its name and maker.
-    let tip = tr!("extra-theme-source", source = p.source.as_str());
-    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Cover(&p.id) }, w, selected, accent)
-}
-
-fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: Color32) -> egui::Response {
-    let img_h = (w * 0.625).round();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, img_h + 52.0), Sense::click());
-    let resp = named(resp, &tr!("extra-theme-accessible-name", name = card.name)).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if !ui.is_rect_visible(rect) {
-        return resp;
-    }
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
-    let img = Rect::from_min_size(rect.min, vec2(w, img_h));
-    let painter = ui.painter();
-    painter.rect_filled(rect.expand(6.0), theme::corner(16.0), theme::glass(0.04 * h + 0.06 * s));
-    let cover = if let ThemeArt::Cover(id) = card.art { crate::preset::cover(id).map(|bytes| (id, bytes)) } else { None };
-    match cover {
-        Some((id, bytes)) => {
-            egui::Image::from_bytes(format!("bytes://theme-cover/{id}.jpg"), bytes)
-                .corner_radius(theme::corner(10.0))
-                .paint_at(ui, img);
-        }
-        None => {
-            // The built-in look has no screenshot: a small abstract of it instead.
-            painter.rect_filled(img, theme::corner(10.0), Color32::from_rgb(22, 18, 28));
-            let c = img.center();
-            painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
-            painter.circle_filled(c + vec2(w * 0.2, img_h * 0.1), img_h * 0.36, theme::with_alpha(Color32::from_rgb(110, 80, 200), 0.3));
-            painter.rect_filled(Rect::from_center_size(c - vec2(w * 0.22, 0.0), Vec2::splat(img_h * 0.42)), 6.0, theme::glass_panel(0.25));
-            for (i, len) in [0.34f32, 0.42, 0.28].iter().enumerate() {
-                let y = c.y - img_h * 0.12 + i as f32 * img_h * 0.13;
-                let a = if i == 1 { 0.9 } else { 0.35 };
-                painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
-            }
-            // Over it once it's loaded, cropped to the card: until then, or without one, the abstract.
-            if let ThemeArt::Remote(Some(url)) = card.art
-                && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), img.size())
-            {
-                let (have, want) = (texture.size.x / texture.size.y.max(1.0), img.width() / img.height());
-                let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want.max(f32::EPSILON)) };
-                let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
-                egui::Image::from_texture(texture).uv(uv).corner_radius(theme::corner(10.0)).paint_at(ui, img);
-            }
-        }
-    }
-    if h > 0.0 {
-        painter.rect_filled(img, theme::corner(10.0), theme::glass(0.06 * h));
-    }
-    if s > 0.0 {
-        painter.rect_stroke(img.expand(2.0), theme::corner(12.0), egui::Stroke::new(2.5, theme::with_alpha(Color32::WHITE, s)), egui::StrokeKind::Outside);
-        let badge = pos2(img.right() - 18.0, img.top() + 18.0);
-        painter.circle_filled(badge, 12.0 * s, Color32::WHITE);
-        widgets::icon_at(ui, badge, icon::CHECK, 14.0 * s, Color32::from_gray(15));
-    }
-    let name_y = img.bottom() + 10.0;
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y), card.name, theme::semibold(14.5), theme::text(), w - 4.0);
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y + 20.0), card.by, theme::regular(12.0), theme::text_faint(), w - 4.0);
-    if card.tip.is_empty() {
-        return resp;
-    }
-    resp.on_hover_ui(|ui| {
-        ui.add(egui::Label::new(egui::RichText::new(card.tip).font(theme::regular(12.0)).color(theme::text_dim())).extend());
-    })
-}
-
 #[cfg(test)]
 mod settings_search_tests {
     use super::*;
@@ -8037,10 +7759,6 @@ mod settings_search_tests {
     fn a_short_word_is_a_whole_word_in_a_theme() {
         let q = words("pill mini player");
         assert!(words_match(&q, "Window", "Pill mini player"));
-        assert!(!crate::preset::all().iter().any(|p| theme_match(&q, "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))));
-        assert!(theme_match(&words("pill mini"), "Themes", "Minimal dark skin with a pill player bar"));
-        assert!(theme_match(&words("tab bar"), "Themes", "Tabs in the top bar"));
-        assert!(!theme_match(&words("tab bar"), "Themes", "Table in the top bar"));
         assert!(words_match(&words("auto play"), "Playback", "Autoplay"));
         assert!(words_match(&words("fade length"), "Playback", "Crossfade length"));
         assert!(words_match(&words("速度"), "再生", "再生速度"));
