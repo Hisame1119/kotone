@@ -1,6 +1,6 @@
 # Issue の「状態:」ラベルを PR の出来事に合わせて更新する（共通ハーネスが配布）
 #   PR を開く・再び開く・下書きを解除 → 監査待ち / 下書きに戻す → 対応中
-#   開いている PR に「監査: REVISE」で始まるコメント → 対応中
+#   開いている PR に「監査: REVISE」で始まるコメント → 対応中 / 「監査: APPROVE」→ 監査待ち（下書きでないとき）
 #   マージ → 「状態:」ラベルを外して完了コメント / マージせずに閉じる → 開いている Issue だけ対応中に戻してコメント
 # 対象の Issue: ブランチ名 <種別>/<番号>- と、本文の closes/fixes/resolves #番号（他リポジトリ参照は除く）
 # 同じリポジトリのブランチの PR だけを処理する（フォークからの PR は何もしない）
@@ -43,10 +43,10 @@ jobs:
             } else {
               const body = (context.payload.comment.body || '').trimStart();
               const m = body.match(/^監査\s*[:：]\s*(REVISE|APPROVE)/);
-              if (!m || m[1] !== 'REVISE') return;          // APPROVE と他のコメントは何もしない
+              if (!m) return;                                  // 監査の結果以外のコメントは何もしない
               pr = (await github.rest.pulls.get({ owner, repo, pull_number: context.payload.issue.number })).data;
               if (pr.state !== 'open' || pr.head.repo?.full_name !== `${owner}/${repo}`) return;
-              action = 'revise';
+              action = m[1] === 'REVISE' ? 'revise' : 'approve';
             }
 
             // --- 対象の Issue 番号 ---
@@ -96,7 +96,7 @@ jobs:
                 await comment(issue, `PR #${pr.number} がマージされずに閉じられたため、対応中に戻しました`);
               } else if (action === 'converted_to_draft' || action === 'revise') {
                 await setState(issue, STATE + '対応中');
-              } else if (!pr.draft) {                          // opened / reopened / ready_for_review
+              } else if (!pr.draft) {                          // opened / reopened / ready_for_review / approve
                 await setState(issue, STATE + '監査待ち');
               }
               core.info(`#${n}: ${action} を反映`);
