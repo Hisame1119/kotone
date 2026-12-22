@@ -11,6 +11,7 @@ import '../features/player/presentation/widgets/player_overlay_host.dart';
 import '../features/settings/presentation/providers/general_settings_provider.dart';
 import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
+import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
 import '../l10n/app_l10n.dart';
@@ -98,6 +99,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 child: YtmArtistScreen(args: args),
               );
             },
+          ),
+          GoRoute(
+            path: LibraryHistoryScreen.routePath,
+            pageBuilder: (context, state) => CupertinoPage<void>(
+              key: state.pageKey,
+              child: const LibraryHistoryScreen(),
+            ),
           ),
           GoRoute(
             path: '/playground',

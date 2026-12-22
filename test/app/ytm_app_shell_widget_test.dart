@@ -1902,6 +1902,43 @@ void main() {
     },
   );
 
+  testWidgets('履歴画面はサブ画面として開き、タブバーとミニプレイヤーが遷移先に合う（#76）', (tester) async {
+    await tester.pumpWidget(_buildTestApp(MockAudioBackend()));
+    await _pumpFrames(tester);
+    // 曲を再生してミニプレイヤーを出す（全画面は閉じる）
+    await tester.tap(find.text('Midnight Velocity').first);
+    await _pumpFrames(tester, count: 12);
+    await tester.binding.handlePopRoute();
+    await _pumpFrames(tester, count: 12);
+    expect(find.byKey(const ValueKey('overlay_mini_player')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('nav_tab_library')));
+    await _pumpFrames(tester, count: 8);
+    await tester.tap(find.byKey(const Key('library_history_btn')));
+    await _pumpFrames(tester, count: 14);
+    expect(find.byKey(const Key('library_history_list')), findsOneWidget);
+
+    // タブ画面のタブバーは残らず、プレイリスト・アーティスト画面と同じ
+    // 折りたたんだタブバーが出る。ミニプレイヤーはその右隣にそろう
+    expect(find.byKey(const Key('nav_tab_library')), findsNothing);
+    expect(find.byKey(const ValueKey('overlay_subroute_nav')), findsOneWidget);
+    final expandRect = tester.getRect(
+      find.byKey(const Key('nav_bar_expand_btn')),
+    );
+    final miniRect = tester.getRect(
+      find.byKey(const ValueKey('overlay_mini_player')),
+    );
+    expect(miniRect.bottom, closeTo(expandRect.bottom, 1.0));
+
+    // 戻るとライブラリのタブ画面に戻る
+    await tester.binding.handlePopRoute();
+    await _pumpFrames(tester, count: 14);
+    expect(find.byKey(const Key('library_history_list')), findsNothing);
+    expect(find.byKey(const ValueKey('overlay_subroute_nav')), findsNothing);
+    expect(find.byKey(const Key('nav_tab_library')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   group('アーティスト・アルバムへの移動', () {
     Future<_RefsYtmClient> openPlayer(WidgetTester tester) async {
       final client = _RefsYtmClient();
