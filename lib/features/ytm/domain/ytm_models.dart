@@ -122,6 +122,26 @@ bool _artistListEquals(List<YtmArtistRef> a, List<YtmArtistRef> b) {
   return true;
 }
 
+/// ライブ配信の種類（一覧の LIVE バッジから判定）。
+enum YtmLiveKind {
+  /// ライブ配信ではない（通常の曲・動画・収録済みのライブ映像）。
+  none,
+
+  /// ステーション（チャンネルごとの無限 MV ライブ配信）。
+  station,
+
+  /// ステーション以外の配信中ライブ。
+  live;
+
+  /// 保存値から復元する。項目が無い旧データ・知らない値は [none]。
+  static YtmLiveKind fromJson(Object? raw) {
+    for (final kind in values) {
+      if (kind.name == raw) return kind;
+    }
+    return none;
+  }
+}
+
 /// YouTube Music の楽曲・アルバム・プレイリスト項目。
 class YtmTrack {
   const YtmTrack({
@@ -143,6 +163,7 @@ class YtmTrack {
     this.pinFeedbackToken,
     this.unpinFeedbackToken,
     this.isExplicit = false,
+    this.liveKind = YtmLiveKind.none,
   });
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
@@ -173,6 +194,7 @@ class YtmTrack {
       playlistId: json['playlistId'] as String?,
       subtitle: json['subtitle'] as String?,
       isExplicit: json['isExplicit'] == true,
+      liveKind: YtmLiveKind.fromJson(json['liveKind']),
     );
   }
 
@@ -210,6 +232,16 @@ class YtmTrack {
 
   /// YouTube Music の Explicit（E マーク）バッジが付いているか。
   final bool isExplicit;
+
+  /// ライブ配信の種類。ライブ配信（[isLiveStream]）は曲用プレイヤーではなく
+  /// ステーション専用プレイヤーで再生する。
+  final YtmLiveKind liveKind;
+
+  /// ステーションまたは配信中ライブか。
+  bool get isLiveStream => liveKind != YtmLiveKind.none;
+
+  /// ステーションか。
+  bool get isStation => liveKind == YtmLiveKind.station;
 
   /// サーバー同期ピン留め用のトークンを持つか。
   bool get hasPinFeedbackTokens =>
@@ -289,6 +321,7 @@ class YtmTrack {
       if (albumBrowseId != null) 'albumBrowseId': albumBrowseId,
       if (itemCount != null) 'itemCount': itemCount,
       if (isExplicit) 'isExplicit': true,
+      if (liveKind != YtmLiveKind.none) 'liveKind': liveKind.name,
     };
   }
 
@@ -312,8 +345,10 @@ class YtmTrack {
     String? pinFeedbackToken,
     String? unpinFeedbackToken,
     bool? isExplicit,
+    YtmLiveKind? liveKind,
   }) {
     return YtmTrack(
+      liveKind: liveKind ?? this.liveKind,
       itemType: itemType ?? _itemType,
       artists: artists ?? this.artists,
       albumBrowseId: albumBrowseId ?? this.albumBrowseId,
@@ -355,6 +390,7 @@ class YtmTrack {
           albumBrowseId == other.albumBrowseId &&
           itemCount == other.itemCount &&
           isExplicit == other.isExplicit &&
+          liveKind == other.liveKind &&
           _artistListEquals(artists, other.artists);
 
   @override
@@ -372,6 +408,7 @@ class YtmTrack {
     albumBrowseId,
     itemCount,
     isExplicit,
+    liveKind,
     Object.hashAll(artists),
   );
 }
@@ -571,6 +608,7 @@ class YtmStreamInfo {
     this.fallbackUrl,
     this.expiresAt,
     this.isHls = false,
+    this.isLive = false,
     this.headers = const {},
   });
 
@@ -584,6 +622,9 @@ class YtmStreamInfo {
   final String? fallbackUrl;
   final DateTime? expiresAt;
   final bool isHls;
+
+  /// 配信中のライブ（`videoDetails.isLive`）か。長さを持たない。
+  final bool isLive;
   final Map<String, String> headers;
 
   int get effectiveDurationMs => (durationMs != null && durationMs! > 0)

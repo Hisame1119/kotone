@@ -9,8 +9,9 @@ import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
-import 'ytm_playlist_api.dart';
 import 'ytm_innertube_parser.dart';
+import 'ytm_live_stream_api.dart';
+import 'ytm_playlist_api.dart';
 
 /// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
 class YtmPlaybackHistorySession {
@@ -197,7 +198,7 @@ abstract interface class YtmCreditsApi {
 
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
-    implements YtmApiClient, YtmPlaylistApi, YtmCreditsApi {
+    implements YtmApiClient, YtmPlaylistApi, YtmCreditsApi, YtmLiveStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
 
@@ -1116,6 +1117,54 @@ class YtmInnerTubeClient
     return null;
   }
 
+  @override
+  Future<YtmStreamInfo?> resolveLiveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (videoId.trim().isEmpty) return null;
+    final resolution = _AnonymousResolution(
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
+      visitorData: _playerVisitorData,
+    );
+    try {
+      final result = await _resolveAnonymousStream(videoId, resolution);
+      final stream = result.stream;
+      if (stream == null || !stream.isLive) {
+        DeviceLog.write(
+          'ytm-live',
+          'resolve stream=${stream != null} live=${stream?.isLive}',
+        );
+        return null;
+      }
+      // iOS は匿名経路が既に音声だけの HLS を返す。
+      if (stream.isHls) return stream;
+      // ライブの adaptiveFormats は分割配信で単独では再生できないため、
+      // HLS マスターから音声だけのプレイリストを選ぶ。無ければマスターを使う。
+      final master = stream.hlsUrl;
+      if (master == null || master.isEmpty) return null;
+      final audio = await _resolveNativeHlsAudioStream(stream, resolution);
+      if (audio != null) return audio;
+      return YtmStreamInfo(
+        videoId: stream.videoId,
+        url: master,
+        mimeType: 'application/x-mpegURL',
+        bitrate: 0,
+        hlsUrl: master,
+        expiresAt: YtmInnerTubeParser.parseStreamExpiry(master),
+        isHls: true,
+        isLive: true,
+        headers: stream.headers,
+      );
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (!e.deadlineExceeded) rethrow;
+      DeviceLog.write('ytm-live', 'resolve deadline');
+      return null;
+    }
+  }
+
   /// 認証済み WEB_REMIX 経路で解決する。全体を [_premiumTimeout] で打ち切り、
   /// タイムアウト時は子 CancelToken を切って裏処理も止める。外側のキャンセル
   /// も子へ伝播させる。失敗・タイムアウトは null（外側のキャンセルは再送出）。
@@ -1445,6 +1494,7 @@ class YtmInnerTubeClient
             YtmInnerTubeParser.parseStreamExpiry(audioUrl) ??
             visionOs.expiresAt,
         isHls: true,
+        isLive: visionOs.isLive,
         headers: visionOs.headers,
       );
     } on _AnonymousAttemptTimeout {
