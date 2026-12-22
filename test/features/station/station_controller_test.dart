@@ -549,12 +549,12 @@ void main() {
   });
 
   group('間欠的な失敗（#104）', () {
-    setUp(() => StationController.resolveRetryDelay = Duration.zero);
-    tearDown(
-      () => StationController.resolveRetryDelay = const Duration(
-        milliseconds: 800,
-      ),
-    );
+    late Duration originalRetryDelay;
+    setUp(() {
+      originalRetryDelay = StationController.resolveRetryDelay;
+      StationController.resolveRetryDelay = Duration.zero;
+    });
+    tearDown(() => StationController.resolveRetryDelay = originalRetryDelay);
 
     test('音源の解決に 1 回失敗しても、自動で解決し直して再生する', () async {
       api.liveResolveFailuresRemaining = 1;

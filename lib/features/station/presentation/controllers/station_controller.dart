@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/app_message.dart';
@@ -26,6 +27,7 @@ class StationController extends Notifier<StationState> {
 
   /// 音源の解決に失敗したとき、もう一度解決するまでの待ち時間（#104）。
   /// 間欠的な失敗の直後の再試行で再生できる例があるため、1 回だけ自動で再試行する。
+  @visibleForTesting
   static Duration resolveRetryDelay = const Duration(milliseconds: 800);
 
   /// 音源の解決を試す回数（初回を含む）。
