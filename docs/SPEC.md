@@ -60,7 +60,7 @@
 - 日常の UI 調整・シェーダー実装・歌詞パーサー開発は Windows マシン上で実施する。
 - **ユニットテスト**: `flutter test` により TTML / LRC パーサー、プロバイダフォールバック、オフセット計算を高頻度で検証する。
 - **ホットリロード検証**:
-  - `flutter run -d windows`（推奨・CORS 制約なしで実 API テスト可能、Visual Studio C++ ビルドツールが必要）または `flutter run -d chrome`（Flutter SDK のみで即起動可能）を用いる。
+  - `flutter run -d windows`（推奨・CORS 制約なしで実 API テスト可能、Visual Studio C++ ビルドツールが必要）を用いる。
 - **iOS 実機検証**: GitHub Actions でビルドした未署名 `.ipa` を SideStore / AltStore 経由で実機 iPhone へインストールして確認する。
 
 ### 3.3 GitHub Actions（`macos-latest`）CI/CD パイプライン
