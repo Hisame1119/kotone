@@ -170,8 +170,12 @@ void main() {
       expect(log, contains('contPages=1'));
       expect(log, contains('listenTogether=true'));
       expect(log, contains('stationItems=3'));
-      // 診断ログに videoId は出さない。
+      // 診断ログに videoId は出さない。棚タイトルも出さない
+      // （個人化棚では曲名・アーティスト名・表示名が入り得るため）。
       expect(log, isNot(contains('vidStationOne')));
+      expect(log, isNot(contains('titles=')));
+      expect(log, isNot(contains('棚0')));
+      expect(log, isNot(contains('一緒に聴く')));
     });
 
     test('初回に一緒に聴く棚があれば続きを取得しない', () async {

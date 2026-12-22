@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
-import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/station_history_store.dart';
@@ -169,7 +168,8 @@ final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
     search: search,
   );
   // 恒常の診断ログ（#112）: 取得元ごとの件数を、ステーション判定の
-  // 前後で残す。件数と棚タイトルだけを出し、曲名・videoId・URL は出さない。
+  // 前後で残す。件数だけを出し、棚タイトル・曲名・videoId・URL は出さない
+  // （個人化棚のタイトルには曲名・アーティスト名・表示名が入り得るため）。
   int stationsIn(List<YtmTrack> items) =>
       items.where((t) => t.isStation && t.videoId.isNotEmpty).length;
   final summary =
@@ -180,8 +180,7 @@ final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
       'homeLive=${homeItems.where((t) => t.liveKind == YtmLiveKind.live).length} '
       'homeStationNoId=${homeItems.where((t) => t.isStation && t.videoId.isEmpty).length} '
       'history=${history.length}/${stationsIn(history)} '
-      'search=${search.length}/${stationsIn(search)} '
-      'titles=${YtmInnerTubeClient.shelfTitlesForLog(shelves)}';
+      'search=${search.length}/${stationsIn(search)}';
   if (summary != _lastCatalogLogSummary) {
     _lastCatalogLogSummary = summary;
     DeviceLog.write('station', summary);

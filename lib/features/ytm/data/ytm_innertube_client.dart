@@ -404,17 +404,6 @@ class YtmInnerTubeClient
     return title.contains('一緒に聴く') || title.contains('listen together');
   }
 
-  /// 診断ログ用の棚タイトル一覧（件数とタイトルだけ。曲名・videoId・URL は
-  /// 出さない。長すぎるタイトルと棚数は切り詰める）。
-  static String shelfTitlesForLog(List<YtmShelf> shelves) {
-    final titles = <String>[];
-    for (final shelf in shelves.take(16)) {
-      final title = shelf.title.replaceAll(RegExp(r'[\s|\[\]]+'), ' ').trim();
-      titles.add(title.length <= 32 ? title : '${title.substring(0, 32)}…');
-    }
-    return '[${titles.join(' | ')}]';
-  }
-
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
     final json = await _postWebRemix(
@@ -450,8 +439,14 @@ class YtmInnerTubeClient
         break;
       }
       continuationPages++;
-      shelves.addAll(YtmInnerTubeParser.parseBrowseShelves(contJson));
-      token = YtmInnerTubeParser.extractContinuationToken(contJson);
+      try {
+        shelves.addAll(YtmInnerTubeParser.parseBrowseShelves(contJson));
+        token = YtmInnerTubeParser.extractContinuationToken(contJson);
+      } catch (_) {
+        // 続き応答の解析に失敗しても、取得済みの棚でホームを表示する。
+        continuationFailed = true;
+        break;
+      }
     }
     final stationItems = shelves
         .expand((shelf) => shelf.items)
@@ -463,7 +458,9 @@ class YtmInnerTubeClient
           'contAvailable=$continuationAvailable contPages=$continuationPages '
           'contFailed=$continuationFailed '
           'listenTogether=${shelves.any(_isListenTogetherShelf)} '
-          'stationItems=$stationItems titles=${shelfTitlesForLog(shelves)}',
+          // 棚タイトルは出さない（個人化棚では曲名・アーティスト名・
+          // 表示名が入り得るため）。件数と真偽値だけを残す。
+          'stationItems=$stationItems',
     );
     return shelves;
   }
