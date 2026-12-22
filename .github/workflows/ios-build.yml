@@ -7,6 +7,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tv_cast:
+        description: 'Enable TV casting (KOTONE_TV_CAST) in the iOS / Android builds for device checks'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,6 +62,8 @@ jobs:
       # タグビルドだけが通常配布物。タグ以外は平文 artifact を公開しない。
       IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Manual device-check builds only. Push, pull request and tag builds never set it.
+      TV_CAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.tv_cast == true && !startsWith(github.ref, 'refs/tags/') }}
 
     steps:
       - name: Checkout repository
@@ -97,6 +104,9 @@ jobs:
           if [ "$IS_RELEASE_TAG" = "true" ]; then
             define="--dart-define=KOTONE_BUILD_CHANNEL=stable"
           fi
+          if [ "$TV_CAST_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_TV_CAST=true"
+          fi
           flutter build ios --release --no-codesign --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
           mkdir -p Payload dist
           cp -R build/ios/iphoneos/Runner.app Payload/
@@ -135,6 +145,9 @@ jobs:
           define=""
           if [ "$IS_RELEASE_TAG" = "true" ]; then
             define="--dart-define=KOTONE_BUILD_CHANNEL=stable"
+          fi
+          if [ "$TV_CAST_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_TV_CAST=true"
           fi
           flutter build ipa --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" --export-options-plist="$RUNNER_TEMP/ExportOptions.plist" $define
           mkdir -p dist
@@ -178,7 +191,8 @@ jobs:
         if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: ytm-lyrics-ios-ipa-encrypted
+          # A separate name keeps device-check builds out of the regular dev builds.
+          name: ytm-lyrics-ios-ipa-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}
           path: dist/*.ipa.enc
           if-no-files-found: error
 
@@ -201,6 +215,8 @@ jobs:
       # タグビルドだけが通常配布物。タグ以外は平文 artifact を公開しない。
       IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Manual device-check builds only. Push, pull request and tag builds never set it.
+      TV_CAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.tv_cast == true && !startsWith(github.ref, 'refs/tags/') }}
 
     steps:
       - name: Checkout repository
@@ -325,6 +341,9 @@ jobs:
           if [ "$IS_RELEASE_TAG" = "true" ]; then
             define="--dart-define=KOTONE_BUILD_CHANNEL=stable"
           fi
+          if [ "$TV_CAST_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_TV_CAST=true"
+          fi
           flutter build apk --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/ytm-lyrics.apk
@@ -427,7 +446,8 @@ jobs:
         if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: ytm-lyrics-android-apk-encrypted
+          # A separate name keeps device-check builds out of the regular dev builds.
+          name: ytm-lyrics-android-apk-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}
           path: |
             dist/ytm-lyrics.apk.enc
             dist/metadata-android.json.enc
