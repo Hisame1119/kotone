@@ -1,47 +1,47 @@
 ---
-name: フィードバック
-about: 不具合・要望・改善・調査を報告する
-title: "[種別] 一文で問題または要望"
-labels: ["状態: 未対応"]
+name: Feedback
+about: Report a bug, request a feature, suggest an enhancement, or ask for an investigation
+title: "[Type] One-sentence summary"
+labels: ["status: todo"]
 ---
 <!-- issue-template-version: 1 -->
 <!--
-タイトルの [種別] は 不具合 / 要望 / 改善 / 調査 のどれか1つに置き換え、一文で問題または要望を書いてください。
-例: [不具合] ダウンロードした曲の尺が実際より長く表示される
-種別ラベル（種別: 不具合 など）をタイトルと一致させて付けてください。領域ラベルは任意です。
-節は落とさず、該当しない節・項目は「なし」、分からない項目は「未確認」と書いてください。
-個人情報、アカウント情報、端末の私的な状態、私的な会話の引用は書かないでください。
+Replace [Type] in the title with one of Bug / Feature / Enhancement / Investigation, followed by one sentence.
+Example: [Bug] Downloaded tracks show a longer duration than the actual audio
+Add the matching type label (type: bug, etc.). Area labels are optional.
+Keep every section. Write "None" when a section does not apply and "Unknown" when you do not know.
+Do not include personal information, account details, private device state, or quotes from private conversations.
 -->
 
-## 背景・問題
+## Background / problem
 
-（何が起きているか、何に困っているか。観測した事実を書く）
+(What is happening or what you need. Describe what you observed.)
 
-### 環境
+### Environment (bugs only; otherwise "None")
 
-- build／バージョン:
-- プラットフォーム: iOS / Android / Web / Windows
-- 入口: （ホームのクイックアクセス、ライブラリ、検索など）
-- スクリーンショット・ログ: あり / なし
+- Version / commit:
+- Runtime: (OS, browser, device, etc.)
+- Entry point: (which screen or command)
+- Screenshots / logs: yes / no
 
-### 再現手順
+### Steps to reproduce (bugs only; otherwise "None")
 
-1. （手順。毎回起きるか、時々かを明記）
-- 実際の挙動:
+1. (Steps. Say whether it happens every time or sometimes.)
+- Actual behavior:
 
-## 期待する挙動
+## Expected behavior
 
-（どうなっていればよいか）
+(What should happen instead)
 
-## 受け入れ基準
+## Acceptance criteria
 
-- 完了の定義: （main マージまで / dev で実機確認まで / stable 公開までのどれか）
-- [ ] （検証可能な条件を箇条書き。実機確認が要るものはその旨）
+- Definition of done: (merged to the default branch / verified on a device / released)
+- [ ] (Verifiable conditions. Note anything that needs manual verification.)
 
-## 対象範囲外
+## Out of scope
 
-（今回やらないこと。なければ「なし」）
+(What this Issue does not cover, or "None")
 
-## 関連
+## Related
 
-（関連 Issue・PR・報告書へのリンク。なければ「なし」）
+(Links to related Issues, PRs, or reports, or "None")
