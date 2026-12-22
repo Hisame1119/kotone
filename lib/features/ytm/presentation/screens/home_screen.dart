@@ -1012,17 +1012,31 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                         left: 7,
                         right: 7,
                         bottom: 6,
-                        child: Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isCurrent
-                                ? const Color(0xFFFF8099)
-                                : Colors.white,
-                          ),
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isCurrent
+                                      ? const Color(0xFFFF8099)
+                                      : Colors.white,
+                                ),
+                              ),
+                            ),
+                            // アルバム・プレイリストは次の画面へ遷移することを示す。
+                            if (item.opensCollectionPage)
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                key: const Key('quick_access_chevron'),
+                                size: 15,
+                                color: Colors.white.withValues(alpha: 0.86),
+                              ),
+                          ],
                         ),
                       ),
                     ],

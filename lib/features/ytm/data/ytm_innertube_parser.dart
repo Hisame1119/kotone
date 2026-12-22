@@ -1435,10 +1435,18 @@ class YtmInnerTubeParser {
     final String videoId;
     final String? playlistId;
     if (isCollectionItem) {
-      videoId = '';
+      final mixId = ytmDynamicMixPlaylistId(browseId);
+      // ミックスは browse で中身が取れないので、起点の曲を再生できるようにする。
+      videoId = mixId == null
+          ? ''
+          : (_asString(overlayWatch?['videoId']) ??
+                _asString((col0Watch ?? navWatch)?['videoId']) ??
+                ytmMixSeedVideoId(mixId) ??
+                '');
       playlistId =
           _asString(overlayWatchPlaylist?['playlistId']) ??
-          _asString(overlayWatch?['playlistId']);
+          _asString(overlayWatch?['playlistId']) ??
+          mixId;
     } else {
       final watchEndpoint = col0Watch ?? overlayWatch ?? navWatch;
       videoId =
@@ -1537,11 +1545,19 @@ class YtmInnerTubeParser {
     final String videoId;
     final String? playlistId;
     if (isCollectionItem) {
-      videoId = '';
+      final mixId = ytmDynamicMixPlaylistId(browseId);
+      // ミックスは browse で中身が取れないので、起点の曲を再生できるようにする。
+      videoId = mixId == null
+          ? ''
+          : (_asString(overlayWatch?['videoId']) ??
+                _asString(navWatch?['videoId']) ??
+                ytmMixSeedVideoId(mixId) ??
+                '');
       playlistId =
           _asString(watchPlaylist?['playlistId']) ??
           _asString(overlayWatchPlaylist?['playlistId']) ??
-          _asString(overlayWatch?['playlistId']);
+          _asString(overlayWatch?['playlistId']) ??
+          mixId;
     } else {
       final watchEndpoint = navWatch ?? overlayWatch;
       videoId = _asString(watchEndpoint?['videoId']) ?? '';

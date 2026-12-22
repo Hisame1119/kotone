@@ -44,6 +44,27 @@ enum YtmItemType {
   }
 }
 
+/// 曲やアーティストから自動生成されるミックス（ラジオ）の playlistId を返す。
+///
+/// `RDAMVM<videoId>` のようなミックスは browse で中身を取得できない（常に空）ため、
+/// プレイリスト画面へは遷移させず、再生で扱う。`RDCLAK` で始まる公式の
+/// 固定プレイリストは browse できるので対象外。先頭の `VL` は取り除いて判定する。
+String? ytmDynamicMixPlaylistId(String? id) {
+  var value = id?.trim() ?? '';
+  if (value.startsWith('VL')) value = value.substring(2);
+  if (!value.startsWith('RD') || value.startsWith('RDCLAK')) return null;
+  return value;
+}
+
+/// 曲のミックス（`RDAMVM<videoId>`）から起点の曲の videoId を取り出す。
+String? ytmMixSeedVideoId(String? playlistId) {
+  const prefix = 'RDAMVM';
+  final id = ytmDynamicMixPlaylistId(playlistId);
+  if (id == null || !id.startsWith(prefix)) return null;
+  final seed = id.substring(prefix.length);
+  return seed.length == 11 ? seed : null;
+}
+
 /// アーティストへの参照（表示名と browseId）。
 class YtmArtistRef {
   const YtmArtistRef({required this.name, this.browseId});
@@ -115,6 +136,12 @@ class YtmTrack {
     final rawArtists = json['artists'];
     final albumId = json['albumBrowseId'];
     final count = json['itemCount'];
+    final browseId = json['browseId'] as String?;
+    var videoId = (json['videoId'] as String? ?? '').trim();
+    if (videoId.isEmpty) {
+      // 旧データのミックス項目は videoId を持たないため、ID から補う。
+      videoId = ytmMixSeedVideoId(browseId) ?? '';
+    }
     return YtmTrack(
       itemType: YtmItemType.tryParse(json['itemType']),
       artists: [
@@ -123,13 +150,13 @@ class YtmTrack {
       ],
       albumBrowseId: albumId is String && albumId.isNotEmpty ? albumId : null,
       itemCount: count is String && count.isNotEmpty ? count : null,
-      videoId: (json['videoId'] as String? ?? '').trim(),
+      videoId: videoId,
       title: (json['title'] as String? ?? '').trim(),
       artist: (json['artist'] as String? ?? '').trim(),
       album: json['album'] as String?,
       durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
       artworkUrl: json['artworkUrl'] as String?,
-      browseId: json['browseId'] as String?,
+      browseId: browseId,
       playlistId: json['playlistId'] as String?,
       subtitle: json['subtitle'] as String?,
       isExplicit: json['isExplicit'] == true,
@@ -185,7 +212,17 @@ class YtmTrack {
   bool get isArtist => itemType == YtmItemType.artist;
 
   /// アルバムやプレイリスト等のコレクション参照項目かどうか。
-  bool get isCollection => browseId?.isNotEmpty ?? false;
+  ///
+  /// 起点の曲が分かるミックスは、空のプレイリスト画面を開かないよう
+  /// コレクションとして扱わず、曲として再生する。
+  bool get isCollection =>
+      (browseId?.isNotEmpty ?? false) &&
+      !(videoId.isNotEmpty && ytmDynamicMixPlaylistId(browseId) != null);
+
+  /// 次の画面（アルバム・プレイリスト）へ遷移する項目か。遷移アイコンの表示に使う。
+  bool get opensCollectionPage =>
+      isCollection &&
+      (itemType == YtmItemType.album || itemType == YtmItemType.playlist);
 
   /// 直接再生可能な単曲の videoId を持つか（コレクション項目は除外）。
   bool get isPlayable => !isCollection && videoId.isNotEmpty;
