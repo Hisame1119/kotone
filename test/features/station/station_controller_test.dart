@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
@@ -64,12 +65,19 @@ class _FakeApi implements YtmApiClient, YtmLiveStreamApi {
   final List<String> songResolveCalls = [];
   final List<String> historyCalls = [];
 
+  /// 次の何回のライブ音源解決を失敗（null）にするか。
+  int liveResolveFailuresRemaining = 0;
+
   @override
   Future<YtmStreamInfo?> resolveLiveAudioStream(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
     liveResolveCalls.add(videoId);
+    if (liveResolveFailuresRemaining > 0) {
+      liveResolveFailuresRemaining--;
+      return null;
+    }
     return YtmStreamInfo(
       videoId: videoId,
       url: 'https://live.invalid/$videoId.m3u8',
@@ -537,6 +545,71 @@ void main() {
           .openAndPlay(_liveOther);
       await _flush();
       expect(container.read(stationHistoryProvider), isEmpty);
+    });
+  });
+
+  group('間欠的な失敗（#104）', () {
+    late Duration originalRetryDelay;
+    setUp(() {
+      originalRetryDelay = StationController.resolveRetryDelay;
+      StationController.resolveRetryDelay = Duration.zero;
+    });
+    tearDown(() => StationController.resolveRetryDelay = originalRetryDelay);
+
+    test('音源の解決に 1 回失敗しても、自動で解決し直して再生する', () async {
+      api.liveResolveFailuresRemaining = 1;
+      await container
+          .read(stationControllerProvider.notifier)
+          .openAndPlay(_station1);
+      await _flush();
+      expect(api.liveResolveCalls, ['station_1', 'station_1']);
+      expect(station().status, StationPlaybackStatus.playing);
+      expect(station().errorMessage, isNull);
+    });
+
+    test('解決が続けて失敗したときだけ、失敗を表示する', () async {
+      api.liveResolveFailuresRemaining = StationController.resolveAttempts;
+      await container
+          .read(stationControllerProvider.notifier)
+          .openAndPlay(_station1);
+      await _flush();
+      expect(
+        api.liveResolveCalls,
+        hasLength(StationController.resolveAttempts),
+      );
+      expect(station().status, StationPlaybackStatus.error);
+
+      // 再生ボタンでやり直すと、また解決して再生する。
+      await container
+          .read(stationControllerProvider.notifier)
+          .togglePlayPause();
+      await _flush();
+      expect(station().status, StationPlaybackStatus.playing);
+    });
+
+    test('再生エラーは決まった回数まで解決し直し、超えたら失敗を表示する', () async {
+      await container
+          .read(stationControllerProvider.notifier)
+          .openAndPlay(_station1);
+      await _flush();
+      expect(station().status, StationPlaybackStatus.playing);
+      api.liveResolveCalls.clear();
+
+      for (var i = 0; i < StationController.maxRecoveryAttempts; i++) {
+        backend.simulateError(
+          const AppMessage(AppMessageKind.streamUnavailable),
+        );
+        await _flush();
+        expect(station().status, StationPlaybackStatus.playing, reason: '$i');
+      }
+      expect(
+        api.liveResolveCalls,
+        hasLength(StationController.maxRecoveryAttempts),
+      );
+
+      backend.simulateError(const AppMessage(AppMessageKind.streamUnavailable));
+      await _flush();
+      expect(station().status, StationPlaybackStatus.error);
     });
   });
 
