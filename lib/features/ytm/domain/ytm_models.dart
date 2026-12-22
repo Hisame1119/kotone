@@ -56,6 +56,32 @@ String? ytmDynamicMixPlaylistId(String? id) {
   return value;
 }
 
+/// ポッドキャストのエピソード参照（`MPED<videoId>`）から videoId を取り出す（#97）。
+///
+/// アーティストページの「動画」棚の項目は、エピソードページ
+/// （`MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE`）への browse 参照で返ることがある。
+/// その browse では曲が取れず空のプレイリスト画面になるため、曲として再生する。
+String? ytmPodcastEpisodeVideoId(String? browseId) {
+  const prefix = 'MPED';
+  final id = browseId?.trim() ?? '';
+  if (!id.startsWith(prefix)) return null;
+  final videoId = id.substring(prefix.length);
+  return videoId.length == 11 ? videoId : null;
+}
+
+/// ポッドキャスト番組の参照（`MPSP<playlistId>`）を、中身を取得できる
+/// プレイリストの browseId（`VL<playlistId>`）に置き換える（#97）。
+///
+/// 番組ページの browse はエピソード形式で返り曲として解析できないが、
+/// 番組の実体は通常のプレイリストなので、プレイリストとして開く。
+String? ytmPodcastShowPlaylistBrowseId(String? browseId) {
+  const prefix = 'MPSP';
+  final id = browseId?.trim() ?? '';
+  if (!id.startsWith(prefix)) return null;
+  final playlistId = id.substring(prefix.length);
+  return playlistId.isEmpty ? null : 'VL$playlistId';
+}
+
 /// 曲のミックス（`RDAMVM<videoId>`）から起点の曲の videoId を取り出す。
 String? ytmMixSeedVideoId(String? playlistId) {
   const prefix = 'RDAMVM';

@@ -815,8 +815,14 @@ class YtmInnerTubeParser {
     );
     final nav =
         _asMap(titleRun?['navigationEndpoint']) ?? _asMap(card['onTap']);
-    final browse = _asMap(nav?['browseEndpoint']);
-    final watch = _asMap(nav?['watchEndpoint']);
+    final rawBrowse = _asMap(nav?['browseEndpoint']);
+    final episodeVideoId = _podcastEpisodeVideoIdOf(rawBrowse);
+    final browse = episodeVideoId != null
+        ? null
+        : _openableBrowseEndpoint(rawBrowse);
+    final watch =
+        _asMap(nav?['watchEndpoint']) ??
+        (episodeVideoId != null ? {'videoId': episodeVideoId} : null);
     final subtitleRuns = _extractRunsList(card['subtitle']);
     final meta = _parseMetadataTokens(subtitleRuns);
     final refs = _collectRunRefs([card['subtitle']]);
@@ -1423,11 +1429,15 @@ class YtmInnerTubeParser {
     final playlistItemVideoId = _asString(
       _asMap(item['playlistItemData'])?['videoId'],
     );
-    final browseEndpoint =
+    final rawBrowseEndpoint =
         _asMap(navMap?['browseEndpoint']) ??
         ((playlistItemVideoId == null && col0Watch == null && navWatch == null)
             ? _extractBrowseEndpoint(col0Text)
             : null);
+    final episodeVideoId = _podcastEpisodeVideoIdOf(rawBrowseEndpoint);
+    final browseEndpoint = episodeVideoId != null
+        ? null
+        : _openableBrowseEndpoint(rawBrowseEndpoint);
     final browseId = _asString(browseEndpoint?['browseId']);
     final isCollectionItem = browseId != null && browseId.isNotEmpty;
 
@@ -1454,7 +1464,10 @@ class YtmInnerTubeParser {
     } else {
       final watchEndpoint = col0Watch ?? overlayWatch ?? navWatch;
       videoId =
-          playlistItemVideoId ?? _asString(watchEndpoint?['videoId']) ?? '';
+          playlistItemVideoId ??
+          _asString(watchEndpoint?['videoId']) ??
+          episodeVideoId ??
+          '';
       playlistId =
           _asString(watchEndpoint?['playlistId']) ??
           _asString(overlayWatchPlaylist?['playlistId']);
@@ -1534,9 +1547,13 @@ class YtmInnerTubeParser {
     final navEndpoint = _asMap(item['navigationEndpoint']);
     final navWatch = _asMap(navEndpoint?['watchEndpoint']);
     final watchPlaylist = _asMap(navEndpoint?['watchPlaylistEndpoint']);
-    final browseEndpoint =
+    final rawBrowseEndpoint =
         _asMap(navEndpoint?['browseEndpoint']) ??
         (navWatch == null ? _extractBrowseEndpoint(item['title']) : null);
+    final episodeVideoId = _podcastEpisodeVideoIdOf(rawBrowseEndpoint);
+    final browseEndpoint = episodeVideoId != null
+        ? null
+        : _openableBrowseEndpoint(rawBrowseEndpoint);
     final browseId = _asString(browseEndpoint?['browseId']);
     final isCollectionItem = browseId != null && browseId.isNotEmpty;
 
@@ -1565,7 +1582,7 @@ class YtmInnerTubeParser {
           mixId;
     } else {
       final watchEndpoint = navWatch ?? overlayWatch;
-      videoId = _asString(watchEndpoint?['videoId']) ?? '';
+      videoId = _asString(watchEndpoint?['videoId']) ?? episodeVideoId ?? '';
       playlistId =
           _asString(watchEndpoint?['playlistId']) ??
           _asString(watchPlaylist?['playlistId']) ??
@@ -1775,6 +1792,43 @@ class YtmInnerTubeParser {
     }
     return YtmItemType.fromBrowseId(_asString(browseEndpoint?['browseId'])) ??
         YtmItemType.unknown;
+  }
+
+  /// ポッドキャストのエピソードページへの browse 参照なら、その videoId（#97）。
+  static String? _podcastEpisodeVideoIdOf(
+    Map<String, dynamic>? browseEndpoint,
+  ) {
+    final browseId = _asString(browseEndpoint?['browseId']);
+    final pageType = _pageTypeOf(browseEndpoint);
+    if (pageType != null &&
+        pageType != 'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE') {
+      return null;
+    }
+    return ytmPodcastEpisodeVideoId(browseId);
+  }
+
+  /// browse 参照を、アプリで中身を開ける形にする。ポッドキャスト番組
+  /// （`MPSP<playlistId>`）はプレイリスト（`VL<playlistId>`）に置き換える（#97）。
+  static Map<String, dynamic>? _openableBrowseEndpoint(
+    Map<String, dynamic>? browseEndpoint,
+  ) {
+    final pageType = _pageTypeOf(browseEndpoint);
+    if (pageType != null &&
+        pageType != 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE') {
+      return browseEndpoint;
+    }
+    final playlistBrowseId = ytmPodcastShowPlaylistBrowseId(
+      _asString(browseEndpoint?['browseId']),
+    );
+    if (playlistBrowseId == null) return browseEndpoint;
+    return {
+      'browseId': playlistBrowseId,
+      'browseEndpointContextSupportedConfigs': {
+        'browseEndpointContextMusicConfig': {
+          'pageType': 'MUSIC_PAGE_TYPE_PLAYLIST',
+        },
+      },
+    };
   }
 
   static String? _pageTypeOf(Map<String, dynamic>? browseEndpoint) {
