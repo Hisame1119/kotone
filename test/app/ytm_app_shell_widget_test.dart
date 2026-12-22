@@ -31,6 +31,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
@@ -445,9 +446,12 @@ Widget _buildTestApp(
   LyricsProvider? lyricsProvider,
   YtmPlaylistApi? playlistApi,
   DownloadBytesFetcher? downloadFetcher,
+  DevicePowerService? devicePowerService,
 }) {
   return ProviderScope(
     overrides: [
+      if (devicePowerService != null)
+        devicePowerServiceProvider.overrideWithValue(devicePowerService),
       ytmInnerTubeClientProvider.overrideWithValue(
         ytmClient ?? _WidgetTestYtmClient(),
       ),
@@ -488,6 +492,20 @@ Widget _buildTestApp(
     ],
     child: const YtmLyricsApp(),
   );
+}
+
+class _FakeShellDevicePowerService implements DevicePowerService {
+  final StreamController<DevicePowerState> controller =
+      StreamController<DevicePowerState>.broadcast();
+
+  @override
+  Future<DevicePowerState> currentState() async => const DevicePowerState(
+    charging: true,
+    thermalLevel: ThermalLevel.nominal,
+  );
+
+  @override
+  Stream<DevicePowerState> get states => controller.stream;
 }
 
 String? _currentVideoId(WidgetTester tester) =>
@@ -643,6 +661,93 @@ void main() {
       await _exerciseFullNavigationFlow(tester);
     },
   );
+
+  testWidgets(
+    'thermal auto low power shows a notice and a mini player mark only while on (#95)',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final power = _FakeShellDevicePowerService();
+      addTearDown(power.controller.close);
+      await tester.pumpWidget(
+        _buildTestApp(MockAudioBackend(), devicePowerService: power),
+      );
+      await _pumpFrames(tester);
+      await _playTwoTrackQueue(tester);
+      await _pumpFrames(tester);
+
+      const mark = Key('mini_player_thermal_low_power');
+      const notice = Key('thermal_low_power_notice');
+      // 通常時は何も出ない。
+      expect(find.byKey(mark), findsNothing);
+      expect(find.byKey(notice), findsNothing);
+
+      power.controller.add(
+        const DevicePowerState(
+          charging: true,
+          thermalLevel: ThermalLevel.serious,
+        ),
+      );
+      await _pumpFrames(tester);
+      expect(find.byKey(mark), findsOneWidget);
+      expect(find.byKey(notice), findsOneWidget);
+      expect(find.textContaining('省電力で動作しています'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 表示中もタブ切り替えはできる。
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+
+      // 充電を外すと解除され、印は消え、解除を知らせる。
+      power.controller.add(
+        const DevicePowerState(
+          charging: false,
+          thermalLevel: ThermalLevel.serious,
+        ),
+      );
+      await _pumpFrames(tester);
+      expect(find.byKey(mark), findsNothing);
+      expect(find.textContaining('省電力を解除しました'), findsOneWidget);
+    },
+  );
+
+  testWidgets('manual low power shows no thermal notice or mark (#95)', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final power = _FakeShellDevicePowerService();
+    addTearDown(power.controller.close);
+    await tester.pumpWidget(
+      _buildTestApp(MockAudioBackend(), devicePowerService: power),
+    );
+    await _pumpFrames(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(Navigator).first),
+    );
+    container.read(lyricsSettingsProvider.notifier).toggleLowPowerMode();
+    expect(container.read(lyricsSettingsProvider).lowPowerMode, isTrue);
+    await _playTwoTrackQueue(tester);
+    await _pumpFrames(tester);
+
+    power.controller.add(
+      const DevicePowerState(
+        charging: true,
+        thermalLevel: ThermalLevel.critical,
+      ),
+    );
+    await _pumpFrames(tester);
+    expect(container.read(thermalAutoLowPowerProvider), isTrue);
+    expect(
+      find.byKey(const Key('mini_player_thermal_low_power')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('thermal_low_power_notice')), findsNothing);
+  });
 
   testWidgets('the tab bar stays in place while the keyboard is shown', (
     tester,

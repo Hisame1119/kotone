@@ -66,6 +66,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       playerControllerProvider.select((s) => s.durationMs),
     );
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final thermalLowPower = ref.watch(thermalLowPowerIndicatorProvider);
     final offlineArtworkUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => s.offlineArtworkUrlFor(track.videoId),
@@ -227,6 +228,29 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                 Text.rich(
                                   TextSpan(
                                     children: [
+                                      // 発熱時の自動省電力中だけの小さな表示（#95）。
+                                      if (thermalLowPower)
+                                        WidgetSpan(
+                                          alignment:
+                                              PlaceholderAlignment.middle,
+                                          child: Padding(
+                                            padding:
+                                                const EdgeInsetsDirectional.only(
+                                                  end: 4,
+                                                ),
+                                            child: Semantics(
+                                              label: l10n.thermalLowPowerBadge,
+                                              child: Icon(
+                                                Icons.device_thermostat_rounded,
+                                                key: const Key(
+                                                  'mini_player_thermal_low_power',
+                                                ),
+                                                size: 12,
+                                                color: surface.fg(0.72),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       if (isCandidate && fromOtherDevice)
                                         TextSpan(
                                           text: l10n.miniPlayerOtherDevice,

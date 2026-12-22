@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/downloads/presentation/providers/download_providers.dart';
+import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/settings/presentation/providers/thermal_power_provider.dart';
 import '../features/station/presentation/screens/station_screen.dart';
@@ -14,6 +15,7 @@ import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
+import '../l10n/app_l10n.dart';
 import 'app_theme.dart';
 import 'floating_glass_nav_bar.dart';
 import 'nav_bar_scroll_tracker.dart';
@@ -146,8 +148,50 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  /// 発熱時の自動省電力の入切を控えめに知らせる（#95）。見た目の変化
+  /// （透過の停止）を不具合と区別できるようにする。手動省電力が ON の間は
+  /// 見た目が変わらないため知らせない。
+  void _onThermalAutoLowPowerChanged(bool? previous, bool next) {
+    if (previous == null || previous == next) return;
+    if (ref.read(lyricsSettingsProvider).lowPowerMode) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final l10n = context.l10n;
+    // タブバー・ミニプレイヤーの上に出し、操作を遮らない。
+    final hasTrack = ref.read(miniPlayerVisibleProvider);
+    final navCollapsed = ref.read(appNavBarCollapsedProvider);
+    final chromeHeight = (hasTrack && !navCollapsed) ? 168.0 : 88.0;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const Key('thermal_low_power_notice'),
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8),
+          duration: const Duration(seconds: 4),
+          content: Row(
+            children: [
+              const Icon(Icons.device_thermostat_rounded, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  next
+                      ? l10n.thermalLowPowerOnNotice
+                      : l10n.thermalLowPowerOffNotice,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      thermalAutoLowPowerProvider,
+      _onThermalAutoLowPowerChanged,
+    );
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final navCollapsed = ref.watch(appNavBarCollapsedProvider);
