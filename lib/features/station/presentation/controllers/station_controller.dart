@@ -24,6 +24,16 @@ class StationController extends Notifier<StationState> {
   /// 縦スワイプで止まってから再生を始めるまでの待ち時間。
   static const Duration settleDelay = Duration(milliseconds: 500);
 
+  /// 音源の解決に失敗したとき、もう一度解決するまでの待ち時間（#104）。
+  /// 間欠的な失敗の直後の再試行で再生できる例があるため、1 回だけ自動で再試行する。
+  static Duration resolveRetryDelay = const Duration(milliseconds: 800);
+
+  /// 音源の解決を試す回数（初回を含む）。
+  static const int resolveAttempts = 2;
+
+  /// 再生エラー時に同じ項目の音源を解決し直す回数の上限（#104）。
+  static const int maxRecoveryAttempts = 2;
+
   late AudioBackend _backend;
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<void>? _skipNextSub;
@@ -37,7 +47,7 @@ class StationController extends Notifier<StationState> {
   /// 履歴へ記録済みの世代（1 回の再生につき 1 回だけ記録する）。
   int _historyRecordedGeneration = -1;
 
-  /// 同じ項目で音源を解決し直した回数（再生エラー時に 1 回だけ）。
+  /// 同じ項目で音源を解決し直した回数（再生エラー時に [maxRecoveryAttempts] 回まで）。
   int _recoveryAttempts = 0;
 
   @override
@@ -93,6 +103,10 @@ class StationController extends Notifier<StationState> {
     }
     switch (backendState.status) {
       case PlayerPlaybackStatus.playing:
+        if (state.status == StationPlaybackStatus.loading) {
+          // 失敗時のログと見分けるため、音が出始めたことも残す（#104）。
+          DeviceLog.write('station', 'playing recovery=$_recoveryAttempts');
+        }
         state = state.copyWith(
           status: StationPlaybackStatus.playing,
           clearError: true,
@@ -104,11 +118,20 @@ class StationController extends Notifier<StationState> {
         state = state.copyWith(status: StationPlaybackStatus.loading);
       case PlayerPlaybackStatus.error:
       case PlayerPlaybackStatus.completed:
-        // ライブの URL は数時間で切れる。1 回だけ解決し直す。
-        if (_recoveryAttempts < 1) {
+        // ライブの URL は数時間で切れ、読み込みも間欠的に失敗する。
+        // 決まった回数だけ解決し直す。
+        DeviceLog.write(
+          'station',
+          'backend ${backendState.status.name} '
+              'while=${state.status.name} '
+              'error=${backendState.errorMessage?.kind.name ?? '-'} '
+              'recovery=$_recoveryAttempts/$maxRecoveryAttempts',
+        );
+        if (_recoveryAttempts < maxRecoveryAttempts) {
           _recoveryAttempts++;
           unawaited(_playIndex(state.index, recovery: true));
         } else {
+          DeviceLog.write('station', 'gave up after recovery');
           state = state.copyWith(
             status: StationPlaybackStatus.error,
             errorMessage:
@@ -279,13 +302,30 @@ class StationController extends Notifier<StationState> {
 
     final api = ref.read(ytmLiveStreamApiProvider);
     YtmStreamInfo? stream;
-    try {
-      stream = await api?.resolveLiveAudioStream(track.videoId);
-    } catch (e) {
-      DeviceLog.write('station', 'resolve failed kind=${e.runtimeType}');
-      stream = null;
+    for (var attempt = 1; attempt <= resolveAttempts; attempt++) {
+      final stopwatch = Stopwatch()..start();
+      try {
+        stream = await api?.resolveLiveAudioStream(track.videoId);
+      } catch (e) {
+        DeviceLog.write(
+          'station',
+          'resolve failed kind=${e.runtimeType} attempt=$attempt '
+              'elapsedMs=${stopwatch.elapsedMilliseconds}',
+        );
+        stream = null;
+      }
+      if (!ref.mounted || generation != _generation || !_owns) return;
+      if (stream != null) break;
+      DeviceLog.write(
+        'station',
+        'resolve empty attempt=$attempt/$resolveAttempts '
+            'recovery=$recovery elapsedMs=${stopwatch.elapsedMilliseconds}',
+      );
+      if (attempt < resolveAttempts) {
+        await Future<void>.delayed(resolveRetryDelay);
+        if (!ref.mounted || generation != _generation || !_owns) return;
+      }
     }
-    if (!ref.mounted || generation != _generation || !_owns) return;
     if (stream == null) {
       state = state.copyWith(
         status: StationPlaybackStatus.error,
@@ -305,7 +345,10 @@ class StationController extends Notifier<StationState> {
       await _backend.play();
     } catch (e) {
       if (!ref.mounted || generation != _generation) return;
-      DeviceLog.write('station', 'start failed kind=${e.runtimeType}');
+      DeviceLog.write(
+        'station',
+        'start failed kind=${e.runtimeType} recovery=$recovery',
+      );
       state = state.copyWith(
         status: StationPlaybackStatus.error,
         errorMessage: AppMessage(
