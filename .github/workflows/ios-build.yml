@@ -12,6 +12,10 @@ on:
         description: 'Enable TV casting (KOTONE_TV_CAST) in the iOS / Android builds for device checks'
         type: boolean
         default: false
+      feedback_form:
+        description: 'Enable the feedback form (KOTONE_FEEDBACK_FORM) in the iOS / Android builds for device checks'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,6 +68,8 @@ jobs:
       HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
       # Manual device-check builds only. Push, pull request and tag builds never set it.
       TV_CAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.tv_cast == true && !startsWith(github.ref, 'refs/tags/') }}
+      # Manual device-check builds only. Push, pull request and tag builds never set it.
+      FEEDBACK_FORM_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.feedback_form == true && !startsWith(github.ref, 'refs/tags/') }}
 
     steps:
       - name: Checkout repository
@@ -107,6 +113,9 @@ jobs:
           if [ "$TV_CAST_BUILD" = "true" ]; then
             define="$define --dart-define=KOTONE_TV_CAST=true"
           fi
+          if [ "$FEEDBACK_FORM_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_FEEDBACK_FORM=true"
+          fi
           flutter build ios --release --no-codesign --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
           mkdir -p Payload dist
           cp -R build/ios/iphoneos/Runner.app Payload/
@@ -148,6 +157,9 @@ jobs:
           fi
           if [ "$TV_CAST_BUILD" = "true" ]; then
             define="$define --dart-define=KOTONE_TV_CAST=true"
+          fi
+          if [ "$FEEDBACK_FORM_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_FEEDBACK_FORM=true"
           fi
           flutter build ipa --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" --export-options-plist="$RUNNER_TEMP/ExportOptions.plist" $define
           mkdir -p dist
@@ -192,7 +204,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           # A separate name keeps device-check builds out of the regular dev builds.
-          name: ytm-lyrics-ios-ipa-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}
+          name: ytm-lyrics-ios-ipa-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}${{ env.FEEDBACK_FORM_BUILD == 'true' && '-feedback-form' || '' }}
           path: dist/*.ipa.enc
           if-no-files-found: error
 
@@ -217,6 +229,8 @@ jobs:
       HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
       # Manual device-check builds only. Push, pull request and tag builds never set it.
       TV_CAST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.tv_cast == true && !startsWith(github.ref, 'refs/tags/') }}
+      # Manual device-check builds only. Push, pull request and tag builds never set it.
+      FEEDBACK_FORM_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.feedback_form == true && !startsWith(github.ref, 'refs/tags/') }}
 
     steps:
       - name: Checkout repository
@@ -344,6 +358,9 @@ jobs:
           if [ "$TV_CAST_BUILD" = "true" ]; then
             define="$define --dart-define=KOTONE_TV_CAST=true"
           fi
+          if [ "$FEEDBACK_FORM_BUILD" = "true" ]; then
+            define="$define --dart-define=KOTONE_FEEDBACK_FORM=true"
+          fi
           flutter build apk --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/ytm-lyrics.apk
@@ -447,7 +464,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           # A separate name keeps device-check builds out of the regular dev builds.
-          name: ytm-lyrics-android-apk-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}
+          name: ytm-lyrics-android-apk-encrypted${{ env.TV_CAST_BUILD == 'true' && '-tv-cast' || '' }}${{ env.FEEDBACK_FORM_BUILD == 'true' && '-feedback-form' || '' }}
           path: |
             dist/ytm-lyrics.apk.enc
             dist/metadata-android.json.enc
