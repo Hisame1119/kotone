@@ -1,4 +1,4 @@
-name: CI & Builds (iOS IPA / Android APK / Windows PC)
+name: CI & Builds (iOS IPA / Android APK / Windows PC / Linux PC)
 
 on:
   push:
@@ -595,3 +595,98 @@ jobs:
             dist/kotone-windows-x64.zip
             dist/kotone-windows-x64-setup.exe
             dist/metadata-windows.json
+
+  # Linux x64 portable。dev 配布（暗号化 artifact）専用で、タグでは動かさない。
+  # GitHub Release 添付・タグ時の平文 artifact は別承認まで作らない（#84）。
+  # 目印ファイル（portable.txt / install.txt など）を入れないので、配置先で自己更新しない。
+  build-linux-desktop:
+    name: Build Linux PC (Rust / GPL-3.0)
+    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    needs: analyze-and-test
+
+    env:
+      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libdbus-1-dev libasound2-dev libxkbcommon-dev libayatana-appindicator3-dev
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pc
+
+      - name: Read display version from pubspec
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' pubspec.yaml | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::pubspec.yaml から表示バージョンを読めませんでした。"
+            exit 1
+          fi
+          echo "DISPLAY_VERSION=$version" >> "$GITHUB_ENV"
+          echo "YTM_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Display version: $version (build ${GITHUB_RUN_NUMBER})"
+
+      - name: Build Linux release executable (pc)
+        run: cargo build --release --manifest-path pc/Cargo.toml
+
+      - name: Package portable tarball
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/kotone-linux-x64"
+          mkdir -p dist "$stage"
+          install -m755 pc/target/release/kotone "$stage/kotone"
+          install -m644 pc/LICENSE pc/NOTICE pc/linux/LICENSE-openssl.txt pc/README.md "$stage/"
+          install -m644 pc/assets/icon/icon.png "$stage/kotone.png"
+          sed -e 's/^Name=.*/Name=Kotone/' -e 's/^Exec=.*/Exec=kotone %u/' -e 's/^Icon=.*/Icon=kotone/' \
+            pc/linux/ytm-rs.desktop > "$stage/kotone.desktop"
+          for marker in portable.txt install.txt deb.txt pacman.txt rpm.txt appimage.txt; do
+            if [ -e "$stage/$marker" ]; then echo "::error::自己更新の目印 $marker が入っています。"; exit 1; fi
+          done
+          tar -C "$RUNNER_TEMP" -czf dist/kotone-linux-x64.tar.gz kotone-linux-x64
+          size=$(stat -c %s dist/kotone-linux-x64.tar.gz)
+          sha=$(sha256sum dist/kotone-linux-x64.tar.gz | cut -d' ' -f1)
+          jq -n --arg v "$DISPLAY_VERSION" --argjson b "$GITHUB_RUN_NUMBER" --argjson size "$size" --arg sha "$sha" \
+            --arg updated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg runId "$GITHUB_RUN_ID" --arg runNumber "$GITHUB_RUN_NUMBER" --arg head "$GITHUB_SHA" \
+            '{name:"Kotone", platform:"linux-x64", license:"GPL-3.0-only", version:$v, buildNumber:$b,
+              tarball:{filename:"kotone-linux-x64.tar.gz", size:$size, sha256:$sha},
+              updatedAt:$updated, runId:$runId, runNumber:$runNumber, headSha:$head}' > dist/metadata-linux.json
+          cat dist/metadata-linux.json
+
+      - name: Encrypt Linux artifacts
+        if: env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          for f in dist/kotone-linux-x64.tar.gz dist/metadata-linux.json; do
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+              -pass env:ARTIFACT_PASSPHRASE -in "$f" -out "$f.enc"
+            rm -f "$f"
+          done
+
+      - name: Skip plaintext artifact
+        if: env.HAS_ARTIFACT_PASSPHRASE != 'true'
+        run: |
+          echo "::warning::ARTIFACT_PASSPHRASE が未設定のため、Linux の artifact は公開しません。"
+          rm -rf dist
+
+      - name: Upload encrypted Linux artifact
+        if: env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotone-linux-x64-encrypted
+          path: dist/*.enc
+          if-no-files-found: error
