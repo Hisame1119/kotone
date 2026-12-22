@@ -1,7 +1,8 @@
-# Issue の「状態:」ラベルを PR の出来事に合わせて更新する（共通ハーネスが配布）
+# Issue の状態ラベルを PR の出来事に合わせて更新する（共通ハーネスが配布）
 #   PR を開く・再び開く・下書きを解除 → 監査待ち / 下書きに戻す → 対応中
-#   開いている PR に「監査: REVISE」で始まるコメント → 対応中 / 「監査: APPROVE」→ 監査待ち（下書きでないとき）
-#   マージ → 「状態:」ラベルを外して完了コメント / マージせずに閉じる → 開いている Issue だけ対応中に戻してコメント
+#   開いている PR に「監査: REVISE」「Audit: REVISE」で始まるコメント → 対応中 / 「APPROVE」→ 監査待ち（下書きでないとき）
+#   マージ → 状態ラベルを外して完了コメント / マージせずに閉じる → 開いている Issue だけ対応中に戻してコメント
+# 公開リポジトリは英語（status: … / コメントも英語）、非公開は日本語（状態: …）。外すときは両方の言語の状態ラベルを外す
 # 対象の Issue: ブランチ名 <種別>/<番号>- と、本文の closes/fixes/resolves #番号（他リポジトリ参照は除く）
 # 同じリポジトリのブランチの PR だけを処理する（フォークからの PR は何もしない）
 name: issue-status
@@ -33,7 +34,13 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const STATE = '状態: ';
+            const EN = !context.payload.repository.private;    // 公開リポジトリは英語
+            const L = EN
+              ? { progress: 'status: in-progress', review: 'status: awaiting-review',
+                  merged: n => `Done: merged PR #${n}`, closed: n => `PR #${n} was closed without merging; moved back to in progress` }
+              : { progress: '状態: 対応中', review: '状態: 監査待ち',
+                  merged: n => `完了: PR #${n} をマージ`, closed: n => `PR #${n} がマージされずに閉じられたため、対応中に戻しました` };
+            const isState = l => l.startsWith('状態: ') || l.startsWith('status: ');
 
             // --- 対象の PR と出来事 ---
             let pr, action;
@@ -42,11 +49,11 @@ jobs:
               action = context.payload.action;
             } else {
               const body = (context.payload.comment.body || '').trimStart();
-              const m = body.match(/^監査\s*[:：]\s*(REVISE|APPROVE)/);
+              const m = body.match(/^(?:監査|Audit)\s*[:：]\s*(REVISE|APPROVE)/i);
               if (!m) return;                                  // 監査の結果以外のコメントは何もしない
               pr = (await github.rest.pulls.get({ owner, repo, pull_number: context.payload.issue.number })).data;
               if (pr.state !== 'open' || pr.head.repo?.full_name !== `${owner}/${repo}`) return;
-              action = m[1] === 'REVISE' ? 'revise' : 'approve';
+              action = m[1].toUpperCase() === 'REVISE' ? 'revise' : 'approve';
             }
 
             // --- 対象の Issue 番号 ---
@@ -66,10 +73,12 @@ jobs:
                 return d.pull_request ? null : d;              // PR 番号は無視
               } catch (e) { if (e.status === 404 || e.status === 410) return null; throw e; }
             }
-            // 「状態:」のラベルだけを外して target を付ける（target が空なら外すだけ）
+            // 状態ラベル（両言語）だけを外して target を付ける（target が空なら外すだけ）
             async function setState(issue, target) {
+              // 付けるラベルがまだ無い（配布直後で改名前など）ときは、今の状態ラベルを外さずに何もしない
+              if (target && !existing.has(target)) { core.warning(`ラベル ${target} がありません（ai-github-setup で作成）`); return; }
               for (const l of issue.labels.map(x => (typeof x === 'string' ? x : x.name))) {
-                if (l.startsWith(STATE) && l !== target) {
+                if (isState(l) && l !== target) {
                   try { await github.rest.issues.removeLabel({ owner, repo, issue_number: issue.number, name: l }); }
                   catch (e) { if (e.status !== 404) throw e; }
                 }
@@ -88,16 +97,16 @@ jobs:
               const open = issue.state === 'open';
               if (action === 'closed' && pr.merged) {
                 await setState(issue, '');                     // 閉じた Issue でもラベルは外す
-                await comment(issue, `完了: PR #${pr.number} をマージ`);
+                await comment(issue, L.merged(pr.number));
               } else if (!open) {
                 core.info(`#${n}: 閉じているため変更しない`);
               } else if (action === 'closed') {
-                await setState(issue, STATE + '対応中');
-                await comment(issue, `PR #${pr.number} がマージされずに閉じられたため、対応中に戻しました`);
+                await setState(issue, L.progress);
+                await comment(issue, L.closed(pr.number));
               } else if (action === 'converted_to_draft' || action === 'revise') {
-                await setState(issue, STATE + '対応中');
+                await setState(issue, L.progress);
               } else if (!pr.draft) {                          // opened / reopened / ready_for_review / approve
-                await setState(issue, STATE + '監査待ち');
+                await setState(issue, L.review);
               }
               core.info(`#${n}: ${action} を反映`);
             }

@@ -1,27 +1,27 @@
 <!--
-公開物です。AI の製品名、ユーザー名を含む絶対パス、マシン名、秘密、私的な会話は書かないでください。
-パスはリポジトリ相対、検証ログは件数と合否だけにします。担当は役割名（実装／監査）で書きます。
+This is public. Do not write AI product names, absolute paths containing user names, machine names, secrets, or private conversations.
+Use repository-relative paths and report verification logs as counts and pass/fail only. Refer to people by role (implementer / auditor).
 -->
 
-## 目的
+## Purpose
 
 Closes #
 
-## 変更点
+## Changes
 
 -
 
-## 検証証跡
+## Verification evidence
 
-| 受け入れ条件 | 方法 | 結果 | 証跡 |
+| Acceptance criterion | Method | Result | Evidence |
 | :--- | :--- | :--- | :--- |
 |  |  |  |  |
 
-## 監査
+## Audit
 
-- 規模: 小規模（自己確認） / 監査あり
-- 結果: 監査: APPROVE / REVISE（指摘と対応はコメントに）
+- Size: small (self-check) / audited
+- Result: Audit: APPROVE / REVISE (findings and responses in comments)
 
-## ロールバック
+## Rollback
 
-- このPRを revert する
+- Revert this PR
