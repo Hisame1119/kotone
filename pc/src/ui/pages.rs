@@ -6514,6 +6514,14 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
                 crate::downloads::open_dir(&crate::data_dir());
             }
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-about-privacy"), Some(tr!("settings-about-privacy-desc")), |ui| {
+            if pill(ui, tr!("settings-open"), Some(icon::LINK), false).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/Hisame1119/ytm-lyrics-ios/blob/main/pc/PRIVACY.md",
+                ));
+            }
+        });
         for (title, desc) in [
             (tr!("settings-about-license"), tr!("settings-about-license-credit")),
             (tr!("settings-lyrics"), tr!("settings-about-lyrics-sources")),

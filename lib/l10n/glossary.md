@@ -37,6 +37,10 @@
 | 設定 | settings | アプリ設定全体。項目名は名詞で揃える |
 | アカウント | account | YouTube Music / Google アカウント |
 | フィードバック | feedback | 問題報告・診断ログの入口 |
+| プライバシー | privacy | プライバシー説明画面と外部文書へのリンク |
+| 鍵 ID | key ID | Unison の永続的な利用者識別子。keyId とも書く |
+| 診断ログ | diagnostics | 問題報告用の端末内ログ。メモリ内に最大60行保持し、iOSではシステムログ（NSLog）にも出力する |
+| 再生履歴 | playback history | YouTube Music 側の履歴。watchtime は再生位置の送信 |
 | 更新履歴 | changelog | 版ごとの更新内容。更新情報そのものは release notes |
 | 音質 | audio quality | 高音質は high quality（Premium） |
 | テーマ | theme | 外観テーマ。アクセントカラーは accent color |
