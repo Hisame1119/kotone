@@ -5233,7 +5233,7 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
 
     return LyricsSettingsPage(
       isRoot: true,
-      title: l10n.playerMoreLyricsSettings,
+      title: l10n.menuLyricsSettings,
       pageKey: const Key('lyrics_settings_sheet_page'),
       rootCloseButtonKey: const Key('lyrics_settings_close_btn'),
       leadingChildren: [
