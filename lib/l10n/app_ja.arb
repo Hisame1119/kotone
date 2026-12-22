@@ -264,6 +264,150 @@
   "settingsFeedbackReportTitle": "問題を報告",
   "settingsFeedbackReportSubtitle": "不具合や要望を外部ページで受け付けます",
   "settingsFeedbackFooter": "問題を報告するときは、診断ログをコピーして添付すると原因の特定に役立ちます。",
+  "feedbackFormEntrySubtitle": "アプリ内で不具合や要望を送れます",
+  "@feedbackFormEntrySubtitle": {
+    "description": "設定フィードバック画面のアプリ内フォーム入口の説明（名詞句）"
+  },
+  "feedbackFormFooter": "アプリ内フォームから送るか、外部ページでも受け付けます。診断ログを添付すると原因の特定に役立ちます。",
+  "@feedbackFormFooter": {
+    "description": "設定フィードバック画面のフッター（フォーム有効時）"
+  },
+  "feedbackGithubTitle": "GitHubで報告",
+  "@feedbackGithubTitle": {
+    "description": "設定フィードバック画面のGitHub直リンク行のタイトル（名詞句）"
+  },
+  "feedbackTypeLabel": "種別",
+  "@feedbackTypeLabel": {
+    "description": "フィードバックフォームの種別選択行のラベル（名詞）"
+  },
+  "feedbackTypeBug": "不具合",
+  "@feedbackTypeBug": {
+    "description": "フィードバック種別の選択肢（名詞）"
+  },
+  "feedbackTypeFeature": "要望",
+  "@feedbackTypeFeature": {
+    "description": "フィードバック種別の選択肢（名詞）"
+  },
+  "feedbackTypeImprovement": "改善",
+  "@feedbackTypeImprovement": {
+    "description": "フィードバック種別の選択肢（名詞）"
+  },
+  "feedbackTypeOther": "その他",
+  "@feedbackTypeOther": {
+    "description": "フィードバック種別の選択肢（名詞）"
+  },
+  "feedbackBodyLabel": "内容",
+  "@feedbackBodyLabel": {
+    "description": "フィードバックフォーム本文欄のラベル（名詞）"
+  },
+  "feedbackBodyHint": "不具合の再現手順や、要望の内容を書いてください",
+  "@feedbackBodyHint": {
+    "description": "フィードバックフォーム本文欄のヒント"
+  },
+  "feedbackBodyRequired": "内容を入力してください",
+  "@feedbackBodyRequired": {
+    "description": "フィードバックフォーム本文未入力時のエラー"
+  },
+  "feedbackContactLabel": "連絡先（任意）",
+  "@feedbackContactLabel": {
+    "description": "フィードバックフォーム連絡先欄のラベル（名詞）"
+  },
+  "feedbackContactNote": "返信が必要な場合だけ入力してください。返信を約束するものではありません",
+  "@feedbackContactNote": {
+    "description": "フィードバックフォーム連絡先欄の注記（返信を約束しない）"
+  },
+  "feedbackAttachTitle": "自動で添付される情報",
+  "@feedbackAttachTitle": {
+    "description": "フィードバックフォーム自動添付情報の見出し（名詞句）"
+  },
+  "feedbackDiagnosticsTitle": "診断ログを送信",
+  "@feedbackDiagnosticsTitle": {
+    "description": "診断ログ送信スイッチのタイトル（名詞句）"
+  },
+  "feedbackDiagnosticsSubtitle": "直近の再生・自動再生ログを添付します。送信前に内容を確認できます",
+  "@feedbackDiagnosticsSubtitle": {
+    "description": "診断ログ送信スイッチの説明"
+  },
+  "feedbackDiagnosticsView": "診断ログの内容を確認",
+  "@feedbackDiagnosticsView": {
+    "description": "診断ログ内容確認行のタイトル（動詞句）"
+  },
+  "feedbackDiagnosticsEmpty": "送信する診断ログはありません",
+  "@feedbackDiagnosticsEmpty": {
+    "description": "診断ログ内容確認画面でログが無いときの案内"
+  },
+  "feedbackPrivacyTitle": "プライバシーについて",
+  "@feedbackPrivacyTitle": {
+    "description": "プライバシー説明行・画面のタイトル（名詞句）"
+  },
+  "feedbackPrivacySummary": "送信内容そのものは公開されません。保持期間と公開範囲を確認できます",
+  "@feedbackPrivacySummary": {
+    "description": "プライバシー説明行の要約（公開範囲と保持期間への導線）"
+  },
+  "feedbackPrivacyBody": "送信されるのは、種別・本文・連絡先（入力した場合）、アプリのバージョンとビルド番号、プラットフォームとOSのバージョン、診断ログ（送信を選んだ場合）です。\n\n送信内容そのものは公開されません。内容を整えたうえで、公開の課題として扱う場合があります。その場合も、連絡先や診断ログの原文は公開しません。\n\n連絡先は受付から30日以内に、本文と診断ログは受付から58日以内に削除します。返信を約束するものではありません。",
+  "@feedbackPrivacyBody": {
+    "description": "プライバシー説明本文（収集項目・保持期間・公開範囲）"
+  },
+  "feedbackSubmit": "送信",
+  "@feedbackSubmit": {
+    "description": "フィードバック送信ボタンのラベル（動詞）"
+  },
+  "feedbackSubmitting": "送信中",
+  "@feedbackSubmitting": {
+    "description": "フィードバック送信中のボタン表示"
+  },
+  "feedbackSuccessBody": "受け付けました。ありがとうございます。個別の返信や、公開の課題として扱うことを約束するものではありません",
+  "@feedbackSuccessBody": {
+    "description": "フィードバック送信成功時の案内（返信・公開を約束しない）"
+  },
+  "feedbackDraftRestored": "前回の下書きを復元しました",
+  "@feedbackDraftRestored": {
+    "description": "フィードバック下書き復元時の案内"
+  },
+  "feedbackErrorRateLimited": "混み合っているため送信できませんでした。時間をおいて、もう一度お試しください",
+  "@feedbackErrorRateLimited": {
+    "description": "フィードバック送信エラー（429）"
+  },
+  "feedbackErrorTooLarge": "内容が大きすぎて送信できませんでした。診断ログの送信を外して、もう一度お試しください",
+  "@feedbackErrorTooLarge": {
+    "description": "フィードバック送信エラー（413、診断ログを外す案内）"
+  },
+  "feedbackErrorInvalid": "入力内容を確認して、もう一度お試しください",
+  "@feedbackErrorInvalid": {
+    "description": "フィードバック送信エラー（400等の入力確認）"
+  },
+  "feedbackErrorUnauthorized": "検証用の入力が合わないため送信できませんでした",
+  "@feedbackErrorUnauthorized": {
+    "description": "フィードバック送信エラー（401等の検証不一致）"
+  },
+  "feedbackErrorClosed": "現在受け付けていません。時間をおいて、もう一度お試しください",
+  "@feedbackErrorClosed": {
+    "description": "フィードバック送信エラー（503受付停止）"
+  },
+  "feedbackErrorServer": "送信できませんでした。時間をおいて、もう一度お試しください",
+  "@feedbackErrorServer": {
+    "description": "フィードバック送信エラー（5xx）"
+  },
+  "feedbackErrorNetwork": "通信に失敗しました。接続を確認して、もう一度お試しください",
+  "@feedbackErrorNetwork": {
+    "description": "フィードバック送信エラー（通信失敗）"
+  },
+  "feedbackInternalSection": "内部設定（検証用）",
+  "@feedbackInternalSection": {
+    "description": "検証用内部設定の見出し（名詞句）"
+  },
+  "feedbackVerificationTokenLabel": "検証用トークン",
+  "@feedbackVerificationTokenLabel": {
+    "description": "検証用トークン入力欄のラベル（名詞）"
+  },
+  "feedbackVerificationTokenNote": "検証のときだけ入力します。入力値はこのアプリを終了すると消えます。通常の送信では不要です",
+  "@feedbackVerificationTokenNote": {
+    "description": "検証用トークン入力欄の注記"
+  },
+  "feedbackVerificationTokenSet": "設定済み",
+  "@feedbackVerificationTokenSet": {
+    "description": "検証用トークン設定済みの表示"
+  },
   "versionLineText": "Kotone バージョン {version} (beta)",
   "@versionLineText": {
     "placeholders": {

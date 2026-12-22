@@ -201,4 +201,5 @@
 ## 現行の保留・一時切替
 
 - `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
+- `KOTONE_FEEDBACK_FORM`（`lib/features/feedback/domain/feedback_models.dart`）: アプリ内フィードバックフォームの機能フラグ。既定は無効で、設定「フィードバック」にフォーム入口と検証用トークン入力欄を出さない。検証用ビルドだけ `--dart-define=KOTONE_FEEDBACK_FORM=true` で有効化する。配布へ有効化する変更では検証用トークン入力欄の撤去を同じ変更で行う。
 - `KOTONE_BUILD_CHANNEL`（`update_models.dart`）: タグビルドだけ `stable` を埋め込む。main・手動ビルドは不明扱い。
