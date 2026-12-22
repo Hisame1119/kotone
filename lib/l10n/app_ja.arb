@@ -2675,7 +2675,7 @@
   "@privacyLyricsTitle": {
     "description": "プライバシー説明の章見出し（歌詞取得）"
   },
-  "privacyLyricsBody": "歌詞は、Unison、LRCLIB、LRCHub、NetEase、KuGou、LyricsPlus、AMLL、BuaaaBot、LiriQo、YouTube Music 公式の最大10系統を順に巡回して取得します。各提供元には、曲名・アーティスト・アルバム・長さ・videoId のうち必要なものが送られます（LRCHub には曲名・アーティスト・videoId、AMLL は NetEase 検索と GitHub / jsDelivr のファイル取得を使います）。\n\n提供元は設定で個別にオフにでき、オフにした提供元には問い合わせません。",
+  "privacyLyricsBody": "歌詞は、Unison、AMLL、BuaaaBot、LyricsPlus、LRCHub、LRCLIB、NetEase、KuGou、LiriQo、YouTube Music 公式の最大10系統を既定の順に巡回して取得します。各提供元には、曲名・アーティスト・アルバム・長さ・videoId のうち必要なものが送られます（LRCHub には曲名・アーティスト・videoId、AMLL は NetEase 検索（music.163.com）と GitHub / jsDelivr のファイル取得を使います）。\n\n提供元は設定で個別にオフにできますが、例外があります。AMLL がオンの間は、NetEase をオフにしていても、AMLL の曲特定のために music.163.com へ曲名・アーティストが送られます（止めるには NetEase と AMLL の両方をオフにしてください）。また、提供元を手動で選んで取得した場合は、オフにしている提供元にも問い合わせます。",
   "@privacyLyricsBody": {
     "description": "プライバシー説明の本文（歌詞提供元への曲情報送信と個別オフ）"
   },
@@ -2691,7 +2691,7 @@
   "@privacyTranslationTitle": {
     "description": "プライバシー説明の章見出し（翻訳・ローマ字補完）"
   },
-  "privacyTranslationBody": "歌詞の自動翻訳やローマ字補完では、歌詞の行が Google 翻訳（translate.googleapis.com）へ送られます。ローマ字補完は既定でオンで、設定でオフにできます。",
+  "privacyTranslationBody": "ローマ字補完では、歌詞の行が Google 翻訳（translate.googleapis.com）へ送られます。ローマ字補完は既定でオンで、設定でオフにできます。歌詞の自動翻訳は行わず、歌詞に同梱された翻訳だけを表示します。",
   "@privacyTranslationBody": {
     "description": "プライバシー説明の本文（歌詞行のGoogle翻訳への送信）"
   },
@@ -2707,7 +2707,7 @@
   "@privacyFeedbackTitle": {
     "description": "プライバシー説明の章見出し（フィードバック）"
   },
-  "privacyFeedbackBody": "アプリ内フィードバックフォームが使えるビルドで送信した場合に限り、種別・本文・連絡先（入力した場合）、アプリのバージョンとビルド番号、プラットフォームと OS のバージョン、診断ログ（送信を選んだ場合）が送られます。\n\n送信内容そのものは公開されません。内容を整えたうえで公開の課題として扱う場合がありますが、連絡先と診断ログの原文は公開しません。連絡先は受付から30日以内に、本文と診断ログは受付から58日以内に削除します。",
+  "privacyFeedbackBody": "アプリ内フィードバックフォームが使えるビルドで送信した場合に限り、種別・本文・連絡先（入力した場合）、アプリのバージョンとビルド番号、プラットフォームと OS のバージョン、診断ログ（送信を選んだ場合）が送られます。 送信先は kotone.hisameria.com です。\n\n送信内容そのものは公開されません。内容を整えたうえで公開の課題として扱う場合がありますが、連絡先と診断ログの原文は公開しません。連絡先は受付から30日以内に、本文と診断ログは受付から58日以内に削除します。",
   "@privacyFeedbackBody": {
     "description": "プライバシー説明の本文（フィードバック収集項目・公開範囲・保持期間）"
   },
@@ -2715,7 +2715,7 @@
   "@privacyStorageTitle": {
     "description": "プライバシー説明の章見出し（端末内保持）"
   },
-  "privacyStorageBody": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、ダウンロードした音声と歌詞（期限なし。削除すると消えます）、検索履歴、最近再生した曲、設定が端末内に保存されます。\n\n診断ログはメモリ内に最大60行だけ保持し、識別情報を書かない設計です。コピーは利用者の操作でのみ行われ、フィードバック送信時は識別情報の除去処理を行います。",
+  "privacyStorageBody": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、ダウンロードした音声と歌詞（期限なし。削除すると消えます）、検索履歴、最近再生した曲、設定が端末内に保存されます。\n\n診断ログはメモリ内に最大60行保持し、iOS ではシステムログ（NSLog）にも流れます。識別情報を書かない設計です。コピーは利用者の操作でのみ行われ、フィードバック送信時は識別情報の除去処理を行います。",
   "@privacyStorageBody": {
     "description": "プライバシー説明の本文（キャッシュ・ダウンロード・履歴・診断ログの保持）"
   },

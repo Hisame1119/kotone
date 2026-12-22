@@ -33,13 +33,13 @@ temporary cookies file that exists only for the duration of that call.
 Lyrics are fetched from several sources. What each source receives:
 
 - **Better Lyrics** (`api.betterlyrics.org`, its official public lyrics
-  API) receives the song's title, artist, album, and length to find synced
-  lyrics. It does not receive the video ID. It sees your IP address, which
+  API, **on by default**) receives the song's title, artist, album, and
+  length to find synced lyrics. It does not receive the video ID. It sees your IP address, which
   it uses to limit requests. The app asks no other Better Lyrics lyrics
   server, directly or through a proxy.
 - **Unison** (`unison.betterlyrics.org`, Better Lyrics' community lyrics
-  service) receives the song's YouTube video ID, title, artist, album, and
-  length to find synced lyrics. Once you have a Unison identity (created
+  service, **on by default**) receives the song's YouTube video ID, title,
+  artist, album, and length to find synced lyrics. Once you have a Unison identity (created
   the first time you vote, request, or report), fetches also carry your
   key ID (`X-Key-ID`), so Unison can link fetches with your votes,
   requests, and reports as the same person. Lyric lines are also sent to
@@ -47,8 +47,8 @@ Lyrics are fetched from several sources. What each source receives:
   (song details and thumbnail URL), and reports (reason and details) are
   sent with a signature. Your key ID may be shown publicly in submitter
   credits and on curator pages.
-- **LRCLIB** (`lrclib.net`, on by default) receives song details such as
-  title, artist, album, and length to find lyrics.
+- **LRCLIB** (`lrclib.net`, on by default) receives the song's title and
+  artist to find lyrics. It does not receive the length.
 - **NetEase** (`music.163.com`, **off by default**) receives search terms
   derived from the song title and artist when enabled.
 
@@ -59,7 +59,10 @@ This is not uniform, and it matters:
 - For **Better Lyrics, Unison, and LRCLIB**, turning the source off in
   settings only excludes its lyrics from display. Fetching from those
   services still happens.
-- For **NetEase**, turning it off stops fetching from NetEase as well.
+- For **NetEase**, turning it off stops fetching from NetEase as well —
+  but NetEase has three variants in the source list (word-synced, synced,
+  and plain), and fetching stops only when all three are off. They are
+  all off by default.
 
 If you do not want a service contacted at all, this distinction is the
 current behavior; there is no setting that fully stops Better Lyrics,
@@ -71,15 +74,20 @@ Your Unison identity — including its **private key** — is stored as plain
 text in `unison_identity.json` in the app's data folder. Anyone who can
 read that file can act as your Unison identity, so treat it like a
 password file and do not share exports of it. Clearing the cache does not
-delete it. Deleting the file manually is the only way to remove it, and
-the next vote, request, or report then creates a new identity with a new
-key ID.
+delete it. Deleting the file manually is the only way to remove it; quit
+the app first, then delete the file, so the running app does not write it
+back. The next vote, request, or report then creates a new identity with
+a new key ID.
 
 ## Translation and romanization
 
-Lyric lines are sent to Unison for translation and romanization, and lines
-Unison cannot handle go to **Google Translate**
-(`translate.googleapis.com`, `clients5.google.com`).
+Translation and romanization are **both on by default**. Lyric lines are
+sent to Unison for translation and romanization, and lines Unison cannot
+handle go to **Google Translate** (`translate.googleapis.com`,
+`clients5.google.com`). You can turn each off in **Settings › Lyrics**
+(**Translation** and **Romanization**); with both off, lyric lines are not
+sent for translation or romanization. Translations and romanization that
+ship with the lyrics themselves need no sending.
 
 ## Other services
 
@@ -90,8 +98,8 @@ Unison cannot handle go to **Google Translate**
   non-music parts of music videos to skip. It never sees which video is
   playing.
 - **Last.fm** (`ws.audioscrobbler.com`), only after you connect your
-  Last.fm account, receives the songs you play (title, artist, album, and
-  when you played them).
+  Last.fm account, receives the songs you play (title, artist, album,
+  length, and when you played them).
 - **ListenBrainz** (`api.listenbrainz.org`, or the server you enter), only
   after you connect your ListenBrainz account, receives the songs you
   play (title, artist, album, length, YouTube Music link, and when you
@@ -118,8 +126,12 @@ Unison cannot handle go to **Google Translate**
   default** (you can turn them off in **Settings › About › Updates**), and
   updates are downloaded from GitHub.
 - **Discord**, through the Discord app on your PC: showing what you are
-  playing is **on by default** and can be turned off in settings. The song
-  title and artist are shown to people who can see your Discord status.
+  playing is **on by default** and can be turned off in settings
+  (**Settings › Connections › Discord**). By default it shows the song
+  title, artist, and album, the cover art, and a progress bar (with the
+  song's start and end times), plus a button linking to the song on
+  YouTube Music, to people who can see your Discord status. What is shown
+  can be reduced there, including hiding the details entirely.
 - **AirPlay and Chromecast speakers on your local network** (**off by
   default**): only when **Settings › Playback › Find speakers on your
   network** is on does the app look for them (mDNS). The speaker you pick
@@ -127,6 +139,14 @@ Unison cannot handle go to **Google Translate**
   address. Nothing leaves your local network.
 - **Remote control** is opt-in and listens on the loopback interface only,
   so it is reachable from your own PC, not from the network.
+
+## Proxy
+
+If you set a proxy in **Settings › Network › Proxy** (or use the system
+proxy), everything the app fetches — songs, lyrics, sign-in, and Listen
+together — goes through that proxy, so the proxy operator can see which
+services you connect to, and the services see the proxy's address instead
+of yours. With no proxy set, the app connects directly.
 
 ## Downloads of helper programs
 
