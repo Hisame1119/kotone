@@ -295,10 +295,24 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                                 ? surface.accent
                                 : surface.foreground,
                           ),
-                  child: Text(
-                    item.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      // アルバム・プレイリストは次の画面へ遷移することを示す。
+                      if (item.opensCollectionPage)
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          key: const Key('ytm_shelf_card_chevron'),
+                          size: 18,
+                          color: surface.fg(0.54),
+                        ),
+                    ],
                   ),
                 ),
                 if (sub.isNotEmpty) ...[
