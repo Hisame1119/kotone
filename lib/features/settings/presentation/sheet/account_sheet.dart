@@ -47,6 +47,7 @@ import '../providers/playback_speed_provider.dart';
 import '../providers/thermal_power_provider.dart';
 import '../widgets/app_icon_badge.dart';
 import '../widgets/playback_speed_sheet.dart';
+import '../../../player/presentation/screens/cast_probe_page.dart';
 import 'privacy_page.dart';
 import 'sheet_route.dart';
 
@@ -2433,6 +2434,17 @@ class FeedbackSettingsPage extends StatelessWidget {
                 showChevron: true,
                 onTap: () =>
                     pushSheetPage(context, (_) => const FeedbackFormPage()),
+              ),
+            if (const bool.fromEnvironment('KOTONE_TV_CAST'))
+              SettingsTile(
+                leadingIcon: Icons.cast_rounded,
+                title: 'TV cast probe',
+                showChevron: true,
+                onTap: () => Navigator.of(context, rootNavigator: true).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CastProbePage(),
+                  ),
+                ),
               ),
             SettingsTile(
               key: const Key('settings_copy_device_log_tile'),

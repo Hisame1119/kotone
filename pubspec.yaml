@@ -58,6 +58,7 @@ dependencies:
   pointycastle: ^4.0.0
   package_info_plus: ^10.2.2
   share_plus: ^13.3.1
+  flutter_chrome_cast: 2.0.0
 
 dev_dependencies:
   flutter_test:
