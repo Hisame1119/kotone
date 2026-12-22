@@ -34,7 +34,7 @@
    - **商用利用の全面禁止**: 企業や営利組織による利用は、アプリ自体を無料配布する場合であっても許可されない。本リポジトリの派生・再配布物にもこの制約を明記する。
 2. **クレジット表示義務（Attribution）**
    - Unison 由来の歌詞を表示する際は、以下の両方をユーザーに確認可能な形で表示する（再生中の常時固定表示は不要であり、歌詞ビュー最下部フッターへの配置を標準とする）。
-     - **Unison へのクレジット**: `Unison` の名称と、該当楽曲ページまたはホームページ（`https://unison.betterlyrics.org/`）へのタップ可能なリンク。
+     - **Unison へのクレジット**: 「Lyrics from Unison」の表記と、曲ページ（`https://unison.betterlyrics.org/song/<videoId>`）へのタップ可能なリンク（2026-12-22 の Better Lyrics 側回答に合わせる）。保存済みキャッシュの旧リンク（`/lyrics/<id>`）も表示時に `/song/<videoId>` へ寄せる。videoId が無いときだけホームページ（`https://unison.betterlyrics.org/`）へリンクする。
      - **投稿者へのクレジット**: API 応答の `submitter.displayName` を表示し、キュレータープロフィール（`https://unison.betterlyrics.org/curator/<submitter.keyId>`）へリンクする。
 3. **データ取扱いの透明性**
    - キャッシュ時にも `submitter` 情報および `videoId` / `id` を欠落なく保持し、オフラインキャッシュ再生時でも正しく帰属表示が行われるようにする。

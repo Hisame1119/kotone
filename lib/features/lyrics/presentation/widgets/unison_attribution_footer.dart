@@ -10,6 +10,7 @@ class UnisonAttributionFooter extends StatefulWidget {
   const UnisonAttributionFooter({
     super.key,
     required this.source,
+    this.videoId,
     this.attribution,
     this.confidence,
     this.score,
@@ -23,6 +24,9 @@ class UnisonAttributionFooter extends StatefulWidget {
   });
 
   final LyricsProviderType source;
+
+  /// 表示中の曲の videoId。Unison のクレジットリンク（`/song/<videoId>`）に使う。
+  final String? videoId;
   final LyricsAttribution? attribution;
   final String? confidence;
   final int? score;
@@ -56,7 +60,11 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
   Widget build(BuildContext context) {
     final attr = widget.attribution;
     final providerName = attr?.providerName ?? widget.source.displayName;
-    final providerUrl = attr?.songPageUrl ?? attr?.providerUrl;
+    final providerUrl = attr?.creditUrl(videoId: widget.videoId);
+    // Unison は Better Lyrics 指定の「Lyrics from Unison」表記にする。
+    final creditLead = attr?.isUnison == true
+        ? 'Lyrics from'
+        : 'Lyrics provided by';
     final submitterName = attr?.submitterDisplayName;
     final submitterUrl = attr?.submitterProfileUrl;
     final confidence = widget.confidence;
@@ -109,7 +117,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                           runSpacing: 4,
                           children: [
                             Text(
-                              'Lyrics provided by',
+                              creditLead,
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: Colors.white.withValues(alpha: 0.72),
@@ -117,6 +125,7 @@ class _UnisonAttributionFooterState extends State<UnisonAttributionFooter> {
                             ),
                             if (providerUrl != null)
                               InkWell(
+                                key: const Key('footer_provider_link'),
                                 onTap: () => _openUrl(providerUrl),
                                 borderRadius: BorderRadius.circular(6),
                                 child: Padding(

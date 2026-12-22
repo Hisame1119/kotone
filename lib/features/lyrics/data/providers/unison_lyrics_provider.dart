@@ -114,9 +114,7 @@ class UnisonLyricsProvider implements LyricsProvider {
       final attribution = LyricsAttribution(
         providerName: 'Unison',
         providerUrl: 'https://unison.betterlyrics.org/',
-        songPageUrl: lyricsId != null
-            ? 'https://unison.betterlyrics.org/lyrics/$lyricsId'
-            : 'https://unison.betterlyrics.org/',
+        songPageUrl: LyricsAttribution.unisonSongUrl(videoId),
         submitterDisplayName: submitterName,
         submitterKeyId: submitterKeyId,
         unisonLyricsId: lyricsId,
