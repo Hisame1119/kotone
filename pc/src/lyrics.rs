@@ -2012,17 +2012,6 @@ pub fn parse_qrc(text: &str, song_ms: i32, meta: Option<(&str, &str)>) -> Vec<Li
     insert_instrumentals(lines, song_ms)
 }
 
-fn qrc_songwriters(text: &str) -> Vec<String> {
-    let mut n = Vec::new();
-    for s in qrc_content(text).split('\n') {
-        if let Some((_, _, rest)) = qrc_header(s.trim()) {
-            let t: String = qrc_syllables(rest).into_iter().map(|s| s.0).collect();
-            n.extend(writers_on(&t));
-        }
-    }
-    dedup(n)
-}
-
 // ------------------------------------------------------------------- TTML
 
 pub struct Ttml {
