@@ -1,4 +1,4 @@
-# Kotone (`ytm-lyrics-ios`)
+# Kotone
 
 YouTube Music の歌詞体験を刷新するために設計された、個人開発・OSS 志向の YouTube Music クライアント。
 - **モバイル版（iOS `.ipa` / Android `.apk`）**: Flutter / Impeller + Metal（MIT License）

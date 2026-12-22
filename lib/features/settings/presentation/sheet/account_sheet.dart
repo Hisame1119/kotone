@@ -2395,8 +2395,7 @@ class _UnisonImportSheetState extends State<_UnisonImportSheet> {
 // ---------------------------------------------------------------------------
 
 /// 問題報告の外部ページ（GitHub Issues）。
-const String feedbackReportUrl =
-    'https://github.com/Hisame1119/ytm-lyrics-ios/issues';
+const String feedbackReportUrl = 'https://github.com/Hisame1119/kotone/issues';
 
 class FeedbackSettingsPage extends StatelessWidget {
   const FeedbackSettingsPage({
