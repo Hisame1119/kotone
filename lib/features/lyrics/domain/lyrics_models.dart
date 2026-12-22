@@ -91,6 +91,20 @@ class LyricsAttribution {
 
   bool get isUnison => providerName.toLowerCase() == 'unison';
 
+  /// Unison の曲ページ URL（Better Lyrics 指定のクレジットリンク先）。
+  static String unisonSongUrl(String videoId) =>
+      'https://unison.betterlyrics.org/song/${Uri.encodeComponent(videoId)}';
+
+  /// クレジットのリンク先。Unison は保存済みの旧リンク（`/lyrics/<id>`）でも
+  /// 常に `/song/<videoId>` を開く。videoId が無いときと他プロバイダは従来どおり。
+  String creditUrl({String? videoId}) {
+    final id = videoId?.trim();
+    if (isUnison && id != null && id.isNotEmpty) {
+      return unisonSongUrl(id);
+    }
+    return songPageUrl ?? providerUrl;
+  }
+
   /// Unison キュレータープロフィール URL。
   String? get submitterProfileUrl {
     final key = submitterKeyId?.trim();

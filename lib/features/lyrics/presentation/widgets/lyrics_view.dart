@@ -780,6 +780,7 @@ class _LyricsViewState extends State<LyricsView> {
   Widget _buildAttributionFooter(LyricsDocument doc) {
     return UnisonAttributionFooter(
       source: doc.source,
+      videoId: doc.videoId,
       attribution: doc.attribution,
       confidence: doc.confidence,
       score: widget.unisonScore,

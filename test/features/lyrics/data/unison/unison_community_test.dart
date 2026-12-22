@@ -489,13 +489,93 @@ void main() {
         expect(doc.attribution?.unisonUserVote, 1);
         expect(
           doc.attribution?.songPageUrl,
-          'https://unison.betterlyrics.org/lyrics/777',
+          'https://unison.betterlyrics.org/song/vid_unison_1',
         );
       },
     );
   });
 
   group('UI integration', () {
+    test(
+      'Unison credit links to /song/<videoId>, other providers unchanged',
+      () {
+        const unisonLegacy = LyricsAttribution(
+          providerName: 'Unison',
+          providerUrl: 'https://unison.betterlyrics.org/',
+          songPageUrl: 'https://unison.betterlyrics.org/lyrics/777',
+          submitterKeyId: 'key_1',
+        );
+        // 保存済みの旧リンクでも、表示時は /song/<videoId> を開く。
+        expect(
+          unisonLegacy.creditUrl(videoId: 'abc_123'),
+          'https://unison.betterlyrics.org/song/abc_123',
+        );
+        expect(
+          unisonLegacy.creditUrl(),
+          'https://unison.betterlyrics.org/lyrics/777',
+        );
+        expect(
+          unisonLegacy.submitterProfileUrl,
+          'https://unison.betterlyrics.org/curator/key_1',
+        );
+        const lrclib = LyricsAttribution(
+          providerName: 'LRCLIB',
+          providerUrl: 'https://lrclib.net/',
+        );
+        expect(lrclib.creditUrl(videoId: 'abc_123'), 'https://lrclib.net/');
+        const lrchub = LyricsAttribution(
+          providerName: 'LRCHub',
+          providerUrl: 'https://lrchub.example/',
+          songPageUrl: 'https://lrchub.example/lyrics?record_id=1',
+        );
+        expect(
+          lrchub.creditUrl(videoId: 'abc_123'),
+          'https://lrchub.example/lyrics?record_id=1',
+        );
+      },
+    );
+
+    testWidgets(
+      'UnisonAttributionFooter reads "Lyrics from Unison" only for Unison',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: ListView(
+                children: const [
+                  UnisonAttributionFooter(
+                    source: LyricsProviderType.unison,
+                    videoId: 'abc_123',
+                    attribution: LyricsAttribution(
+                      providerName: 'Unison',
+                      providerUrl: 'https://unison.betterlyrics.org/',
+                      submitterDisplayName: 'CuratorA',
+                      submitterKeyId: 'key_1',
+                    ),
+                  ),
+                  UnisonAttributionFooter(
+                    source: LyricsProviderType.lrclib,
+                    videoId: 'abc_123',
+                    attribution: LyricsAttribution(
+                      providerName: 'LRCLIB',
+                      providerUrl: 'https://lrclib.net/',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Lyrics from'), findsOneWidget);
+        expect(find.text('Lyrics provided by'), findsOneWidget);
+        expect(find.text('Unison'), findsOneWidget);
+        expect(find.text('CuratorA'), findsOneWidget);
+        expect(find.byKey(const Key('footer_provider_link')), findsNWidgets(2));
+      },
+    );
+
     testWidgets(
       'UnisonAttributionFooter shows score and triggers report and request callbacks',
       (tester) async {
