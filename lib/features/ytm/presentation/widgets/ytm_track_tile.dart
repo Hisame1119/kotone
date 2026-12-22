@@ -18,6 +18,7 @@ import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'library_collection_menu.dart';
 import 'ytm_browse_sheet.dart';
+import 'mix_icon.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_navigation.dart';
@@ -365,6 +366,7 @@ Future<void> showYtmTrackMenu(
         key: const Key('track_menu_start_mix'),
         value: _TrackMenuAction.startMix,
         icon: Icons.radio_rounded,
+        iconWidget: const MixIcon(),
         label: l10n.menuStartMix,
       ),
       YtmMenuSheetAction(

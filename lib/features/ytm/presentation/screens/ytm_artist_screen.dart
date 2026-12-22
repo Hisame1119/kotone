@@ -17,6 +17,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/artist_highlights_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/library_collection_menu.dart';
+import '../widgets/mix_icon.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_shelf_section.dart';
@@ -489,7 +490,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                       foregroundColor: surface.foreground,
                       minimumSize: const Size(44, 44),
                     ),
-                    icon: const Icon(Icons.podcasts_rounded, size: 22),
+                    icon: const MixIcon(size: 22),
                   ),
                 if (radio != null && shuffle != null) const SizedBox(width: 12),
                 if (shuffle != null)
