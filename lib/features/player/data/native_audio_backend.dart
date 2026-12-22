@@ -160,6 +160,7 @@ class NativeAudioBackend implements AudioBackend {
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
+  final _playRequestedController = StreamController<void>.broadcast();
 
   _YtmAudioServiceHandler? _handler;
   StreamSubscription<PlayerState>? _playerStateSub;
@@ -169,6 +170,10 @@ class NativeAudioBackend implements AudioBackend {
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
   StreamSubscription<void>? _pauseRequestedSub;
+  StreamSubscription<void>? _playRequestedSub;
+
+  /// ハンドラー生成前に設定された外部処理の切り替え（生成時に反映する）。
+  bool _remotePlayHandledExternally = false;
 
   int _expectedDurationMs = 0;
   int _durationMs = 0;
@@ -195,6 +200,7 @@ class NativeAudioBackend implements AudioBackend {
       return handler;
     }
     _handler = handler;
+    handler.remotePlayHandledExternally = _remotePlayHandledExternally;
     _bindHandlerStreams(handler);
     return handler;
   }
@@ -337,6 +343,13 @@ class NativeAudioBackend implements AudioBackend {
         _pauseRequestedController.add(null);
       }
     });
+
+    _playRequestedSub?.cancel();
+    _playRequestedSub = handler.playRequestedStream.listen((_) {
+      if (!_disposed && !_playRequestedController.isClosed) {
+        _playRequestedController.add(null);
+      }
+    });
   }
 
   @override
@@ -358,6 +371,15 @@ class NativeAudioBackend implements AudioBackend {
   Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   @override
+  Stream<void> get playRequestedStream => _playRequestedController.stream;
+
+  @override
+  void setRemotePlayHandledExternally(bool value) {
+    _remotePlayHandledExternally = value;
+    _handler?.remotePlayHandledExternally = value;
+  }
+
+  @override
   int get currentPositionMs =>
       _handler?.player.position.inMilliseconds ?? _positionMs;
 
@@ -368,6 +390,7 @@ class NativeAudioBackend implements AudioBackend {
     Map<String, String> headers = const {},
     int initialPositionMs = 0,
     String? fallbackUrl,
+    bool isLive = false,
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
@@ -413,6 +436,7 @@ class NativeAudioBackend implements AudioBackend {
           track: track,
           headers: headers,
           initialPositionMs: initialPositionMs,
+          isLive: isLive,
         ),
       );
       if (_disposed || generation != _loadGeneration) return;
@@ -538,7 +562,8 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> play() async {
     if (_disposed) return;
     final handler = await _ensureHandler();
-    await handler.play();
+    // アプリ内からの再生。OS からの再生要求の外部処理には影響されない。
+    await handler.playFromBackend();
     if (_disposed) return;
     await _applySpeedIfNeeded(handler);
   }
@@ -619,12 +644,14 @@ class NativeAudioBackend implements AudioBackend {
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
     await _pauseRequestedSub?.cancel();
+    await _playRequestedSub?.cancel();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();
     await _pauseRequestedController.close();
+    await _playRequestedController.close();
   }
 }
 
@@ -633,7 +660,8 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     player.playbackEventStream.map(_transformEvent).pipe(playbackState);
     player.durationStream.listen((duration) {
       final current = mediaItem.value;
-      if (current != null && duration != null) {
+      // ライブ配信は長さを持たない（ロック画面に長さを出さない）。
+      if (current != null && duration != null && !_isLive) {
         final reconciledMs = reconcileDurationMs(
           expectedMs: _expectedDurationMs,
           reportedMs: duration.inMilliseconds,
@@ -656,13 +684,21 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
+  final _playRequestedController = StreamController<void>.broadcast();
   int _expectedDurationMs = 0;
+
+  /// 読み込み中の音源がライブ配信か（長さなし・シーク不可）。
+  bool _isLive = false;
+
+  /// OS からの再生要求を自分で再生せず [playRequestedStream] へ流すか。
+  bool remotePlayHandledExternally = false;
   double _userVolume = 0.85;
   bool _resumeAfterInterruption = false;
 
   Stream<void> get skipNextStream => _skipNextController.stream;
   Stream<void> get skipPrevStream => _skipPrevController.stream;
   Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
+  Stream<void> get playRequestedStream => _playRequestedController.stream;
 
   Future<void> _bindAudioSessionEvents() async {
     try {
@@ -705,15 +741,17 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     required YtmTrack track,
     required Map<String, String> headers,
     required int initialPositionMs,
+    bool isLive = false,
   }) async {
-    _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
+    _isLive = isLive;
+    _expectedDurationMs = isLive ? 0 : (track.durationSeconds ?? 0) * 1000;
     mediaItem.add(
       MediaItem(
         id: track.videoId.isEmpty ? url : track.videoId,
         title: track.title,
         artist: track.artist,
         album: track.album,
-        duration: track.durationSeconds != null
+        duration: !isLive && track.durationSeconds != null
             ? Duration(seconds: track.durationSeconds!)
             : null,
         artUri: track.artworkUrl != null
@@ -745,8 +783,21 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     await player.setVolume(_userVolume);
   }
 
+  /// OS のメディア操作（と割り込みからの復帰）による再生要求。外部処理中は
+  /// 自分では再生せず、要求を流すだけにする（所有者が再生し直す）。
   @override
   Future<void> play() async {
+    if (remotePlayHandledExternally) {
+      if (!_playRequestedController.isClosed) {
+        _playRequestedController.add(null);
+      }
+      return;
+    }
+    await playFromBackend();
+  }
+
+  /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
+  Future<void> playFromBackend() async {
     try {
       final session = await AudioSession.instance;
       await session.setActive(true);
@@ -807,11 +858,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
         if (player.playing) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
       ],
-      systemActions: const {
-        MediaAction.seek,
-        MediaAction.seekForward,
-        MediaAction.seekBackward,
-      },
+      // ライブ配信ではシーク操作を出さない。
+      systemActions: _isLive
+          ? const <MediaAction>{}
+          : const {
+              MediaAction.seek,
+              MediaAction.seekForward,
+              MediaAction.seekBackward,
+            },
       androidCompactActionIndices: const [0, 1, 2],
       processingState: const {
         ProcessingState.idle: AudioProcessingState.idle,

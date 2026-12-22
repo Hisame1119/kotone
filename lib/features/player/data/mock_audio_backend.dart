@@ -14,6 +14,7 @@ class MockAudioBackend implements AudioBackend {
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
+  final _playRequestedController = StreamController<void>.broadcast();
 
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _positionMs = 0;
@@ -24,6 +25,8 @@ class MockAudioBackend implements AudioBackend {
   String? _lastFallbackUrl;
   Map<String, String> _lastHeaders = const {};
   bool _disposed = false;
+  bool _remotePlayHandledExternally = false;
+  bool _lastIsLive = false;
 
   /// テスト用: play() が呼ばれた回数。
   int playCallCount = 0;
@@ -40,6 +43,12 @@ class MockAudioBackend implements AudioBackend {
   double get volume => _volume;
   double get speed => _speed;
   PlayerPlaybackStatus get status => _status;
+
+  /// テスト用: 直近の音源がライブとして読み込まれたか。
+  bool get lastIsLive => _lastIsLive;
+
+  /// テスト用: OS の再生要求を外部処理に切り替えているか。
+  bool get remotePlayHandledExternally => _remotePlayHandledExternally;
 
   @override
   Stream<AudioBackendState> get stateStream => _stateController.stream;
@@ -60,6 +69,14 @@ class MockAudioBackend implements AudioBackend {
   Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
   @override
+  Stream<void> get playRequestedStream => _playRequestedController.stream;
+
+  @override
+  void setRemotePlayHandledExternally(bool value) {
+    _remotePlayHandledExternally = value;
+  }
+
+  @override
   int get currentPositionMs => _positionMs;
 
   @override
@@ -69,13 +86,15 @@ class MockAudioBackend implements AudioBackend {
     Map<String, String> headers = const {},
     int initialPositionMs = 0,
     String? fallbackUrl,
+    bool isLive = false,
   }) async {
     if (_disposed) return;
     _lastLoadedUrl = url;
     _lastFallbackUrl = fallbackUrl;
     _lastHeaders = headers;
+    _lastIsLive = isLive;
     _positionMs = initialPositionMs;
-    _durationMs = (track.durationSeconds ?? 180) * 1000;
+    _durationMs = isLive ? 0 : (track.durationSeconds ?? 180) * 1000;
     _status = PlayerPlaybackStatus.paused;
     _emitState();
     _positionController.add(_positionMs);
@@ -162,6 +181,30 @@ class MockAudioBackend implements AudioBackend {
     _emitState();
   }
 
+  /// テスト用: OS のメディア操作からの再生要求をシミュレートする。
+  /// 外部処理中は要求を流すだけ、それ以外は実機と同じく直接再生する。
+  void simulateRemotePlayRequest() {
+    if (_disposed) return;
+    if (_remotePlayHandledExternally) {
+      _playRequestedController.add(null);
+      return;
+    }
+    _status = PlayerPlaybackStatus.playing;
+    _emitState();
+  }
+
+  /// テスト用: OS のメディア操作からの次へ要求をシミュレートする。
+  void simulateSkipNextRequest() {
+    if (_disposed) return;
+    _skipNextController.add(null);
+  }
+
+  /// テスト用: OS のメディア操作からの前へ要求をシミュレートする。
+  void simulateSkipPreviousRequest() {
+    if (_disposed) return;
+    _skipPrevController.add(null);
+  }
+
   /// テスト用: 再生完了をシミュレートする。
   void simulateCompleted() {
     if (_disposed) return;
@@ -210,5 +253,6 @@ class MockAudioBackend implements AudioBackend {
     await _skipNextController.close();
     await _skipPrevController.close();
     await _pauseRequestedController.close();
+    await _playRequestedController.close();
   }
 }

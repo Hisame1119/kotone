@@ -81,6 +81,15 @@ class WebAudioBackend implements AudioBackend {
   @override
   Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
 
+  // Web には OS のメディア操作からの再生要求を振り分ける経路が無い。
+  final _playRequestedController = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get playRequestedStream => _playRequestedController.stream;
+
+  @override
+  void setRemotePlayHandledExternally(bool value) {}
+
   @override
   int get currentPositionMs => _player.currentPositionMs;
 
@@ -91,6 +100,7 @@ class WebAudioBackend implements AudioBackend {
     Map<String, String> headers = const {},
     int initialPositionMs = 0,
     String? fallbackUrl,
+    bool isLive = false,
   }) async {
     if (_disposed) return;
     _stopPositionTicker();
@@ -215,5 +225,6 @@ class WebAudioBackend implements AudioBackend {
     await _skipNextController.close();
     await _skipPrevController.close();
     await _pauseRequestedController.close();
+    await _playRequestedController.close();
   }
 }

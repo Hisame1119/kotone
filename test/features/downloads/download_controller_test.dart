@@ -311,6 +311,7 @@ class _FailingOfflineOnceBackend extends MockAudioBackend {
     Map<String, String> headers = const {},
     int initialPositionMs = 0,
     String? fallbackUrl,
+    bool isLive = false,
   }) async {
     loadAttempts++;
     if (url.startsWith('memory://offline/')) {
@@ -322,6 +323,7 @@ class _FailingOfflineOnceBackend extends MockAudioBackend {
       headers: headers,
       initialPositionMs: initialPositionMs,
       fallbackUrl: fallbackUrl,
+      isLive: isLive,
     );
   }
 }
