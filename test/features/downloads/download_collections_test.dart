@@ -1466,7 +1466,7 @@ void main() {
     }
 
     Future<void> waitRetryWaiting(ProviderContainer c, String id) async {
-      for (var i = 0; i < 100; i++) {
+      for (var i = 0; i < 1000; i++) {
         if (_state(c).activeTasks[id]?.isRetryWaiting ?? false) return;
         await _settle(10);
       }
@@ -1534,7 +1534,9 @@ void main() {
       addTearDown(c.dispose);
       await _settle();
       await _enableSmart(c);
-      for (var i = 0; i < 100; i++) {
+      // 再試行 3 回の連鎖を実時間で待つ。混んだ CI でも足りるよう上限は長め
+      // （満たされればすぐ抜ける）。
+      for (var i = 0; i < 1000; i++) {
         if (_state(c).activeTasks['s1']?.status == DownloadTaskStatus.failed) {
           break;
         }
@@ -1576,7 +1578,7 @@ void main() {
 
       fetcher.gates['single1.m4a']!.complete();
       // 手動キューが空になった時点で再開し、画像が保存される
-      for (var i = 0; i < 100; i++) {
+      for (var i = 0; i < 1000; i++) {
         if (store.imageBytesFor('collection:A') != null) break;
         await _settle(10);
       }
@@ -1624,7 +1626,7 @@ void main() {
       );
 
       fetcher.gates['manual1.m4a']!.complete();
-      for (var i = 0; i < 150; i++) {
+      for (var i = 0; i < 1000; i++) {
         final keys = await store.listImageKeys();
         if (keys.where((k) => k.startsWith('thumb:img')).length >= 8) break;
         await _settle(10);

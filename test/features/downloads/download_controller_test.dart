@@ -470,8 +470,11 @@ ProviderContainer _lyricsQueueContainer({
   );
 }
 
+/// 条件が満たされるまで実時間で待つ（満たされればすぐ返る）。
+/// 再試行の連鎖など実時間の処理を待つため、混んだ CI でも足りるよう上限を
+/// 長め（約 10 秒）にしている。上限を短くすると CI だけで落ちることがあった。
 Future<void> _waitFor(bool Function() condition, {String label = ''}) async {
-  for (var i = 0; i < 200; i++) {
+  for (var i = 0; i < 1000; i++) {
     if (condition()) return;
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
