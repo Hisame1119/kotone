@@ -47,6 +47,7 @@ import '../providers/playback_speed_provider.dart';
 import '../providers/thermal_power_provider.dart';
 import '../widgets/app_icon_badge.dart';
 import '../widgets/playback_speed_sheet.dart';
+import 'privacy_page.dart';
 import 'sheet_route.dart';
 
 /// 表示中のアカウントシートのルート。二重表示の防止用。
@@ -2530,6 +2531,19 @@ class AboutSettingsPage extends StatelessWidget {
         ),
         if (!kIsWeb) const _UpdateChannelSettings(),
         if (showFeedbackInternalSettings) const _FeedbackInternalSettings(),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              key: const Key('settings_privacy_tile'),
+              leadingIcon: Icons.privacy_tip_outlined,
+              title: l10n.privacyTitle,
+              subtitle: l10n.privacyTileSubtitle,
+              showChevron: true,
+              onTap: () =>
+                  pushSheetPage(context, (_) => const PrivacySettingsPage()),
+            ),
+          ],
+        ),
         SettingsGroup(
           header: l10n.settingsLicensesSection,
           footer: l10n.settingsLicensesFooter,

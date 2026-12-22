@@ -2650,5 +2650,101 @@
   "stationPlaybackFailed": "このステーションを再生できませんでした",
   "@stationPlaybackFailed": {
     "description": "ステーションを再生できなかったときの案内"
+  },
+  "privacyTitle": "プライバシー",
+  "@privacyTitle": {
+    "description": "プライバシー説明画面のタイトル（名詞）と、Kotoneについて画面の入口行タイトル"
+  },
+  "privacyTileSubtitle": "何がどこへ送られ、何が端末に残るか",
+  "@privacyTileSubtitle": {
+    "description": "Kotoneについて画面のプライバシー入口行の副題"
+  },
+  "privacyIntro": "Kotone には専用のアカウントがありません。解析・広告・クラッシュ収集も行いません。通信は、再生・歌詞取得など使う機能に必要な範囲で、下記の外部サービスへ行われます。インターネット通信の性質上、各サービスのサーバーには IP アドレスや接続時刻などが見えます。",
+  "@privacyIntro": {
+    "description": "プライバシー説明画面の冒頭文"
+  },
+  "privacyYtmTitle": "YouTube Music と Google",
+  "@privacyYtmTitle": {
+    "description": "プライバシー説明の章見出し（YouTube MusicとGoogle）"
+  },
+  "privacyYtmBody": "検索・再生・いいね・プレイリスト操作などは Google / YouTube へ送られます。ログイン中は認証用の Cookie と署名ヘッダーを Google / YouTube にだけ送り、認証情報は端末の安全な保存領域（Keychain など）に保存して、ログアウトで削除します。\n\nログイン中の再生履歴と再生位置（watchtime）は既定で YouTube Music へ送られ、履歴やおすすめに反映されます。設定でオフにできます。オフライン再生は記録されません。",
+  "@privacyYtmBody": {
+    "description": "プライバシー説明の本文（YouTube MusicとGoogleへの送信、認証情報、再生履歴）"
+  },
+  "privacyLyricsTitle": "歌詞の取得",
+  "@privacyLyricsTitle": {
+    "description": "プライバシー説明の章見出し（歌詞取得）"
+  },
+  "privacyLyricsBody": "歌詞は、Unison、LRCLIB、LRCHub、NetEase、KuGou、LyricsPlus、AMLL、BuaaaBot、LiriQo、YouTube Music 公式の最大10系統を順に巡回して取得します。各提供元には、曲名・アーティスト・アルバム・長さ・videoId のうち必要なものが送られます（LRCHub には曲名・アーティスト・videoId、AMLL は NetEase 検索と GitHub / jsDelivr のファイル取得を使います）。\n\n提供元は設定で個別にオフにでき、オフにした提供元には問い合わせません。",
+  "@privacyLyricsBody": {
+    "description": "プライバシー説明の本文（歌詞提供元への曲情報送信と個別オフ）"
+  },
+  "privacyUnisonTitle": "Unison の鍵 ID と投票など",
+  "@privacyUnisonTitle": {
+    "description": "プライバシー説明の章見出し（Unisonの鍵IDと投票等）"
+  },
+  "privacyUnisonBody": "Unison で初めて投票・リクエスト・報告・エクスポートを行うと、永続的な鍵 ID（ECDSA P-256）が端末内に作られます。以後は歌詞取得にも鍵 ID が付き、取得と投票・リクエスト・報告が同じ利用者として Unison 側で紐づきます。鍵は端末の安全な保存領域に保存され、エクスポート／インポートできますが、アプリ内に削除手段はありません。エクスポートした内容には秘密鍵が含まれるため、他人に渡さないでください。\n\n投票の内容、リクエストする曲の情報とサムネイル URL、報告の理由と詳細は、署名付きで Unison へ送られます。投稿者表示やキュレーターページで鍵 ID が公開される場合があります。",
+  "@privacyUnisonBody": {
+    "description": "プライバシー説明の本文（Unison永続鍵IDの生成・紐づき・公開範囲・削除手段）"
+  },
+  "privacyTranslationTitle": "翻訳・ローマ字補完",
+  "@privacyTranslationTitle": {
+    "description": "プライバシー説明の章見出し（翻訳・ローマ字補完）"
+  },
+  "privacyTranslationBody": "歌詞の自動翻訳やローマ字補完では、歌詞の行が Google 翻訳（translate.googleapis.com）へ送られます。ローマ字補完は既定でオンで、設定でオフにできます。",
+  "@privacyTranslationBody": {
+    "description": "プライバシー説明の本文（歌詞行のGoogle翻訳への送信）"
+  },
+  "privacyUpdateTitle": "更新チェック",
+  "@privacyUpdateTitle": {
+    "description": "プライバシー説明の章見出し（更新チェック）"
+  },
+  "privacyUpdateBody": "起動時に kotone.hisameria.com の version.json を取得して新しいバージョンがないか確認します。現在のバージョンは送りません。早期版チャンネルでは、設定した認証情報を付けて取得します。",
+  "@privacyUpdateBody": {
+    "description": "プライバシー説明の本文（起動時のversion.json取得）"
+  },
+  "privacyFeedbackTitle": "フィードバック",
+  "@privacyFeedbackTitle": {
+    "description": "プライバシー説明の章見出し（フィードバック）"
+  },
+  "privacyFeedbackBody": "アプリ内フィードバックフォームが使えるビルドで送信した場合に限り、種別・本文・連絡先（入力した場合）、アプリのバージョンとビルド番号、プラットフォームと OS のバージョン、診断ログ（送信を選んだ場合）が送られます。\n\n送信内容そのものは公開されません。内容を整えたうえで公開の課題として扱う場合がありますが、連絡先と診断ログの原文は公開しません。連絡先は受付から30日以内に、本文と診断ログは受付から58日以内に削除します。",
+  "@privacyFeedbackBody": {
+    "description": "プライバシー説明の本文（フィードバック収集項目・公開範囲・保持期間）"
+  },
+  "privacyStorageTitle": "端末内に残るもの",
+  "@privacyStorageTitle": {
+    "description": "プライバシー説明の章見出し（端末内保持）"
+  },
+  "privacyStorageBody": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、ダウンロードした音声と歌詞（期限なし。削除すると消えます）、検索履歴、最近再生した曲、設定が端末内に保存されます。\n\n診断ログはメモリ内に最大60行だけ保持し、識別情報を書かない設計です。コピーは利用者の操作でのみ行われ、フィードバック送信時は識別情報の除去処理を行います。",
+  "@privacyStorageBody": {
+    "description": "プライバシー説明の本文（キャッシュ・ダウンロード・履歴・診断ログの保持）"
+  },
+  "privacyAnalyticsTitle": "解析・広告について",
+  "@privacyAnalyticsTitle": {
+    "description": "プライバシー説明の章見出し（解析・広告）"
+  },
+  "privacyAnalyticsBody": "Kotone は解析・広告・クラッシュ収集の SDK を含まず、利用状況を開発者へ送りません。各外部サービスでの情報の扱いは、それぞれの規約・プライバシー文書に従います。",
+  "@privacyAnalyticsBody": {
+    "description": "プライバシー説明の本文（解析・広告・クラッシュ収集がないこと）"
+  },
+  "privacyLinksTitle": "外部サービスの規約・プライバシー",
+  "@privacyLinksTitle": {
+    "description": "プライバシー説明の外部リンク節の見出し"
+  },
+  "privacyLinkGoogle": "Google プライバシーポリシー",
+  "@privacyLinkGoogle": {
+    "description": "Googleプライバシーポリシーへの外部リンク行"
+  },
+  "privacyLinkYouTube": "YouTube 利用規約",
+  "@privacyLinkYouTube": {
+    "description": "YouTube利用規約への外部リンク行"
+  },
+  "privacyLinkBetterLyrics": "Better Lyrics 公式サイト",
+  "@privacyLinkBetterLyrics": {
+    "description": "Better Lyrics公式サイトへの外部リンク行"
+  },
+  "privacyLinkUnison": "Unison 公式サイト",
+  "@privacyLinkUnison": {
+    "description": "Unison公式サイトへの外部リンク行"
   }
 }

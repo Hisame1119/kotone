@@ -696,3 +696,5 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+settings-about-privacy = Privacy
+settings-about-privacy-desc = What is sent where, and what stays on this PC (PRIVACY.md)

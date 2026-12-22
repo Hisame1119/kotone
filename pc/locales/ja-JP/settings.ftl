@@ -688,3 +688,5 @@ settings-shortcut-undo = 直前の通知の操作を取り消す
 settings-shortcut-quit = 「トレイに格納」がオンでも完全に終了
 settings-about-license = ライセンス・派生元
 settings-about-license-credit = GNU GPL v3.0 — grapedjuice/ytm-rs（github.com/grapedjuice/ytm-rs）をベースに制作
+settings-about-privacy = プライバシー
+settings-about-privacy-desc = 何がどこへ送られ、何がこの PC に残るか（PRIVACY.md）
