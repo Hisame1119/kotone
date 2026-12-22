@@ -789,7 +789,9 @@ class SettingsTile extends StatelessWidget {
                 ),
               ),
               if (trailingText != null)
-                Flexible(
+                // 値の枠を余り幅いっぱいに広げ、右寄せで描く。枠が値の実幅まで
+                // 縮むと値とシェブロンの組が左へずれ、行ごとに位置がばらつく。
+                Expanded(
                   child: Padding(
                     padding: const EdgeInsetsDirectional.only(start: 8),
                     child: Text(
