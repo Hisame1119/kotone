@@ -242,7 +242,10 @@ class _TestPlayerController extends PlayerController {
     String? fallbackStreamUrl,
     bool fetchWatchNextContext = true,
   }) async {
-    playedTrackQueues.add([for (final t in queue ?? const []) t.videoId]);
+    // null（watch-next でキューを作り直す）は空と区別して記録する。
+    playedTrackQueues.add(
+      queue == null ? [_watchNextQueue] : [for (final t in queue) t.videoId],
+    );
   }
 
   @override
@@ -1078,6 +1081,17 @@ void main() {
   });
 }
 
+/// playTrack に queue: null（ミックスなど watch-next のキュー）が渡された印。
+const _watchNextQueue = '<watch-next>';
+
+/// 自分のミックス（`RDAMVM<videoId>`）を再生先に持つ曲。videoId は 11 文字。
+YtmTrack _mixTrack(String id) => YtmTrack(
+  videoId: id,
+  title: 'Track $id',
+  artist: 'Artist $id',
+  playlistId: 'RDAMVM$id',
+);
+
 YtmTrack _homeTrack(String id) =>
     YtmTrack(videoId: id, title: 'Track $id', artist: 'Artist $id');
 
@@ -1227,6 +1241,116 @@ void _singleTrackQueueTests() {
       await tester.pumpAndSettle();
       // サイコロは先頭タイルの 9 曲全体をシャッフル再生する（現行どおり）
       expect(player.playedQueues.single, hasLength(9));
+    });
+
+    group('ミックスはミックスの曲群をキューにする（#81）', () {
+      final mixes = [
+        for (final id in ['mixAAAAAAA1', 'mixAAAAAAA2', 'mixAAAAAAA3'])
+          _mixTrack(id),
+      ];
+
+      test('曲のミックス棚の判定', () {
+        expect(ytmIsSongMixShelf(mixes), isTrue);
+        // 1 曲でも自分のミックスを持たない曲があればミックス棚ではない
+        expect(ytmIsSongMixShelf([...mixes, _homeTrack('o1')]), isFalse);
+        // 他の曲のミックス（ミックス再生中の続きなど）は対象外
+        expect(
+          ytmIsSongMixShelf([
+            YtmTrack(
+              videoId: 'mixAAAAAAA1',
+              title: 't',
+              artist: 'a',
+              playlistId: 'RDAMVMmixAAAAAAA9',
+            ),
+          ]),
+          isFalse,
+        );
+        expect(ytmIsSongMixShelf(const []), isFalse);
+      });
+
+      testWidgets('曲のミックス棚の曲はミックスを、他の棚の曲は選んだ1曲だけ', (tester) async {
+        final player = await _pumpHome(
+          tester,
+          shelves: [
+            ...shelves,
+            YtmShelf(title: '曲のミックス', items: mixes),
+            // 自分のミックスを持つ曲が混ざっていても、棚全体がミックスでなければ単曲
+            YtmShelf(title: 'まぜこぜ', items: [mixes.first, _homeTrack('x1')]),
+          ],
+        );
+        await tester.tap(_inShelf('曲のミックス', 'Track mixAAAAAAA2'));
+        await tester.pumpAndSettle();
+        await tester.tap(_inShelf('まぜこぜ', 'Track mixAAAAAAA1'));
+        await tester.pumpAndSettle();
+        await tester.tap(_inShelf('あなたへのおすすめ', 'Track o2'));
+        await tester.pumpAndSettle();
+        expect(player.playedTrackQueues, [
+          [_watchNextQueue],
+          ['mixAAAAAAA1'],
+          ['o2'],
+        ]);
+      });
+
+      testWidgets('クイックアクセスのミックス項目はミックスをキューにする', (tester) async {
+        // PR #90 で曲として扱うようにしたミックス参照（VLRDAMVM…）
+        final mixRef = YtmTrack.fromJson({
+          'videoId': '',
+          'title': 'Track mixRef',
+          'artist': 'Artist',
+          'browseId': 'VLRDAMVMmixAAAAAAA7',
+          'playlistId': 'RDAMVMmixAAAAAAA7',
+          'itemType': 'playlist',
+        });
+        // 自分のミックスを持つだけの曲は、クイックアクセスでは選んだ1曲だけ
+        final song = _mixTrack('mixAAAAAAA8');
+        final player = await _pumpHome(
+          tester,
+          shelves: [
+            YtmShelf(title: 'もう一度聴く', items: [mixRef, song, ...quick]),
+            shelves[1],
+          ],
+        );
+        final section = find.byKey(const Key('home_speed_dial_section'));
+        await tester.tap(
+          find.descendant(of: section, matching: find.text('Track mixRef')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: section,
+            matching: find.text('Track mixAAAAAAA8'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(player.playedTrackQueues, [
+          [_watchNextQueue],
+          ['mixAAAAAAA8'],
+        ]);
+      });
+
+      for (final layout in YtmShelfLayout.values) {
+        for (final single in [true, false]) {
+          testWidgets('棚部品 ${layout.name} 単曲指定=$single のミックス棚', (tester) async {
+            final player = await _pumpShelf(
+              tester,
+              YtmShelfSection(
+                shelf: YtmShelf(title: '棚', items: mixes),
+                layout: layout,
+                singleTrackQueue: single,
+                onTrackPlayed: () {},
+              ),
+            );
+            await tester.tap(find.text('Track mixAAAAAAA2'));
+            await tester.pumpAndSettle();
+            expect(player.playedTrackQueues, [
+              // 既定（検索・アーティスト等）は従来どおり棚全体
+              single
+                  ? [_watchNextQueue]
+                  : ['mixAAAAAAA1', 'mixAAAAAAA2', 'mixAAAAAAA3'],
+            ]);
+          });
+        }
+      }
     });
 
     for (final layout in YtmShelfLayout.values) {

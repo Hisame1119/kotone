@@ -1967,6 +1967,32 @@ void main() {
     });
   });
 
+  group('ホームのミックス（#81）', () {
+    test('queue を渡さずミックスの曲を再生すると、ミックスの曲群がキューに入る', () async {
+      fakeApi.autoplayQueue = [
+        fakeApi.trackB,
+        const YtmTrack(videoId: 'track_c', title: 'C', artist: 'Z'),
+      ];
+      const mix = YtmTrack(
+        videoId: 'track_a',
+        title: 'Horizon One',
+        artist: 'Artist Alpha',
+        playlistId: 'RDAMVMtrack_a',
+      );
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playTrack(mix);
+      await _flushMicrotasks();
+      final state = container.read(playerControllerProvider);
+      // ミックス（RDAMVM）で watch-next を取り、その曲群でキューを作り直す
+      expect(fakeApi.autoplaySeeds, contains('track_a'));
+      expect(
+        [for (final t in state.queue) t.videoId],
+        ['track_a', 'track_b', 'track_c'],
+      );
+      expect(state.currentTrack?.videoId, 'track_a');
+    });
+  });
+
   group('再生中の曲のアーティスト・アルバムの補完', () {
     const refsA = YtmTrack(
       videoId: 'track_a',

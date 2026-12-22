@@ -42,8 +42,18 @@ class YtmShelfSection extends ConsumerWidget {
   final bool singleTrackQueue;
 
   /// [item] を選んだときに渡すキュー。
-  List<YtmTrack> _queueFor(YtmTrack item, List<YtmTrack> playableItems) =>
-      singleTrackQueue ? [item] : playableItems;
+  ///
+  /// [singleTrackQueue] のとき、ミックス項目と「曲のミックス」棚の曲は null を返し、
+  /// watch-next（その曲のミックス）でキューを作り直させる（#81）。
+  List<YtmTrack>? _queueFor(
+    YtmTrack item,
+    List<YtmTrack> playableItems, {
+    required bool inSongMixShelf,
+  }) {
+    if (!singleTrackQueue) return playableItems;
+    if (ytmShouldQueueMix(item, inSongMixShelf: inSongMixShelf)) return null;
+    return [item];
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -55,6 +65,7 @@ class YtmShelfSection extends ConsumerWidget {
       for (final item in shelf.items)
         if (item.isPlayable) item,
     ];
+    final inSongMixShelf = ytmIsSongMixShelf(shelf.items);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -103,7 +114,11 @@ class YtmShelfSection extends ConsumerWidget {
                   beginOffset: const Offset(0, 0.04),
                   child: YtmTrackTile(
                     track: shelf.items[i],
-                    queueContext: _queueFor(shelf.items[i], playableItems),
+                    queueContext: _queueFor(
+                      shelf.items[i],
+                      playableItems,
+                      inSongMixShelf: inSongMixShelf,
+                    ),
                     openPlayerOnPlay: openPlayerOnPlay,
                     onTap: (shelf.items[i].isPlayable && onTrackPlayed != null)
                         ? () {
@@ -115,6 +130,7 @@ class YtmShelfSection extends ConsumerWidget {
                                     queue: _queueFor(
                                       shelf.items[i],
                                       playableItems,
+                                      inSongMixShelf: inSongMixShelf,
                                     ),
                                   ),
                             );
@@ -140,7 +156,11 @@ class YtmShelfSection extends ConsumerWidget {
                   beginOffset: const Offset(0.06, 0),
                   child: YtmShelfCard(
                     item: item,
-                    queueContext: _queueFor(item, playableItems),
+                    queueContext: _queueFor(
+                      item,
+                      playableItems,
+                      inSongMixShelf: inSongMixShelf,
+                    ),
                     openPlayerOnPlay: openPlayerOnPlay,
                     onTrackPlayed: onTrackPlayed,
                   ),
@@ -165,7 +185,9 @@ class YtmShelfCard extends ConsumerStatefulWidget {
   });
 
   final YtmTrack item;
-  final List<YtmTrack> queueContext;
+
+  /// 再生時に渡すキュー。null のときは watch-next でキューを作り直す。
+  final List<YtmTrack>? queueContext;
   final bool openPlayerOnPlay;
   final VoidCallback? onTrackPlayed;
 
