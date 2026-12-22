@@ -21,6 +21,9 @@ import '../../../../l10n/locale_format.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../feedback/domain/feedback_models.dart';
+import '../../../feedback/presentation/feedback_form_page.dart';
+import '../../../feedback/presentation/providers/feedback_providers.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
@@ -2395,7 +2398,14 @@ const String feedbackReportUrl =
     'https://github.com/Hisame1119/ytm-lyrics-ios/issues';
 
 class FeedbackSettingsPage extends StatelessWidget {
-  const FeedbackSettingsPage({super.key});
+  const FeedbackSettingsPage({
+    super.key,
+    this.formEnabled = feedbackFormEnabled,
+  });
+
+  /// アプリ内フォームの入口を出すか。既定は機能フラグ（既定無効）に
+  /// 従い、無効時は現行どおり外部ページへの導線だけを出す。
+  final bool formEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -2410,8 +2420,20 @@ class FeedbackSettingsPage extends StatelessWidget {
       title: l10n.settingsCatFeedback,
       children: [
         SettingsGroup(
-          footer: l10n.settingsFeedbackFooter,
+          footer: formEnabled
+              ? l10n.feedbackFormFooter
+              : l10n.settingsFeedbackFooter,
           children: [
+            if (formEnabled)
+              SettingsTile(
+                key: const Key('settings_feedback_form_tile'),
+                leadingIcon: Icons.edit_note_rounded,
+                title: l10n.settingsFeedbackReportTitle,
+                subtitle: l10n.feedbackFormEntrySubtitle,
+                showChevron: true,
+                onTap: () =>
+                    pushSheetPage(context, (_) => const FeedbackFormPage()),
+              ),
             SettingsTile(
               key: const Key('settings_copy_device_log_tile'),
               leadingIcon: Icons.content_copy_rounded,
@@ -2440,7 +2462,9 @@ class FeedbackSettingsPage extends StatelessWidget {
             SettingsTile(
               key: const Key('settings_feedback_report_tile'),
               leadingIcon: Icons.bug_report_outlined,
-              title: l10n.settingsFeedbackReportTitle,
+              title: formEnabled
+                  ? l10n.feedbackGithubTitle
+                  : l10n.settingsFeedbackReportTitle,
               subtitle: l10n.settingsFeedbackReportSubtitle,
               trailing: externalIcon,
               onTap: () => unawaited(_openExternal(feedbackReportUrl)),
@@ -2464,7 +2488,14 @@ class FeedbackSettingsPage extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class AboutSettingsPage extends StatelessWidget {
-  const AboutSettingsPage({super.key});
+  const AboutSettingsPage({
+    super.key,
+    this.showFeedbackInternalSettings = feedbackFormEnabled,
+  });
+
+  /// 検証用トークンの内部設定を出すか。フォームの機能フラグが
+  /// 有効なビルドだけで出し、通常の配布ビルドには出さない。
+  final bool showFeedbackInternalSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -2498,6 +2529,7 @@ class AboutSettingsPage extends StatelessWidget {
           ],
         ),
         if (!kIsWeb) const _UpdateChannelSettings(),
+        if (showFeedbackInternalSettings) const _FeedbackInternalSettings(),
         SettingsGroup(
           header: l10n.settingsLicensesSection,
           footer: l10n.settingsLicensesFooter,
@@ -2525,6 +2557,88 @@ class AboutSettingsPage extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // 共通
 // ---------------------------------------------------------------------------
+
+/// 検証用トークンの内部設定。フォームの機能フラグが有効なビルド
+/// だけで表示し、入力値はメモリにだけ保持する（端末へ保存しない）。
+/// 通常投稿では未設定のまま送り、トークンは不要。
+class _FeedbackInternalSettings extends ConsumerStatefulWidget {
+  const _FeedbackInternalSettings();
+
+  @override
+  ConsumerState<_FeedbackInternalSettings> createState() =>
+      _FeedbackInternalSettingsState();
+}
+
+class _FeedbackInternalSettingsState
+    extends ConsumerState<_FeedbackInternalSettings> {
+  final TextEditingController _tokenController = TextEditingController();
+
+  @override
+  void dispose() {
+    _tokenController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final hasToken = ref.watch(feedbackVerificationTokenProvider) != null;
+    return SettingsGroup(
+      header: l10n.feedbackInternalSection,
+      footer: l10n.feedbackVerificationTokenNote,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                key: const Key('feedback_verification_token_field'),
+                controller: _tokenController,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: l10n.feedbackVerificationTokenLabel,
+                  hintText: hasToken ? l10n.feedbackVerificationTokenSet : null,
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  FilledButton(
+                    key: const Key('feedback_verification_token_save_btn'),
+                    onPressed: () {
+                      ref
+                          .read(feedbackVerificationTokenProvider.notifier)
+                          .setToken(_tokenController.text);
+                      _tokenController.clear();
+                    },
+                    child: Text(l10n.commonSave),
+                  ),
+                  if (hasToken) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      key: const Key('feedback_verification_token_clear_btn'),
+                      onPressed: () {
+                        ref
+                            .read(feedbackVerificationTokenProvider.notifier)
+                            .clear();
+                        _tokenController.clear();
+                      },
+                      child: Text(l10n.commonDelete),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// アップデートの受け取り方の切替と認証情報の入力。
 ///
