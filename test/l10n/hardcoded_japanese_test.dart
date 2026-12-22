@@ -49,6 +49,8 @@ const Map<String, Set<String>> _excludedLiterals = {
     '洋楽 ポップス',
     'ボカロ ボーカロイド',
   },
+  // アーティスト画面の単曲再生棚の判定用（サーバー棚タイトル。hl: ja 固定）。
+  'lib/features/ytm/domain/ytm_models.dart': {'動画', 'トップソング', '人気曲'},
   // サーバー側タイトル・副題の判定用。
   'lib/features/ytm/presentation/screens/ytm_collection_screen.dart': {
     'リキャップ',

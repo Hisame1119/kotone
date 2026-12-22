@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_c
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/artist_highlights_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
@@ -33,6 +34,23 @@ class _TestAuthController extends AuthController {
 
 class _TestPlayerController extends PlayerController {
   final List<List<YtmTrack>> playedQueues = [];
+
+  /// playTrack で渡されたキューの曲 ID の並び（null は watch-next）。
+  final List<List<String>?> playedTrackQueues = [];
+
+  @override
+  Future<void> playTrack(
+    YtmTrack track, {
+    List<YtmTrack>? queue,
+    String? overrideStreamUrl,
+    String? fallbackStreamUrl,
+    bool fetchWatchNextContext = true,
+    bool routeLiveToStation = true,
+  }) async {
+    playedTrackQueues.add(
+      queue == null ? null : [for (final t in queue) t.videoId],
+    );
+  }
 
   @override
   PlayerQueueState build() => const PlayerQueueState();
@@ -501,6 +519,231 @@ void main() {
 
       completer.complete(_defaultPage());
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('YtmArtistScreen 棚のキュー投入（#115）', () {
+    YtmTrack track(String id, {YtmItemType? itemType, String? browseId}) =>
+        YtmTrack(
+          videoId: id,
+          title: 'Track $id',
+          artist: 'Artist',
+          itemType: itemType,
+          browseId: browseId,
+        );
+
+    test('棚判定: 動画・トップソングだけ単曲、対象外棚は全体キュー', () {
+      YtmShelf shelf(String title, {bool isTrackList = false}) => YtmShelf(
+        title: title,
+        items: [track('a1')],
+        isTrackList: isTrackList,
+      );
+      expect(ytmIsArtistSingleTrackShelf(shelf('動画')), isTrue);
+      expect(ytmIsArtistSingleTrackShelf(shelf('Videos')), isTrue);
+      expect(
+        ytmIsArtistSingleTrackShelf(shelf('トップソング', isTrackList: true)),
+        isTrue,
+      );
+      expect(ytmIsArtistSingleTrackShelf(shelf('人気曲')), isTrue);
+      // 対象外: ポッドキャスト・アルバム・プレイリスト・曲の棚。
+      expect(ytmIsArtistSingleTrackShelf(shelf('ポッドキャスト')), isFalse);
+      expect(ytmIsArtistSingleTrackShelf(shelf('アルバム')), isFalse);
+      expect(ytmIsArtistSingleTrackShelf(shelf('プレイリスト')), isFalse);
+      expect(ytmIsArtistSingleTrackShelf(shelf('おすすめ')), isFalse);
+      expect(ytmIsArtistSingleTrackShelf(shelf('')), isFalse);
+    });
+
+    test('パーサ経由: エピソード参照の動画棚は単曲、ポッドキャスト棚は対象外', () {
+      Map<String, dynamic> browse(String browseId, String pageType) => {
+        'browseEndpoint': {
+          'browseId': browseId,
+          'browseEndpointContextSupportedConfigs': {
+            'browseEndpointContextMusicConfig': {'pageType': pageType},
+          },
+        },
+      };
+      Map<String, dynamic> twoRow(
+        String title,
+        Map<String, dynamic> nav, {
+        Map<String, dynamic>? overlay,
+      }) => {
+        'musicTwoRowItemRenderer': {
+          'title': {
+            'runs': [
+              {'text': title, 'navigationEndpoint': nav},
+            ],
+          },
+          'subtitle': {
+            'runs': [
+              {'text': 'Artist'},
+            ],
+          },
+          'navigationEndpoint': nav,
+          'thumbnailOverlay': ?overlay,
+        },
+      };
+      Map<String, dynamic> page(
+        String shelfTitle,
+        List<Map<String, dynamic>> items,
+      ) => {
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCarouselShelfRenderer': {
+                            'header': {
+                              'musicCarouselShelfBasicHeaderRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': shelfTitle},
+                                  ],
+                                },
+                              },
+                            },
+                            'contents': items,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+      Map<String, dynamic> episodeOverlay(String videoId) => {
+        'musicItemThumbnailOverlayRenderer': {
+          'content': {
+            'musicPlayButtonRenderer': {
+              'playNavigationEndpoint': {
+                'watchEndpoint': {
+                  'videoId': videoId,
+                  'watchEndpointMusicSupportedConfigs': {
+                    'watchEndpointMusicConfig': {
+                      'musicVideoType': 'MUSIC_VIDEO_TYPE_PODCAST_EPISODE',
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      };
+
+      // 「動画」棚: overlay 無しのエピソード参照と ATV の混在でも単曲。
+      final videoShelf = YtmInnerTubeParser.parseBrowseShelves(
+        page('動画', [
+          twoRow(
+            'Video A',
+            browse(
+              'MPEDvideoAAAA01',
+              'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE',
+            ),
+          ),
+          twoRow('Song B', {
+            'watchEndpoint': {
+              'videoId': 'songBBBBBB1',
+              'watchEndpointMusicSupportedConfigs': {
+                'watchEndpointMusicConfig': {
+                  'musicVideoType': 'MUSIC_VIDEO_TYPE_ATV',
+                },
+              },
+            },
+          }),
+        ]),
+      ).single;
+      expect(videoShelf.items, hasLength(2));
+      expect(ytmIsArtistSingleTrackShelf(videoShelf), isTrue);
+
+      // 「ポッドキャスト」棚: 全項目が video 種別でも対象外のまま。
+      final podcastShelf = YtmInnerTubeParser.parseBrowseShelves(
+        page('ポッドキャスト', [
+          twoRow(
+            'Episode A',
+            browse(
+              'MPEDepisodeAA01',
+              'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE',
+            ),
+            overlay: episodeOverlay('episodeAA01'),
+          ),
+          twoRow(
+            'Episode B',
+            browse(
+              'MPEDepisodeBB01',
+              'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE',
+            ),
+            overlay: episodeOverlay('episodeBB01'),
+          ),
+        ]),
+      ).single;
+      expect(
+        podcastShelf.items.every((t) => t.itemType == YtmItemType.video),
+        isTrue,
+      );
+      expect(ytmIsArtistSingleTrackShelf(podcastShelf), isFalse);
+    });
+
+    testWidgets('動画・トップソング棚は選んだ1曲だけ、他の棚は棚全体がキュー', (tester) async {
+      // 全棚をスクロールなしで表示する。
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = _FakeArtistClient()
+        ..onFetchArtist = (_) async => YtmArtistPage(
+          name: 'Hoshimachi Suisei',
+          shelves: [
+            YtmShelf(
+              title: 'トップソング',
+              isTrackList: true,
+              items: [
+                for (final id in ['s1', 's2', 's3']) track(id),
+              ],
+            ),
+            YtmShelf(
+              title: '動画',
+              items: [
+                for (final id in ['v1', 'v2', 'v3'])
+                  track(id, itemType: YtmItemType.video),
+              ],
+            ),
+            YtmShelf(
+              title: 'おすすめ',
+              items: [
+                for (final id in ['o1', 'o2', 'o3']) track(id),
+              ],
+            ),
+          ],
+        );
+      final auth = _TestAuthController(_signedInState);
+      final player = _TestPlayerController();
+      await tester.pumpWidget(
+        _buildHarness(
+          client: client,
+          authController: auth,
+          playerController: player,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> tapTrack(String id) async {
+        await tester.tap(find.text('Track $id'));
+        await tester.pumpAndSettle();
+      }
+
+      await tapTrack('s2');
+      await tapTrack('v3');
+      await tapTrack('o2');
+      expect(player.playedTrackQueues, [
+        ['s2'],
+        ['v3'],
+        ['o1', 'o2', 'o3'],
+      ]);
     });
   });
 }

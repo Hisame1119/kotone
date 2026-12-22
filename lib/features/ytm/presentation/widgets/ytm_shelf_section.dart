@@ -38,7 +38,8 @@ class YtmShelfSection extends ConsumerWidget {
   final String? titleOverride;
 
   /// true のとき、曲を選ぶと選んだ 1 曲だけを明示キューにする（続きは自動再生）。
-  /// 既定の false は棚の再生可能曲全体をキューにする。ホームの棚だけが true。
+  /// 既定の false は棚の再生可能曲全体をキューにする。ホームの棚と、
+  /// アーティスト画面の「動画」「トップソング」棚（#115）が true。
   final bool singleTrackQueue;
 
   /// [item] を選んだときに渡すキュー。
