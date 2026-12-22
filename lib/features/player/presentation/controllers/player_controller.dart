@@ -756,12 +756,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).setImmediate(0);
     final wasPlaying = state.isPlaying;
 
+    // 画面から渡された明示キューにはライブ配信を入れない（キュー内の遷移で
+    // 渡し直すキューは、そのまま保つ）。
+    final explicitQueue = queue == null || !routeLiveToStation
+        ? queue
+        : [
+            for (final item in queue)
+              if (!item.isLiveStream || item.videoId == track.videoId) item,
+          ];
     final nextQueue = _buildInitialQueue(
       startTrack,
-      explicitQueue: queue == null || startResolved == null
-          ? queue
+      explicitQueue: explicitQueue == null || startResolved == null
+          ? explicitQueue
           : [
-              for (final item in queue)
+              for (final item in explicitQueue)
                 item.videoId == track.videoId
                     ? applyResolvedDuration(item, startResolved)
                     : item,
@@ -919,19 +927,30 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// 指定されたキューを先頭または指定インデックスから再生する。
   Future<void> playQueue(List<YtmTrack> tracks, {int initialIndex = 0}) async {
+    if (tracks.isEmpty) return;
+    // 選んだ項目がライブ配信なら、曲のキューに触れずステーションへ渡す。
+    final selected = tracks[initialIndex.clamp(0, tracks.length - 1)];
+    if (selected.isPlayable && selected.isLiveStream) {
+      await playTrack(selected);
+      return;
+    }
+    // ライブ配信（ステーション）は曲のキューに入れない。
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable) t,
+        if (t.isPlayable && !t.isLiveStream) t,
     ];
     if (playable.isEmpty) return;
     _unshuffledQueue = null;
-    final safeIndex = initialIndex.clamp(0, playable.length - 1);
+    var safeIndex = playable.indexWhere(
+      (t) => identical(t, selected) || t.videoId == selected.videoId,
+    );
+    if (safeIndex < 0) safeIndex = 0;
     await playTrack(playable[safeIndex], queue: playable);
   }
 
   /// 「次に再生」として現在位置の直後に楽曲を挿入する。
   void enqueueNext(YtmTrack track) {
-    if (!track.isPlayable) return;
+    if (!track.isPlayable || track.isLiveStream) return;
     if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
@@ -945,7 +964,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// キュー末尾に楽曲を追加する。
   void addToQueue(YtmTrack track) {
-    if (!track.isPlayable) return;
+    if (!track.isPlayable || track.isLiveStream) return;
     if (ref.read(hideExplicitProvider) && track.isExplicit) return;
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
@@ -960,7 +979,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
+        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
+          t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {
@@ -978,7 +998,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final hideExplicit = ref.read(hideExplicitProvider);
     final playable = [
       for (final t in tracks)
-        if (t.isPlayable && (!hideExplicit || !t.isExplicit)) t,
+        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
+          t,
     ];
     if (playable.isEmpty) return;
     if (state.queue.isEmpty) {

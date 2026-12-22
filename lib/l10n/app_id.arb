@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Baru",
   "updateReleaseNotesImproved": "Ditingkatkan",
   "updateReleaseNotesFixed": "Diperbaiki",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Stasiun",
+  "stationLiveBadge": "LANGSUNG",
+  "stationOpenInYouTube": "Buka di YouTube",
+  "stationClose": "Tutup stasiun",
+  "stationEmptyTitle": "Belum ada stasiun",
+  "stationEmptyHint": "Stasiun yang Anda sematkan di Akses cepat Beranda, atau yang diputar dari pencarian atau riwayat, akan muncul di sini.",
+  "stationPlaybackFailed": "Tidak dapat memutar stasiun ini"
 }

@@ -24,6 +24,7 @@ import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 
 /// `/browse` コレクション詳細画面のルート引数。
 class YtmCollectionRouteArgs {
@@ -424,9 +425,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-    );
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,

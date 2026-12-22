@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,9 @@ import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../screens/full_screen_player_screen.dart';
 import 'mini_player.dart';
+import '../../../station/presentation/controllers/station_controller.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
+import '../providers/playback_owner_provider.dart';
 
 /// ルート全体の上でミニプレイヤー・全画面プレイヤー・サムネイル飛行遷移を一元管理するホスト。
 class PlayerOverlayHost extends ConsumerStatefulWidget {
@@ -125,16 +130,25 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   @override
   Widget build(BuildContext context) {
     // 候補（最後に再生した曲）から実際の曲に替わる時は出現し直さない。
-    ref.listen<bool>(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-      (prev, next) {
-        if (prev == false && next == true) {
-          _miniAppearController.forward(from: 0.0);
-        } else if (next == false) {
-          _miniAppearController.value = 0.0;
-        }
-      },
-    );
+    ref.listen<bool>(miniPlayerVisibleProvider, (prev, next) {
+      if (prev == false && next == true) {
+        _miniAppearController.forward(from: 0.0);
+      } else if (next == false) {
+        _miniAppearController.value = 0.0;
+      }
+    });
+    // 曲用プレイヤーの入口でライブ配信が選ばれたら、全画面プレイヤーを閉じて
+    // ステーションページへ移り、そのステーションを先頭に再生する。
+    ref.listen<StationOpenRequest?>(stationOpenRequestProvider, (_, request) {
+      if (request == null) return;
+      ref.read(playerOverlayControllerProvider)
+        ..suppressExpandBriefly()
+        ..collapse();
+      GoRouter.of(context).go('/station');
+      unawaited(
+        ref.read(stationControllerProvider.notifier).openAndPlay(request.track),
+      );
+    });
     final overlay = ref.watch(playerOverlayControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final hasErrorBanner = ref.watch(
@@ -143,9 +157,12 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
-    final hasMini = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
+    final stationActive = ref.watch(
+      stationControllerProvider.select((s) => s.isActive),
     );
+    // ステーションページ自体がプレイヤーなので、そこではミニプレイヤーを出さない。
+    final onStationPage = widget.location == '/station';
+    final hasMini = ref.watch(miniPlayerVisibleProvider) && !onStationPage;
     final offlineArtworkUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => currentTrack == null
@@ -432,11 +449,15 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                                                     .collapsedNavGap
                                           : 0.0,
                                     ),
-                                    child: MiniPlayer(
-                                      hideArtwork: progress > 0.0,
-                                      enableBlur: miniAlpha >= 0.99,
-                                      compact: navCollapsed,
-                                    ),
+                                    child: stationActive
+                                        ? StationMiniPlayer(
+                                            enableBlur: miniAlpha >= 0.99,
+                                          )
+                                        : MiniPlayer(
+                                            hideArtwork: progress > 0.0,
+                                            enableBlur: miniAlpha >= 0.99,
+                                            compact: navCollapsed,
+                                          ),
                                   ),
                                 ),
                               ),

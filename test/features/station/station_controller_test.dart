@@ -225,7 +225,12 @@ void main() {
 
     test('キューの途中のライブは、次へでステーションへ回さない（現行どおり）', () async {
       final player = container.read(playerControllerProvider.notifier);
-      await player.playQueue([_songA, _liveOther]);
+      // watch-next など内部で受け取ったキューにライブが入っている場合を再現する。
+      await player.playTrack(
+        _songA,
+        queue: const [_songA, _liveOther],
+        routeLiveToStation: false,
+      );
       await _flush();
       await player.skipToNext();
       await _flush();
@@ -255,6 +260,51 @@ void main() {
       expect(state.currentIndex, 0);
       expect(state.currentTrack?.videoId, 'song_a');
       expect(api.songResolveCalls, ['song_a']);
+    });
+  });
+
+  group('曲のキューに入れない', () {
+    test('一覧から全体を再生しても、ライブ配信はキューから除く', () async {
+      final player = container.read(playerControllerProvider.notifier);
+      await player.playQueue([_songA, _station1, _songB, _liveOther]);
+      await _flush();
+      expect(
+        container.read(playerControllerProvider).queue.map((t) => t.videoId),
+        ['song_a', 'song_b'],
+      );
+      expect(owner(), PlaybackOwner.song);
+    });
+
+    test('一覧でライブ配信を選んで全体再生すると、ステーションへ渡す', () async {
+      final player = container.read(playerControllerProvider.notifier);
+      await player.playQueue([_songA, _station2], initialIndex: 1);
+      await _flush();
+      expect(container.read(playerControllerProvider).queue, isEmpty);
+      expect(station().loadedVideoId, 'station_2');
+    });
+
+    test('次に再生・キューに追加ではライブ配信を入れない', () async {
+      final player = container.read(playerControllerProvider.notifier);
+      await player.playQueue([_songA]);
+      await _flush();
+      player.enqueueNext(_station1);
+      player.addToQueue(_station2);
+      player.enqueueNextAll([_station3, _songB]);
+      player.addAllToQueue([_liveOther]);
+      expect(
+        container.read(playerControllerProvider).queue.map((t) => t.videoId),
+        ['song_a', 'song_b'],
+      );
+    });
+
+    test('明示キューで渡されたライブ配信は入れない', () async {
+      final player = container.read(playerControllerProvider.notifier);
+      await player.playTrack(_songA, queue: const [_songA, _station1, _songB]);
+      await _flush();
+      expect(
+        container.read(playerControllerProvider).queue.map((t) => t.videoId),
+        ['song_a', 'song_b'],
+      );
     });
   });
 
@@ -467,6 +517,18 @@ void main() {
       ]);
       final recent = container.read(playerControllerProvider).recentTracks;
       expect(recent.where((t) => t.videoId == 'station_1'), hasLength(1));
+    });
+
+    test('ライブ配信はダウンロードできない（単曲・まとめて）', () async {
+      final downloads = container.read(downloadControllerProvider.notifier);
+      await downloads.downloadTrack(_station1);
+      final added = await downloads.downloadTracks([_station2, _liveOther]);
+      await _flush();
+      expect(added, 0);
+      final state = container.read(downloadControllerProvider);
+      expect(state.taskFor('station_1'), isNull);
+      expect(state.taskFor('station_2'), isNull);
+      expect(state.taskFor('live_x'), isNull);
     });
 
     test('ステーション以外のライブはステーション履歴に入れない', () async {

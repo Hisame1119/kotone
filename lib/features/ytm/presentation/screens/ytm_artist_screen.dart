@@ -21,6 +21,7 @@ import '../widgets/mix_icon.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_shelf_section.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 
 /// `/artist` アーティスト画面のルート引数。
 class YtmArtistRouteArgs {
@@ -243,9 +244,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
       },
     );
 
-    final hasTrack = ref.watch(
-      playerControllerProvider.select((s) => s.hasMiniPlayerContent),
-    );
+    final hasTrack = ref.watch(miniPlayerVisibleProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,

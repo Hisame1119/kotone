@@ -18,6 +18,7 @@ class FloatingGlassNavBar extends StatelessWidget {
   const FloatingGlassNavBar({
     super.key,
     this.pageController,
+    this.leadingPageCount = 0,
     required this.selectedIndex,
     required this.lowPowerMode,
     this.enableBlur = true,
@@ -27,6 +28,10 @@ class FloatingGlassNavBar extends StatelessWidget {
   });
 
   final PageController? pageController;
+
+  /// 横スワイプでタブより左にあるページの数（ステーションページ）。
+  /// ピルの位置はページ番号からこの数を引いたタブ位置で計算する。
+  final int leadingPageCount;
   final int selectedIndex;
   final bool lowPowerMode;
   final bool enableBlur;
@@ -138,10 +143,12 @@ class FloatingGlassNavBar extends StatelessWidget {
                                       if (controller != null &&
                                           controller.hasClients &&
                                           controller.position.haveDimensions) {
-                                        page = (controller.page ?? page).clamp(
-                                          0.0,
-                                          2.0,
-                                        );
+                                        page =
+                                            ((controller.page ??
+                                                        page +
+                                                            leadingPageCount) -
+                                                    leadingPageCount)
+                                                .clamp(0.0, 2.0);
                                       }
                                       // RTL ではタブ順が反転するため、ピルの位置も鏡映しにする。
                                       final pillAlignmentX =

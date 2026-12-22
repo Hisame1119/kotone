@@ -44,6 +44,7 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
@@ -3242,6 +3243,184 @@ void main() {
     },
   );
 
+  group('ステーション', () {
+    Future<void> pumpStationApp(
+      WidgetTester tester,
+      MockAudioBackend backend, {
+      Size size = const Size(390, 844),
+      _StationYtmClient? client,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(
+        _buildTestApp(backend, ytmClient: client ?? _StationYtmClient()),
+      );
+      await _pumpFrames(tester);
+    }
+
+    double pillAlignmentX(WidgetTester tester) {
+      final align = tester.widget<Align>(
+        find
+            .ancestor(
+              of: find
+                  .descendant(
+                    of: find.byKey(const Key('floating_glass_nav_bar')),
+                    matching: find.byWidgetPredicate(
+                      (w) =>
+                          w is FractionallySizedBox &&
+                          w.widthFactor != null &&
+                          (w.widthFactor! - 1 / 3).abs() < 1e-6,
+                    ),
+                  )
+                  .first,
+              matching: find.byType(Align),
+            )
+            .first,
+      );
+      return (align.alignment as Alignment).x;
+    }
+
+    testWidgets('ホームで右スワイプするとステーションページが出て、タブバーは隠れる（A4）', (tester) async {
+      final backend = MockAudioBackend();
+      await pumpStationApp(tester, backend);
+
+      // ホームではピルがホーム（左端）を指す。
+      expect(pillAlignmentX(tester), closeTo(-1.0, 1e-6));
+      expect(find.byKey(const Key('station_screen')), findsNothing);
+
+      await tester.dragFrom(const Offset(200, 120), const Offset(300, 0));
+      await _pumpFrames(tester, count: 12);
+
+      expect(find.byKey(const Key('station_screen')), findsOneWidget);
+      expect(find.byKey(const Key('floating_glass_nav_bar')), findsNothing);
+      // ステーションは下のタブに置かない。
+      expect(find.byKey(const Key('nav_tab_station')), findsNothing);
+      // 開いただけでは再生しない。
+      expect(backend.lastIsLive, isFalse);
+      expect(backend.playCallCount, 0);
+
+      await tester.dragFrom(const Offset(200, 120), const Offset(-300, 0));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('floating_glass_nav_bar')), findsOneWidget);
+      expect(pillAlignmentX(tester), closeTo(-1.0, 1e-6));
+
+      // 検索タブでもピルと選択が一致する（ページ番号のずれが無い）。
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 12);
+      expect(pillAlignmentX(tester), closeTo(0.0, 1e-6));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ステーションページの表示項目（A6）', (tester) async {
+      final backend = MockAudioBackend();
+      await pumpStationApp(tester, backend);
+      GoRouter.of(tester.element(find.byType(HomeScreen))).go('/station');
+      await _pumpFrames(tester, count: 12);
+
+      expect(find.text('Live Station One'), findsWidgets);
+      expect(find.text('Station Channel'), findsWidgets);
+      expect(find.byKey(const Key('station_live_badge')), findsWidgets);
+      expect(
+        find.byKey(const Key('station_play_pause_wt_station_1')),
+        findsOneWidget,
+      );
+      // シークバー・歌詞・ダウンロードは無い。
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byKey(const Key('player_download_btn')), findsNothing);
+      // 表示中はミニプレイヤーも出さない。
+      expect(find.byKey(const ValueKey('overlay_mini_player')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('station_more_btn')));
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('station_open_in_youtube')), findsOneWidget);
+      expect(find.text('YouTube で開く'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('一覧のステーションをタップするとステーションページで再生し、離れるとミニプレイヤーに出る（A2・A8）', (
+      tester,
+    ) async {
+      final backend = MockAudioBackend();
+      await pumpStationApp(tester, backend);
+      await _playTwoTrackQueue(tester);
+      await _pumpFrames(tester);
+
+      await tester.tap(find.text('Live Station One').first);
+      await _pumpFrames(tester, count: 12);
+
+      expect(find.byKey(const Key('station_screen')), findsOneWidget);
+      expect(backend.lastIsLive, isTrue);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Navigator).first),
+      );
+      expect(
+        container.read(playerControllerProvider).queue.map((t) => t.videoId),
+        ['wt_song_1', 'wt_song_2'],
+      );
+
+      GoRouter.of(tester.element(find.byType(Navigator).first)).go('/home');
+      await _pumpFrames(tester, count: 12);
+      final stationMini = find.byKey(const Key('station_mini_player'));
+      expect(stationMini, findsOneWidget);
+      expect(
+        find.descendant(
+          of: stationMini,
+          matching: find.text('Live Station One'),
+        ),
+        findsOneWidget,
+      );
+
+      // タップでステーションページへ戻る（曲用の全画面は開かない）。
+      await tester.tap(stationMini);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('station_screen')), findsOneWidget);
+      expect(
+        container.read(playerOverlayControllerProvider).isExpanded,
+        isFalse,
+      );
+
+      // 閉じると曲のミニプレイヤーに戻る。
+      GoRouter.of(tester.element(find.byType(Navigator).first)).go('/home');
+      await _pumpFrames(tester, count: 12);
+      await tester.tap(find.byKey(const Key('station_mini_close_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('station_mini_player')), findsNothing);
+      expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('一覧が空なら案内を出す', (tester) async {
+      final backend = MockAudioBackend();
+      await pumpStationApp(
+        tester,
+        backend,
+        client: _StationYtmClient(withStations: false),
+      );
+      GoRouter.of(tester.element(find.byType(HomeScreen))).go('/station');
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('station_empty')), findsOneWidget);
+      expect(find.text('ステーションはまだありません'), findsOneWidget);
+    });
+
+    for (final size in const [Size(360, 640), Size(915, 412)]) {
+      testWidgets(
+        '狭幅・横長でもあふれない（${size.width.toInt()}x${size.height.toInt()}）',
+        (tester) async {
+          final backend = MockAudioBackend();
+          await pumpStationApp(tester, backend, size: size);
+          GoRouter.of(tester.element(find.byType(HomeScreen))).go('/station');
+          await _pumpFrames(tester, count: 12);
+          expect(find.byKey(const Key('station_screen')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
+
   group('Account sheet phase 2', () {
     void setViewport(
       WidgetTester tester,
@@ -5737,4 +5916,50 @@ Future<void> _tapArtistAlbumLink(WidgetTester tester, String name) async {
   );
   expect(box, findsWidgets);
   await tester.tap(box.first);
+}
+
+class _StationYtmClient extends _WidgetTestYtmClient
+    implements YtmLiveStreamApi {
+  _StationYtmClient({this.withStations = true});
+
+  final bool withStations;
+
+  static const station1 = YtmTrack(
+    videoId: 'wt_station_1',
+    title: 'Live Station One',
+    artist: 'Station Channel',
+    liveKind: YtmLiveKind.station,
+  );
+  static const station2 = YtmTrack(
+    videoId: 'wt_station_2',
+    title: 'Live Station Two',
+    artist: 'Station Channel',
+    liveKind: YtmLiveKind.station,
+  );
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => [
+    YtmShelf(
+      title: 'クイックピック',
+      items: [
+        _WidgetTestYtmClient._song1,
+        _WidgetTestYtmClient._song2,
+        if (withStations) station1,
+        if (withStations) station2,
+      ],
+    ),
+  ];
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => YtmStreamInfo(
+    videoId: videoId,
+    url: 'https://live.invalid/$videoId.m3u8',
+    mimeType: 'application/vnd.apple.mpegurl',
+    bitrate: 0,
+    isHls: true,
+    isLive: true,
+  );
 }

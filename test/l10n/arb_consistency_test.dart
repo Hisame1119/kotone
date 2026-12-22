@@ -20,6 +20,7 @@ import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 /// ロケールごとに登録する。一時例外（未翻訳のまま英語を入れたもの）は
 /// 理由に「一時例外」と解消期限を書き、報告書へ一覧化すること。
 const Map<String, String> _englishIdenticalAllowlist = {
+  'fr:stationTitle': 'フランス語でもステーションは Stations（英語と同綴り）',
   'ja:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
   'ja:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
   'ko:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',

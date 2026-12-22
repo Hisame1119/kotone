@@ -241,6 +241,7 @@ class _TestPlayerController extends PlayerController {
     String? overrideStreamUrl,
     String? fallbackStreamUrl,
     bool fetchWatchNextContext = true,
+    bool routeLiveToStation = true,
   }) async {
     // null（watch-next でキューを作り直す）は空と区別して記録する。
     playedTrackQueues.add(

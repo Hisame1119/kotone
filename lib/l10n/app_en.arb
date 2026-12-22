@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "New",
   "updateReleaseNotesImproved": "Improved",
   "updateReleaseNotesFixed": "Fixed",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Stations",
+  "stationLiveBadge": "LIVE",
+  "stationOpenInYouTube": "Open in YouTube",
+  "stationClose": "Close station",
+  "stationEmptyTitle": "No stations yet",
+  "stationEmptyHint": "Stations you pin to Quick access on Home, or play from search or history, appear here.",
+  "stationPlaybackFailed": "Couldn't play this station"
 }

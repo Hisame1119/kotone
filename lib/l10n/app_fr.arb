@@ -650,5 +650,12 @@
   "updateReleaseNotesNew": "Nouveautés",
   "updateReleaseNotesImproved": "Améliorations",
   "updateReleaseNotesFixed": "Corrections",
-  "settingsSmartLastRefreshedOn": "{date}"
+  "settingsSmartLastRefreshedOn": "{date}",
+  "stationTitle": "Stations",
+  "stationLiveBadge": "EN DIRECT",
+  "stationOpenInYouTube": "Ouvrir dans YouTube",
+  "stationClose": "Fermer la station",
+  "stationEmptyTitle": "Aucune station pour le moment",
+  "stationEmptyHint": "Les stations épinglées dans l’Accès rapide de l’Accueil, ou lancées depuis la recherche ou l’historique, s’affichent ici.",
+  "stationPlaybackFailed": "Impossible de lire cette station"
 }
