@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Hängt die aktuellen Wiedergabe- und Autoplay-Protokolle an. Du kannst den Inhalt vor dem Senden prüfen",
   "feedbackDiagnosticsView": "Diagnoseprotokoll prüfen",
   "feedbackDiagnosticsEmpty": "Es gibt kein Diagnoseprotokoll zum Senden",
+  "feedbackDiagnosticsDisabled": "Der Versand des Diagnoseprotokolls ist ausgeschaltet, es wird nicht gesendet",
   "feedbackPrivacyTitle": "Zum Datenschutz",
   "feedbackPrivacySummary": "Was du sendest, wird nicht unverändert veröffentlicht. Siehe Aufbewahrung und Veröffentlichungsumfang",
   "feedbackPrivacyBody": "Gesendet werden: die Art, die Nachricht, der Kontakt (falls eingegeben), App-Version und Build-Nummer, Plattform und Systemversion sowie das Diagnoseprotokoll (falls du es senden möchtest).\n\nWas du sendest, wird nicht unverändert veröffentlicht. Nach Bearbeitung kann es als öffentliches Anliegen behandelt werden. Auch dann werden dein Kontakt und das ursprüngliche Diagnoseprotokoll nicht veröffentlicht.\n\nDer Kontakt wird innerhalb von 30 Tagen nach Eingang gelöscht, Nachricht und Diagnoseprotokoll innerhalb von 58 Tagen. Eine Antwort wird nicht garantiert.",

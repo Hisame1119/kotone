@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Allega i registri recenti di riproduzione e riproduzione automatica. Puoi controllare il contenuto prima di inviare",
   "feedbackDiagnosticsView": "Controlla il registro diagnostico",
   "feedbackDiagnosticsEmpty": "Non c’è alcun registro diagnostico da inviare",
+  "feedbackDiagnosticsDisabled": "L’invio del registro diagnostico è disattivato, quindi non verrà inviato",
   "feedbackPrivacyTitle": "Informazioni sulla privacy",
   "feedbackPrivacySummary": "Ciò che invii non viene pubblicato così com’è. Vedi conservazione e ambito di pubblicazione",
   "feedbackPrivacyBody": "Vengono inviati: il tipo, il messaggio, il contatto (se inserito), la versione e il numero di build dell’app, la piattaforma e la versione del sistema e il registro diagnostico (se scegli di inviarlo).\n\nCiò che invii non viene pubblicato così com’è. Dopo la revisione può essere trattato come una questione pubblica. Anche in quel caso, il tuo contatto e il registro diagnostico originale non vengono pubblicati.\n\nIl contatto viene eliminato entro 30 giorni dalla ricezione, il messaggio e il registro diagnostico entro 58 giorni. Una risposta non è garantita.",

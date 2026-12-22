@@ -336,6 +336,10 @@
   "@feedbackDiagnosticsEmpty": {
     "description": "診断ログ内容確認画面でログが無いときの案内"
   },
+  "feedbackDiagnosticsDisabled": "診断ログの送信がオフのため、送信されません",
+  "@feedbackDiagnosticsDisabled": {
+    "description": "診断ログ送信オフ時の内容確認画面の案内"
+  },
   "feedbackPrivacyTitle": "プライバシーについて",
   "@feedbackPrivacyTitle": {
     "description": "プライバシー説明行・画面のタイトル（名詞句）"

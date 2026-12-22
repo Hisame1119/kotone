@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "附帶最近的播放和自動播放記錄。傳送前可查看內容",
   "feedbackDiagnosticsView": "查看診斷記錄內容",
   "feedbackDiagnosticsEmpty": "沒有可傳送的診斷記錄",
+  "feedbackDiagnosticsDisabled": "診斷記錄傳送已關閉，因此不會傳送",
   "feedbackPrivacyTitle": "關於隱私",
   "feedbackPrivacySummary": "傳送的內容本身不會公開。可查看保留期限和公開範圍",
   "feedbackPrivacyBody": "傳送的內容包括：類型、本文、聯絡方式（填寫時）、應用程式版本和建置編號、平台和作業系統版本、診斷記錄（選擇傳送時）。\n\n傳送的內容本身不會公開。整理後可能會作為公開議題處理。即使如此，也不會公開聯絡方式和診斷記錄原文。\n\n聯絡方式將在收到後30天內刪除，本文和診斷記錄將在收到後58天內刪除。不保證回覆。",

@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Đính kèm nhật ký phát và phát tự động gần đây. Bạn có thể xem nội dung trước khi gửi",
   "feedbackDiagnosticsView": "Xem nhật ký chẩn đoán",
   "feedbackDiagnosticsEmpty": "Không có nhật ký chẩn đoán để gửi",
+  "feedbackDiagnosticsDisabled": "Việc gửi nhật ký chẩn đoán đang tắt nên sẽ không được gửi",
   "feedbackPrivacyTitle": "Về quyền riêng tư",
   "feedbackPrivacySummary": "Nội dung bạn gửi không được công bố nguyên trạng. Xem thời gian lưu và phạm vi công bố",
   "feedbackPrivacyBody": "Nội dung được gửi: loại, tin nhắn, liên hệ (nếu nhập), phiên bản và số bản dựng của ứng dụng, nền tảng và phiên bản hệ điều hành, cùng nhật ký chẩn đoán (nếu bạn chọn gửi).\n\nNội dung bạn gửi không được công bố nguyên trạng. Sau khi chỉnh sửa, có thể được xử lý như một vấn đề công khai. Ngay cả khi đó, liên hệ của bạn và nhật ký chẩn đoán gốc cũng không được công bố.\n\nLiên hệ bị xóa trong vòng 30 ngày kể từ khi nhận, tin nhắn và nhật ký chẩn đoán trong vòng 58 ngày. Không đảm bảo sẽ phản hồi.",

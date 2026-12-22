@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Joint les journaux récents de lecture et de lecture automatique. Tu peux vérifier le contenu avant l’envoi",
   "feedbackDiagnosticsView": "Vérifier le journal de diagnostic",
   "feedbackDiagnosticsEmpty": "Aucun journal de diagnostic à envoyer",
+  "feedbackDiagnosticsDisabled": "L'envoi du journal de diagnostic est désactivé, il ne sera donc pas envoyé",
   "feedbackPrivacyTitle": "À propos de la confidentialité",
   "feedbackPrivacySummary": "Ce que tu envoies n’est pas publié tel quel. Voir la conservation et la portée de publication",
   "feedbackPrivacyBody": "Sont envoyés : le type, le message, le contact (si saisi), la version et le numéro de build de l’app, la plateforme et la version du système, et le journal de diagnostic (si tu choisis de l’envoyer).\n\nCe que tu envoies n’est pas publié tel quel. Après édition, il peut être traité comme un sujet public. Même dans ce cas, ton contact et le journal de diagnostic d’origine ne sont pas publiés.\n\nLe contact est supprimé dans les 30 jours suivant la réception, le message et le journal de diagnostic dans les 58 jours. Une réponse n’est pas garantie.",

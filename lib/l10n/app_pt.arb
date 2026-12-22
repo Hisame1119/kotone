@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Anexa os logs recentes de reprodução e reprodução automática. Você pode revisar o conteúdo antes de enviar",
   "feedbackDiagnosticsView": "Revisar o log de diagnóstico",
   "feedbackDiagnosticsEmpty": "Não há log de diagnóstico para enviar",
+  "feedbackDiagnosticsDisabled": "O envio do log de diagnóstico está desativado, portanto não será enviado",
   "feedbackPrivacyTitle": "Sobre privacidade",
   "feedbackPrivacySummary": "O que você envia não é publicado como está. Veja a retenção e o alcance da publicação",
   "feedbackPrivacyBody": "É enviado: o tipo, a mensagem, o contato (se digitado), a versão e o número de build do app, a plataforma e a versão do sistema, e o log de diagnóstico (se você optar por enviá-lo).\n\nO que você envia não é publicado como está. Após edição, pode ser tratado como um problema público. Mesmo assim, seu contato e o log de diagnóstico original não são publicados.\n\nO contato é excluído em até 30 dias após o recebimento, e a mensagem e o log de diagnóstico em até 58 dias. Uma resposta não é garantida.",

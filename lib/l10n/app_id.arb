@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "Melampirkan log pemutaran dan putar otomatis terbaru. Anda dapat meninjau isinya sebelum mengirim",
   "feedbackDiagnosticsView": "Tinjau log diagnostik",
   "feedbackDiagnosticsEmpty": "Tidak ada log diagnostik untuk dikirim",
+  "feedbackDiagnosticsDisabled": "Pengiriman log diagnostik nonaktif, jadi tidak akan dikirim",
   "feedbackPrivacyTitle": "Tentang privasi",
   "feedbackPrivacySummary": "Yang Anda kirim tidak diterbitkan apa adanya. Lihat retensi dan cakupan penerbitan",
   "feedbackPrivacyBody": "Yang dikirim: jenis, pesan, kontak (jika diisi), versi dan nomor build aplikasi, platform dan versi OS, serta log diagnostik (jika Anda memilih mengirimnya).\n\nYang Anda kirim tidak diterbitkan apa adanya. Setelah disunting, dapat ditangani sebagai isu publik. Meski begitu, kontak Anda dan log diagnostik asli tidak diterbitkan.\n\nKontak dihapus dalam 30 hari sejak diterima, pesan dan log diagnostik dalam 58 hari. Balasan tidak dijamin.",

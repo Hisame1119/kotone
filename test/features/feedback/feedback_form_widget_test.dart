@@ -10,6 +10,7 @@ import 'package:ytm_lyrics_ios/features/feedback/domain/feedback_models.dart';
 import 'package:ytm_lyrics_ios/features/feedback/presentation/feedback_form_page.dart';
 import 'package:ytm_lyrics_ios/features/feedback/presentation/providers/feedback_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
 
 class _FakePoster {
   _FakePoster(this.statusCode);
@@ -29,18 +30,18 @@ class _FakePoster {
   }
 }
 
-Widget _harness(_FakePoster poster, {Widget? child}) {
+Widget _harness(_FakePoster poster, {Widget? child, String? osVersion}) {
   return ProviderScope(
     overrides: [
       feedbackClientProvider.overrideWith(
         (ref) => FeedbackClient(dio: Dio(), poster: poster.call),
       ),
       feedbackEnvironmentProvider.overrideWith(
-        (ref) async => const FeedbackEnvironment(
+        (ref) async => FeedbackEnvironment(
           appVersion: '0.2.2',
           buildNumber: 215,
           platform: 'ios',
-          osVersion: 'Version 26.2',
+          osVersion: osVersion ?? 'Version 26.2',
         ),
       ),
     ],
@@ -194,6 +195,17 @@ void main() {
     await tester.pump();
     expect(poster.calls, 1);
     expect(find.text('送信中'), findsOneWidget);
+    // 送信中は種別変更もできない。
+    await tester.scrollUntilVisible(
+      find.byType(SettingsSelectionTile<FeedbackType>),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    final typeTile = tester.widget<SettingsSelectionTile<FeedbackType>>(
+      find.byType(SettingsSelectionTile<FeedbackType>),
+    );
+    expect(typeTile.enabled, isFalse);
     poster.gate!.complete(201);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('feedback_success_text')), findsOneWidget);
@@ -242,6 +254,62 @@ void main() {
       find.byKey(const Key('feedback_draft_restored_text')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('下書き復元では保存時刻が延びず、実編集で更新される', (tester) async {
+    final savedAt = DateTime.now().subtract(const Duration(days: 29));
+    SharedPreferences.setMockInitialValues({
+      'feedback_draft_v1':
+          '{"type":"feature","body":"下書き本文","contact":"",'
+          '"includeDiagnostics":true,'
+          '"savedAtMs":${savedAt.millisecondsSinceEpoch}}',
+    });
+    await tester.pumpWidget(_harness(_FakePoster(201)));
+    await tester.pumpAndSettle();
+    expect(find.text('下書き本文'), findsOneWidget);
+    var prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString('feedback_draft_v1'),
+      contains('"savedAtMs":${savedAt.millisecondsSinceEpoch}'),
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('feedback_body_field')),
+      '下書き本文を編集',
+    );
+    await tester.pumpAndSettle();
+    prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString('feedback_draft_v1'),
+      isNot(contains('"savedAtMs":${savedAt.millisecondsSinceEpoch}')),
+    );
+  });
+
+  testWidgets('診断ログ送信オフ時の内容確認は空のときと文言が違う', (tester) async {
+    await tester.pumpWidget(_harness(_FakePoster(201)));
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const Key('feedback_diagnostics_switch'));
+    await _scrollTo(tester, toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const Key('feedback_diagnostics_view_tile'));
+    await _scrollTo(tester, tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('feedback_diagnostics_disabled_text')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('オフのため'), findsOneWidget);
+    expect(find.text('送信する診断ログはありません'), findsNothing);
+  });
+
+  testWidgets('自動添付OSバージョン表示は送信時の64文字切り詰めと一致する', (tester) async {
+    await tester.pumpWidget(_harness(_FakePoster(201), osVersion: 'x' * 100));
+    await tester.pumpAndSettle();
+    await _scrollTo(tester, find.byKey(const Key('feedback_attach_text')));
+    expect(find.textContaining('x' * 64), findsOneWidget);
+    expect(find.textContaining('x' * 65), findsNothing);
   });
 
   testWidgets('内部設定の検証用トークンは送信ヘッダー用にだけ渡り下書きに残らない', (tester) async {

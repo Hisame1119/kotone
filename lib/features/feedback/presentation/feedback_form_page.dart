@@ -42,6 +42,13 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
   bool _bodyTouched = false;
   FeedbackSubmitError? _error;
 
+  /// 下書きの保存時刻。復元時は元の保存時刻を保持し、実編集の
+  /// ときだけ更新する（復元しただけで30日期限が延びないように）。
+  DateTime? _draftSavedAt;
+
+  /// 下書き復元中はコントローラのリスナー発火で保存し直さない。
+  bool _restoringDraft = false;
+
   /// 開いた時点の診断ログ。内容確認で見えるものと送信するものを
   /// 一致させるため、フォームを開いている間は固定する。
   late String _diagnosticsSnapshot;
@@ -69,13 +76,19 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
     if (_bodyController.text.isNotEmpty || _contactController.text.isNotEmpty) {
       return;
     }
-    setState(() {
-      _type = draft.type;
-      _includeDiagnostics = draft.includeDiagnostics;
-      _draftRestored = true;
-      _bodyController.text = draft.body;
-      _contactController.text = draft.contact;
-    });
+    _restoringDraft = true;
+    try {
+      setState(() {
+        _type = draft.type;
+        _includeDiagnostics = draft.includeDiagnostics;
+        _draftRestored = true;
+        _draftSavedAt = draft.savedAt;
+        _bodyController.text = draft.body;
+        _contactController.text = draft.contact;
+      });
+    } finally {
+      _restoringDraft = false;
+    }
   }
 
   FeedbackDraft _currentDraft() => FeedbackDraft(
@@ -83,17 +96,31 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
     body: _bodyController.text,
     contact: _contactController.text,
     includeDiagnostics: _includeDiagnostics,
-    savedAt: DateTime.now(),
+    savedAt: _draftSavedAt ?? DateTime.now(),
   );
 
+  /// 実編集のときだけ保存時刻を更新する。
+  void _markDraftEdited() {
+    _draftSavedAt = DateTime.now();
+  }
+
   void _onDraftChanged() {
-    if (_submitted) return;
+    if (_restoringDraft) return;
+    if (_submitting || _submitted) {
+      // 送信中・送信済みの変更で下書きを復活させない。
+      if (mounted) setState(() {});
+      return;
+    }
+    _markDraftEdited();
     unawaited(ref.read(feedbackDraftStoreProvider).save(_currentDraft()));
     // 文字数カウンタと必須エラーの表示を入力に追従させる。
     if (mounted) setState(() {});
   }
 
   void _saveDraft() {
+    // 送信中・送信済みは保存しない。送信失敗時の保存は、送信中
+    // フラグを下ろしてから呼ぶことで残す。
+    if (_submitting || _submitted) return;
     unawaited(ref.read(feedbackDraftStoreProvider).save(_currentDraft()));
   }
 
@@ -121,8 +148,8 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
       _saveDraft();
       return;
     }
-    setState(() => _submitting = true);
     _saveDraft();
+    setState(() => _submitting = true);
     FeedbackEnvironment environment;
     try {
       environment = await ref.read(feedbackEnvironmentProvider.future);
@@ -149,15 +176,16 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
       setState(() {
         _submitting = false;
         _submitted = true;
+        _draftSavedAt = null;
         _error = null;
       });
     } else {
       // 失敗時は下書きを残し、そのまま再送できるようにする。
-      _saveDraft();
       setState(() {
         _submitting = false;
         _error = error;
       });
+      _saveDraft();
     }
   }
 
@@ -265,8 +293,11 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
                   ),
               ],
               selectedValue: _type,
+              enabled: !_submitting,
               onSelected: (value) {
+                if (_submitting || _submitted) return;
                 setState(() => _type = value);
+                _markDraftEdited();
                 _saveDraft();
               },
             ),
@@ -379,6 +410,7 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
                   ? null
                   : (value) {
                       setState(() => _includeDiagnostics = value);
+                      _markDraftEdited();
                       _saveDraft();
                     },
             ),
@@ -389,8 +421,10 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
               showChevron: true,
               onTap: () => pushSheetPage(
                 context,
-                (_) =>
-                    _FeedbackDiagnosticsPage(text: _preparedDiagnostics ?? ''),
+                (_) => _FeedbackDiagnosticsPage(
+                  text: _preparedDiagnostics ?? '',
+                  includeDiagnostics: _includeDiagnostics,
+                ),
               ),
             ),
           ],
@@ -449,14 +483,23 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
 
   String _attachText(AppLocalizations l10n, FeedbackEnvironment env) {
     final lines = <String>[];
-    if (env.appVersion != null && env.appVersion!.isNotEmpty) {
-      lines.add(l10n.versionLineText(env.appVersion!));
+    // 表示は送信時の64文字切り詰めと一致させる。
+    final appVersion = env.appVersion?.trim();
+    if (appVersion != null && appVersion.isNotEmpty) {
+      lines.add(
+        l10n.versionLineText(
+          truncateFeedbackText(appVersion, feedbackShortMaxChars),
+        ),
+      );
     }
     if (env.buildNumber != null) {
       lines.add(l10n.versionBuildLineText('${env.buildNumber}'));
     }
     final platform = env.platformLabel;
-    final os = env.osVersion?.trim();
+    final osTrimmed = env.osVersion?.trim();
+    final os = (osTrimmed == null || osTrimmed.isEmpty)
+        ? osTrimmed
+        : truncateFeedbackText(osTrimmed, feedbackShortMaxChars);
     if (platform != null) {
       lines.add((os == null || os.isEmpty) ? platform : '$platform / $os');
     } else if (os != null && os.isNotEmpty) {
@@ -469,9 +512,15 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
 /// 送信する診断ログの内容確認。表示するのは除去・切り詰め済みの、
 /// 実際に送る文字列そのもの。
 class _FeedbackDiagnosticsPage extends StatelessWidget {
-  const _FeedbackDiagnosticsPage({required this.text});
+  const _FeedbackDiagnosticsPage({
+    required this.text,
+    required this.includeDiagnostics,
+  });
 
   final String text;
+
+  /// 送信オフのときは、ログが空のときと文言を分ける。
+  final bool includeDiagnostics;
 
   @override
   Widget build(BuildContext context) {
@@ -485,7 +534,13 @@ class _FeedbackDiagnosticsPage extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: text.isEmpty
+              child: !includeDiagnostics
+                  ? Text(
+                      l10n.feedbackDiagnosticsDisabled,
+                      key: const Key('feedback_diagnostics_disabled_text'),
+                      style: TextStyle(fontSize: 13, color: surface.fg(0.60)),
+                    )
+                  : text.isEmpty
                   ? Text(
                       l10n.feedbackDiagnosticsEmpty,
                       style: TextStyle(fontSize: 13, color: surface.fg(0.60)),

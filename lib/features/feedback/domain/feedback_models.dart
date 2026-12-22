@@ -219,12 +219,40 @@ String truncateFeedbackText(String text, int maxChars) {
   return buffer.toString();
 }
 
+/// 秘密・アカウント識別子・端末識別子として値を伏せるキー名。
+///
+/// `csrf_token` / `x-api-key` のような接頭辞付き、`accessToken` /
+/// `clientSecret` / `delegatedSessionId` のような連結形も拾う。
+const String _feedbackSensitiveKeyPattern =
+    r'(?:[A-Za-z0-9]+[-_])*(?:'
+    // 秘密情報
+    r'password|passwd|pwd|[A-Za-z]*secret|[A-Za-z]*token|'
+    r'api[-_]?key|apikey|private[-_]?key|access[-_]?key|'
+    r'auth|oauth|credential|credentials|bearer|jwt|signature|'
+    r'verification[-_]?code|auth[-_]?code|otp|pin|'
+    r'[A-Za-z0-9]*sapisid|[A-Za-z0-9]*apisid|[A-Za-z0-9]*sid|'
+    // アカウント・コンテンツ・端末の識別子
+    r'account(?:[-_]?id)?|user(?:[-_]?(?:id|name))?|username|'
+    r'channel(?:[-_]?id)?|video(?:[-_]?id)?|playlist(?:[-_]?id)?|'
+    r'device[-_]?id|[A-Za-z]*session(?:[-_]?id)?|'
+    r'installation[-_]?id|instance[-_]?id|client[-_]?id|'
+    r'advertising[-_]?id|android[-_]?id|gaid|idfa|idfv|uuid|guid|'
+    r'visitor(?:[-_]?(?:id|data))?|datasync[-_]?id|page[-_]?id|'
+    r'gaia(?:[-_]?id)?|authuser|handle|email|'
+    r'authorization|cookie'
+    r')';
+
 /// 診断ログから識別子・秘密情報を除去する。
 ///
 /// 現行の診断ログ生成は経路名・状態・件数・時間だけを出す設計だが、
 /// 将来の行追加や例外文字列の混入に備え、送信前にここで伏せる。
 /// [knownSecrets] には検証用トークンなど、値が分かっている秘密を
 /// 渡すと、その文字列そのものを除去する。
+///
+/// 除去は安全側に倒す。Cookie / Authorization ヘッダーは後続の
+/// Cookie や Digest の各パラメータまで含めて行全体を伏せ、JSON の
+/// クォート付きキー代入は短い値でも伏せる。URL はユーザー情報・
+/// クエリ・フラグメントと、パス中のトークン状セグメントを落とす。
 String redactFeedbackDiagnostics(
   String text, {
   List<String> knownSecrets = const [],
@@ -235,36 +263,215 @@ String redactFeedbackDiagnostics(
       result = result.replaceAll(secret, '[redacted]');
     }
   }
-  result = result.replaceAll(
-    RegExp(r'\bBearer\s+[A-Za-z0-9._~+/=-]+', caseSensitive: false),
-    'Bearer [redacted]',
+  // Cookie / Set-Cookie と Authorization は行全体を伏せる。
+  // 先頭の値だけ伏せると、後続 Cookie や Basic / Digest の
+  // 資格情報が残るため。
+  result = result.replaceAllMapped(
+    RegExp(
+      r'\b(set-cookie|cookie|authorization)(\s*[:=]\s*).*$',
+      caseSensitive: false,
+      multiLine: true,
+    ),
+    (match) => '${match.group(1)}${match.group(2)}[redacted]',
+  );
+  // JSON 形式のクォート付きキー代入。短い値・空白を含む値・
+  // 数値も伏せる。`id` は JSON の中でのみ識別子として扱う。
+  result = result.replaceAllMapped(
+    RegExp(
+      '([\'"](?:$_feedbackSensitiveKeyPattern|id)[\'"]\\s*:\\s*)'
+      r'''("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,}\]]+)''',
+      caseSensitive: false,
+    ),
+    (match) => '${match.group(1)}${_redactedValue(match.group(2)!)}',
+  );
+  // キー=値 / キー: 値 形式。クォート付きの値は空白ごと伏せる。
+  result = result.replaceAllMapped(
+    RegExp(
+      '\\b($_feedbackSensitiveKeyPattern)(\\s*[:=]\\s*)'
+      r'''("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+)''',
+      caseSensitive: false,
+    ),
+    (match) =>
+        '${match.group(1)}${match.group(2)}'
+        '${_redactedValue(match.group(3)!)}',
+  );
+  // ヘッダー名なしで現れる認証スキーム＋資格情報。
+  result = result.replaceAllMapped(
+    RegExp(r'\b(Bearer|ApiKey)\s+\S+', caseSensitive: false),
+    (match) => '${match.group(1)} [redacted]',
   );
   result = result.replaceAllMapped(
     RegExp(
-      r'\b(authorization|cookie|password|passwd|secret|token|api[-_]?key|'
-      r'access[-_]?token|refresh[-_]?token|sapisid|visitor[-_]?id|'
-      r'visitorData|account[-_]?id|user[-_]?id|channel[-_]?id)\b'
-      r'(\s*[:=]\s*)\S+',
+      r'\b(Basic|Digest|Token|Hmac)\s+'
+      r'(?=[A-Za-z0-9._~+/=-]*[0-9+/=])[A-Za-z0-9._~+/=-]{8,}',
       caseSensitive: false,
     ),
-    (match) => '${match.group(1)}${match.group(2)}[redacted]',
+    (match) => '${match.group(1)} [redacted]',
+  );
+  // URL はユーザー情報・クエリ・パス中トークンを落としたうえで
+  // 退避し、後段の長い文字列の除去で経路まで壊れないようにする。
+  final urls = <String>[];
+  result = result.replaceAllMapped(
+    RegExp(r'''(?:https?://|www\.)[^\s<>"']+''', caseSensitive: false),
+    (match) {
+      var url = match.group(0)!;
+      var trailing = '';
+      while (url.isNotEmpty && '.,;:!?)]}'.contains(url[url.length - 1])) {
+        trailing = '${url[url.length - 1]}$trailing';
+        url = url.substring(0, url.length - 1);
+      }
+      urls.add(_redactFeedbackUrl(url));
+      return '\uE000${urls.length - 1}\uE001$trailing';
+    },
   );
   result = result.replaceAll(
     RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'),
     '[redacted-email]',
   );
-  // URL はクエリ・フラグメント（トークン等が乗りやすい）を落とす。
-  result = result.replaceAllMapped(
-    RegExp(r'https?://[^\s?#]+(?:\?[^\s#]*)?(?:#[^\s]*)?'),
-    (match) {
-      final url = match.group(0)!;
-      final queryIndex = url.indexOf(RegExp(r'[?#]'));
-      return queryIndex < 0 ? url : url.substring(0, queryIndex);
-    },
+  // JWT（3 セグメント）と UUID。
+  result = result.replaceAll(
+    RegExp(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'),
+    '[redacted]',
   );
-  // 長いトークン状の文字列（セッション ID・署名等）を伏せる。
+  result = result.replaceAll(
+    RegExp(r'\b[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b'),
+    '[redacted]',
+  );
+  result = result.replaceAll(
+    RegExp(
+      r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+      r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b',
+    ),
+    '[redacted]',
+  );
+  // + / = を含む Base64 状の長い文字列。
+  result = result.replaceAll(
+    RegExp(
+      r'\b(?=[A-Za-z0-9+/=]*\+)[A-Za-z0-9+/]{12,}={0,2}'
+      r'(?![A-Za-z0-9+/=])',
+    ),
+    '[redacted]',
+  );
+  result = result.replaceAll(
+    RegExp(r'\b[A-Za-z0-9+/]{14,}={1,2}(?![A-Za-z0-9+/=])'),
+    '[redacted]',
+  );
+  result = result.replaceAll(
+    RegExp(
+      r'\b(?=[A-Za-z0-9+/]*/)(?=[A-Za-z0-9+/]*\d)'
+      r'(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])'
+      r'[A-Za-z0-9+/]{16,}(?![A-Za-z0-9+/=])',
+    ),
+    '[redacted]',
+  );
+  // 長いトークン状の文字列（セッション ID・署名等）と長い数字列。
+  result = result.replaceAll(
+    RegExp(
+      r'\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])'
+      r'[A-Za-z0-9_-]{24,}\b',
+    ),
+    '[redacted]',
+  );
   result = result.replaceAll(RegExp(r'\b[A-Za-z0-9_-]{32,}\b'), '[redacted]');
+  result = result.replaceAll(RegExp(r'\b\d{16,}\b'), '[redacted]');
+  for (var i = 0; i < urls.length; i++) {
+    result = result.replaceAll('\uE000$i\uE001', urls[i]);
+  }
   return result;
+}
+
+/// クォート付きの値はクォートを残して中身だけ伏せる。
+String _redactedValue(String value) {
+  if (value.length >= 2 &&
+      (value.startsWith('"') || value.startsWith("'")) &&
+      value.endsWith(value[0])) {
+    return '${value[0]}[redacted]${value[0]}';
+  }
+  return '[redacted]';
+}
+
+/// URL からユーザー情報・クエリ・フラグメントと、パス中の
+/// トークン状セグメント（動画・チャンネル等の識別子を含む）を落とす。
+String _redactFeedbackUrl(String url) {
+  var result = url;
+  final queryIndex = result.indexOf(RegExp(r'[?#]'));
+  if (queryIndex >= 0) result = result.substring(0, queryIndex);
+  result = result.replaceFirstMapped(
+    RegExp(r'^(https?://)[^/@\s]+@', caseSensitive: false),
+    (match) => '${match.group(1)}[redacted]@',
+  );
+  final schemeEnd = result.indexOf('://');
+  final pathStart = schemeEnd >= 0
+      ? result.indexOf('/', schemeEnd + 3)
+      : result.indexOf('/');
+  if (pathStart < 0) return result;
+  final head = result.substring(0, pathStart);
+  final segments = result.substring(pathStart + 1).split('/');
+  const sensitivePrevious = {
+    'token',
+    'auth',
+    'oauth',
+    'reset',
+    'verify',
+    'verification',
+    'session',
+    'password',
+    'secret',
+    'key',
+    'signature',
+    'sig',
+    'access',
+    'refresh',
+    'invite',
+    'otp',
+    'code',
+    'vi',
+    'shorts',
+    'live',
+    'embed',
+    'v',
+    'channel',
+    'user',
+    'c',
+    'account',
+    'playlist',
+    'video',
+    'watch',
+  };
+  for (var i = 0; i < segments.length; i++) {
+    final segment = segments[i];
+    if (segment.isEmpty) continue;
+    final previous = i > 0 ? segments[i - 1].toLowerCase() : '';
+    if (sensitivePrevious.contains(previous) ||
+        (i == 0 && head.toLowerCase().contains('youtu.be'))) {
+      segments[i] = '[redacted]';
+    } else if (segment.startsWith('@') && segment.length > 1) {
+      segments[i] = '@[redacted]';
+    } else if (_isTokenLikeSegment(segment)) {
+      segments[i] = '[redacted]';
+    }
+  }
+  return '$head/${segments.join('/')}';
+}
+
+bool _isTokenLikeSegment(String segment) {
+  if (segment.length >= 24) return true;
+  final hasDigit = segment.contains(RegExp(r'\d'));
+  final hasUpper = segment.contains(RegExp(r'[A-Z]'));
+  final hasLower = segment.contains(RegExp(r'[a-z]'));
+  if (segment.length >= 16 &&
+      (hasDigit ||
+          segment.contains('-') ||
+          segment.contains('_') ||
+          (hasUpper && hasLower))) {
+    return true;
+  }
+  if (segment.length >= 10 && hasDigit && hasUpper && hasLower) return true;
+  if (segment.length >= 12 &&
+      (segment.contains('+') || segment.contains('='))) {
+    return true;
+  }
+  return false;
 }
 
 /// 送信する診断ログを組み立てる。除去してから上限内に末尾を

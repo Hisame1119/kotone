@@ -206,6 +206,7 @@
   "feedbackDiagnosticsSubtitle": "최근 재생·자동 재생 로그를 첨부합니다. 보내기 전에 내용을 확인할 수 있습니다",
   "feedbackDiagnosticsView": "진단 로그 내용 확인",
   "feedbackDiagnosticsEmpty": "전송할 진단 로그가 없습니다",
+  "feedbackDiagnosticsDisabled": "진단 로그 전송이 꺼져 있어 전송되지 않습니다",
   "feedbackPrivacyTitle": "개인정보 안내",
   "feedbackPrivacySummary": "보낸 내용 자체는 공개되지 않습니다. 보관 기간과 공개 범위를 확인할 수 있습니다",
   "feedbackPrivacyBody": "전송되는 것은 종류·본문·연락처(입력한 경우), 앱 버전과 빌드 번호, 플랫폼과 OS 버전, 진단 로그(전송을 선택한 경우)입니다.\n\n보낸 내용 자체는 공개되지 않습니다. 내용을 다듬은 뒤 공개 과제로 다룰 수 있습니다. 그 경우에도 연락처와 진단 로그 원문은 공개하지 않습니다.\n\n연락처는 접수 후 30일 이내에, 본문과 진단 로그는 접수 후 58일 이내에 삭제합니다. 답변을 약속하지 않습니다.",

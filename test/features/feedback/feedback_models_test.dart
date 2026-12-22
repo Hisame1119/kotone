@@ -59,11 +59,33 @@ void main() {
   group('診断ログの除去と切り詰め', () {
     test('識別子入りサンプルからトークン・アカウント識別子等を除去する', () {
       const sample =
-          '12:00:00.000 [ytm] mail user@example.com '
+          '12:00:00.000 [ytm] stream unavailable mail user@example.com\n'
+          // JSON 形式のクォート付きキー代入（短い値も含む）。
+          '{"token":"short1","password":"p@ss w0rd",'
+          '"user":{"id":"u12345"},"api_key":"k9"}\n'
+          // Authorization のスキーム＋資格情報全体（Digest の
+          // 後続パラメータまで）。
+          'Authorization: Basic dXNlcjpwYXNzd29yZA==\n'
+          'Authorization: Digest username="alice", '
+          'response="0123456789abcdef0123456789abcdef"\n'
+          // Cookie / Set-Cookie は後続 Cookie まで行全体。
+          'Cookie: SID=sidvalue1; HSID=hsidvalue2; SSID=ssidvalue3\n'
+          'Set-Cookie: session=sessionvalue; Path=/; HttpOnly\n'
+          // アカウント・端末識別子キー。
+          'account=acct123 user=user123 channel=chan123 '
+          'videoId=vid12345678 device_id=dev123 session_id=sess123\n'
+          // URL ユーザー情報とパス中トークン。
+          'https://alice:s3cretpass@example.com/reset/'
+          'reset-token-value-123?next=/home\n'
+          'https://youtu.be/dQw4w9WgXcQ\n'
+          // JWT と + / = を含む Base64 状の長い文字列、UUID。
+          'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.'
+          'signaturepart123\n'
+          'base64 abcd1234EFGH+/ijkl5678MNOP==\n'
+          'base64slash abcdEFGH1234/ijklMNOP5678\n'
+          'uuid 123e4567-e89b-12d3-a456-426614174000\n'
           'Bearer abc.def.ghi '
           'token=secret-token-value '
-          'Authorization: Bearer xyz '
-          'cookie=SID=abc123 '
           'visitorData=Cgtvisitorvalue '
           'account_id=123456789 '
           'https://music.youtube.com/watch?v=abcdefghijk&token=zzz '
@@ -73,18 +95,48 @@ void main() {
         sample,
         knownSecrets: const ['verification-token-value'],
       )!;
-      expect(prepared, isNot(contains('user@example.com')));
-      expect(prepared, isNot(contains('abc.def.ghi')));
-      expect(prepared, isNot(contains('secret-token-value')));
-      expect(prepared, isNot(contains('SID=abc123')));
-      expect(prepared, isNot(contains('Cgtvisitorvalue')));
-      expect(prepared, isNot(contains('123456789')));
-      expect(prepared, isNot(contains('abcdefghijk')));
-      expect(prepared, isNot(contains('abcdefghijklmnopqrstuvwxyz0123456789')));
-      expect(prepared, isNot(contains('verification-token-value')));
+      for (final secret in [
+        'user@example.com',
+        'short1',
+        'p@ss w0rd',
+        'u12345',
+        'dXNlcjpwYXNzd29yZA==',
+        'alice',
+        '0123456789abcdef0123456789abcdef',
+        'sidvalue1',
+        'hsidvalue2',
+        'ssidvalue3',
+        'sessionvalue',
+        'acct123',
+        'user123',
+        'chan123',
+        'vid12345678',
+        'dev123',
+        'sess123',
+        's3cretpass',
+        'reset-token-value-123',
+        'dQw4w9WgXcQ',
+        'eyJhbGciOiJIUzI1NiJ9',
+        'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+        'signaturepart123',
+        'abcd1234EFGH+/ijkl5678MNOP==',
+        'abcdEFGH1234/ijklMNOP5678',
+        '123e4567-e89b-12d3-a456-426614174000',
+        'abc.def.ghi',
+        'secret-token-value',
+        'Cgtvisitorvalue',
+        '123456789',
+        'abcdefghijk',
+        'abcdefghijklmnopqrstuvwxyz0123456789',
+        'verification-token-value',
+      ]) {
+        expect(prepared, isNot(contains(secret)), reason: secret);
+      }
       // 経路名・状態などの診断として有用な部分は残る。
       expect(prepared, contains('[ytm]'));
+      expect(prepared, contains('stream unavailable'));
       expect(prepared, contains('https://music.youtube.com/watch'));
+      expect(prepared, contains('example.com/reset/[redacted]'));
     });
 
     test('上限を超える診断ログは末尾を切り詰めて上限内に収める', () {
