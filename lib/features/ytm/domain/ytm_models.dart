@@ -104,6 +104,22 @@ bool ytmIsSongMixShelf(List<YtmTrack> items) =>
 bool ytmShouldQueueMix(YtmTrack item, {required bool inSongMixShelf}) =>
     item.isMixReference || (inSongMixShelf && item.playsOwnMix);
 
+/// アーティスト画面で、選んだ 1 曲だけを明示キューにする棚か（#115）。
+///
+/// 対象は「トップソング」棚（曲一覧として返る棚）と「動画」棚だけ。
+/// 「動画」棚の項目はエピソードページ参照で返ることがあり、項目種別では
+/// ポッドキャストのエピソード棚と区別できないため、棚タイトルで判定する。
+/// InnerTube リクエストは `hl: ja` 固定で、棚タイトルは表示言語によらず
+/// 日本語で返る（英語表記は念のための併記）。アルバム・シングル・
+/// プレイリスト・ポッドキャスト等の棚は従来どおり棚全体がキューになる。
+bool ytmIsArtistSingleTrackShelf(YtmShelf shelf) {
+  if (shelf.isTrackList) return true;
+  return switch (shelf.title.trim()) {
+    '動画' || 'Videos' || 'トップソング' || '人気曲' || 'Top songs' => true,
+    _ => false,
+  };
+}
+
 /// アーティストへの参照（表示名と browseId）。
 class YtmArtistRef {
   const YtmArtistRef({required this.name, this.browseId});
