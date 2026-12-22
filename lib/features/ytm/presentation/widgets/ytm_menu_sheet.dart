@@ -150,6 +150,7 @@ class YtmMenuSheetAction<T> {
     this.value,
     required this.icon,
     required this.label,
+    this.iconWidget,
     this.key,
     this.subtitle,
     this.trailingText,
@@ -163,6 +164,10 @@ class YtmMenuSheetAction<T> {
 
   final T? value;
   final IconData icon;
+
+  /// 標準アイコンに無い形を出すときの差し替え（[IconTheme] の色と大きさに
+  /// 従うウィジェット）。指定すると [icon] の代わりに表示する。
+  final Widget? iconWidget;
   final String label;
   final Key? key;
 
@@ -181,6 +186,23 @@ class YtmMenuSheetAction<T> {
   final bool closeOnTap;
   final Color? iconColor;
   final FutureOr<void> Function()? onTap;
+}
+
+/// 項目のアイコン。[YtmMenuSheetAction.iconWidget] があればそれを、
+/// 無ければ [YtmMenuSheetAction.icon] を同じ色・大きさで出す。
+Widget ytmMenuActionIcon<T>(
+  YtmMenuSheetAction<T> action, {
+  Color? color,
+  double? size,
+}) {
+  final custom = action.iconWidget;
+  if (custom == null) return Icon(action.icon, color: color, size: size);
+  return Builder(
+    builder: (context) => IconTheme.merge(
+      data: IconThemeData(color: color, size: size),
+      child: custom,
+    ),
+  );
 }
 
 /// 項目リストを組み立てる関数。シート内は Consumer なので、ここで
@@ -239,7 +261,7 @@ Future<T?> showYtmMenuSheet<T>(
               IconButton(
                 key: action.key,
                 tooltip: action.label,
-                icon: Icon(action.icon, color: action.iconColor),
+                icon: ytmMenuActionIcon(action, color: action.iconColor),
                 onPressed: action.enabled ? () => handleTap(action) : null,
               ),
             IconButton(
@@ -325,7 +347,7 @@ class YtmMenuSheetTile extends StatelessWidget {
       key: action.key,
       enabled: action.enabled,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: Icon(action.icon, color: action.iconColor ?? fg),
+      leading: ytmMenuActionIcon(action, color: action.iconColor ?? fg),
       title: Text(action.label, style: TextStyle(fontSize: 15, color: fg)),
       subtitle: action.subtitle == null
           ? null
@@ -380,7 +402,11 @@ class YtmMenuQuickActionTile extends StatelessWidget {
               child: SizedBox(
                 height: 60,
                 width: double.infinity,
-                child: Icon(action.icon, color: action.iconColor, size: 26),
+                child: ytmMenuActionIcon(
+                  action,
+                  color: action.iconColor,
+                  size: 26,
+                ),
               ),
             ),
           ),

@@ -17,6 +17,7 @@ import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
+import 'mix_icon.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_tile.dart';
@@ -337,11 +338,13 @@ YtmMenuSheetAction<_CollectionMenuAction> _item(
   IconData icon,
   String label, {
   bool enabled = true,
+  Widget? iconWidget,
 }) {
   return YtmMenuSheetAction(
     key: Key('collection_menu_${value.name}'),
     value: value,
     icon: icon,
+    iconWidget: iconWidget,
     label: label,
     enabled: enabled,
   );
@@ -408,6 +411,7 @@ _buildItems(
           _CollectionMenuAction.artistMix,
           Icons.radio_rounded,
           l10n.menuStartMix,
+          iconWidget: const MixIcon(),
         ),
         if (!kIsWeb && hasBrowseId)
           _item(

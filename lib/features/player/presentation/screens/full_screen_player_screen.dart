@@ -31,6 +31,7 @@ import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../../ytm/presentation/widgets/library_collection_menu.dart';
+import '../../../ytm/presentation/widgets/mix_icon.dart';
 import '../../../ytm/presentation/widgets/ytm_menu_sheet.dart';
 import '../../../ytm/presentation/widgets/ytm_track_navigation.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -2413,6 +2414,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           PlayerMoreSheetItem(
             key: const Key('player_menu_mix'),
             icon: Icons.radio_rounded,
+            iconWidget: const MixIcon(),
             label: l10n.menuStartMix,
             onTap: () => unawaited(
               startYtmTrackMix(
