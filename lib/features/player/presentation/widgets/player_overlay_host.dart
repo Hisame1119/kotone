@@ -58,7 +58,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
   /// 下部タブバーを（折りたたんだ形で）出すサブ画面か。
   static bool showsSubRouteNav(String location) =>
-      location == '/browse' || location == '/artist';
+      location == '/browse' || location == '/artist' || location == '/history';
 
   @override
   void didUpdateWidget(covariant PlayerOverlayHost oldWidget) {

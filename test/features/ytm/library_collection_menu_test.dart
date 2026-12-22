@@ -357,6 +357,11 @@ Future<_Harness> _pump(
         builder: (_, state) =>
             YtmCollectionScreen(args: state.extra! as YtmCollectionRouteArgs),
       ),
+      // 本番のルーターと同じく、履歴画面はルーターの画面として開く（#76）
+      GoRoute(
+        path: LibraryHistoryScreen.routePath,
+        builder: (_, _) => const LibraryHistoryScreen(),
+      ),
     ],
   );
   await tester.pumpWidget(

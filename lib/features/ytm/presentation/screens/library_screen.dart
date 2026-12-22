@@ -214,8 +214,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _openHistoryScreen() {
+    // ルーターの `/history` として開き、プレイヤーとタブバーの配置を
+    // プレイリスト・アーティスト画面と同じサブ画面の形にそろえる（#76）。
+    // ルーターの外（画面単体の表示）では従来どおり直接開く。
+    if (GoRouter.maybeOf(context) != null) {
+      unawaited(context.push(LibraryHistoryScreen.routePath));
+      return;
+    }
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const _LibraryHistoryScreen()),
+      MaterialPageRoute<void>(builder: (_) => const LibraryHistoryScreen()),
     );
   }
 
@@ -1272,8 +1279,11 @@ class _LibraryItemRow extends ConsumerWidget {
 }
 
 /// ヘッダーの履歴アイコンから開く再生履歴画面。
-class _LibraryHistoryScreen extends ConsumerWidget {
-  const _LibraryHistoryScreen();
+class LibraryHistoryScreen extends ConsumerWidget {
+  const LibraryHistoryScreen({super.key});
+
+  /// ルーター上のパス。
+  static const routePath = '/history';
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
