@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/station_history_store.dart';
@@ -83,10 +84,14 @@ final stationHistoryProvider =
 class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
   static const Duration cacheTtl = Duration(hours: 6);
 
+  /// 0 件で成功したときの保持時間。0 件を [cacheTtl] 保持すると、その間
+  /// 再試行できず一覧が痩せたままになる（#112 候補4）ため短くする。
+  static const Duration emptyCacheTtl = Duration(minutes: 10);
+
   /// 検索語（クエリは表示言語にかかわらず固定）。
   static const List<String> queries = ['ステーション', 'Station'];
 
-  DateTime? _fetchedAt;
+  DateTime? _retryAfter;
   Future<void>? _inFlight;
 
   /// テスト用の現在時刻。
@@ -96,8 +101,8 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
   List<YtmTrack> build() => const [];
 
   Future<void> ensureFetched() {
-    final fetchedAt = _fetchedAt;
-    if (fetchedAt != null && clock().difference(fetchedAt) < cacheTtl) {
+    final retryAfter = _retryAfter;
+    if (retryAfter != null && clock().isBefore(retryAfter)) {
       return Future.value();
     }
     return _inFlight ??= _fetch().whenComplete(() => _inFlight = null);
@@ -107,19 +112,33 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
     final api = ref.read(ytmInnerTubeClientProvider);
     final found = <YtmTrack>[];
     var anySucceeded = false;
-    for (final query in queries) {
+    for (var i = 0; i < queries.length; i++) {
       try {
-        final results = await api.search(query, filter: YtmSearchFilter.all);
+        final results = await api.search(
+          queries[i],
+          filter: YtmSearchFilter.all,
+        );
         anySucceeded = true;
-        found.addAll(results.where((t) => t.isStation));
+        final stations = results.where((t) => t.isStation).toList();
+        found.addAll(stations);
+        DeviceLog.write(
+          'station',
+          'search q$i raw=${results.length} stations=${stations.length}',
+        );
       } catch (e) {
         DeviceLog.write('station', 'search failed kind=${e.runtimeType}');
       }
       if (!ref.mounted) return;
     }
     if (!anySucceeded) return;
-    _fetchedAt = clock();
-    state = buildStationCatalog(search: found);
+    final catalog = buildStationCatalog(search: found);
+    _retryAfter = clock().add(catalog.isEmpty ? emptyCacheTtl : cacheTtl);
+    DeviceLog.write(
+      'station',
+      'search done stations=${catalog.length} '
+          'cache=${catalog.isEmpty ? 'empty-short' : 'full'}',
+    );
+    state = catalog;
   }
 }
 
@@ -128,19 +147,44 @@ final stationSearchDiscoveryProvider =
       StationSearchDiscoveryNotifier.new,
     );
 
+/// 直近に出した一覧診断ログの要約（同じ内容を繰り返し出さないため）。
+String? _lastCatalogLogSummary;
+
 /// ステーションページの一覧（一時項目を除く）。
 final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
   final pins = ref.watch(ytmQuickAccessPinsProvider).value ?? const [];
   final shelves = ref.watch(ytmHomeShelvesProvider).value ?? const [];
   final homeItems = [for (final shelf in shelves) ...shelf.items];
-  return buildStationCatalog(
-    pinned: [
-      ...pins,
-      for (final t in homeItems)
-        if (t.isPinned) t,
-    ],
+  final pinned = [
+    ...pins,
+    for (final t in homeItems)
+      if (t.isPinned) t,
+  ];
+  final history = ref.watch(stationHistoryProvider);
+  final search = ref.watch(stationSearchDiscoveryProvider);
+  final catalog = buildStationCatalog(
+    pinned: pinned,
     home: homeItems,
-    history: ref.watch(stationHistoryProvider),
-    search: ref.watch(stationSearchDiscoveryProvider),
+    history: history,
+    search: search,
   );
+  // 恒常の診断ログ（#112）: 取得元ごとの件数を、ステーション判定の
+  // 前後で残す。件数と棚タイトルだけを出し、曲名・videoId・URL は出さない。
+  int stationsIn(List<YtmTrack> items) =>
+      items.where((t) => t.isStation && t.videoId.isNotEmpty).length;
+  final summary =
+      'catalog total=${catalog.length} '
+      'pinned=${pinned.length}/${stationsIn(pinned)} '
+      'home=${homeItems.length}/${stationsIn(homeItems)} '
+      'homeShelves=${shelves.length} '
+      'homeLive=${homeItems.where((t) => t.liveKind == YtmLiveKind.live).length} '
+      'homeStationNoId=${homeItems.where((t) => t.isStation && t.videoId.isEmpty).length} '
+      'history=${history.length}/${stationsIn(history)} '
+      'search=${search.length}/${stationsIn(search)} '
+      'titles=${YtmInnerTubeClient.shelfTitlesForLog(shelves)}';
+  if (summary != _lastCatalogLogSummary) {
+    _lastCatalogLogSummary = summary;
+    DeviceLog.write('station', summary);
+  }
+  return catalog;
 });
