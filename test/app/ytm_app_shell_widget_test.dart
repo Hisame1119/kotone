@@ -924,7 +924,7 @@ void main() {
     // 設定画面方式の全高シート。…シートは閉じてから開く。
     expect(find.byKey(const Key('player_more_sheet')), findsNothing);
     expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsOneWidget);
-    expect(find.text('歌詞同期・表示設定'), findsOneWidget);
+    expect(find.text('歌詞設定'), findsOneWidget);
     expect(find.text('-50ms'), findsOneWidget);
     expect(find.text('+10ms'), findsOneWidget);
     expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
@@ -4233,7 +4233,7 @@ void main() {
           const Offset(0, -320),
         );
         await _pumpFrames(tester, count: 8);
-        await tester.fling(find.text('歌詞同期・表示設定'), const Offset(0, 420), 1200);
+        await tester.fling(find.text('歌詞設定'), const Offset(0, 420), 1200);
         await _pumpFrames(tester, count: 10);
         expect(
           find.byKey(const Key('lyrics_settings_sheet_page')),
@@ -5290,7 +5290,7 @@ void main() {
       await _pumpFrames(tester, count: 8);
       expect(find.byKey(const Key('playback_speed_sheet')), findsNothing);
 
-      // …シートから歌詞同期・表示設定へ。
+      // …シートから歌詞設定へ。
       await tester.tap(find.byKey(const Key('player_more_btn')));
       await _pumpFrames(tester, count: 8);
       await tester.scrollUntilVisible(
@@ -5305,7 +5305,7 @@ void main() {
       await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
       await _pumpFrames(tester, count: 8);
       expect(find.byKey(const Key('player_more_sheet')), findsNothing);
-      expect(find.text('歌詞同期・表示設定'), findsOneWidget);
+      expect(find.text('歌詞設定'), findsOneWidget);
       expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
