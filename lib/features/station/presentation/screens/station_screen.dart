@@ -144,6 +144,25 @@ class _StationScreenState extends ConsumerState<StationScreen> {
                           ),
                         ),
                       ),
+                      // 一覧の件数が分かる表示（1 件のときは 1 / 1）。
+                      if (state.items.isNotEmpty)
+                        Semantics(
+                          label:
+                              '${l10n.stationTitle} '
+                              '${state.index + 1} / ${state.items.length}',
+                          child: ExcludeSemantics(
+                            child: Text(
+                              '${state.index + 1} / ${state.items.length}',
+                              key: const Key('station_position_count'),
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white.withValues(alpha: 0.72),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (current != null)
                         IconButton(
                           key: const Key('station_more_btn'),

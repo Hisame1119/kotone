@@ -56,8 +56,10 @@ const Map<String, Set<String>> _excludedLiterals = {
     'リキャップ',
     '自動プレイリスト',
   },
-  // 候補判定用の除外語。
+  // 候補判定用の除外語と、サーバー棚タイトル「一緒に聴く」の判定用
+  // （ホーム続き取得の停止条件、表示文言ではない）。
   'lib/features/ytm/data/ytm_innertube_client.dart': {
+    '一緒に聴く',
     'アカペラ',
     'インスト',
     'オフボーカル',

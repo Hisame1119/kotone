@@ -388,6 +388,22 @@ class YtmInnerTubeClient
     return trimmed;
   }
 
+  /// ホームの続き取得の上限ページ数。「一緒に聴く」棚が続き側にあると
+  /// ステーション一覧に入らなかったため（#112）、初回応答の棚数によらず
+  /// 続きを辿る。際限なく辿るとホーム表示が重くなるので、対象棚が
+  /// 見つかった時点で止め、見つからなくてもこのページ数で打ち切る。
+  static const int maxHomeContinuationPages = 4;
+
+  /// ホーム棚の総数の上限（続きを辿っても際限なく増やさない）。
+  static const int maxHomeShelves = 24;
+
+  /// 「一緒に聴く」棚か（InnerTube のリクエスト言語は `hl: ja` 固定だが、
+  /// 英語表記も念のため見る）。
+  static bool _isListenTogetherShelf(YtmShelf shelf) {
+    final title = shelf.title.trim().toLowerCase();
+    return title.contains('一緒に聴く') || title.contains('listen together');
+  }
+
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
     final json = await _postWebRemix(
@@ -395,25 +411,57 @@ class YtmInnerTubeClient
       body: {'browseId': 'FEmusic_home'},
       cancelToken: cancelToken,
     );
-    final shelves = YtmInnerTubeParser.parseBrowseShelves(json);
-    if (shelves.length < 4) {
-      final token = YtmInnerTubeParser.extractContinuationToken(json);
-      if (token != null) {
-        try {
-          final contJson = await _postWebRemix(
-            'browse',
-            body: {'continuation': token},
-            cancelToken: cancelToken,
-          );
-          final extraShelves = YtmInnerTubeParser.parseBrowseShelves(contJson);
-          if (extraShelves.isNotEmpty) {
-            return [...shelves, ...extraShelves];
-          }
-        } on DioException catch (e) {
-          if (e.type == DioExceptionType.cancel) rethrow;
-        } catch (_) {}
+    final shelves = [...YtmInnerTubeParser.parseBrowseShelves(json)];
+    final firstPageShelves = shelves.length;
+    var token = YtmInnerTubeParser.extractContinuationToken(json);
+    final continuationAvailable = token != null;
+    var continuationPages = 0;
+    var continuationFailed = false;
+    final seenTokens = <String>{};
+    while (token != null &&
+        continuationPages < maxHomeContinuationPages &&
+        shelves.length < maxHomeShelves &&
+        seenTokens.add(token) &&
+        !shelves.any(_isListenTogetherShelf)) {
+      final Map<String, dynamic> contJson;
+      try {
+        contJson = await _postWebRemix(
+          'browse',
+          body: {'continuation': token},
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        continuationFailed = true;
+        break;
+      } catch (_) {
+        continuationFailed = true;
+        break;
+      }
+      continuationPages++;
+      try {
+        shelves.addAll(YtmInnerTubeParser.parseBrowseShelves(contJson));
+        token = YtmInnerTubeParser.extractContinuationToken(contJson);
+      } catch (_) {
+        // 続き応答の解析に失敗しても、取得済みの棚でホームを表示する。
+        continuationFailed = true;
+        break;
       }
     }
+    final stationItems = shelves
+        .expand((shelf) => shelf.items)
+        .where((t) => t.isStation)
+        .length;
+    DeviceLog.write(
+      'home',
+      'shelves first=$firstPageShelves total=${shelves.length} '
+          'contAvailable=$continuationAvailable contPages=$continuationPages '
+          'contFailed=$continuationFailed '
+          'listenTogether=${shelves.any(_isListenTogetherShelf)} '
+          // 棚タイトルは出さない（個人化棚では曲名・アーティスト名・
+          // 表示名が入り得るため）。件数と真偽値だけを残す。
+          'stationItems=$stationItems',
+    );
     return shelves;
   }
 

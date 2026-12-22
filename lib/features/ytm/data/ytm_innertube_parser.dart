@@ -1325,23 +1325,53 @@ class YtmInnerTubeParser {
   }
 
   static List<dynamic> _extractSectionContents(Map<String, dynamic> json) {
-    return _asList(_extractSectionList(json)?['contents']);
+    final contents = _asList(_extractSectionList(json)?['contents']);
+    if (contents.isNotEmpty) return contents;
+    // 続き取得の新形式（appendContinuationItemsAction）では、棚そのものが
+    // continuationItems に並ぶ。旧形式の sectionListContinuation と同じく
+    // セクション一覧として扱う（#112: ホームの続きの棚が無言で落ちていた）。
+    return _appendContinuationItems(json);
+  }
+
+  /// `onResponseReceivedActions` の appendContinuationItemsAction が運ぶ
+  /// 項目一覧（新形式の続き応答）。無ければ空。
+  static List<dynamic> _appendContinuationItems(Map<String, dynamic> json) {
+    final items = <dynamic>[];
+    for (final action in _asList(json['onResponseReceivedActions'])) {
+      final append = _asMap(_asMap(action)?['appendContinuationItemsAction']);
+      items.addAll(_asList(append?['continuationItems']));
+    }
+    return items;
   }
 
   /// browse / search レスポンスの continuation トークンを抽出する。
   static String? extractContinuationToken(Map<String, dynamic> json) {
     final sectionList = _extractSectionList(json);
-    if (sectionList == null) {
-      return null;
-    }
-    for (final cont in _asList(sectionList['continuations'])) {
+    for (final cont in _asList(sectionList?['continuations'])) {
       final nextData = _asMap(_asMap(cont)?['nextContinuationData']);
       final token = _asString(nextData?['continuation'])?.trim();
       if (token != null && token.isNotEmpty) {
         return token;
       }
     }
-    for (final item in _asList(sectionList['contents'])) {
+    // セクションが空でも続きだけある応答（sectionListContinuation）や、
+    // 新形式（appendContinuationItemsAction）の末尾の
+    // continuationItemRenderer からも取る（#112）。
+    final sectionCont = _asMap(
+      _asMap(json['continuationContents'])?['sectionListContinuation'],
+    );
+    for (final cont in _asList(sectionCont?['continuations'])) {
+      final nextData = _asMap(_asMap(cont)?['nextContinuationData']);
+      final token = _asString(nextData?['continuation'])?.trim();
+      if (token != null && token.isNotEmpty) {
+        return token;
+      }
+    }
+    for (final item in [
+      ..._asList(sectionList?['contents']),
+      ..._asList(sectionCont?['contents']),
+      ..._appendContinuationItems(json),
+    ]) {
       final renderer = _asMap(_asMap(item)?['continuationItemRenderer']);
       final cmd = _asMap(
         _asMap(renderer?['continuationEndpoint'])?['continuationCommand'],
