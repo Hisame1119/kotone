@@ -915,8 +915,14 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                     ref
                         .read(playerControllerProvider.notifier)
                         // 選んだ 1 曲だけをキューにする（続きは自動再生）。
+                        // ミックス項目はミックスの曲群をキューにする（#81）。
                         // サイコロは明示的なシャッフルとして全体をキューにする
-                        .playTrack(item, queue: [item]),
+                        .playTrack(
+                          item,
+                          queue: ytmShouldQueueMix(item, inSongMixShelf: false)
+                              ? null
+                              : [item],
+                        ),
                   );
                   ref
                       .read(playerOverlayControllerProvider)

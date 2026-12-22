@@ -65,6 +65,19 @@ String? ytmMixSeedVideoId(String? playlistId) {
   return seed.length == 11 ? seed : null;
 }
 
+/// 棚が「曲のミックス」か。全項目が曲で、どれも自分のミックスを再生先に持つ時だけ true。
+///
+/// 見出しの文言では判定しない（言語で変わるため）。
+bool ytmIsSongMixShelf(List<YtmTrack> items) =>
+    items.isNotEmpty && items.every((t) => t.playsOwnMix);
+
+/// ホームで選んだ項目を、ミックスの曲群をキューにして再生するか（#81）。
+///
+/// ミックス項目と「曲のミックス」棚の曲だけが対象。それ以外のホームの曲は
+/// 選んだ 1 曲だけの明示キュー（続きは自動再生）のまま。
+bool ytmShouldQueueMix(YtmTrack item, {required bool inSongMixShelf}) =>
+    item.isMixReference || (inSongMixShelf && item.playsOwnMix);
+
 /// アーティストへの参照（表示名と browseId）。
 class YtmArtistRef {
   const YtmArtistRef({required this.name, this.browseId});
@@ -218,6 +231,14 @@ class YtmTrack {
   bool get isCollection =>
       (browseId?.isNotEmpty ?? false) &&
       !(videoId.isNotEmpty && ytmDynamicMixPlaylistId(browseId) != null);
+
+  /// その曲自身のミックス（`RDAMVM<videoId>`）を再生先に持つ曲か。
+  bool get playsOwnMix =>
+      isPlayable && ytmMixSeedVideoId(playlistId) == videoId;
+
+  /// ミックスへの参照を曲として扱っている項目か（browseId が自動生成ミックス）。
+  bool get isMixReference =>
+      isPlayable && ytmDynamicMixPlaylistId(browseId) != null;
 
   /// 次の画面（アルバム・プレイリスト）へ遷移する項目か。遷移アイコンの表示に使う。
   bool get opensCollectionPage =>
