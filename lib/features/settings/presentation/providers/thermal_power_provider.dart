@@ -256,6 +256,18 @@ class ThermalAutoLowPowerNotifier extends Notifier<bool> {
   bool? _last;
 }
 
+/// 発熱時の自動省電力だけで省電力になっているか（#95）。
+///
+/// 手動省電力が ON のときは利用者が自覚しているため false（表示しない）。
+/// ミニプレイヤーの小さな表示に使う。
+final thermalLowPowerIndicatorProvider = Provider<bool>((ref) {
+  final manual = ref.watch(
+    lyricsSettingsProvider.select((s) => s.lowPowerMode),
+  );
+  if (manual) return false;
+  return ref.watch(thermalAutoLowPowerProvider);
+});
+
 /// 手動省電力と自動省電力を合わせた、描画側が参照する実効省電力。
 ///
 /// 設定画面と…シートの切替は手動値（[LyricsSettingsState.lowPowerMode]）を
