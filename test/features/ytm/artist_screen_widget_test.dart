@@ -745,5 +745,62 @@ void main() {
         ['o1', 'o2', 'o3'],
       ]);
     });
+
+    testWidgets('境界: 再生不能項目と重複曲が混ざる動画棚でも選んだ1曲だけ', (tester) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final client = _FakeArtistClient()
+        ..onFetchArtist = (_) async => YtmArtistPage(
+          name: 'Hoshimachi Suisei',
+          shelves: [
+            YtmShelf(
+              title: '動画',
+              items: [
+                // 再生不能項目（コレクション参照）が混ざる。
+                track('', browseId: 'VLPLunplayable01'),
+                const YtmTrack(
+                  videoId: 'd1',
+                  title: 'Track d1 first',
+                  artist: 'Artist',
+                  itemType: YtmItemType.video,
+                ),
+                // 同じ曲の重複。
+                const YtmTrack(
+                  videoId: 'd1',
+                  title: 'Track d1 second',
+                  artist: 'Artist',
+                  itemType: YtmItemType.video,
+                ),
+              ],
+            ),
+            // 再生可能曲が1件だけのトップソング棚。
+            YtmShelf(
+              title: 'トップソング',
+              isTrackList: true,
+              items: [track('only1')],
+            ),
+          ],
+        );
+      final auth = _TestAuthController(_signedInState);
+      final player = _TestPlayerController();
+      await tester.pumpWidget(
+        _buildHarness(
+          client: client,
+          authController: auth,
+          playerController: player,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Track d1 second'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Track only1'));
+      await tester.pumpAndSettle();
+      expect(player.playedTrackQueues, [
+        ['d1'],
+        ['only1'],
+      ]);
+    });
   });
 }
