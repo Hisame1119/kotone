@@ -6720,7 +6720,6 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.provider.key().hash(&mut h);
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
-        app.lyric_prefs.look.hash(&mut h);
         // An installed theme replaced by a newer version keeps its id, not its place.
         std::ptr::from_ref(app.lyric_prefs.style(app.look())).hash(&mut h);
         app.roman_only.hash(&mut h);

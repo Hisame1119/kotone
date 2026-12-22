@@ -413,10 +413,11 @@ iOS デバイス（Impeller + Metal）上で **60fps（<16.6ms/frame）および
 ## 10. Windows PC 版（`pc/`）UI/UX・ウィンドウ管理・レスポンシブ仕様（v0.2.0、2026-12-17）
 
 - **テーマ宣言フィールドと既定テーマ（`kotone`）**: `kotone.json` の挙動はすべて `preset.rs` の宣言フィールド（`integrated_idle_secs`, `cursor_swipe`, `bar_disable_swipe`, `settings_in_topbar`, `sidebar_under_bar`, `account_menu`, `responsive_mobile`）で制御し、他テーマプリセットへは影響を与えない。
+- **テーマは Kotone に固定（#88、2026-12-22）**: 内蔵テーマは `kotone.json` のみ。設定のテーマ一覧・インストール済み／コミュニティテーマ・テーマファイルの読み込み・テーマリンク（`ytm-rs://theme/…` 等）からのインストールと、歌詞設定の「歌詞の見た目」（他テーマの歌詞スタイル）は廃止。保存キー `theme` / `default_theme` / `lyric_look` と環境変数 `YTM_THEME` は読まず、Kotone 以外を保存していた環境も次回起動から Kotone で開く。設定ファイルの書き出し・取り込みからもこれらのキーを外し、旧ファイルの取り込みではそのキーだけ無視する。ライト/ダーク・アクセントカラー等の色設定は従来どおりで、設定タブ名は「カラー」（英語 Colors、`settings-colours`）。ミニプレイヤーのピルの一行歌詞は旧 Lucid の歌詞スタイルを `assets/pill_lyrics.json` として持つ（テーマではない）。ディスク上のインストール済みテーマファイルは消さず、読み込まないだけ。
 - **ウィンドウ管理・タイトルバー**:
   - クラシックタイトルバー（右上の標準 `— □ ×` 配置）を既定 ON（未保存時 `true`、保存値優先）とする。
   - Windhawk 検出時は `WS_CAPTION` を落とす代わりに `Strip::SystemMenu`（`WS_SYSMENU` のみ除去）を適用し、`WS_CAPTION | WS_THICKFRAME` を維持してタイル型 WM（komorebi 等）の認識・リサイズと互換にする（`YTM_CAPTION_FIX=off` で無効化可能）。
-  - 最小ウィンドウサイズは `responsive_mobile == true` のテーマで `COMPACT_MIN_SIZE = [360, 480]`、それ以外のテーマで `MIN_SIZE = [760, 480]` を起動時・プリセット切替時・ミニプレイヤー復帰時に動的適用する。
+  - 最小ウィンドウサイズは `responsive_mobile == true` のテーマで `COMPACT_MIN_SIZE = [360, 480]`、それ以外のテーマで `MIN_SIZE = [760, 480]` を起動時・ミニプレイヤー復帰時に適用する（テーマは Kotone 固定のため実際は `COMPACT_MIN_SIZE`）。
 - **サムネイル表示の高速化**: アルバム・検索・プレイリスト等のサムネイルはロード完了時に `0.08s`（初期アルファ `0.15` → `1.0` のイーズアウト、`anim_off` 時は即時 `1.0`）で表示し、取得待ちの再描画間隔を `33ms` とする。
 - **サイドバー・トップバー・アカウントメニュー・ライブラリ**:
   - `sidebar_under_bar` 有効時は左サイドバーを画面最下部まで描画し、フローティングミニバー（最大幅 `880pt`、低評価なし、音量バー横方向インライン展開、ボタン外クリックでメインプレイヤーへ遷移しサムネイル追尾ヒーロー遷移を行う）を `Order::Middle` の `Area` として前面に重ねる。サイドバーのプレイリスト一覧末尾には `bar_height + 16pt` の余白を設け、最下段までスクロールしてミニバー上へ引き上げられるようにする。

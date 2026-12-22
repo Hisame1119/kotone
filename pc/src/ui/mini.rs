@@ -2134,7 +2134,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut h);
         lyrics.provider.key().hash(&mut h);
-        "lucid".hash(&mut h);
+        "pill".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
@@ -2149,7 +2149,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area).intersect(clip));
-    let lucid = crate::preset::get("lucid");
+    let pill = crate::preset::pill_lyrics();
     let frame = super::karaoke::Frame {
         lyrics,
         key,
@@ -2160,8 +2160,8 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         playing,
         now,
         rect: area,
-        style: &lucid.lyrics,
-        accent: crate::preset::hex(&lucid.accent).unwrap_or(Color32::WHITE),
+        style: pill,
+        accent: Color32::WHITE,
         centered: false,
         own: super::karaoke::Own {
             scale: 1.0,
@@ -2223,7 +2223,6 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         // A download's submitter arrives after its lyrics.
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
-        app.lyric_prefs.look.hash(&mut h);
         // An installed theme replaced by a newer version keeps its id, not its place.
         std::ptr::from_ref(app.lyric_prefs.style(app.look())).hash(&mut h);
         app.roman_only.hash(&mut h);

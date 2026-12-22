@@ -2,10 +2,6 @@
 
 extra-renderer-desc = Folosește { $api } (wgpu) în loc de OpenGL. Consumă de aproximativ trei ori mai multă memorie și este util dacă OpenGL afișează incorect interfața. Dacă { $api } nu pornește, se revine la OpenGL.
 extra-channel-release-desc = Versiunile stabile sunt potrivite pentru utilizarea zilnică. Versiunile Nightly sunt experimentale și pot avea erori.
-extra-theme-accessible-name = Temă: { $name }
-extra-built-in = Încorporată
-extra-theme-author = de { $name }
-extra-theme-source = Din { $source }
 extra-system-shortcuts = Comenzi rapide globale
 extra-system-shortcuts-desc = Funcționează și când altă aplicație este în prim-plan sau când fereastra este minimizată ori se află în zona de notificare.
 extra-shortcut-failed = Nu s-a putut salva comanda rapidă

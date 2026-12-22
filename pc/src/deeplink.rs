@@ -529,9 +529,8 @@ mod tests {
             Some(Link::Song { id: "dQw4w9WgXcQ".into(), list: Some("PL0123456789".into()), start: Some(90) })
         );
         assert_eq!(received("https://www.youtube.com/playlist?list=PL0123456789"), Some(crate::link::playlist("PL0123456789")));
-        // A shared theme, by the app's own link or its page's.
-        assert_eq!(received("ytm-rs://theme/midnight-drive\n"), Some(Link::Theme("midnight-drive".into())));
-        assert_eq!(received("https://themes.example/theme/midnight-drive"), Some(Link::Theme("midnight-drive".into())));
+        // Theme links are not followed any more (#88).
+        assert_eq!(received("ytm-rs://theme/midnight-drive"), None);
         for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ", "ytm-rs://theme/..", "ytm-rs://room/ABC234"] {
             assert_eq!(received(other), None, "{other}");
         }

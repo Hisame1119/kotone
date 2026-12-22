@@ -2,10 +2,6 @@
 
 extra-renderer-desc = OpenGL の代わりに { $api }（wgpu）を使います。約 3 倍のメモリを使います。OpenGL の表示に問題があるときに試してください。{ $api } を起動できない場合は OpenGL に戻ります。
 extra-channel-release-desc = 安定版は日常利用向けです。ナイトリーは試験ビルドで、不具合が生じる可能性があります。
-extra-theme-accessible-name = テーマ：{ $name }
-extra-built-in = 内蔵
-extra-theme-author = 作者：{ $name }
-extra-theme-source = 出典：{ $source }
 extra-system-shortcuts = グローバル ショートカット
 extra-system-shortcuts-desc = ほかのアプリの使用中や、最小化・通知領域への格納中も使えます。
 extra-shortcut-failed = ショートカットを保存できませんでした
@@ -24,22 +20,3 @@ extra-shortcuts-on = グローバル ショートカットを使う
 
 extra-shortcuts-focused = このウィンドウが最前面のときだけ有効
 extra-shortcuts-focused-desc = ほかのアプリが最前面にあるときは、そのアプリにキー入力を渡します。ウィンドウの表示／非表示は常に使えます。
-themes-installed = インストール済み
-themes-remove = 削除
-themes-import = テーマファイルを読み込む
-themes-top = コミュニティの人気テーマ
-themes-browse = すべてのテーマを見る
-themes-downloads = { $count } ダウンロード
-themes-by-and-downloads = { $name } 作 · { $downloads }
-themes-link-install = このテーマをインストール
-themes-applied = テーマ「{ $name }」を適用しました
-themes-installed-toast = 「{ $name }」をインストールしました
-themes-removed = 「{ $name }」を削除しました
-themes-remove-failed = 「{ $name }」を削除できませんでした
-themes-already-included = 「{ $name }」はすでに含まれています
-themes-failed-unreachable = テーマサイトに接続できませんでした。ネットワーク接続を確認してもう一度お試しください。
-themes-failed-no-site = サイトからのテーマインストールはまだ利用できません。
-themes-failed-not-found = そのテーマは見つかりませんでした。削除された可能性があります。
-themes-failed-newer = このテーマには新しいバージョンの Kotone が必要です。
-themes-failed-invalid = 有効なテーマファイルではありません。
-themes-failed-save = テーマを保存できませんでした。

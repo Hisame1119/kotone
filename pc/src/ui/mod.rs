@@ -14,7 +14,6 @@ mod colorpick;
 mod comments;
 mod related;
 mod suggested;
-mod theme_store;
 mod dev;
 mod dialogs;
 mod find;
@@ -777,8 +776,6 @@ pub struct App {
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
     /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
     settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
-    /// Themes installed from where they're shared, or from a file.
-    themes: theme_store::Themes,
     /// Preferences just imported, saved again over the ones in use as the app restarts.
     imported: Option<std::collections::BTreeMap<String, String>>,
     liked: HashSet<String>,
@@ -1734,7 +1731,6 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: Default::default(),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -1933,9 +1929,8 @@ impl App {
             art_changed: -10.0,
             art_brightness: 0.0,
             accent: theme::RED,
-            // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
-            // The old "Classic theme" switch is the Classic theme now.
-            theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
+            // Always the app's own theme (#88): a theme saved by an older version is ignored.
+            theme_id: crate::preset::DEFAULT_ID.to_owned(),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
@@ -2996,7 +2991,6 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         self.settings_file_picked(ctx, frame);
-        self.themes_poll();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
@@ -4023,13 +4017,9 @@ impl App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
-        storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());
             storage.set_string("custom_accent", self.accent_source.key());
-        }
-        if std::env::var_os("YTM_THEME").is_none() {
-            storage.set_string("theme", self.theme_id.clone());
         }
         if dev_var("YTM_FONT").is_none() {
             storage.set_string("font", theme::font_choice());
@@ -4861,26 +4851,10 @@ pub(super) fn default_classic_titlebar(saved: Option<&str>) -> bool {
     saved.is_none_or(|v| v == "1")
 }
 
-/// Extract a saved string value `"key": "value"` from `app.ron` before `eframe` opens the window.
-fn saved_ron_string(app_ron: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let idx = app_ron.find(&needle)?;
-    let rest = app_ron[idx + needle.len()..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_owned())
-}
-
-/// Initial minimum window size for the viewport before `App::new` runs, matching the startup theme's `responsive_mobile` flag.
-pub fn initial_min_size(data_dir: &std::path::Path) -> [f32; 2] {
-    let saved = std::fs::read_to_string(data_dir.join("app.ron")).unwrap_or_default();
-    let theme_id = std::env::var("YTM_THEME")
-        .ok()
-        .or_else(|| saved_ron_string(&saved, "default_theme").filter(|v| v == "1").map(|_| "classic".to_owned()))
-        .or_else(|| saved_ron_string(&saved, "theme"))
-        .unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned());
-    crate::effective_min_size(crate::preset::get(&theme_id).app.responsive_mobile)
+/// Initial minimum window size for the viewport before `App::new` runs, matching the theme's
+/// `responsive_mobile` flag (the theme is always Kotone).
+pub fn initial_min_size(_data_dir: &std::path::Path) -> [f32; 2] {
+    crate::effective_min_size(crate::preset::get(crate::preset::DEFAULT_ID).app.responsive_mobile)
 }
 
 /// The player bar's own layer, over now playing, takes the pointer over `rect` from the
@@ -4917,11 +4891,16 @@ mod pin_tests {
     }
 
     #[test]
-    fn saved_ron_string_extracts_theme_for_initial_min_size() {
-        let ron = "{\n    \"theme\": \"classic\",\n    \"default_theme\": \"0\",\n}";
-        assert_eq!(super::saved_ron_string(ron, "theme").as_deref(), Some("classic"));
-        assert_eq!(super::saved_ron_string(ron, "default_theme").as_deref(), Some("0"));
-        assert_eq!(super::saved_ron_string(ron, "missing"), None);
+    fn initial_min_size_is_kotones_whatever_theme_was_saved() {
+        let dir = std::env::temp_dir().join("kotone-initial-min-size");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("app.ron"), "{
+    \"theme\": \"classic\",
+    \"default_theme\": \"1\",
+}").unwrap();
+        let kotone = crate::effective_min_size(crate::preset::get(crate::preset::DEFAULT_ID).app.responsive_mobile);
+        assert_eq!(super::initial_min_size(&dir), kotone);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(crate::effective_min_size(true), crate::COMPACT_MIN_SIZE);
         assert_eq!(crate::effective_min_size(false), crate::MIN_SIZE);
     }
