@@ -15,9 +15,12 @@ is named so you can change it.
 `music.youtube.com`, `youtube.com`, `youtubei.googleapis.com`,
 `googlevideo.com`, `googleusercontent.com`, and `accounts.google.com` are
 contacted for browsing, search, playback, likes, playlists, uploads, and
-sign-in. While you are signed in, playback also sends YouTube's statistics
-pings (including playback position), which feed your YouTube Music watch
-history and recommendations.
+sign-in. While you are signed in, playing a song also sends YouTube's
+statistics pings: one when playback starts, and further pings while it
+plays covering the stretch you have listened to (including playback
+position). These feed your YouTube Music watch history and
+recommendations, as on music.youtube.com. There is no setting in the
+app to turn these pings off.
 
 Your sign-in cookie and related secrets stay on your PC, in a vault backed
 by your OS keyring (Credential Manager, Keychain, or your Linux keyring).
@@ -48,7 +51,8 @@ Lyrics are fetched from several sources. What each source receives:
   sent with a signature. Your key ID may be shown publicly in submitter
   credits and on curator pages.
 - **LRCLIB** (`lrclib.net`, on by default) receives the song's title and
-  artist to find lyrics. It does not receive the length.
+  artist to find lyrics; a manual lyrics search also sends the album,
+  if you supplied one. It does not receive the length.
 - **NetEase** (`music.163.com`, **off by default**) receives search terms
   derived from the song title and artist when enabled.
 
