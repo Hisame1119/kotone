@@ -123,3 +123,8 @@ flutter:
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
 
+
+# Throwaway: local copy that declares iOS 16, as the Cast SDK requires.
+dependency_overrides:
+  flutter_chrome_cast:
+    path: third_party/flutter_chrome_cast
