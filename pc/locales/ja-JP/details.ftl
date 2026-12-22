@@ -9,7 +9,6 @@ nav-quick-picks = クイック ピック
 nav-mood-genres = 気分とジャンル
 nav-your-mixes = あなたのミックス
 login-youtube = YouTube Music にログイン
-login-lyrics = 歌詞へのアクセスを確認中
 login-failed = ログイン ウィンドウのエラー：{ $error }
 login-spotify-failed = Spotify のログイン ウィンドウのエラー：{ $error }
 backend-error = { $operation }のエラー：{ $error }

@@ -9,7 +9,6 @@ nav-quick-picks = Chọn nhanh
 nav-mood-genres = Tâm trạng & thể loại
 nav-your-mixes = Bản phối của bạn
 login-youtube = Đăng nhập vào YouTube Music
-login-lyrics = Đang xác minh quyền truy cập lời bài hát
 login-failed = Cửa sổ đăng nhập không thành công: { $error }
 login-spotify-failed = Cửa sổ đăng nhập Spotify không thành công: { $error }
 backend-error = { $operation } không thành công: { $error }

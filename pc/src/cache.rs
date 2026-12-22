@@ -15,7 +15,7 @@ const DIRS: &[&str] = &[
     "translations",
     // Lyrics fetched for songs, kept so a replay or restart doesn't ask again.
     "lyrics_cache",
-    // The browser profile the lyrics check runs in (its token, `lyrics_jwt`, stays).
+    // The browser profile the old lyrics check left behind; nothing uses it any more.
     "webview-lyrics",
     // Downloaded updates: an installer, an unpacked build, the last install's log.
     "updates",

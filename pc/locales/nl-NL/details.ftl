@@ -9,7 +9,6 @@ nav-quick-picks = Snelle keuzes
 nav-mood-genres = Stemmingen en genres
 nav-your-mixes = Jouw mixen
 login-youtube = Inloggen bij YouTube Music
-login-lyrics = Toegang tot songteksten controleren
 login-failed = Aanmeldvenster mislukt: { $error }
 login-spotify-failed = Spotify-aanmeldvenster mislukt: { $error }
 backend-error = { $operation } mislukt: { $error }

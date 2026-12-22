@@ -9,7 +9,6 @@ nav-quick-picks = Быстрый выбор
 nav-mood-genres = Настроения и жанры
 nav-your-mixes = Ваши миксы
 login-youtube = Войти в YouTube Music
-login-lyrics = Проверка доступа к текстам
 login-failed = Ошибка окна входа: { $error }
 login-spotify-failed = Ошибка окна входа в Spotify: { $error }
 backend-error = Ошибка ({ $operation }): { $error }

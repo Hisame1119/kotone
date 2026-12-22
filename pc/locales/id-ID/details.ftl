@@ -9,7 +9,6 @@ nav-quick-picks = Pilihan cepat
 nav-mood-genres = Suasana hati & genre
 nav-your-mixes = Mix Anda
 login-youtube = Masuk ke YouTube Music
-login-lyrics = Memverifikasi akses lirik
 login-failed = Gagal membuka jendela masuk: { $error }
 login-spotify-failed = Gagal membuka jendela masuk Spotify: { $error }
 backend-error = { $operation } gagal: { $error }

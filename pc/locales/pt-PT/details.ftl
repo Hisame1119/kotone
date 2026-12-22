@@ -9,7 +9,6 @@ nav-quick-picks = Escolhas rápidas
 nav-mood-genres = Humores e gêneros
 nav-your-mixes = Seus mixes
 login-youtube = Entrar no YouTube Music
-login-lyrics = A verificar acesso às letras
 login-failed = Falha na janela de início de sessão: { $error }
 login-spotify-failed = Falha no início de sessão do Spotify: { $error }
 backend-error = Falha em { $operation }: { $error }

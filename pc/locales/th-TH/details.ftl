@@ -9,7 +9,6 @@ nav-quick-picks = เลือกด่วน
 nav-mood-genres = อารมณ์และแนวเพลง
 nav-your-mixes = มิกซ์ของคุณ
 login-youtube = ลงชื่อเข้าใช้ YouTube Music
-login-lyrics = กำลังตรวจสอบการเข้าถึงเนื้อเพลง
 login-failed = หน้าต่างลงชื่อเข้าใช้ล้มเหลว: { $error }
 login-spotify-failed = หน้าต่างลงชื่อเข้าใช้ Spotify ล้มเหลว: { $error }
 backend-error = { $operation } ล้มเหลว: { $error }

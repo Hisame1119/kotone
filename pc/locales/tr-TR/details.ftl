@@ -9,7 +9,6 @@ nav-quick-picks = Hızlı seçimler
 nav-mood-genres = Ruh halleri ve türler
 nav-your-mixes = Mix'leriniz
 login-youtube = YouTube Music'de oturum açın
-login-lyrics = Şarkı sözü erişimi doğrulanıyor
 login-failed = Oturum açma penceresi başarısız oldu: { $error }
 login-spotify-failed = Spotify oturum açma penceresi başarısız oldu: { $error }
 backend-error = { $operation } başarısız oldu: { $error }

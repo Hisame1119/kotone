@@ -9,7 +9,6 @@ nav-quick-picks = Alegeri rapide
 nav-mood-genres = Stări și genuri
 nav-your-mixes = Mixurile tale
 login-youtube = Conectează-te la YouTube Music
-login-lyrics = Se verifică accesul la versuri
 login-failed = Eroare la deschiderea ferestrei de conectare: { $error }
 login-spotify-failed = Eroare la deschiderea ferestrei de conectare la Spotify: { $error }
 backend-error = Operațiunea „{ $operation }” a eșuat: { $error }
