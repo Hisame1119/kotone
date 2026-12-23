@@ -14,7 +14,6 @@ player-pip = ピクチャー イン ピクチャー
 player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 画面内に収める
 player-fill-video = 画面いっぱいに表示
-player-comments = コメント
 player-related = 関連
 player-loading-related = 関連コンテンツを読み込み中…
 player-no-related = この曲に関連するコンテンツはありません

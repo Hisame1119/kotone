@@ -14,7 +14,6 @@ player-pip = चित्र में चित्र
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = स्क्रीन पर फिट
 player-fill-video = स्क्रीन भरें
-player-comments = टिप्पणियाँ
 player-related = संबंधित
 player-loading-related = संबंधित संगीत लोड हो रहा है…
 player-no-related = इस गाने से संबंधित कुछ नहीं है

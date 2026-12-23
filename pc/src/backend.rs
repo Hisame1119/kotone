@@ -126,17 +126,8 @@ pub enum Req {
     /// `mix`: a list's own mix to take the radio from instead of the seed's (see `ytm::radio`).
     /// `ask`: which ask it is, given back with the answer (`Resp::Radio`, `RadioFailed`).
     Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String>, ask: u64 },
-    /// A song's first page of comments (now playing's Comments panel).
-    Comments { video_id: String },
     /// Related songs, playlists, and artists for a song (now playing's Related panel).
     Related { video_id: String, generation: u64, epoch: u64 },
-    /// The next page of a comments list (more comments, a comment's replies, another
-    /// sort), from its `next` continuation token.
-    CommentsPage { token: String },
-    /// A comment call as the account: `comment/create_comment`, `comment/create_comment_reply`
-    /// or `comment/perform_comment_action` (like, unlike). `tag` comes back as the
-    /// `CommentsPage` token.
-    CommentAction { endpoint: String, body: serde_json::Value, tag: String },
     /// Fetch an album/playlist and play it from the start.
     PlayCollection { target: Target },
     /// `at`: start position (non-zero when resuming last session's song). `report`: tell
@@ -241,7 +232,6 @@ impl Req {
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
             Req::Art { .. } => crate::tr!("discord-album-art"),
             Req::Radio { .. } => crate::tr!("ui-radio"),
-            Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
             Req::Related { .. } => crate::tr!("player-related"),
             Req::Suggestions { .. } => crate::tr!("ui-suggested-songs"),
             Req::Link { .. } => crate::tr!("link-open"),
@@ -277,7 +267,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels { .. } | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels { .. } | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -761,9 +751,6 @@ pub enum Resp {
     /// The radio asked for as `ask` (not a smart shuffle's) failed, or its answer was
     /// dropped: sent after the error, so autoplay may ask again.
     RadioFailed { ask: u64 },
-    /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
-    /// `None`: it failed.
-    CommentsPage { token: String, page: Option<serde_json::Value> },
     /// Related shelves for this request generation and account epoch. `None` means it failed.
     Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
     /// A playlist's suggested songs, for that request and account epoch; `None` means it failed.
@@ -2180,13 +2167,6 @@ impl Backend {
                         }
                     }
                 }
-                Req::Comments { video_id } => {
-                    let page = ytm::comments(api, &video_id, me).await.map(|p| p.unwrap_or_else(|| serde_json::json!({ "commentsOff": true })));
-                    if let Err(e) = &page {
-                        log::warn!("comments for {video_id}: {e:#}");
-                    }
-                    Resp::CommentsPage { token: format!("video:{video_id}"), page: page.ok() }
-                }
                 Req::Related { video_id, generation, epoch } => {
                     if api.epoch() != epoch {
                         return Ok(None);
@@ -2207,21 +2187,6 @@ impl Backend {
                         log::warn!("suggestions for {playlist_id}: {e:#}");
                     }
                     Resp::Suggestions { id: playlist_id, generation, epoch, batch: batch.ok() }
-                }
-                Req::CommentAction { endpoint, body, tag } => {
-                    // As the account: only ever from a click (Comment, Reply, the thumb).
-                    let page = api.call_signed_in(&endpoint, body).await;
-                    if let Err(e) = &page {
-                        log::warn!("comments {endpoint}: {e:#}");
-                    }
-                    Resp::CommentsPage { token: tag, page: page.ok() }
-                }
-                Req::CommentsPage { token } => {
-                    let page = api.call("next", serde_json::json!({ "continuation": token }), me).await;
-                    if let Err(e) = &page {
-                        log::warn!("comments page: {e:#}");
-                    }
-                    Resp::CommentsPage { token, page: page.ok() }
                 }
                 Req::Heatmap { video_id } => {
                     let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));

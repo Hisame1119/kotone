@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Explizite Titel ausblenden
 settings-hide-explicit-songs-desc = Blendet Titel mit E in Listen, Suche, Warteschlange und automatischer Wiedergabe aus. Laufende Titel werden zu Ende gespielt.
 settings-show-podcasts = Podcasts anzeigen
 settings-show-podcasts-desc = Zeigt Sendungen und Folgen in der Suche, einen Podcastfilter auf der Startseite und gespeicherte Podcasts in der Mediathek.
-settings-show-comments = Kommentare anzeigen
-settings-show-comments-desc = Zeigt neben „Als Nächstes“ und „Liedtexte“ den Tab „Kommentare“ mit Antworten und Sortierung nach „Top“ oder „Neueste“. Nach der Anmeldung kannst du kommentieren, antworten und Likes vergeben.
 settings-use-youtubes-restricted-mode = Eingeschränkten Modus von YouTube verwenden
 settings-use-youtubes-restricted-mode-desc = YouTube blendet zusätzlich Inhalte aus, die es als nicht jugendfrei einstuft. Gilt für alle danach geladenen Seiten.
 

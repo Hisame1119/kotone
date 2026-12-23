@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Ẩn bài hát tục tĩu
 settings-hide-explicit-songs-desc = Loại bỏ các bài hát được đánh dấu E khỏi danh sách, tìm kiếm, hàng đợi và tự động phát. Những người đã chơi xong.
 settings-show-podcasts = Hiển thị podcast
 settings-show-podcasts-desc = Các chương trình và tập podcast: bộ lọc Podcast trên Trang chủ, trong kết quả tìm kiếm và những podcast bạn đã lưu trong thư viện của mình.
-settings-show-comments = Hiển thị bình luận
-settings-show-comments-desc = Một tab Nhận xét đang phát, bên cạnh Tiếp theo và Lời bài hát: những gì mọi người nói về bài hát, Top hoặc Mới nhất, cùng với các câu trả lời. Đăng nhập, bạn có thể bình luận, trả lời và thích.
 settings-use-youtubes-restricted-mode = Sử dụng Chế độ hạn chế của YouTube
 settings-use-youtubes-restricted-mode-desc = Nghiêm ngặt hơn: YouTube cũng loại bỏ bất kỳ nội dung nào khác mà nó cho là người lớn, không chỉ những bài hát tục tĩu. Áp dụng cho các trang được tải từ bây giờ trở đi.
 

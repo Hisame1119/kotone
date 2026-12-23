@@ -605,7 +605,6 @@ impl App {
                     }
                 }
             }
-            Resp::CommentsPage { token, page } => super::comments::on_page(&token, page),
             Resp::Related { generation, epoch, shelves } => {
                 self.related.on_page(generation, epoch, self.backend.api().epoch(), shelves);
             }

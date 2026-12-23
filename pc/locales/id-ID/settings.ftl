@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
 settings-show-podcasts = Tampilkan podcast
 settings-show-podcasts-desc = Acara dan episode podcast: filter Podcast akan muncul di Beranda, pada hasil pencarian, serta podcast yang telah Anda simpan di koleksi.
-settings-show-comments = Tampilkan komentar
-settings-show-comments-desc = Tab Komentar di layar Sedang Diputar. Lihat ulasan tentang lagu, urutkan berdasarkan Teratas atau Terbaru, lengkap dengan balasan. Jika sudah masuk, Anda dapat berkomentar, membalas, dan memberikan tanda suka.
 settings-use-youtubes-restricted-mode = Pakai Mode Terbatas YouTube
 settings-use-youtubes-restricted-mode-desc = Lebih ketat: YouTube juga menyaring konten lain yang dianggap dewasa, tidak hanya lagu eksplisit. Berlaku untuk halaman yang dimuat mulai saat ini.
 

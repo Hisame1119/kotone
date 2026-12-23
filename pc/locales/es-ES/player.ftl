@@ -14,7 +14,6 @@ player-pip = Imagen en imagen
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ajustar a la pantalla
 player-fill-video = Llenar la pantalla
-player-comments = Comentarios
 player-related = Relacionado
 player-loading-related = Cargando contenido relacionado…
 player-no-related = No hay contenido relacionado para esta canción

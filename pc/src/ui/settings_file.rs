@@ -24,7 +24,7 @@ pub const KEYS: &[&str] = &[
     "video_fill", "ambient_light", "animated_covers", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "keep_pitch", "reverb_room",
     // Content
-    "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
+    "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "restricted_mode", "content_language", "content_country",
     "hidden_home_sections", "hidden_tracks", "start_page", "youtube_links",
     // Likes and dislikes
     "ratings_player_button", "ratings_list_icons", "ratings_dim_disliked", "ratings_skip_disliked", "ratings_confirm_unlike",
@@ -266,6 +266,15 @@ mod tests {
         let text = r#"{"app":"kotone settings","version":1,"settings":{"sponsorblock":"1","font":"Inter"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "Inter".to_owned())]));
         assert!(!KEYS.contains(&"sponsorblock"));
+    }
+
+    /// A file exported before Comments were removed (#141) still comes in:
+    /// its `comments` key is ignored and the rest is taken.
+    #[test]
+    fn an_older_file_with_comments_still_imports() {
+        let text = r#"{"app":"kotone settings","version":1,"settings":{"comments":"1","font":"Inter"}}"#;
+        assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "Inter".to_owned())]));
+        assert!(!KEYS.contains(&"comments"));
     }
 
     #[test]

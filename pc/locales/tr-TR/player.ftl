@@ -14,7 +14,6 @@ player-pip = Resim içinde resim
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ekrana sığdır
 player-fill-video = Ekranı doldur
-player-comments = Yorumlar
 player-related = İlgili
 player-loading-related = İlgili içerik yükleniyor…
 player-no-related = Bu şarkı için ilgili içerik yok

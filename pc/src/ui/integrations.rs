@@ -498,7 +498,6 @@ impl App {
                     return;
                 }
                 ctx.forget_all_images();
-                super::comments::forget_gifs();
                 // Covered, the frame painted for it is what would show when uncovered, until
                 // that's noticed: the textures go with the next frame drawn instead.
                 if self.occluded {

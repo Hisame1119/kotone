@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Müstehcen şarkıları gizle
 settings-hide-explicit-songs-desc = E işaretli şarkıları listelerin, aramanın, kuyruğun ve otomatik oynatmanın dışında bırakın. Zaten oynayanlar bitiriyor.
 settings-show-podcasts = Podcast'leri göster
 settings-show-podcasts-desc = Podcast şovları ve bölümleri: Ana Sayfa'da, arama sonuçlarında ve kitaplığınıza kaydettiğiniz Podcast'ler filtresi.
-settings-show-comments = Yorumları göster
-settings-show-comments-desc = Şu anda oynatılıyorken Sıradaki ve Şarkı Sözleri'nin yanında bir Yorumlar sekmesi: Cevaplarla birlikte insanların şarkı hakkında söyledikleri (En İyi veya En Yeni). Oturum açtınız, siz de yorum yapabilir, yanıt verebilir ve beğenebilirsiniz.
 settings-use-youtubes-restricted-mode = YouTube'nin Kısıtlı Modunu Kullan
 settings-use-youtubes-restricted-mode-desc = Daha katı: YouTube ayrıca sadece müstehcen şarkıları değil, olgun bulduğu her şeyi dışarıda bırakır. Şu andan itibaren yüklenen sayfalar için geçerlidir.
 

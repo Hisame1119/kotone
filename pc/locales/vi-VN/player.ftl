@@ -14,7 +14,6 @@ player-pip = Hình trong hình
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = Vừa với màn hình
 player-fill-video = Lấp đầy màn hình
-player-comments = Bình luận
 player-related = Liên quan
 player-loading-related = Đang tải nội dung liên quan…
 player-no-related = Không có nội dung liên quan cho bài hát này

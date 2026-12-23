@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Expliciete nummers verbergen
 settings-hide-explicit-songs-desc = Sluit nummers met een E uit van lijsten, zoeken, de wachtrij en automatisch afspelen. Het huidige nummer speelt uit.
 settings-show-podcasts = Podcasts tonen
 settings-show-podcasts-desc = Toont programma’s en afleveringen in zoekresultaten, voegt een podcastfilter toe aan Home en toont opgeslagen podcasts in de bibliotheek.
-settings-show-comments = Reacties tonen
-settings-show-comments-desc = Voegt bij Speelt nu het tabblad Reacties toe, naast Hierna en Songteksten. Lees de beste of nieuwste reacties en antwoorden. Log in om te reageren, te antwoorden en te liken.
 settings-use-youtubes-restricted-mode = Beperkte modus van YouTube gebruiken
 settings-use-youtubes-restricted-mode-desc = YouTube verbergt ook andere inhoud die het ongeschikt vindt voor minderjarigen. Geldt voor pagina’s die je vanaf nu laadt.
 

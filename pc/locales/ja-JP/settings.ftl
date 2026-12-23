@@ -75,8 +75,6 @@ settings-hide-explicit-songs = 露骨な表現を含む曲を非表示
 settings-hide-explicit-songs-desc = E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。
 settings-show-podcasts = ポッドキャストを表示
 settings-show-podcasts-desc = 検索結果に番組とエピソードを表示し、ホームにポッドキャストのフィルタを追加します。保存した番組はライブラリに表示されます。
-settings-show-comments = コメントを表示
-settings-show-comments-desc = 再生中の画面の「次の曲」「歌詞」の横に「コメント」タブを表示します。人気順・新着順でコメントと返信を読めます。ログインすると投稿、返信、高評価もできます。
 settings-use-youtubes-restricted-mode = YouTube の制限付きモードを使う
 settings-use-youtubes-restricted-mode-desc = YouTube が成人向けと判断したその他のコンテンツも非表示にします。これ以降に読み込むページに適用されます。
 

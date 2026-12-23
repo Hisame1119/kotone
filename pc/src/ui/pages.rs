@@ -4963,12 +4963,6 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.playlist_suggestions, tr!("settings-playlist-suggestions"));
         });
         divider(ui);
-        setting_row(ui, tr!("settings-show-comments"), Some(tr!("settings-show-comments-desc")), |ui| {
-            if toggle(ui, &mut app.show_comments, tr!("settings-show-comments")).changed() && !app.show_comments && app.np_tab == super::NpTab::Comments {
-                app.np_tab = super::NpTab::Art;
-            }
-        });
-        divider(ui);
         // Only with hiding on: it's off (and shown off) until then.
         ui.add_enabled_ui(app.hide_explicit, |ui| {
             setting_row(ui, tr!("settings-use-youtubes-restricted-mode"), Some(tr!("settings-use-youtubes-restricted-mode-desc")), |ui| {

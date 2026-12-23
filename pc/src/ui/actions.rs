@@ -1249,7 +1249,7 @@ mod bare_key_tests {
 
     #[test]
     fn now_playing_keeps_its_panel() {
-        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Related, NpTab::Comments, NpTab::Art] {
+        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Related, NpTab::Art] {
             let (open, kept) = now_playing_toggled(false, tab, true);
             assert!(open);
             assert!(kept == tab);
@@ -1533,9 +1533,9 @@ mod lyrics_closing_tab_tests {
     /// closing tab.
     #[test]
     fn pc_side_lyrics_on_keeps_the_closing_tab_until_peek() {
-        use NpTab::{Art, Comments, Lyrics, Related, UpNext};
+        use NpTab::{Art, Lyrics, Related, UpNext};
         // PC-side ON (close reservation): the showing tab is kept.
-        for tab in [UpNext, Related, Comments, Lyrics] {
+        for tab in [UpNext, Related, Lyrics] {
             assert_eq!(lyrics_closing_tab_after_explicit(None, tab, true, true), Some(tab), "{tab:?}");
         }
         // Nothing showing: an earlier closing tab is not cleared either.

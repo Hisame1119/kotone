@@ -75,8 +75,6 @@ settings-hide-explicit-songs = 隐藏露骨歌曲
 settings-hide-explicit-songs-desc = 将标记为 E 的歌曲保留在列表、搜索、队列和自动播放之外。那些已经玩完了。
 settings-show-podcasts = 显示播客
 settings-show-podcasts-desc = 播客节目和剧集：首页、搜索结果以及您保存在媒体库中的播客过滤器。
-settings-show-comments = 显示评论
-settings-show-comments-desc = 正在播放的“评论”选项卡，位于“下一个”和“歌词”旁边：人们对这首歌的评价（热门或最新）以及回复。登录后，您还可以评论、回复和点赞。
 settings-use-youtubes-restricted-mode = 使用YouTube的受限模式
 settings-use-youtubes-restricted-mode-desc = 更严格：YouTube 还忽略了它认为成熟的其他任何内容，而不仅仅是露骨的歌曲。适用于从现在开始加载的页面。
 
