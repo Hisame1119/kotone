@@ -55,7 +55,6 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
-mod recognize;
 mod hook_preview;
 mod undo;
 mod vector;
@@ -1163,10 +1162,6 @@ pub struct App {
     /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
-    /// Recognize song (Shazam): what it's doing or found.
-    recognize: Arc<crate::recognize::Recognizer>,
-    /// It paused our playback to listen; play again once it has.
-    recognizing: recognize::Recognizing,
     /// Alt over a song row: the preview of its hook it's playing.
     hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
@@ -2012,8 +2007,6 @@ impl App {
             cookie_input: String::new(),
             transfer: transfer_handle,
             xfer: Default::default(),
-            recognize: crate::recognize::Recognizer::new(),
-            recognizing: Default::default(),
             hook_preview: Default::default(),
             jam: Default::default(),
             toast: None,
@@ -2858,7 +2851,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
-        // Before anything is timed this frame: toasts and the recognize window expire here.
+        // Before anything is timed this frame: toasts expire here.
         // Low power mode: light animation (off) over the listener's speed.
         theme::set_anim_speed(ctx, if self.low_power_mode { theme::ANIM_OFF } else { self.anim_speed });
         theme::set_rubber_band(ctx, self.rubber_band);
@@ -3102,7 +3095,6 @@ impl eframe::App for App {
             // Woken for it to run out when nothing else draws (hidden, say).
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
-        recognize::tick(self, ctx);
         hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at
@@ -3156,7 +3148,6 @@ impl eframe::App for App {
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
-        recognize::popout(self, &ctx);
         // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
         // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
         // or X11), and would otherwise draw the whole window, background and glass included,
@@ -3731,7 +3722,6 @@ impl eframe::App for App {
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
-        recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.

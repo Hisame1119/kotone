@@ -53,8 +53,6 @@ chmod 644 "$pkg/usr/lib/ytm-rs/deb.txt"
 # builds the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays
 # sound through GStreamer's good plugins, without which sign-in freezes at Google's
 # captcha (#625); libwebkit2gtk-4.1-0 depends on them today, and so does the app.
-# Recognize song records with pulseaudio-utils' parec (no library linked: it's only
-# recommended).
 mkdir -p "$work/debian"
 printf 'Source: ytm-rs\n\nPackage: ytm-rs\nArchitecture: any\n' > "$work/debian/control"
 shlibs=$(cd "$work" && dpkg-shlibdeps -O "$pkg/usr/lib/ytm-rs/ytm-rs" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
@@ -69,7 +67,6 @@ Architecture: $arch
 Maintainer: grapedjuice <82706397+grapedjuice@users.noreply.github.com>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Depends: $depends
-Recommends: pulseaudio-utils
 Section: sound
 Priority: optional
 Homepage: https://github.com/grapedjuice/ytm-rs

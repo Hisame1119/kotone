@@ -26,38 +26,3 @@ cast-refused = elle ne démarre pas la lecture (si elle fait partie d’une pair
 cast-unreachable = elle n’a pas pu joindre cet ordinateur (un pare-feu la bloque peut-être)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Enceinte Chromecast perdue
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = Reconnaître le titre · Expérimental
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = Reconnaître le titre
-recognize-experimental = Expérimental
-recognize-waiting = En attente de son…
-recognize-waiting-line = Lancez le titre dans une autre app
-recognize-listening = Écoute…
-recognize-listening-line = On l’entend, laissez-le jouer
-recognize-identifying = Identification…
-recognize-identifying-line = Demande à Shazam
-recognize-no-match = Aucune correspondance
-recognize-no-match-line = Shazam ne connaît pas celui-ci
-recognize-failed = Reconnaissance impossible
-recognize-unsupported = Cet ordinateur ne peut pas enregistrer ce qu’il lit
-recognize-headset-output = Impossible d’écouter un casque. Passez la sortie son sur les haut-parleurs et réessayez.
-recognize-no-device = Aucune sortie son à écouter
-recognize-nothing-playing = Rien ne joue
-recognize-device-changed = La sortie son a changé. Réessayez.
-recognize-offline = Shazam est injoignable. Vérifiez votre connexion.
-recognize-no-answer = Shazam n’a pas répondu. Réessayez dans un instant.
-recognize-rate-limited = { $secs ->
-    [one] Shazam a besoin d’une pause. Réessayez dans { $secs } seconde.
-   *[other] Shazam a besoin d’une pause. Réessayez dans { $secs } secondes.
-}
-# Buttons on the card.
-recognize-playing = Lecture en cours
-recognize-play = Lire
-recognize-playlist = Ajouter à une playlist
-recognize-cancel = Annuler
-recognize-dismiss = Fermer

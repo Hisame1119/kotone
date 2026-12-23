@@ -397,7 +397,6 @@ impl App {
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
                 crate::tray::Cmd::Prev => self.prev(),
-                crate::tray::Cmd::Recognize => super::recognize::toggle(self),
                 crate::tray::Cmd::Quit => self.quit(ctx),
             }
         }
@@ -482,10 +481,8 @@ impl App {
     /// drawing needs. The pictures' textures and their downloaded copies go, the blur's
     /// textures shrink, then Windows is asked to page out what's left unused. Shown again,
     /// the covers come back from the disk cache. `YTM_TRIM_AFTER=<secs>` changes the wait.
-    /// Not while the song-recognition card is up: it's a window of its own, shown with the
-    /// app's hidden, and its cover would go blank.
     pub(super) fn trim_hidden(&mut self, ctx: &egui::Context) {
-        if !self.window_hidden || self.recognize.phase().is_some() {
+        if !self.window_hidden {
             self.hidden_since = None;
             self.trim = super::Trim::No;
             return;

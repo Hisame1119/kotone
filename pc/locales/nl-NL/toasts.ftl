@@ -26,38 +26,3 @@ cast-refused = het start het afspelen niet (als het in een stereopaar of groep z
 cast-unreachable = het kon deze computer niet bereiken (mogelijk blokkeert een firewall het)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Verbinding met Chromecast-luidspreker verloren
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = Nummer herkennen · Experimenteel
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = Nummer herkennen
-recognize-experimental = Experimenteel
-recognize-waiting = Wachten op geluid…
-recognize-waiting-line = Speel het nummer af in een andere app
-recognize-listening = Luisteren…
-recognize-listening-line = Te horen, laat het doorspelen
-recognize-identifying = Herkennen…
-recognize-identifying-line = Shazam vragen
-recognize-no-match = Geen treffer
-recognize-no-match-line = Shazam kent deze niet
-recognize-failed = Herkennen lukt niet
-recognize-unsupported = Deze computer kan niet opnemen wat hij afspeelt
-recognize-headset-output = Een headset kan niet worden afgeluisterd. Zet de geluidsuitvoer op je speakers en probeer het opnieuw.
-recognize-no-device = Er is geen geluidsuitvoer om naar te luisteren
-recognize-nothing-playing = Er speelt niets
-recognize-device-changed = De geluidsuitvoer is veranderd. Probeer het opnieuw.
-recognize-offline = Shazam niet bereikbaar. Controleer je verbinding.
-recognize-no-answer = Shazam antwoordde niet. Probeer het zo weer.
-recognize-rate-limited = { $secs ->
-    [one] Shazam heeft een pauze nodig. Probeer het over { $secs } seconde opnieuw.
-   *[other] Shazam heeft een pauze nodig. Probeer het over { $secs } seconden opnieuw.
-}
-# Buttons on the card.
-recognize-playing = Speelt nu
-recognize-play = Afspelen
-recognize-playlist = Toevoegen aan afspeellijst
-recognize-cancel = Annuleren
-recognize-dismiss = Sluiten

@@ -107,14 +107,6 @@ ship with the lyrics themselves need no sending.
   no account details go through it. Room data is deleted when the room
   ends. The relay counts rooms and how many people are in each, with no
   names.
-- **Shazam** (`amp.shazam.com`, run by Apple), only when you use
-  **Recognize song** (experimental), receives a fingerprint of up to 12
-  seconds of what your computer is playing (the peaks of its sound, which
-  cannot be played back), with a random ID and a fixed placeholder
-  location, not yours. The recording itself never leaves your computer.
-  What Shazam names is then looked up on YouTube Music in a signed-out
-  search, and opened as a search in the app, which is signed in like any
-  other search you make.
 - **GitHub** (`github.com`, `api.github.com`): update checks are **on by
   default** (you can turn them off in **Settings › About › Updates**), and
   updates are downloaded from GitHub.

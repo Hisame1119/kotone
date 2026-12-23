@@ -23,35 +23,3 @@ cast-refused = 无法开始播放（如果它属于立体声配对或群组，�
 cast-unreachable = 无法连接到此电脑（防火墙可能阻止了连接）
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = 与 Chromecast 扬声器的连接已断开
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = 识别歌曲 · 实验性
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = 识别歌曲
-recognize-experimental = 实验性
-recognize-waiting = 正在等待声音…
-recognize-waiting-line = 在另一个应用里播放这首歌
-recognize-listening = 正在听…
-recognize-listening-line = 听到了，让它继续放
-recognize-identifying = 正在识别…
-recognize-identifying-line = 正在询问 Shazam
-recognize-no-match = 没有匹配
-recognize-no-match-line = Shazam 不认识这首
-recognize-failed = 无法识别
-recognize-unsupported = 这台电脑录不了自己正在播放的声音
-recognize-headset-output = 听不了耳机。把声音输出改到扬声器后再试一次。
-recognize-no-device = 没有可听的声音输出
-recognize-nothing-playing = 没有在播放
-recognize-device-changed = 声音输出变了。再试一次。
-recognize-offline = 连不上 Shazam。请检查网络。
-recognize-no-answer = Shazam 没有回应。过一会儿再试。
-recognize-rate-limited = Shazam 需要歇一会儿。请在 { $secs } 秒后再试。
-# Buttons on the card.
-recognize-playing = 正在播放
-recognize-play = 播放
-recognize-playlist = 添加到播放列表
-recognize-cancel = 取消
-recognize-dismiss = 关闭
