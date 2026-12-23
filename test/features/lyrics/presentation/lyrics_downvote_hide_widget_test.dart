@@ -789,6 +789,56 @@ void main() {
           );
         },
       );
+
+      testWidgets(
+        'transitions to no-lyrics fallback instead of leaving hidden lyrics on screen when replacement fetch throws',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({});
+          var throwOnRefetch = false;
+          final container = await mountPlayer(
+            tester,
+            providers: [
+              _FakeProvider(
+                type: LyricsProviderType.lrclib,
+                displayName: 'LRCLIB',
+                onFetch: (q, _) async {
+                  if (throwOnRefetch) {
+                    throw StateError('Simulated provider crash');
+                  }
+                  return _doc(
+                    videoId: q.videoId,
+                    source: LyricsProviderType.lrclib,
+                    lineText: 'Initial LRCLIB lyrics',
+                  );
+                },
+              ),
+            ],
+          );
+          await playAndOpenLyrics(tester, container, track1);
+          expect(find.byType(LyricsView), findsOneWidget);
+
+          // Make subsequent fallback fetch throw after hide is persisted.
+          throwOnRefetch = true;
+          await tester.tap(find.byKey(const Key('lyrics_vote_down_btn')));
+          await _pumpFrames(tester, count: 4);
+          await tester.tap(find.byKey(const Key('lyrics_vote_up_btn')));
+          await _pumpFrames(tester, count: 12);
+
+          // Old hidden lyrics must NOT stay on screen; transitions cleanly to no-lyrics state.
+          expect(find.byType(LyricsView), findsNothing);
+          expect(
+            find.byKey(const Key('lyrics_unison_request_btn')),
+            findsOneWidget,
+          );
+          expect(find.text('この歌詞を非表示にしました。今後は表示されません'), findsOneWidget);
+
+          // Undo restores the lyrics once the provider recovers.
+          throwOnRefetch = false;
+          await tester.tap(find.text('元に戻す'));
+          await _pumpFrames(tester, count: 12);
+          expect(find.byType(LyricsView), findsOneWidget);
+        },
+      );
     },
   );
 

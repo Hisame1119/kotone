@@ -1820,6 +1820,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  LyricsFetchOutcome _emptyLyricsOutcome(LyricsQuery query) {
+    return LyricsFetchOutcome(
+      document: LyricsDocument(
+        videoId: query.videoId,
+        title: query.title,
+        artist: query.artist,
+        album: query.album,
+        syncLevel: LyricsSyncLevel.none,
+        lines: const [],
+        source: LyricsProviderType.ytmOfficial,
+      ),
+      attemptedProviders: const [],
+    );
+  }
+
   /// Hides the downvoted Unison submission and switches immediately to the
   /// next non-hidden Unison variant, or falls back to automatic selection.
   Future<LyricsHideSwitchResult> switchAfterUnisonDownvote({
@@ -1917,12 +1932,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
         hasLyrics: hasLyrics,
       );
     } catch (_) {
-      if (ref.mounted &&
-          generation == _playbackGeneration &&
-          loadSeq == _lyricsLoadSeq) {
-        state = state.copyWith(isLoadingLyrics: false);
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
       }
-      return LyricsHideSwitchResult(hiddenEntry: entry);
+      final noLyrics = _emptyLyricsOutcome(query);
+      _rawLyricsOutcome = noLyrics;
+      state = state.copyWith(lyricsOutcome: noLyrics, isLoadingLyrics: false);
+      return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: false);
     }
   }
 
@@ -1991,12 +2009,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: hasLyrics);
     } catch (_) {
-      if (ref.mounted &&
-          generation == _playbackGeneration &&
-          loadSeq == _lyricsLoadSeq) {
-        state = state.copyWith(isLoadingLyrics: false);
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
       }
-      return LyricsHideSwitchResult(hiddenEntry: entry);
+      final noLyrics = _emptyLyricsOutcome(query);
+      _rawLyricsOutcome = noLyrics;
+      state = state.copyWith(lyricsOutcome: noLyrics, isLoadingLyrics: false);
+      return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: false);
     }
   }
 

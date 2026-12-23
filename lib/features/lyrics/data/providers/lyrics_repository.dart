@@ -287,11 +287,15 @@ class LyricsRepository {
     if (unisonProvider == null) return null;
 
     final baseKey = query.storageKey;
+    final epochAtStart = _effectiveEpoch(baseKey);
     final variants = await unisonProvider.fetchVariants(
       query,
       cancelToken: cancelToken,
     );
-    if (cancelToken?.isCancelled == true) return null;
+    if (cancelToken?.isCancelled == true ||
+        _effectiveEpoch(baseKey) != epochAtStart) {
+      return null;
+    }
 
     final hiddenIds = await _hiddenUnisonIdsFor(baseKey);
     LyricsDocument? selected;
@@ -311,8 +315,12 @@ class LyricsRepository {
       attemptedProviders: [unisonProvider.displayName],
     );
 
-    // Re-check right before writing cache in case the variant was hidden concurrently.
-    if (cancelToken?.isCancelled == true || await _isHiddenDocument(selected)) {
+    // Re-check hidden state and key epoch right before writing cache so a
+    // concurrent hide/invalidation cannot be overwritten by a stale variant.
+    final isNowHidden = await _isHiddenDocument(selected);
+    if (cancelToken?.isCancelled == true ||
+        isNowHidden ||
+        _effectiveEpoch(baseKey) != epochAtStart) {
       return null;
     }
     _bumpKeyEpoch(baseKey);

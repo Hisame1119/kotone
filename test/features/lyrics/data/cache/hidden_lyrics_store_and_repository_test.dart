@@ -551,6 +551,50 @@ void main() {
         expect(fallback.document.source, LyricsProviderType.lrclib);
         expect(fallback.document.lines.first.text, 'LRCLIB fallback');
       });
+
+      test(
+        'fetchNextUnisonVariant aborts cache write when invalidated mid-flight',
+        () async {
+          SharedPreferences.setMockInitialValues({});
+          final hiddenStore = HiddenLyricsStore();
+          final cacheStore = LyricsCacheStore();
+          final variantsGate = Completer<void>();
+
+          final adapter = _StubHttpAdapter((options) async {
+            if (options.uri.path == '/lyrics/variants/vid_148') {
+              await variantsGate.future;
+              return _jsonResponse({
+                'success': true,
+                'data': [
+                  {
+                    'id': 102,
+                    'lyrics': '[00:01.00] Second Unison',
+                    'format': 'lrc',
+                    'syncType': 'linesync',
+                    'submitter': {'displayName': 'CuratorTwo', 'keyId': 'k2'},
+                  },
+                ],
+              });
+            }
+            return _jsonResponse({'success': false}, statusCode: 404);
+          });
+
+          final dio = Dio()..httpClientAdapter = adapter;
+          final repo = LyricsRepository(
+            persistentCache: cacheStore,
+            hiddenStore: hiddenStore,
+            providers: [UnisonLyricsProvider(dio: dio)],
+          );
+
+          final inFlight = repo.fetchNextUnisonVariant(query);
+          await repo.invalidateCacheForKey(query.storageKey);
+          variantsGate.complete();
+
+          final result = await inFlight;
+          expect(result, isNull);
+          expect(await cacheStore.load(query.storageKey), isNull);
+        },
+      );
     },
   );
 }
