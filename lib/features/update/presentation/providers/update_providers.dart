@@ -8,7 +8,7 @@ import '../../data/update_channel_store.dart';
 import '../../data/update_checker.dart';
 import '../../domain/update_models.dart';
 
-/// 受け取り方の選択と認証情報の保存先。
+/// 受け取り方の選択の保存先と旧版の認証情報の後始末。
 final updateChannelStoreProvider = Provider<UpdateChannelStore>((ref) {
   return UpdateChannelStore();
 });

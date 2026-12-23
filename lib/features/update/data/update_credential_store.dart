@@ -1,20 +1,15 @@
-import '../domain/update_models.dart';
 import 'update_credential_store_stub.dart'
     if (dart.library.js_interop) 'update_credential_store_web.dart'
     if (dart.library.io) 'update_credential_store_io.dart';
 
-/// 早めの受け取り方で使う認証情報の永続化先。
+/// 旧版で保存された早期版の認証情報の後始末。
 ///
-/// ネイティブでは secure storage（Keychain / Keystore 系）に保存する。
-/// Web 版はアップデート確認自体が対象外のため保存しない。
-abstract interface class UpdateCredentialStore {
-  Future<UpdateCredential?> load();
-
-  Future<void> save(UpdateCredential credential);
-
-  Future<void> clear();
+/// 早期版のパスワードは廃止済みで、新たに保存することはない。
+/// 旧版が secure storage に残した認証情報を削除するためだけに残す。
+abstract interface class LegacyCredentialCleaner {
+  Future<void> clearLegacyCredential();
 }
 
-/// 実行環境に適した [UpdateCredentialStore] を生成する。
-UpdateCredentialStore createUpdateCredentialStore() =>
-    createPlatformUpdateCredentialStore();
+/// 実行環境に適した [LegacyCredentialCleaner] を生成する。
+LegacyCredentialCleaner createLegacyCredentialCleaner() =>
+    createPlatformLegacyCredentialCleaner();

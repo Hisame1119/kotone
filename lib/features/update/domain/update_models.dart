@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// アップデートの受け取り方。
 ///
 /// 設定画面のラベルでは中立な表現（通常 / 早めに受け取る）だけを使い、
@@ -10,7 +8,7 @@ enum UpdateChannel {
   /// 通常の受け取り方。初期値。
   standard,
 
-  /// 認証情報を入力した場合だけ使う、早めの受け取り方。
+  /// 開発中ビルドを早めに受け取る受け取り方（認証情報は不要）。
   early,
 }
 
@@ -101,35 +99,6 @@ String displayVersionForBuildChannel(String version, BuildChannel channel) {
     return version;
   }
   return '$version-nightly';
-}
-
-/// 早めの受け取り方で使う認証情報。
-///
-/// 永続化は secure storage 側で行い、通信ではリクエスト単位の
-/// Authorization ヘッダーとしてだけ送る。共有クライアントの
-/// 既定ヘッダーには載せない。
-class UpdateCredential {
-  const UpdateCredential({required this.username, required this.password});
-
-  final String username;
-  final String password;
-
-  bool get isValid => username.isNotEmpty && password.isNotEmpty;
-
-  /// Basic 認証の Authorization ヘッダー値。
-  String get authorizationHeader =>
-      'Basic ${base64Encode(utf8.encode('$username:$password'))}';
-
-  Map<String, String> toJson() => {'username': username, 'password': password};
-
-  static UpdateCredential? tryParse(Object? json) {
-    if (json is! Map) return null;
-    final username = json['username'];
-    final password = json['password'];
-    if (username is! String || password is! String) return null;
-    final credential = UpdateCredential(username: username, password: password);
-    return credential.isValid ? credential : null;
-  }
 }
 
 /// 1 言語分のリリースノート項目（新機能・改善・修正）。

@@ -1,22 +1,9 @@
-import '../domain/update_models.dart';
 import 'update_credential_store.dart';
 
-class _InMemoryUpdateCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? _cached;
-
+class _NoopLegacyCredentialCleaner implements LegacyCredentialCleaner {
   @override
-  Future<UpdateCredential?> load() async => _cached;
-
-  @override
-  Future<void> save(UpdateCredential credential) async {
-    _cached = credential;
-  }
-
-  @override
-  Future<void> clear() async {
-    _cached = null;
-  }
+  Future<void> clearLegacyCredential() async {}
 }
 
-UpdateCredentialStore createPlatformUpdateCredentialStore() =>
-    _InMemoryUpdateCredentialStore();
+LegacyCredentialCleaner createPlatformLegacyCredentialCleaner() =>
+    _NoopLegacyCredentialCleaner();

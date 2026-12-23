@@ -3,25 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
-import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
-
-class _FakeCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? credential;
-
-  @override
-  Future<UpdateCredential?> load() async => credential;
-
-  @override
-  Future<void> save(UpdateCredential value) async {
-    credential = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    credential = null;
-  }
-}
 
 void main() {
   group('LatestVersion.tryParse', () {
@@ -118,7 +100,7 @@ void main() {
 
   group('UpdateChecker', () {
     UpdateChecker checkerReturning(LatestVersion? latest) {
-      return UpdateChecker(dio: Dio(), fetcher: (_, _) async => latest);
+      return UpdateChecker(dio: Dio(), fetcher: (_) async => latest);
     }
 
     const latest39 = LatestVersion(
@@ -144,7 +126,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final checker = UpdateChecker(
         dio: Dio(),
-        fetcher: (_, _) async => throw Exception('offline'),
+        fetcher: (_) async => throw Exception('offline'),
       );
       final result = await checker.check(currentBuildNumber: 38);
       expect(result, isNull);
@@ -172,16 +154,7 @@ void main() {
         updateChannelKey: UpdateChannel.early.name,
         stableBuildKey: 37,
       });
-      final credentialStore = _FakeCredentialStore()
-        ..credential = const UpdateCredential(
-          username: 'user',
-          password: 'pass',
-        );
-      final checker = UpdateChecker(
-        dio: Dio(),
-        fetcher: (_, _) async => latest39,
-        channelStore: UpdateChannelStore(credentialStore: credentialStore),
-      );
+      final checker = UpdateChecker(dio: Dio(), fetcher: (_) async => latest39);
       final result = await checker.check(currentBuildNumber: 38);
       expect(result?.channel, UpdateChannel.early);
       final prefs = await SharedPreferences.getInstance();
@@ -212,7 +185,7 @@ void main() {
 
   group('consumeUpdateReport', () {
     UpdateChecker checker() =>
-        UpdateChecker(dio: Dio(), fetcher: (_, _) async => null);
+        UpdateChecker(dio: Dio(), fetcher: (_) async => null);
 
     test('初回インストールでは出さず、現在ビルドを記録する', () async {
       SharedPreferences.setMockInitialValues({});

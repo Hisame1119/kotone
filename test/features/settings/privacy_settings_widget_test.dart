@@ -6,23 +6,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
-import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 
-class _FakeCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? credential;
+class _FakeLegacyCredentialCleaner implements LegacyCredentialCleaner {
+  int clearCount = 0;
+  bool fail = false;
 
   @override
-  Future<UpdateCredential?> load() async => credential;
-
-  @override
-  Future<void> save(UpdateCredential value) async {
-    credential = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    credential = null;
+  Future<void> clearLegacyCredential() async {
+    clearCount++;
+    if (fail) throw Exception('cleanup failed');
   }
 }
 
@@ -39,7 +32,9 @@ Widget _harness(Widget child) {
         ),
       ),
       updateChannelStoreProvider.overrideWith(
-        (ref) => UpdateChannelStore(credentialStore: _FakeCredentialStore()),
+        (ref) => UpdateChannelStore(
+          legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
+        ),
       ),
     ],
     child: MaterialApp(home: Scaffold(body: child)),

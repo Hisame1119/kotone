@@ -248,11 +248,7 @@
   "settingsUpdateStandard": "通常",
   "settingsUpdateEarly": "早めに受け取る",
   "settingsUpdateFooterStandard": "新しいバージョンが公開されたときに通知します。",
-  "settingsUpdateFooterEarly": "案内された認証情報を入力すると、新しいバージョンを早めに受け取れます。認証できない場合は通常の受け取り方で確認します。",
-  "settingsUpdateUsername": "ユーザー名",
-  "settingsUpdatePassword": "パスワード",
-  "settingsUpdatePasswordSaved": "保存済み",
-  "settingsUpdateClearCredential": "認証情報を削除",
+  "settingsUpdateFooterEarly": "安定版より前に開発中のビルドを受け取ります。不具合やデータの不整合が起こる可能性があります。",
   "settingsLicensesSection": "ライセンス・帰属表示",
   "settingsLicensesFooter": "最優先歌詞プロバイダとして利用する Unison には Unison Community License が適用されます（個人利用・非営利・OSS 限定）。歌詞表示画面の末尾に Unison および投稿キュレーターのクレジットを表示しています。",
   "settingsLicenseMit": "Kotone は MIT License の下で開発されているオープンソース・クライアントです。",
@@ -886,10 +882,6 @@
     },
     "description": "Unison IDインポート失敗通知。{error}は技術的詳細"
   },
-  "settingsUpdateMissingCredentials": "ユーザー名とパスワードを入力してください",
-  "settingsUpdateSaved": "保存しました",
-  "settingsUpdateSaveFailed": "保存できませんでした",
-  "settingsUpdateDeleted": "削除しました",
   "lyricsProviderDescUnison": "単語同期対応・BetterLyrics コミュニティ",
   "lyricsProviderDescBetterLyrics": "Apple / Musixmatch / Spotify 由来の TTML（共用サーバー）",
   "lyricsProviderDescAmll": "有志が手で付けた単語同期（CC0・収録は少なめ）",
@@ -2699,7 +2691,7 @@
   "@privacyUpdateTitle": {
     "description": "プライバシー説明の章見出し（更新チェック）"
   },
-  "privacyUpdateBody": "起動時に kotone.hisameria.com の version.json を取得して新しいバージョンがないか確認します。現在のバージョンは送りません。早期版チャンネルでは、設定した認証情報を付けて取得します。 この確認は既定でオンになっており、オフにする設定はありません。",
+  "privacyUpdateBody": "起動時に kotone.hisameria.com の version.json を取得して新しいバージョンがないか確認します。現在のバージョンは送りません。この確認は既定でオンになっており、オフにする設定はありません。",
   "@privacyUpdateBody": {
     "description": "プライバシー説明の本文（起動時のversion.json取得）"
   },

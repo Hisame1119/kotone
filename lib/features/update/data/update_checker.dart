@@ -10,7 +10,7 @@ import 'update_channel_store.dart';
 /// 最新版情報の取得先（通常）。iOS / Android 共通。
 const String latestVersionUrl = 'https://kotone.hisameria.com/version.json';
 
-/// 最新版情報の取得先（早めに受け取る場合）。認証が必要。
+/// 最新版情報の取得先（早めに受け取る場合）。認証は不要。
 const String earlyLatestVersionUrl =
     'https://kotone.hisameria.com/early/version.json';
 
@@ -66,10 +66,10 @@ String downloadPageUrlFor(UpdateChannel channel) =>
 /// `version.json` の取得処理。テストでは差し替える。
 ///
 /// 認証失敗（401 / 403）は例外として投げ、呼び出し側で通常の
-/// 判定へ戻す。それ以外の取得失敗も例外でよい。
+/// 判定へ戻す（移行期に配布側がまだ認証必須の場合の防御）。
+/// それ以外の取得失敗も例外でよい。
 typedef LatestVersionFetcher = Future<LatestVersion?> Function(
   UpdateChannel channel,
-  UpdateCredential? credential,
 );
 
 /// `changelog.json` の取得処理。テストでは差し替える。
@@ -78,7 +78,7 @@ typedef ChangelogFetcher = Future<ChangelogFeed?> Function();
 /// 起動時のアップデート確認。
 ///
 /// 取得失敗・不正な応答はすべて null として扱い、呼び出し側は沈黙する。
-/// 早めの受け取り方で認証に失敗した場合（認証情報なし・401・403）は、
+/// 早めの受け取り方で認証失敗（401・403）になった場合は、
 /// 通常の受け取り方で判定し直す。
 class UpdateChecker {
   UpdateChecker({
@@ -86,9 +86,7 @@ class UpdateChecker {
     LatestVersionFetcher? fetcher,
     ChangelogFetcher? changelogFetcher,
     UpdateChannelStore? channelStore,
-  }) : _fetcher =
-           fetcher ??
-           ((channel, credential) => _fetch(dio, channel, credential)),
+  }) : _fetcher = fetcher ?? ((channel) => _fetch(dio, channel)),
        _changelogFetcher = changelogFetcher ?? (() => _fetchChangelog(dio)),
        _channelStore = channelStore ?? UpdateChannelStore();
 
@@ -132,7 +130,7 @@ class UpdateChecker {
   /// 取得できなければ null（判定は不明＝通常表記に倒す）。
   Future<int?> fetchStableBuildNumber() async {
     try {
-      final latest = await _fetcher(UpdateChannel.standard, null);
+      final latest = await _fetcher(UpdateChannel.standard);
       if (latest == null) return null;
       await _cacheStableBuildNumber(latest.buildNumber);
       return latest.buildNumber;
@@ -158,11 +156,7 @@ class UpdateChecker {
     } catch (_) {}
   }
 
-  static Future<LatestVersion?> _fetch(
-    Dio dio,
-    UpdateChannel channel,
-    UpdateCredential? credential,
-  ) async {
+  static Future<LatestVersion?> _fetch(Dio dio, UpdateChannel channel) async {
     final response = await dio.get<Object?>(
       latestVersionUrlFor(channel),
       options: Options(
@@ -170,11 +164,6 @@ class UpdateChecker {
         connectTimeout: const Duration(seconds: 5),
         sendTimeout: const Duration(seconds: 5),
         receiveTimeout: const Duration(seconds: 5),
-        // 認証ヘッダーはこのリクエストにだけ載せる。共有クライアントの
-        // 既定ヘッダーには入れないため、他の通信へは漏れない。
-        headers: credential == null
-            ? null
-            : {'Authorization': credential.authorizationHeader},
       ),
     );
     // 配布サイトが JSON 以外の Content-Type で返すと Dio は文字列のまま
@@ -199,27 +188,24 @@ class UpdateChecker {
   /// 通知すべき最新版があれば返す。なければ null。
   /// 取得失敗（オフライン・503 等）も null として扱う。
   Future<LatestVersion?> check({required int currentBuildNumber}) async {
+    // 旧版が保存した認証情報の後始末。受け取り方によらず毎回試行するが、
+    // 更新確認は待たせない。失敗しても次回起動で再試行する。
+    unawaited(_channelStore.clearLegacyCredential());
     var channel = await _channelStore.loadChannel();
     LatestVersion? latest;
     try {
       if (channel == UpdateChannel.early) {
-        final credential = await _channelStore.loadCredential();
-        if (credential == null) {
-          // 認証情報がなければ早めの判定はできないため通常へ戻す。
+        try {
+          latest = await _fetcher(channel);
+        } catch (error) {
+          if (!_isAuthFailure(error)) rethrow;
+          // 配布側がまだ認証必須な移行期は通常の判定へ戻す。
+          // 記録キーも通常側を使う。
           channel = UpdateChannel.standard;
-          latest = await _fetcher(channel, null);
-        } else {
-          try {
-            latest = await _fetcher(channel, credential);
-          } catch (error) {
-            if (!_isAuthFailure(error)) rethrow;
-            // 認証失敗時は通常の判定へ戻す。記録キーも通常側を使う。
-            channel = UpdateChannel.standard;
-            latest = await _fetcher(channel, null);
-          }
+          latest = await _fetcher(channel);
         }
       } else {
-        latest = await _fetcher(channel, null);
+        latest = await _fetcher(channel);
       }
     } catch (_) {
       return null;

@@ -2252,7 +2252,7 @@ void main() {
             updateCheckerProvider.overrideWith(
               (ref) => UpdateChecker(
                 dio: Dio(),
-                fetcher: (_, _) async => const LatestVersion(
+                fetcher: (_) async => const LatestVersion(
                   version: '0.2.2',
                   buildNumber: 39,
                   commitTitle: 'feat: next',
@@ -2328,7 +2328,7 @@ void main() {
             updateCheckerProvider.overrideWith(
               (ref) => UpdateChecker(
                 dio: Dio(),
-                fetcher: (_, _) async => null,
+                fetcher: (_) async => null,
                 changelogFetcher: () async => feed,
               ),
             ),

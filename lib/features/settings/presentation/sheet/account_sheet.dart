@@ -2653,98 +2653,15 @@ class _FeedbackInternalSettingsState
   }
 }
 
-/// アップデートの受け取り方の切替と認証情報の入力。
+/// アップデートの受け取り方の切替。
 ///
-/// 表示ラベルは中立なものだけを使う。認証情報は secure storage に
-/// 保存し、ここでは保存済みかどうかとユーザー名だけを表示する。
-class _UpdateChannelSettings extends ConsumerStatefulWidget {
+/// 早めの受け取り方に認証情報は不要で、切替だけで開発中ビルドの
+/// 通知を受け取る。注意書きはフッターで常時示す。
+class _UpdateChannelSettings extends ConsumerWidget {
   const _UpdateChannelSettings();
 
   @override
-  ConsumerState<_UpdateChannelSettings> createState() =>
-      _UpdateChannelSettingsState();
-}
-
-class _UpdateChannelSettingsState
-    extends ConsumerState<_UpdateChannelSettings> {
-  final TextEditingController _usernameController = TextEditingController();
-  final TextEditingController _passwordController = TextEditingController();
-  bool _hasSavedCredential = false;
-  bool _saving = false;
-  String? _message;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadCredential());
-  }
-
-  @override
-  void dispose() {
-    _usernameController.dispose();
-    _passwordController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadCredential() async {
-    final credential = await ref
-        .read(updateChannelStoreProvider)
-        .loadCredential();
-    if (!mounted || credential == null) return;
-    setState(() {
-      _hasSavedCredential = true;
-      if (_usernameController.text.isEmpty) {
-        _usernameController.text = credential.username;
-      }
-    });
-  }
-
-  Future<void> _saveCredential() async {
-    final l10n = context.l10n;
-    final credential = UpdateCredential(
-      username: _usernameController.text.trim(),
-      password: _passwordController.text,
-    );
-    if (!credential.isValid) {
-      setState(() => _message = l10n.settingsUpdateMissingCredentials);
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _message = null;
-    });
-    try {
-      await ref.read(updateChannelStoreProvider).saveCredential(credential);
-      if (!mounted) return;
-      setState(() {
-        _hasSavedCredential = true;
-        _passwordController.clear();
-        _message = l10n.settingsUpdateSaved;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _message = l10n.settingsUpdateSaveFailed);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _clearCredential() async {
-    final l10n = context.l10n;
-    try {
-      await ref.read(updateChannelStoreProvider).clearCredential();
-    } catch (_) {}
-    if (!mounted) return;
-    setState(() {
-      _hasSavedCredential = false;
-      _usernameController.clear();
-      _passwordController.clear();
-      _message = l10n.settingsUpdateDeleted;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final channel = ref.watch(updateChannelProvider);
     final isEarly = channel == UpdateChannel.early;
     final l10n = context.l10n;
@@ -2773,71 +2690,6 @@ class _UpdateChannelSettingsState
           onSelected: (value) =>
               ref.read(updateChannelProvider.notifier).setChannel(value),
         ),
-        if (isEarly)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  key: const Key('update_credential_username_field'),
-                  controller: _usernameController,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: l10n.settingsUpdateUsername,
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('update_credential_password_field'),
-                  controller: _passwordController,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: l10n.settingsUpdatePassword,
-                    hintText: _hasSavedCredential
-                        ? l10n.settingsUpdatePasswordSaved
-                        : null,
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    FilledButton(
-                      key: const Key('update_credential_save_btn'),
-                      onPressed: _saving
-                          ? null
-                          : () => unawaited(_saveCredential()),
-                      child: Text(l10n.commonSave),
-                    ),
-                    if (_hasSavedCredential) ...[
-                      const SizedBox(width: 8),
-                      TextButton(
-                        key: const Key('update_credential_clear_btn'),
-                        onPressed: () => unawaited(_clearCredential()),
-                        child: Text(l10n.settingsUpdateClearCredential),
-                      ),
-                    ],
-                  ],
-                ),
-                if (_message != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _message!,
-                    key: const Key('update_credential_message'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.kotoneTheme.fg(0.60),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
       ],
     );
   }
