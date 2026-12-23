@@ -689,10 +689,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Save credentials through the real vault (OS store on Windows, fallback elsewhere)
-        // and also leave fallback `.secret` / `.secret.tmp` and queue JSON files behind.
+        // Save credentials through the real vault (OS store on Windows, fallback elsewhere),
+        // then explicitly leave fallback `.secret` / `.secret.tmp` and queue JSON files behind
+        // so both the OS store and file-fallback deletion paths are exercised on every platform.
         crate::vault::set("lastfm", &dir, b"user\nsecret_session").unwrap();
         crate::vault::set("listenbrainz", &dir, b"user\nsecret_token").unwrap();
+        let lastfm_secret = crate::vault::fallback_path("lastfm", &dir);
+        let lastfm_tmp = lastfm_secret.with_extension("secret.tmp");
+        let lb_secret = crate::vault::fallback_path("listenbrainz", &dir);
+        let lb_tmp = lb_secret.with_extension("secret.tmp");
+        for path in [&lastfm_secret, &lastfm_tmp, &lb_secret, &lb_tmp] {
+            std::fs::write(path, b"leftover").unwrap();
+            assert!(path.exists());
+        }
         let lastfm_q = dir.join("lastfm_queue.json");
         let lb_q = dir.join("listenbrainz_queue.json");
         std::fs::write(&lastfm_q, b"[]").unwrap();
@@ -702,8 +711,9 @@ mod tests {
 
         assert!(crate::vault::get("lastfm", &dir).is_none());
         assert!(crate::vault::get("listenbrainz", &dir).is_none());
-        assert!(!lastfm_q.exists());
-        assert!(!lb_q.exists());
+        for path in [&lastfm_secret, &lastfm_tmp, &lb_secret, &lb_tmp, &lastfm_q, &lb_q] {
+            assert!(!path.exists(), "expected {} to be deleted", path.display());
+        }
 
         // Running again when nothing is left is a harmless no-op.
         super::purge_removed_scrobble_data(&dir);
