@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,116 +40,155 @@ class LyricsCacheStore {
   final Future<SharedPreferences> _prefsFuture;
   final int maxEntries;
 
-  Future<LyricsCachedRecord?> load(String cacheKey, {DateTime? now}) async {
+  Future<void> _serialChain = Future<void>.value();
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _serialChain = _serialChain
+        .then((_) async {
+          try {
+            final result = await action();
+            completer.complete(result);
+          } catch (error, stackTrace) {
+            completer.completeError(error, stackTrace);
+          }
+        })
+        .catchError((_) {});
+    return completer.future;
+  }
+
+  Future<LyricsCachedRecord?> load(String cacheKey, {DateTime? now}) {
     final normalized = cacheKey.trim();
     if (normalized.isEmpty) {
-      return null;
+      return Future<LyricsCachedRecord?>.value(null);
     }
-    try {
-      final prefs = await _prefsFuture;
-      final raw = prefs.getString('$_docPrefix$normalized');
-      if (raw == null || raw.isEmpty) {
-        return null;
-      }
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        await _removeKey(prefs, normalized);
-        return null;
-      }
-      final map = Map<String, dynamic>.from(decoded);
-      final expiresAt = DateTime.tryParse(map['expiresAt'] as String? ?? '');
-      final rawDoc = map['document'];
-      if (expiresAt == null || rawDoc is! Map) {
-        await _removeKey(prefs, normalized);
-        return null;
-      }
+    return _enqueue(() async {
+      try {
+        final prefs = await _prefsFuture;
+        final raw = prefs.getString('$_docPrefix$normalized');
+        if (raw == null || raw.isEmpty) {
+          return null;
+        }
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) {
+          await _removeKey(prefs, normalized);
+          return null;
+        }
+        final map = Map<String, dynamic>.from(decoded);
+        final expiresAt = DateTime.tryParse(map['expiresAt'] as String? ?? '');
+        final rawDoc = map['document'];
+        if (expiresAt == null || rawDoc is! Map) {
+          await _removeKey(prefs, normalized);
+          return null;
+        }
 
-      final checkNow = now ?? DateTime.now();
-      if (!checkNow.isBefore(expiresAt)) {
-        await _removeKey(prefs, normalized);
+        final checkNow = now ?? DateTime.now();
+        if (!checkNow.isBefore(expiresAt)) {
+          await _removeKey(prefs, normalized);
+          return null;
+        }
+
+        final doc = LyricsDocument.fromJson(Map<String, dynamic>.from(rawDoc));
+        final rawAttempted = map['attemptedProviders'];
+        final attempted = rawAttempted is List
+            ? [
+                for (final p in rawAttempted)
+                  if (p is String) p,
+              ]
+            : const <String>[];
+
+        await _touchLruIndex(prefs, normalized);
+        return LyricsCachedRecord(
+          outcome: LyricsFetchOutcome(
+            document: doc,
+            attemptedProviders: List.unmodifiable(attempted),
+            fromCache: true,
+          ),
+          expiresAt: expiresAt,
+          providerSetVersion: (map['providerSetVersion'] as num?)?.toInt() ?? 1,
+        );
+      } catch (_) {
         return null;
       }
-
-      final doc = LyricsDocument.fromJson(Map<String, dynamic>.from(rawDoc));
-      final rawAttempted = map['attemptedProviders'];
-      final attempted = rawAttempted is List
-          ? [
-              for (final p in rawAttempted)
-                if (p is String) p,
-            ]
-          : const <String>[];
-
-      await _touchLruIndex(prefs, normalized);
-      return LyricsCachedRecord(
-        outcome: LyricsFetchOutcome(
-          document: doc,
-          attemptedProviders: List.unmodifiable(attempted),
-          fromCache: true,
-        ),
-        expiresAt: expiresAt,
-        providerSetVersion: (map['providerSetVersion'] as num?)?.toInt() ?? 1,
-      );
-    } catch (_) {
-      return null;
-    }
+    });
   }
 
   Future<void> save(
     String cacheKey,
     LyricsFetchOutcome outcome,
     DateTime expiresAt,
-  ) async {
+  ) {
     final normalized = cacheKey.trim();
     if (normalized.isEmpty) {
-      return;
+      return Future<void>.value();
     }
-    try {
-      final prefs = await _prefsFuture;
-      final payload = jsonEncode({
-        'expiresAt': expiresAt.toUtc().toIso8601String(),
-        'providerSetVersion': currentProviderSetVersion,
-        'attemptedProviders': outcome.attemptedProviders,
-        'document': outcome.document.toJson(),
-      });
-      await prefs.setString('$_docPrefix$normalized', payload);
+    return _enqueue(() async {
+      try {
+        final prefs = await _prefsFuture;
+        final payload = jsonEncode({
+          'expiresAt': expiresAt.toUtc().toIso8601String(),
+          'providerSetVersion': currentProviderSetVersion,
+          'attemptedProviders': outcome.attemptedProviders,
+          'document': outcome.document.toJson(),
+        });
+        await prefs.setString('$_docPrefix$normalized', payload);
 
-      final index = List<String>.from(prefs.getStringList(_indexKey) ?? []);
-      index.remove(normalized);
-      index.add(normalized);
+        final index = List<String>.from(prefs.getStringList(_indexKey) ?? []);
+        index.remove(normalized);
+        index.add(normalized);
 
-      while (index.length > maxEntries) {
-        final oldest = index.removeAt(0);
-        await prefs.remove('$_docPrefix$oldest');
-      }
-      await prefs.setStringList(_indexKey, index);
-    } catch (_) {}
+        while (index.length > maxEntries) {
+          final oldest = index.removeAt(0);
+          await prefs.remove('$_docPrefix$oldest');
+        }
+        await prefs.setStringList(_indexKey, index);
+      } catch (_) {}
+    });
   }
 
-  Future<int> count() async {
-    try {
-      final prefs = await _prefsFuture;
-      return (prefs.getStringList(_indexKey) ?? const <String>[]).length;
-    } catch (_) {
-      return 0;
+  /// Removes a single cached entry and updates the LRU index.
+  Future<void> remove(String cacheKey) {
+    final normalized = cacheKey.trim();
+    if (normalized.isEmpty) {
+      return Future<void>.value();
     }
+    return _enqueue(() async {
+      try {
+        final prefs = await _prefsFuture;
+        await _removeKey(prefs, normalized);
+      } catch (_) {}
+    });
   }
 
-  Future<void> clearAll() async {
-    try {
-      final prefs = await _prefsFuture;
-      final index = prefs.getStringList(_indexKey) ?? const <String>[];
-      for (final key in index) {
-        await prefs.remove('$_docPrefix$key');
+  Future<int> count() {
+    return _enqueue(() async {
+      try {
+        final prefs = await _prefsFuture;
+        return (prefs.getStringList(_indexKey) ?? const <String>[]).length;
+      } catch (_) {
+        return 0;
       }
-      await prefs.remove(_indexKey);
+    });
+  }
 
-      final legacyIndex =
-          prefs.getStringList(_legacyIndexKey) ?? const <String>[];
-      for (final key in legacyIndex) {
-        await prefs.remove('$_legacyDocPrefix$key');
-      }
-      await prefs.remove(_legacyIndexKey);
-    } catch (_) {}
+  Future<void> clearAll() {
+    return _enqueue(() async {
+      try {
+        final prefs = await _prefsFuture;
+        final index = prefs.getStringList(_indexKey) ?? const <String>[];
+        for (final key in index) {
+          await prefs.remove('$_docPrefix$key');
+        }
+        await prefs.remove(_indexKey);
+
+        final legacyIndex =
+            prefs.getStringList(_legacyIndexKey) ?? const <String>[];
+        for (final key in legacyIndex) {
+          await prefs.remove('$_legacyDocPrefix$key');
+        }
+        await prefs.remove(_legacyIndexKey);
+      } catch (_) {}
+    });
   }
 
   Future<void> _touchLruIndex(SharedPreferences prefs, String key) async {

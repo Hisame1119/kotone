@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Политика конфиденциальности Google",
   "privacyLinkYouTube": "Условия использования YouTube",
   "privacyLinkBetterLyrics": "Сайт Better Lyrics",
-  "privacyLinkUnison": "Сайт Unison"
+  "privacyLinkUnison": "Сайт Unison",
+  "commonUndo": "Отменить",
+  "playerLyricsVoteUpUnisonOnly": "Положительная оценка доступна только для текстов Unison",
+  "playerLyricsHideStep1": "Скрыть этот текст",
+  "playerLyricsHideStep1Guide": "Нажмите другую красную кнопку отрицательной оценки, чтобы скрыть этот текст (повторное нажатие исходной кнопки отменит действие)",
+  "playerLyricsHideConfirm": "Нажмите, чтобы скрыть этот текст",
+  "playerLyricsHideCancel": "Отменить скрытие текста",
+  "playerLyricsHiddenMessage": "Этот текст скрыт и больше не будет показываться",
+  "playerLyricsUnisonDownvoteSwitched": "Отрицательная оценка отправлена, выполнен переход к другой версии Unison",
+  "playerLyricsUnisonDownvoteHidden": "Отрицательная оценка отправлена, текст скрыт",
+  "settingsLyricsHiddenTitle": "Скрытые тексты",
+  "settingsLyricsHiddenEmptySummary": "Нет",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} запись} few{{count} записи} many{{count} записей} other{{count} записи}}",
+  "settingsLyricsHiddenEmptyDesc": "Нет текстов, скрытых отрицательной оценкой",
+  "settingsLyricsHiddenRestore": "Показать снова",
+  "settingsLyricsHiddenClearAll": "Показать все",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Показать снова все скрытые тексты?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Ранее скрытые тексты снова будут участвовать в автоматическом выборе."
 }

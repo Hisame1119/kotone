@@ -22,6 +22,7 @@ import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/data/unison/unison_community_service.dart';
+import '../../../lyrics/domain/hidden_lyrics_models.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
@@ -47,6 +48,7 @@ import '../../../settings/presentation/sheet/account_sheet.dart';
 import '../../../settings/presentation/sheet/sheet_route.dart';
 import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
 import '../../domain/player_models.dart';
+import '../controllers/player_controller.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../widgets/auto_scroll_text.dart';
@@ -57,6 +59,8 @@ import '../widgets/scrub_seek.dart';
 import '../widgets/track_artist_album_line.dart';
 
 enum _VerticalDragTarget { none, collapsePlayer, drawer }
+
+enum _HeaderVoteMode { disabled, unison, localHide }
 
 class _MobileQueueGeometry {
   _MobileQueueGeometry({
@@ -269,6 +273,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   bool _isArtworkPointerDown = false;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
 
+  /// Duration before the two-step local hide armed state auto-cancels.
+  static const Duration _localHideArmDuration = Duration(seconds: 8);
+
+  String? _armedLocalHideDocKey;
+  Timer? _armedLocalHideTimer;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+  _armedGuideSnackBarController;
+  bool _isHidingLyrics = false;
+
   /// 上部ミニバー／キュー表示中サムネイルの横スワイプ量（曲送り演出用）。
   final ValueNotifier<double> _mobileQueueSwipe = ValueNotifier(0.0);
   final ValueNotifier<double> _wideQueueSwipe = ValueNotifier(0.0);
@@ -299,6 +312,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _positionSyncTimer?.cancel();
+    _armedLocalHideTimer?.cancel();
+    _armedLocalHideTimer = null;
+    _armedGuideSnackBarController = null;
     _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     _drawerController.dispose();
     _layoutFadeController.dispose();
@@ -525,6 +541,63 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return existing;
   }
 
+  String? _localHideDocKey(LyricsDocument? doc) {
+    if (doc == null ||
+        doc.source == LyricsProviderType.unison ||
+        doc.source == LyricsProviderType.sample ||
+        doc.syncLevel == LyricsSyncLevel.none ||
+        doc.lines.isEmpty) {
+      return null;
+    }
+    final trackKey = hiddenLyricsTrackKey(
+      doc.videoId,
+      artist: doc.artist,
+      title: doc.title,
+    );
+    return '$trackKey::${doc.source.name}::${computeLyricsContentHash(doc)}';
+  }
+
+  void _armLocalHide(BuildContext context, String docKey) {
+    _armedLocalHideTimer?.cancel();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    setState(() {
+      _armedLocalHideDocKey = docKey;
+    });
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Text(context.l10n.playerLyricsHideStep1Guide),
+        duration: _localHideArmDuration,
+      ),
+    );
+    _armedGuideSnackBarController = controller;
+    _armedLocalHideTimer = Timer(_localHideArmDuration, () {
+      if (!mounted || _armedLocalHideDocKey != docKey) return;
+      _disarmLocalHide();
+    });
+  }
+
+  void _disarmLocalHide({bool closeGuideSnackBar = true}) {
+    _armedLocalHideTimer?.cancel();
+    _armedLocalHideTimer = null;
+    final guide = _armedGuideSnackBarController;
+    _armedGuideSnackBarController = null;
+    if (closeGuideSnackBar && guide != null) {
+      try {
+        guide.close();
+      } catch (_) {}
+    }
+    if (_armedLocalHideDocKey != null) {
+      if (mounted) {
+        setState(() {
+          _armedLocalHideDocKey = null;
+        });
+      } else {
+        _armedLocalHideDocKey = null;
+      }
+    }
+  }
+
   /// ドロワーを [target] へスナップする。返り値はスナップ完了で完了する
   /// （別のアニメ・ドラッグで中断された場合は完了しない）。
   Future<void> _snapDrawerTo(
@@ -533,6 +606,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double travel = 600.0,
   }) {
     final resolved = target.clamp(_drawerPeek, _drawerFull);
+    if (resolved < 0.99) {
+      _disarmLocalHide();
+    }
     final gen = ++_drawerAnimGen;
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -636,6 +712,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (_drawerController.value < 0.25) {
       _openDrawer(clamped);
       return;
+    }
+    if (clamped != _pageLyrics) {
+      _disarmLocalHide();
     }
     if (_drawerTabIndex != clamped) {
       setState(() => _drawerTabIndex = clamped);
@@ -770,6 +849,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       final unisonLyricsId = doc?.source == LyricsProviderType.unison
           ? doc?.attribution?.unisonLyricsId
           : null;
+      final voteMode = doc == null || doc.source == LyricsProviderType.sample
+          ? _HeaderVoteMode.disabled
+          : doc.source == LyricsProviderType.unison
+          ? (unisonLyricsId != null
+                ? _HeaderVoteMode.unison
+                : _HeaderVoteMode.disabled)
+          : _HeaderVoteMode.localHide;
+      final localDocKey = voteMode == _HeaderVoteMode.localHide
+          ? _localHideDocKey(doc)
+          : null;
+      if (_armedLocalHideDocKey != null &&
+          _armedLocalHideDocKey != localDocKey) {
+        _armedLocalHideTimer?.cancel();
+        _armedLocalHideTimer = null;
+        final staleGuide = _armedGuideSnackBarController;
+        _armedGuideSnackBarController = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (staleGuide != null) {
+            try {
+              staleGuide.close();
+            } catch (_) {}
+          }
+          if (mounted && _armedLocalHideDocKey != localDocKey) {
+            setState(() => _armedLocalHideDocKey = null);
+          }
+        });
+      }
+      final isLocalHideArmed =
+          localDocKey != null && _armedLocalHideDocKey == localDocKey;
       final voteState = unisonLyricsId != null
           ? unisonState.voteStateFor(
               unisonLyricsId,
@@ -786,8 +894,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             minimumSize: const Size(kMinTapTarget, kMinTapTarget),
           ),
-          onPressed: () =>
-              unawaited(_showLyricsProviderSelectionSheet(context)),
+          onPressed: () {
+            _disarmLocalHide();
+            unawaited(_showLyricsProviderSelectionSheet(context));
+          },
           icon: Icon(
             Icons.dns_rounded,
             color: Colors.white.withValues(alpha: 0.88),
@@ -797,17 +907,25 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           context,
           buttonKey: const Key('lyrics_vote_up_btn'),
           vote: 1,
+          mode: voteMode,
+          track: track,
           unisonLyricsId: unisonLyricsId,
           attribution: doc?.attribution,
           voteState: voteState,
+          localDocKey: localDocKey,
+          isLocalHideArmed: isLocalHideArmed,
         ),
         _buildHeaderVoteButton(
           context,
           buttonKey: const Key('lyrics_vote_down_btn'),
           vote: -1,
+          mode: voteMode,
+          track: track,
           unisonLyricsId: unisonLyricsId,
           attribution: doc?.attribution,
           voteState: voteState,
+          localDocKey: localDocKey,
+          isLocalHideArmed: isLocalHideArmed,
         ),
         IconButton(
           key: const Key('lyrics_more_btn'),
@@ -845,60 +963,143 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     ];
   }
 
-  /// ヘッダーの投票ボタン（高評価／低評価）。
+  /// Header vote / local-hide button (upvote or downvote slot).
   ///
-  /// Unison歌詞でないときは無効表示で残し、ツールチップ／読み上げは
-  /// 「Unison 歌詞でのみ投票できます」にする。送信中も無効にするが、
-  /// 読み上げは通常の投票ラベルのままにする。
+  /// - Disabled mode (`doc == null`, `sample`, or Unison without ID): both
+  ///   buttons stay visible but disabled with `playerLyricsVoteUnavailable`.
+  /// - Unison mode: upvote/downvote submit votes; a downvote also hides the
+  ///   submission and switches to the next Unison variant or fallback provider.
+  /// - Local-hide mode (non-Unison): upvote stays disabled until the downvote
+  ///   button arms a static red glow; pressing the transformed former-upvote
+  ///   button hides the lyrics immediately, while pressing the original
+  ///   downvote button a second time cancels without hiding.
   Widget _buildHeaderVoteButton(
     BuildContext context, {
     required Key buttonKey,
     required int vote,
+    required _HeaderVoteMode mode,
+    required YtmTrack track,
     required int? unisonLyricsId,
     required LyricsAttribution? attribution,
     required UnisonVoteUiState? voteState,
+    required String? localDocKey,
+    required bool isLocalHideArmed,
   }) {
     final l10n = context.l10n;
     final isUp = vote == 1;
-    final active = voteState?.userVote == vote;
-    final canVote = unisonLyricsId != null;
-    final submitting = voteState?.isSubmitting ?? false;
-    final activeColor = isUp
-        ? const Color(0xFF4ADE80)
-        : const Color(0xFFF87171);
-    return IconButton(
-      key: buttonKey,
-      tooltip: !canVote
-          ? l10n.playerLyricsVoteUnavailable
-          : active
-          ? (isUp
-                ? l10n.playerLyricsVoteUpCancel
-                : l10n.playerLyricsVoteDownCancel)
-          : (isUp ? l10n.playerLyricsVoteUp : l10n.playerLyricsVoteDown),
-      constraints: kMinTapTargetConstraints,
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        minimumSize: const Size(kMinTapTarget, kMinTapTarget),
-      ),
-      onPressed: (canVote && !submitting)
-          ? () => unawaited(
-              _handleUnisonVote(
-                lyricsId: unisonLyricsId,
-                vote: vote,
-                attribution: attribution,
-              ),
-            )
-          : null,
-      icon: Icon(
-        isUp
+    const upColor = Color(0xFF4ADE80);
+    const downColor = Color(0xFFF87171);
+
+    late final String tooltip;
+    late final VoidCallback? onPressed;
+    late final IconData iconData;
+    late final Color iconColor;
+    var showStaticRedGlow = false;
+
+    switch (mode) {
+      case _HeaderVoteMode.disabled:
+        tooltip = l10n.playerLyricsVoteUnavailable;
+        onPressed = null;
+        iconData = isUp ? Icons.thumb_up_outlined : Icons.thumb_down_outlined;
+        iconColor = Colors.white.withValues(alpha: 0.32);
+      case _HeaderVoteMode.unison:
+        final active = voteState?.userVote == vote;
+        final submitting =
+            (voteState?.isSubmitting ?? false) || _isHidingLyrics;
+        tooltip = active
+            ? (isUp
+                  ? l10n.playerLyricsVoteUpCancel
+                  : l10n.playerLyricsVoteDownCancel)
+            : (isUp ? l10n.playerLyricsVoteUp : l10n.playerLyricsVoteDown);
+        onPressed = (!submitting && unisonLyricsId != null)
+            ? () => unawaited(
+                _handleUnisonVote(
+                  track: track,
+                  lyricsId: unisonLyricsId,
+                  vote: vote,
+                  attribution: attribution,
+                ),
+              )
+            : null;
+        iconData = isUp
             ? (active ? Icons.thumb_up_rounded : Icons.thumb_up_outlined)
-            : (active ? Icons.thumb_down_rounded : Icons.thumb_down_outlined),
-        color: !canVote
-            ? Colors.white.withValues(alpha: 0.32)
-            : active
-            ? activeColor
-            : Colors.white.withValues(alpha: 0.88),
+            : (active ? Icons.thumb_down_rounded : Icons.thumb_down_outlined);
+        iconColor = active
+            ? (isUp ? upColor : downColor)
+            : Colors.white.withValues(alpha: 0.88);
+      case _HeaderVoteMode.localHide:
+        if (isUp) {
+          if (isLocalHideArmed) {
+            tooltip = l10n.playerLyricsHideConfirm;
+            onPressed = _isHidingLyrics
+                ? null
+                : () => unawaited(_handleConfirmLocalHide());
+            iconData = Icons.thumb_down_rounded;
+            iconColor = downColor;
+            showStaticRedGlow = true;
+          } else {
+            tooltip = l10n.playerLyricsVoteUpUnisonOnly;
+            onPressed = null;
+            iconData = Icons.thumb_up_outlined;
+            iconColor = Colors.white.withValues(alpha: 0.32);
+          }
+        } else {
+          if (isLocalHideArmed) {
+            tooltip = l10n.playerLyricsHideCancel;
+            onPressed = _isHidingLyrics ? null : () => _disarmLocalHide();
+            iconData = Icons.thumb_down_rounded;
+            iconColor = downColor;
+            showStaticRedGlow = true;
+          } else {
+            tooltip = l10n.playerLyricsHideStep1;
+            onPressed = (!_isHidingLyrics && localDocKey != null)
+                ? () => _armLocalHide(context, localDocKey)
+                : null;
+            iconData = Icons.thumb_down_outlined;
+            iconColor = Colors.white.withValues(alpha: 0.88);
+          }
+        }
+    }
+
+    Widget iconWidget = Icon(iconData, color: iconColor);
+    if (showStaticRedGlow) {
+      iconWidget = DecoratedBox(
+        key: ValueKey<String>(
+          isUp ? 'lyrics_hide_confirm_glow' : 'lyrics_hide_armed_glow',
+        ),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: downColor.withValues(alpha: 0.22),
+          boxShadow: [
+            BoxShadow(
+              color: downColor.withValues(alpha: 0.55),
+              blurRadius: 12,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        child: Padding(padding: const EdgeInsets.all(5), child: iconWidget),
+      );
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: onPressed != null,
+      label: tooltip,
+      onTap: onPressed,
+      excludeSemantics: true,
+      child: IconButton(
+        key: buttonKey,
+        tooltip: tooltip,
+        constraints: kMinTapTargetConstraints,
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+        ),
+        onPressed: onPressed,
+        icon: iconWidget,
       ),
     );
   }
@@ -943,6 +1144,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       ),
       onPageChanged: (idx) {
         if (_isSyncingDrawerPage) return;
+        if (idx != _pageLyrics) {
+          _disarmLocalHide();
+        }
         setState(() => _drawerTabIndex = idx);
       },
       itemCount: 3,
@@ -3465,18 +3669,117 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return true;
   }
 
+  void _showHiddenLyricsUndoSnackBar({
+    required ScaffoldMessengerState messenger,
+    required String message,
+    required String undoLabel,
+    required HiddenLyricsEntry? entry,
+    required bool cancelUnisonVote,
+  }) {
+    final playerController = ref.read(playerControllerProvider.notifier);
+    var undoHandled = false;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: entry == null
+            ? null
+            : SnackBarAction(
+                label: undoLabel,
+                onPressed: () {
+                  if (undoHandled) return;
+                  undoHandled = true;
+                  unawaited(
+                    playerController.unhideAndRestoreLyrics(
+                      entry,
+                      cancelUnisonVote: cancelUnisonVote,
+                    ),
+                  );
+                },
+              ),
+      ),
+    );
+  }
+
   Future<void> _handleUnisonVote({
+    required YtmTrack track,
     required int lyricsId,
     required int vote,
     LyricsAttribution? attribution,
   }) async {
     final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final communityState = ref.read(unisonCommunityProvider);
+    final initialVote = communityState
+        .voteStateFor(lyricsId, attribution: attribution)
+        .userVote;
+    final isCastingDownvote = vote == -1 && initialVote != -1;
+
     final result = await ref
         .read(unisonCommunityProvider.notifier)
         .toggleVote(lyricsId: lyricsId, vote: vote, attribution: attribution);
     if (!mounted) return;
-    messenger.showSnackBar(
-      SnackBar(content: Text(context.l10n.resolveAppMessage(result.message))),
+
+    if (!result.success || !isCastingDownvote) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.resolveAppMessage(result.message))),
+      );
+      return;
+    }
+
+    setState(() => _isHidingLyrics = true);
+    LyricsHideSwitchResult switchResult;
+    try {
+      switchResult = await ref
+          .read(playerControllerProvider.notifier)
+          .switchAfterUnisonDownvote(
+            track: track,
+            lyricsId: lyricsId,
+            submitterDisplayName: attribution?.submitterDisplayName,
+          );
+    } finally {
+      if (mounted) {
+        setState(() => _isHidingLyrics = false);
+      }
+    }
+    if (!mounted || switchResult.stale) return;
+
+    final message = switchResult.switchedToUnisonVariant
+        ? l10n.playerLyricsUnisonDownvoteSwitched
+        : l10n.playerLyricsUnisonDownvoteHidden;
+    _showHiddenLyricsUndoSnackBar(
+      messenger: messenger,
+      message: message,
+      undoLabel: l10n.commonUndo,
+      entry: switchResult.hiddenEntry,
+      cancelUnisonVote: true,
+    );
+  }
+
+  Future<void> _handleConfirmLocalHide() async {
+    if (_isHidingLyrics) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    _disarmLocalHide(closeGuideSnackBar: true);
+    setState(() => _isHidingLyrics = true);
+    LyricsHideSwitchResult hideResult;
+    try {
+      hideResult = await ref
+          .read(playerControllerProvider.notifier)
+          .hideCurrentNonUnisonLyrics();
+    } finally {
+      if (mounted) {
+        setState(() => _isHidingLyrics = false);
+      }
+    }
+    if (!mounted || hideResult.hiddenEntry == null) return;
+    _showHiddenLyricsUndoSnackBar(
+      messenger: messenger,
+      message: l10n.playerLyricsHiddenMessage,
+      undoLabel: l10n.commonUndo,
+      entry: hideResult.hiddenEntry,
+      cancelUnisonVote: false,
     );
   }
 
@@ -3648,7 +3951,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           : const UnisonRequestUiState();
 
       innerChild = Column(
-        key: ValueKey<String>('lyrics_doc_${doc.videoId}_${doc.source.name}'),
+        key: ValueKey<String>(
+          'lyrics_doc_${doc.videoId}_${doc.source.name}_${unisonLyricsId ?? ''}',
+        ),
         children: [
           Expanded(
             child: LyricsView(

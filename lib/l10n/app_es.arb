@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Política de privacidad de Google",
   "privacyLinkYouTube": "Términos del servicio de YouTube",
   "privacyLinkBetterLyrics": "Sitio web de Better Lyrics",
-  "privacyLinkUnison": "Sitio web de Unison"
+  "privacyLinkUnison": "Sitio web de Unison",
+  "commonUndo": "Deshacer",
+  "playerLyricsVoteUpUnisonOnly": "Los votos positivos solo están disponibles para letras de Unison",
+  "playerLyricsHideStep1": "Ocultar esta letra",
+  "playerLyricsHideStep1Guide": "Pulsa el otro botón rojo de voto negativo para ocultar esta letra (vuelve a pulsar el botón original para cancelar)",
+  "playerLyricsHideConfirm": "Pulsa para ocultar esta letra",
+  "playerLyricsHideCancel": "Cancelar ocultar esta letra",
+  "playerLyricsHiddenMessage": "Esta letra se ha ocultado y no volverá a mostrarse",
+  "playerLyricsUnisonDownvoteSwitched": "Voto negativo enviado y cambio a otra entrega de Unison",
+  "playerLyricsUnisonDownvoteHidden": "Voto negativo enviado y letra ocultada",
+  "settingsLyricsHiddenTitle": "Letras ocultas",
+  "settingsLyricsHiddenEmptySummary": "Ninguna",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} elemento} many{{count} elementos} other{{count} elementos}}",
+  "settingsLyricsHiddenEmptyDesc": "No hay letras ocultas por voto negativo",
+  "settingsLyricsHiddenRestore": "Mostrar de nuevo",
+  "settingsLyricsHiddenClearAll": "Mostrar todas",
+  "settingsLyricsHiddenClearAllConfirmTitle": "¿Mostrar de nuevo todas las letras ocultas?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Las letras que habías ocultado volverán a incluirse en la selección automática."
 }

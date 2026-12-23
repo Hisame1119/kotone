@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Політика конфіденційності Google",
   "privacyLinkYouTube": "Умови використання YouTube",
   "privacyLinkBetterLyrics": "Сайт Better Lyrics",
-  "privacyLinkUnison": "Сайт Unison"
+  "privacyLinkUnison": "Сайт Unison",
+  "commonUndo": "Скасувати",
+  "playerLyricsVoteUpUnisonOnly": "Позитивна оцінка доступна лише для текстів Unison",
+  "playerLyricsHideStep1": "Приховати цей текст",
+  "playerLyricsHideStep1Guide": "Натисніть іншу червону кнопку негативної оцінки, щоб приховати цей текст (повторне натискання вихідної кнопки скасує дію)",
+  "playerLyricsHideConfirm": "Натисніть, щоб приховати цей текст",
+  "playerLyricsHideCancel": "Скасувати приховування тексту",
+  "playerLyricsHiddenMessage": "Цей текст приховано, він більше не показуватиметься",
+  "playerLyricsUnisonDownvoteSwitched": "Негативну оцінку надіслано, перемкнуто на іншу версію Unison",
+  "playerLyricsUnisonDownvoteHidden": "Негативну оцінку надіслано, текст приховано",
+  "settingsLyricsHiddenTitle": "Приховані тексти",
+  "settingsLyricsHiddenEmptySummary": "Немає",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} запис} few{{count} записи} many{{count} записів} other{{count} запису}}",
+  "settingsLyricsHiddenEmptyDesc": "Немає текстів, прихованих негативною оцінкою",
+  "settingsLyricsHiddenRestore": "Показати знову",
+  "settingsLyricsHiddenClearAll": "Показати всі",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Показати знову всі приховані тексти?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Раніше приховані тексти знову братимуть участь в автоматичному виборі."
 }

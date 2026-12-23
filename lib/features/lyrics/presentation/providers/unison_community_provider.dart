@@ -284,6 +284,21 @@ class UnisonCommunityNotifier extends Notifier<UnisonCommunityState> {
     return result;
   }
 
+  /// Cancels an active downvote on [lyricsId] (used by Undo after downvote).
+  ///
+  /// Returns `null` if the submission is not currently recorded as downvoted
+  /// or if a vote request is already in flight.
+  Future<UnisonVoteResponse?> cancelDownvoteIfActive({
+    required int lyricsId,
+    LyricsAttribution? attribution,
+  }) async {
+    final current = state.voteStateFor(lyricsId, attribution: attribution);
+    if (current.isSubmitting || current.userVote != -1) {
+      return null;
+    }
+    return toggleVote(lyricsId: lyricsId, vote: -1, attribution: attribution);
+  }
+
   /// BetterLyrics (Unison) へ歌詞をリクエストする。
   Future<UnisonLyricsRequestResponse> requestLyrics({
     required String videoId,

@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google Privacy Policy",
   "privacyLinkYouTube": "YouTube Terms of Service",
   "privacyLinkBetterLyrics": "Better Lyrics website",
-  "privacyLinkUnison": "Unison website"
+  "privacyLinkUnison": "Unison website",
+  "commonUndo": "Undo",
+  "playerLyricsVoteUpUnisonOnly": "Upvoting is only available for Unison lyrics",
+  "playerLyricsHideStep1": "Hide these lyrics",
+  "playerLyricsHideStep1Guide": "Press the other red downvote button to hide these lyrics (press the original button again to cancel)",
+  "playerLyricsHideConfirm": "Press to hide these lyrics",
+  "playerLyricsHideCancel": "Cancel hiding these lyrics",
+  "playerLyricsHiddenMessage": "These lyrics are hidden and will not be shown again",
+  "playerLyricsUnisonDownvoteSwitched": "Downvote sent and switched to another Unison submission",
+  "playerLyricsUnisonDownvoteHidden": "Downvote sent and hid these lyrics",
+  "settingsLyricsHiddenTitle": "Hidden lyrics",
+  "settingsLyricsHiddenEmptySummary": "None",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} item} other{{count} items}}",
+  "settingsLyricsHiddenEmptyDesc": "No lyrics have been hidden with a downvote",
+  "settingsLyricsHiddenRestore": "Unhide",
+  "settingsLyricsHiddenClearAll": "Unhide all",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Unhide all hidden lyrics?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Previously hidden lyrics will be eligible for automatic selection again."
 }

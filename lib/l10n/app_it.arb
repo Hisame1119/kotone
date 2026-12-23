@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Informativa sulla privacy di Google",
   "privacyLinkYouTube": "Termini di servizio di YouTube",
   "privacyLinkBetterLyrics": "Sito web di Better Lyrics",
-  "privacyLinkUnison": "Sito web di Unison"
+  "privacyLinkUnison": "Sito web di Unison",
+  "commonUndo": "Annulla",
+  "playerLyricsVoteUpUnisonOnly": "Il voto positivo è disponibile solo per i testi di Unison",
+  "playerLyricsHideStep1": "Nascondi questo testo",
+  "playerLyricsHideStep1Guide": "Premi l'altro pulsante rosso di voto negativo per nascondere questo testo (premi di nuovo il pulsante originale per annullare)",
+  "playerLyricsHideConfirm": "Premi per nascondere questo testo",
+  "playerLyricsHideCancel": "Annulla occultamento del testo",
+  "playerLyricsHiddenMessage": "Questo testo è stato nascosto e non verrà più mostrato",
+  "playerLyricsUnisonDownvoteSwitched": "Voto negativo inviato e passaggio a un altro testo Unison",
+  "playerLyricsUnisonDownvoteHidden": "Voto negativo inviato e testo nascosto",
+  "settingsLyricsHiddenTitle": "Testi nascosti",
+  "settingsLyricsHiddenEmptySummary": "Nessuno",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} elemento} many{{count} elementi} other{{count} elementi}}",
+  "settingsLyricsHiddenEmptyDesc": "Nessun testo è stato nascosto con un voto negativo",
+  "settingsLyricsHiddenRestore": "Mostra di nuovo",
+  "settingsLyricsHiddenClearAll": "Mostra tutti di nuovo",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Mostrare di nuovo tutti i testi nascosti?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "I testi nascosti in precedenza torneranno disponibili per la selezione automatica."
 }

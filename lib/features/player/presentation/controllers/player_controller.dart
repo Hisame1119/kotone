@@ -20,11 +20,15 @@ import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../downloads/presentation/providers/duration_backfill_providers.dart';
+import '../../../lyrics/data/cache/hidden_lyrics_store.dart';
 import '../../../lyrics/data/parsers/lyrics_parser_dispatcher.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
+import '../../../lyrics/domain/hidden_lyrics_models.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/audio/local_demo_loader.dart';
+import '../../../lyrics/presentation/providers/hidden_lyrics_provider.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../translation/data/lyrics_translation_service.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -35,6 +39,21 @@ import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
+
+/// Outcome of hiding a lyrics submission/document and switching to a replacement.
+class LyricsHideSwitchResult {
+  const LyricsHideSwitchResult({
+    this.hiddenEntry,
+    this.switchedToUnisonVariant = false,
+    this.hasLyrics = false,
+    this.stale = false,
+  });
+
+  final HiddenLyricsEntry? hiddenEntry;
+  final bool switchedToUnisonVariant;
+  final bool hasLyrics;
+  final bool stale;
+}
 
 /// キュー制御、音声ストリーム解決・自動復帰、歌詞・関連曲連動を担うコントローラ。
 class PlayerController extends Notifier<PlayerQueueState> {
@@ -53,6 +72,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   late LyricsRepository _lyricsRepository;
   late LyricsTranslationService _translationService;
   late OfflineMediaStore _offlineStore;
+  late HiddenLyricsStore _hiddenLyricsStore;
 
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<int>? _positionSub;
@@ -74,7 +94,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool _reloadingAfterStation = false;
 
   CancelToken? _activeCancelToken;
+  CancelToken? _lyricsCancelToken;
   int _playbackGeneration = 0;
+  int _lyricsLoadSeq = 0;
+
+  CancelToken _resetLyricsCancelToken([String reason = 'superseded']) {
+    _lyricsCancelToken?.cancel(reason);
+    final token = CancelToken();
+    _lyricsCancelToken = token;
+    return token;
+  }
 
   /// Monotonically incremented whenever a playback start/stop generation begins.
   int get playbackGeneration => _playbackGeneration;
@@ -224,6 +253,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _lyricsRepository = ref.watch(lyricsRepositoryProvider);
     _translationService = ref.watch(lyricsTranslationServiceProvider);
     _offlineStore = ref.watch(offlineMediaStoreProvider);
+    _hiddenLyricsStore = ref.watch(hiddenLyricsStoreProvider);
 
     _bindBackendListeners();
     ref.listen(playbackOwnerProvider, (_, _) => _syncRemotePlayRouting());
@@ -482,6 +512,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     _activeCancelToken?.cancel('station');
     _activeCancelToken = null;
+    _lyricsCancelToken?.cancel('station');
+    _lyricsCancelToken = null;
     _playbackStartWatchdog?.cancel();
     _stopEndWatch();
     _awaitingInitialPlayback = false;
@@ -571,6 +603,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _playbackStartWatchdog?.cancel();
     _stopEndWatch();
     _activeCancelToken?.cancel('disposed');
+    _lyricsCancelToken?.cancel('disposed');
     await _stateSub?.cancel();
     await _positionSub?.cancel();
     await _completedSub?.cancel();
@@ -916,8 +949,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ),
       _loadLyricsForTrack(
         generation: generation,
+        loadSeq: ++_lyricsLoadSeq,
         track: startTrack,
-        cancelToken: cancelToken,
+        cancelToken: _resetLyricsCancelToken(),
       ),
       if (fetchWatchNextContext &&
           overrideStreamUrl == null &&
@@ -953,6 +987,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _activeCancelToken = CancelToken();
+    final demoLyricsLoadSeq = ++_lyricsLoadSeq;
+    final demoLyricsToken = _resetLyricsCancelToken();
     _streamRecoveryAttempts = 0;
     _recoveringStream = false;
     _suppressBackendEvents = true;
@@ -1005,8 +1041,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     unawaited(
       _applyLyricsEnhancement(
         generation: generation,
+        loadSeq: demoLyricsLoadSeq,
         rawOutcome: localOutcome,
-        cancelToken: _activeCancelToken!,
+        cancelToken: demoLyricsToken,
       ),
     );
 
@@ -1588,6 +1625,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endHistorySession();
     _playbackGeneration++;
     _activeCancelToken?.cancel('queue cleared');
+    _lyricsCancelToken?.cancel('queue cleared');
+    _lyricsLoadSeq++;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = false;
     _confirmedDuration = const ResolvedDuration.none();
@@ -1689,9 +1728,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<bool> selectLyricsProvider(LyricsProviderType? providerType) async {
     final track = state.currentTrack;
     if (track == null || !track.isPlayable) return false;
-    final token = CancelToken();
-    _activeCancelToken = token;
+    final token = _resetLyricsCancelToken();
     final generation = _playbackGeneration;
+    final loadSeq = ++_lyricsLoadSeq;
     final previousRaw = _rawLyricsOutcome;
     state = state.copyWith(isLoadingLyrics: true);
 
@@ -1702,7 +1741,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
         preferredProvider: providerType,
         cancelToken: token,
       );
-      if (!ref.mounted || generation != _playbackGeneration) return false;
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return false;
+      }
 
       final hasLyrics =
           outcome.document.syncLevel != LyricsSyncLevel.none &&
@@ -1720,13 +1763,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
       unawaited(
         _applyLyricsEnhancement(
           generation: generation,
+          loadSeq: loadSeq,
           rawOutcome: outcome,
           cancelToken: token,
         ),
       );
       return hasLyrics;
     } catch (_) {
-      if (ref.mounted && generation == _playbackGeneration) {
+      if (ref.mounted &&
+          generation == _playbackGeneration &&
+          loadSeq == _lyricsLoadSeq) {
         state = state.copyWith(isLoadingLyrics: false);
       }
       return false;
@@ -1736,9 +1782,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> retryCurrentLyrics() async {
     final track = state.currentTrack;
     if (track == null || !track.isPlayable) return;
-    final token = CancelToken();
-    _activeCancelToken = token;
+    final token = _resetLyricsCancelToken();
     final generation = _playbackGeneration;
+    final loadSeq = ++_lyricsLoadSeq;
     _rawLyricsOutcome = null;
     state = state.copyWith(isLoadingLyrics: true);
 
@@ -1748,7 +1794,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         forceRefresh: true,
         cancelToken: token,
       );
-      if (ref.mounted && generation == _playbackGeneration) {
+      if (ref.mounted &&
+          generation == _playbackGeneration &&
+          loadSeq == _lyricsLoadSeq) {
         _rawLyricsOutcome = outcome;
         state = state.copyWith(
           lyricsOutcome: _resolveOutcomeTranslations(outcome),
@@ -1757,15 +1805,307 @@ class PlayerController extends Notifier<PlayerQueueState> {
         unawaited(
           _applyLyricsEnhancement(
             generation: generation,
+            loadSeq: loadSeq,
             rawOutcome: outcome,
             cancelToken: token,
           ),
         );
       }
     } catch (_) {
-      if (ref.mounted && generation == _playbackGeneration) {
+      if (ref.mounted &&
+          generation == _playbackGeneration &&
+          loadSeq == _lyricsLoadSeq) {
         state = state.copyWith(isLoadingLyrics: false);
       }
+    }
+  }
+
+  LyricsFetchOutcome _emptyLyricsOutcome(LyricsQuery query) {
+    return LyricsFetchOutcome(
+      document: LyricsDocument(
+        videoId: query.videoId,
+        title: query.title,
+        artist: query.artist,
+        album: query.album,
+        syncLevel: LyricsSyncLevel.none,
+        lines: const [],
+        source: LyricsProviderType.ytmOfficial,
+      ),
+      attemptedProviders: const [],
+    );
+  }
+
+  /// Hides the downvoted Unison submission and switches immediately to the
+  /// next non-hidden Unison variant, or falls back to automatic selection.
+  Future<LyricsHideSwitchResult> switchAfterUnisonDownvote({
+    required YtmTrack track,
+    required int lyricsId,
+    String? submitterDisplayName,
+  }) async {
+    final entry = await ref
+        .read(hiddenLyricsProvider.notifier)
+        .hideUnisonSubmission(
+          track: track,
+          lyricsId: lyricsId,
+          submitterDisplayName: submitterDisplayName,
+        );
+    final query = track.toLyricsQuery();
+    await _lyricsRepository.invalidateCacheForKey(query.storageKey);
+
+    if (!ref.mounted) {
+      return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+    }
+    final activeTrack = state.currentTrack;
+    if (activeTrack == null ||
+        activeTrack.videoId.trim() != track.videoId.trim()) {
+      return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+    }
+
+    final generation = _playbackGeneration;
+    final loadSeq = ++_lyricsLoadSeq;
+    final token = _resetLyricsCancelToken();
+    state = state.copyWith(isLoadingLyrics: true);
+
+    try {
+      final variantOutcome = await _lyricsRepository.fetchNextUnisonVariant(
+        query,
+        cancelToken: token,
+      );
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+      }
+
+      if (variantOutcome != null &&
+          variantOutcome.document.syncLevel != LyricsSyncLevel.none &&
+          variantOutcome.document.lines.isNotEmpty) {
+        _rawLyricsOutcome = variantOutcome;
+        state = state.copyWith(
+          lyricsOutcome: _resolveOutcomeTranslations(variantOutcome),
+          isLoadingLyrics: false,
+        );
+        unawaited(
+          _applyLyricsEnhancement(
+            generation: generation,
+            loadSeq: loadSeq,
+            rawOutcome: variantOutcome,
+            cancelToken: token,
+          ),
+        );
+        return LyricsHideSwitchResult(
+          hiddenEntry: entry,
+          switchedToUnisonVariant: true,
+          hasLyrics: true,
+        );
+      }
+
+      final fallbackOutcome = await _lyricsRepository.getLyrics(
+        query,
+        forceRefresh: true,
+        cancelToken: token,
+      );
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+      }
+      _rawLyricsOutcome = fallbackOutcome;
+      final hasLyrics =
+          fallbackOutcome.document.syncLevel != LyricsSyncLevel.none &&
+          fallbackOutcome.document.lines.isNotEmpty;
+      state = state.copyWith(
+        lyricsOutcome: _resolveOutcomeTranslations(fallbackOutcome),
+        isLoadingLyrics: false,
+      );
+      unawaited(
+        _applyLyricsEnhancement(
+          generation: generation,
+          loadSeq: loadSeq,
+          rawOutcome: fallbackOutcome,
+          cancelToken: token,
+        ),
+      );
+      return LyricsHideSwitchResult(
+        hiddenEntry: entry,
+        switchedToUnisonVariant: false,
+        hasLyrics: hasLyrics,
+      );
+    } catch (_) {
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+      }
+      final noLyrics = _emptyLyricsOutcome(query);
+      _rawLyricsOutcome = noLyrics;
+      state = state.copyWith(lyricsOutcome: noLyrics, isLoadingLyrics: false);
+      return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: false);
+    }
+  }
+
+  /// Hides the currently displayed non-Unison lyrics document locally and
+  /// switches to the next available provider (or no-lyrics state).
+  Future<LyricsHideSwitchResult> hideCurrentNonUnisonLyrics() async {
+    final track = state.currentTrack;
+    final rawDoc = _rawLyricsOutcome?.document ?? state.lyricsOutcome?.document;
+    if (track == null ||
+        !track.isPlayable ||
+        rawDoc == null ||
+        rawDoc.source == LyricsProviderType.unison ||
+        rawDoc.source == LyricsProviderType.sample ||
+        rawDoc.syncLevel == LyricsSyncLevel.none ||
+        rawDoc.lines.isEmpty) {
+      return const LyricsHideSwitchResult(stale: true);
+    }
+
+    final generation = _playbackGeneration;
+    final entry = await ref
+        .read(hiddenLyricsProvider.notifier)
+        .hideProviderDocument(track: track, document: rawDoc);
+    if (entry == null) {
+      return const LyricsHideSwitchResult(stale: true);
+    }
+
+    final query = track.toLyricsQuery();
+    await _lyricsRepository.invalidateCacheForKey(query.storageKey);
+
+    if (!ref.mounted ||
+        generation != _playbackGeneration ||
+        state.currentTrack?.videoId.trim() != track.videoId.trim()) {
+      return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+    }
+
+    final loadSeq = ++_lyricsLoadSeq;
+    final token = _resetLyricsCancelToken();
+    state = state.copyWith(isLoadingLyrics: true);
+
+    try {
+      final outcome = await _lyricsRepository.getLyrics(
+        query,
+        forceRefresh: true,
+        cancelToken: token,
+      );
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+      }
+      _rawLyricsOutcome = outcome;
+      final hasLyrics =
+          outcome.document.syncLevel != LyricsSyncLevel.none &&
+          outcome.document.lines.isNotEmpty;
+      state = state.copyWith(
+        lyricsOutcome: _resolveOutcomeTranslations(outcome),
+        isLoadingLyrics: false,
+      );
+      unawaited(
+        _applyLyricsEnhancement(
+          generation: generation,
+          loadSeq: loadSeq,
+          rawOutcome: outcome,
+          cancelToken: token,
+        ),
+      );
+      return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: hasLyrics);
+    } catch (_) {
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return LyricsHideSwitchResult(hiddenEntry: entry, stale: true);
+      }
+      final noLyrics = _emptyLyricsOutcome(query);
+      _rawLyricsOutcome = noLyrics;
+      state = state.copyWith(lyricsOutcome: noLyrics, isLoadingLyrics: false);
+      return LyricsHideSwitchResult(hiddenEntry: entry, hasLyrics: false);
+    }
+  }
+
+  /// Removes [entry] from the hidden store and reloads lyrics if it belongs
+  /// to the currently playing track.
+  ///
+  /// When [cancelUnisonVote] is true for a Unison entry, attempts to remove the
+  /// server downvote as well; a network error during vote cancellation never
+  /// rolls back or blocks the local unhide.
+  Future<bool> unhideAndRestoreLyrics(
+    HiddenLyricsEntry entry, {
+    bool cancelUnisonVote = false,
+  }) async {
+    final removed = await ref.read(hiddenLyricsProvider.notifier).unhide(entry);
+    await _lyricsRepository.invalidateCacheForKey(entry.videoId);
+
+    if (cancelUnisonVote &&
+        entry.kind == HiddenLyricsKind.unisonSubmission &&
+        entry.unisonLyricsId != null) {
+      try {
+        await ref
+            .read(unisonCommunityProvider.notifier)
+            .cancelDownvoteIfActive(lyricsId: entry.unisonLyricsId!);
+      } catch (_) {}
+    }
+
+    if (!ref.mounted) return removed;
+    final currentTrack = state.currentTrack;
+    if (removed && currentTrack != null && currentTrack.isPlayable) {
+      final currentKey = hiddenLyricsTrackKey(
+        currentTrack.videoId,
+        artist: currentTrack.artist,
+        title: currentTrack.title,
+      );
+      if (currentKey == entry.videoId) {
+        await _lyricsRepository.invalidateCacheForKey(
+          currentTrack.toLyricsQuery().storageKey,
+        );
+        if (!ref.mounted) return removed;
+        final generation = _playbackGeneration;
+        final loadSeq = ++_lyricsLoadSeq;
+        final token = _resetLyricsCancelToken();
+        state = state.copyWith(isLoadingLyrics: true);
+        await _loadLyricsForTrack(
+          generation: generation,
+          loadSeq: loadSeq,
+          track: currentTrack,
+          cancelToken: token,
+          forceRefresh: true,
+        );
+      }
+    }
+    return removed;
+  }
+
+  /// Clears all hidden lyrics entries, invalidates affected caches, and
+  /// reloads lyrics if the current track was affected.
+  Future<void> clearAllHiddenLyrics() async {
+    final affectedKeys = await ref
+        .read(hiddenLyricsProvider.notifier)
+        .clearAll();
+    for (final key in affectedKeys) {
+      await _lyricsRepository.invalidateCacheForKey(key);
+    }
+    if (!ref.mounted) return;
+    final currentTrack = state.currentTrack;
+    if (currentTrack == null || !currentTrack.isPlayable) return;
+    final currentKey = hiddenLyricsTrackKey(
+      currentTrack.videoId,
+      artist: currentTrack.artist,
+      title: currentTrack.title,
+    );
+    if (affectedKeys.contains(currentKey)) {
+      await _lyricsRepository.invalidateCacheForKey(
+        currentTrack.toLyricsQuery().storageKey,
+      );
+      if (!ref.mounted) return;
+      final generation = _playbackGeneration;
+      final loadSeq = ++_lyricsLoadSeq;
+      final token = _resetLyricsCancelToken();
+      state = state.copyWith(isLoadingLyrics: true);
+      await _loadLyricsForTrack(
+        generation: generation,
+        loadSeq: loadSeq,
+        track: currentTrack,
+        cancelToken: token,
+        forceRefresh: true,
+      );
     }
   }
 
@@ -1773,9 +2113,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> refreshCurrentLyricsEnhancement() async {
     final raw = _rawLyricsOutcome ?? state.lyricsOutcome;
     if (raw == null) return;
-    final token = _activeCancelToken ?? CancelToken();
+    final token = _lyricsCancelToken ?? _activeCancelToken ?? CancelToken();
     await _applyLyricsEnhancement(
       generation: _playbackGeneration,
+      loadSeq: _lyricsLoadSeq,
       rawOutcome: raw,
       cancelToken: token,
     );
@@ -2083,8 +2424,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<void> _loadLyricsForTrack({
     required int generation,
+    required int loadSeq,
     required YtmTrack track,
     required CancelToken cancelToken,
+    bool forceRefresh = false,
   }) async {
     try {
       await ref
@@ -2095,7 +2438,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         final stored = await _offlineStore.readLyrics(track.videoId);
         if (stored != null &&
             stored.document.syncLevel != LyricsSyncLevel.none &&
-            stored.document.lines.isNotEmpty) {
+            stored.document.lines.isNotEmpty &&
+            !await _hiddenLyricsStore.isHidden(stored.document)) {
           offlineOutcome = stored;
         }
       } catch (_) {
@@ -2105,9 +2449,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
           offlineOutcome ??
           await _lyricsRepository.getLyrics(
             track.toLyricsQuery(),
+            forceRefresh: forceRefresh,
             cancelToken: cancelToken,
           );
-      if (!ref.mounted || generation != _playbackGeneration) return;
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
+        return;
+      }
       _rawLyricsOutcome = outcome;
       state = state.copyWith(
         lyricsOutcome: _resolveOutcomeTranslations(outcome),
@@ -2116,6 +2465,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       unawaited(
         _applyLyricsEnhancement(
           generation: generation,
+          loadSeq: loadSeq,
           rawOutcome: outcome,
           cancelToken: cancelToken,
         ),
@@ -2123,12 +2473,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel ||
           !ref.mounted ||
-          generation != _playbackGeneration) {
+          generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq) {
         return;
       }
       state = state.copyWith(isLoadingLyrics: false);
     } catch (_) {
-      if (ref.mounted && generation == _playbackGeneration) {
+      if (ref.mounted &&
+          generation == _playbackGeneration &&
+          loadSeq == _lyricsLoadSeq) {
         state = state.copyWith(isLoadingLyrics: false);
       }
     }
@@ -2156,10 +2509,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<void> _applyLyricsEnhancement({
     required int generation,
+    required int loadSeq,
     required LyricsFetchOutcome rawOutcome,
     required CancelToken cancelToken,
   }) async {
-    if (!ref.mounted || generation != _playbackGeneration) return;
+    if (!ref.mounted ||
+        generation != _playbackGeneration ||
+        loadSeq != _lyricsLoadSeq) {
+      return;
+    }
     final settings = ref.read(lyricsSettingsProvider);
     final resolvedDoc = rawOutcome.document.resolveEmbeddedTranslations(
       settings.targetLanguage.code,
@@ -2186,6 +2544,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       if (!ref.mounted ||
           generation != _playbackGeneration ||
+          loadSeq != _lyricsLoadSeq ||
           cancelToken.isCancelled) {
         return;
       }
@@ -2198,6 +2557,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // 音訳の補完失敗は元歌詞の表示を妨げない
       if (ref.mounted &&
           generation == _playbackGeneration &&
+          loadSeq == _lyricsLoadSeq &&
           state.lyricsOutcome?.document != resolvedDoc) {
         state = state.copyWith(
           lyricsOutcome: _withDocument(rawOutcome, resolvedDoc),

@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Kebijakan Privasi Google",
   "privacyLinkYouTube": "Persyaratan Layanan YouTube",
   "privacyLinkBetterLyrics": "Situs web Better Lyrics",
-  "privacyLinkUnison": "Situs web Unison"
+  "privacyLinkUnison": "Situs web Unison",
+  "commonUndo": "Urungkan",
+  "playerLyricsVoteUpUnisonOnly": "Dukungan positif hanya tersedia untuk lirik Unison",
+  "playerLyricsHideStep1": "Sembunyikan lirik ini",
+  "playerLyricsHideStep1Guide": "Tekan tombol merah tidak suka lainnya untuk menyembunyikan lirik ini (tekan tombol awal lagi untuk membatalkan)",
+  "playerLyricsHideConfirm": "Tekan untuk menyembunyikan lirik ini",
+  "playerLyricsHideCancel": "Batalkan penyembunyian lirik",
+  "playerLyricsHiddenMessage": "Lirik ini disembunyikan dan tidak akan ditampilkan lagi",
+  "playerLyricsUnisonDownvoteSwitched": "Suara negatif dikirim dan beralih ke kiriman Unison lain",
+  "playerLyricsUnisonDownvoteHidden": "Suara negatif dikirim dan lirik ini disembunyikan",
+  "settingsLyricsHiddenTitle": "Lirik tersembunyi",
+  "settingsLyricsHiddenEmptySummary": "Tidak ada",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count} item}}",
+  "settingsLyricsHiddenEmptyDesc": "Belum ada lirik yang disembunyikan dengan suara negatif",
+  "settingsLyricsHiddenRestore": "Tampilkan lagi",
+  "settingsLyricsHiddenClearAll": "Tampilkan semua",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Tampilkan lagi semua lirik tersembunyi?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Lirik yang sebelumnya disembunyikan akan kembali masuk pemilihan otomatis."
 }
