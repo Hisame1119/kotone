@@ -381,6 +381,19 @@ Future<void> _flushMicrotasks() async {
   await Future<void>.delayed(const Duration(milliseconds: 20));
 }
 
+class _GatedOfflineMediaStore extends InMemoryOfflineMediaStore {
+  final Map<String, Completer<void>> getRecordGates = {};
+
+  @override
+  Future<DownloadedTrackRecord?> getRecord(String videoId) async {
+    final gate = getRecordGates[videoId];
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
+    return super.getRecord(videoId);
+  }
+}
+
 void main() {
   late _FakeYtmApiClient fakeApi;
   late MockAudioBackend mockBackend;
@@ -1878,6 +1891,264 @@ void main() {
       await _flushMicrotasks();
       expect(controller.canSkipToNextTrack, isTrue);
     });
+
+    test('playAutoplayIndex updates queue, currentIndex, and autoplayTracks atomically without intermediate shrink', () async {
+      final gatedStore = _GatedOfflineMediaStore();
+      final localApi = _FakeYtmApiClient()
+        ..autoplayQueue = const [
+          YtmTrack(videoId: 'auto_c', title: 'Auto C', artist: 'X'),
+        ];
+      final localContainer = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(localApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(gatedStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(localContainer.dispose);
+
+      final controller = localContainer.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        localApi.trackA,
+        queue: [localApi.trackA],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+      expect(
+        ids(localContainer.read(playerControllerProvider).autoplayTracks),
+        ['auto_c'],
+      );
+
+      final observed = <({int queueLen, int index, int autoLen})>[];
+      localContainer.listen(playerControllerProvider, (_, next) {
+        observed.add((
+          queueLen: next.queue.length,
+          index: next.currentIndex,
+          autoLen: next.autoplayTracks.length,
+        ));
+      });
+
+      final gate = Completer<void>();
+      gatedStore.getRecordGates['auto_c'] = gate;
+      final future = controller.playAutoplayIndex(0);
+      await _flushMicrotasks();
+
+      // During getRecord await, autoplayTracks must not shrink before queue grows.
+      final mid = localContainer.read(playerControllerProvider);
+      expect(ids(mid.queue), ['track_a']);
+      expect(mid.currentIndex, 0);
+      expect(ids(mid.autoplayTracks), ['auto_c']);
+      expect(observed.any((s) => s.queueLen == 1 && s.autoLen == 0), isFalse);
+
+      gate.complete();
+      await future;
+      await _flushMicrotasks();
+
+      final after = localContainer.read(playerControllerProvider);
+      expect(ids(after.queue), ['track_a', 'auto_c']);
+      expect(after.currentIndex, 1);
+      expect(after.autoplayTracks.any((t) => t.videoId == 'auto_c'), isFalse);
+      expect(observed.any((s) => s.queueLen == 1 && s.autoLen == 0), isFalse);
+    });
+
+    test(
+      'playAutoplayIndex preserves candidates fetched while awaiting getRecord',
+      () async {
+        final gatedStore = _GatedOfflineMediaStore();
+        final localApi = _FakeYtmApiClient()
+          ..autoplayQueue = const [
+            YtmTrack(videoId: 'auto_c', title: 'Auto C', artist: 'X'),
+            YtmTrack(videoId: 'auto_d', title: 'Auto D', artist: 'X'),
+          ];
+        final localContainer = ProviderContainer(
+          overrides: [
+            onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+            ytmInnerTubeClientProvider.overrideWithValue(localApi),
+            audioBackendProvider.overrideWithValue(mockBackend),
+            offlineMediaStoreProvider.overrideWithValue(gatedStore),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: [fakeLyrics]),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpLyricsTranslationService(),
+            ),
+          ],
+        );
+        addTearDown(localContainer.dispose);
+
+        final controller = localContainer.read(
+          playerControllerProvider.notifier,
+        );
+        await controller.playTrack(
+          localApi.trackA,
+          queue: [localApi.trackA],
+          fetchWatchNextContext: false,
+        );
+        await _flushMicrotasks();
+
+        // Pause the prefetch that runs after promoting auto_c.
+        final prefetchCompleter = Completer<YtmWatchNextResult>();
+        localApi.autoplayCompleter = prefetchCompleter;
+        await controller.playAutoplayIndex(0);
+        await _flushMicrotasks();
+        expect(
+          ids(localContainer.read(playerControllerProvider).autoplayTracks),
+          ['auto_d'],
+        );
+
+        // Start promoting auto_d while gating its getRecord.
+        final gate = Completer<void>();
+        gatedStore.getRecordGates['auto_d'] = gate;
+        final future = controller.playAutoplayIndex(0);
+        await _flushMicrotasks();
+
+        // Complete the in-flight prefetch while getRecord is still pending.
+        prefetchCompleter.complete(
+          const YtmWatchNextResult(
+            queue: [
+              YtmTrack(videoId: 'auto_c', title: 'seed', artist: 'X'),
+              YtmTrack(videoId: 'auto_e', title: 'Auto E', artist: 'X'),
+              YtmTrack(videoId: 'auto_f', title: 'Auto F', artist: 'X'),
+            ],
+          ),
+        );
+        await _flushMicrotasks();
+        expect(
+          ids(localContainer.read(playerControllerProvider).autoplayTracks),
+          ['auto_d', 'auto_e', 'auto_f'],
+        );
+
+        // Release getRecord and verify auto_e / auto_f are preserved.
+        localApi.autoplayCompleter = null;
+        localApi.autoplayQueue = const [];
+        gate.complete();
+        await future;
+        await _flushMicrotasks();
+
+        final after = localContainer.read(playerControllerProvider);
+        expect(ids(after.queue), ['track_a', 'auto_c', 'auto_d']);
+        expect(after.currentIndex, 2);
+        expect(ids(after.autoplayTracks), ['auto_e', 'auto_f']);
+      },
+    );
+
+    test('playAutoplayIndex recomputes queue from live state and respects eligibility changes during getRecord', () async {
+      final gatedStore = _GatedOfflineMediaStore();
+      final localApi = _FakeYtmApiClient()
+        ..autoplayQueue = const [
+          YtmTrack(videoId: 'auto_c', title: 'Auto C', artist: 'X'),
+          YtmTrack(videoId: 'auto_d', title: 'Auto D', artist: 'X'),
+        ];
+      final localContainer = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(localApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(gatedStore),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(localContainer.dispose);
+
+      final controller = localContainer.read(playerControllerProvider.notifier);
+      await controller.playTrack(
+        localApi.trackA,
+        queue: [localApi.trackA],
+        fetchWatchNextContext: false,
+      );
+      await _flushMicrotasks();
+
+      // (1) Queue addition during getRecord is preserved.
+      final gate1 = Completer<void>();
+      gatedStore.getRecordGates['auto_c'] = gate1;
+      final future1 = controller.playAutoplayIndex(0);
+      await _flushMicrotasks();
+      controller.addToQueue(localApi.trackB);
+      gate1.complete();
+      await future1;
+      await _flushMicrotasks();
+
+      var state = localContainer.read(playerControllerProvider);
+      expect(ids(state.queue), ['track_a', 'track_b', 'auto_c']);
+      expect(state.currentIndex, 2);
+      expect(ids(state.autoplayTracks), contains('auto_d'));
+
+      // (2) Ineligibility toggle during getRecord does not resurrect autoplayTracks.
+      final gate2 = Completer<void>();
+      gatedStore.getRecordGates['auto_d'] = gate2;
+      final future2 = controller.playAutoplayIndex(0);
+      await _flushMicrotasks();
+      controller.cycleRepeatMode(); // PlayerRepeatMode.all
+      await _flushMicrotasks();
+      gate2.complete();
+      await future2;
+      await _flushMicrotasks();
+
+      state = localContainer.read(playerControllerProvider);
+      expect(ids(state.queue), ['track_a', 'track_b', 'auto_c', 'auto_d']);
+      expect(state.currentIndex, 3);
+      expect(state.autoplayTracks, isEmpty);
+    });
+
+    test(
+      'playAutoplayIndex deduplicates track added to queue during getRecord',
+      () async {
+        final gatedStore = _GatedOfflineMediaStore();
+        const autoC = YtmTrack(videoId: 'auto_c', title: 'Auto C', artist: 'X');
+        const autoD = YtmTrack(videoId: 'auto_d', title: 'Auto D', artist: 'X');
+        final localApi = _FakeYtmApiClient()..autoplayQueue = [autoC, autoD];
+        final localContainer = ProviderContainer(
+          overrides: [
+            onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+            ytmInnerTubeClientProvider.overrideWithValue(localApi),
+            audioBackendProvider.overrideWithValue(mockBackend),
+            offlineMediaStoreProvider.overrideWithValue(gatedStore),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: [fakeLyrics]),
+            ),
+            lyricsTranslationServiceProvider.overrideWithValue(
+              _NoOpLyricsTranslationService(),
+            ),
+          ],
+        );
+        addTearDown(localContainer.dispose);
+
+        final controller = localContainer.read(
+          playerControllerProvider.notifier,
+        );
+        await controller.playTrack(
+          localApi.trackA,
+          queue: [localApi.trackA],
+          fetchWatchNextContext: false,
+        );
+        await _flushMicrotasks();
+
+        final gate = Completer<void>();
+        gatedStore.getRecordGates['auto_c'] = gate;
+        final future = controller.playAutoplayIndex(0);
+        await _flushMicrotasks();
+        controller.addToQueue(autoC);
+        gate.complete();
+        await future;
+        await _flushMicrotasks();
+
+        final state = localContainer.read(playerControllerProvider);
+        expect(ids(state.queue), ['track_a', 'auto_c']);
+        expect(state.currentIndex, 1);
+      },
+    );
   });
 
   group('1 曲だけの明示キュー（ホーム・最近再生から選んだ場合）', () {

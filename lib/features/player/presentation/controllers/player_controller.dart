@@ -76,6 +76,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   CancelToken? _activeCancelToken;
   int _playbackGeneration = 0;
 
+  /// Monotonically incremented whenever a playback start/stop generation begins.
+  int get playbackGeneration => _playbackGeneration;
+
   /// 再生履歴へ記録済みの再生世代（同じ再生の回復・再開で二重記録しない）。
   int _historyRecordedGeneration = -1;
 
@@ -685,6 +688,29 @@ class PlayerController extends Notifier<PlayerQueueState> {
     String? fallbackStreamUrl,
     bool fetchWatchNextContext = true,
     bool routeLiveToStation = true,
+  }) => _playTrack(
+    track,
+    queue: queue,
+    overrideStreamUrl: overrideStreamUrl,
+    fallbackStreamUrl: fallbackStreamUrl,
+    fetchWatchNextContext: fetchWatchNextContext,
+    routeLiveToStation: routeLiveToStation,
+  );
+
+  /// Shared playback entry point for [playTrack] and [playAutoplayIndex].
+  ///
+  /// When [autoplayPromoteTracks] is provided, the queue and remaining autoplay
+  /// tracks are recomputed from the latest state right before committing, so
+  /// queue/index/autoplay updates happen atomically after the offline record
+  /// lookup completes.
+  Future<void> _playTrack(
+    YtmTrack track, {
+    List<YtmTrack>? queue,
+    String? overrideStreamUrl,
+    String? fallbackStreamUrl,
+    bool fetchWatchNextContext = true,
+    bool routeLiveToStation = true,
+    List<YtmTrack>? autoplayPromoteTracks,
   }) async {
     if (!track.isPlayable && overrideStreamUrl == null) {
       return;
@@ -756,12 +782,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).setImmediate(0);
     final wasPlaying = state.isPlaying;
 
+    // Recompute promoted autoplay tracks against the latest queue so concurrent
+    // queue edits (e.g. addToQueue / enqueueNext) during getRecord are kept.
+    final List<YtmTrack>? resolvedQueue;
+    if (autoplayPromoteTracks != null) {
+      final baseQueue = state.queue;
+      final inQueue = {for (final t in baseQueue) t.videoId};
+      final target = autoplayPromoteTracks.last;
+      final moving = [
+        for (final t in autoplayPromoteTracks)
+          if (!inQueue.contains(t.videoId) || identical(t, target)) t,
+      ];
+      resolvedQueue = [
+        for (final t in baseQueue)
+          if (t.videoId != target.videoId) t,
+        ...moving,
+      ];
+    } else {
+      resolvedQueue = queue;
+    }
+
     // 画面から渡された明示キューにはライブ配信を入れない（キュー内の遷移で
     // 渡し直すキューは、そのまま保つ）。
-    final explicitQueue = queue == null || !routeLiveToStation
-        ? queue
+    final explicitQueue = resolvedQueue == null || !routeLiveToStation
+        ? resolvedQueue
         : [
-            for (final item in queue)
+            for (final item in resolvedQueue)
               if (!item.isLiveStream || item.videoId == track.videoId) item,
           ];
     final nextQueue = _buildInitialQueue(
@@ -776,6 +822,47 @@ class PlayerController extends Notifier<PlayerQueueState> {
             ],
     );
     final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
+
+    // Derive remaining autoplay tracks from the latest state so candidates
+    // fetched while awaiting getRecord are preserved, and cancel any stale
+    // fetch tied to the previous seed.
+    List<YtmTrack>? updatedAutoplayTracks;
+    if (autoplayPromoteTracks != null) {
+      final eligible =
+          ref.read(autoplayProvider) &&
+          state.repeatMode == PlayerRepeatMode.off &&
+          !state.shuffle &&
+          nextQueue.isNotEmpty;
+      if (eligible) {
+        final newSeed = nextQueue.last.videoId;
+        if (_autoplaySeedId != newSeed) {
+          _autoplayGeneration++;
+          _autoplayToken?.cancel('autoplay seed changed');
+          _autoplayToken = null;
+          _autoplayInFlight = null;
+          _autoplaySeedId = newSeed;
+        }
+        final consumedIds = {
+          for (final t in autoplayPromoteTracks) t.videoId,
+          for (final t in nextQueue) t.videoId,
+        };
+        final hideExplicit = ref.read(hideExplicitProvider);
+        updatedAutoplayTracks = [
+          for (final t in state.autoplayTracks)
+            if (!consumedIds.contains(t.videoId) &&
+                (!hideExplicit || !t.isExplicit))
+              t,
+        ];
+      } else {
+        _autoplayGeneration++;
+        _autoplayToken?.cancel('autoplay ineligible');
+        _autoplayToken = null;
+        _autoplayInFlight = null;
+        _autoplaySeedId = null;
+        updatedAutoplayTracks = const [];
+      }
+    }
+
     _hasMutatedRecent = true;
     // 確定前は尺なしで最近再生へ入れ、確定後に更新する。記録で確定済み
     // ならその尺で入れる。入口の尺をそのまま保存しない。
@@ -788,6 +875,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(
       queue: nextQueue,
       currentIndex: nextIndex >= 0 ? nextIndex : 0,
+      autoplayTracks: updatedAutoplayTracks,
       status: PlayerPlaybackStatus.loading,
       isLoadingStream: true,
       positionMs: 0,
@@ -831,7 +919,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _loadWatchNextAndRelated(
           generation: generation,
           track: startTrack,
-          preserveExplicitQueue: queue != null,
+          preserveExplicitQueue: resolvedQueue != null,
           cancelToken: cancelToken,
         ),
     ]);
@@ -1230,26 +1318,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // 自動再生の曲を手で選ぶのも手動スキップ。曲終了からの自動遷移では
     // 時間指定のスリープタイマーを残す。
     if (!fromCompletion) clearSleepTimer();
-    final target = auto[index];
-    // 取得後に「次に再生」などでキューへ入った曲は二重に入れない。
-    final inQueue = {for (final t in state.queue) t.videoId};
-    final moving = [
-      for (final t in auto.sublist(0, index + 1))
-        if (!inQueue.contains(t.videoId) || identical(t, target)) t,
-    ];
-    final nextQueue = [
-      for (final t in state.queue)
-        if (t.videoId != target.videoId) t,
-      ...moving,
-    ];
-    // 移した曲が新しい種になる。残りの自動再生の曲はそのまま使う。
-    _autoplaySeedId = moving.last.videoId;
-    state = state.copyWith(autoplayTracks: auto.sublist(index + 1));
-    await playTrack(
-      moving.last,
-      queue: nextQueue,
+    final promoteTracks = auto.sublist(0, index + 1);
+    await _playTrack(
+      promoteTracks.last,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
+      autoplayPromoteTracks: promoteTracks,
     );
   }
 
