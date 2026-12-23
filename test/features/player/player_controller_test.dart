@@ -2139,7 +2139,15 @@ void main() {
         gatedStore.getRecordGates['auto_c'] = gate;
         final future = controller.playAutoplayIndex(0);
         await _flushMicrotasks();
-        controller.addToQueue(autoC);
+        // Add a distinct YtmTrack instance with the same videoId as autoC.
+        final distinctAutoC = YtmTrack(
+          videoId: 'auto_c',
+          title: 'Auto C (queue copy)',
+          artist: 'X',
+          durationSeconds: 180,
+        );
+        expect(identical(distinctAutoC, autoC), isFalse);
+        controller.addToQueue(distinctAutoC);
         gate.complete();
         await future;
         await _flushMicrotasks();
@@ -2147,6 +2155,7 @@ void main() {
         final state = localContainer.read(playerControllerProvider);
         expect(ids(state.queue), ['track_a', 'auto_c']);
         expect(state.currentIndex, 1);
+        expect(state.currentTrack?.videoId, 'auto_c');
       },
     );
   });

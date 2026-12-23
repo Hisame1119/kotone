@@ -785,13 +785,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // Recompute promoted autoplay tracks against the latest queue so concurrent
     // queue edits (e.g. addToQueue / enqueueNext) during getRecord are kept.
     final List<YtmTrack>? resolvedQueue;
-    if (autoplayPromoteTracks != null) {
+    if (autoplayPromoteTracks != null && autoplayPromoteTracks.isNotEmpty) {
       final baseQueue = state.queue;
-      final inQueue = {for (final t in baseQueue) t.videoId};
       final target = autoplayPromoteTracks.last;
-      final moving = [
-        for (final t in autoplayPromoteTracks)
-          if (!inQueue.contains(t.videoId) || identical(t, target)) t,
+      final seenIds = {
+        for (final t in baseQueue)
+          if (t.videoId != target.videoId) t.videoId,
+      };
+      final moving = <YtmTrack>[
+        for (var i = 0; i < autoplayPromoteTracks.length - 1; i++)
+          if (autoplayPromoteTracks[i].videoId != target.videoId &&
+              seenIds.add(autoplayPromoteTracks[i].videoId))
+            autoplayPromoteTracks[i],
+        target,
       ];
       resolvedQueue = [
         for (final t in baseQueue)
