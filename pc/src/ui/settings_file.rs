@@ -21,7 +21,7 @@ pub const KEYS: &[&str] = &[
     // Playback
     "autoplay", "double_click_to_play", "smart_shuffle", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "play_songs", "show_video", "video_quality",
-    "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
+    "video_fill", "ambient_light", "animated_covers", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "keep_pitch", "reverb_room",
     // Content
     "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
@@ -257,6 +257,15 @@ mod tests {
     fn an_older_file_with_a_theme_still_imports() {
         let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"classic","lyric_look":"spicy-for-ytm","font":"Inter"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "Inter".to_owned())]));
+    }
+
+    /// A file exported before SponsorBlock was removed (#141) still comes in:
+    /// its `sponsorblock` key is ignored and the rest is taken.
+    #[test]
+    fn an_older_file_with_sponsorblock_still_imports() {
+        let text = r#"{"app":"kotone settings","version":1,"settings":{"sponsorblock":"1","font":"Inter"}}"#;
+        assert_eq!(parse(text).unwrap(), BTreeMap::from([("font".to_owned(), "Inter".to_owned())]));
+        assert!(!KEYS.contains(&"sponsorblock"));
     }
 
     #[test]

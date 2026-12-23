@@ -194,8 +194,6 @@ settings-animated-covers = Анімовані обкладинки
 settings-animated-covers-desc = Анімує деякі обкладинки на екрані відтворення, якщо в Apple Music є відповідне відео. Для пошуку назва й виконавець кожного треку надсилаються до Apple Music.
 settings-hide-videos-in-search = Приховувати відео в пошуку
 settings-hide-videos-in-search-desc = Лишає в результатах пошуку тільки треки, альбоми, виконавців і списки відтворення.
-settings-skip-non-music-parts = Пропускати фрагменти без музики
-settings-skip-non-music-parts-desc = Пропускає розмови, сценки та рекламні вставки, позначені спільнотою SponsorBlock. В альбомних версіях таких фрагментів немає.
 
 ## Lyrics
 

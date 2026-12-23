@@ -194,8 +194,6 @@ settings-animated-covers = Geanimeerde hoezen
 settings-animated-covers-desc = Animeert sommige albumhoezen in Speelt nu als Apple Music er een clip voor heeft. De zoekopdracht stuurt de titel en artiest van elk nummer naar Apple Music.
 settings-hide-videos-in-search = Video’s in zoekresultaten verbergen
 settings-hide-videos-in-search-desc = Toont alleen nummers, albums, artiesten en afspeellijsten in de resultaten.
-settings-skip-non-music-parts = Delen zonder muziek overslaan
-settings-skip-non-music-parts-desc = Slaat gesprekken, sketches en sponsorstukken over die de SponsorBlock-community in muziekvideo’s markeert. Albumversies bevatten die delen niet.
 
 ## Lyrics
 

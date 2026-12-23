@@ -194,8 +194,6 @@ settings-animated-covers = Sampul bergerak
 settings-animated-covers-desc = Sampul beberapa album bergerak di layar Sedang diputar kalau Apple Music punya klip-nya.
 settings-hide-videos-in-search = Sembunyikan video dari pencarian
 settings-hide-videos-in-search-desc = Hasil pencarian hanya menampilkan lagu, album, artis, dan playlist.
-settings-skip-non-music-parts = Lewati bagian non-musik
-settings-skip-non-music-parts-desc = Lompati bagian percakapan, skit, dan jeda sponsor pada video musik berdasarkan penanda komunitas SponsorBlock. Tidak berlaku untuk versi album lagu.
 
 ## Lyrics
 

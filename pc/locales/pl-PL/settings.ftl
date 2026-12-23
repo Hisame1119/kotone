@@ -194,8 +194,6 @@ settings-animated-covers = Animowane okładki
 settings-animated-covers-desc = Animuje niektóre okładki podczas odtwarzania, jeśli Apple Music ma odpowiedni klip. Wyszukiwanie wysyła tytuł i wykonawcę każdego utworu do Apple Music.
 settings-hide-videos-in-search = Ukryj filmy w wynikach wyszukiwania
 settings-hide-videos-in-search-desc = Wyniki wyszukiwania pokazują tylko utwory, albumy, wykonawców i playlisty.
-settings-skip-non-music-parts = Pomijaj fragmenty bez muzyki
-settings-skip-non-music-parts-desc = Pomija rozmowy, scenki i reklamy oznaczone przez społeczność SponsorBlock w teledyskach. Wersje albumowe nie mają takich fragmentów.
 
 ## Lyrics
 

@@ -194,8 +194,6 @@ settings-animated-covers = एनिमेटेड कवर
 settings-animated-covers-desc = कुछ एल्बम के कवर अभी चल रहे हैं, जहां Apple Music के पास उनके लिए एक क्लिप है। उन्हें ढूँढने से प्रत्येक गीत का शीर्षक और कलाकार Apple Music को भेज दिया जाता है।
 settings-hide-videos-in-search = खोज में वीडियो छुपाएं
 settings-hide-videos-in-search-desc = खोज परिणामों में केवल गाने, एल्बम, कलाकार और प्लेलिस्ट।
-settings-skip-non-music-parts = गैर-संगीत भागों को छोड़ें
-settings-skip-non-music-parts-desc = SponsorBlock समुदाय द्वारा चिह्नित, संगीत वीडियो में बातचीत, प्रहसन और प्रायोजक ब्रेक पर ध्यान दें। एल्बम गानों में कोई नहीं है.
 
 ## Lyrics
 

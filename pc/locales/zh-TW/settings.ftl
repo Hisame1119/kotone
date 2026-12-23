@@ -194,8 +194,6 @@ settings-animated-covers = 動態封面
 settings-animated-covers-desc = 有些專輯封面在正在播放裡會動，那是 Apple Music 提供的短片。找它們時會把每首歌的歌名和藝人傳給 Apple Music。
 settings-hide-videos-in-search = 在搜尋裡隱藏影片
 settings-hide-videos-in-search-desc = 搜尋結果只留歌曲、專輯、藝人和播放清單。
-settings-skip-non-music-parts = 略過非音樂段落
-settings-skip-non-music-parts-desc = 照 SponsorBlock 社群標的，把音樂影片裡的聊天、短劇和業配跳掉。專輯裡的歌本來就沒有。
 
 ## Lyrics
 

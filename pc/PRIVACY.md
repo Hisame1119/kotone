@@ -97,10 +97,6 @@ ship with the lyrics themselves need no sending.
 
 - **Apple Music Canvas** (animated covers, **off by default**): when
   enabled, song details are used to look up animated artwork from Apple.
-- **SponsorBlock** (`sponsor.ajay.app`, **off by default**): when enabled,
-  receives the first four characters of a hash of the video's ID, to find
-  non-music parts of music videos to skip. It never sees which video is
-  playing.
 - **Last.fm** (`ws.audioscrobbler.com`), only after you connect your
   Last.fm account, receives the songs you play (title, artist, album,
   length, and when you played them).
