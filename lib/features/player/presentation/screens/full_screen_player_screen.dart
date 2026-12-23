@@ -26,6 +26,7 @@ import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
+import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -5171,8 +5172,6 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
   return (doc: doc, canSwitch: canSwitch);
 }
 
-String _signedMs(int ms) => '${ms >= 0 ? '+' : ''}$ms';
-
 /// 歌詞設定シートの中身。シート内の画面送りはネストした Navigator で
 /// 右へスライドし、左端スワイプで戻れる（設定画面と同じ方式）。
 class _LyricsSettingsSheet extends StatefulWidget {
@@ -5229,7 +5228,7 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
     final playerState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
-    final sliderValue = settings.offsetMs.clamp(-2000, 2000).toDouble();
+    String signed(int ms) => isolateOffsetText(context, formatSignedOffset(ms));
 
     return LyricsSettingsPage(
       isRoot: true,
@@ -5255,72 +5254,24 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.playerLyricsTrackOffsetTitle,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${_signedMs(settings.offsetMs)} ms',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: surface.fg(0.70),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: l10n.settingsLyricsOffsetReset,
-                        onPressed: () => unawaited(notifier.resetOffsetMs()),
-                        icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                      ),
-                    ],
-                  ),
-                  if (settings.globalOffsetMs != 0)
-                    Text(
-                      l10n.playerLyricsOffsetSummary(
-                        _signedMs(settings.globalOffsetMs),
-                        _signedMs(settings.offsetMs),
-                        _signedMs(settings.effectiveOffsetMs),
-                      ),
-                      key: const Key('lyrics_offset_total_summary'),
-                      style: TextStyle(fontSize: 12, color: surface.fg(0.58)),
+            LyricsOffsetControl(
+              keyPrefix: 'lyrics_offset',
+              title: l10n.playerLyricsTrackOffsetTitle,
+              valueMs: settings.offsetMs,
+              sliderMinMs: LyricsSettingsState.minTrackOffsetSliderMs,
+              sliderMaxMs: LyricsSettingsState.maxTrackOffsetSliderMs,
+              minMs: LyricsSettingsState.minTrackOffsetMs,
+              maxMs: LyricsSettingsState.maxTrackOffsetMs,
+              onChanged: (ms) => unawaited(notifier.setOffsetMs(ms)),
+              onAdjust: (delta) => unawaited(notifier.adjustOffsetMs(delta)),
+              onReset: () => unawaited(notifier.resetOffsetMs()),
+              summary: settings.globalOffsetMs == 0
+                  ? null
+                  : l10n.playerLyricsOffsetSummary(
+                      signed(settings.globalOffsetMs),
+                      signed(settings.offsetMs),
+                      signed(settings.effectiveOffsetMs),
                     ),
-                  Slider(
-                    key: const Key('lyrics_offset_slider'),
-                    min: -2000,
-                    max: 2000,
-                    divisions: 80,
-                    value: sliderValue,
-                    label: '${sliderValue.round()} ms',
-                    onChanged: (value) =>
-                        unawaited(notifier.setOffsetMs(value.round())),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      for (final delta in const [-50, -10, 10, 50])
-                        OutlinedButton(
-                          onPressed: () =>
-                              unawaited(notifier.adjustOffsetMs(delta)),
-                          child: Text('${_signedMs(delta)}ms'),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
             ),
             if (outcome != null)
               Padding(

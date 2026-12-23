@@ -27,6 +27,7 @@ import '../../../feedback/presentation/providers/feedback_providers.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
+import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../update/data/update_checker.dart';
@@ -806,78 +807,18 @@ class LyricsSettingsPage extends ConsumerWidget {
           header: l10n.settingsLyricsSyncSection,
           footer: l10n.settingsLyricsGlobalOffsetFooter,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.settingsLyricsGlobalOffsetTitle,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${settings.globalOffsetMs >= 0 ? '+' : ''}${settings.globalOffsetMs} ms',
-                        key: const Key('settings_lyrics_global_offset_value'),
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: context.kotoneTheme.fg(0.70),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    key: const Key('settings_lyrics_global_offset_slider'),
-                    min: LyricsSettingsState.minGlobalOffsetMs.toDouble(),
-                    max: LyricsSettingsState.maxGlobalOffsetMs.toDouble(),
-                    divisions: 200,
-                    value: settings.globalOffsetMs
-                        .clamp(
-                          LyricsSettingsState.minGlobalOffsetMs,
-                          LyricsSettingsState.maxGlobalOffsetMs,
-                        )
-                        .toDouble(),
-                    label:
-                        '${settings.globalOffsetMs >= 0 ? '+' : ''}${settings.globalOffsetMs} ms',
-                    onChanged: (v) => unawaited(
-                      notifier.setGlobalOffsetMs(((v / 50).round()) * 50),
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.center,
-                    children: [
-                      OutlinedButton(
-                        key: const Key('settings_lyrics_global_offset_minus50'),
-                        onPressed: () =>
-                            unawaited(notifier.adjustGlobalOffsetMs(-50)),
-                        child: const Text('-50ms'),
-                      ),
-                      OutlinedButton(
-                        key: const Key('settings_lyrics_global_offset_plus50'),
-                        onPressed: () =>
-                            unawaited(notifier.adjustGlobalOffsetMs(50)),
-                        child: const Text('+50ms'),
-                      ),
-                      OutlinedButton(
-                        key: const Key('settings_lyrics_global_offset_reset'),
-                        onPressed: settings.globalOffsetMs == 0
-                            ? null
-                            : () => unawaited(notifier.resetGlobalOffsetMs()),
-                        child: Text(l10n.settingsLyricsOffsetReset),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            LyricsOffsetControl(
+              keyPrefix: 'settings_lyrics_global_offset',
+              title: l10n.settingsLyricsGlobalOffsetTitle,
+              valueMs: settings.globalOffsetMs,
+              sliderMinMs: LyricsSettingsState.minGlobalOffsetMs,
+              sliderMaxMs: LyricsSettingsState.maxGlobalOffsetMs,
+              minMs: LyricsSettingsState.minGlobalOffsetMs,
+              maxMs: LyricsSettingsState.maxGlobalOffsetMs,
+              onChanged: (ms) => unawaited(notifier.setGlobalOffsetMs(ms)),
+              onAdjust: (delta) =>
+                  unawaited(notifier.adjustGlobalOffsetMs(delta)),
+              onReset: () => unawaited(notifier.resetGlobalOffsetMs()),
             ),
           ],
         ),

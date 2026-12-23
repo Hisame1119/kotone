@@ -148,8 +148,17 @@ class LyricsSettingsState {
   static const double maxFontScale = 1.50;
   static const double minSubtextScale = 0.70;
   static const double maxSubtextScale = 1.50;
+
+  // The slider ranges differ on purpose: the global offset absorbs large
+  // device or output latency, while the per-track offset is a fine correction
+  // for one song. Per-track values may be stored beyond the slider range (step
+  // buttons, older versions), so the UI must show them without clamping.
   static const int minGlobalOffsetMs = -5000;
   static const int maxGlobalOffsetMs = 5000;
+  static const int minTrackOffsetSliderMs = -2000;
+  static const int maxTrackOffsetSliderMs = 2000;
+  static const int minTrackOffsetMs = -10000;
+  static const int maxTrackOffsetMs = 10000;
   static const int minEffectiveOffsetMs = -15000;
   static const int maxEffectiveOffsetMs = 15000;
 
@@ -712,13 +721,14 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     }
   }
 
-  Future<void> adjustOffsetMs(int deltaMs) async {
-    final next = (state.offsetMs + deltaMs).clamp(-10000, 10000);
-    await setOffsetMs(next);
-  }
+  Future<void> adjustOffsetMs(int deltaMs) =>
+      setOffsetMs(state.offsetMs + deltaMs);
 
   Future<void> setOffsetMs(int offsetMs) async {
-    final clamped = offsetMs.clamp(-10000, 10000);
+    final clamped = offsetMs.clamp(
+      LyricsSettingsState.minTrackOffsetMs,
+      LyricsSettingsState.maxTrackOffsetMs,
+    );
     state = state.copyWith(offsetMs: clamped);
     if (state.activeTrackKey.isNotEmpty) {
       await ref

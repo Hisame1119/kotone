@@ -1030,14 +1030,35 @@ void main() {
     expect(find.byKey(const Key('player_more_sheet')), findsNothing);
     expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsOneWidget);
     expect(find.text('歌詞設定'), findsOneWidget);
-    expect(find.text('-50ms'), findsOneWidget);
-    expect(find.text('+10ms'), findsOneWidget);
+    expect(find.byKey(const Key('lyrics_offset_minus10')), findsOneWidget);
+    expect(find.byKey(const Key('lyrics_offset_plus10')), findsOneWidget);
+    expect(find.textContaining('50 ms'), findsNothing);
     expect(find.byKey(const Key('lyrics_offset_slider')), findsOneWidget);
     expect(find.byTooltip('歌詞を再取得'), findsWidgets);
 
-    await tester.tap(find.text('+10ms'));
+    final offsetValue = find.byKey(const Key('lyrics_offset_value'));
+    expect(tester.widget<Text>(offsetValue).data, '0 ms');
+    await tester.tap(find.byKey(const Key('lyrics_offset_plus10')));
     await _pumpFrames(tester);
-    expect(find.text('+10 ms'), findsOneWidget);
+    expect(tester.widget<Text>(offsetValue).data, '+10 ms');
+
+    // スライダーの範囲外の保存値と合計行も、実際のシートで表示する。
+    final container = ProviderScope.containerOf(tester.element(offsetValue));
+    final settings = container.read(lyricsSettingsProvider.notifier);
+    await settings.setOffsetMs(3000);
+    await settings.setGlobalOffsetMs(200);
+    await _pumpFrames(tester);
+    expect(tester.widget<Text>(offsetValue).data, '+3000 ms');
+    expect(find.byKey(const Key('lyrics_offset_range_note')), findsOneWidget);
+    expect(
+      find.text('全体 +200 ms ＋ この曲 +3000 ms ＝ 合計 +3200 ms'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('lyrics_offset_reset')));
+    await settings.resetGlobalOffsetMs();
+    await _pumpFrames(tester);
+    expect(tester.widget<Text>(offsetValue).data, '0 ms');
+    expect(find.byKey(const Key('lyrics_offset_total_summary')), findsNothing);
 
     // 提供元選択へ右遷移し、戻るボタンで戻れる。
     await tester.tap(
