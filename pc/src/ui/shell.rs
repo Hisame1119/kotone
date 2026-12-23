@@ -775,6 +775,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         _ => crate::tr!("nav-listen-together").to_owned(),
     };
     nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
+    // Here as well as in the top bar (`settings_in_topbar`): a second way in, to the same sheet.
+    nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, settings_open, &mut go_to);
 
     ui.add_space(14.0);
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
