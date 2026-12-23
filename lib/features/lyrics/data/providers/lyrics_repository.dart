@@ -4,7 +4,9 @@ import 'package:dio/dio.dart';
 
 import '../../domain/lyrics_models.dart';
 import '../../domain/lyrics_provider.dart';
+import '../cache/hidden_lyrics_store.dart';
 import '../cache/lyrics_cache_store.dart';
+import 'unison_lyrics_provider.dart';
 
 /// リポジトリ取得結果（採用ドキュメントと試行プロバイダ履歴）。
 class LyricsFetchOutcome {
@@ -31,6 +33,7 @@ class LyricsRepository {
     required List<LyricsProvider> providers,
     this.activeProviderOrder,
     this._persistentCache,
+    this._hiddenStore,
     this.hitCacheTtl = const Duration(days: 7),
     this.missCacheTtl = const Duration(minutes: 15),
     this.transientMissTtl = const Duration(minutes: 3),
@@ -41,12 +44,41 @@ class LyricsRepository {
   final List<LyricsProvider> _providers;
   final List<LyricsProviderType> Function()? activeProviderOrder;
   final LyricsCacheStore? _persistentCache;
+  final HiddenLyricsStore? _hiddenStore;
   final Duration hitCacheTtl;
   final Duration missCacheTtl;
   final Duration transientMissTtl;
   final DateTime Function() _clock;
 
   final Map<String, _CacheEntry> _cache = {};
+  final Map<String, int> _cacheMutationEpoch = {};
+  int _globalMutationEpoch = 0;
+
+  int _effectiveEpoch(String baseKey) =>
+      _globalMutationEpoch + (_cacheMutationEpoch[baseKey] ?? 0);
+
+  void _bumpKeyEpoch(String baseKey) {
+    _cacheMutationEpoch[baseKey] = (_cacheMutationEpoch[baseKey] ?? 0) + 1;
+  }
+
+  Future<bool> _isHiddenDocument(LyricsDocument document) async {
+    final store = _hiddenStore;
+    if (store == null) return false;
+    return store.isHidden(document);
+  }
+
+  Future<Set<int>> _hiddenUnisonIdsFor(String trackKey) async {
+    final store = _hiddenStore;
+    if (store == null) return const <int>{};
+    return store.hiddenUnisonIdsFor(trackKey);
+  }
+
+  UnisonLyricsProvider? _findUnisonProvider() {
+    for (final p in _providers) {
+      if (p is UnisonLyricsProvider) return p;
+    }
+    return null;
+  }
 
   List<LyricsProvider> _resolveActiveProviders() {
     final resolver = activeProviderOrder;
@@ -88,6 +120,7 @@ class LyricsRepository {
       );
     }
 
+    final epochAtStart = _effectiveEpoch(baseKey);
     final activeProviders = _resolveActiveProviders();
     final activeTypes = <LyricsProviderType>{
       for (final p in activeProviders) p.type,
@@ -97,7 +130,8 @@ class LyricsRepository {
       final cached = _cache[baseKey];
       if (cached != null &&
           now.isBefore(cached.expiresAt) &&
-          !_isStaleCachedDocument(cached.outcome.document, activeTypes)) {
+          !_isStaleCachedDocument(cached.outcome.document, activeTypes) &&
+          !await _isHiddenDocument(cached.outcome.document)) {
         return LyricsFetchOutcome(
           document: cached.outcome.document,
           attemptedProviders: cached.outcome.attemptedProviders,
@@ -106,14 +140,23 @@ class LyricsRepository {
       }
 
       final persisted = await _persistentCache?.load(baseKey, now: now);
-      if (persisted != null &&
-          !_isStaleCachedDocument(persisted.outcome.document, activeTypes) &&
-          !_isFromOlderProviderSet(persisted)) {
-        _cache[baseKey] = _CacheEntry(
-          outcome: persisted.outcome,
-          expiresAt: persisted.expiresAt,
-        );
-        return persisted.outcome;
+      if (persisted != null) {
+        final isHidden = await _isHiddenDocument(persisted.outcome.document);
+        if (isHidden) {
+          await _persistentCache?.remove(baseKey);
+        } else if (!_isStaleCachedDocument(
+              persisted.outcome.document,
+              activeTypes,
+            ) &&
+            !_isFromOlderProviderSet(persisted)) {
+          if (_effectiveEpoch(baseKey) == epochAtStart) {
+            _cache[baseKey] = _CacheEntry(
+              outcome: persisted.outcome,
+              expiresAt: persisted.expiresAt,
+            );
+          }
+          return persisted.outcome;
+        }
       }
     }
 
@@ -127,14 +170,42 @@ class LyricsRepository {
       }
       attempted.add(provider.displayName);
 
-      final LyricsDocument? candidate;
+      LyricsDocument? candidate;
       try {
-        candidate = await provider.fetchLyrics(query, cancelToken: cancelToken);
+        if (provider is UnisonLyricsProvider) {
+          final hiddenIds = await _hiddenUnisonIdsFor(baseKey);
+          if (hiddenIds.isNotEmpty) {
+            final variants = await provider.fetchVariants(
+              query,
+              cancelToken: cancelToken,
+            );
+            for (final variant in variants) {
+              final id = variant.attribution?.unisonLyricsId;
+              if (id != null && hiddenIds.contains(id)) continue;
+              if (await _isHiddenDocument(variant)) continue;
+              candidate = variant;
+              break;
+            }
+          } else {
+            candidate = await provider.fetchLyrics(
+              query,
+              cancelToken: cancelToken,
+            );
+          }
+        } else {
+          candidate = await provider.fetchLyrics(
+            query,
+            cancelToken: cancelToken,
+          );
+        }
       } on LyricsProviderTemporarilyUnavailable {
         hadTransientFailure = true;
         continue;
       }
       if (candidate == null) {
+        continue;
+      }
+      if (await _isHiddenDocument(candidate)) {
         continue;
       }
 
@@ -180,6 +251,13 @@ class LyricsRepository {
       return outcome;
     }
 
+    // Do not cache if a hide/switch/invalidation happened while in flight or
+    // if the document became hidden before this fetch completed.
+    if (_effectiveEpoch(baseKey) != epochAtStart ||
+        await _isHiddenDocument(finalDoc)) {
+      return outcome;
+    }
+
     final isMiss = finalDoc.syncLevel == LyricsSyncLevel.none;
     if (isMiss && hadTransientFailure) {
       _cache[baseKey] = _CacheEntry(
@@ -195,6 +273,65 @@ class LyricsRepository {
     await _persistentCache?.save(baseKey, outcome, expiresAt);
 
     return outcome;
+  }
+
+  /// Fetches the next non-hidden Unison submission in server rank order and
+  /// stores it in the automatic-selection cache so subsequent plays reuse it.
+  ///
+  /// Returns `null` if no non-hidden Unison variant exists (or if cancelled).
+  Future<LyricsFetchOutcome?> fetchNextUnisonVariant(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async {
+    final unisonProvider = _findUnisonProvider();
+    if (unisonProvider == null) return null;
+
+    final baseKey = query.storageKey;
+    final variants = await unisonProvider.fetchVariants(
+      query,
+      cancelToken: cancelToken,
+    );
+    if (cancelToken?.isCancelled == true) return null;
+
+    final hiddenIds = await _hiddenUnisonIdsFor(baseKey);
+    LyricsDocument? selected;
+    for (final variant in variants) {
+      final id = variant.attribution?.unisonLyricsId;
+      if (id != null && hiddenIds.contains(id)) continue;
+      if (await _isHiddenDocument(variant)) continue;
+      selected = variant;
+      break;
+    }
+    if (selected == null) {
+      return null;
+    }
+
+    final outcome = LyricsFetchOutcome(
+      document: selected,
+      attemptedProviders: [unisonProvider.displayName],
+    );
+
+    // Re-check right before writing cache in case the variant was hidden concurrently.
+    if (cancelToken?.isCancelled == true || await _isHiddenDocument(selected)) {
+      return null;
+    }
+    _bumpKeyEpoch(baseKey);
+    final expiresAt = _clock().add(hitCacheTtl);
+    _cache[baseKey] = _CacheEntry(outcome: outcome, expiresAt: expiresAt);
+    await _persistentCache?.save(baseKey, outcome, expiresAt);
+    return outcome;
+  }
+
+  /// Invalidates in-memory (automatic and single-provider) and persistent
+  /// caches for [cacheKey], and bumps the key epoch to block stale saves.
+  Future<void> invalidateCacheForKey(String cacheKey) async {
+    final normalized = cacheKey.trim();
+    if (normalized.isEmpty) return;
+    _bumpKeyEpoch(normalized);
+    _cache.remove(normalized);
+    final scopedPrefix = '$normalized::provider:';
+    _cache.removeWhere((key, _) => key.startsWith(scopedPrefix));
+    await _persistentCache?.remove(normalized);
   }
 
   Future<LyricsFetchOutcome> _getLyricsFromSingleProvider({
@@ -245,7 +382,27 @@ class LyricsRepository {
     LyricsDocument? candidate;
     var hadTransientFailure = false;
     try {
-      candidate = await target.fetchLyrics(query, cancelToken: cancelToken);
+      if (target is UnisonLyricsProvider) {
+        final hiddenIds = await _hiddenUnisonIdsFor(baseKey);
+        if (hiddenIds.isNotEmpty) {
+          final variants = await target.fetchVariants(
+            query,
+            cancelToken: cancelToken,
+          );
+          for (final variant in variants) {
+            final id = variant.attribution?.unisonLyricsId;
+            if (id != null && hiddenIds.contains(id)) continue;
+            if (await _isHiddenDocument(variant)) continue;
+            candidate = variant;
+            break;
+          }
+        }
+        // If all Unison submissions are hidden, manual selection temporarily
+        // falls back to the default fetch so the user can inspect it.
+        candidate ??= await target.fetchLyrics(query, cancelToken: cancelToken);
+      } else {
+        candidate = await target.fetchLyrics(query, cancelToken: cancelToken);
+      }
     } on LyricsProviderTemporarilyUnavailable {
       hadTransientFailure = true;
     }
@@ -264,7 +421,7 @@ class LyricsRepository {
       document: finalDoc,
       attemptedProviders: [target.displayName],
     );
-    // 曲送りで途中終了した結果は覚えない
+    // 曲送りで途中終了した結果は不完全なので覚えない
     if (cancelToken?.isCancelled == true) {
       return outcome;
     }
@@ -305,6 +462,7 @@ class LyricsRepository {
   }
 
   void clearCache() {
+    _globalMutationEpoch++;
     _cache.clear();
     final persistent = _persistentCache;
     if (persistent != null) {
@@ -313,6 +471,7 @@ class LyricsRepository {
   }
 
   Future<void> clearAllCaches() async {
+    _globalMutationEpoch++;
     _cache.clear();
     await _persistentCache?.clearAll();
   }

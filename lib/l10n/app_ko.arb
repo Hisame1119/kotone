@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google 개인정보처리방침",
   "privacyLinkYouTube": "YouTube 서비스 약관",
   "privacyLinkBetterLyrics": "Better Lyrics 공식 사이트",
-  "privacyLinkUnison": "Unison 공식 사이트"
+  "privacyLinkUnison": "Unison 공식 사이트",
+  "commonUndo": "실행 취소",
+  "playerLyricsVoteUpUnisonOnly": "추천은 Unison 가사에서만 사용할 수 있어요",
+  "playerLyricsHideStep1": "이 가사 숨기기",
+  "playerLyricsHideStep1Guide": "바뀐 다른 빨간 비추천 버튼을 누르면 이 가사를 숨겨요 (원래 버튼을 다시 누르면 취소해요)",
+  "playerLyricsHideConfirm": "눌러서 이 가사 숨기기",
+  "playerLyricsHideCancel": "가사 숨기기 취소",
+  "playerLyricsHiddenMessage": "이 가사를 숨겼어요. 앞으로 표시되지 않아요",
+  "playerLyricsUnisonDownvoteSwitched": "비추천을 보냈고 다른 Unison 가사로 전환했어요",
+  "playerLyricsUnisonDownvoteHidden": "비추천을 보냈고 이 가사를 숨겼어요",
+  "settingsLyricsHiddenTitle": "숨긴 가사",
+  "settingsLyricsHiddenEmptySummary": "없음",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count}건}}",
+  "settingsLyricsHiddenEmptyDesc": "비추천으로 숨긴 가사가 없어요",
+  "settingsLyricsHiddenRestore": "숨기기 해제",
+  "settingsLyricsHiddenClearAll": "모두 해제",
+  "settingsLyricsHiddenClearAllConfirmTitle": "숨긴 가사를 모두 해제할까요?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "숨겨 두었던 가사가 다시 자동 선택 대상에 포함돼요."
 }

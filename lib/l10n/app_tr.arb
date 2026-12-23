@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google Gizlilik Politikası",
   "privacyLinkYouTube": "YouTube Hizmet Şartları",
   "privacyLinkBetterLyrics": "Better Lyrics web sitesi",
-  "privacyLinkUnison": "Unison web sitesi"
+  "privacyLinkUnison": "Unison web sitesi",
+  "commonUndo": "Geri al",
+  "playerLyricsVoteUpUnisonOnly": "Olumlu oy yalnızca Unison şarkı sözleri için kullanılabilir",
+  "playerLyricsHideStep1": "Bu şarkı sözlerini gizle",
+  "playerLyricsHideStep1Guide": "Bu şarkı sözlerini gizlemek için diğer kırmızı olumsuz oy düğmesine basın (iptal etmek için ilk düğmeye tekrar basın)",
+  "playerLyricsHideConfirm": "Bu şarkı sözlerini gizlemek için basın",
+  "playerLyricsHideCancel": "Gizlemeyi iptal et",
+  "playerLyricsHiddenMessage": "Bu şarkı sözleri gizlendi ve bir daha gösterilmeyecek",
+  "playerLyricsUnisonDownvoteSwitched": "Olumsuz oy gönderildi ve başka bir Unison sürümüne geçildi",
+  "playerLyricsUnisonDownvoteHidden": "Olumsuz oy gönderildi ve bu şarkı sözleri gizlendi",
+  "settingsLyricsHiddenTitle": "Gizlenen şarkı sözleri",
+  "settingsLyricsHiddenEmptySummary": "Yok",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} öğe} other{{count} öğe}}",
+  "settingsLyricsHiddenEmptyDesc": "Olumsuz oyla gizlenmiş şarkı sözü yok",
+  "settingsLyricsHiddenRestore": "Gizlemeyi kaldır",
+  "settingsLyricsHiddenClearAll": "Tümünü göster",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Gizlenen tüm şarkı sözleri tekrar gösterilsin mi?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Daha önce gizlenen şarkı sözleri yeniden otomatik seçime dahil edilir."
 }

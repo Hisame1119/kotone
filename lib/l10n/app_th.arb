@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "นโยบายความเป็นส่วนตัวของ Google",
   "privacyLinkYouTube": "ข้อกำหนดในการให้บริการของ YouTube",
   "privacyLinkBetterLyrics": "เว็บไซต์ Better Lyrics",
-  "privacyLinkUnison": "เว็บไซต์ Unison"
+  "privacyLinkUnison": "เว็บไซต์ Unison",
+  "commonUndo": "เลิกทำ",
+  "playerLyricsVoteUpUnisonOnly": "การโหวตถูกใจใช้ได้เฉพาะเนื้อเพลงจาก Unison",
+  "playerLyricsHideStep1": "ซ่อนเนื้อเพลงนี้",
+  "playerLyricsHideStep1Guide": "กดปุ่มโหวตไม่ถูกใจสีแดงอีกปุ่มเพื่อซ่อนเนื้อเพลงนี้ (กดปุ่มเดิมอีกครั้งเพื่อยกเลิก)",
+  "playerLyricsHideConfirm": "กดเพื่อซ่อนเนื้อเพลงนี้",
+  "playerLyricsHideCancel": "ยกเลิกการซ่อนเนื้อเพลง",
+  "playerLyricsHiddenMessage": "ซ่อนเนื้อเพลงนี้แล้ว และจะไม่แสดงอีกต่อไป",
+  "playerLyricsUnisonDownvoteSwitched": "ส่งโหวตไม่ถูกใจและเปลี่ยนเป็นเนื้อเพลง Unison อื่นแล้ว",
+  "playerLyricsUnisonDownvoteHidden": "ส่งโหวตไม่ถูกใจและซ่อนเนื้อเพลงนี้แล้ว",
+  "settingsLyricsHiddenTitle": "เนื้อเพลงที่ซ่อนไว้",
+  "settingsLyricsHiddenEmptySummary": "ไม่มี",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count} รายการ}}",
+  "settingsLyricsHiddenEmptyDesc": "ยังไม่มีเนื้อเพลงที่ซ่อนด้วยการโหวตไม่ถูกใจ",
+  "settingsLyricsHiddenRestore": "เลิกซ่อน",
+  "settingsLyricsHiddenClearAll": "เลิกซ่อนทั้งหมด",
+  "settingsLyricsHiddenClearAllConfirmTitle": "เลิกซ่อนเนื้อเพลงทั้งหมดหรือไม่?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "เนื้อเพลงที่ซ่อนไว้ก่อนหน้านี้จะกลับมาอยู่ในรายการเลือกอัตโนมัติอีกครั้ง"
 }

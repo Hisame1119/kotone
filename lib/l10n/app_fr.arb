@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Règles de confidentialité de Google",
   "privacyLinkYouTube": "Conditions d'utilisation de YouTube",
   "privacyLinkBetterLyrics": "Site web de Better Lyrics",
-  "privacyLinkUnison": "Site web d'Unison"
+  "privacyLinkUnison": "Site web d'Unison",
+  "commonUndo": "Annuler",
+  "playerLyricsVoteUpUnisonOnly": "Le vote positif est disponible uniquement pour les paroles Unison",
+  "playerLyricsHideStep1": "Masquer ces paroles",
+  "playerLyricsHideStep1Guide": "Appuyez sur l'autre bouton rouge de vote négatif pour masquer ces paroles (appuyez de nouveau sur le bouton d'origine pour annuler)",
+  "playerLyricsHideConfirm": "Appuyer pour masquer ces paroles",
+  "playerLyricsHideCancel": "Annuler le masquage des paroles",
+  "playerLyricsHiddenMessage": "Ces paroles sont masquées et ne seront plus affichées",
+  "playerLyricsUnisonDownvoteSwitched": "Vote négatif envoyé et passage à une autre soumission Unison",
+  "playerLyricsUnisonDownvoteHidden": "Vote négatif envoyé et paroles masquées",
+  "settingsLyricsHiddenTitle": "Paroles masquées",
+  "settingsLyricsHiddenEmptySummary": "Aucune",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} élément} many{{count} éléments} other{{count} éléments}}",
+  "settingsLyricsHiddenEmptyDesc": "Aucune parole n'a été masquée par vote négatif",
+  "settingsLyricsHiddenRestore": "Afficher à nouveau",
+  "settingsLyricsHiddenClearAll": "Tout afficher à nouveau",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Afficher à nouveau toutes les paroles masquées ?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Les paroles précédemment masquées seront de nouveau proposées lors de la sélection automatique."
 }

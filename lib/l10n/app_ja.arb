@@ -2746,5 +2746,79 @@
   "privacyLinkUnison": "Unison 公式サイト",
   "@privacyLinkUnison": {
     "description": "Unison公式サイトへの外部リンク行"
+  },
+  "commonUndo": "元に戻す",
+  "@commonUndo": {
+    "description": "SnackBar等の元に戻すアクション（ボタン、動詞）"
+  },
+  "playerLyricsVoteUpUnisonOnly": "高評価は Unison 歌詞でのみ利用できます",
+  "@playerLyricsVoteUpUnisonOnly": {
+    "description": "Unison以外の歌詞表示時に無効な高評価ボタンのツールチップ・読み上げ（説明文）"
+  },
+  "playerLyricsHideStep1": "この歌詞を非表示にする",
+  "@playerLyricsHideStep1": {
+    "description": "Unison以外の歌詞表示時に低評価ボタンの1段階目ツールチップ・読み上げ（動詞句）"
+  },
+  "playerLyricsHideStep1Guide": "変化したもう一方の低評価ボタンを押すと、この歌詞を非表示にします（元のボタンをもう一度押すと取り消します）",
+  "@playerLyricsHideStep1Guide": {
+    "description": "Unison以外の歌詞で低評価を1回押した際に、変化したもう一方のボタンを押すと非表示になることを案内するSnackBar文言（RTLでも成立するよう左右の方向語を使わない）"
+  },
+  "playerLyricsHideConfirm": "押してこの歌詞を非表示にする",
+  "@playerLyricsHideConfirm": {
+    "description": "Unison以外の歌詞で待機状態になった変化後の旧高評価ボタンのツールチップ・読み上げ（動詞句）"
+  },
+  "playerLyricsHideCancel": "非表示の選択を取り消す",
+  "@playerLyricsHideCancel": {
+    "description": "Unison以外の歌詞で待機状態になった元の低評価ボタンのツールチップ・読み上げ（動詞句）"
+  },
+  "playerLyricsHiddenMessage": "この歌詞を非表示にしました。今後は表示されません",
+  "@playerLyricsHiddenMessage": {
+    "description": "Unison以外の歌詞を非表示にした直後に表示する完了SnackBar文言"
+  },
+  "playerLyricsUnisonDownvoteSwitched": "低評価を送信し、別の Unison 歌詞へ切り替えました",
+  "@playerLyricsUnisonDownvoteSwitched": {
+    "description": "Unison歌詞を低評価して別のUnison投稿へ切り替えた直後のSnackBar文言"
+  },
+  "playerLyricsUnisonDownvoteHidden": "低評価を送信し、この歌詞を非表示にしました",
+  "@playerLyricsUnisonDownvoteHidden": {
+    "description": "Unison歌詞を低評価して他にUnison投稿が無く非表示にした直後のSnackBar文言"
+  },
+  "settingsLyricsHiddenTitle": "非表示にした歌詞",
+  "@settingsLyricsHiddenTitle": {
+    "description": "設定画面の「歌詞」にある非表示歌詞一覧の項目名・ページタイトル（名詞句）"
+  },
+  "settingsLyricsHiddenEmptySummary": "なし",
+  "@settingsLyricsHiddenEmptySummary": {
+    "description": "非表示にした歌詞が0件のときの設定タイル副題（名詞）"
+  },
+  "settingsLyricsHiddenCount": "{count, plural, other{{count} 件}}",
+  "@settingsLyricsHiddenCount": {
+    "description": "非表示にした歌詞の件数サマリー（設定タイル副題）",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsLyricsHiddenEmptyDesc": "低評価で非表示にした歌詞はありません",
+  "@settingsLyricsHiddenEmptyDesc": {
+    "description": "非表示にした歌詞一覧ページが空のときの案内文"
+  },
+  "settingsLyricsHiddenRestore": "非表示を解除",
+  "@settingsLyricsHiddenRestore": {
+    "description": "非表示にした歌詞一覧の各行にある個別解除ボタンのツールチップ・読み上げ（動詞句）"
+  },
+  "settingsLyricsHiddenClearAll": "すべて解除",
+  "@settingsLyricsHiddenClearAll": {
+    "description": "非表示にした歌詞をすべて解除するボタン・確認ボタン（動詞句）"
+  },
+  "settingsLyricsHiddenClearAllConfirmTitle": "非表示にした歌詞をすべて解除しますか？",
+  "@settingsLyricsHiddenClearAllConfirmTitle": {
+    "description": "非表示にした歌詞をすべて解除する確認ダイアログのタイトル"
+  },
+  "settingsLyricsHiddenClearAllConfirmMessage": "非表示にしていた歌詞が再び自動選択の対象になります。",
+  "@settingsLyricsHiddenClearAllConfirmMessage": {
+    "description": "非表示にした歌詞をすべて解除する確認ダイアログの本文"
   }
 }

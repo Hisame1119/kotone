@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google Datenschutzerklärung",
   "privacyLinkYouTube": "YouTube Nutzungsbedingungen",
   "privacyLinkBetterLyrics": "Better Lyrics Website",
-  "privacyLinkUnison": "Unison Website"
+  "privacyLinkUnison": "Unison Website",
+  "commonUndo": "Rückgängig",
+  "playerLyricsVoteUpUnisonOnly": "Positive Bewertungen sind nur für Unison-Songtexte verfügbar",
+  "playerLyricsHideStep1": "Diesen Songtext ausblenden",
+  "playerLyricsHideStep1Guide": "Tippe auf den anderen roten Negativ-Button, um diesen Songtext auszublenden (erneutes Tippen auf den ursprünglichen Button bricht ab)",
+  "playerLyricsHideConfirm": "Tippen, um diesen Songtext auszublenden",
+  "playerLyricsHideCancel": "Ausblenden abbrechen",
+  "playerLyricsHiddenMessage": "Dieser Songtext ist ausgeblendet und wird nicht mehr angezeigt",
+  "playerLyricsUnisonDownvoteSwitched": "Negative Bewertung gesendet und zu einer anderen Unison-Einreichung gewechselt",
+  "playerLyricsUnisonDownvoteHidden": "Negative Bewertung gesendet und diesen Songtext ausgeblendet",
+  "settingsLyricsHiddenTitle": "Ausgeblendete Songtexte",
+  "settingsLyricsHiddenEmptySummary": "Keine",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} Eintrag} other{{count} Einträge}}",
+  "settingsLyricsHiddenEmptyDesc": "Es wurden keine Songtexte per negativer Bewertung ausgeblendet",
+  "settingsLyricsHiddenRestore": "Wieder einblenden",
+  "settingsLyricsHiddenClearAll": "Alle wieder einblenden",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Alle ausgeblendeten Songtexte wieder einblenden?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Zuvor ausgeblendete Songtexte werden wieder für die automatische Auswahl berücksichtigt."
 }

@@ -24,7 +24,9 @@ import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
 import '../../../feedback/presentation/feedback_form_page.dart';
 import '../../../feedback/presentation/providers/feedback_providers.dart';
+import '../../../lyrics/domain/hidden_lyrics_models.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
+import '../../../lyrics/presentation/providers/hidden_lyrics_provider.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
@@ -569,6 +571,7 @@ class LyricsSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(lyricsSettingsProvider);
+    final hiddenLyrics = ref.watch(hiddenLyricsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
     void refreshLyrics() => unawaited(
       ref
@@ -585,6 +588,9 @@ class LyricsSettingsPage extends ConsumerWidget {
             settings.providerOrder.length,
             enabled.first.displayName,
           );
+    final hiddenSubtitle = hiddenLyrics.count == 0
+        ? l10n.settingsLyricsHiddenEmptySummary
+        : l10n.settingsLyricsHiddenCount(hiddenLyrics.count);
 
     return SheetPage(
       pageKey: pageKey,
@@ -606,6 +612,15 @@ class LyricsSettingsPage extends ConsumerWidget {
                 context,
                 (_) => const LyricsProviderOrderPage(),
               ),
+            ),
+            SettingsTile(
+              key: const Key('settings_lyrics_hidden_tile'),
+              leadingIcon: Icons.visibility_off_outlined,
+              title: l10n.settingsLyricsHiddenTitle,
+              subtitle: hiddenSubtitle,
+              showChevron: true,
+              onTap: () =>
+                  pushSheetPage(context, (_) => const HiddenLyricsPage()),
             ),
           ],
         ),
@@ -1012,6 +1027,121 @@ class LyricsProviderOrderPage extends ConsumerWidget {
             ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+/// Settings page listing lyrics hidden by downvote with per-item and bulk unhide.
+class HiddenLyricsPage extends ConsumerWidget {
+  const HiddenLyricsPage({super.key});
+
+  String _subtitleFor(HiddenLyricsEntry entry) {
+    final parts = <String>[
+      if (entry.trackArtist.isNotEmpty) entry.trackArtist,
+      entry.provider.displayName,
+      if (entry.submitterDisplayName != null &&
+          entry.submitterDisplayName!.isNotEmpty)
+        entry.submitterDisplayName!,
+    ];
+    return parts.join(' · ');
+  }
+
+  Future<void> _confirmClearAll(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final ok = await _confirm(
+      context,
+      title: l10n.settingsLyricsHiddenClearAllConfirmTitle,
+      message: l10n.settingsLyricsHiddenClearAllConfirmMessage,
+      confirmLabel: l10n.settingsLyricsHiddenClearAll,
+      destructive: true,
+    );
+    if (!ok) return;
+    await ref.read(playerControllerProvider.notifier).clearAllHiddenLyrics();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hiddenState = ref.watch(hiddenLyricsProvider);
+    final entries = hiddenState.entries;
+    final l10n = context.l10n;
+    final surface = context.kotoneTheme;
+
+    return SheetPage(
+      pageKey: const Key('settings_lyrics_hidden_page'),
+      title: l10n.settingsLyricsHiddenTitle,
+      children: [
+        if (entries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+            child: Center(
+              child: Text(
+                l10n.settingsLyricsHiddenEmptyDesc,
+                key: const Key('settings_lyrics_hidden_empty_text'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: surface.fg(0.62)),
+              ),
+            ),
+          )
+        else ...[
+          SettingsGroup(
+            children: [
+              for (final entry in entries)
+                SettingsTile(
+                  key: ValueKey<String>('hidden_lyrics_tile_${entry.entryKey}'),
+                  leadingIcon: Icons.music_note_rounded,
+                  title: entry.trackTitle.isNotEmpty
+                      ? entry.trackTitle
+                      : entry.videoId,
+                  subtitle: _subtitleFor(entry),
+                  trailing: Semantics(
+                    container: true,
+                    button: true,
+                    enabled: true,
+                    label: l10n.settingsLyricsHiddenRestore,
+                    onTap: () => unawaited(
+                      ref
+                          .read(playerControllerProvider.notifier)
+                          .unhideAndRestoreLyrics(entry),
+                    ),
+                    excludeSemantics: true,
+                    child: IconButton(
+                      key: ValueKey<String>(
+                        'hidden_lyrics_restore_${entry.entryKey}',
+                      ),
+                      tooltip: l10n.settingsLyricsHiddenRestore,
+                      constraints: kMinTapTargetConstraints,
+                      padding: EdgeInsets.zero,
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                      ),
+                      onPressed: () => unawaited(
+                        ref
+                            .read(playerControllerProvider.notifier)
+                            .unhideAndRestoreLyrics(entry),
+                      ),
+                      icon: Icon(
+                        Icons.restore_rounded,
+                        color: surface.fg(0.78),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SettingsGroup(
+            children: [
+              SettingsTile(
+                key: const Key('settings_lyrics_hidden_clear_all_btn'),
+                leadingIcon: Icons.delete_sweep_outlined,
+                title: l10n.settingsLyricsHiddenClearAll,
+                destructive: true,
+                onTap: () => unawaited(_confirmClearAll(context, ref)),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

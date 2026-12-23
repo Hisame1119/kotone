@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "سياسة خصوصية Google",
   "privacyLinkYouTube": "شروط خدمة YouTube",
   "privacyLinkBetterLyrics": "موقع Better Lyrics",
-  "privacyLinkUnison": "موقع Unison"
+  "privacyLinkUnison": "موقع Unison",
+  "commonUndo": "تراجع",
+  "playerLyricsVoteUpUnisonOnly": "التصويت الإيجابي متاح لكلمات Unison فقط",
+  "playerLyricsHideStep1": "إخفاء هذه الكلمات",
+  "playerLyricsHideStep1Guide": "اضغط على زر التصويت السلبي الأحمر الآخر لإخفاء هذه الكلمات (اضغط على الزر الأصلي مرة أخرى للإلغاء)",
+  "playerLyricsHideConfirm": "اضغط لإخفاء هذه الكلمات",
+  "playerLyricsHideCancel": "إلغاء إخفاء هذه الكلمات",
+  "playerLyricsHiddenMessage": "تم إخفاء هذه الكلمات ولن تظهر مجددًا",
+  "playerLyricsUnisonDownvoteSwitched": "تم إرسال التصويت السلبي والتبديل إلى نسخة Unison أخرى",
+  "playerLyricsUnisonDownvoteHidden": "تم إرسال التصويت السلبي وإخفاء هذه الكلمات",
+  "settingsLyricsHiddenTitle": "الكلمات المخفية",
+  "settingsLyricsHiddenEmptySummary": "لا يوجد",
+  "settingsLyricsHiddenCount": "{count, plural, zero{{count} عنصر} one{{count} عنصر} two{عنصران} few{{count} عناصر} many{{count} عنصرًا} other{{count} عنصر}}",
+  "settingsLyricsHiddenEmptyDesc": "لا توجد كلمات مخفية عبر التصويت السلبي",
+  "settingsLyricsHiddenRestore": "إلغاء الإخفاء",
+  "settingsLyricsHiddenClearAll": "إلغاء إخفاء الكل",
+  "settingsLyricsHiddenClearAllConfirmTitle": "إلغاء إخفاء جميع الكلمات المخفية؟",
+  "settingsLyricsHiddenClearAllConfirmMessage": "ستصبح الكلمات المخفية سابقًا مؤهلة للاختيار التلقائي مجددًا."
 }

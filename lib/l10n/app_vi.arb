@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Chính sách quyền riêng tư của Google",
   "privacyLinkYouTube": "Điều khoản dịch vụ của YouTube",
   "privacyLinkBetterLyrics": "Trang web Better Lyrics",
-  "privacyLinkUnison": "Trang web Unison"
+  "privacyLinkUnison": "Trang web Unison",
+  "commonUndo": "Hoàn tác",
+  "playerLyricsVoteUpUnisonOnly": "Bình chọn tích cực chỉ khả dụng cho lời bài hát Unison",
+  "playerLyricsHideStep1": "Ẩn lời bài hát này",
+  "playerLyricsHideStep1Guide": "Nhấn nút không thích màu đỏ còn lại để ẩn lời bài hát này (nhấn lại nút ban đầu để hủy)",
+  "playerLyricsHideConfirm": "Nhấn để ẩn lời bài hát này",
+  "playerLyricsHideCancel": "Hủy ẩn lời bài hát",
+  "playerLyricsHiddenMessage": "Đã ẩn lời bài hát này và sẽ không hiển thị lại",
+  "playerLyricsUnisonDownvoteSwitched": "Đã gửi bình chọn tiêu cực và chuyển sang bản Unison khác",
+  "playerLyricsUnisonDownvoteHidden": "Đã gửi bình chọn tiêu cực và ẩn lời bài hát này",
+  "settingsLyricsHiddenTitle": "Lời bài hát đã ẩn",
+  "settingsLyricsHiddenEmptySummary": "Không có",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count} mục}}",
+  "settingsLyricsHiddenEmptyDesc": "Chưa có lời bài hát nào bị ẩn bằng bình chọn tiêu cực",
+  "settingsLyricsHiddenRestore": "Hiện lại",
+  "settingsLyricsHiddenClearAll": "Hiện lại tất cả",
+  "settingsLyricsHiddenClearAllConfirmTitle": "Hiện lại tất cả lời bài hát đã ẩn?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "Các lời bài hát đã ẩn trước đó sẽ được chọn tự động trở lại."
 }

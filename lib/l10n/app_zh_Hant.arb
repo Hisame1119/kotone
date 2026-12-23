@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google 隱私政策",
   "privacyLinkYouTube": "YouTube 服務條款",
   "privacyLinkBetterLyrics": "Better Lyrics 官方網站",
-  "privacyLinkUnison": "Unison 官方網站"
+  "privacyLinkUnison": "Unison 官方網站",
+  "commonUndo": "復原",
+  "playerLyricsVoteUpUnisonOnly": "僅 Unison 歌詞支援正評",
+  "playerLyricsHideStep1": "隱藏此歌詞",
+  "playerLyricsHideStep1Guide": "點擊變為紅色的另一個負評按鈕即可隱藏此歌詞（再次點擊原按鈕可取消）",
+  "playerLyricsHideConfirm": "點擊隱藏此歌詞",
+  "playerLyricsHideCancel": "取消隱藏此歌詞",
+  "playerLyricsHiddenMessage": "已隱藏此歌詞，之後將不再顯示",
+  "playerLyricsUnisonDownvoteSwitched": "已送出負評，並切換至其他 Unison 歌詞",
+  "playerLyricsUnisonDownvoteHidden": "已送出負評，並隱藏此歌詞",
+  "settingsLyricsHiddenTitle": "已隱藏的歌詞",
+  "settingsLyricsHiddenEmptySummary": "無",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count}則}}",
+  "settingsLyricsHiddenEmptyDesc": "目前沒有透過負評隱藏的歌詞",
+  "settingsLyricsHiddenRestore": "取消隱藏",
+  "settingsLyricsHiddenClearAll": "全部取消隱藏",
+  "settingsLyricsHiddenClearAllConfirmTitle": "要取消隱藏所有歌詞嗎？",
+  "settingsLyricsHiddenClearAllConfirmMessage": "先前隱藏的歌詞將重新納入自動選擇。"
 }

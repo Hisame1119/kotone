@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google गोपनीयता नीति",
   "privacyLinkYouTube": "YouTube सेवा की शर्तें",
   "privacyLinkBetterLyrics": "Better Lyrics वेबसाइट",
-  "privacyLinkUnison": "Unison वेबसाइट"
+  "privacyLinkUnison": "Unison वेबसाइट",
+  "commonUndo": "पूर्ववत करें",
+  "playerLyricsVoteUpUnisonOnly": "अपवोट केवल Unison गीत के बोल के लिए उपलब्ध है",
+  "playerLyricsHideStep1": "ये बोल छिपाएं",
+  "playerLyricsHideStep1Guide": "ये बोल छिपाने के लिए दूसरे लाल डाउनवोट बटन को दबाएं (रद्द करने के लिए मूल बटन फिर से दबाएं)",
+  "playerLyricsHideConfirm": "ये बोल छिपाने के लिए दबाएं",
+  "playerLyricsHideCancel": "बोल छिपाना रद्द करें",
+  "playerLyricsHiddenMessage": "ये बोल छिपा दिए गए हैं और फिर से नहीं दिखेंगे",
+  "playerLyricsUnisonDownvoteSwitched": "डाउनवोट भेजा गया और दूसरे Unison सबमिशन पर स्विच किया गया",
+  "playerLyricsUnisonDownvoteHidden": "डाउनवोट भेजा गया और ये बोल छिपा दिए गए",
+  "settingsLyricsHiddenTitle": "छिपाए गए बोल",
+  "settingsLyricsHiddenEmptySummary": "कोई नहीं",
+  "settingsLyricsHiddenCount": "{count, plural, one{{count} आइटम} other{{count} आइटम}}",
+  "settingsLyricsHiddenEmptyDesc": "डाउनवोट से कोई भी बोल छिपाया नहीं गया है",
+  "settingsLyricsHiddenRestore": "फिर से दिखाएं",
+  "settingsLyricsHiddenClearAll": "सभी फिर से दिखाएं",
+  "settingsLyricsHiddenClearAllConfirmTitle": "क्या सभी छिपाए गए बोल फिर से दिखाएं?",
+  "settingsLyricsHiddenClearAllConfirmMessage": "पहले छिपाए गए बोल फिर से स्वतः चयन में शामिल होंगे।"
 }

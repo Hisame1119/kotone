@@ -86,6 +86,7 @@
 | 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
 | 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
 | 歌詞のタイミング補正 | `LyricsOffsetStore`（キー `lyrics_offset_ms::<videoId>`） | 曲ごと。同期評価は `playbackPosMs + offsetMs`。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える |
+| 非表示にした歌詞 | `HiddenLyricsStore`（キー `hidden_lyrics_v1`、SharedPreferences） | 端末内のみ（設定バックアップ対象外）。Unison は `videoId`＋`unisonLyricsId`、非 Unison は正規化 `videoId`＋プロバイダ＋`syncLevel`・原文行の SHA-256 ハッシュで判定。全公開 API は内部直列チェーンで初回ロード完了を待ってから応答する。自動選択・キャッシュ復元・オフライン埋め込み歌詞から除外し、キャッシュ削除では消さない |
 | ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
 | 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`） | SharedPreferences やログへ出さない |

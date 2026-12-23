@@ -715,5 +715,22 @@
   "privacyLinkGoogle": "Google 隐私政策",
   "privacyLinkYouTube": "YouTube 服务条款",
   "privacyLinkBetterLyrics": "Better Lyrics 官方网站",
-  "privacyLinkUnison": "Unison 官方网站"
+  "privacyLinkUnison": "Unison 官方网站",
+  "commonUndo": "撤销",
+  "playerLyricsVoteUpUnisonOnly": "仅 Unison 歌词支持好评",
+  "playerLyricsHideStep1": "隐藏此歌词",
+  "playerLyricsHideStep1Guide": "点击变为红色的另一个差评按钮即可隐藏此歌词（再次点击原按钮可取消）",
+  "playerLyricsHideConfirm": "点击隐藏此歌词",
+  "playerLyricsHideCancel": "取消隐藏此歌词",
+  "playerLyricsHiddenMessage": "已隐藏此歌词，今后将不再显示",
+  "playerLyricsUnisonDownvoteSwitched": "已提交差评，并切换至其他 Unison 歌词",
+  "playerLyricsUnisonDownvoteHidden": "已提交差评，并隐藏此歌词",
+  "settingsLyricsHiddenTitle": "已隐藏的歌词",
+  "settingsLyricsHiddenEmptySummary": "无",
+  "settingsLyricsHiddenCount": "{count, plural, other{{count}条}}",
+  "settingsLyricsHiddenEmptyDesc": "暂无通过差评隐藏的歌词",
+  "settingsLyricsHiddenRestore": "取消隐藏",
+  "settingsLyricsHiddenClearAll": "全部取消隐藏",
+  "settingsLyricsHiddenClearAllConfirmTitle": "要取消隐藏所有歌词吗？",
+  "settingsLyricsHiddenClearAllConfirmMessage": "此前隐藏的歌词将重新参与自动选择。"
 }
