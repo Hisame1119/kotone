@@ -27,39 +27,3 @@ cast-refused = הוא לא מתחיל להשמיע (אם הוא חלק מזוג 
 cast-unreachable = הוא לא הצליח להתחבר למחשב הזה (ייתכן שחומת אש חוסמת אותו)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = החיבור לרמקול Chromecast אבד
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = זיהוי שיר · ניסיוני
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = זיהוי שיר
-recognize-experimental = ניסיוני
-recognize-waiting = ממתין לצליל…
-recognize-waiting-line = אפשר להפעיל את השיר באפליקציה אחרת
-recognize-listening = מאזין…
-recognize-listening-line = שומע אותו, יש להמשיך להשמיע
-recognize-identifying = מזהה…
-recognize-identifying-line = שואל את Shazam
-recognize-no-match = לא נמצאה התאמה
-recognize-no-match-line = Shazam לא מכיר את השיר הזה
-recognize-failed = הזיהוי נכשל
-recognize-unsupported = המחשב הזה לא יכול להקליט את מה שהוא מנגן
-recognize-headset-output = אי אפשר להאזין לאוזניות. יש להעביר את פלט השמע לרמקולים ולנסות שוב.
-recognize-no-device = אין פלט שמע להאזנה
-recognize-nothing-playing = שום דבר לא מתנגן
-recognize-device-changed = פלט השמע השתנה. יש לנסות שוב.
-recognize-offline = לא ניתן להתחבר ל-Shazam. יש לבדוק את החיבור.
-recognize-no-answer = Shazam לא ענה. יש לנסות שוב בעוד רגע.
-recognize-rate-limited = { $secs ->
-    [one] Shazam צריך הפסקה. יש לנסות שוב בעוד שנייה אחת.
-    [two] Shazam צריך הפסקה. יש לנסות שוב בעוד שתי שניות.
-   *[other] Shazam צריך הפסקה. יש לנסות שוב בעוד { $secs } שניות.
-}
-# Buttons on the card.
-recognize-playing = מתנגן עכשיו
-recognize-play = הפעלה
-recognize-playlist = הוספה לפלייליסט
-recognize-cancel = ביטול
-recognize-dismiss = סגירה

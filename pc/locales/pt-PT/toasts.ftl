@@ -26,38 +26,3 @@ cast-refused = não inicia a reprodução (se estiver num par estéreo ou grupo,
 cast-unreachable = não conseguiu contactar este computador (uma firewall pode estar a bloquear)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Ligação ao altifalante Chromecast perdida
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = Reconhecer música · Experimental
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = Reconhecer música
-recognize-experimental = Experimental
-recognize-waiting = A aguardar som…
-recognize-waiting-line = Toque a música em outro app
-recognize-listening = A ouvir…
-recognize-listening-line = É possível ouvir, deixe a tocar
-recognize-identifying = A identificar…
-recognize-identifying-line = A perguntar ao Shazam
-recognize-no-match = Nenhum resultado
-recognize-no-match-line = O Shazam não conhece esta música
-recognize-failed = Não foi possível reconhecer
-recognize-unsupported = Este computador não consegue gravar o que toca
-recognize-headset-output = Não é possível ouvir um headset. Mude a saída de som para os altifalantes e tente de novo.
-recognize-no-device = Não há saída de som para ouvir
-recognize-nothing-playing = Nada está a tocar
-recognize-device-changed = A saída de som mudou. Tente de novo.
-recognize-offline = Não foi possível aceder ao Shazam. Verifique a ligação.
-recognize-no-answer = O Shazam não respondeu. Tente de novo daqui a pouco.
-recognize-rate-limited = { $secs ->
-    [one] O Shazam precisa de uma pausa. Tente de novo em { $secs } segundo.
-   *[other] O Shazam precisa de uma pausa. Tente de novo em { $secs } segundos.
-}
-# Buttons on the card.
-recognize-playing = A reproduzir
-recognize-play = Tocar
-recognize-playlist = Adicionar à lista de reprodução
-recognize-cancel = Cancelar
-recognize-dismiss = Fechar

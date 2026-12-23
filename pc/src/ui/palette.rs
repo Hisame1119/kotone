@@ -64,7 +64,6 @@ enum Act {
     FullScreen,
     Jam,
     NewPlaylist,
-    Recognize,
     // The playing song's, as its menu has them: for whatever plays when it runs.
     AddToPlaylist,
     /// Or Remove dislike.
@@ -323,7 +322,6 @@ fn entries(app: &App) -> Vec<Entry> {
         (true, false) => crate::tr!("jam-leave"),
     };
     add(Group::Actions, act(Act::Jam), jam, "", icon::USERS);
-    add(Group::Actions, act(Act::Recognize), crate::tr!("recognize-song"), crate::tr!("recognize-experimental"), icon::HEADPHONES);
     if app.logged_in {
         add(Group::Actions, act(Act::NewPlaylist), crate::tr!("ui-new-playlist"), "", icon::LIST_PLUS);
     }
@@ -764,7 +762,6 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
                 app.actions.push(Action::Go(Page::Jam));
             }
             Act::NewPlaylist => app.actions.push(Action::NewPlaylist(Vec::new())),
-            Act::Recognize => super::recognize::start(app),
             Act::AddToPlaylist | Act::Dislike | Act::Artist | Act::Album | Act::CopyLink | Act::SongInfo | Act::Download | Act::Radio => {
                 // The song playing now: another may have started since the palette opened.
                 let Some(t) = app.playing_track().cloned() else { return };
@@ -1067,7 +1064,7 @@ mod tests {
         assert!(matches!(run(Act::CopyLink), Some(Action::Share(Target::Song(s))) if s.id == t.id));
         assert!(matches!(run(Act::Radio), Some(Action::Radio(s)) if s.id == t.id));
         // Not the song's: run elsewhere.
-        for act in [Act::TogglePlay, Act::Next, Act::Like, Act::Lyrics, Act::NewPlaylist, Act::Recognize] {
+        for act in [Act::TogglePlay, Act::Next, Act::Like, Act::Lyrics, Act::NewPlaylist] {
             assert!(run(act).is_none());
         }
     }

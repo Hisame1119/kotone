@@ -60,7 +60,6 @@ license=('GPL-3.0-only' 'Apache-2.0')
 # WebKitGTK plays sound through GStreamer, and webkit2gtk-4.1 only suggests its good
 # plugins: without them, sign-in freezes at Google's captcha (#625).
 depends=('alsa-lib' 'gtk3' 'webkit2gtk-4.1' 'gst-plugins-good' 'libayatana-appindicator' 'libxkbcommon-x11' 'dbus' 'desktop-file-utils')
-optdepends=('libpulse: Recognize song, through its parec')
 options=('!debug')
 
 package() {

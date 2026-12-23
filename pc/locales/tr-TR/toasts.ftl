@@ -23,35 +23,3 @@ cast-refused = oynatmayı başlatmıyor (stereo çiftinde veya gruptaysa bunun y
 cast-unreachable = bu bilgisayara ulaşamadı (bir güvenlik duvarı engelliyor olabilir)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Chromecast hoparlörüyle bağlantı kesildi
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = Şarkıyı tanı · Deneysel
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = Şarkıyı tanı
-recognize-experimental = Deneysel
-recognize-waiting = Ses bekleniyor…
-recognize-waiting-line = Şarkıyı başka bir uygulamada çal
-recognize-listening = Dinleniyor…
-recognize-listening-line = Duyuluyor, çalmaya devam etsin
-recognize-identifying = Tanınıyor…
-recognize-identifying-line = Shazam’a soruluyor
-recognize-no-match = Eşleşme yok
-recognize-no-match-line = Shazam bunu bilmiyor
-recognize-failed = Tanınamadı
-recognize-unsupported = Bu bilgisayar çaldığını kaydedemiyor
-recognize-headset-output = Bir kulaklık dinlenemez. Ses çıkışını hoparlörlere alıp yeniden deneyin.
-recognize-no-device = Dinlenecek bir ses çıkışı yok
-recognize-nothing-playing = Hiçbir şey çalmıyor
-recognize-device-changed = Ses çıkışı değişti. Yeniden deneyin.
-recognize-offline = Shazam’a ulaşılamadı. Bağlantınızı kontrol edin.
-recognize-no-answer = Shazam yanıt vermedi. Birazdan yeniden deneyin.
-recognize-rate-limited = Shazam’ın molaya ihtiyacı var. { $secs } saniye sonra yeniden deneyin.
-# Buttons on the card.
-recognize-playing = Şimdi oynatılıyor
-recognize-play = Oynat
-recognize-playlist = Çalma listesine ekle
-recognize-cancel = İptal
-recognize-dismiss = Kapat

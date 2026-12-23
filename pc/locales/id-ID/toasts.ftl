@@ -25,35 +25,3 @@ cast-refused = tidak mau mulai memutar (jika berada dalam pasangan stereo atau g
 cast-unreachable = tidak dapat menjangkau komputer ini (mungkin diblokir oleh firewall)
 # The Chromecast speaker playing hung up (turned off, or another device took it over).
 cast-lost = Koneksi ke speaker Chromecast terputus
-
-## Recognize song: the card by the player bar while it listens to what the computer
-## plays, and with what Shazam heard.
-
-# The card's window title. Experimental: it uses an unofficial Shazam service.
-recognize-overline = Kenali lagu · Eksperimental
-# The command: in the tray menu, the shortcuts, the palette, and on the search box.
-recognize-song = Kenali lagu
-recognize-experimental = Eksperimental
-recognize-waiting = Menunggu suara…
-recognize-waiting-line = Putar lagu di aplikasi lain
-recognize-listening = Mendengarkan…
-recognize-listening-line = Suara terdeteksi, tetap putar lagunya
-recognize-identifying = Mengenali…
-recognize-identifying-line = Mencari di Shazam
-recognize-no-match = Tidak cocok
-recognize-no-match-line = Shazam tidak mengenali lagu ini
-recognize-failed = Tidak dapat dikenali
-recognize-unsupported = Komputer ini tidak dapat merekam audio yang sedang diputar
-recognize-headset-output = Headset tidak dapat didengarkan. Alihkan keluaran suara ke speaker, lalu coba lagi.
-recognize-no-device = Tidak ada keluaran suara untuk didengarkan
-recognize-nothing-playing = Tidak ada yang diputar
-recognize-device-changed = Keluaran suara berubah. Coba lagi.
-recognize-offline = Tidak dapat menghubungi Shazam. Periksa koneksi internet Anda.
-recognize-no-answer = Shazam tidak menjawab. Coba lagi sebentar lagi.
-recognize-rate-limited = Batas permintaan Shazam tercapai. Coba lagi dalam { $secs } detik.
-# Buttons on the card.
-recognize-playing = Sedang diputar
-recognize-play = Putar
-recognize-playlist = Tambah ke playlist
-recognize-cancel = Batal
-recognize-dismiss = Tutup
