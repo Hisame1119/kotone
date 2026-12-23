@@ -93,8 +93,6 @@ settings-playlist-suggestions = Piese sugerate în playlisturi
 settings-playlist-suggestions-desc = La finalul fiecărui playlist creat de tine, afișează piesele sugerate de YouTube Music și un buton de adăugare pentru fiecare piesă.
 settings-show-podcasts = Arată podcasturile
 settings-show-podcasts-desc = Arată emisiunile și episoadele salvate în bibliotecă și filtrul Podcasturi pe pagina principală și în rezultatele căutării.
-settings-show-comments = Arată comentariile
-settings-show-comments-desc = Adaugă fila Comentarii lângă Urmează și Versuri pe ecranul de redare. Vezi cele mai populare sau cele mai noi comentarii și răspunsurile lor. După conectare poți comenta, răspunde și aprecia comentarii.
 settings-use-youtubes-restricted-mode = Folosește Modul restricționat YouTube
 settings-use-youtubes-restricted-mode-desc = Filtrare mai strictă. YouTube ascunde și alte materiale pe care le consideră destinate adulților. Se aplică paginilor încărcate de acum înainte.
 

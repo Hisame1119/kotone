@@ -11,7 +11,6 @@ mod autoscroll;
 mod bar_swipe;
 mod collections;
 mod colorpick;
-mod comments;
 mod related;
 mod suggested;
 mod dev;
@@ -206,7 +205,6 @@ pub enum NpTab {
     Lyrics,
     UpNext,
     Related,
-    Comments,
     /// Neither panel: just the artwork.
     Art,
 }
@@ -917,8 +915,6 @@ pub struct App {
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
     show_podcasts: bool,
-    /// Now playing's Comments panel. Off by default.
-    show_comments: bool,
     /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
     /// Settings › Song info: the language and country titles and names come in.
@@ -1579,7 +1575,6 @@ impl App {
         let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
-        let show_comments = get("comments").is_some_and(|v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
@@ -1784,7 +1779,6 @@ impl App {
             home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
             hide_explicit,
             show_podcasts,
-            show_comments,
             restricted_mode,
             locale,
             playing_as: None,
@@ -2100,9 +2094,8 @@ impl App {
         if std::env::var("YTM_NOWPLAYING").is_ok() {
             app.np_open = true;
         }
-        // Dev hook: YTM_NP_TAB=comments|upnext|art opens that panel.
+        // Dev hook: YTM_NP_TAB=related|upnext|art opens that panel.
         match std::env::var("YTM_NP_TAB").as_deref() {
-            Ok("comments") => app.np_tab = NpTab::Comments,
             Ok("related") => app.np_tab = NpTab::Related,
             Ok("upnext") => app.np_tab = NpTab::UpNext,
             Ok("art") => app.np_tab = NpTab::Art,
@@ -3043,7 +3036,6 @@ impl eframe::App for App {
         self.window_hidden = self.in_tray || minimized || self.occluded;
         self.save_hidden(ctx, frame);
         self.trim_hidden(ctx);
-        comments::sweep_gifs();
         self.ask_lyrics(ctx);
         self.sync_spectrum();
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -3908,7 +3900,6 @@ impl App {
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
-        storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));
         storage.set_string("content_language", self.locale.hl.to_owned());
         storage.set_string("content_country", self.locale.gl.to_owned());

@@ -75,8 +75,6 @@ settings-hide-explicit-songs = 隱藏兒童不宜歌曲
 settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
 settings-show-podcasts = 顯示 Podcast
 settings-show-podcasts-desc = Podcast 節目和單集：首頁的 Podcast 篩選、搜尋結果，還有你存在媒體庫裡的。
-settings-show-comments = 顯示留言
-settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和喜歡。
 settings-use-youtubes-restricted-mode = 使用 YouTube 受限模式
 settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它覺得成熟的其他內容，不只兒童不宜歌曲。只對之後載入的頁面有效。
 

@@ -14,7 +14,6 @@ player-pip = PIP(Picture in Picture)
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = 화면에 맞춤
 player-fill-video = 화면을 가득 채우세요
-player-comments = 댓글
 player-related = 관련 항목
 player-loading-related = 관련 항목 불러오는 중…
 player-no-related = 이 곡과 관련된 항목이 없습니다

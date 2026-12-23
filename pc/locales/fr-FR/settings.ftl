@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Masquer les titres explicites
 settings-hide-explicit-songs-desc = Retire les titres marqués E des listes, de la recherche, de la file d’attente et de la lecture automatique. Un titre en cours se termine normalement.
 settings-show-podcasts = Afficher les podcasts
 settings-show-podcasts-desc = Affiche les émissions et épisodes dans les résultats, ajoute un filtre Podcasts à l’accueil et montre vos podcasts enregistrés dans la bibliothèque.
-settings-show-comments = Afficher les commentaires
-settings-show-comments-desc = Ajoute l’onglet Commentaires à la lecture en cours, à côté de À suivre et Paroles. Lisez les commentaires populaires ou récents et leurs réponses. Connectez-vous pour commenter, répondre et aimer.
 settings-use-youtubes-restricted-mode = Utiliser le mode restreint de YouTube
 settings-use-youtubes-restricted-mode-desc = YouTube masque aussi les autres contenus qu’il juge réservés à un public averti. S’applique aux pages chargées à partir de maintenant.
 

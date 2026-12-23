@@ -6,7 +6,7 @@ use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use crate::model::{Target, Thumb, Track};
 use crate::theme::{self, icon};
 
-use super::{Action, App, LibTab, NpTab, Page, widgets};
+use super::{Action, App, LibTab, Page, widgets};
 
 /// Active bottom sheet displayed in Compact (mobile) mode instead of desktop popups.
 #[derive(Clone)]
@@ -36,7 +36,6 @@ pub enum MobileSheet {
     Account,
     NowPlayingOptions {
         track: Track,
-        show_comments: bool,
     },
     /// A home tile's own menu: pin first, then the tile's actions.
     Tile {
@@ -45,12 +44,10 @@ pub enum MobileSheet {
     /// The lyrics source picker, a sub-page of the now-playing options.
     LyricSource {
         track: Track,
-        show_comments: bool,
     },
     /// Lyrics settings, a sub-page of the now-playing options.
     LyricsSettings {
         track: Track,
-        show_comments: bool,
     },
     /// A Home shelf heading's own menu: the shelf itself is the target,
     /// never a song or collection in it. `title` is the heading as shown
@@ -837,7 +834,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         }
                     });
                 }
-                MobileSheet::NowPlayingOptions { track, show_comments } => {
+                MobileSheet::NowPlayingOptions { track } => {
                     use super::menu_model::{Ctx, Id, Kind, Surface, build};
                     let liked = app.heard_liked();
                     let (closed, toggled_like) = header(&mut body, &track.thumbs, false, &track.title, &track.artist_line(), Some((&track, liked)));
@@ -880,21 +877,11 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                     let lyric_entries = build(Kind::Lyrics, Surface::Sheet, &lyric_ctx);
                     let source_name = app.lyrics.as_ref().and_then(|(id, set)| app.lyric_prefs.choose(id, set)).map(|p| p.name()).unwrap_or("");
                     egui::ScrollArea::vertical().id_salt("ms-np-list").auto_shrink(false).show(&mut body, |ui| {
-                        if show_comments && sheet_row(ui, icon::USERS, crate::tr!("player-comments")) {
-                            // An explicit entry: discard any pending
-                            // queue-history reset (#30).
-                            app.compact_queue_reset.clear();
-                            app.compact_closing_tab = None;
-                            app.compact_sheet_close_pending = false;
-                            app.compact_np_tab = NpTab::Comments;
-                            super::nowplaying::open_compact_sheet_half(ctx);
-                            close_now = true;
-                        }
                         for e in &lyric_entries {
                             match e.id {
                                 Id::LyricSource => {
                                     if sheet_value_row(ui, icon::MUSIC, e.label(), source_name) {
-                                        app.mobile_sheet = Some(MobileSheet::LyricSource { track: track.clone(), show_comments });
+                                        app.mobile_sheet = Some(MobileSheet::LyricSource { track: track.clone() });
                                     }
                                 }
                                 Id::Translation => sheet_switch_row(ui, e.label(), &mut app.show_trans),
@@ -907,7 +894,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                                     }
                                 }
                                 Id::LyricsSettings if sheet_row(ui, e.icon.unwrap_or(icon::SETTINGS), e.label()) => {
-                                    app.mobile_sheet = Some(MobileSheet::LyricsSettings { track: track.clone(), show_comments });
+                                    app.mobile_sheet = Some(MobileSheet::LyricsSettings { track: track.clone() });
                                 }
                                 _ => {}
                             }
@@ -969,13 +956,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         }
                     });
                 }
-                MobileSheet::LyricSource { track, show_comments } => {
+                MobileSheet::LyricSource { track } => {
                     let (closed, _) = header(&mut body, &track.thumbs, false, crate::tr!("player-lyrics-source"), &track.title, None);
                     if closed {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone(), show_comments });
+                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
                     }
                     body.add_space(6.0);
                     let mut pick = None;
@@ -995,16 +982,16 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         app.lyric_prefs.pick(&id, &set, p);
                         crate::downloads::lyrics_picked(&id);
                         app.lyric_view.reset();
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone(), show_comments });
+                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
                     }
                 }
-                MobileSheet::LyricsSettings { track, show_comments } => {
+                MobileSheet::LyricsSettings { track } => {
                     let (closed, _) = header(&mut body, &track.thumbs, false, crate::tr!("player-lyrics-settings"), &track.title, None);
                     if closed {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone(), show_comments });
+                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
                     }
                     body.add_space(6.0);
                     egui::ScrollArea::vertical().id_salt("ms-lyric-settings").auto_shrink(false).show(&mut body, |ui| {

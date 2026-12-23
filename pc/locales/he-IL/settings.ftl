@@ -89,8 +89,6 @@ settings-hide-explicit-songs = הסתרת שירים עם תוכן בוטה
 settings-hide-explicit-songs-desc = שירים המסומנים ב-E לא יופיעו ברשימות, בחיפוש, בתור ובהפעלה אוטומטית. שירים שכבר מתנגנים יסתיימו.
 settings-show-podcasts = הצגת פודקאסטים
 settings-show-podcasts-desc = תוכניות ופרקי פודקאסט: מסנן פודקאסטים בדף הבית, בתוצאות החיפוש, וגם אלה ששמרת בספרייה.
-settings-show-comments = הצגת תגובות
-settings-show-comments-desc = לשונית תגובות במסך מתנגן עכשיו, לצד הבא בתור ומילים: מה אנשים אומרים על השיר, המובילות או החדשות, עם תשובות. כשמחוברים אפשר גם להגיב, להשיב ולתת לייק.
 settings-use-youtubes-restricted-mode = שימוש במצב מוגבל של YouTube
 settings-use-youtubes-restricted-mode-desc = מחמיר יותר: YouTube מסתיר גם תוכן אחר שנחשב למבוגרים, לא רק שירים עם תוכן בוטה. חל על דפים שנטענים מעתה.
 

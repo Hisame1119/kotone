@@ -1453,23 +1453,6 @@ fn parse_artist_releases(v: &Value, current: Option<&str>) -> anyhow::Result<Art
 
 // ------------------------------------------------------------- radio and explore
 
-/// Songs to play after `video_id` (its radio), at least `limit` when there are enough.
-/// A music video's radio is music videos only (a song's is songs): then those, rather
-/// than nothing. Its song's radio is the one to ask for.
-/// A song's first page of comments: its Comments tab (Up next, Lyrics, Comments, Related)
-/// holds the token for it. `None`: the song has comments turned off (the tab is then just
-/// a message) or has no such tab.
-pub async fn comments(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Option<Value>> {
-    let watch = api.call("next", json!({ "videoId": video_id }), auth).await?;
-    let tabs = &watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"];
-    let mut tabs = tabs.as_array().into_iter().flatten();
-    // By its title in English; in another language by its content: Up next holds the
-    // queue, Lyrics and Related are pages of their own, Comments a list loaded later.
-    let tab = tabs.clone().find(|t| t["tabRenderer"]["title"] == "Comments").or_else(|| tabs.find(|t| !t["tabRenderer"]["content"]["sectionListRenderer"].is_null()));
-    let Some(token) = tab.and_then(|t| first_string(&t["tabRenderer"]["content"], "continuation")) else { return Ok(None) };
-    api.call("next", json!({ "continuation": token }), auth).await.map(Some)
-}
-
 /// The lyrics YouTube Music shows on a song's Lyrics tab (licensed from Musixmatch or
 /// LyricFind), as plain text: a signed-out client gets them without timing. `None`: the
 /// song has no lyrics there. Signed out, so looking them up leaves no trace on the account.
@@ -1597,15 +1580,6 @@ fn byline_credits(byline: &Value) -> Vec<Link> {
 pub async fn resolve(api: &Api, url: &str) -> anyhow::Result<Option<Target>> {
     let v = api.call("navigation/resolve_url", json!({ "url": url }), false).await?;
     Ok(v["endpoint"]["browseEndpoint"]["browseId"].as_str().and_then(crate::link::page))
-}
-
-/// The first string keyed `key` anywhere under `v`.
-fn first_string(v: &Value, key: &str) -> Option<String> {
-    match v {
-        Value::Object(m) => m.get(key).and_then(Value::as_str).map(str::to_owned).or_else(|| m.values().find_map(|x| first_string(x, key))),
-        Value::Array(a) => a.iter().find_map(|x| first_string(x, key)),
-        _ => None,
-    }
 }
 
 /// One line of a song's credits: a role as YouTube Music names it ("Written by", in the

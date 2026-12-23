@@ -77,8 +77,6 @@ settings-hide-explicit-songs = Nascondi i brani espliciti
 settings-hide-explicit-songs-desc = Esclude i brani contrassegnati con E da elenchi, ricerca, coda e riproduzione automatica. I brani già in riproduzione proseguono fino alla fine.
 settings-show-podcasts = Mostra i podcast
 settings-show-podcasts-desc = Mostra programmi ed episodi nella ricerca, aggiunge il filtro Podcast alla home e mostra quelli salvati nella raccolta.
-settings-show-comments = Mostra i commenti
-settings-show-comments-desc = Aggiunge la scheda Commenti accanto a In coda e Testi in In riproduzione. Puoi leggere i commenti principali o recenti e le risposte. Accedi per commentare, rispondere e mettere «Mi piace».
 settings-use-youtubes-restricted-mode = Usa la Modalità con restrizioni di YouTube
 settings-use-youtubes-restricted-mode-desc = YouTube esclude anche gli altri contenuti che considera per un pubblico adulto. Si applica alle pagine caricate da questo momento.
 

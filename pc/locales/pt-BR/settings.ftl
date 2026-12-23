@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Ocultar músicas explícitas
 settings-hide-explicit-songs-desc = Tira das listas, da busca, da fila e da reprodução automática as músicas marcadas com E. As que já estão tocando terminam.
 settings-show-podcasts = Mostrar podcasts
 settings-show-podcasts-desc = Programas e episódios de podcast: um filtro Podcasts na página Início, nos resultados da busca e os que você salvou na biblioteca.
-settings-show-comments = Mostrar comentários
-settings-show-comments-desc = Uma aba Comentários em tocando agora, ao lado de A seguir e Letras: o que as pessoas dizem sobre a música, Principais ou Mais recentes, com respostas. Conectado, você também pode comentar, responder e curtir.
 settings-use-youtubes-restricted-mode = Usar o Modo restrito do YouTube
 settings-use-youtubes-restricted-mode-desc = Mais rigoroso: o YouTube também deixa de fora o que achar inadequado, não só músicas explícitas. Vale para páginas carregadas daqui em diante.
 

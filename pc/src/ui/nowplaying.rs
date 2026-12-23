@@ -643,7 +643,7 @@ fn snap_lyrics_sheet_stage(v: f32, vel_y: f32) -> f32 {
 }
 
 /// The snap target for whichever tab the sheet is showing: lyrics snap
-/// Peek/Full only, the queue/related/comments stages keep Half.
+/// Peek/Full only, the queue/related stages keep Half.
 fn snap_compact_sheet(tab: NpTab, v: f32, vel_y: f32, start_stage: f32) -> f32 {
     if tab == NpTab::Lyrics {
         snap_lyrics_sheet_stage(v, vel_y)
@@ -667,7 +667,7 @@ fn sheet_tint_alpha(tab: NpTab, opaque_t: f32, open_blend: f32, content_fade: f3
 }
 
 /// One-shot queue-history reset (#30), held on `App` so every explicit
-/// entry (tab row, quick row, comments menu, lyrics toggle) can discard
+/// entry (tab row, quick row, lyrics toggle) can discard
 /// it, not only the ones that happen to hold a context. Armed only once
 /// a history-reset expansion (peek tap / peek drag / up-swipe) has its
 /// snap decided at Half or above; consumed once by the Compact queue
@@ -769,14 +769,12 @@ fn restore_closing_tab(app: &mut App) {
     }
 }
 
-/// Sheet tab order for the switch animation direction (#31). Comments
-/// is not in the tab row but switches the same way.
+/// Sheet tab order for the switch animation direction (#31).
 fn compact_tab_order(tab: NpTab) -> Option<i32> {
     match tab {
         NpTab::Lyrics => Some(0),
         NpTab::UpNext => Some(1),
         NpTab::Related => Some(2),
-        NpTab::Comments => Some(3),
         NpTab::Art => None,
     }
 }
@@ -859,8 +857,7 @@ fn panel_scroll_id(tab: NpTab) -> egui::Id {
         NpTab::Lyrics => 0u8,
         NpTab::UpNext => 1,
         NpTab::Related => 2,
-        NpTab::Comments => 3,
-        NpTab::Art => 4,
+        NpTab::Art => 3,
     };
     egui::Id::unique(("cmp-panel-scroll", n))
 }
@@ -1046,7 +1043,7 @@ fn sheet_drag_follow(dragged: SheetDragged, widgets: SheetStageWidgets, escape_p
     }
 }
 
-pub(super) fn open_compact_sheet_half(ctx: &egui::Context) {
+fn open_compact_sheet_half(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         let s = d.get_temp_mut_or_default::<SheetSpring>(sheet_spring_id());
         s.target = 0.5;
@@ -2604,7 +2601,7 @@ pub(super) fn unison_report_modal(app: &mut App, ctx: &egui::Context) {
 
 /// Two-column integrated Now Playing layout: left column with cover + full player controls
 /// (title, download + heart, mode switches, seek bar, transport, volume) with idle fade-out,
-/// and right column with uncluttered synced lyrics / Up next / Related / Comments.
+/// and right column with uncluttered synced lyrics / Up next / Related.
 #[allow(clippy::too_many_arguments)]
 fn integrated_body(
     app: &mut App,
@@ -2990,17 +2987,14 @@ fn integrated_body(
             let mut fade_ui = cui.new_child(egui::UiBuilder::new().max_rect(ctl_rect));
             fade_ui.multiply_opacity(geom.controls_alpha);
 
-            // 3. Mode switch buttons (Lyrics / Up Next / Related, plus Comments if enabled).
+            // 3. Mode switch buttons (Lyrics / Up Next / Related).
             // Clicking the active button deselects it (`NpTab::Art`) to center the artwork column.
             let active_tab = app.np_tab;
-            let mut modes: Vec<(NpTab, char, &str)> = vec![
+            let modes: [(NpTab, char, &str); 3] = [
                 (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
                 (NpTab::UpNext, icon::LIST_MUSIC, crate::tr!("ui-up-next")),
                 (NpTab::Related, icon::SPARKLES, crate::tr!("player-related")),
             ];
-            if app.show_comments {
-                modes.push((NpTab::Comments, icon::USERS, crate::tr!("player-comments")));
-            }
             // Mode tabs are idle-lock exceptions (#34): drawn at full
             // strength and usable while the rest fades.
             let mode_alpha = if idle_lock { 1.0 } else { geom.controls_alpha };
@@ -3189,8 +3183,8 @@ fn integrated_body(
         let panel_r = Rect::from_min_max(pos2(right_pane.left() + 24.0, right_top_y), pos2(right_pane.right() - 24.0, right_pane.bottom() - panel_bottom_pad))
             .translate(vec2(panel_slide_x, content_rise));
 
-        // Animated panel crossfade (Lyrics / Up Next / Related / Comments).
-        for (tab, key) in [(NpTab::Lyrics, "np-int-tab-lyrics"), (NpTab::UpNext, "np-int-tab-upnext"), (NpTab::Related, "np-int-tab-related"), (NpTab::Comments, "np-int-tab-comments")] {
+        // Animated panel crossfade (Lyrics / Up Next / Related).
+        for (tab, key) in [(NpTab::Lyrics, "np-int-tab-lyrics"), (NpTab::UpNext, "np-int-tab-upnext"), (NpTab::Related, "np-int-tab-related")] {
             let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.35 * theme::speed());
             if w > 0.0 && w < 1.0 {
                 ui.ctx().request_repaint();
@@ -3207,7 +3201,6 @@ fn integrated_body(
             match tab {
                 NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, false, true),
                 NpTab::Related => { super::related::panel(app, &mut rui, now, None); },
-                NpTab::Comments => { super::comments::panel(app, &mut rui, None); },
                 _ => { super::shell::queue_list(app, &mut rui, "np"); }
             }
         }
@@ -3324,10 +3317,6 @@ fn draw_compact_panel_live(app: &mut App, ui: &mut Ui, tab: NpTab, rect: Rect, n
             let offset = super::related::panel(app, ui, now, None);
             record_panel_scroll(ui.ctx(), NpTab::Related, offset);
         }
-        NpTab::Comments => {
-            let offset = super::comments::panel(app, ui, None);
-            record_panel_scroll(ui.ctx(), NpTab::Comments, offset);
-        }
         _ => {
             let reset = queue_reset_consume_ready(spring_target, sheet_v, tab, closing) && app.compact_queue_reset.take(track_id);
             let offset = super::shell::queue_list_reset(app, ui, "np", reset, None);
@@ -3349,9 +3338,6 @@ fn draw_compact_panel_snapshot(app: &mut App, ui: &mut Ui, tr: &TabTransition, r
         }
         NpTab::Related => {
             super::related::panel(app, ui, now, Some(tr.scroll));
-        }
-        NpTab::Comments => {
-            super::comments::panel(app, ui, Some(tr.scroll));
         }
         _ => {
             super::shell::queue_list_reset(app, ui, "np", false, Some(tr.scroll));
@@ -3604,7 +3590,6 @@ fn compact_integrated_body(
                 if notch_button(&mut n, icon::ELLIPSIS_VERTICAL, 16.0, crate::tr!("ui-song-options"), false).clicked() {
                     app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                         track: heard.clone(),
-                        show_comments: app.show_comments,
                     });
                 }
                 if let Some(ref uc) = unison_credit_hdr {
@@ -3794,7 +3779,6 @@ fn compact_integrated_body(
             if compact_header_icon(&mut hui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                 app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                     track: heard.clone(),
-                    show_comments: app.show_comments,
                 });
             }
             if is_lyrics_tab
@@ -3868,7 +3852,7 @@ fn compact_integrated_body(
             }
         }
 
-        // Rounded frosted glass bottom sheet (Queue / Related [/ Comments via ⋯]).
+        // Rounded frosted glass bottom sheet (Queue / Related).
         let sheet_cr = egui::CornerRadius { nw: 22, ne: 22, sw: 0, se: 0 };
         // Lyrics sheet is transparent (#30): tint/frost/border fade to
         // zero on the lyrics tab and back on the others.
@@ -4011,7 +3995,7 @@ fn compact_integrated_body(
             lui.visuals_mut().disabled_alpha = 1.0;
         }
         // Tab switch animation (#31): detect the switch here, where the
-        // panel is drawn, so every entry (tab row, comments menu) gets
+        // panel is drawn, so every entry gets
         // the same motion. The old panel is drawn underneath from the
         // snapshot frozen at switch start (saved scroll offset, frozen
         // lyrics time/footer, no fetch/clock/footer-sync/action side
@@ -4115,7 +4099,6 @@ fn compact_integrated_body(
                 if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                     app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                         track: heard.clone(),
-                        show_comments: app.show_comments,
                     });
                 }
                 if let (Some(uc), Some((up_r, down_r))) = (&unison_credit_hdr, vote_rs) {
@@ -4195,7 +4178,6 @@ fn compact_integrated_body(
                 if compact_header_icon(&mut tui, opt_r, icon::ELLIPSIS_VERTICAL, 18.0, crate::tr!("ui-song-options")).clicked() {
                     app.mobile_sheet = Some(super::mobile_sheet::MobileSheet::NowPlayingOptions {
                         track: heard.clone(),
-                        show_comments: app.show_comments,
                     });
                 }
             } else {
@@ -4764,7 +4746,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
 }
 
-/// Lyrics, Up next (and Comments), sliding out `t` of their `full_w`
+/// Lyrics, Up next and Related, sliding out `t` of their `full_w`
 /// to the left of the always-shown column, `alpha` seen: `compact` in the window buttons' notch.
 /// The quality pill is left out where it would touch the Song/Video switch at `switch_at`.
 /// Their full width now, and whether one has keyboard focus.
@@ -4787,15 +4769,6 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     let mut focused = false;
     // Clicking the active chip again turns it off, leaving just the artwork. These look
     // the same in every theme.
-    // Comments, rightmost of the three (right to left: drawn first), with Settings ›
-    // Playback › Show comments on.
-    if !app.show_comments && app.np_tab == NpTab::Comments {
-        app.np_tab = NpTab::Art;
-    }
-    let com = app.show_comments.then(|| chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments));
-    if com.as_ref().is_some_and(|c| c.clicked()) {
-        app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
-    }
     let rel = chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related);
     if rel.clicked() {
         app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
@@ -4817,7 +4790,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         let on = app.np_tab != NpTab::Lyrics;
         app.set_lyrics_explicit(on, true);
     }
-    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus();
     // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
     // Left out where the window is too narrow for it beside the Song/Video switch (Song
     // info's Audio row still says it). The layout is where everything ends up slid out,
@@ -4910,7 +4883,7 @@ struct PanelState {
     want: bool,
 }
 
-/// The side panel (lyrics / up next / comments) slides in and out when toggled or when
+/// The side panel (lyrics / up next / related) slides in and out when toggled or when
 /// switching between songs with and without lyrics. Called again in the same pass it gives
 /// the same answer.
 fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool, now: f64) -> PanelMotion {
@@ -4931,7 +4904,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             }
             let want = match app.np_tab {
                 NpTab::Art => false,
-                NpTab::UpNext | NpTab::Related | NpTab::Comments => true,
+                NpTab::UpNext | NpTab::Related => true,
                 NpTab::Lyrics => {
                     let loaded_lyrics = if no_lyrics {
                         Some(false)
@@ -5129,9 +5102,9 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let bottom = (rect.bottom() - bottom).max(top);
         Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom))
     });
-    // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
+    // Switching between Lyrics, Up next and Related: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related")] {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -5157,7 +5130,6 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         match tab {
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered, false),
             NpTab::Related => { super::related::panel(app, &mut rui, now, None); },
-            NpTab::Comments => { super::comments::panel(app, &mut rui, None); },
             _ => { super::shell::queue_list(app, &mut rui, "np"); }
         }
     }
@@ -5931,13 +5903,12 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     }
 }
 
-/// The video as the whole view, with Up next or Comments beside it when that's open.
+/// The video as the whole view, with Up next or Related beside it when that's open.
 fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
-    // Up next, Related or Comments: beside the video, or under it when there's no room.
-    let comments = app.np_tab == NpTab::Comments && app.show_comments;
+    // Up next or Related: beside the video, or under it when there's no room.
     let related = app.np_tab == NpTab::Related;
-    let side = app.np_tab == NpTab::UpNext || related || comments;
+    let side = app.np_tab == NpTab::UpNext || related;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
@@ -6008,9 +5979,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
         let mut q = ui.new_child(egui::UiBuilder::new().max_rect(r));
         q.set_clip_rect(r.intersect(ui.clip_rect()));
-        if comments {
-            super::comments::panel(app, &mut q, None);
-        } else if related {
+        if related {
             let now = q.ctx().input(|i| i.time);
             super::related::panel(app, &mut q, now, None);
         } else {

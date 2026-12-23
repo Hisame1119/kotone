@@ -14,7 +14,6 @@ player-pip = Картинка в картинці
 player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписати в екран
 player-fill-video = Заповнити екран
-player-comments = Коментарі
 player-related = Схожі
 player-loading-related = Завантаження схожих…
 player-no-related = Немає схожих для цього треку

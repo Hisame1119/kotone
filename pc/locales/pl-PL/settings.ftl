@@ -75,8 +75,6 @@ settings-hide-explicit-songs = Ukryj utwory z oznaczeniem E
 settings-hide-explicit-songs-desc = Ukrywa utwory oznaczone E na listach, w wynikach wyszukiwania, kolejce i autoodtwarzaniu. Bieżący utwór zostanie odtworzony do końca.
 settings-show-podcasts = Pokazuj podcasty
 settings-show-podcasts-desc = Pokazuje programy i odcinki w wynikach wyszukiwania, dodaje filtr podcastów na stronie głównej i pokazuje zapisane podcasty w bibliotece.
-settings-show-comments = Pokazuj komentarze
-settings-show-comments-desc = Dodaje kartę Komentarze obok kolejki i tekstu na ekranie odtwarzania. Pokazuje najpopularniejsze lub najnowsze komentarze i odpowiedzi. Zaloguj się, aby komentować, odpowiadać i polubić komentarz.
 settings-use-youtubes-restricted-mode = Używaj trybu ograniczonego YouTube
 settings-use-youtubes-restricted-mode-desc = YouTube ukrywa też inne treści uznane za przeznaczone dla dorosłych. Dotyczy stron wczytanych od tej chwili.
 

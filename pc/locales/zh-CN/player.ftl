@@ -14,7 +14,6 @@ player-pip = 画中画
 player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 适合屏幕
 player-fill-video = 填满屏幕
-player-comments = 评论
 player-related = 相关推荐
 player-loading-related = 正在加载相关推荐…
 player-no-related = 此歌曲没有相关推荐

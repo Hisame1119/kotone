@@ -75,8 +75,6 @@ settings-hide-explicit-songs = 노골적인 노래 숨기기
 settings-hide-explicit-songs-desc = E로 표시된 노래를 목록, 검색, 대기열 및 자동 재생에서 제외하세요. 이미 플레이 중인 게임은 종료됩니다.
 settings-show-podcasts = 팟캐스트 표시
 settings-show-podcasts-desc = 팟캐스트 프로그램 및 에피소드: 홈, 검색 결과 및 라이브러리에 저장한 팟캐스트 필터입니다.
-settings-show-comments = 댓글 표시
-settings-show-comments-desc = 다음 곡 및 가사 옆에 있는 지금 재생 중인 댓글 탭: 인기 또는 최신 노래에 대해 사람들이 답글과 함께 말하는 내용입니다. 로그인하시면 댓글을 달고 답글을 달고 좋아요를 누를 수도 있습니다.
 settings-use-youtubes-restricted-mode = YouTube의 제한 모드 사용
 settings-use-youtubes-restricted-mode-desc = 더 엄격하게: YouTube는 노골적인 노래뿐만 아니라 성숙한 노래도 모두 제외합니다. 지금부터 로드되는 페이지에 적용됩니다.
 
