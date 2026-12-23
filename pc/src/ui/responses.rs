@@ -615,12 +615,6 @@ impl App {
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }
-            Resp::Segments { video_id, segments } => {
-                if self.playing_id() == Some(video_id.as_str()) {
-                    log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
-                    self.segments = Some((video_id, segments));
-                }
-            }
             Resp::Heatmap { video_id, heatmap } => {
                 match heatmap {
                     Ok(heatmap) => {
@@ -985,7 +979,7 @@ impl App {
                     && self.current_id() == Some(listed.as_str())
                     && let Some(track) = self.current().cloned()
                 {
-                    // What plays is known now: SponsorBlock may be asked about it.
+                    // What plays is known now.
                     self.song_lookup = None;
                     let shown = match song {
                         // The song keeps the listed track's album and art when it has none.

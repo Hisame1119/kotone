@@ -63,7 +63,6 @@ mod quick_access;
 mod recognize;
 mod remote;
 mod shader;
-mod sponsorblock;
 mod stream;
 mod theme;
 mod transfer;

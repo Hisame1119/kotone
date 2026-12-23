@@ -223,7 +223,7 @@ impl Media {
     }
 
     /// Called every frame with the player's state, so pausing or seeking from anywhere (a
-    /// headset, the Windows media flyout, a song ending, a SponsorBlock skip) reaches the
+    /// headset, the Windows media flyout, a song ending) reaches the
     /// OS and the taskbar. The OS moves the position on by itself while playing, so it's
     /// only sent again when that goes wrong. `loading`: a song is starting, and the
     /// player's position is still the last one's.

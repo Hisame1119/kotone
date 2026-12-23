@@ -5138,12 +5138,6 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
-        divider(ui);
-        setting_row(ui, tr!("settings-skip-non-music-parts"), Some(tr!("settings-skip-non-music-parts-desc")), |ui| {
-            if toggle(ui, &mut app.sponsorblock, tr!("settings-skip-non-music-parts")).changed() {
-                app.request_segments();
-            }
-        });
     });
 }
 

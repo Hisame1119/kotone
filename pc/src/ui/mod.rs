@@ -1045,8 +1045,6 @@ pub struct App {
     artist_column: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
-    /// Skip the parts of music videos SponsorBlock marks as not music.
-    sponsorblock: bool,
     /// Play consecutive songs without a pause between them (Settings › Playback).
     gapless: bool,
     /// Crossfade between songs, and over how many seconds.
@@ -1078,9 +1076,6 @@ pub struct App {
     handoff: bool,
     /// The sleep timer, when it's set (not saved).
     sleep: Option<Sleep>,
-    /// SponsorBlock segments for a video, and when one was last skipped.
-    segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
-    segment_skipped: Option<std::time::Instant>,
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
@@ -1956,7 +1951,6 @@ impl App {
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
             time_left: get("time_left").is_some_and(|v| v == "1"),
-            sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
             handoff: false,
@@ -1978,9 +1972,7 @@ impl App {
             transpose: 0,
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
-            segments: None,
             heatmaps: HashMap::new(),
-            segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
             hotkeys,
@@ -2955,7 +2947,6 @@ impl eframe::App for App {
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
-        self.skip_segments(ctx);
         self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
@@ -3155,7 +3146,7 @@ impl eframe::App for App {
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
-            // for its own time (here, or where it's kept: trim, A-B loop, SponsorBlock).
+            // for its own time (here, or where it's kept: trim, A-B loop).
             if let Some(wait) = self.hidden_wait(playing) {
                 ctx.request_repaint_after(wait);
             }
@@ -4050,7 +4041,6 @@ impl App {
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));
         storage.set_string("time_left", b(self.time_left));
-        storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
         storage.set_string("keep_downloaded_playlists", b(self.keep_downloaded_playlists));
         storage.set_string("kept_cleanup", b(crate::downloads::cleanup()));

@@ -1,5 +1,5 @@
 //! Playing the queue: starting songs, Next and Back, pausing and seeking, picking up
-//! after a dropped download, SponsorBlock, the art and lyrics that follow a song, and
+//! after a dropped download, the art and lyrics that follow a song, and
 //! the session kept across launches and devices.
 
 use std::sync::atomic::Ordering;
@@ -13,9 +13,6 @@ use crate::model::Track;
 
 use super::queue::{Entry, QueueFill};
 use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam, lyric_prefs, widgets};
-
-/// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
-const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
 enum Start {
     Usual,
@@ -62,15 +59,6 @@ pub(super) fn shows_video_switch(songs_only: bool, choice: Option<bool>, has_vid
         return false;
     }
     has_video || choice.is_some() || playing_as || (!songs_only && song_video_found)
-}
-
-/// The id to ask SponsorBlock about and skip in: what plays (a song version's segments
-/// are its own), only while that's a video. Album audio has nothing to skip, and a
-/// segment marked on its id cuts into the song (#1016): a music video played as its song
-/// version is album audio too. While a music video's song version is still being looked
-/// up (`song_lookup`), what plays isn't known yet: nothing until it is.
-fn segments_for(sponsorblock: bool, song_lookup: bool, playing: Option<&Track>) -> Option<&str> {
-    playing.filter(|t| sponsorblock && !song_lookup && t.has_video()).map(|t| t.id.as_str())
 }
 
 /// The audio's details where they're this app's: not while a speaker of its own plays it
@@ -180,7 +168,7 @@ impl App {
     }
 
     /// What actually plays: the current track, or the song version standing in for it.
-    /// Lyrics, SponsorBlock, Last.fm, Discord, media controls and Now playing's actions go
+    /// Lyrics, Last.fm, Discord, media controls and Now playing's actions go
     /// by this (timing, length and title are the upload's own); lists and the queue keep
     /// the track as listed.
     pub(super) fn playing_track(&self) -> Option<&Track> {
@@ -839,12 +827,9 @@ impl App {
         }
     }
 
-    /// Lyrics, SponsorBlock segments and the "Most replayed" graph for `playing`, which
-    /// timing is its own.
+    /// Lyrics and the "Most replayed" graph for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
         self.want_lyrics(playing);
-        self.segments = None;
-        self.request_segments();
         self.request_heatmap();
     }
 
@@ -1253,64 +1238,6 @@ impl App {
         self.song_lookup == Some(self.generation)
     }
 
-    /// Ask SponsorBlock about the playing video, when that's switched on.
-    pub(super) fn request_segments(&mut self) {
-        if !self.sponsorblock || self.segments.is_some() {
-            return;
-        }
-        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()).map(str::to_owned) else { return };
-        self.backend.request(Req::Segments { video_id });
-    }
-
-    /// Jump over a SponsorBlock segment once playback is inside it; one that runs to the
-    /// end finishes the song. A guest in a jam follows the host, who does the skipping.
-    pub(super) fn skip_segments(&mut self, ctx: &egui::Context) {
-        if !self.sponsorblock || self.jam.guest() || self.resume_at.is_some() || self.buffering || !self.playing() {
-            return;
-        }
-        let Some((id, segs)) = &self.segments else { return };
-        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()) != Some(id.as_str()) {
-            return;
-        }
-        // A seek takes a moment to show in the position: don't send it twice, but look again
-        // once it has (nothing else may wake it, hidden).
-        if let Some(left) = super::ab_loop::wait_left(self.segment_skipped, SKIP_SETTLE, std::time::Instant::now()) {
-            ctx.request_repaint_after(left);
-            return;
-        }
-        // The stream's own length: the song row's can be another cut's (the song's,
-        // where the video plays), and a segment marked on another cut skips wrong.
-        let Some(duration) = self.audio.status.duration().map(|d| d.as_secs_f64()) else { return };
-        let pos = self.audio.status.position().as_secs_f64();
-        // Not one an A-B loop starts in: picked to be heard, and skipped it'd only go back there.
-        let from = self.ab_stretch().map(|(start, _)| start);
-        let mut segs = segs.iter().filter(|s| s.fits(duration) && !from.is_some_and(|a| a >= s.start && a < s.end));
-        let Some(seg) = segs.clone().find(|s| pos >= s.start && pos < s.end - 0.3).copied() else {
-            // Wake up for the next one even when nothing else repaints. The position moves
-            // at the song's speed, the clock in real time.
-            if let Some(next) = segs.find(|s| s.start > pos) {
-                let speed = (self.audio.status.speed() as f64).max(0.1);
-                ctx.request_repaint_after(Duration::from_secs_f64((next.start - pos) / speed + 0.05));
-            }
-            return;
-        };
-        self.segment_skipped = Some(std::time::Instant::now());
-        log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, seg.end);
-        match self.ab_stretch() {
-            // With A-B repeat, a skip to its end or past goes back to its start, as reaching
-            // the end would; any other stays in the song, which doesn't finish while it loops.
-            Some((start, end)) if pos >= end || seg.end >= end => self.loop_back(start),
-            None if seg.end >= duration - 1.0 => {
-                if self.repeats_one() {
-                    self.play_current();
-                } else {
-                    self.next();
-                }
-            }
-            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
-        }
-    }
-
     /// Fetch whatever plays after the current track so skipping is instant.
     pub(super) fn prefetch_next(&self) {
         if let Some(t) = self.queue.upcoming()
@@ -1461,7 +1388,7 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, lyrics_tab_active, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, has_song_version, has_stand_in, lyrics_tab_active, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::ui::NpTab;
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
@@ -1491,45 +1418,6 @@ mod tests {
 
     fn track(id: &str, music_video: bool, video: bool) -> Track {
         Track { id: id.to_owned(), music_video, video, ..Track::default() }
-    }
-
-    #[test]
-    fn sponsorblock_skips_only_in_a_video() {
-        // An album song: its audio, nothing to skip (#1016's "RPG", a song from "Tree").
-        let album_song = track("album-song", false, false);
-        assert_eq!(segments_for(true, false, Some(&album_song)), None);
-        // A song listed for a liked video plays the song's audio too.
-        let liked = Track { stands_for: Some("liked-video".into()), ..album_song.clone() };
-        assert_eq!(segments_for(true, false, Some(&liked)), None);
-        // A music video with "Play songs, not music videos": its song version plays, which
-        // is album audio.
-        let video = track("music-video", true, true);
-        let song_version = track("song-version", false, false);
-        assert_eq!(segments_for(true, false, Some(&song_version)), None);
-        // The music video itself, as a video.
-        assert_eq!(segments_for(true, false, Some(&video)), Some("music-video"));
-        // Saved before `video` was, a music video only says `music_video`.
-        assert_eq!(segments_for(true, false, Some(&track("old-music-video", true, false))), Some("old-music-video"));
-        // A song switched to Video: its music video plays in its place.
-        let switched = track("song-music-video", true, true);
-        assert_eq!(segments_for(true, false, Some(&switched)), Some("song-music-video"));
-        // Any other video (a live performance, a channel's own upload).
-        assert_eq!(segments_for(true, false, Some(&track("live", false, true))), Some("live"));
-        // Switched off, or nothing playing: none.
-        assert_eq!(segments_for(false, false, Some(&video)), None);
-        assert_eq!(segments_for(true, false, None), None);
-    }
-
-    #[test]
-    fn sponsorblock_waits_for_the_song_lookup() {
-        // "Play songs, not music videos": while the music video's song version is looked
-        // up, it isn't known what plays, so SponsorBlock isn't asked yet (#1016).
-        let video = track("music-video", true, true);
-        assert_eq!(segments_for(true, true, Some(&video)), None);
-        // No song version found: the video plays, and is asked about.
-        assert_eq!(segments_for(true, false, Some(&video)), Some("music-video"));
-        // Found: album audio plays, with nothing to ask about.
-        assert_eq!(segments_for(true, false, Some(&track("song-version", false, false))), None);
     }
 
     /// Frame by frame, which checks ask for extras: `None` is no check at all, `Some(sent)`

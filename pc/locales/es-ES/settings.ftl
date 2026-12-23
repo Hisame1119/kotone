@@ -194,8 +194,6 @@ settings-animated-covers = Portadas animadas
 settings-animated-covers-desc = Algunas portadas de álbum se mueven en Reproduciendo ahora, cuando Apple Music tiene un clip para ellas. Encontrarlas envía el título y el artista de cada canción a Apple Music.
 settings-hide-videos-in-search = Ocultar vídeos en la búsqueda
 settings-hide-videos-in-search-desc = Solo canciones, álbumes, artistas y listas de reproducción en los resultados de búsqueda.
-settings-skip-non-music-parts = Saltar partes sin música
-settings-skip-non-music-parts-desc = Salta hablado, sketches e interrupciones de patrocinio en videoclips, según marca la comunidad SponsorBlock. Las canciones de álbum no tienen.
 
 ## Lyrics
 

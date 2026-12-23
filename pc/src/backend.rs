@@ -108,8 +108,6 @@ pub enum Req {
     SaveCustomLyrics { video_id: String, lyrics: lyrics::Lyrics, edit: u64 },
     /// Clear saved custom lyrics for a track and re-fetch automatic lyrics (`edit` as above).
     ClearCustomLyrics { track: Track, edit: u64 },
-    /// SponsorBlock's parts of a video to skip.
-    Segments { video_id: String },
     /// YouTube's "Most replayed" graph of a video.
     Heatmap { video_id: String },
     /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
@@ -237,7 +235,6 @@ impl Req {
             Req::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
             Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
             Req::Lyrics { .. } | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
-            Req::Segments { .. } => "SponsorBlock",
             Req::Heatmap { .. } => crate::tr!("player-most-replayed"),
             Req::HookPreview { .. } => crate::tr!("settings-playback"),
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
@@ -280,7 +277,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels { .. } | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels { .. } | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -750,7 +747,6 @@ pub enum Resp {
     /// Who submitted a song's saved Unison lyrics, found after they were shown crediting
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
-    Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
     /// `Ok(None)`: YouTube has no graph for it. `Err`: the lookup failed (offline, say).
     Heatmap { video_id: String, heatmap: Result<Option<crate::heatmap::Heatmap>, String> },
     /// `None`: none was found.
@@ -2227,10 +2223,6 @@ impl Backend {
                     }
                     Resp::CommentsPage { token, page: page.ok() }
                 }
-                Req::Segments { video_id } => {
-                    let segments = crate::sponsorblock::segments(&self.http(), &video_id).await?;
-                    Resp::Segments { video_id, segments }
-                }
                 Req::Heatmap { video_id } => {
                     let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, heatmap }
@@ -3298,7 +3290,7 @@ impl Backend {
             }
         } else if song_of.is_some() && !was_carried {
             // Looked up and not found (or it wouldn't open): the music video plays, and the
-            // UI, which waited to know, may ask SponsorBlock about it now.
+            // UI, which waited to know, now knows what plays.
             let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: None });
             (self.wake)();
         }

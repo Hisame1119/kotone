@@ -194,8 +194,6 @@ settings-animated-covers = Animierte Cover
 settings-animated-covers-desc = Animiert Albumcover in der aktuellen Wiedergabe, wenn Apple Music einen Clip hat. Dafür werden Titel und Interpret jedes Songs an Apple Music gesendet.
 settings-hide-videos-in-search = Videos in der Suche ausblenden
 settings-hide-videos-in-search-desc = Zeigt in der Suche nur Titel, Alben, Interpreten und Playlists.
-settings-skip-non-music-parts = Passagen ohne Musik überspringen
-settings-skip-non-music-parts-desc = Überspringt von der SponsorBlock-Community markierte Gespräche, Einlagen und Werbepausen in Musikvideos. Albumaufnahmen enthalten solche Passagen nicht.
 
 ## Lyrics
 

@@ -210,8 +210,6 @@ settings-animated-covers = עטיפות מונפשות
 settings-animated-covers-desc = עטיפות של חלק מהאלבומים זזות במסך מתנגן עכשיו, כשיש להן קליפ ב-Apple Music. החיפוש שלהן שולח ל-Apple Music את שם השיר והאומן.
 settings-hide-videos-in-search = הסתרת סרטונים בחיפוש
 settings-hide-videos-in-search-desc = רק שירים, אלבומים, אומנים ופלייליסטים בתוצאות החיפוש.
-settings-skip-non-music-parts = דילוג על חלקים שאינם מוזיקה
-settings-skip-non-music-parts-desc = מדלג על דיבור, סקיצות והפסקות חסויות בקליפים, לפי סימון קהילת SponsorBlock. בשירי אלבום אין כאלה.
 
 ## Lyrics
 

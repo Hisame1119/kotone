@@ -194,8 +194,6 @@ settings-animated-covers = Pochettes animées
 settings-animated-covers-desc = Anime certaines pochettes dans la lecture en cours si Apple Music fournit un clip. La recherche envoie le titre et l’artiste de chaque morceau à Apple Music.
 settings-hide-videos-in-search = Masquer les vidéos dans la recherche
 settings-hide-videos-in-search-desc = Affiche uniquement les titres, albums, artistes et playlists dans les résultats.
-settings-skip-non-music-parts = Ignorer les passages sans musique
-settings-skip-non-music-parts-desc = Saute les dialogues, interludes et passages sponsorisés signalés dans les clips par la communauté SponsorBlock. Les versions d’album n’en contiennent pas.
 
 ## Lyrics
 

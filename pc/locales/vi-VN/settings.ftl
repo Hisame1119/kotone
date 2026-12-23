@@ -194,8 +194,6 @@ settings-animated-covers = Bìa hoạt hình
 settings-animated-covers-desc = Bìa của một số album chuyển sang phần Đang phát, trong đó Apple Music có một đoạn clip cho chúng. Việc tìm thấy chúng sẽ gửi tên và nghệ sĩ của từng bài hát tới Apple Music.
 settings-hide-videos-in-search = Ẩn video trong tìm kiếm
 settings-hide-videos-in-search-desc = Chỉ các bài hát, album, nghệ sĩ và danh sách phát trong kết quả tìm kiếm.
-settings-skip-non-music-parts = Bỏ qua những phần không phải âm nhạc
-settings-skip-non-music-parts-desc = Chuyển qua phần trò chuyện, tiểu phẩm và thời gian nghỉ của nhà tài trợ trong các video âm nhạc, được cộng đồng SponsorBlock đánh dấu. Các bài hát trong album không có bất kỳ bài hát nào.
 
 ## Lyrics
 

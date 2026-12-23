@@ -223,8 +223,6 @@ settings-home-music-videos = Arată videoclipuri muzicale pe pagina principală
 settings-home-music-videos-desc = Include videoclipurile și secțiunile cu videoclipuri muzicale pe pagina principală.
 settings-widescreen-home-videos = Miniaturi panoramice pe pagina principală
 settings-widescreen-home-videos-desc = Pe pagina principală, miniaturile videoclipurilor muzicale apar în format 16:9 în loc de format pătrat.
-settings-skip-non-music-parts = Omite secvențele fără muzică
-settings-skip-non-music-parts-desc = Sari peste dialoguri, scenete și reclame din videoclipuri, conform marcajelor comunității SponsorBlock. Piesele de pe albume nu au astfel de marcaje.
 
 ## Lyrics
 

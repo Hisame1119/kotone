@@ -9,7 +9,7 @@ use super::{Action, App, widgets};
 use crate::theme::{self, icon};
 
 /// The shortest stretch that loops: long enough that going back shows as a seek to a
-/// jam's guests (a jump of over 1.5 s) and comes after SponsorBlock's 1.5 s between skips.
+/// jam's guests (a jump of over 1.5 s).
 const MIN_LEN: f64 = 2.0;
 
 /// How long a seek takes to show in the position: no second one meanwhile.
@@ -118,7 +118,7 @@ impl App {
         (end >= l.start + MIN_LEN).then_some((l.start, end))
     }
 
-    /// Back to the start at the end, as `skip_segments` skips: checked each frame, and
+    /// Back to the start at the end: checked each frame, and
     /// woken for the end when nothing else draws.
     pub(super) fn keep_looping(&mut self, ctx: &egui::Context) {
         // Another song plays: the loop was the last one's. A jam guest plays the host's.
