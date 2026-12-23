@@ -32,7 +32,7 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
   static const _namespace = 'urn:x-cast:kotone.probe';
 
   /// Cast application id of the receiver under test.
-  static const _appId = 'CC1AD845';
+  static const _appId = '96BC758A';
 
   /// Characters per lyrics message. Cast messages are limited to 64 KB and
   /// one character can take up to three bytes.
