@@ -1,89 +1,97 @@
+<p align="center">
+  <img src="assets/branding/readme_header.png" alt="Kotone — See the sound behind the lyrics. A lyrics-first YouTube Music client for iOS, Android, and Windows" width="100%">
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.ja.md">日本語</a>
+</p>
+
 <h1><img src="assets/branding/app_icon.png" alt="" width="40" align="absmiddle"> Kotone</h1>
 
-**歌詞の向こうに、音が見える。**
+**See the sound behind the lyrics.**
 
-歌詞を主役にした、YouTube Music のための非公式クライアントです。歌に合わせて歌詞が単語ごとに光り、翻訳とローマ字も並べて表示できます。
+An unofficial, lyrics-first YouTube Music client. Lyrics light up word by word as the song plays, with translations and romanization displayed alongside.
 
-無料 ・ オープンソース ・ 広告なし ・ **現在ベータ版**
+Free · Open source · No ads · **Currently in beta**
 
-**[公式サイト](https://kotone.hisameria.com)** ｜ **[ダウンロード](https://kotone.hisameria.com/#download)** ｜ **[入れ方ガイド](https://kotone.hisameria.com/guide)** ｜ **[よくある質問](https://kotone.hisameria.com/#faq)**
+**[Official Website](https://kotone.hisameria.com)** | **[Download](https://kotone.hisameria.com/#download)** | **[Install Guide](https://kotone.hisameria.com/guide)** | **[FAQ](https://kotone.hisameria.com/#faq)**
 
-| 対応環境 | バージョン |
+| Platform | Requirement |
 | :--- | :--- |
-| iPhone / iPad | iOS 16.0 以降 |
-| Android | Android 7.0 以降 |
-| Windows | Windows 10 / 11（64 ビット） |
+| iPhone / iPad | iOS 16.0 or later |
+| Android | Android 7.0 or later |
+| Windows | Windows 10 / 11 (64-bit) |
 
-> Kotone は個人が開発している非公式のアプリで、YouTube / Google とは関係ありません。YouTube 側の変更で、再生・ログイン・歌詞が一時的に使えなくなることがあります。
+> Kotone is an unofficial app developed independently and is not affiliated with YouTube or Google. Changes on YouTube's side may temporarily disrupt playback, sign-in, or lyrics.
 
-## できること
+## Features
 
-- **単語単位の同期歌詞** — 歌っている単語が光ります。バックボーカルや掛け合いも分けて表示します。
-- **翻訳とローマ字** — 元の歌詞の下に並べて表示します。スマホ版の翻訳は、歌詞に含まれている場合に日本語・英語・韓国語・中国語から選んだ言語で表示します。PC 版は、含まれていない翻訳も補えます。
-- **複数の歌詞ソース** — スマホ版は 10 系統、PC 版は 5 系統から探します（[一覧](#歌詞ソース)）。
-- **軽くてなめらか** — アルバムアートの色を使った背景を軽量に描画します。スマホ版は画面に合わせて最大 120fps で動きます。
-- **オフライン再生** — 曲を端末に保存しておけば、通信のない場所でも再生できます。
-- **バックグラウンド再生** — スマホ版は、ロック画面やコントロールセンターから操作できます。
-- **ライブラリと同期** — YouTube Music のアカウントでログインすると、ライブラリや高評価した曲を使えます。
-- **Windows PC でも** — 同期歌詞をそのままに、キーボードやメディアキーで操作できます。
+- **Word-by-word synced lyrics** — Words light up in time with the music, with background vocals and duet parts separated cleanly.
+- **Translation and romanization** — Displayed right beneath the original lyrics. The mobile app shows Japanese, English, Korean, or Chinese translations when included in the lyrics; the PC app can also fill in missing translations.
+- **Multiple lyrics sources** — Searches 10 providers on mobile and 5 on PC ([full list](#lyrics-sources)).
+- **Fast and fluid** — Renders lightweight ambient backgrounds from album art colors. Mobile runs up to 120 fps to match your display.
+- **Offline playback** — Save tracks to your device for listening without an internet connection.
+- **Background playback** — Control playback from the lock screen and Control Center on mobile.
+- **Library sync** — Sign in with your YouTube Music account to access your library and liked songs.
+- **Available on Windows PC** — Enjoy the same synced lyrics experience with keyboard and media key controls.
 
-### 歌詞ソース
+### Lyrics sources
 
-| 版 | 系統数 | ソース |
+| Edition | Providers | Sources |
 | :--- | :--- | :--- |
-| スマホ版（iOS / Android） | 10 | Unison、AMLL TTML Database、BuaaaBot、LyricsPlus、LRCHub、LRCLIB、NetEase Cloud Music、KuGou、LiriQo、YouTube Music |
-| PC 版（Windows） | 5 | Better Lyrics、Unison、LRCLIB、NetEase Cloud Music（初期設定はオフ）、YouTube Music |
+| Mobile (iOS / Android) | 10 | Unison, AMLL TTML Database, BuaaaBot, LyricsPlus, LRCHub, LRCLIB, NetEase Cloud Music, KuGou, LiriQo, YouTube Music |
+| PC (Windows) | 5 | Better Lyrics, Unison, LRCLIB, NetEase Cloud Music (off by default), YouTube Music |
 
-使うソースと優先順は設定で変えられます。どのソースにも歌詞がない曲や、行単位でしか同期しない曲もあります。
+You can choose which sources to use and change their priority in Settings. Some tracks may have no lyrics available or only line-synced lyrics.
 
-## 入手方法
+## Download & Installation
 
-公開ダウンロードは **[公式サイト](https://kotone.hisameria.com/#download)** で配布しています。App Store と Google Play では配布していません。ファイルが本物かどうかは、ダウンロード欄の SHA-256 で確かめられます。
+Public builds are distributed on the **[Official Website](https://kotone.hisameria.com/#download)** (not available on the App Store or Google Play). You can verify file authenticity using the SHA-256 checksums listed in the download section.
 
-| 環境 | 形式 | 入れ方 |
+| Platform | Format | How to install |
 | :--- | :--- | :--- |
-| iPhone / iPad | 未署名の IPA | 基本的に PC が必要です。USB でつなぎ、自分の Apple ID で署名して入れます。無料の Apple ID では署名が 7 日で切れるため、期限前に再署名します。→ [入れ方ガイド](https://kotone.hisameria.com/guide) |
-| Android | APK | ダウンロードして開きます。「提供元不明のアプリ」と表示されたら、使っているブラウザにインストールを許可します。→ [Android の手順](https://kotone.hisameria.com/guide/android) |
-| Windows | インストーラ / ZIP | インストーラを実行するか、ZIP を展開して起動します。未署名のため、SmartScreen の警告が出ることがあります。 |
+| iPhone / iPad | Unsigned IPA | Generally requires a PC. Connect over USB and sign with your own Apple ID. Free Apple ID signatures expire after 7 days and must be re-signed before expiry. → [Install Guide](https://kotone.hisameria.com/guide) |
+| Android | APK | Download and open the APK. If prompted about unknown sources, allow your browser to install apps. → [Android Guide](https://kotone.hisameria.com/guide/android) |
+| Windows | Installer / ZIP | Run the installer or extract the ZIP and launch the app. Because builds are unsigned, Windows SmartScreen may show a warning. |
 
-- **SideStore（オプション）**: すでに SideStore を使っている場合は、IPA を手動で取り込む方法もあります。ただし、**この方法は実機では未検証です**。SideStore の初回設定にも PC が必要です。→ [SideStore の手順](https://kotone.hisameria.com/guide/sidestore)
-- **nightly**: 開発中のビルドの早期アクセスです。不具合やデータの不整合が起きることがあります。ふだん使いには安定版をおすすめします。
+- **SideStore (optional)**: If you already use SideStore, you can also import the IPA manually. However, **this method has not been verified on a physical device**. Initial SideStore setup also requires a PC. → [SideStore Guide](https://kotone.hisameria.com/guide/sidestore)
+- **nightly**: Early-access development builds. Bugs or data inconsistencies may occur; stable releases are recommended for everyday use.
 
-## 使い方の要点
+## Quick Tips
 
-- 検索と再生は、ログインも YouTube Premium もなしで使えます。
-- 歌詞の行をタップ（クリック）すると、その位置から再生します。
-- 歌詞がずれている曲は、曲ごとにタイミングを調整できます。調整した値は保存されます。
-- 新しいバージョンが出ると、アプリの起動時にお知らせします。変更点は[更新履歴](https://kotone.hisameria.com/changelog)で確認できます。
+- Search and playback work without signing in or having YouTube Premium.
+- Tap (or click) any lyric line to jump playback to that point.
+- If lyrics are out of sync, you can adjust the timing offset per song; your adjustment is saved automatically.
+- The app notifies you on launch when a new version is available. Check the [Changelog](https://kotone.hisameria.com/changelog) for details.
 
-## 困ったときは
+## Need Help?
 
-- [よくある質問](https://kotone.hisameria.com/#faq)
-- [入れ方ガイドのよくある質問](https://kotone.hisameria.com/guide/faq)
-- [不具合の報告・要望（GitHub Issues）](https://github.com/Hisame1119/kotone/issues)
+- [FAQ](https://kotone.hisameria.com/#faq)
+- [Install Guide FAQ](https://kotone.hisameria.com/guide/faq)
+- [Bug Reports & Feature Requests (GitHub Issues)](https://github.com/Hisame1119/kotone/issues)
 
-以前公開していた Web 版は、0.2.0 で公開を終了しました。
+The previously available web edition was discontinued in 0.2.0.
 
-## プライバシー
+## Privacy
 
-アプリに広告や解析ツールは入っていません。ただし、機能に必要な範囲で外部のサービスと通信します。
+Kotone contains no ads or analytics trackers. However, it communicates with external services as needed for its features:
 
-- 歌詞を探すときは曲名やアーティスト名などを歌詞ソースへ、ローマ字や翻訳を補うときは歌詞の行を翻訳サービスなどへ送ります。
-- ログイン中に再生した曲は、YouTube の再生履歴に記録されます。スマホ版は設定でオフにできますが、PC 版にはオフにする設定がありません。
-- PC 版は、再生中の曲を Discord に表示する機能が初期設定でオンです。設定でオフにできます。
+- Track titles and artist names are sent to lyrics providers when searching for lyrics, and lyric lines are sent to translation/romanization services when filling in translations or romanization.
+- Songs played while signed in are recorded in your YouTube watch history. Mobile provides a setting to disable this; the PC edition does not currently have a toggle.
+- On PC, Discord Rich Presence (showing the currently playing track on Discord) is enabled by default and can be turned off in Settings.
 
-詳しくは[プライバシーについて](https://kotone.hisameria.com/privacy)と、[PC 版のプライバシー説明](pc/PRIVACY.md)（英語）を見てください。
+For details, see the [Privacy Policy](https://kotone.hisameria.com/privacy) and the [PC Privacy Notice](pc/PRIVACY.md).
 
 ---
 
-## 開発者向け
+## For Developers
 
-| 版 | 場所 | 技術 | ライセンス |
+| Edition | Location | Stack | License |
 | :--- | :--- | :--- | :--- |
-| スマホ版（iOS / Android） | `lib/` ほか | Flutter | MIT |
-| PC 版（Windows） | [`pc/`](pc/) | Rust（[`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) のフォーク） | GPL-3.0-only |
+| Mobile (iOS / Android) | `lib/` etc. | Flutter | MIT |
+| PC (Windows) | [`pc/`](pc/) | Rust (fork of [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs)) | GPL-3.0-only |
 
-スマホ版は独自に設計・実装したもので、PC 版とはコードを共有していません。スマホ版を Windows 上で動かす最短の手順は次のとおりです。
+The mobile app is independently designed and implemented and shares no code with the PC edition. The shortest way to run the mobile app on Windows is:
 
 ```powershell
 flutter pub get
@@ -93,28 +101,28 @@ flutter test
 flutter run -d windows
 ```
 
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — 開発環境のセットアップ、iOS ビルドと署名
-- [docs/SPEC.md](docs/SPEC.md) — 要件・アーキテクチャ・歌詞仕様・パフォーマンス設計
-- [docs/COMMON_SPEC.md](docs/COMMON_SPEC.md) — 実装時に守る共通仕様
-- [docs/INDEX.md](docs/INDEX.md) — ドキュメント一覧
-- [pc/README.md](pc/README.md) — PC 版のビルド手順（英語）
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — Development setup, iOS builds, and signing (Japanese)
+- [docs/SPEC.md](docs/SPEC.md) — Requirements, architecture, lyrics specification, and performance design (Japanese)
+- [docs/COMMON_SPEC.md](docs/COMMON_SPEC.md) — Shared implementation invariants (Japanese)
+- [docs/INDEX.md](docs/INDEX.md) — Documentation index (Japanese)
+- [pc/README.md](pc/README.md) — PC edition build instructions
 
-## ライセンスとクレジット
+## License & Credits
 
-### ライセンス
+### License
 
-- **スマホ版（iOS / Android、`lib/` 等）**: **MIT License**（[LICENSE](LICENSE)）の下で公開しています。`pc/` とはコードを共有・リンクしない独立したコンポーネントです。
-- **PC 版（Windows、[`pc/`](pc/)）**: [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs) をベースとした派生ソフトウェアで、**GNU General Public License v3.0 (GPL-3.0-only)**（[`pc/LICENSE`](pc/LICENSE)・[`pc/NOTICE`](pc/NOTICE)）の下で公開しています。
-- すべての歌詞機能を無償で提供します。
-- **Unison Community License に関する注意**:
-  - 本アプリが利用する [Unison](https://unison.betterlyrics.org/) API のデータには **Unison Community License** が適用されます。
-  - 利用は個人（個人利用・非営利プロジェクト）、非営利団体、教育・公共機関、およびソースコードを OSI 承認ライセンスで公開し歌詞を無料提供するオープンソースプロジェクトに限られます。**企業・営利団体による商用利用（無料アプリを含む）は禁止されています。**
-  - アプリ内では、Unison 由来の歌詞を表示する画面末尾に Unison へのリンクおよび投稿者（`submitter.displayName` / キュレーターページ）のクレジットを表示します。
+- **Mobile (iOS / Android, `lib/`, etc.)**: Released under the **MIT License** ([LICENSE](LICENSE)). It is an independent component that shares or links no code with `pc/`.
+- **PC (Windows, [`pc/`](pc/))**: Derivative work based on [`grapedjuice/ytm-rs`](https://github.com/grapedjuice/ytm-rs), released under the **GNU General Public License v3.0 (GPL-3.0-only)** ([`pc/LICENSE`](pc/LICENSE) · [`pc/NOTICE`](pc/NOTICE)).
+- All lyrics features are provided free of charge.
+- **Unison Community License Notice**:
+  - Data from the [Unison](https://unison.betterlyrics.org/) API used by this app is governed by the **Unison Community License**.
+  - Use is limited to individuals (personal use and non-commercial projects), non-profit organizations, educational/public institutions, and open-source projects that publish their source code under an OSI-approved license and provide lyrics free of charge. **Commercial use by corporations or for-profit organizations (including free apps) is prohibited.**
+  - In-app, whenever Unison-sourced lyrics are displayed, a link to Unison and submitter credit (`submitter.displayName` / curator page) are shown at the bottom of the lyrics screen.
 
-歌詞の権利は、それぞれの権利者に帰属します。
+Rights to all lyrics remain with their respective copyright holders.
 
-### 謝辞・着想元
+### Acknowledgments
 
-- [grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs) — YouTube Music クライアント設計および同期歌詞体験の着想元、PC 版のベース
-- [Better Lyrics](https://better-lyrics.boidu.dev/) / [Unison](https://unison.betterlyrics.org/) — リッチ同期 TTML 歌詞エコシステムおよびコミュニティデータ提供
-- [LRCLIB](https://lrclib.net/) — 行同期・プレーン歌詞 API
+- [grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs) — Inspiration for the YouTube Music client architecture and synced lyrics experience, and upstream base of the PC edition
+- [Better Lyrics](https://better-lyrics.boidu.dev/) / [Unison](https://unison.betterlyrics.org/) — Rich synced TTML lyrics ecosystem and community lyrics data
+- [LRCLIB](https://lrclib.net/) — Line-synced and plain lyrics API
