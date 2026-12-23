@@ -70,13 +70,13 @@ pub struct Bindings {
     off: Vec<Cmd>,
 }
 
-/// Ignores removed command names (such as `"recognize"`) in `hotkeys.json` so
-/// older files keep the rest of their bindings intact.
+/// Ignores unknown command names (such as the removed `"recognize"`) in `hotkeys.json`
+/// while still rejecting non-string entries as malformed JSON.
 fn deserialize_cmd_list<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Cmd>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    let raw = Vec::<String>::deserialize(deserializer)?;
     Ok(raw
         .into_iter()
-        .filter_map(|v| serde_json::from_value::<Cmd>(v).ok())
+        .filter_map(|s| serde_json::from_value::<Cmd>(serde_json::Value::String(s)).ok())
         .collect())
 }
 
@@ -495,6 +495,18 @@ mod tests {
         assert!(mixed.is_on(Cmd::Next) && mixed.is_on(Cmd::TogglePlay));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_malformed_off_entry_is_rejected() {
+        for bad in [
+            r#"{ "off": [123] }"#,
+            r#"{ "off": ["toggle_window", 42] }"#,
+            r#"{ "off": [null] }"#,
+            r#"{ "off": [{}] }"#,
+        ] {
+            assert!(serde_json::from_str::<Bindings>(bad).is_err(), "expected error for {bad}");
+        }
     }
 
     #[test]
