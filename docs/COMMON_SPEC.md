@@ -85,7 +85,7 @@
 | 確定尺の反映 | `ResolvedDuration`（ms＋出所） | 報告尺の照合基準（`PlayerController._expectedDurationMs`）・表示・バックエンドへ渡す曲・キュー・シャッフル副本・最近再生を同じ値から作る（`applyResolvedDuration`）。掃除は `applyRecordDurations`（記録と照合できる曲だけ上書き、照合できない曲の尺は消さない） |
 | 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
 | 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
-| 歌詞のタイミング補正 | `LyricsOffsetStore`（キー `lyrics_offset_ms::<videoId>`） | 曲ごと。同期評価は `playbackPosMs + offsetMs` |
+| 歌詞のタイミング補正 | `LyricsOffsetStore`（キー `lyrics_offset_ms::<videoId>`） | 曲ごと。同期評価は `playbackPosMs + offsetMs`。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える |
 | ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
 | 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`） | SharedPreferences やログへ出さない |
@@ -165,6 +165,7 @@
 | まとまりのメニュー | `showLibraryCollectionMenu`／`showYtmItemMenu`（`library_collection_menu.dart`） |
 | アーティスト・アルバムへ移動 | `goToTrackArtist`／`goToTrackAlbum`（`ytm_track_navigation.dart`） |
 | プレイリストへ追加 | `showAddToPlaylistSheet`（`ytm_playlist_actions.dart`） |
+| 歌詞のタイミング調整欄（曲別・全体） | `LyricsOffsetControl`、数値の書式は `formatSignedOffset`／`formatSignedOffsetMs`（`lib/features/lyrics/presentation/widgets/lyrics_offset_control.dart`） |
 | 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
 | 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
 | ステーション（ライブ配信） | `stationControllerProvider`（再生・縦スワイプ・閉じる）、`stationCatalogProvider`（一覧）。開くのは `playTrack` 経由（`stationOpenRequestProvider`）。ミニプレイヤーの表示判定は `miniPlayerVisibleProvider` |

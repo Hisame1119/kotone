@@ -140,8 +140,16 @@
   "settingsLyricsReset100": "100% に戻す",
   "settingsLyricsSyncSection": "歌詞の同期",
   "settingsLyricsGlobalOffsetTitle": "全体のタイミング調整",
-  "settingsLyricsGlobalOffsetFooter": "すべての曲に共通で適用するタイミング調整です。曲別の調整と合算されます（+ で遅く、- で早く）。",
+  "settingsLyricsGlobalOffsetFooter": "すべての曲に共通で適用するタイミング調整です。曲別の調整と合算されます。",
   "settingsLyricsOffsetReset": "0 に戻す",
+  "lyricsOffsetDirectionHint": "+ で遅く、- で早く",
+  "@lyricsOffsetDirectionHint": {
+    "description": "歌詞タイミング調整（曲別・全体で共通）の欄内に出す符号の説明。短い句で句点なし"
+  },
+  "lyricsOffsetOutsideSliderRange": "スライダーの範囲外の値です",
+  "@lyricsOffsetOutsideSliderRange": {
+    "description": "曲別の保存値がスライダーで選べる範囲を超えているときの注記。短い句で句点なし"
+  },
   "settingsAppearanceFooter": "全画面プレイヤーと歌詞画面は視認性のためダーク表示を維持します。",
   "settingsThemeTitle": "テーマ",
   "settingsThemeSystem": "システム",
