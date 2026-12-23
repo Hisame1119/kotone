@@ -260,6 +260,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Size? _displayedViewportSize;
   bool? _artworkPageIsWide;
   bool _isSyncingArtworkPage = false;
+  int _artworkSyncSerial = 0;
+  int _artworkCommitSerial = 0;
+  int? _pendingArtworkOriginIndex;
+  int? _pendingArtworkTargetIndex;
+  String? _pendingArtworkTargetVideoId;
   bool _isSyncingDrawerPage = false;
   bool _isArtworkPointerDown = false;
   _VerticalDragTarget _verticalDragTarget = _VerticalDragTarget.none;
@@ -298,6 +303,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _drawerController.dispose();
     _layoutFadeController.dispose();
     _drawerPageController.dispose();
+    _invalidatePendingArtworkCommit();
+    _artworkSyncSerial++;
+    _isSyncingArtworkPage = false;
     _artworkPageController?.dispose();
     _mobileQueueSwipe.dispose();
     _wideQueueSwipe.dispose();
@@ -411,6 +419,75 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _positionSyncTimer = Timer(interval, _onPositionSyncTick);
   }
 
+  void _invalidatePendingArtworkCommit() {
+    _artworkCommitSerial++;
+    _pendingArtworkOriginIndex = null;
+    _pendingArtworkTargetIndex = null;
+    _pendingArtworkTargetVideoId = null;
+  }
+
+  PageController _recreateArtworkPageController(
+    int safeIndex, {
+    bool deferDispose = false,
+  }) {
+    final existing = _artworkPageController;
+    _invalidatePendingArtworkCommit();
+    _artworkSyncSerial++;
+    _isSyncingArtworkPage = false;
+    _lastSyncedQueueIndex = safeIndex;
+    final created = PageController(initialPage: safeIndex, keepPage: false);
+    _artworkPageController = created;
+    if (existing != null) {
+      if (deferDispose) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          existing.dispose();
+        });
+      } else {
+        existing.dispose();
+      }
+    }
+    return created;
+  }
+
+  void _syncArtworkPageTo(
+    PageController controller,
+    int targetIndex, {
+    bool jump = false,
+  }) {
+    if (!mounted ||
+        !identical(controller, _artworkPageController) ||
+        !controller.hasClients ||
+        _isArtworkPointerDown ||
+        targetIndex < 0) {
+      return;
+    }
+    final currentPage = controller.page?.round();
+    if (currentPage == targetIndex) return;
+    final syncSerial = ++_artworkSyncSerial;
+    _isSyncingArtworkPage = true;
+    if (jump ||
+        (currentPage != null && (currentPage - targetIndex).abs() > 1)) {
+      controller.jumpToPage(targetIndex);
+      if (_artworkSyncSerial == syncSerial &&
+          identical(controller, _artworkPageController)) {
+        _isSyncingArtworkPage = false;
+      }
+    } else {
+      controller
+          .animateToPage(
+            targetIndex,
+            duration: AppMotion.medium,
+            curve: AppMotion.standard,
+          )
+          .whenComplete(() {
+            if (_artworkSyncSerial == syncSerial &&
+                identical(controller, _artworkPageController)) {
+              _isSyncingArtworkPage = false;
+            }
+          });
+    }
+  }
+
   PageController _obtainArtworkPageController(
     int currentIndex, {
     required bool isWide,
@@ -419,55 +496,29 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final existing = _artworkPageController;
     if (existing != null && _artworkPageIsWide != isWide) {
       _artworkPageIsWide = isWide;
-      _lastSyncedQueueIndex = safeIndex;
-      final created = PageController(initialPage: safeIndex, keepPage: false);
-      _artworkPageController = created;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        existing.dispose();
-      });
-      return created;
+      return _recreateArtworkPageController(safeIndex, deferDispose: true);
     }
     _artworkPageIsWide ??= isWide;
 
     if (existing == null ||
         (!existing.hasClients && existing.initialPage != safeIndex)) {
-      existing?.dispose();
-      _lastSyncedQueueIndex = safeIndex;
-      final created = PageController(initialPage: safeIndex, keepPage: false);
-      _artworkPageController = created;
-      return created;
+      return _recreateArtworkPageController(safeIndex);
     }
 
     if (_lastSyncedQueueIndex != safeIndex) {
+      // Do not snap back during intermediate rebuilds while an artwork swipe
+      // commit is still awaiting record lookup on its origin index.
+      if (_pendingArtworkTargetIndex != null &&
+          safeIndex == _pendingArtworkOriginIndex) {
+        return existing;
+      }
+      _invalidatePendingArtworkCommit();
       _lastSyncedQueueIndex = safeIndex;
       if (!existing.hasClients) {
-        existing.dispose();
-        final recreated = PageController(
-          initialPage: safeIndex,
-          keepPage: false,
-        );
-        _artworkPageController = recreated;
-        return recreated;
+        return _recreateArtworkPageController(safeIndex);
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !existing.hasClients) return;
-        final currentPage = existing.page?.round();
-        if (currentPage == safeIndex) return;
-        _isSyncingArtworkPage = true;
-        if ((currentPage != null && (currentPage - safeIndex).abs() > 1)) {
-          existing.jumpToPage(safeIndex);
-          _isSyncingArtworkPage = false;
-        } else {
-          existing
-              .animateToPage(
-                safeIndex,
-                duration: AppMotion.medium,
-                curve: AppMotion.standard,
-              )
-              .whenComplete(() {
-                _isSyncingArtworkPage = false;
-              });
-        }
+        _syncArtworkPageTo(existing, safeIndex);
       });
     }
 
@@ -2951,6 +3002,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (queue.isEmpty) {
       return SizedBox(height: artSize);
     }
+    final autoplayOn = ref.watch(autoplayProvider);
+    final nextAutoplayTrack =
+        autoplayOn &&
+            playerState.repeatMode == PlayerRepeatMode.off &&
+            !playerState.shuffle &&
+            playerState.autoplayTracks.isNotEmpty &&
+            playerState.autoplayTracks.first.isPlayable
+        ? playerState.autoplayTracks.first
+        : null;
+    final pageCount = queue.length + (nextAutoplayTrack != null ? 1 : 0);
     final pageController = _obtainArtworkPageController(
       playerState.currentIndex,
       isWide: isWide,
@@ -2959,14 +3020,80 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     void commitPage(int targetIndex) {
       if (_isSyncingArtworkPage) return;
-      if (targetIndex < 0 ||
-          targetIndex >= queue.length ||
-          targetIndex == playerState.currentIndex ||
-          targetIndex == _lastSyncedQueueIndex) {
+      final liveState = ref.read(playerControllerProvider);
+      final liveQueue = liveState.queue;
+      final canAutoplay =
+          ref.read(autoplayProvider) &&
+          liveState.repeatMode == PlayerRepeatMode.off &&
+          !liveState.shuffle &&
+          liveState.autoplayTracks.isNotEmpty &&
+          liveState.autoplayTracks.first.isPlayable;
+      final maxIndex = liveQueue.length - 1 + (canAutoplay ? 1 : 0);
+      if (liveQueue.isEmpty || targetIndex < 0 || targetIndex > maxIndex) {
+        _invalidatePendingArtworkCommit();
+        final fallbackIndex = math.max(0, liveState.currentIndex);
+        _lastSyncedQueueIndex = fallbackIndex;
+        if (!_isArtworkPointerDown && liveState.currentIndex >= 0) {
+          _syncArtworkPageTo(
+            pageController,
+            liveState.currentIndex,
+            jump: true,
+          );
+        }
         return;
       }
+      final targetTrack = targetIndex < liveQueue.length
+          ? liveQueue[targetIndex]
+          : liveState.autoplayTracks.first;
+      if (_pendingArtworkTargetIndex == targetIndex &&
+          _pendingArtworkTargetVideoId == targetTrack.videoId) {
+        return;
+      }
+      if (_pendingArtworkTargetIndex == null &&
+          (targetIndex == liveState.currentIndex ||
+              targetIndex == _lastSyncedQueueIndex)) {
+        return;
+      }
+      final serial = ++_artworkCommitSerial;
+      final startVideoId = liveState.currentTrack?.videoId;
       _lastSyncedQueueIndex = targetIndex;
-      unawaited(controller.playQueueIndex(targetIndex));
+      _pendingArtworkOriginIndex = liveState.currentIndex;
+      _pendingArtworkTargetIndex = targetIndex;
+      _pendingArtworkTargetVideoId = targetTrack.videoId;
+      final future = targetIndex == liveQueue.length
+          ? controller.playAutoplayIndex(0)
+          : controller.playQueueIndex(targetIndex);
+      final committedPlaybackGen = controller.playbackGeneration;
+      unawaited(
+        future.whenComplete(() {
+          if (!mounted ||
+              serial != _artworkCommitSerial ||
+              !identical(pageController, _artworkPageController)) {
+            return;
+          }
+          _pendingArtworkOriginIndex = null;
+          _pendingArtworkTargetIndex = null;
+          _pendingArtworkTargetVideoId = null;
+          if (controller.playbackGeneration != committedPlaybackGen) {
+            return;
+          }
+          final settledState = ref.read(playerControllerProvider);
+          if (settledState.queue.isEmpty || settledState.currentIndex < 0) {
+            return;
+          }
+          final settledVideoId = settledState.currentTrack?.videoId;
+          if (settledVideoId != targetTrack.videoId &&
+              settledVideoId != startVideoId) {
+            return;
+          }
+          if (!_isArtworkPointerDown &&
+              pageController.hasClients &&
+              pageController.page?.round() != settledState.currentIndex) {
+            _lastSyncedQueueIndex = settledState.currentIndex;
+            _syncArtworkPageTo(pageController, settledState.currentIndex);
+          }
+        }),
+      );
     }
 
     return SizedBox(
@@ -2981,7 +3108,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           if (_isSyncingArtworkPage || !pageController.hasClients) return;
           final settledIndex = pageController.page?.round();
           if (settledIndex != null &&
-              settledIndex != playerState.currentIndex) {
+              (settledIndex != playerState.currentIndex ||
+                  _pendingArtworkTargetIndex != null)) {
             commitPage(settledIndex);
           }
         },
@@ -3003,13 +3131,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           child: PageView.builder(
             key: const Key('player_artwork_pageview'),
             controller: pageController,
-            itemCount: queue.length,
+            itemCount: pageCount,
             onPageChanged: (index) {
               if (_isArtworkPointerDown) return;
               commitPage(index);
             },
             itemBuilder: (context, index) {
-              final item = queue[index];
+              final item = index < queue.length
+                  ? queue[index]
+                  : nextAutoplayTrack!;
               final isCurrent = index == playerState.currentIndex;
               final suppressCurrentArt =
                   isCurrent && (widget.hideActiveArtwork || hideCurrentArtwork);

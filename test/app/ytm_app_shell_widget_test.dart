@@ -25,12 +25,14 @@ import 'package:ytm_lyrics_ios/features/auth/data/web_server_auth_client.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/controllers/download_controller.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
@@ -49,6 +51,7 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
@@ -5669,6 +5672,493 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Artwork swipe into autoplay (#136)', () {
+    void setPhoneViewport(WidgetTester tester) {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+    }
+
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(FullScreenPlayerScreen)),
+        );
+
+    PageController artworkControllerOf(WidgetTester tester) {
+      final pv = tester.widget<PageView>(
+        find.byKey(const Key('player_artwork_pageview')),
+      );
+      return pv.controller!;
+    }
+
+    testWidgets(
+      'single-track queue reveals waiting autoplay artwork, advances on swipe, syncs queue & mini-player, and keeps previous unchanged',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        var state = container.read(playerControllerProvider);
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1']);
+        expect(state.autoplayTracks.map((t) => t.videoId), [
+          'sw_auto_1',
+          'sw_auto_2',
+          'sw_auto_3',
+        ]);
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+
+        // A6: Previous swipe at index 0 with no previous track does not change track.
+        await tester.fling(pager, const Offset(260, 0), 900);
+        await _pumpFrames(tester, count: 10);
+        state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_song_1');
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+
+        // A3: Mid-drag toward next reveals the first waiting autoplay track's artwork
+        // without changing tracks until released past threshold.
+        final center = tester.getCenter(pager);
+        final drag = await tester.startGesture(center);
+        await drag.moveBy(const Offset(-24, 0));
+        await tester.pump();
+        await drag.moveBy(const Offset(-160, 0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(artworkControllerOf(tester).page, greaterThan(0.1));
+        final revealedAutoArt = find.descendant(
+          of: pager,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is YtmArtwork &&
+                w.artworkUrl == _SwipeAutoplayYtmClient.auto1.artworkUrl,
+          ),
+        );
+        expect(revealedAutoArt, findsOneWidget);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+        await drag.moveBy(const Offset(184, 0));
+        await drag.up();
+        await _pumpFrames(tester, count: 10);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+
+        // A1: Swiping next advances to first waiting autoplay track.
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 12);
+        state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_auto_1');
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1', 'sw_auto_1']);
+        expect(state.autoplayTracks.map((t) => t.videoId), [
+          'sw_auto_2',
+          'sw_auto_3',
+        ]);
+        expect(artworkControllerOf(tester).page?.round(), 1);
+
+        // A5: Further next swipe continues into the next waiting autoplay track.
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 12);
+        state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_auto_2');
+        expect(state.queue.map((t) => t.videoId), [
+          'sw_song_1',
+          'sw_auto_1',
+          'sw_auto_2',
+        ]);
+        expect(state.autoplayTracks.map((t) => t.videoId), ['sw_auto_3']);
+        expect(artworkControllerOf(tester).page?.round(), 2);
+
+        // A5: Queue sheet reflects promoted tracks and remaining waiting autoplay track.
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 10);
+        expect(
+          find.byKey(const ValueKey<String>('queue_autoplay_item_0')),
+          findsOneWidget,
+        );
+        expect(find.text(_SwipeAutoplayYtmClient.auto3.title), findsWidgets);
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_queue_btn')),
+          const Offset(0, 320),
+          900,
+        );
+        await _pumpFrames(tester, count: 10);
+
+        // A5: Collapsing full-screen player shows synced promoted track in MiniPlayer.
+        await tester.tap(find.byTooltip('閉じる'));
+        await _pumpFrames(tester, count: 10);
+        expect(find.byType(MiniPlayer), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.text(_SwipeAutoplayYtmClient.auto2.title),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'tail of multi-track queue swipes into first waiting autoplay track',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 10);
+
+        final container = containerOf(tester);
+        await container.read(playerControllerProvider.notifier).playQueue(
+          const [_SwipeAutoplayYtmClient.song1, _SwipeAutoplayYtmClient.song2],
+          initialIndex: 1,
+        );
+        await _pumpFrames(tester, count: 12);
+
+        var state = container.read(playerControllerProvider);
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1', 'sw_song_2']);
+        expect(state.currentIndex, 1);
+        expect(state.autoplayTracks.first.videoId, 'sw_auto_1');
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 12);
+
+        state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_auto_1');
+        expect(state.queue.map((t) => t.videoId), [
+          'sw_song_1',
+          'sw_song_2',
+          'sw_auto_1',
+        ]);
+        expect(state.currentIndex, 2);
+        expect(artworkControllerOf(tester).page?.round(), 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'below-threshold short swipe settles back without changing tracks or consuming autoplay',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        final center = tester.getCenter(pager);
+        final drag = await tester.startGesture(center);
+        await drag.moveBy(const Offset(-60, 0));
+        await tester.pump(const Duration(milliseconds: 50));
+        await drag.up();
+        await _pumpFrames(tester, count: 12);
+
+        final state = containerOf(tester).read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_song_1');
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1']);
+        expect(state.autoplayTracks.map((t) => t.videoId), [
+          'sw_auto_1',
+          'sw_auto_2',
+          'sw_auto_3',
+        ]);
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'autoplay off, repeat on, and shuffle on keep artwork swipe unchanged without autoplay page',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        final controller = container.read(playerControllerProvider.notifier);
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+
+        // Repeat on -> no autoplay page.
+        controller.cycleRepeatMode();
+        await _pumpFrames(tester, count: 10);
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 10);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+
+        // Reset repeat to off, enable shuffle -> no autoplay page.
+        controller.cycleRepeatMode(); // one
+        controller.cycleRepeatMode(); // off
+        controller.toggleShuffle();
+        await _pumpFrames(tester, count: 10);
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 10);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+
+        // Disable shuffle, turn autoplay off -> no autoplay page.
+        controller.toggleShuffle();
+        await container.read(autoplayProvider.notifier).setEnabled(false);
+        await _pumpFrames(tester, count: 10);
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 10);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'in-flight autoplay fetch exposes no next page until arrival and does not stick or offset',
+      (tester) async {
+        setPhoneViewport(tester);
+        final fetchCompleter = Completer<YtmWatchNextResult>();
+        final client = _SwipeAutoplayYtmClient(
+          autoplayCompleter: fetchCompleter,
+        );
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        final controller = container.read(playerControllerProvider.notifier);
+        // Next button is eligible while fetch is in flight, but artwork pager has no page yet.
+        expect(controller.canSkipToNextTrack, isTrue);
+        expect(
+          container.read(playerControllerProvider).autoplayTracks,
+          isEmpty,
+        );
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 12);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_song_1',
+        );
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+
+        // Once the fetch completes, the next page appears and swiping advances to auto1.
+        client.autoplayCompleter = null;
+        fetchCompleter.complete(
+          const YtmWatchNextResult(
+            queue: [
+              _SwipeAutoplayYtmClient.song1,
+              _SwipeAutoplayYtmClient.auto1,
+              _SwipeAutoplayYtmClient.auto2,
+            ],
+          ),
+        );
+        await _pumpFrames(tester, count: 12);
+        expect(
+          container.read(playerControllerProvider).autoplayTracks.first.videoId,
+          'sw_auto_1',
+        );
+
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 12);
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'sw_auto_1',
+        );
+        expect(artworkControllerOf(tester).page?.round(), 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reverse swipe during pending getRecord cancels autoplay promotion and returns to origin',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final store = _GatedWidgetOfflineMediaStore();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(
+          _buildTestApp(backend, ytmClient: client, offlineStore: store),
+        );
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final gate = Completer<void>();
+        store.getRecordGates['sw_auto_1'] = gate;
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 8);
+
+        // Still awaiting getRecord for auto1; swipe back to page 0.
+        await tester.fling(pager, const Offset(260, 0), 900);
+        await _pumpFrames(tester, count: 8);
+        gate.complete();
+        await _pumpFrames(tester, count: 12);
+
+        final state = containerOf(tester).read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_song_1');
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1']);
+        expect(state.autoplayTracks.first.videoId, 'sw_auto_1');
+        expect(artworkControllerOf(tester).page?.round(), 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'external playback action during pending swipe promotion is not rewound by superseded commit',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final store = _GatedWidgetOfflineMediaStore();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(
+          _buildTestApp(backend, ytmClient: client, offlineStore: store),
+        );
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        final controller = container.read(playerControllerProvider.notifier);
+
+        final gate = Completer<void>();
+        store.getRecordGates['sw_auto_1'] = gate;
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 8);
+
+        // External action switches to a 2-track queue at index 1 while auto1 is pending.
+        await controller.playQueue(const [
+          _SwipeAutoplayYtmClient.song1,
+          _SwipeAutoplayYtmClient.song2,
+          _SwipeAutoplayYtmClient.auto3,
+        ], initialIndex: 2);
+        await _pumpFrames(tester, count: 8);
+
+        // Completing the superseded getRecord must not rewind the page.
+        gate.complete();
+        await _pumpFrames(tester, count: 12);
+
+        final state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_auto_3');
+        expect(state.currentIndex, 2);
+        expect(artworkControllerOf(tester).page?.round(), 2);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'becoming ineligible mid-drag snaps back to currentIndex without promoting autoplay',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(_buildTestApp(backend, ytmClient: client));
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        final center = tester.getCenter(pager);
+        final drag = await tester.startGesture(center);
+        await drag.moveBy(const Offset(-220, 0));
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Disable autoplay mid-drag before releasing pointer.
+        await container.read(autoplayProvider.notifier).setEnabled(false);
+        await tester.pump();
+        await drag.up();
+        await _pumpFrames(tester, count: 12);
+
+        final state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_song_1');
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1']);
+        expect(artworkControllerOf(tester).page, closeTo(0.0, 0.01));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'swiping into an autoplay track that was added to queue recovers PageController to currentIndex without drift',
+      (tester) async {
+        setPhoneViewport(tester);
+        final client = _SwipeAutoplayYtmClient();
+        final store = _GatedWidgetOfflineMediaStore();
+        final backend = MockAudioBackend();
+        await tester.pumpWidget(
+          _buildTestApp(backend, ytmClient: client, offlineStore: store),
+        );
+        await _pumpFrames(tester);
+
+        await tester.tap(find.text(_SwipeAutoplayYtmClient.song1.title).first);
+        await _pumpFrames(tester, count: 12);
+
+        final container = containerOf(tester);
+        final controller = container.read(playerControllerProvider.notifier);
+
+        // Move to a 2-track queue [song1, song2] at index 1 with auto1 waiting,
+        // then gate auto1 getRecord and enqueue auto1 before getRecord completes
+        // so promoted queue stays length 3 and currentIndex matches cleanly,
+        // and verify single-track queue + duplicate enqueue recovers page index.
+        final gate = Completer<void>();
+        store.getRecordGates['sw_auto_1'] = gate;
+
+        final pager = find.byKey(const Key('player_artwork_pageview'));
+        await tester.fling(pager, const Offset(-260, 0), 900);
+        await _pumpFrames(tester, count: 8);
+
+        // Insert auto1 into queue while getRecord is still pending.
+        controller.addToQueue(_SwipeAutoplayYtmClient.auto1);
+        gate.complete();
+        await _pumpFrames(tester, count: 12);
+
+        final state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, 'sw_auto_1');
+        expect(state.queue.map((t) => t.videoId), ['sw_song_1', 'sw_auto_1']);
+        expect(state.currentIndex, 1);
+        expect(artworkControllerOf(tester).page?.round(), 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {
@@ -6042,6 +6532,85 @@ Future<void> _tapArtistAlbumLink(WidgetTester tester, String name) async {
   );
   expect(box, findsWidgets);
   await tester.tap(box.first);
+}
+
+class _GatedWidgetOfflineMediaStore extends InMemoryOfflineMediaStore {
+  final Map<String, Completer<void>> getRecordGates = {};
+
+  @override
+  Future<DownloadedTrackRecord?> getRecord(String videoId) async {
+    final gate = getRecordGates[videoId];
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
+    return super.getRecord(videoId);
+  }
+}
+
+class _SwipeAutoplayYtmClient extends _WidgetTestYtmClient {
+  _SwipeAutoplayYtmClient({this.autoplayCompleter});
+
+  Completer<YtmWatchNextResult>? autoplayCompleter;
+
+  static const song1 = YtmTrack(
+    videoId: 'sw_song_1',
+    title: 'Swipe Song One',
+    artist: 'Swipe Artist',
+    artworkUrl: recentlyPlayedArtworkAsset,
+    durationSeconds: 180,
+  );
+  static const song2 = YtmTrack(
+    videoId: 'sw_song_2',
+    title: 'Swipe Song Two',
+    artist: 'Swipe Artist',
+    artworkUrl: downloadMixArtworkAsset,
+    durationSeconds: 190,
+  );
+  static const auto1 = YtmTrack(
+    videoId: 'sw_auto_1',
+    title: 'Autoplay One',
+    artist: 'Auto Artist',
+    artworkUrl: downloadedSongsArtworkAsset,
+    durationSeconds: 200,
+  );
+  static const auto2 = YtmTrack(
+    videoId: 'sw_auto_2',
+    title: 'Autoplay Two',
+    artist: 'Auto Artist',
+    artworkUrl: downloadMixArtworkAsset,
+    durationSeconds: 210,
+  );
+  static const auto3 = YtmTrack(
+    videoId: 'sw_auto_3',
+    title: 'Autoplay Three',
+    artist: 'Auto Artist',
+    artworkUrl: recentlyPlayedArtworkAsset,
+    durationSeconds: 220,
+  );
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => const [
+    YtmShelf(title: 'クイックピック', items: [song1, song2]),
+  ];
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async {
+    if (playlistId != null && playlistId.startsWith('RDAMVM')) {
+      final pending = autoplayCompleter;
+      if (pending != null) return pending.future;
+      return const YtmWatchNextResult(queue: [song1, auto1, auto2, auto3]);
+    }
+    return const YtmWatchNextResult(
+      queue: [song1, song2],
+      lyricsBrowseId: 'MPLYt_sw',
+      relatedBrowseId: 'MPTRt_sw',
+    );
+  }
 }
 
 class _StationYtmClient extends _WidgetTestYtmClient
