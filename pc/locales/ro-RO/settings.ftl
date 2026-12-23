@@ -383,33 +383,9 @@ settings-app-icon-named = Pictograma aplicației: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
-settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
-settings-lastfm-allow = Autorizează ytm-rs pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Autorizarea Last.fm nu s-a încheiat la timp
-settings-lastfm-desc = Înregistrează piesele ascultate pe profilul tău Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm nu este disponibil în această versiune ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm te-a deconectat. Reconectează-te din Setări pentru a continua înregistrarea pieselor ascultate.
-settings-disconnect = Deconectează
-settings-connect = Conectează
-settings-listenbrainz-connected = Piesele ascultate se trimit către profilul { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Piesele ascultate se trimit către profilul { $name } de pe { $server }.
-settings-listenbrainz-desc = Trimite piesele ascultate către profilul tău ListenBrainz.
-settings-user-token = Token de utilizator
-settings-listenbrainz-token-hint = Lipește tokenul tău de utilizator ListenBrainz
-settings-listenbrainz-token-link = Obține tokenul de pe listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = lipește mai întâi tokenul de utilizator
-settings-listenbrainz-token-refused = ListenBrainz nu a acceptat tokenul
-settings-listenbrainz-server = Server
-settings-listenbrainz-server-hint = Lasă câmpul gol pentru ListenBrainz sau lipește adresa API a altui server
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = introdu o adresă web pentru server, de exemplu https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = răspunsul serverului nu corespunde API-ului ListenBrainz
 
 ## Language
 

@@ -352,33 +352,9 @@ settings-app-icon-named = أيقونة التطبيق: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
-settings-lastfm-connected = إرسال سجل ما تشغّله إلى ملف { $name } الشخصي.
-settings-lastfm-allow = اسمح لـ ytm-rs في صفحة Last.fm التي فُتحت في متصفحك.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = لم يتم السماح لـ Last.fm في الوقت المناسب
-settings-lastfm-desc = إرسال سجل ما تشغّله إلى ملفك الشخصي على Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = قام Last.fm بتسجيل خروجك. وصّله مجدداً في الإعدادات لمتابعة التسجيل.
-settings-disconnect = قطع الاتصال
-settings-connect = اتصال
-settings-listenbrainz-connected = إرسال ما تشغّله إلى ملف { $name } الشخصي.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = جارٍ إرسال ما تشغّله إلى ملف { $name } الشخصي على { $server }.
-settings-listenbrainz-desc = إرسال ما تشغّله إلى ملفك الشخصي على ListenBrainz.
-settings-user-token = رمز المستخدم
-settings-listenbrainz-token-hint = الصق رمز المستخدم الخاص بك في ListenBrainz
-settings-listenbrainz-token-link = احصل على الرمز من listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = الصق رمز المستخدم أولاً
-settings-listenbrainz-token-refused = لم يقبل ListenBrainz هذا الرمز
-settings-listenbrainz-server = الخادم
-settings-listenbrainz-server-hint = اتركه فارغاً لـ ListenBrainz، أو الصق عنوان API لخادم آخر
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = يجب أن يكون الخادم عنوان ويب، مثل https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = عنوان هذا الخادم لا يستجيب كواجهة ListenBrainz API
 
 ## Language
 

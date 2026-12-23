@@ -334,33 +334,9 @@ settings-app-icon-named = App-pictogram: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Laat een Stream Deck-plug-in op deze computer het afspelen bedienen.
-settings-lastfm-connected = Je afgespeelde nummers worden naar het profiel van { $name } gescrobbeld.
-settings-lastfm-allow = Geef ytm-rs toestemming op de Last.fm-pagina in je browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm is niet op tijd toegestaan
-settings-lastfm-desc = Scrobble wat je afspeelt naar je Last.fm-profiel.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm is niet beschikbaar in deze build van ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm heeft je afgemeld. Verbind het opnieuw in Instellingen om te blijven scrobblen.
-settings-disconnect = Verbinding verbreken
-settings-connect = Verbinden
-settings-listenbrainz-connected = Je afgespeelde nummers worden naar het profiel van { $name } gestuurd.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Wat je afspeelt wordt naar het profiel van { $name } op { $server } gestuurd.
-settings-listenbrainz-desc = Stuur wat je afspeelt naar je ListenBrainz-profiel.
-settings-user-token = Gebruikerstoken
-settings-listenbrainz-token-hint = Plak je ListenBrainz-gebruikerstoken
-settings-listenbrainz-token-link = Haal je token op bij listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = plak eerst je gebruikerstoken
-settings-listenbrainz-token-refused = ListenBrainz heeft dat token niet geaccepteerd
-settings-listenbrainz-server = Server
-settings-listenbrainz-server-hint = Laat leeg voor ListenBrainz, of plak het API-adres van een andere server
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = de server moet een webadres zijn, zoals https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = dat serveradres antwoordt niet als de ListenBrainz-API
 
 ## Language
 

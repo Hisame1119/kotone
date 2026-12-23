@@ -334,33 +334,9 @@ settings-app-icon-named = Піктограма застосунку: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Дозволяє плагіну Stream Deck на цьому комп’ютері керувати відтворенням.
-settings-lastfm-connected = Прослуховування записуються до профілю { $name }.
-settings-lastfm-allow = Дозвольте доступ для ytm-rs на сторінці Last.fm, що відкрилася в браузері.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm не отримав дозвіл вчасно
-settings-lastfm-desc = Записує прослуховування до вашого профілю Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm недоступний у цій збірці ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm завершив ваш сеанс. Підключіть його знову в налаштуваннях, щоб продовжити скроблінг.
-settings-disconnect = Від’єднати
-settings-connect = Під’єднати
-settings-listenbrainz-connected = Прослуховування надсилаються до профілю { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Відтворення надсилається до профілю { $name } на { $server }.
-settings-listenbrainz-desc = Надсилає прослуховування до вашого профілю ListenBrainz.
-settings-user-token = Токен користувача
-settings-listenbrainz-token-hint = Вставте токен користувача ListenBrainz
-settings-listenbrainz-token-link = Отримати токен на listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = спочатку вставте токен користувача
-settings-listenbrainz-token-refused = ListenBrainz не прийняв цей токен
-settings-listenbrainz-server = Сервер
-settings-listenbrainz-server-hint = Залиште порожнім для ListenBrainz або вставте адресу API іншого сервера
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = сервер має бути веб-адресою, наприклад https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = ця адреса сервера не відповідає як API ListenBrainz
 
 ## Language
 

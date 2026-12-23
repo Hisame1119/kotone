@@ -334,33 +334,9 @@ settings-app-icon-named = App-Symbol: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Erlaubt einem Stream-Deck-Plug-in auf diesem Computer, die Wiedergabe zu steuern.
-settings-lastfm-connected = Deine Wiedergaben werden an das Profil von { $name } gescrobbelt.
-settings-lastfm-allow = Erlaube ytm-rs den Zugriff auf der Last.fm-Seite, die sich im Browser geöffnet hat.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Der Zugriff wurde auf Last.fm nicht rechtzeitig erlaubt
-settings-lastfm-desc = Scrobbelt deine Wiedergaben an dein Last.fm-Profil.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm ist in diesem Build von ytm-rs nicht verfügbar.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm hat dich abgemeldet. Verbinde es in den Einstellungen erneut, um weiter zu scrobblen.
-settings-disconnect = Verbindung trennen
-settings-connect = Verbinden
-settings-listenbrainz-connected = Deine Wiedergaben werden an das Profil von { $name } gesendet.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Wiedergaben werden an das Profil von { $name } auf { $server } gesendet.
-settings-listenbrainz-desc = Sendet deine Wiedergaben an dein ListenBrainz-Profil.
-settings-user-token = Benutzertoken
-settings-listenbrainz-token-hint = ListenBrainz-Benutzertoken einfügen
-settings-listenbrainz-token-link = Token auf listenbrainz.org abrufen
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = füge zuerst dein Benutzertoken ein
-settings-listenbrainz-token-refused = ListenBrainz hat dieses Token nicht akzeptiert
-settings-listenbrainz-server = Server
-settings-listenbrainz-server-hint = Leer lassen für ListenBrainz, oder die API-Adresse eines anderen Servers einfügen
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = der Server sollte eine Webadresse sein, z. B. https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = diese Serveradresse antwortet nicht wie die ListenBrainz-API
 
 ## Language
 

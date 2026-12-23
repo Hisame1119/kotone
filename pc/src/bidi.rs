@@ -200,6 +200,6 @@ mod tests {
         // the number and unit each read right to left too: "kbps 256").
         let rtl = display(line, true);
         assert!(rtl.starts_with('.') && rtl.ends_with("kbps 256"), "{rtl}");
-        assert_eq!(display("الصق الرمز في ListenBrainz", true), "ListenBrainz في الرمز الصق");
+        assert_eq!(display("الصق الرمز في Kotone", true), "Kotone في الرمز الصق");
     }
 }

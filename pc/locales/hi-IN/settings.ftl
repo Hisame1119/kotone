@@ -334,33 +334,9 @@ settings-app-icon-named = ऐप आइकन: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = इस कंप्यूटर पर एक Stream Deck प्लगइन को प्लेबैक नियंत्रित करने दें।
-settings-lastfm-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर स्क्रॉल करें।
-settings-lastfm-allow = अपने ब्राउज़र में खुले Last.fm पेज पर ytm-rs को अनुमति दें।
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm को समय पर अनुमति नहीं मिली
-settings-lastfm-desc = आप अपनी Last.fm प्रोफ़ाइल पर जो भी खेलते हैं उसे स्क्रोबल करें।
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = इस ytm-rs बिल्ड में Last.fm उपलब्ध नहीं है।
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm ने आपको साइन आउट कर दिया। स्क्रॉबल जारी रखने के लिए सेटिंग्स में इसे फिर से कनेक्ट करें।
-settings-disconnect = डिस्कनेक्ट करें
-settings-connect = कनेक्ट करें
-settings-listenbrainz-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर भेजा जा रहा है।
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = आप जो चलाते हैं उसे { $server } पर { $name } की प्रोफ़ाइल पर भेजा जा रहा है।
-settings-listenbrainz-desc = आप जो भी खेलते हैं उसे अपनी ListenBrainz प्रोफ़ाइल पर भेजें।
-settings-user-token = उपयोगकर्ता टोकन
-settings-listenbrainz-token-hint = अपना ListenBrainz उपयोगकर्ता टोकन चिपकाएँ
-settings-listenbrainz-token-link = listenbrainz.org पर अपना टोकन प्राप्त करें
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = पहले अपना उपयोगकर्ता टोकन पेस्ट करें
-settings-listenbrainz-token-refused = ListenBrainz ने उस टोकन को स्वीकार नहीं किया
-settings-listenbrainz-server = सर्वर
-settings-listenbrainz-server-hint = ListenBrainz के लिए खाली छोड़ें, या किसी अन्य सर्वर का API पता पेस्ट करें
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = सर्वर एक वेब पता होना चाहिए, जैसे https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = वह सर्वर पता ListenBrainz API की तरह जवाब नहीं देता
 
 ## Language
 

@@ -168,7 +168,7 @@ impl App {
     }
 
     /// What actually plays: the current track, or the song version standing in for it.
-    /// Lyrics, Last.fm, Discord, media controls and Now playing's actions go
+    /// Lyrics, Discord, media controls and Now playing's actions go
     /// by this (timing, length and title are the upload's own); lists and the queue keep
     /// the track as listed.
     pub(super) fn playing_track(&self) -> Option<&Track> {
@@ -197,12 +197,6 @@ impl App {
     pub(super) fn playing_song(&self) -> widgets::PlayingSong {
         let id = |t: Option<&Track>| t.map(|t| t.id.clone());
         widgets::PlayingSong([id(self.current()), id(self.playing_as())])
-    }
-
-    /// The song of what's playing, for scrobbles: the song version standing in for a
-    /// music video, or the song a music video stands in for.
-    pub(super) fn heard_song(&self) -> Option<&Track> {
-        self.playing_as().filter(|t| !t.has_video()).or(self.current())
     }
 
     /// Play the current track as itself again, from where its stand-in is now: a music
@@ -269,7 +263,7 @@ impl App {
     }
 
     /// Ask for the album of the song starting when its listing named none: a card's text
-    /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
+    /// doesn't (Home's Listen again), and the media controls, Discord and the
     /// animated cover all go by it. Once a play; not a video, which has no album.
     pub(super) fn ask_album(&mut self) {
         let Some(t) = self.current().filter(|t| t.album.is_none() && !t.has_video()) else { return };
@@ -752,17 +746,8 @@ impl App {
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;
-        let before = self.generation;
         self.generation = self.alloc_generation();
         self.queue.expect_playback(self.generation);
-        // The same play going on (a download that broke off, a video swapped for its song):
-        // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
-        if !report
-            && let Some((g, _)) = &mut self.scrobble
-            && *g == before
-        {
-            *g = self.generation;
-        }
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         let shown = carried.clone().unwrap_or_else(|| track.clone());
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);

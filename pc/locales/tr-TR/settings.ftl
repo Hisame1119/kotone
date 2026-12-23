@@ -334,33 +334,9 @@ settings-app-icon-named = Uygulama simgesi: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
-settings-lastfm-connected = Oynadığınız içerik { $name }'nin profiline aktarılıyor.
-settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında ytm-rs'ye izin verin.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm için zamanında izin verilmedi
-settings-lastfm-desc = Oynattığınız şeyi Last.fm profilinize scrobble yapın.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm bu ytm-rs derlemesinde kullanılamıyor.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm oturumunuzu kapattı. Scrobble’a devam etmek için Ayarlar’dan yeniden bağlayın.
-settings-disconnect = Bağlantıyı kes
-settings-connect = Bağlan
-settings-listenbrainz-connected = Oynadığınız içerik { $name }'nin profiline gönderiliyor.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Çaldığınız içerik { $server } üzerindeki { $name } profiline gönderiliyor.
-settings-listenbrainz-desc = Oynadıklarınızı ListenBrainz profilinize gönderin.
-settings-user-token = Kullanıcı jetonu
-settings-listenbrainz-token-hint = ListenBrainz kullanıcı belirtecinizi yapıştırın
-settings-listenbrainz-token-link = Listenbrainz.org'dan jetonunuzu alın
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = önce kullanıcı belirtecinizi yapıştırın
-settings-listenbrainz-token-refused = ListenBrainz bu belirteci kabul etmedi
-settings-listenbrainz-server = Sunucu
-settings-listenbrainz-server-hint = ListenBrainz için boş bırakın veya başka bir sunucunun API adresini yapıştırın
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = sunucu bir web adresi olmalı, örneğin https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = bu sunucu adresi ListenBrainz API’si gibi yanıt vermiyor
 
 ## Language
 
