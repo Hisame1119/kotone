@@ -516,9 +516,12 @@ jobs:
             Write-Error "タグ $($env:GITHUB_REF_NAME) が pubspec の表示バージョン v$version と一致しません。"
             exit 1
           }
-          "DISPLAY_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "YTM_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Display version: $version (build $env:GITHUB_RUN_NUMBER)"
+          # Windows is nightly only for now, so it keeps its own display version
+          # instead of following the mobile version. Update it by hand.
+          $windowsVersion = '0.2.1'
+          "DISPLAY_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "YTM_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Windows display version: $windowsVersion (mobile $version, build $env:GITHUB_RUN_NUMBER)"
 
       - name: Run Rust unit tests (pc)
         run: cargo test --manifest-path pc/Cargo.toml
