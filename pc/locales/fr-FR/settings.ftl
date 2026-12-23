@@ -334,33 +334,9 @@ settings-app-icon-named = Icône de l’application : { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Autorise un module Stream Deck de cet ordinateur à contrôler la lecture.
-settings-lastfm-connected = Les écoutes sont scrobblées sur le profil de { $name }.
-settings-lastfm-allow = Autorisez ytm-rs sur la page Last.fm ouverte dans votre navigateur.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm n’a pas été autorisé à temps
-settings-lastfm-desc = Scrobblez vos écoutes sur votre profil Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm n’est pas disponible dans cette version de ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm vous a déconnecté. Reconnectez-le dans Paramètres pour continuer à scrobbler.
-settings-disconnect = Déconnecter
-settings-connect = Connecter
-settings-listenbrainz-connected = Les écoutes sont envoyées au profil de { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Les écoutes sont envoyées au profil de { $name } sur { $server }.
-settings-listenbrainz-desc = Envoyez vos écoutes à votre profil ListenBrainz.
-settings-user-token = Jeton utilisateur
-settings-listenbrainz-token-hint = Collez votre jeton ListenBrainz
-settings-listenbrainz-token-link = Obtenez votre jeton sur listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = collez d’abord votre jeton utilisateur
-settings-listenbrainz-token-refused = ListenBrainz n’a pas accepté ce jeton
-settings-listenbrainz-server = Serveur
-settings-listenbrainz-server-hint = Laissez vide pour ListenBrainz, ou collez l’adresse API d’un autre serveur
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = le serveur doit être une adresse web, comme https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = cette adresse de serveur ne répond pas comme l’API ListenBrainz
 
 ## Language
 

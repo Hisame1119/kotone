@@ -97,13 +97,6 @@ ship with the lyrics themselves need no sending.
 
 - **Apple Music Canvas** (animated covers, **off by default**): when
   enabled, song details are used to look up animated artwork from Apple.
-- **Last.fm** (`ws.audioscrobbler.com`), only after you connect your
-  Last.fm account, receives the songs you play (title, artist, album,
-  length, and when you played them).
-- **ListenBrainz** (`api.listenbrainz.org`, or the server you enter), only
-  after you connect your ListenBrainz account, receives the songs you
-  play (title, artist, album, length, YouTube Music link, and when you
-  played them).
 - **Spotify** (`spotify.com`), only when you use **Transfer from
   Spotify**, to read the playlists you pick. Your Spotify sign-in stays
   on your PC. The transfer also downloads a public file from

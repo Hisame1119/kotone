@@ -1,4 +1,4 @@
-//! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
+//! Discord, remote control, the system media controls, the app icon, updates and the tray.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -202,158 +202,6 @@ impl App {
         // for a client: with none connected, nobody sees it.
         if self.playing() && self.remote.has_clients() {
             ctx.request_repaint_after(Duration::from_secs(1));
-        }
-    }
-
-    /// Tell Last.fm and ListenBrainz what's playing, and scrobble it once it has played
-    /// half its length or 4 minutes (songs under 30 s don't count). Runs every frame, like
-    /// Discord's.
-    pub(super) fn sync_scrobbles(&mut self) {
-        let result = self.lastfm_result.lock().unwrap().take();
-        if let Some(r) = result {
-            match r {
-                Ok(name) => {
-                    self.toast(crate::tr!("settings-lastfm-connected", name = name.as_str()));
-                    // Only when nothing was listening already, so this play isn't sent twice.
-                    if self.listenbrainz_user.is_none() {
-                        self.scrobble = None;
-                    }
-                    self.lastfm_user = Some(name);
-                }
-                Err(e) => self.toast(crate::tr!("backend-error", operation = "Last.fm", error = e.to_string())),
-            }
-        }
-        // Wait until the window shows, so the notice isn't spent in the tray.
-        if !self.window_hidden && crate::lastfm::take_revoked() && self.lastfm_user.take().is_some() {
-            self.toast(crate::tr!("settings-lastfm-signed-out"));
-        }
-        let result = self.listenbrainz_result.lock().unwrap().take();
-        if let Some(r) = result {
-            match r {
-                Ok(name) => {
-                    self.toast(crate::tr!("settings-listenbrainz-connected", name = name.as_str()));
-                    if self.lastfm_user.is_none() {
-                        self.scrobble = None;
-                    }
-                    self.listenbrainz_user = Some(name);
-                    self.listenbrainz_token.clear();
-                }
-                Err(e) => self.toast(crate::tr!("backend-error", operation = "ListenBrainz", error = e.to_string())),
-            }
-        }
-        let (lastfm, listenbrainz) = (self.lastfm_user.is_some(), self.listenbrainz_user.is_some());
-        if !lastfm && !listenbrainz {
-            return;
-        }
-        // A song's music video picked on its switch is still that song.
-        let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
-        let pos = self.audio.status.position();
-        let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
-        let now = crate::unix_secs() as i64;
-        let play = crate::lastfm::Scrobble {
-            artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
-            track: t.title.clone(),
-            album: t.album.as_ref().map(|a| a.name.clone()),
-            duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
-            // When it started, in real time.
-            timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,
-        };
-        if play.artist.is_empty() {
-            return;
-        }
-        let listen = crate::listenbrainz::Listen {
-            artist: t.artist_line(),
-            track: play.track.clone(),
-            album: play.album.clone(),
-            duration: play.duration,
-            timestamp: play.timestamp,
-            video_id: t.id.clone(),
-        };
-        let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
-        if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
-            // A play that starts past the mark (last session's song picked up, a long track
-            // where it was left) was counted when it got there before.
-            self.scrobble = Some((self.generation, due));
-            if lastfm {
-                self.backend.spawn(crate::lastfm::now_playing(&http, &play));
-            }
-            if listenbrainz {
-                self.backend.spawn(crate::listenbrainz::now_playing(&http, &listen));
-            }
-            return;
-        }
-        if due && self.scrobble.is_some_and(|(_, done)| !done) {
-            self.scrobble = Some((self.generation, true));
-            if lastfm {
-                self.backend.spawn(crate::lastfm::scrobble(&http, play));
-            }
-            if listenbrainz {
-                self.backend.spawn(crate::listenbrainz::listen(&http, listen));
-            }
-        }
-    }
-
-    /// How long until the playing song has played enough to scrobble, while it hasn't yet:
-    /// the hidden window wakes for it then (`sync_scrobbles`).
-    pub(super) fn scrobble_wait(&self) -> Option<Duration> {
-        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
-            return None;
-        }
-        let (generation, done) = self.scrobble?;
-        if generation != self.generation || done {
-            return None;
-        }
-        let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
-        if dur < Duration::from_secs(30) {
-            return None;
-        }
-        let left = (dur / 2).min(Duration::from_secs(240)).saturating_sub(self.audio.status.position());
-        // The song's position moves at its speed; a little after, so it's past the mark.
-        Some(left.div_f64(f64::from(self.audio.status.speed()).max(0.1)) + Duration::from_millis(50))
-    }
-
-    pub(super) fn lastfm_sign_in(&mut self) {
-        if self.lastfm_busy.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let (busy, result, http, backend) = (self.lastfm_busy.clone(), self.lastfm_result.clone(), self.backend.http(), self.backend.clone());
-        self.backend.spawn(async move {
-            let r = crate::lastfm::sign_in(&http).await.map_err(|e| format!("{e:#}"));
-            *result.lock().unwrap() = Some(r);
-            busy.store(false, Ordering::Relaxed);
-            backend.wake();
-        });
-    }
-
-    pub(super) fn lastfm_sign_out(&mut self) {
-        crate::lastfm::sign_out();
-        self.lastfm_user = None;
-        if self.listenbrainz_user.is_none() {
-            self.scrobble = None;
-        }
-    }
-
-    /// Check the pasted token with the typed server (ListenBrainz when empty), then keep it.
-    pub(super) fn listenbrainz_connect(&mut self) {
-        if self.listenbrainz_busy.swap(true, Ordering::Relaxed) {
-            return;
-        }
-        let (server, token) = (self.listenbrainz_server.trim().to_owned(), self.listenbrainz_token.trim().to_owned());
-        let (busy, result, http, backend) = (self.listenbrainz_busy.clone(), self.listenbrainz_result.clone(), self.backend.http(), self.backend.clone());
-        self.backend.spawn(async move {
-            let r = crate::listenbrainz::connect(&http, &server, &token).await.map_err(|e| format!("{e:#}"));
-            *result.lock().unwrap() = Some(r);
-            busy.store(false, Ordering::Relaxed);
-            backend.wake();
-        });
-    }
-
-    pub(super) fn listenbrainz_sign_out(&mut self) {
-        crate::listenbrainz::sign_out();
-        self.listenbrainz_user = None;
-        if self.lastfm_user.is_none() {
-            self.scrobble = None;
         }
     }
 
@@ -829,5 +677,78 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+
+    #[test]
+    fn purge_removed_scrobble_data_clears_credentials_and_queues_safely() {
+        let dir = std::env::temp_dir().join(format!(
+            "kotone-scrobble-purge-{}-{}",
+            std::process::id(),
+            crate::unix_secs()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Save credentials through the real vault (OS store on Windows, fallback elsewhere),
+        // then explicitly leave fallback `.secret` / `.secret.tmp` and queue JSON files behind
+        // so both the OS store and file-fallback deletion paths are exercised on every platform.
+        crate::vault::set("lastfm", &dir, b"user\nsecret_session").unwrap();
+        crate::vault::set("listenbrainz", &dir, b"user\nsecret_token").unwrap();
+        let lastfm_secret = crate::vault::fallback_path("lastfm", &dir);
+        let lastfm_tmp = lastfm_secret.with_extension("secret.tmp");
+        let lb_secret = crate::vault::fallback_path("listenbrainz", &dir);
+        let lb_tmp = lb_secret.with_extension("secret.tmp");
+        for path in [&lastfm_secret, &lastfm_tmp, &lb_secret, &lb_tmp] {
+            std::fs::write(path, b"leftover").unwrap();
+            assert!(path.exists());
+        }
+        let lastfm_q = dir.join("lastfm_queue.json");
+        let lb_q = dir.join("listenbrainz_queue.json");
+        std::fs::write(&lastfm_q, b"[]").unwrap();
+        std::fs::write(&lb_q, b"[]").unwrap();
+
+        super::purge_removed_scrobble_data(&dir);
+
+        assert!(crate::vault::get("lastfm", &dir).is_none());
+        assert!(crate::vault::get("listenbrainz", &dir).is_none());
+        for path in [&lastfm_secret, &lastfm_tmp, &lb_secret, &lb_tmp, &lastfm_q, &lb_q] {
+            assert!(!path.exists(), "expected {} to be deleted", path.display());
+        }
+
+        // Running again when nothing is left is a harmless no-op.
+        super::purge_removed_scrobble_data(&dir);
+
+        // Non-regular entries (such as a directory) are not removed.
+        std::fs::create_dir(&lastfm_q).unwrap();
+        super::purge_removed_scrobble_data(&dir);
+        assert!(lastfm_q.is_dir());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Remove leftover credentials and offline queue files from the removed Last.fm
+/// and ListenBrainz integrations so no live session key or token stays behind
+/// on upgrade (#141).
+pub(super) fn purge_removed_scrobble_data(data_dir: &std::path::Path) {
+    for name in ["lastfm", "listenbrainz"] {
+        crate::vault::delete(name, data_dir);
+    }
+    for file in ["lastfm_queue.json", "listenbrainz_queue.json"] {
+        let path = data_dir.join(file);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                if let Err(e) = std::fs::remove_file(&path) {
+                    log::warn!("couldn't remove legacy scrobble queue {}: {e}", path.display());
+                }
+            }
+            Ok(_) => {
+                log::warn!("skipping non-regular legacy scrobble queue {}", path.display());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                log::warn!("couldn't inspect legacy scrobble queue {}: {e}", path.display());
+            }
+        }
     }
 }

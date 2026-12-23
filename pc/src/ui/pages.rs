@@ -6232,68 +6232,6 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
             toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
         });
-        divider(ui);
-        let busy = app.lastfm_busy.load(Ordering::Relaxed);
-        let available = crate::lastfm::available();
-        let desc = match &app.lastfm_user {
-            Some(name) => tr!("settings-lastfm-connected", name = name.as_str()),
-            None if !available => tr!("settings-lastfm-unavailable").to_owned(),
-            None if busy => tr!("settings-lastfm-allow").to_owned(),
-            None => tr!("settings-lastfm-desc").to_owned(),
-        };
-        let (mut connect, mut disconnect) = (false, false);
-        setting_row(ui, "Last.fm", Some(&desc), |ui| {
-            if app.lastfm_user.is_some() {
-                disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
-            } else if busy {
-                widgets::loader(ui);
-            } else if available {
-                connect = pill(ui, tr!("settings-connect"), None, false).clicked();
-            }
-        });
-        if connect {
-            app.lastfm_sign_in();
-        }
-        if disconnect {
-            app.lastfm_sign_out();
-        }
-        divider(ui);
-        let busy = app.listenbrainz_busy.load(Ordering::Relaxed);
-        let desc = match (&app.listenbrainz_user, crate::listenbrainz::server_host()) {
-            (Some(name), Some(server)) => tr!("settings-listenbrainz-connected-server", name = name.as_str(), server = server),
-            (Some(name), None) => tr!("settings-listenbrainz-connected", name = name.as_str()),
-            (None, _) => tr!("settings-listenbrainz-desc").to_owned(),
-        };
-        let (mut connect, mut disconnect) = (false, false);
-        let typed = !app.listenbrainz_token.trim().is_empty();
-        setting_row(ui, "ListenBrainz", Some(&desc), |ui| {
-            if app.listenbrainz_user.is_some() {
-                disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
-            } else if busy {
-                widgets::loader(ui);
-            } else {
-                connect = pill(ui, tr!("settings-connect"), None, typed).clicked() && typed;
-            }
-        });
-        // Shown with its row in a search.
-        if app.listenbrainz_user.is_none() && filter_hit(&format!("ListenBrainz {desc}")) {
-            let resp = super::text_field(ui, tr!("settings-user-token"), &mut app.listenbrainz_token, false, tr!("settings-listenbrainz-token-hint"));
-            connect |= typed && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.horizontal(|ui| {
-                ui.hyperlink_to(widgets::ui_text(tr!("settings-listenbrainz-token-link"), theme::regular(12.5), if theme::light() { Color32::from_rgb(0, 102, 204) } else { Color32::from_rgb(62, 166, 255) }), "https://listenbrainz.org/settings/");
-            });
-
-            ui.add_space(12.0);
-            let resp = super::text_field(ui, tr!("settings-listenbrainz-server"), &mut app.listenbrainz_server, false, tr!("settings-listenbrainz-server-hint"));
-            connect |= typed && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(12.0);
-        }
-        if connect {
-            app.listenbrainz_connect();
-        }
-        if disconnect {
-            app.listenbrainz_sign_out();
-        }
     });
     app.remote_enabled = remote_enabled;
 }

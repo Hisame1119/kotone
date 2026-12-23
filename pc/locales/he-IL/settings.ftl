@@ -352,33 +352,9 @@ settings-app-icon-named = סמל האפליקציה: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
-settings-lastfm-connected = שולח סקרובלים של מה שמתנגן לפרופיל של { $name }.
-settings-lastfm-allow = יש לאשר את ytm-rs בדף Last.fm שנפתח בדפדפן.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm לא אושר בזמן
-settings-lastfm-desc = שליחת סקרובלים של מה שמתנגן לפרופיל Last.fm שלך.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm לא זמין בגרסה הזו של ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm ניתק אותך. יש להתחבר אליו שוב בהגדרות כדי להמשיך לשלוח סקרובלים.
-settings-disconnect = ניתוק
-settings-connect = חיבור
-settings-listenbrainz-connected = שולח את מה שמתנגן לפרופיל של { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = שולח את מה שמתנגן לפרופיל של { $name } ב-{ $server }.
-settings-listenbrainz-desc = שליחת מה שמתנגן לפרופיל ListenBrainz שלך.
-settings-user-token = אסימון משתמש
-settings-listenbrainz-token-hint = יש להדביק את אסימון המשתמש של ListenBrainz
-settings-listenbrainz-token-link = קבלת האסימון ב-listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = יש להדביק קודם את אסימון המשתמש
-settings-listenbrainz-token-refused = ListenBrainz לא קיבל את האסימון הזה
-settings-listenbrainz-server = שרת
-settings-listenbrainz-server-hint = אפשר להשאיר ריק עבור ListenBrainz, או להדביק כתובת API של שרת אחר
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = השרת צריך להיות כתובת אינטרנט, כמו https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = כתובת השרת הזו לא מגיבה כמו API של ListenBrainz
 
 ## Language
 

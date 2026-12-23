@@ -334,33 +334,9 @@ settings-app-icon-named = 앱 아이콘: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
-settings-lastfm-connected = 플레이하는 내용을 { $name }의 프로필로 스크롤합니다.
-settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 ytm-rs를 허용합니다.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = 시간 내에 Last.fm 권한이 허용되지 않았습니다
-settings-lastfm-desc = 연주하는 내용을 Last.fm 프로필로 스크롤하세요.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = 이 ytm-rs 빌드에서는 Last.fm을 사용할 수 없습니다.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크로블을 계속하려면 설정에서 다시 연결하세요.
-settings-disconnect = 연결 끊기
-settings-connect = 연결하다
-settings-listenbrainz-connected = 플레이한 내용을 { $name }의 프로필로 보냅니다.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = 재생 중인 곡을 { $server }의 { $name } 프로필로 보내는 중.
-settings-listenbrainz-desc = 플레이한 내용을 ListenBrainz 프로필로 보내세요.
-settings-user-token = 사용자 토큰
-settings-listenbrainz-token-hint = ListenBrainz 사용자 토큰을 붙여넣으세요.
-settings-listenbrainz-token-link = Listenbrainz.org에서 토큰을 받으세요.
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = 먼저 사용자 토큰을 붙여넣으세요
-settings-listenbrainz-token-refused = ListenBrainz가 해당 토큰을 거부했습니다
-settings-listenbrainz-server = 서버
-settings-listenbrainz-server-hint = ListenBrainz는 비워 두거나, 다른 서버의 API 주소를 붙여넣으세요
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = 서버는 https://music.example.com/apis/listenbrainz/1 같은 웹 주소여야 합니다
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = 해당 서버 주소가 ListenBrainz API처럼 응답하지 않습니다
 
 ## Language
 

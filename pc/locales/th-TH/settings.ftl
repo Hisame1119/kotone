@@ -334,33 +334,9 @@ settings-app-icon-named = ไอคอนแอป: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = ให้ปลั๊กอิน Stream Deck บนคอมพิวเตอร์เครื่องนี้ควบคุมการเล่น
-settings-lastfm-connected = กำลังเล่นสิ่งที่คุณเล่นในโปรไฟล์ของ { $name }
-settings-lastfm-allow = อนุญาต ytm-rs บนเพจ Last.fm ที่เปิดในเบราว์เซอร์ของคุณ
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = ไม่ได้รับอนุญาต Last.fm ภายในเวลาที่กำหนด
-settings-lastfm-desc = เลื่อนสิ่งที่คุณเล่นไปยังโปรไฟล์ Last.fm ของคุณ
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm ไม่พร้อมใช้งานในบิลด์นี้ของ ytm-rs
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm ออกจากระบบของคุณแล้ว เชื่อมต่ออีกครั้งในการตั้งค่าเพื่อสครอบเบิลต่อ
-settings-disconnect = ตัดการเชื่อมต่อ
-settings-connect = เชื่อมต่อ
-settings-listenbrainz-connected = กำลังส่งสิ่งที่คุณเล่นไปที่โปรไฟล์ของ { $name }
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = กำลังส่งสิ่งที่คุณเล่นไปยังโปรไฟล์ของ { $name } บน { $server }
-settings-listenbrainz-desc = ส่งสิ่งที่คุณเล่นไปที่โปรไฟล์ ListenBrainz ของคุณ
-settings-user-token = โทเค็นผู้ใช้
-settings-listenbrainz-token-hint = วางโทเค็นผู้ใช้ ListenBrainz ของคุณ
-settings-listenbrainz-token-link = รับโทเค็นของคุณบน Listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = วางโทเค็นผู้ใช้ของคุณก่อน
-settings-listenbrainz-token-refused = ListenBrainz ไม่ยอมรับโทเค็นนั้น
-settings-listenbrainz-server = เซิร์ฟเวอร์
-settings-listenbrainz-server-hint = เว้นว่างสำหรับ ListenBrainz หรือวางที่อยู่ API ของเซิร์ฟเวอร์อื่น
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = เซิร์ฟเวอร์ควรเป็นที่อยู่เว็บ เช่น https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = ที่อยู่เซิร์ฟเวอร์นั้นไม่ตอบกลับเหมือน ListenBrainz API
 
 ## Language
 

@@ -35,13 +35,8 @@ mod innertube;
 mod jsc;
 mod heatmap;
 mod hook;
-mod lastfm;
-mod scrobble_store;
-#[cfg(test)]
-mod scrobble_tests;
 mod login;
 mod link;
-mod listenbrainz;
 mod locale;
 mod lyrics;
 mod unison;

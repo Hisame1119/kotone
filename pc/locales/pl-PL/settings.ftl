@@ -334,33 +334,9 @@ settings-app-icon-named = Ikona aplikacji: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Pozwala wtyczce Stream Deck na tym komputerze sterować odtwarzaniem.
-settings-lastfm-connected = Odsłuchy są scrobblowane na profil użytkownika { $name }.
-settings-lastfm-allow = Autoryzuj ytm-rs na stronie Last.fm otwartej w przeglądarce.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm nie uzyskało zgody na czas
-settings-lastfm-desc = Scrobbluj odsłuchy na swój profil Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm jest niedostępne w tej kompilacji ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm Cię wylogowało. Połącz je ponownie w Ustawieniach, aby dalej scrobblować.
-settings-disconnect = Rozłącz
-settings-connect = Połącz
-settings-listenbrainz-connected = Odsłuchy są wysyłane na profil użytkownika { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Odtwarzane utwory są wysyłane na profil użytkownika { $name } na serwerze { $server }.
-settings-listenbrainz-desc = Wysyłaj odsłuchy na swój profil ListenBrainz.
-settings-user-token = Token użytkownika
-settings-listenbrainz-token-hint = Wklej token użytkownika ListenBrainz
-settings-listenbrainz-token-link = Pobierz token z listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = najpierw wklej swój token użytkownika
-settings-listenbrainz-token-refused = ListenBrainz odrzuciło ten token
-settings-listenbrainz-server = Serwer
-settings-listenbrainz-server-hint = Zostaw puste dla ListenBrainz lub wklej adres API innego serwera
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = serwer powinien być adresem internetowym, np. https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = ten adres serwera nie odpowiada jak API ListenBrainz
 
 ## Language
 

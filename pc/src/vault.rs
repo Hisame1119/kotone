@@ -156,7 +156,7 @@ mod file {
     }
 
     /// No store here: the secret is a file named after its key, in the data folder.
-    fn path(key: &str, dir: &Path) -> PathBuf {
+    pub(super) fn path(key: &str, dir: &Path) -> PathBuf {
         let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         dir.join(format!("{safe}.secret"))
     }
@@ -289,6 +289,11 @@ pub fn delete(name: &str, data_dir: &Path) {
     if let Err(e) = backend::delete(&key(name, data_dir), data_dir) {
         log::warn!("couldn't delete {name} from the credential store: {e:#}");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn fallback_path(name: &str, data_dir: &Path) -> std::path::PathBuf {
+    file::path(&key(name, data_dir), data_dir)
 }
 
 #[cfg(all(test, windows))]

@@ -334,33 +334,9 @@ settings-app-icon-named = Ícone da aplicação: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Deixa um plugin do Stream Deck neste computador controlar a reprodução.
-settings-lastfm-connected = A enviar o scrobble d o que toca no perfil de { $name }.
-settings-lastfm-allow = Autorize o ytm-rs na página do Last.fm que abriu no navegador.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = O Last.fm não foi autorizado a tempo
-settings-lastfm-desc = Scrobble o que toca no seu perfil do Last.fm.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = O Last.fm não está disponível nesta compilação do ytm-rs.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = O Last.fm terminou a sua sessão. Ligue-o novamente em Definições para continuar o scrobbling.
-settings-disconnect = Desligar
-settings-connect = Conectar
-settings-listenbrainz-connected = A enviar o que toca ao perfil de { $name }.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = A enviar o que reproduz para o perfil de { $name } em { $server }.
-settings-listenbrainz-desc = Envia o que toca ao seu perfil do ListenBrainz.
-settings-user-token = Token de utilizador
-settings-listenbrainz-token-hint = Cole seu token de utilizador do ListenBrainz
-settings-listenbrainz-token-link = Obtenha seu token em listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = cole primeiro o seu token de utilizador
-settings-listenbrainz-token-refused = O ListenBrainz não aceitou esse token
-settings-listenbrainz-server = Servidor
-settings-listenbrainz-server-hint = Deixe em branco para o ListenBrainz, ou cole o endereço da API de outro servidor
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = o servidor deve ser um endereço web, como https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = esse endereço de servidor não responde como a API do ListenBrainz
 
 ## Language
 

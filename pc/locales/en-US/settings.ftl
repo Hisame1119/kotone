@@ -402,33 +402,9 @@ settings-app-icon-color-mono = Mono
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
-settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
-settings-lastfm-allow = Allow Kotone on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm wasn't allowed in time
-settings-lastfm-desc = Scrobble what you play to your Last.fm profile.
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm isn't available in this build of Kotone.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Settings to keep scrobbling.
-settings-disconnect = Disconnect
-settings-connect = Connect
-settings-listenbrainz-connected = Sending what you play to { $name }'s profile.
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Sending what you play to { $name }'s profile on { $server }.
-settings-listenbrainz-desc = Send what you play to your ListenBrainz profile.
-settings-user-token = User token
-settings-listenbrainz-token-hint = Paste your ListenBrainz user token
-settings-listenbrainz-token-link = Get your token on listenbrainz.org
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = paste your user token first
-settings-listenbrainz-token-refused = ListenBrainz didn't accept that token
-settings-listenbrainz-server = Server
-settings-listenbrainz-server-hint = Leave empty for ListenBrainz, or paste another server's API address
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = the server should be a web address, such as https://music.example.com/apis/listenbrainz/1
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = that server address doesn't answer like the ListenBrainz API
 
 ## Language
 

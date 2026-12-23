@@ -336,33 +336,9 @@ settings-app-icon-named = アプリアイコン：{ $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
-settings-lastfm-connected = 再生履歴を { $name } のプロフィールに Scrobble しています。
-settings-lastfm-allow = ブラウザーで開いた Last.fm のページで Kotone を許可してください。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
-settings-lastfm-not-allowed = Last.fm の承認が時間内に完了しませんでした
-settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = この Kotone のビルドでは Last.fm を利用できません。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm からサインアウトされました。スクロブルを続けるには、設定でもう一度接続してください。
-settings-disconnect = 接続を解除
-settings-connect = 接続
-settings-listenbrainz-connected = 再生履歴を { $name } のプロフィールに送信しています。
-# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = 再生履歴を { $server } 上の { $name } のプロフィールに送信しています。
-settings-listenbrainz-desc = 再生履歴を ListenBrainz のプロフィールに送信します。
-settings-user-token = ユーザー トークン
-settings-listenbrainz-token-hint = ListenBrainz のユーザー トークンを貼り付け
-settings-listenbrainz-token-link = listenbrainz.org でトークンを取得
-# After "ListenBrainz: ", when Connect is pressed.
-settings-listenbrainz-token-missing = 先にユーザートークンを貼り付けてください
-settings-listenbrainz-token-refused = ListenBrainz でそのトークンが拒否されました
-settings-listenbrainz-server = サーバー
-settings-listenbrainz-server-hint = ListenBrainz の場合は空のままにし、別サーバーの場合は API アドレスを貼り付けます
-# After "ListenBrainz: ", when the Server field isn't a web address.
-settings-listenbrainz-server-invalid = サーバーは https://music.example.com/apis/listenbrainz/1 のようなウェブアドレスにしてください
-# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
-settings-listenbrainz-not-a-server = そのサーバーアドレスは ListenBrainz API のように応答しません
 
 ## Language
 

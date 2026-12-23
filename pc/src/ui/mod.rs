@@ -605,21 +605,6 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
-    /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
-    lastfm_user: Option<String>,
-    lastfm_busy: Arc<AtomicBool>,
-    lastfm_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// The ListenBrainz account listens go to; the token being typed, a check of it in
-    /// progress and its outcome.
-    listenbrainz_user: Option<String>,
-    listenbrainz_token: String,
-    /// The server typed in Settings; starts as the connected one, so a reconnect keeps it.
-    listenbrainz_server: String,
-    listenbrainz_busy: Arc<AtomicBool>,
-    listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
-    /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
-    /// scrobbled.
-    scrobble: Option<(u64, bool)>,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -1529,7 +1514,7 @@ impl App {
         // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
         let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
             .then_some(Duration::from_secs(5));
-        [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
+        [sleep, buffering, jam, mpris].into_iter().flatten().min()
     }
 
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
@@ -1583,7 +1568,7 @@ impl App {
         );
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
-        crate::lastfm::init(backend.data_dir());
+        integrations::purge_removed_scrobble_data(backend.data_dir());
         let logged_in = backend.is_logged_in();
         saved::reset(logged_in);
         // Before any request: a song started at launch (dev hooks) must see this setting.
@@ -1594,7 +1579,6 @@ impl App {
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
-        crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
         backend.set_hide_explicit(hide_explicit, restricted_mode);
         let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
@@ -1638,19 +1622,10 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
-            lastfm_user: crate::lastfm::user(),
-            lastfm_busy: Default::default(),
-            lastfm_result: Default::default(),
-            scrobble: None,
             resume_at: None,
             resume_counts: false,
             resume_as_song: false,
             listened_at: 0,
-            listenbrainz_user: crate::listenbrainz::user(),
-            listenbrainz_token: String::new(),
-            listenbrainz_server: crate::listenbrainz::server().unwrap_or_default(),
-            listenbrainz_busy: Default::default(),
-            listenbrainz_result: Default::default(),
             queue_checked: None,
             pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
@@ -3093,7 +3068,6 @@ impl eframe::App for App {
         self.sync_tempo();
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
-        self.sync_scrobbles();
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
