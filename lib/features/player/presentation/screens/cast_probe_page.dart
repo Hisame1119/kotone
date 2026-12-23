@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../lyrics/domain/lyrics_models.dart';
+import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../station/presentation/providers/station_catalog_providers.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
@@ -25,8 +28,18 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
     with WidgetsBindingObserver {
   static bool _initialized = false;
   static const _tail = Duration(seconds: 40);
+  static const _songCount = 10;
+  static const _namespace = 'urn:x-cast:kotone.probe';
 
-  final _log = <String>[];
+  /// Cast application id of the receiver under test.
+  static const _appId = 'CC1AD845';
+
+  /// Characters per lyrics message. Cast messages are limited to 64 KB and
+  /// one character can take up to three bytes.
+  static const _chunkChars = 16000;
+
+  // Kept across page visits so that reopening the page loses nothing.
+  static final _log = <String>[];
   final _subs = <StreamSubscription<Object?>>[];
   List<GoogleCastDevice> _devices = const [];
   GoogleCastConnectState _connection = GoogleCastConnectState.disconnected;
@@ -68,19 +81,18 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
   }
 
   Future<void> _init() async {
-    const appId = GoogleCastDiscoveryCriteria.kDefaultApplicationId;
     try {
       if (!_initialized) {
         await GoogleCastContext.instance.setSharedInstanceWithOptions(
           Platform.isIOS
               ? IOSGoogleCastOptions(
                   GoogleCastDiscoveryCriteriaInitialize.initWithApplicationID(
-                    appId,
+                    _appId,
                   ),
-                  suspendSessionsWhenBackgrounded: false,
+                  suspendSessionsWhenBackgrounded: true,
                   startDiscoveryAfterFirstTapOnCastButton: false,
                 )
-              : GoogleCastOptionsAndroid(appId: appId),
+              : GoogleCastOptionsAndroid(appId: _appId),
         );
         _initialized = true;
       }
@@ -117,6 +129,18 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
             if (mounted) setState(() => _position = p);
           }),
         );
+      _subs.add(
+        _session.messageStream.listen((m) {
+          if (m.namespace != _namespace) return;
+          try {
+            final data = jsonDecode(m.message);
+            if (data case {'v': 1, 'line': final String line}) _add('rx $line');
+          } catch (_) {
+            _add('rx unreadable');
+          }
+        }),
+      );
+      await _session.addMessageChannel(_namespace);
       await GoogleCastDiscoveryManager.instance.startDiscovery();
       _add('ready');
     } catch (e) {
@@ -147,8 +171,9 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
     final tracks = [
       for (final t in [...player.queue, ...player.recentTracks])
         if (t.isPlayable && !t.isLiveStream && seen.add(t.videoId)) t,
-    ].take(3);
+    ].take(_songCount).toList();
     final items = <GoogleCastQueueItem>[];
+    final sent = <(String, YtmTrack)>[];
     for (final track in tracks) {
       final info = await ref
           .read(ytmInnerTubeClientProvider)
@@ -174,9 +199,11 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
         'song ${items.length + 1} mime=$mime bitrate=${info.bitrate} '
         'fromHls=${info.isHls} seconds=${total.inSeconds}',
       );
+      final key = 's${items.length + 1}';
+      sent.add((key, track));
       items.add(
         GoogleCastQueueItem(
-          mediaInformation: _media(track, url, mime, live: false),
+          mediaInformation: _media(track, url, mime, live: false, key: key),
           startTime: total > _tail ? total - _tail : null,
           preLoadTime: const Duration(seconds: 20),
         ),
@@ -189,9 +216,70 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
         playPosition: items.first.startTime ?? Duration.zero,
       ),
     );
+    for (final (key, track) in sent) {
+      await _sendLyrics(key, track);
+    }
   }
 
-  Future<void> _playStation() async {
+  Future<bool> _send(Map<String, Object?> body) =>
+      _session.sendMessage(_namespace, jsonEncode({'v': 1, ...body}));
+
+  Future<void> _sendLyrics(String key, YtmTrack track) async {
+    try {
+      final outcome = await ref
+          .read(lyricsRepositoryProvider)
+          .getLyrics(track.toLyricsQuery());
+      final doc = outcome.document;
+      final credit = doc.attribution;
+      final data = jsonEncode({
+        'sync': switch (doc.syncLevel) {
+          LyricsSyncLevel.syllable => 'word',
+          LyricsSyncLevel.line => 'line',
+          _ => 'none',
+        },
+        'offset': doc.defaultOffsetMs,
+        'credit': [
+          doc.source.displayName,
+          ?credit?.submitterDisplayName,
+          ?credit?.songPageUrl,
+        ].join(' / '),
+        'lines': [
+          for (final line in doc.lines)
+            {
+              's': line.startMs,
+              'e': line.endMs,
+              't': line.text,
+              'w': [
+                for (final w in line.spans)
+                  {'t': w.displayText, 's': w.startMs, 'e': w.endMs},
+              ],
+            },
+        ],
+      });
+      final n = (data.length / _chunkChars).ceil();
+      var ok = true;
+      for (var i = 0; i < n; i++) {
+        final end = (i + 1) * _chunkChars;
+        ok &= await _send({
+          'type': 'lyrics',
+          'key': key,
+          'rev': 1,
+          'i': i,
+          'n': n,
+          'data': data.substring(
+            i * _chunkChars,
+            end < data.length ? end : data.length,
+          ),
+        });
+      }
+      _add('lyrics $key sync=${doc.syncLevel.name} parts=$n sent=$ok');
+    } catch (e) {
+      _add('lyrics $key failed ${e.runtimeType}');
+    }
+  }
+
+  Future<(YtmTrack, String)> _resolveStation() async {
+    await ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched();
     final stations = ref.read(stationCatalogProvider);
     if (stations.isEmpty) throw StateError('no station');
     final track = stations.first;
@@ -200,8 +288,28 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
         ?.resolveLiveAudioStream(track.videoId);
     _add('station resolved=${info != null} hls=${info?.isHls}');
     if (info == null) throw StateError('no stream');
+    return (track, info.url);
+  }
+
+  /// Asks the receiver to play the stream with a bare media element, which
+  /// does not need CORS when the TV supports HLS by itself.
+  Future<void> _playStationNative() async {
+    final (_, url) = await _resolveStation();
+    await GoogleCastRemoteMediaClient.instance.pause();
+    _add('native sent=${await _send({'type': 'nativeHls', 'url': url})}');
+  }
+
+  Future<void> _checkSize() async {
+    for (final kb in [32, 60, 63]) {
+      final ok = await _send({'type': 'size', 'pad': 'x' * (kb * 1024)});
+      _add('size ${kb}KB sent=$ok');
+    }
+  }
+
+  Future<void> _playStation() async {
+    final (track, url) = await _resolveStation();
     await GoogleCastRemoteMediaClient.instance.loadMedia(
-      _media(track, info.url, 'application/x-mpegURL', live: true),
+      _media(track, url, 'application/x-mpegURL', live: true),
     );
   }
 
@@ -210,12 +318,14 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
     String url,
     String mime, {
     required bool live,
+    String? key,
   }) {
     final art = Uri.tryParse(track.artworkUrl ?? '');
     return GoogleCastMediaInformation(
       contentId: url,
       contentUrl: Uri.parse(url),
       contentType: mime,
+      customData: key == null ? null : {'k': key},
       streamType: live
           ? CastMediaStreamType.live
           : CastMediaStreamType.buffered,
@@ -266,6 +376,18 @@ class _CastProbePageState extends ConsumerState<CastProbePage>
                   '2. Station',
                   connected && !_busy
                       ? () => unawaited(_run('station', _playStation))
+                      : null,
+                ),
+                button(
+                  '3. Station B',
+                  connected && !_busy
+                      ? () => unawaited(_run('station B', _playStationNative))
+                      : null,
+                ),
+                button(
+                  '4. Size',
+                  connected && !_busy
+                      ? () => unawaited(_run('size', _checkSize))
                       : null,
                 ),
                 button(

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Kotone Cast (prototype)</title>
+<link rel="stylesheet" href="receiver.css">
+</head>
+<body data-view="idle">
+<video id="media" playsinline></video>
+<main id="lyrics" aria-live="off"><div id="lines"></div></main>
+<section id="song">
+  <img id="art" alt="">
+  <div><p id="live">LIVE</p><h1 id="title"></h1><p id="artist"></p></div>
+</section>
+<section id="idle"><h1>Kotone</h1></section>
+<footer id="credit"></footer>
+<div id="paused" aria-hidden="true"></div>
+<script src="receiver.js"></script>
+</body>
+</html>

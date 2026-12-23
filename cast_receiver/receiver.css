@@ -1,0 +1,46 @@
+:root { --bg: #0d0f16; --fg: #f4f5fa; --dim: rgba(244, 245, 250, .34); --accent: #9db4ff; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+  font-family: "Noto Sans JP", "Noto Sans CJK JP", Roboto, "Noto Sans", sans-serif; }
+#media { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+/* Lyrics: 5% overscan margin, current line at least 72px on 1080p. */
+#lyrics { position: absolute; inset: 5vh 5vw 21vh; overflow: hidden;
+  -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 82%, transparent); }
+#lines { position: absolute; left: 0; right: 0; top: 0; transition: transform .45s cubic-bezier(.2, .7, .2, 1); }
+.line { padding: 1.6vh 0; font-size: 5.2vh; line-height: 1.35; font-weight: 700; color: var(--dim);
+  overflow-wrap: anywhere; text-align: start; }
+.line.on { font-size: 7.6vh; color: var(--fg); }
+.line.on.word { color: var(--dim); }
+.line.on.word .w { color: var(--dim); }
+.line.on.word .w.done { color: var(--fg); }
+.line.on.word .w.now { color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, var(--fg) var(--p, 0%), var(--dim) var(--p, 0%)); }
+.line[dir=rtl].on.word .w.now { background-image: linear-gradient(270deg, var(--fg) var(--p, 0%), var(--dim) var(--p, 0%)); }
+
+#song { position: absolute; left: 5vw; right: 5vw; bottom: 5vh; height: 13vh; display: flex; align-items: center; gap: 2vw; }
+#art { height: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 1vh; background: #1c2030; }
+#art:not([src]) { display: none; }
+#song > div { min-width: 0; }
+#title, #artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+#title { font-size: 4vh; }
+#artist { font-size: 3vh; opacity: .7; }
+#live { display: none; width: max-content; font-size: 2.4vh; font-weight: 700; color: var(--bg); background: var(--accent);
+  border-radius: .6vh; padding: .2vh 1vh; }
+.live #live { display: block; }
+#credit { position: absolute; right: 5vw; bottom: 5vh; max-width: 40vw; font-size: 2vh; opacity: .6; text-align: end;
+  overflow-wrap: anywhere; }
+#idle { position: absolute; inset: 0; display: none; place-items: center; font-size: 6vh; }
+
+/* No synced lyrics: large artwork, title and artist. */
+[data-view=song] #lyrics { display: none; }
+[data-view=song] #song { inset: 5vh 5vw; height: auto; gap: 5vw; }
+[data-view=song] #art { height: 62vh; }
+[data-view=song] #title { font-size: 7.6vh; white-space: normal; }
+[data-view=song] #artist { font-size: 4.6vh; }
+[data-view=idle] #lyrics, [data-view=idle] #song, [data-view=idle] #credit { display: none; }
+[data-view=idle] #idle { display: grid; }
+
+#paused { display: none; position: absolute; top: 5vh; right: 5vw; width: 5vh; height: 5vh;
+  border: solid var(--fg); border-width: 0 1.5vh; opacity: .8; }
+.paused #paused { display: block; }
