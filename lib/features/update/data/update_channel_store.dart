@@ -6,15 +6,13 @@ import 'update_credential_store.dart';
 /// 受け取り方の選択を記憶する SharedPreferences キー。
 const String updateChannelKey = 'update_channel_v1';
 
-/// 受け取り方の選択と、早めの受け取り方で使う認証情報の保存先。
-///
-/// 選択そのものは通常の設定値として SharedPreferences に置き、
-/// 認証情報だけを secure storage 側へ分ける。
+/// 受け取り方の選択の保存先と、旧版の認証情報の後始末。
 class UpdateChannelStore {
-  UpdateChannelStore({UpdateCredentialStore? credentialStore})
-    : _credentialStore = credentialStore ?? createUpdateCredentialStore();
+  UpdateChannelStore({LegacyCredentialCleaner? legacyCredentialCleaner})
+    : _legacyCredentialCleaner =
+          legacyCredentialCleaner ?? createLegacyCredentialCleaner();
 
-  final UpdateCredentialStore _credentialStore;
+  final LegacyCredentialCleaner _legacyCredentialCleaner;
 
   /// 保存済みの受け取り方。未保存・不正な値では通常を返す。
   Future<UpdateChannel> loadChannel() async {
@@ -33,10 +31,13 @@ class UpdateChannelStore {
     await prefs.setString(updateChannelKey, channel.name);
   }
 
-  Future<UpdateCredential?> loadCredential() => _credentialStore.load();
-
-  Future<void> saveCredential(UpdateCredential credential) =>
-      _credentialStore.save(credential);
-
-  Future<void> clearCredential() => _credentialStore.clear();
+  /// 旧版が保存した早期版の認証情報を削除する。
+  ///
+  /// 受け取り方の選択によらず呼ぶ。失敗しても例外は投げず、
+  /// 次回起動で再試行する。
+  Future<void> clearLegacyCredential() async {
+    try {
+      await _legacyCredentialCleaner.clearLegacyCredential();
+    } catch (_) {}
+  }
 }

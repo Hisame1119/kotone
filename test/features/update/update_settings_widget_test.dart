@@ -11,24 +11,21 @@ import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/widgets/version_line.dart';
 
-class _FakeCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? credential;
+class _FakeLegacyCredentialCleaner implements LegacyCredentialCleaner {
+  int clearCount = 0;
+  bool fail = false;
 
   @override
-  Future<UpdateCredential?> load() async => credential;
-
-  @override
-  Future<void> save(UpdateCredential value) async {
-    credential = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    credential = null;
+  Future<void> clearLegacyCredential() async {
+    clearCount++;
+    if (fail) throw Exception('cleanup failed');
   }
 }
 
-Widget _harness(Widget child, _FakeCredentialStore credentialStore) {
+Widget _harness(
+  Widget child,
+  _FakeLegacyCredentialCleaner legacyCredentialCleaner,
+) {
   return ProviderScope(
     overrides: [
       packageInfoProvider.overrideWith(
@@ -41,7 +38,9 @@ Widget _harness(Widget child, _FakeCredentialStore credentialStore) {
         ),
       ),
       updateChannelStoreProvider.overrideWith(
-        (ref) => UpdateChannelStore(credentialStore: credentialStore),
+        (ref) => UpdateChannelStore(
+          legacyCredentialCleaner: legacyCredentialCleaner,
+        ),
       ),
     ],
     child: MaterialApp(home: Scaffold(body: child)),
@@ -55,7 +54,10 @@ void main() {
 
   testWidgets('バージョンとビルド番号を分けて表示する', (tester) async {
     await tester.pumpWidget(
-      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+      _harness(
+        const VersionLine(showBuild: true),
+        _FakeLegacyCredentialCleaner(),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
@@ -64,7 +66,7 @@ void main() {
 
   testWidgets('詳細表示でなければビルド番号を出さない', (tester) async {
     await tester.pumpWidget(
-      _harness(const VersionLine(), _FakeCredentialStore()),
+      _harness(const VersionLine(), _FakeLegacyCredentialCleaner()),
     );
     await tester.pumpAndSettle();
     expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
@@ -75,7 +77,10 @@ void main() {
     // 入っているビルド 123 に対し、記録済みの安定版は 120（未昇格）。
     SharedPreferences.setMockInitialValues({stableBuildKey: 120});
     await tester.pumpWidget(
-      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+      _harness(
+        const VersionLine(showBuild: true),
+        _FakeLegacyCredentialCleaner(),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Kotone バージョン 0.2.0-nightly (beta)'), findsOneWidget);
@@ -85,7 +90,10 @@ void main() {
   testWidgets('安定版と同一ビルドはバージョン行が通常表記になる', (tester) async {
     SharedPreferences.setMockInitialValues({stableBuildKey: 123});
     await tester.pumpWidget(
-      _harness(const VersionLine(showBuild: true), _FakeCredentialStore()),
+      _harness(
+        const VersionLine(showBuild: true),
+        _FakeLegacyCredentialCleaner(),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Kotone バージョン 0.2.0 (beta)'), findsOneWidget);
@@ -119,10 +127,9 @@ void main() {
     expect(find.text('Kotone バージョン 0.2.0-nightly (beta)'), findsOneWidget);
   });
 
-  testWidgets('受け取り方は中立ラベルで切り替え、認証情報を保存できる', (tester) async {
-    final credentialStore = _FakeCredentialStore();
+  testWidgets('受け取り方は中立ラベルで切り替え、認証情報の入力欄は無い', (tester) async {
     await tester.pumpWidget(
-      _harness(const AboutSettingsPage(), credentialStore),
+      _harness(const AboutSettingsPage(), _FakeLegacyCredentialCleaner()),
     );
     await tester.pumpAndSettle();
 
@@ -143,23 +150,17 @@ void main() {
     await tester.tap(find.byKey(const Key('sheet_page_back_btn')).last);
     await tester.pumpAndSettle();
     expect(find.text('早めに受け取る'), findsOneWidget);
-    await tester.enterText(
+    // 認証情報の入力欄・保存ボタンは無い。注意書きはフッターに出る。
+    expect(
       find.byKey(const Key('update_credential_username_field')),
-      'user',
+      findsNothing,
     );
-    await tester.enterText(
+    expect(
       find.byKey(const Key('update_credential_password_field')),
-      'pass',
+      findsNothing,
     );
-    await tester.ensureVisible(
-      find.byKey(const Key('update_credential_save_btn')),
-    );
-    await tester.tap(find.byKey(const Key('update_credential_save_btn')));
-    await tester.pumpAndSettle();
-
-    expect(credentialStore.credential?.username, 'user');
-    expect(credentialStore.credential?.password, 'pass');
-    expect(find.text('保存しました'), findsOneWidget);
+    expect(find.byKey(const Key('update_credential_save_btn')), findsNothing);
+    expect(find.textContaining('開発中のビルド'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(updateChannelKey), UpdateChannel.early.name);
   });

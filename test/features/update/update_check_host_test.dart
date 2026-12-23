@@ -9,7 +9,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
-import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 import 'package:ytm_lyrics_ios/features/update/presentation/widgets/update_check_host.dart';
@@ -20,23 +19,6 @@ const _latest39 = LatestVersion(
   buildNumber: 39,
   commitTitle: 'feat: something',
 );
-
-class _FakeCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? credential;
-
-  @override
-  Future<UpdateCredential?> load() async => credential;
-
-  @override
-  Future<void> save(UpdateCredential value) async {
-    credential = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    credential = null;
-  }
-}
 
 Widget _harness({
   required LatestVersionFetcher fetcher,
@@ -93,7 +75,7 @@ void main() {
     var fetched = false;
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) async {
+        fetcher: (_) async {
           fetched = true;
           return _latest39;
         },
@@ -107,7 +89,7 @@ void main() {
   testWidgets('表示先が未準備なら更新報告を記録せず次回へ持ち越す', (tester) async {
     SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
     await tester.pumpWidget(
-      _harness(fetcher: (_, _) async => null, attachNavigator: false),
+      _harness(fetcher: (_) async => null, attachNavigator: false),
     );
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsNothing);
@@ -116,7 +98,7 @@ void main() {
   });
 
   testWidgets('新しいビルドがあるとポップアップが出る', (tester) async {
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsOneWidget);
     expect(find.textContaining('0.1.39 (beta)'), findsOneWidget);
@@ -160,13 +142,10 @@ void main() {
         ),
       ],
     );
-    final credentialStore = _FakeCredentialStore()
-      ..credential = const UpdateCredential(username: 'user', password: 'pass');
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) async => latest,
+        fetcher: (_) async => latest,
         changelogFetcher: () async => feed,
-        channelStore: UpdateChannelStore(credentialStore: credentialStore),
       ),
     );
     await tester.pumpAndSettle();
@@ -184,7 +163,7 @@ void main() {
   });
 
   testWidgets('未チェックで閉じると記録されず、次回も表示される', (tester) async {
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     await tester.tap(find.text('あとで'));
     await tester.pumpAndSettle();
@@ -196,13 +175,13 @@ void main() {
     // 次回起動相当: ガードを戻して再マウントする。
     UpdateCheckHost.resetCheckedForTest();
     await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsOneWidget);
   });
 
   testWidgets('チェックして背景タップで閉じると記録される', (tester) async {
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
@@ -215,7 +194,7 @@ void main() {
   });
 
   testWidgets('チェックして戻るボタンで閉じても記録される', (tester) async {
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     await tester.tap(find.text('このバージョンでは二度と表示しない'));
     await tester.pumpAndSettle();
@@ -229,7 +208,7 @@ void main() {
 
   testWidgets('取得失敗では通知ポップアップが出ない', (tester) async {
     await tester.pumpWidget(
-      _harness(fetcher: (_, _) async => throw Exception('offline')),
+      _harness(fetcher: (_) async => throw Exception('offline')),
     );
     await tester.pumpAndSettle();
     expect(find.text('新しいバージョンがあります'), findsNothing);
@@ -239,7 +218,7 @@ void main() {
   testWidgets('最新版でなければポップアップが出ない', (tester) async {
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) async => const LatestVersion(
+        fetcher: (_) async => const LatestVersion(
           version: '0.1.38',
           buildNumber: 38,
           commitTitle: '',
@@ -252,7 +231,7 @@ void main() {
 
   testWidgets('更新後の初回起動で報告が出て、通知より先に表示される', (tester) async {
     SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => _latest39));
+    await tester.pumpWidget(_harness(fetcher: (_) async => _latest39));
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
     expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
@@ -289,10 +268,7 @@ void main() {
       ],
     );
     await tester.pumpWidget(
-      _harness(
-        fetcher: (_, _) async => null,
-        changelogFetcher: () async => feed,
-      ),
+      _harness(fetcher: (_) async => null, changelogFetcher: () async => feed),
     );
     await tester.pumpAndSettle();
 
@@ -312,7 +288,7 @@ void main() {
   testWidgets('オフラインでも更新報告だけは表示される', (tester) async {
     SharedPreferences.setMockInitialValues({lastSeenBuildKey: 37});
     await tester.pumpWidget(
-      _harness(fetcher: (_, _) async => throw Exception('offline')),
+      _harness(fetcher: (_) async => throw Exception('offline')),
     );
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
@@ -330,7 +306,7 @@ void main() {
       buildNumber: 37,
       commitTitle: '',
     );
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable37));
+    await tester.pumpWidget(_harness(fetcher: (_) async => stable37));
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
     expect(
@@ -353,7 +329,7 @@ void main() {
       buildNumber: 38,
       commitTitle: '',
     );
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => stable38));
+    await tester.pumpWidget(_harness(fetcher: (_) async => stable38));
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
     expect(find.text('バージョン 0.1.38 (beta) にアップデートしました。'), findsOneWidget);
@@ -368,7 +344,7 @@ void main() {
     final gate = Completer<LatestVersion?>();
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) => gate.future,
+        fetcher: (_) => gate.future,
         homeChild: const VersionLine(showBuild: true),
       ),
     );
@@ -392,7 +368,7 @@ void main() {
     final gate = Completer<LatestVersion?>();
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) => gate.future,
+        fetcher: (_) => gate.future,
         homeChild: const VersionLine(showBuild: true),
       ),
     );
@@ -417,7 +393,7 @@ void main() {
       stableBuildKey: 37,
     });
     await tester.pumpWidget(
-      _harness(fetcher: (_, _) async => throw Exception('offline')),
+      _harness(fetcher: (_) async => throw Exception('offline')),
     );
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsOneWidget);
@@ -426,7 +402,7 @@ void main() {
   });
 
   testWidgets('初回インストールでは更新報告が出ない', (tester) async {
-    await tester.pumpWidget(_harness(fetcher: (_, _) async => null));
+    await tester.pumpWidget(_harness(fetcher: (_) async => null));
     await tester.pumpAndSettle();
     expect(find.text('アップデートしました'), findsNothing);
     final prefs = await SharedPreferences.getInstance();
@@ -475,7 +451,7 @@ void main() {
 
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) async => latest,
+        fetcher: (_) async => latest,
         changelogFetcher: () async => feed,
       ),
     );
@@ -495,7 +471,7 @@ void main() {
   testWidgets('changelog 取得失敗時は commitTitle を表示する', (tester) async {
     await tester.pumpWidget(
       _harness(
-        fetcher: (_, _) async => _latest39,
+        fetcher: (_) async => _latest39,
         changelogFetcher: () async => throw Exception('network error'),
       ),
     );

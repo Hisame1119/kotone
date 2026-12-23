@@ -132,7 +132,6 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'it:accountTitle': 'Account はイタリア語でも同じ綴りの定訳',
   'it:settingsCatFeedback': 'Feedback はイタリア語でも同じ綴りの定訳',
   'it:settingsUpdateStandard': 'Standard はイタリア語でも同じ綴りの定訳',
-  'it:settingsUpdatePassword': 'Password はイタリア語でも同じ綴りの定訳',
   'it:versionBuildLineText': 'Build はイタリア語でも同じ綴りの定訳',
   'it:homeMoodRelax': 'Relax はイタリア語でも同じ綴りのムード名',
   'it:librarySortAZ': '並び替えの範囲表記 A–Z はイタリア語でも同じ表記',

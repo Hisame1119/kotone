@@ -9,20 +9,14 @@ import 'package:ytm_lyrics_ios/features/update/data/update_checker.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
 
-class _FakeCredentialStore implements UpdateCredentialStore {
-  UpdateCredential? credential;
+class _FakeLegacyCredentialCleaner implements LegacyCredentialCleaner {
+  int clearCount = 0;
+  bool fail = false;
 
   @override
-  Future<UpdateCredential?> load() async => credential;
-
-  @override
-  Future<void> save(UpdateCredential value) async {
-    credential = value;
-  }
-
-  @override
-  Future<void> clear() async {
-    credential = null;
+  Future<void> clearLegacyCredential() async {
+    clearCount++;
+    if (fail) throw Exception('cleanup failed');
   }
 }
 
@@ -57,23 +51,22 @@ class _CapturingAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
-const _credential = UpdateCredential(username: 'user', password: 'pass');
 const _latest50 = LatestVersion(
   version: '0.2.0',
   buildNumber: 50,
   commitTitle: 'feat: something',
 );
 
-UpdateChannelStore _storeWithCredential() {
-  final credentialStore = _FakeCredentialStore()..credential = _credential;
-  return UpdateChannelStore(credentialStore: credentialStore);
-}
+UpdateChannelStore _store() =>
+    UpdateChannelStore(legacyCredentialCleaner: _FakeLegacyCredentialCleaner());
 
 void main() {
   group('UpdateChannelStore', () {
     test('初期値は通常で、選択を保存・読み戻しできる', () async {
       SharedPreferences.setMockInitialValues({});
-      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
+      final store = UpdateChannelStore(
+        legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
+      );
       expect(await store.loadChannel(), UpdateChannel.standard);
       await store.saveChannel(UpdateChannel.early);
       expect(await store.loadChannel(), UpdateChannel.early);
@@ -81,61 +74,41 @@ void main() {
 
     test('不正な保存値は通常として扱う', () async {
       SharedPreferences.setMockInitialValues({updateChannelKey: 'unknown'});
-      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
+      final store = UpdateChannelStore(
+        legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
+      );
       expect(await store.loadChannel(), UpdateChannel.standard);
     });
 
-    test('認証情報を保存・読み戻し・削除できる', () async {
+    test('旧版の認証情報の後始末を委譲し、失敗しても投げない', () async {
       SharedPreferences.setMockInitialValues({});
-      final store = UpdateChannelStore(credentialStore: _FakeCredentialStore());
-      expect(await store.loadCredential(), isNull);
-      await store.saveCredential(_credential);
-      final loaded = await store.loadCredential();
-      expect(loaded?.username, 'user');
-      expect(loaded?.password, 'pass');
-      await store.clearCredential();
-      expect(await store.loadCredential(), isNull);
-    });
-  });
-
-  group('UpdateCredential', () {
-    test('Basic 認証ヘッダーを作る', () {
-      expect(
-        _credential.authorizationHeader,
-        'Basic ${base64Encode(utf8.encode('user:pass'))}',
-      );
-    });
-
-    test('不正な JSON は null', () {
-      expect(UpdateCredential.tryParse(null), isNull);
-      expect(UpdateCredential.tryParse({'username': 'user'}), isNull);
-      expect(
-        UpdateCredential.tryParse({'username': '', 'password': 'pass'}),
-        isNull,
-      );
+      final cleaner = _FakeLegacyCredentialCleaner();
+      final store = UpdateChannelStore(legacyCredentialCleaner: cleaner);
+      await store.clearLegacyCredential();
+      expect(cleaner.clearCount, 1);
+      cleaner.fail = true;
+      await store.clearLegacyCredential();
+      expect(cleaner.clearCount, 2);
     });
   });
 
   group('UpdateChecker の受け取り方', () {
-    test('早めの取得では認証情報を渡し、通常側の記録では抑制しない', () async {
+    test('早めを選ぶだけで取得し、通常側の記録では抑制しない', () async {
       SharedPreferences.setMockInitialValues({
         updateChannelKey: UpdateChannel.early.name,
         dismissedBuildKey: 99,
       });
       UpdateChannel? seenChannel;
-      UpdateCredential? seenCredential;
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (channel, credential) async {
+        channelStore: _store(),
+        fetcher: (channel) async {
           seenChannel = channel;
-          seenCredential = credential;
           return _latest50;
         },
       );
       final result = await checker.check(currentBuildNumber: 49);
       expect(seenChannel, UpdateChannel.early);
-      expect(seenCredential?.username, 'user');
       expect(result?.buildNumber, 50);
       expect(result?.channel, UpdateChannel.early);
     });
@@ -146,8 +119,8 @@ void main() {
       });
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (_, _) async => _latest50,
+        channelStore: _store(),
+        fetcher: (_) async => _latest50,
       );
       await checker.recordDismissed(50, channel: UpdateChannel.early);
       final prefs = await SharedPreferences.getInstance();
@@ -164,8 +137,8 @@ void main() {
       final seenChannels = <UpdateChannel>[];
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (channel, credential) async {
+        channelStore: _store(),
+        fetcher: (channel) async {
           seenChannels.add(channel);
           if (channel == UpdateChannel.early) {
             final requestOptions = RequestOptions(path: earlyLatestVersionUrl);
@@ -177,7 +150,6 @@ void main() {
               ),
             );
           }
-          expect(credential, isNull);
           return _latest50;
         },
       );
@@ -193,8 +165,8 @@ void main() {
       });
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (channel, _) async {
+        channelStore: _store(),
+        fetcher: (channel) async {
           if (channel == UpdateChannel.early) {
             final requestOptions = RequestOptions(path: earlyLatestVersionUrl);
             throw DioException(
@@ -213,23 +185,39 @@ void main() {
       expect(result?.channel, UpdateChannel.standard);
     });
 
-    test('認証情報がなければ通常の判定へ戻る', () async {
-      SharedPreferences.setMockInitialValues({
-        updateChannelKey: UpdateChannel.early.name,
-      });
+    test('未設定・不正な保存値では早めの取得をしない', () async {
+      for (final initial in <Map<String, Object>>[
+        {},
+        {updateChannelKey: 'unknown'},
+        {updateChannelKey: UpdateChannel.standard.name},
+      ]) {
+        SharedPreferences.setMockInitialValues(initial);
+        final seenChannels = <UpdateChannel>[];
+        final checker = UpdateChecker(
+          dio: Dio(),
+          channelStore: _store(),
+          fetcher: (channel) async {
+            seenChannels.add(channel);
+            return _latest50;
+          },
+        );
+        final result = await checker.check(currentBuildNumber: 49);
+        expect(seenChannels, [UpdateChannel.standard]);
+        expect(result?.channel, UpdateChannel.standard);
+      }
+    });
+
+    test('後始末は受け取り方によらず呼ばれ、失敗しても確認できる', () async {
+      SharedPreferences.setMockInitialValues({});
+      final cleaner = _FakeLegacyCredentialCleaner()..fail = true;
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: UpdateChannelStore(
-          credentialStore: _FakeCredentialStore(),
-        ),
-        fetcher: (channel, credential) async {
-          expect(channel, UpdateChannel.standard);
-          expect(credential, isNull);
-          return _latest50;
-        },
+        channelStore: UpdateChannelStore(legacyCredentialCleaner: cleaner),
+        fetcher: (_) async => _latest50,
       );
       final result = await checker.check(currentBuildNumber: 49);
-      expect(result?.channel, UpdateChannel.standard);
+      expect(cleaner.clearCount, 1);
+      expect(result?.buildNumber, 50);
     });
 
     test('認証以外の取得失敗では通常へ戻さず沈黙する', () async {
@@ -239,8 +227,8 @@ void main() {
       var calls = 0;
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (_, _) async {
+        channelStore: _store(),
+        fetcher: (_) async {
           calls++;
           throw Exception('offline');
         },
@@ -249,23 +237,17 @@ void main() {
       expect(calls, 1);
     });
 
-    test('認証ヘッダーはリクエスト単位で、共有クライアントに残らない', () async {
+    test('早めの取得に認証ヘッダーは付かない', () async {
       SharedPreferences.setMockInitialValues({
         updateChannelKey: UpdateChannel.early.name,
       });
       final adapter = _CapturingAdapter();
       final dio = Dio()..httpClientAdapter = adapter;
-      final checker = UpdateChecker(
-        dio: dio,
-        channelStore: _storeWithCredential(),
-      );
+      final checker = UpdateChecker(dio: dio, channelStore: _store());
       final result = await checker.check(currentBuildNumber: 49);
       expect(result?.buildNumber, 50);
       expect(adapter.options?.uri.toString(), earlyLatestVersionUrl);
-      expect(
-        adapter.options?.headers['Authorization'],
-        _credential.authorizationHeader,
-      );
+      expect(adapter.options?.headers.containsKey('Authorization'), isFalse);
       expect(dio.options.headers.containsKey('Authorization'), isFalse);
     });
   });
@@ -278,7 +260,9 @@ void main() {
       );
     final checker = UpdateChecker(
       dio: dio,
-      channelStore: UpdateChannelStore(credentialStore: _FakeCredentialStore()),
+      channelStore: UpdateChannelStore(
+        legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
+      ),
     );
     final latest = await checker.check(currentBuildNumber: 40);
     expect(latest?.buildNumber, 50);
@@ -292,8 +276,8 @@ void main() {
       });
       final checker = UpdateChecker(
         dio: Dio(),
-        channelStore: _storeWithCredential(),
-        fetcher: (_, _) async => null,
+        channelStore: _store(),
+        fetcher: (_) async => null,
       );
       expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
@@ -306,9 +290,9 @@ void main() {
       final checker = UpdateChecker(
         dio: Dio(),
         channelStore: UpdateChannelStore(
-          credentialStore: _FakeCredentialStore(),
+          legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
         ),
-        fetcher: (_, _) async => null,
+        fetcher: (_) async => null,
       );
       expect(await checker.consumeUpdateReport(currentBuildNumber: 15), isTrue);
       expect(
@@ -322,9 +306,9 @@ void main() {
       final checker = UpdateChecker(
         dio: Dio(),
         channelStore: UpdateChannelStore(
-          credentialStore: _FakeCredentialStore(),
+          legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
         ),
-        fetcher: (_, _) async => null,
+        fetcher: (_) async => null,
       );
       expect(
         await checker.consumeUpdateReport(currentBuildNumber: 20),
@@ -343,9 +327,9 @@ void main() {
       final checker = UpdateChecker(
         dio: Dio(),
         channelStore: UpdateChannelStore(
-          credentialStore: _FakeCredentialStore(),
+          legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
         ),
-        fetcher: (_, _) async => null,
+        fetcher: (_) async => null,
       );
       // 端末は既に 20 なので、誤って更新報告しない
       expect(
@@ -359,9 +343,9 @@ void main() {
       final checker = UpdateChecker(
         dio: Dio(),
         channelStore: UpdateChannelStore(
-          credentialStore: _FakeCredentialStore(),
+          legacyCredentialCleaner: _FakeLegacyCredentialCleaner(),
         ),
-        fetcher: (_, _) async => null,
+        fetcher: (_) async => null,
       );
       expect(await checker.consumeUpdateReport(currentBuildNumber: 21), isTrue);
       final prefs = await SharedPreferences.getInstance();
