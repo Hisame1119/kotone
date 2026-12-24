@@ -815,6 +815,13 @@ class LyricsSettingsPage extends ConsumerWidget {
                 ],
               ),
             ),
+            SettingsSwitchTile(
+              key: const Key('settings_lyrics_text_effects_switch'),
+              title: l10n.settingsLyricsTextEffectsTitle,
+              subtitle: l10n.settingsLyricsTextEffectsSubtitle,
+              value: settings.textEffects,
+              onChanged: (value) => unawaited(notifier.setTextEffects(value)),
+            ),
           ],
         ),
         SettingsGroup(

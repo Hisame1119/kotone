@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "ऑटो रोमनकरण और लिप्यंतरण",
   "settingsLyricsAutoTranslitSubtitle": "जापानी काना पठन और उच्चारण गाइड अपने-आप बनते हैं।",
   "settingsLyricsAppearanceSection": "बोल की दिखावट",
+  "settingsLyricsTextEffectsTitle": "बोल का उछाल और चमक",
+  "settingsLyricsTextEffectsSubtitle": "गाए जा रहे शब्द थोड़ा ऊपर उठते और चमकते हैं। बैटरी बचत मोड में चमक नहीं दिखती।",
   "settingsLyricsFontSize": "फ़ॉन्ट का आकार",
   "settingsLyricsFontWeight": "फ़ॉन्ट की मोटाई",
   "settingsLyricsSubtextSize": "अनुवाद और रोमनकरण का आकार",

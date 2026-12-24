@@ -1142,6 +1142,7 @@ class _LyricsPlaygroundScreenState extends ConsumerState<LyricsPlaygroundScreen>
       showTranslation: settings.showTranslation,
       showTransliteration: settings.showTransliteration,
       lowPowerMode: settings.lowPowerMode,
+      textEffects: settings.textEffects,
       onSeekToMs: _seekToMs,
       onRetryFetch: _liveDocument != null
           ? () => _fetchLiveLyrics(

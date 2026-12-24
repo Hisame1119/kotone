@@ -329,6 +329,7 @@ void main() {
         layoutCache: cache,
         isActiveLine: false,
         effectivePositionMs: 0,
+        enableLift: true,
       ).paint(idleSpy, Size(420, cache.totalHeight));
       idleRecorder.endRecording().dispose();
       expect(idleSpy.paragraphOffsets, hasLength(1));
@@ -341,6 +342,7 @@ void main() {
         layoutCache: cache,
         isActiveLine: true,
         effectivePositionMs: 1500,
+        enableLift: true,
       ).paint(midSpy, Size(420, cache.totalHeight));
       midRecorder.endRecording().dispose();
       expect(midSpy.paragraphOffsets, hasLength(2));
@@ -354,11 +356,64 @@ void main() {
         layoutCache: cache,
         isActiveLine: true,
         effectivePositionMs: 2080,
+        enableLift: true,
       ).paint(settleSpy, Size(420, cache.totalHeight));
       settleRecorder.endRecording().dispose();
       expect(settleSpy.paragraphOffsets, hasLength(1));
       expect(settleSpy.paragraphOffsets.first.dy, lessThan(idleOffset.dy));
 
+      cache.dispose();
+    });
+
+    test('without lift, main, background and reading syllables stay in place '
+        'while the highlight still sweeps', () {
+      const span = LyricsSpan(text: 'Alpha', startMs: 1000, endMs: 2000);
+      const line = LyricsLine(
+        index: 0,
+        startMs: 1000,
+        endMs: 2000,
+        text: 'Alpha',
+        spans: [span],
+        backgroundVocals: [span],
+        transliteration: 'Alpha',
+        transliterationSpans: [span],
+      );
+      final cache = LyricsLineLayoutCache(
+        line: line,
+        maxWidth: 420,
+        fontSize: 32,
+        textAlign: TextAlign.left,
+        showTranslation: false,
+        showTransliteration: true,
+        baseAlpha: 0.32,
+        enableGlow: false,
+      );
+
+      List<Offset> paint(int ms, {required bool active, bool lift = false}) {
+        final recorder = ui.PictureRecorder();
+        final spy = _SpyCanvas(Canvas(recorder));
+        LyricsLinePainter(
+          layoutCache: cache,
+          isActiveLine: active,
+          effectivePositionMs: ms,
+          enableLift: lift,
+        ).paint(spy, Size(420, cache.totalHeight));
+        recorder.endRecording().dispose();
+        return spy.paragraphOffsets;
+      }
+
+      final idle = paint(0, active: false);
+      expect(idle, hasLength(3));
+      // Dim and lit layers are both drawn mid-sweep, at the idle position.
+      expect(paint(1500, active: true), [
+        for (final o in idle) ...[o, o],
+      ]);
+      expect(paint(2080, active: true), idle);
+      // The same three tracks do move once the effect is on.
+      final lifted = paint(2080, active: true, lift: true);
+      for (var i = 0; i < idle.length; i++) {
+        expect(lifted[i].dy, lessThan(idle[i].dy));
+      }
       cache.dispose();
     });
 

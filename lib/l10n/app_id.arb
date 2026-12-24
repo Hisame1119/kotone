@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Romanisasi & transliterasi otomatis",
   "settingsLyricsAutoTranslitSubtitle": "Membuat bacaan kana bahasa Jepang dan panduan pengucapan secara otomatis.",
   "settingsLyricsAppearanceSection": "Tampilan lirik",
+  "settingsLyricsTextEffectsTitle": "Efek naik dan cahaya pada lirik",
+  "settingsLyricsTextEffectsSubtitle": "Kata yang sedang dinyanyikan sedikit terangkat dan bercahaya. Tanpa cahaya dalam mode hemat baterai.",
   "settingsLyricsFontSize": "Ukuran font",
   "settingsLyricsFontWeight": "Ketebalan font",
   "settingsLyricsSubtextSize": "Ukuran terjemahan & romanisasi",
