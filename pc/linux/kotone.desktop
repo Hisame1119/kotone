@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=YT Music
+Name=Kotone
 GenericName=Music Player
 Comment=Native YouTube Music client
-Exec=ytm-rs %u
-Icon=ytm-rs
+Exec=kotone %u
+Icon=kotone
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=youtube;music;player;
-StartupWMClass=ytm-rs
-MimeType=x-scheme-handler/ytm-rs;
+StartupWMClass=kotone
+MimeType=x-scheme-handler/kotone;
