@@ -74,6 +74,24 @@ void main() {
       expect(t.castState.notice, isNull);
     });
 
+    castTest('a cancelled attempt ends at once and does not block the next', (
+      t,
+    ) async {
+      t.tv.answers = false;
+      await t.cast.startSearch();
+      var ended = false;
+      unawaited(t.cast.connect(tvA).then((_) => ended = true));
+      await t.wait();
+      expect(ended, isFalse);
+      await t.cast.disconnect();
+      await t.wait(const Duration(milliseconds: 100));
+      expect(ended, isTrue);
+      t.tv.answers = true;
+      await t.connect(tvB);
+      expect(t.target, PlaybackTarget.cast);
+      expect(t.castState.device, tvB);
+    });
+
     castTest('a device without Cast support is reported', (t) async {
       t.tv.canCast = false;
       await t.cast.startSearch();
@@ -184,13 +202,20 @@ void main() {
       expect(list, isNotEmpty);
       final before = [...t.tv.upcoming];
       t.player.clearUpcomingQueue();
-      t.player.addToQueue(c);
+      t.player
+        ..addToQueue(c)
+        ..addToQueue(song('d'));
+      final loads = t.tv.sent('load').length;
       // The TV still had the old list when the song ended.
       t.tv.upcoming = before;
       t.tv.finishSong();
       await t.wait();
+      // One step from the last song, loaded once: neither 'b' nor a skip to 'd'.
       expect(t.state.currentTrack?.videoId, 'c');
       expect(t.tv.videoId, 'c');
+      expect(t.tv.sent('load').length, loads + 1);
+      expect(t.api.history, isNot(contains('b')));
+      expect(t.tv.upcomingIds, ['d']);
     });
 
     castTest('repeat one repeats on the TV and is recorded each time', (

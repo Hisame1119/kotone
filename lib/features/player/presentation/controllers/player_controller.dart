@@ -678,7 +678,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (index < 0) {
       final at = state.autoplayTracks.indexWhere(matches);
       if (at < 0) {
-        // 渡した直後にキューから外された曲。いまのキューの次へ進み直す。
+        // 渡した直後にキューから外された曲（この読み込みで渡した項目だけが
+        // ここへ来る）。TV がそのまま流すと表示と食い違うため、いまの曲を
+        // 基準に、キューの次へ 1 曲だけ進み直す。
         unawaited(skipToNext(fromCompletion: true));
         return;
       }

@@ -197,6 +197,8 @@ class CastController extends Notifier<CastState> {
   /// Leaves the TV. The phone stays paused at the same position.
   Future<void> disconnect() async {
     if (!_ready || _target.isPhone) return;
+    // Let a pending attempt end now instead of at its timeout.
+    _finishConnecting(false);
     _connecting = null;
     _helloTimer?.cancel();
     _lostTimer?.cancel();
