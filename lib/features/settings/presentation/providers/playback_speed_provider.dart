@@ -27,6 +27,11 @@ class PlaybackSpeedNotifier extends Notifier<double> {
     } catch (_) {
       // バックエンド未初期化・非対応環境でもアプリを落とさない。
     }
+    try {
+      await ref.read(videoBackendProvider).setSpeed(snapped);
+    } catch (_) {
+      // Video backend may be uninitialized or unsupported on this platform.
+    }
   }
 
   Future<void> reset() => setSpeed(defaultSpeed);

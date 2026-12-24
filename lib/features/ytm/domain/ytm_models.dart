@@ -44,6 +44,44 @@ enum YtmItemType {
   }
 }
 
+/// Raw `musicVideoType` reported by InnerTube watch endpoints.
+enum YtmMusicVideoType {
+  atv,
+  omv,
+  ugc,
+  officialSourceMusic,
+  podcastEpisode,
+  unknown;
+
+  /// Parses an InnerTube `musicVideoType` wire string.
+  static YtmMusicVideoType? fromRaw(String? raw) {
+    final value = raw?.trim();
+    if (value == null || value.isEmpty) return null;
+    return switch (value) {
+      'MUSIC_VIDEO_TYPE_ATV' => atv,
+      'MUSIC_VIDEO_TYPE_OMV' => omv,
+      'MUSIC_VIDEO_TYPE_UGC' => ugc,
+      'MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC' => officialSourceMusic,
+      'MUSIC_VIDEO_TYPE_PODCAST_EPISODE' => podcastEpisode,
+      _ => unknown,
+    };
+  }
+
+  /// Parses either a serialized enum name or an InnerTube wire string.
+  static YtmMusicVideoType? tryParse(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    for (final value in values) {
+      if (value.name == trimmed) return value;
+    }
+    if (trimmed.startsWith('MUSIC_VIDEO_TYPE_')) {
+      return fromRaw(trimmed);
+    }
+    return null;
+  }
+}
+
 /// 曲やアーティストから自動生成されるミックス（ラジオ）の playlistId を返す。
 ///
 /// `RDAMVM<videoId>` のようなミックスは browse で中身を取得できない（常に空）ため、
@@ -197,6 +235,7 @@ class YtmTrack {
     this.playlistId,
     this.subtitle,
     this._itemType,
+    this.musicVideoType,
     this.artists = const [],
     this.albumBrowseId,
     this.itemCount,
@@ -220,6 +259,7 @@ class YtmTrack {
     }
     return YtmTrack(
       itemType: YtmItemType.tryParse(json['itemType']),
+      musicVideoType: YtmMusicVideoType.tryParse(json['musicVideoType']),
       artists: [
         if (rawArtists is List)
           for (final raw in rawArtists) ?YtmArtistRef.tryFromJson(raw),
@@ -250,6 +290,9 @@ class YtmTrack {
   final String? playlistId;
   final String? subtitle;
   final YtmItemType? _itemType;
+
+  /// Raw `musicVideoType` from InnerTube (null for collections or legacy data).
+  final YtmMusicVideoType? musicVideoType;
 
   /// 曲のアーティスト（複数可）。ID が無い旧データでは空。
   final List<YtmArtistRef> artists;
@@ -284,6 +327,19 @@ class YtmTrack {
 
   /// ステーションか。
   bool get isStation => liveKind == YtmLiveKind.station;
+
+  /// Whether this track is an official music video (`MUSIC_VIDEO_TYPE_OMV`).
+  bool get isOfficialMusicVideo => musicVideoType == YtmMusicVideoType.omv;
+
+  /// Whether this track represents an audio song (`ATV` or legacy `song`).
+  bool get isSongTrack =>
+      musicVideoType == YtmMusicVideoType.atv ||
+      (musicVideoType == null && itemType == YtmItemType.song);
+
+  /// Whether this track represents a video item (any non-`ATV` video type).
+  bool get isVideoTrack =>
+      (musicVideoType != null && musicVideoType != YtmMusicVideoType.atv) ||
+      (musicVideoType == null && itemType == YtmItemType.video);
 
   /// サーバー同期ピン留め用のトークンを持つか。
   bool get hasPinFeedbackTokens =>
@@ -359,6 +415,7 @@ class YtmTrack {
       if (playlistId != null) 'playlistId': playlistId,
       if (subtitle != null) 'subtitle': subtitle,
       if (_itemType != null) 'itemType': _itemType.name,
+      if (musicVideoType != null) 'musicVideoType': musicVideoType!.name,
       if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
       if (albumBrowseId != null) 'albumBrowseId': albumBrowseId,
       if (itemCount != null) 'itemCount': itemCount,
@@ -379,6 +436,7 @@ class YtmTrack {
     String? playlistId,
     String? subtitle,
     YtmItemType? itemType,
+    YtmMusicVideoType? musicVideoType,
     List<YtmArtistRef>? artists,
     String? albumBrowseId,
     String? itemCount,
@@ -392,6 +450,7 @@ class YtmTrack {
     return YtmTrack(
       liveKind: liveKind ?? this.liveKind,
       itemType: itemType ?? _itemType,
+      musicVideoType: musicVideoType ?? this.musicVideoType,
       artists: artists ?? this.artists,
       albumBrowseId: albumBrowseId ?? this.albumBrowseId,
       itemCount: itemCount ?? this.itemCount,
@@ -429,6 +488,7 @@ class YtmTrack {
           playlistId == other.playlistId &&
           subtitle == other.subtitle &&
           _itemType == other._itemType &&
+          musicVideoType == other.musicVideoType &&
           albumBrowseId == other.albumBrowseId &&
           itemCount == other.itemCount &&
           isExplicit == other.isExplicit &&
@@ -447,6 +507,7 @@ class YtmTrack {
     playlistId,
     subtitle,
     _itemType,
+    musicVideoType,
     albumBrowseId,
     itemCount,
     isExplicit,
@@ -622,6 +683,32 @@ class YtmShelf {
       Object.hash(title, browseId, browseParams, Object.hashAll(items));
 }
 
+/// Official song/video counterpart entry parsed from a `next` response wrapper.
+class YtmCounterpartPair {
+  const YtmCounterpartPair({
+    required this.primaryVideoId,
+    required this.counterpart,
+    this.rawOffsetMs = 0,
+  });
+
+  final String primaryVideoId;
+  final YtmTrack counterpart;
+
+  /// `counterpartVideoStartTimeMilliseconds - primaryVideoStartTimeMilliseconds`.
+  final int rawOffsetMs;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YtmCounterpartPair &&
+          primaryVideoId == other.primaryVideoId &&
+          counterpart == other.counterpart &&
+          rawOffsetMs == other.rawOffsetMs;
+
+  @override
+  int get hashCode => Object.hash(primaryVideoId, counterpart, rawOffsetMs);
+}
+
 /// `next` エンドポイントから得られるキューと周辺タブ参照。
 class YtmWatchNextResult {
   const YtmWatchNextResult({
@@ -629,12 +716,20 @@ class YtmWatchNextResult {
     this.lyricsBrowseId,
     this.relatedBrowseId,
     this.playlistId,
+    this.counterpartsByPrimaryId = const {},
+    this.panelPrimaryVideoIds = const {},
+    this.wrappedPrimaryVideoIds = const {},
+    this.panelHasCounterpartSupport = false,
   });
 
   final List<YtmTrack> queue;
   final String? lyricsBrowseId;
   final String? relatedBrowseId;
   final String? playlistId;
+  final Map<String, YtmCounterpartPair> counterpartsByPrimaryId;
+  final Set<String> panelPrimaryVideoIds;
+  final Set<String> wrappedPrimaryVideoIds;
+  final bool panelHasCounterpartSupport;
 }
 
 /// `player` エンドポイントから解決された直接再生可能ストリーム。
@@ -651,6 +746,9 @@ class YtmStreamInfo {
     this.expiresAt,
     this.isHls = false,
     this.isLive = false,
+    this.hasVideo = false,
+    this.videoWidth,
+    this.videoHeight,
     this.headers = const {},
   });
 
@@ -667,6 +765,15 @@ class YtmStreamInfo {
 
   /// 配信中のライブ（`videoDetails.isLive`）か。長さを持たない。
   final bool isLive;
+
+  /// Whether this stream carries a verified video track.
+  final bool hasVideo;
+
+  /// Video width in pixels when known.
+  final int? videoWidth;
+
+  /// Video height in pixels when known.
+  final int? videoHeight;
   final Map<String, String> headers;
 
   int get effectiveDurationMs => (durationMs != null && durationMs! > 0)

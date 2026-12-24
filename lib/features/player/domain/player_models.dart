@@ -1,5 +1,6 @@
 import '../../../core/app_message.dart';
 import '../../lyrics/data/providers/lyrics_repository.dart';
+import '../../ytm/domain/video_pairing_models.dart';
 import '../../ytm/domain/ytm_models.dart';
 
 /// リピート再生モード。
@@ -75,6 +76,12 @@ class PlayerQueueState {
     this.sleepTimerEndsAt,
     this.sleepTimerAtTrackEnd = false,
     this.resumeCandidateDismissed = false,
+    this.activeMediaMode = PlayerMediaMode.song,
+    this.userPreferredVideoMode,
+    this.currentPairing,
+    this.isResolvingPairing = false,
+    this.isUsingVideoBackend = false,
+    this.isVideoSurfaceVisible = false,
   });
 
   final List<YtmTrack> queue;
@@ -116,12 +123,43 @@ class PlayerQueueState {
   /// 次に曲を再生するまでミニプレイヤーの候補として出さない。
   final bool resumeCandidateDismissed;
 
+  /// Logical media presentation mode for the current track.
+  final PlayerMediaMode activeMediaMode;
+
+  /// Session-scoped user preference (`true` = video, `false` = song, `null` = default).
+  final bool? userPreferredVideoMode;
+
+  /// Resolved song/video pairing for the current track.
+  final YtmTrackPairing? currentPairing;
+
+  /// Whether song/video pairing is currently being resolved.
+  final bool isResolvingPairing;
+
+  /// Whether [VideoPlaybackBackend] is currently driving playback.
+  final bool isUsingVideoBackend;
+
+  /// Whether a UI video surface is currently visible and eligible for video playback.
+  final bool isVideoSurfaceVisible;
+
   bool get hasSleepTimer => sleepTimerEndsAt != null || sleepTimerAtTrackEnd;
 
   YtmTrack? get currentTrack =>
       (currentIndex >= 0 && currentIndex < queue.length)
       ? queue[currentIndex]
       : null;
+
+  /// Canonical track identity (`ATV` song when paired, otherwise [currentTrack]).
+  YtmTrack? get canonicalCurrentTrack =>
+      currentPairing?.canonicalTrack ?? currentTrack;
+
+  /// Whether the current track can switch between song/thumbnail and video mode.
+  bool get canSwitchToVideo => currentPairing?.canSwitchToVideo ?? false;
+
+  /// Lyrics offset adjustment applied while playing a paired music video.
+  int get activeVideoLyricsOffsetMs =>
+      (isUsingVideoBackend && currentPairing != null)
+      ? currentPairing!.lyricsOffsetAdjustmentMs(PlayerMediaMode.video)
+      : 0;
 
   bool get isPlaying => status == PlayerPlaybackStatus.playing;
 
@@ -144,6 +182,10 @@ class PlayerQueueState {
       currentTrack != null || resumeCandidate != null;
 
   bool get isCurrentLiked {
+    final canonical = canonicalCurrentTrack;
+    if (canonical != null && likedVideoIds.contains(canonical.videoId)) {
+      return true;
+    }
     final track = currentTrack;
     return track != null && likedVideoIds.contains(track.videoId);
   }
@@ -183,6 +225,14 @@ class PlayerQueueState {
     bool clearSleepTimerEndsAt = false,
     bool? sleepTimerAtTrackEnd,
     bool? resumeCandidateDismissed,
+    PlayerMediaMode? activeMediaMode,
+    bool? userPreferredVideoMode,
+    bool clearUserPreferredVideoMode = false,
+    YtmTrackPairing? currentPairing,
+    bool clearCurrentPairing = false,
+    bool? isResolvingPairing,
+    bool? isUsingVideoBackend,
+    bool? isVideoSurfaceVisible,
   }) {
     return PlayerQueueState(
       queue: queue ?? this.queue,
@@ -215,6 +265,17 @@ class PlayerQueueState {
       sleepTimerAtTrackEnd: sleepTimerAtTrackEnd ?? this.sleepTimerAtTrackEnd,
       resumeCandidateDismissed:
           resumeCandidateDismissed ?? this.resumeCandidateDismissed,
+      activeMediaMode: activeMediaMode ?? this.activeMediaMode,
+      userPreferredVideoMode: clearUserPreferredVideoMode
+          ? null
+          : (userPreferredVideoMode ?? this.userPreferredVideoMode),
+      currentPairing: clearCurrentPairing
+          ? null
+          : (currentPairing ?? this.currentPairing),
+      isResolvingPairing: isResolvingPairing ?? this.isResolvingPairing,
+      isUsingVideoBackend: isUsingVideoBackend ?? this.isUsingVideoBackend,
+      isVideoSurfaceVisible:
+          isVideoSurfaceVisible ?? this.isVideoSurfaceVisible,
     );
   }
 }

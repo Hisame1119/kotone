@@ -1,0 +1,753 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/data/video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/video_surface_view.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+
+class _FakeVideoYtmClient
+    implements YtmApiClient, YtmPairingApi, YtmVideoStreamApi {
+  final Map<String, YtmTrackPairing> pairings = {};
+  final Map<String, Completer<YtmTrackPairing>> pairingCompleters = {};
+  final Map<String, YtmStreamInfo?> videoStreams = {};
+  final List<String> resolvedVideoIds = [];
+  final List<String> likedApiCalls = [];
+  final List<String> historyStarts = [];
+  final List<({double start, double end})> watchTimeReports = [];
+  bool failVideoResolution = false;
+
+  @override
+  Future<YtmTrackPairing> resolveTrackPairing(
+    YtmTrack track, {
+    YtmWatchNextResult? watchNext,
+    bool hideExplicit = false,
+    CancelToken? cancelToken,
+  }) async {
+    final gate = pairingCompleters[track.videoId];
+    if (gate != null) {
+      return gate.future;
+    }
+    return pairings[track.videoId] ??
+        (track.isVideoTrack
+            ? YtmTrackPairing.videoOnly(track)
+            : YtmTrackPairing.songOnly(track));
+  }
+
+  @override
+  void clearPairingCache() {}
+
+  @override
+  Future<YtmStreamInfo?> resolveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    resolvedVideoIds.add(videoId);
+    if (failVideoResolution) return null;
+    if (videoStreams.containsKey(videoId)) return videoStreams[videoId];
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://video.example/$videoId.m3u8',
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: 1500000,
+      durationSeconds: 200,
+      durationMs: 200000,
+      isHls: true,
+      hasVideo: true,
+      videoWidth: 1280,
+      videoHeight: 720,
+    );
+  }
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+    YtmTrack? track,
+    bool allowPremium = true,
+  }) async {
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://audio.example/$videoId.m4a',
+      mimeType: 'audio/mp4',
+      bitrate: 128000,
+      durationSeconds: 180,
+      durationMs: 180000,
+    );
+  }
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async => const YtmWatchNextResult(queue: []);
+
+  @override
+  Future<YtmPlaybackHistorySession?> startPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    historyStarts.add(videoId);
+    return YtmPlaybackHistorySession(
+      cpn: 'cpn_$videoId',
+      credentials: YtmAuthCredentials(
+        rawCookie: 'SAPISID=s',
+        sapisid: 's',
+        savedAt: DateTime.utc(2026, 12, 24),
+      ),
+      watchtimeUrl: 'https://music.youtube.com/api/stats/watchtime',
+    );
+  }
+
+  @override
+  Future<bool> reportPlaybackWatchTime(
+    YtmPlaybackHistorySession session, {
+    required double startSeconds,
+    required double endSeconds,
+  }) async {
+    watchTimeReports.add((start: startSeconds, end: endSeconds));
+    return true;
+  }
+
+  @override
+  Future<void> setTrackLikeStatus(
+    String videoId, {
+    required bool liked,
+    CancelToken? cancelToken,
+  }) async {
+    likedApiCalls.add('$videoId:$liked');
+  }
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmShelf>> fetchExplore({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>> search(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<List<YtmShelf>> fetchRelated(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<List<YtmTrack>> fetchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Stream<List<YtmTrack>> watchBrowseTracks(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) => const Stream.empty();
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) => const Stream.empty();
+
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const YtmArtistPage(name: '');
+
+  @override
+  Future<List<YtmArtistHighlight>> fetchArtistHighlights(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<void> setArtistSubscription(
+    String channelId, {
+    required bool subscribed,
+    CancelToken? cancelToken,
+  }) async {}
+
+  @override
+  Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<YtmAccountInfo?> fetchAccountInfo({
+    YtmAuthCredentials? overrideCredentials,
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async => const YtmLibraryPage();
+
+  @override
+  Future<bool> sendFeedback(
+    String feedbackToken, {
+    CancelToken? cancelToken,
+  }) async => true;
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
+}
+
+class _RecordingLyricsProvider implements LyricsProvider {
+  final List<String> queriedVideoIds = [];
+
+  @override
+  LyricsProviderType get type => LyricsProviderType.lrclib;
+
+  @override
+  String get displayName => 'Test LRCLIB';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async {
+    queriedVideoIds.add(query.videoId);
+    return LyricsDocument(
+      videoId: query.videoId,
+      title: query.title,
+      artist: query.artist,
+      syncLevel: LyricsSyncLevel.line,
+      lines: [
+        LyricsLine(
+          index: 0,
+          startMs: 1000,
+          endMs: 4000,
+          text: 'Lyrics for ${query.videoId}',
+          spans: const [],
+        ),
+      ],
+      source: LyricsProviderType.lrclib,
+    );
+  }
+}
+
+class _SignedInAuthNotifier extends AuthController {
+  @override
+  YtmAuthState build() => YtmAuthState(
+    credentials: YtmAuthCredentials(
+      rawCookie: 'SAPISID=test',
+      sapisid: 'test',
+      savedAt: DateTime.utc(2026, 12, 24),
+    ),
+    isLoading: false,
+  );
+}
+
+class _AlwaysOnHistoryNotifier extends PlaybackHistoryNotifier {
+  @override
+  bool build() => true;
+
+  @override
+  Future<bool> isEnabledAfterLoad() async => true;
+}
+
+Future<void> _pumpMicrotasks([int count = 6]) async {
+  for (var i = 0; i < count; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const songTrack = YtmTrack(
+    videoId: 'atv_song_01',
+    title: 'Dawn',
+    artist: 'Artist One',
+    durationSeconds: 180,
+    itemType: YtmItemType.song,
+    musicVideoType: YtmMusicVideoType.atv,
+  );
+  const mvTrack = YtmTrack(
+    videoId: 'omv_video_1',
+    title: 'Dawn (Official Music Video)',
+    artist: 'Artist One',
+    durationSeconds: 195,
+    itemType: YtmItemType.video,
+    musicVideoType: YtmMusicVideoType.omv,
+  );
+  const ugcTrack = YtmTrack(
+    videoId: 'ugc_only_01',
+    title: 'Live Clip',
+    artist: 'Creator',
+    durationSeconds: 150,
+    itemType: YtmItemType.video,
+    musicVideoType: YtmMusicVideoType.ugc,
+  );
+  const songTwo = YtmTrack(
+    videoId: 'atv_song_02',
+    title: 'Noon',
+    artist: 'Artist Two',
+    durationSeconds: 190,
+    itemType: YtmItemType.song,
+    musicVideoType: YtmMusicVideoType.atv,
+  );
+  const mvTwo = YtmTrack(
+    videoId: 'omv_video_2',
+    title: 'Noon (Official Video)',
+    artist: 'Artist Two',
+    durationSeconds: 200,
+    itemType: YtmItemType.video,
+    musicVideoType: YtmMusicVideoType.omv,
+  );
+
+  late _FakeVideoYtmClient api;
+  late MockAudioBackend audioBackend;
+  late MockVideoBackend videoBackend;
+  late _RecordingLyricsProvider lyricsProvider;
+  late ProviderContainer container;
+  late bool isOnline;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    api = _FakeVideoYtmClient();
+    audioBackend = MockAudioBackend();
+    videoBackend = MockVideoBackend();
+    lyricsProvider = _RecordingLyricsProvider();
+    isOnline = true;
+
+    api.pairings[songTrack.videoId] = const YtmTrackPairing.paired(
+      songTrack: songTrack,
+      videoTrack: mvTrack,
+      videoOffsetMs: 10000,
+      fromOfficialCounterpart: true,
+    );
+    api.pairings[mvTrack.videoId] = api.pairings[songTrack.videoId]!;
+    api.pairings[songTwo.videoId] = const YtmTrackPairing.paired(
+      songTrack: songTwo,
+      videoTrack: mvTwo,
+      videoOffsetMs: 5000,
+      fromOfficialCounterpart: true,
+    );
+
+    container = ProviderContainer(
+      overrides: [
+        ytmInnerTubeClientProvider.overrideWithValue(api),
+        audioBackendProvider.overrideWithValue(audioBackend),
+        videoBackendProvider.overrideWithValue(videoBackend),
+        offlineMediaStoreProvider.overrideWithValue(
+          InMemoryOfflineMediaStore(),
+        ),
+        onlineCheckerProvider.overrideWithValue(() async => isOnline),
+        authControllerProvider.overrideWith(_SignedInAuthNotifier.new),
+        playbackHistoryProvider.overrideWith(_AlwaysOnHistoryNotifier.new),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: [lyricsProvider]),
+        ),
+      ],
+    );
+  });
+
+  tearDown(() async {
+    container.dispose();
+    await audioBackend.dispose();
+    await videoBackend.dispose();
+  });
+
+  test('paired song <-> video switches position with offset, updates lyrics offset, keeps single active backend, and propagates video events (A6, A7)', () async {
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.setVideoSurfaceVisible(true);
+    await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+    await _pumpMicrotasks();
+
+    var state = container.read(playerControllerProvider);
+    expect(state.currentPairing?.kind, YtmTrackMediaKind.paired);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.isUsingVideoBackend, isFalse);
+    expect(state.activeVideoLyricsOffsetMs, 0);
+
+    audioBackend.simulatePosition(20000);
+    await _pumpMicrotasks();
+
+    // Switch to video: song 20s + 10s intro offset => video 30s.
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+
+    state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.video);
+    expect(state.isUsingVideoBackend, isTrue);
+    expect(state.activeVideoLyricsOffsetMs, -10000);
+    expect(audioBackend.status, PlayerPlaybackStatus.paused);
+    expect(videoBackend.status, PlayerPlaybackStatus.playing);
+    expect(videoBackend.currentPositionMs, 30000);
+
+    // Inactive audio backend events must be ignored while video is active.
+    audioBackend.simulatePosition(99000);
+    await _pumpMicrotasks();
+    expect(container.read(playerPositionNotifierProvider).value, 30000);
+
+    // Active video backend position updates propagate and report watchtime in canonical song coordinates.
+    videoBackend.simulatePosition(45000);
+    await _pumpMicrotasks();
+    expect(container.read(playerPositionNotifierProvider).value, 45000);
+    expect(ctrl.currentPlaybackPositionMs, 45000);
+
+    // Switch back to song: video 45s - 10s offset => song 35s.
+    await ctrl.setMediaMode(PlayerMediaMode.song);
+    await _pumpMicrotasks();
+
+    state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.isUsingVideoBackend, isFalse);
+    expect(state.activeVideoLyricsOffsetMs, 0);
+    expect(videoBackend.status, PlayerPlaybackStatus.idle);
+    expect(audioBackend.status, PlayerPlaybackStatus.playing);
+    expect(audioBackend.currentPositionMs, 35000);
+
+    // Watchtime segment from video playback (30s..45s video => 20s..35s canonical song).
+    expect(
+      api.watchTimeReports.any(
+        (r) => (r.start - 20.0).abs() < 0.2 && (r.end - 35.0).abs() < 0.2,
+      ),
+      isTrue,
+    );
+  });
+
+  test(
+    'video completion advances queue through unified listener (A7)',
+    () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      await ctrl.setVideoSurfaceVisible(true);
+      await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+
+      await ctrl.setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks(12);
+
+      final nextState = container.read(playerControllerProvider);
+      expect(nextState.currentTrack?.videoId, songTwo.videoId);
+      // Global user preference (video) stays active for next paired track.
+      expect(nextState.activeMediaMode, PlayerMediaMode.video);
+      expect(nextState.isUsingVideoBackend, isTrue);
+    },
+  );
+
+  test('video-only track toggles video <-> thumbnail gaplessly without restarting video backend (A6)', () async {
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.setVideoSurfaceVisible(true);
+    await ctrl.playTrack(ugcTrack, queue: const [ugcTrack]);
+    await _pumpMicrotasks();
+
+    var state = container.read(playerControllerProvider);
+    expect(state.currentPairing?.isVideoOnly, isTrue);
+    expect(state.activeMediaMode, PlayerMediaMode.video);
+    expect(state.isUsingVideoBackend, isTrue);
+    final loadsBefore = videoBackend.setSourceCallCount;
+    final stopsBefore = videoBackend.stopCallCount;
+
+    await ctrl.setMediaMode(PlayerMediaMode.song);
+    await _pumpMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.isUsingVideoBackend, isTrue);
+    expect(videoBackend.setSourceCallCount, loadsBefore);
+    expect(videoBackend.stopCallCount, stopsBefore);
+
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+    expect(
+      container.read(playerControllerProvider).activeMediaMode,
+      PlayerMediaMode.video,
+    );
+    expect(videoBackend.setSourceCallCount, loadsBefore);
+  });
+
+  test('MV-started paired track converges lyrics, likes, and history to canonical ATV ID (A6)', () async {
+    final pairingGate = Completer<YtmTrackPairing>();
+    api.pairingCompleters[mvTrack.videoId] = pairingGate;
+
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.playTrack(mvTrack, queue: const [mvTrack]);
+    await _pumpMicrotasks();
+
+    // Initially OMV lyrics fetched; history waits for OMV pairing resolution.
+    expect(lyricsProvider.queriedVideoIds, contains(mvTrack.videoId));
+    expect(api.historyStarts, isEmpty);
+
+    pairingGate.complete(api.pairings[songTrack.videoId]!);
+    await _pumpMicrotasks(10);
+
+    final state = container.read(playerControllerProvider);
+    expect(state.canonicalCurrentTrack?.videoId, songTrack.videoId);
+    // Lyrics reloaded against canonical ATV ID.
+    expect(lyricsProvider.queriedVideoIds.last, songTrack.videoId);
+    // History started once with canonical ATV ID.
+    expect(api.historyStarts, [songTrack.videoId]);
+
+    // Likes target canonical ATV ID even when called with MV track.
+    await ctrl.toggleLike(mvTrack);
+    await _pumpMicrotasks();
+    expect(container.read(playerControllerProvider).isCurrentLiked, isTrue);
+    expect(
+      container.read(playerControllerProvider).likedVideoIds,
+      contains(songTrack.videoId),
+    );
+    expect(api.likedApiCalls, ['${songTrack.videoId}:true']);
+  });
+
+  test('surface hide/show hands off to audio and resumes video, including video selected while hidden (A7)', () async {
+    final ctrl = container.read(playerControllerProvider.notifier);
+    // Surface starts hidden (default false).
+    await ctrl.playTrack(songTrack, queue: const [songTrack]);
+    await _pumpMicrotasks();
+
+    // Request video mode while surface is hidden: stays on audio, preserves logical mode.
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+    var state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.video);
+    expect(state.isUsingVideoBackend, isFalse);
+
+    // Showing surface automatically starts video backend.
+    audioBackend.simulatePosition(15000);
+    await ctrl.setVideoSurfaceVisible(true);
+    await _pumpMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.isUsingVideoBackend, isTrue);
+    expect(videoBackend.currentPositionMs, 25000);
+
+    // Hiding surface stops video and continues on audio at canonical song position.
+    videoBackend.simulatePosition(40000);
+    await ctrl.setVideoSurfaceVisible(false);
+    await _pumpMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.isUsingVideoBackend, isFalse);
+    expect(state.activeMediaMode, PlayerMediaMode.video);
+    expect(videoBackend.status, PlayerPlaybackStatus.idle);
+    expect(audioBackend.currentPositionMs, 30000);
+  });
+
+  test('video resolution failure latches for current track without retry loop, next track still uses preference (A7)', () async {
+    api.failVideoResolution = true;
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.setVideoSurfaceVisible(true);
+    await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+    await _pumpMicrotasks();
+
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+
+    var state = container.read(playerControllerProvider);
+    expect(state.isUsingVideoBackend, isFalse);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.userPreferredVideoMode, isTrue);
+    final attemptsAfterFail = api.resolvedVideoIds.length;
+
+    // Re-toggling surface visibility on same track must not auto-retry loop.
+    await ctrl.setVideoSurfaceVisible(false);
+    await ctrl.setVideoSurfaceVisible(true);
+    await _pumpMicrotasks();
+    expect(api.resolvedVideoIds.length, attemptsAfterFail);
+
+    // Next track succeeds once video resolution recovers.
+    api.failVideoResolution = false;
+    await ctrl.skipToNext();
+    await _pumpMicrotasks(10);
+    state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, songTwo.videoId);
+    expect(state.activeMediaMode, PlayerMediaMode.video);
+    expect(state.isUsingVideoBackend, isTrue);
+  });
+
+  test('track switch clears previous pairing immediately and discards stale pairing results (A7)', () async {
+    final staleGate = Completer<YtmTrackPairing>();
+    api.pairingCompleters[songTrack.videoId] = staleGate;
+
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+    await _pumpMicrotasks();
+
+    // Switch to songTwo before songTrack pairing completes.
+    await ctrl.playTrack(songTwo, queue: const [songTrack, songTwo]);
+    // Complete stale pairing for songTrack.
+    staleGate.complete(api.pairings[songTrack.videoId]!);
+    await _pumpMicrotasks(8);
+
+    final state = container.read(playerControllerProvider);
+    expect(state.currentTrack?.videoId, songTwo.videoId);
+    expect(state.currentPairing?.canonicalTrack.videoId, songTwo.videoId);
+
+    // clearQueueAndStop immediately clears pairing and stops video backend.
+    await ctrl.clearQueueAndStop();
+    final cleared = container.read(playerControllerProvider);
+    expect(cleared.currentPairing, isNull);
+    expect(cleared.isUsingVideoBackend, isFalse);
+    expect(cleared.activeMediaMode, PlayerMediaMode.song);
+  });
+
+  test('suspendForStation, skipToPrevious, and playbackSpeed use active video backend (A7)', () async {
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.setVideoSurfaceVisible(true);
+    await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+    await _pumpMicrotasks();
+
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+
+    // Playback speed propagates to both audio and video backends.
+    await container.read(playbackSpeedProvider.notifier).setSpeed(1.5);
+    expect(audioBackend.speed, 1.5);
+    expect(videoBackend.speed, 1.5);
+
+    // skipToPrevious > 3s restarts current track using video backend position.
+    videoBackend.simulatePosition(25000);
+    await ctrl.skipToPrevious();
+    expect(videoBackend.currentPositionMs, 0);
+
+    // suspendForStation converts video position back to canonical song coordinate.
+    videoBackend.simulatePosition(35000);
+    await ctrl.suspendForStation();
+    final suspended = container.read(playerControllerProvider);
+    expect(suspended.isUsingVideoBackend, isFalse);
+    expect(suspended.positionMs, 25000);
+    expect(videoBackend.status, PlayerPlaybackStatus.idle);
+  });
+
+  test('switchPlaybackTarget stops video backend, flushes canonical watchtime, and resumes audio at song position (A7)', () async {
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.setVideoSurfaceVisible(true);
+    await ctrl.playTrack(songTrack, queue: const [songTrack]);
+    await _pumpMicrotasks();
+
+    audioBackend.simulatePosition(12000);
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+    expect(
+      container.read(playerControllerProvider).isUsingVideoBackend,
+      isTrue,
+    );
+
+    videoBackend.simulatePosition(32000);
+    await _pumpMicrotasks();
+
+    var selected = false;
+    await ctrl.switchPlaybackTarget(
+      select: () {
+        selected = true;
+      },
+      resume: false,
+    );
+    await _pumpMicrotasks();
+
+    expect(selected, isTrue);
+    final after = container.read(playerControllerProvider);
+    expect(after.isUsingVideoBackend, isFalse);
+    expect(after.positionMs, 22000);
+    expect(videoBackend.status, PlayerPlaybackStatus.idle);
+    expect(
+      api.watchTimeReports.any(
+        (r) => (r.start - 12.0).abs() < 0.2 && (r.end - 22.0).abs() < 0.2,
+      ),
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'VideoSurfaceView switches between fallback and live surface (A8)',
+    (tester) async {
+      final mockBackend = MockVideoBackend();
+      addTearDown(mockBackend.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(
+              width: 320,
+              height: 180,
+              child: VideoSurfaceView(
+                backend: mockBackend,
+                fallback: const Text('FallbackArt'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('FallbackArt'), findsOneWidget);
+      expect(find.byKey(const Key('mock_video_surface')), findsNothing);
+
+      mockBackend.setSurfaceState(
+        const VideoSurfaceState(isReady: true, aspectRatio: 16 / 9),
+      );
+      await tester.pump();
+      expect(find.text('FallbackArt'), findsNothing);
+      expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+
+      mockBackend.setSurfaceState(
+        const VideoSurfaceState(isReady: false, hasError: true),
+      );
+      await tester.pump();
+      expect(find.text('FallbackArt'), findsOneWidget);
+      expect(find.byKey(const Key('mock_video_surface')), findsNothing);
+    },
+  );
+}
