@@ -18,6 +18,7 @@ class _RecordingDirtyStore implements DiscordPresenceDirtyStore {
   _RecordingDirtyStore({bool initialDirty = false}) : value = initialDirty;
 
   bool value;
+  Completer<void>? writeGate;
   final List<String> events = <String>[];
 
   @override
@@ -25,6 +26,7 @@ class _RecordingDirtyStore implements DiscordPresenceDirtyStore {
 
   @override
   Future<void> writeDirty(bool dirty) async {
+    await writeGate?.future;
     value = dirty;
     events.add('dirty:$dirty');
   }
@@ -311,6 +313,59 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
     expect(bridge.published.last.details, 'Track One');
+  });
+
+  testWidgets('sends nothing when turned off during the dirty write (A1)', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      DiscordPresenceSettingNotifier.prefKey: true,
+    });
+    final gate = Completer<void>();
+    final dirtyStore = _RecordingDirtyStore()..writeGate = gate;
+    final bridge = _FakeDiscordBridge();
+    final player = _FakePlayerController(
+      PlayerQueueState(
+        queue: [_song('1', 'Track One')],
+        currentIndex: 0,
+        status: PlayerPlaybackStatus.playing,
+        durationMs: 200_000,
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        discordPresenceAvailableProvider.overrideWithValue(true),
+        discordPresenceAppIdProvider.overrideWithValue('1521756469433991299'),
+        discordPresenceBridgeProvider.overrideWithValue(bridge),
+        discordPresenceDirtyStoreProvider.overrideWithValue(dirtyStore),
+        playerControllerProvider.overrideWith(() => player),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: DiscordPresenceHost(
+            debounceDuration: Duration.zero,
+            child: SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await container
+        .read(discordPresenceSettingProvider.notifier)
+        .setEnabled(false);
+    await tester.pumpAndSettle();
+    dirtyStore.writeGate = null;
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(bridge.published, isEmpty);
+    expect(bridge.clearCalls, 1);
+    expect(dirtyStore.value, isFalse);
   });
 
   testWidgets('clears stale presence on launch when dirty was persisted (A5)', (

@@ -163,8 +163,7 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
 
   Future<void> _performPublish() async {
     if (_disposed || !mounted) return;
-    final desired = _computeDesired();
-    if (desired == null) return;
+    if (_computeDesired() == null) return;
     final appId = ref.read(discordPresenceAppIdProvider).trim();
     if (!DiscordPresenceConfig.isValidAppId(appId)) return;
 
@@ -176,6 +175,10 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
     _dirty = true;
     await dirtyStore.writeDirty(true);
     if (_disposed || !mounted) return;
+    // Playback or the setting may have changed during the write. If nothing
+    // should be shown any more, the queued clear resets the dirty flag.
+    final desired = _computeDesired();
+    if (desired == null) return;
 
     final ok = await bridge.updatePresence(appId: appId, activity: desired);
     if (_disposed || !mounted) return;
