@@ -432,7 +432,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _positionNotifier = notifier;
     notifier.minInterval = interval;
     if (_draggingSliderMs == null && !playerState.isLoadingStream) {
-      notifier.update(ref.read(audioBackendProvider).currentPositionMs);
+      notifier.update(
+        ref.read(playerControllerProvider.notifier).currentPlaybackPositionMs,
+      );
     }
     _positionSyncTimer = Timer(interval, _onPositionSyncTick);
   }
@@ -3954,7 +3956,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             child: LyricsView(
               document: doc,
               positionMsListenable: positionNotifier,
-              offsetMs: settings.effectiveOffsetMs,
+              offsetMs:
+                  settings.effectiveOffsetMs +
+                  playerState.activeVideoLyricsOffsetMs,
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
               lowPowerMode: _effectiveLowPower,

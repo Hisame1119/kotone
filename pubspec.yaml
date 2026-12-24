@@ -49,6 +49,7 @@ dependencies:
   web: ^1.1.0
   go_router: ^18.1.5
   just_audio: ^0.10.6
+  video_player: ^2.14.1
   audio_service: ^0.18.19
   audio_session: ^0.2.4
   crypto: ^3.0.8

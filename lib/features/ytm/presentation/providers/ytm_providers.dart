@@ -12,6 +12,7 @@ import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_live_stream_api.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
+import '../../data/ytm_video_api.dart';
 import '../../domain/ytm_models.dart';
 import '../../../downloads/data/offline_media_store_provider.dart';
 import '../../../downloads/presentation/providers/duration_backfill_providers.dart';
@@ -44,6 +45,14 @@ final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
   // warmUp 自体も実効判定を通るため、読み込み前は no-op になる。
   ref.listen(authControllerProvider.select((s) => s.isSignedIn), (prev, next) {
     if (next) client.warmUpPremiumAudio();
+  });
+  ref.listen(authControllerProvider.select((s) => s.feedCacheScope), (
+    prev,
+    next,
+  ) {
+    if (prev != null && prev != next) {
+      client.clearPairingCache();
+    }
   });
   ref.listen(audioQualityProvider, (prev, next) {
     if (ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality) {
@@ -666,6 +675,18 @@ final ytmPlaylistApiProvider = Provider<YtmPlaylistApi?>((ref) {
 final ytmLiveStreamApiProvider = Provider<YtmLiveStreamApi?>((ref) {
   final client = ref.watch(ytmInnerTubeClientProvider);
   return client is YtmLiveStreamApi ? client as YtmLiveStreamApi : null;
+});
+
+/// Song/MV pairing API provider (null when the active client does not support it).
+final ytmPairingApiProvider = Provider<YtmPairingApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmPairingApi ? client as YtmPairingApi : null;
+});
+
+/// VOD/live video stream API provider (null when the active client does not support it).
+final ytmVideoStreamApiProvider = Provider<YtmVideoStreamApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmVideoStreamApi ? client as YtmVideoStreamApi : null;
 });
 
 /// このアプリで作ったプレイリスト（`VL` の無い ID）。空のプレイリストは公式が

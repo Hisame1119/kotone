@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -7,11 +8,14 @@ import 'package:flutter/foundation.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
+import '../domain/video_pairing_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
 import 'ytm_live_stream_api.dart';
+import 'ytm_pairing_matcher.dart';
 import 'ytm_playlist_api.dart';
+import 'ytm_video_api.dart';
 
 /// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
 class YtmPlaybackHistorySession {
@@ -198,9 +202,17 @@ abstract interface class YtmCreditsApi {
 
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
-    implements YtmApiClient, YtmPlaylistApi, YtmCreditsApi, YtmLiveStreamApi {
+    implements
+        YtmApiClient,
+        YtmPlaylistApi,
+        YtmCreditsApi,
+        YtmLiveStreamApi,
+        YtmPairingApi,
+        YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
+
+  static const int _maxPairingCacheEntries = 128;
 
   YtmInnerTubeClient({
     Dio? dio,
@@ -326,6 +338,11 @@ class YtmInnerTubeClient
   /// 代替（MV 等）を次回から使う。ただし同一 videoId の経路より前に
   /// 直行させず、代替フェーズで最初に試す。成功時のみ格納し、永続化しない。
   final Map<String, String> _alternativeVideoIds = {};
+
+  /// Session-scoped LRU cache for resolved song/video pairings.
+  final LinkedHashMap<String, YtmTrackPairing> _pairingCache =
+      LinkedHashMap<String, YtmTrackPairing>();
+  String? _pairingCacheAuthKey;
 
   /// 音声ストリーム URL を Web 実行時のみ同一オリジン Range プロキシへ変換する。
   static String resolvePlaybackUrl(String rawUrl, {bool isWeb = kIsWeb}) {
@@ -507,6 +524,7 @@ class YtmInnerTubeClient
     final body = <String, dynamic>{
       if (videoId.isNotEmpty) 'videoId': videoId,
       'isAudioOnly': true,
+      'enablePersistentPlaylistPanel': true,
       if (playlistId != null && playlistId.isNotEmpty) 'playlistId': playlistId,
       if (params != null && params.isNotEmpty) 'params': params,
     };
@@ -516,6 +534,266 @@ class YtmInnerTubeClient
       cancelToken: cancelToken,
     );
     return YtmInnerTubeParser.parseWatchNext(json);
+  }
+
+  /// Searches YouTube Music without any account credentials or signed-in
+  /// visitor data so pairing lookups never pollute search history.
+  Future<List<YtmTrack>> searchSignedOut(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    String hl = 'ja',
+    String gl = 'JP',
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = query.trim();
+    if (_isWeb || trimmed.isEmpty) {
+      return const [];
+    }
+    final body = <String, dynamic>{
+      'query': trimmed,
+      if (filter.params != null) 'params': filter.params,
+    };
+    final json = await _postWebRemixSignedOut(
+      'search',
+      body: body,
+      hl: hl,
+      gl: gl,
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseSearchResults(json);
+  }
+
+  @override
+  void clearPairingCache() {
+    _pairingCache.clear();
+  }
+
+  String _currentPairingAuthKey() {
+    final creds = _credentialsProvider?.call();
+    return (creds != null && creds.isValid)
+        ? (creds.isServerManaged ? 'server' : creds.sapisid)
+        : 'guest';
+  }
+
+  String _pairingCacheKey(String videoId, bool hideExplicit) =>
+      '$videoId:${hideExplicit ? 1 : 0}';
+
+  YtmTrackPairing? _getCachedPairing(String videoId, bool hideExplicit) {
+    final authKey = _currentPairingAuthKey();
+    if (_pairingCacheAuthKey != authKey) {
+      _pairingCacheAuthKey = authKey;
+      _pairingCache.clear();
+      return null;
+    }
+    final key = _pairingCacheKey(videoId, hideExplicit);
+    final hit = _pairingCache.remove(key);
+    if (hit != null) {
+      _pairingCache[key] = hit;
+    }
+    return hit;
+  }
+
+  void _putCachedPairing(
+    YtmTrackPairing pairing, {
+    required bool hideExplicit,
+    String? extraVideoId,
+  }) {
+    final authKey = _currentPairingAuthKey();
+    if (_pairingCacheAuthKey != authKey) {
+      _pairingCacheAuthKey = authKey;
+      _pairingCache.clear();
+    }
+    void store(String id) {
+      if (id.isEmpty) return;
+      final key = _pairingCacheKey(id, hideExplicit);
+      _pairingCache.remove(key);
+      _pairingCache[key] = pairing;
+      while (_pairingCache.length > _maxPairingCacheEntries) {
+        _pairingCache.remove(_pairingCache.keys.first);
+      }
+    }
+
+    store(pairing.canonicalTrack.videoId);
+    if (pairing.videoTrack != null) {
+      store(pairing.videoTrack!.videoId);
+    }
+    if (extraVideoId != null) {
+      store(extraVideoId);
+    }
+  }
+
+  @override
+  Future<YtmTrackPairing> resolveTrackPairing(
+    YtmTrack track, {
+    YtmWatchNextResult? watchNext,
+    bool hideExplicit = false,
+    CancelToken? cancelToken,
+  }) async {
+    if (track.videoId.isEmpty) {
+      return track.isVideoTrack
+          ? YtmTrackPairing.videoOnly(track)
+          : YtmTrackPairing.songOnly(track);
+    }
+    if (track.isLiveStream) {
+      return YtmTrackPairing.videoOnly(track);
+    }
+
+    final cached = _getCachedPairing(track.videoId, hideExplicit);
+    if (cached != null) return cached;
+
+    var resolvedWatchNext = watchNext;
+    if (resolvedWatchNext == null && _hasUsableCredentials()) {
+      try {
+        resolvedWatchNext = await fetchWatchNext(
+          track.videoId,
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        resolvedWatchNext = null;
+      } catch (_) {
+        resolvedWatchNext = null;
+      }
+    }
+
+    if (resolvedWatchNext != null) {
+      final pair = resolvedWatchNext.counterpartsByPrimaryId[track.videoId];
+      if (pair != null) {
+        final pairing = _buildCounterpartPairing(track, pair);
+        if (pairing != null) {
+          _putCachedPairing(
+            pairing,
+            hideExplicit: hideExplicit,
+            extraVideoId: track.videoId,
+          );
+          return pairing;
+        }
+      }
+
+      final suppressFallback =
+          (resolvedWatchNext.panelPrimaryVideoIds.contains(track.videoId) &&
+              resolvedWatchNext.panelHasCounterpartSupport) ||
+          resolvedWatchNext.wrappedPrimaryVideoIds.contains(track.videoId);
+      if (suppressFallback) {
+        final fallback = track.isVideoTrack
+            ? YtmTrackPairing.videoOnly(track)
+            : YtmTrackPairing.songOnly(track);
+        _putCachedPairing(fallback, hideExplicit: hideExplicit);
+        return fallback;
+      }
+    }
+
+    // Signed-out search fallback (non-Premium, guest, or missing panel entry).
+    if (track.isSongTrack) {
+      final artists = YtmPairingMatcher.effectiveArtists(track);
+      if (track.durationSeconds != null &&
+          track.durationSeconds! > 0 &&
+          artists.isNotEmpty) {
+        try {
+          final hits = await searchSignedOut(
+            '${track.title} ${artists.first.name}',
+            filter: YtmSearchFilter.videos,
+            cancelToken: cancelToken,
+          );
+          final matched = YtmPairingMatcher.pickSureVideo(track, hits);
+          if (matched != null) {
+            final pairing = YtmTrackPairing.paired(
+              songTrack: track,
+              videoTrack: matched,
+              videoOffsetMs: 0,
+              fromOfficialCounterpart: false,
+            );
+            _putCachedPairing(pairing, hideExplicit: hideExplicit);
+            return pairing;
+          }
+          final songOnly = YtmTrackPairing.songOnly(track);
+          _putCachedPairing(songOnly, hideExplicit: hideExplicit);
+          return songOnly;
+        } on DioException catch (e) {
+          if (e.type == DioExceptionType.cancel) rethrow;
+          return YtmTrackPairing.songOnly(track);
+        } catch (_) {
+          return YtmTrackPairing.songOnly(track);
+        }
+      }
+      final songOnly = YtmTrackPairing.songOnly(track);
+      _putCachedPairing(songOnly, hideExplicit: hideExplicit);
+      return songOnly;
+    }
+
+    if (track.isOfficialMusicVideo) {
+      final artists = YtmPairingMatcher.effectiveArtists(track);
+      final strippedTitle = YtmPairingMatcher.withoutArtistPrefix(
+        YtmPairingMatcher.stripVideoMarkers(track.title),
+        track,
+      );
+      if (strippedTitle.isNotEmpty && artists.isNotEmpty) {
+        try {
+          final hits = await searchSignedOut(
+            '$strippedTitle ${artists.first.name}',
+            filter: YtmSearchFilter.songs,
+            hl: 'en',
+            gl: 'US',
+            cancelToken: cancelToken,
+          );
+          final matched = YtmPairingMatcher.pickSureSong(
+            track,
+            hits,
+            hideExplicit: hideExplicit,
+          );
+          if (matched != null) {
+            final pairing = YtmTrackPairing.paired(
+              songTrack: matched,
+              videoTrack: track,
+              videoOffsetMs: 0,
+              fromOfficialCounterpart: false,
+            );
+            _putCachedPairing(pairing, hideExplicit: hideExplicit);
+            return pairing;
+          }
+          final videoOnly = YtmTrackPairing.videoOnly(track);
+          _putCachedPairing(videoOnly, hideExplicit: hideExplicit);
+          return videoOnly;
+        } on DioException catch (e) {
+          if (e.type == DioExceptionType.cancel) rethrow;
+          return YtmTrackPairing.videoOnly(track);
+        } catch (_) {
+          return YtmTrackPairing.videoOnly(track);
+        }
+      }
+      final videoOnly = YtmTrackPairing.videoOnly(track);
+      _putCachedPairing(videoOnly, hideExplicit: hideExplicit);
+      return videoOnly;
+    }
+
+    // UGC, official source music, podcast episodes, and other videos stay video-only.
+    final videoOnly = YtmTrackPairing.videoOnly(track);
+    _putCachedPairing(videoOnly, hideExplicit: hideExplicit);
+    return videoOnly;
+  }
+
+  YtmTrackPairing? _buildCounterpartPairing(
+    YtmTrack primary,
+    YtmCounterpartPair pair,
+  ) {
+    if (primary.isSongTrack && pair.counterpart.isOfficialMusicVideo) {
+      return YtmTrackPairing.paired(
+        songTrack: primary,
+        videoTrack: pair.counterpart,
+        videoOffsetMs: pair.rawOffsetMs,
+        fromOfficialCounterpart: true,
+      );
+    }
+    if (primary.isVideoTrack &&
+        pair.counterpart.musicVideoType == YtmMusicVideoType.atv) {
+      return YtmTrackPairing.paired(
+        songTrack: pair.counterpart,
+        videoTrack: primary,
+        videoOffsetMs: -pair.rawOffsetMs,
+        fromOfficialCounterpart: true,
+      );
+    }
+    return null;
   }
 
   @override
@@ -1213,6 +1491,218 @@ class YtmInnerTubeClient
     }
   }
 
+  @override
+  Future<YtmStreamInfo?> resolveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (videoId.trim().isEmpty) return null;
+    final resolution = _AnonymousResolution(
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
+      visitorData: _playerVisitorData,
+    );
+    try {
+      return await _resolveAnonymousVideoStream(
+        videoId,
+        resolution,
+        requireLive: false,
+      );
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (!e.deadlineExceeded) rethrow;
+      DeviceLog.write('ytm-video', 'resolve deadline');
+      return null;
+    }
+  }
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (videoId.trim().isEmpty) return null;
+    final resolution = _AnonymousResolution(
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
+      visitorData: _playerVisitorData,
+    );
+    try {
+      return await _resolveAnonymousVideoStream(
+        videoId,
+        resolution,
+        requireLive: true,
+      );
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (!e.deadlineExceeded) rethrow;
+      DeviceLog.write('ytm-live-video', 'resolve deadline');
+      return null;
+    }
+  }
+
+  Future<YtmStreamInfo?> _resolveAnonymousVideoStream(
+    String videoId,
+    _AnonymousResolution resolution, {
+    required bool requireLive,
+  }) async {
+    await _ensurePlayerVisitorData(resolution);
+
+    final visionOs = await _tryPlayerRoute(
+      videoId: videoId,
+      clientName: 'VISIONOS',
+      clientVersion: visionOsClientVersion,
+      clientId: '101',
+      userAgent: visionOsUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice17,1',
+        'osName': 'visionOS',
+        'osVersion': '26.5.23O471',
+      },
+      resolution: resolution,
+      forVideo: true,
+    );
+    if (visionOs.stream != null) {
+      final verified = await _finalizeVideoCandidate(
+        visionOs.stream!,
+        resolution,
+        requireLive: requireLive,
+      );
+      if (verified != null) return verified;
+    }
+
+    await _ensurePlayerVisitorData(resolution);
+    final ios = await _tryPlayerRoute(
+      videoId: videoId,
+      clientName: 'IOS',
+      clientVersion: iosClientVersion,
+      clientId: '5',
+      userAgent: iosUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+      },
+      resolution: resolution,
+      forVideo: true,
+    );
+    if (ios.stream != null) {
+      final verified = await _finalizeVideoCandidate(
+        ios.stream!,
+        resolution,
+        requireLive: requireLive,
+      );
+      if (verified != null) return verified;
+    }
+
+    if (visionOs.playabilityUnavailable && ios.playabilityUnavailable) {
+      await _ensurePlayerVisitorData(resolution);
+      final producer = await _tryPlayerRoute(
+        videoId: videoId,
+        clientName: 'IOS_PRODUCER',
+        clientVersion: iosProducerClientVersion,
+        clientId: '92',
+        userAgent: iosProducerUserAgent,
+        extraClientContext: const {
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+        },
+        resolution: resolution,
+        forVideo: true,
+      );
+      if (producer.stream != null) {
+        final verified = await _finalizeVideoCandidate(
+          producer.stream!,
+          resolution,
+          requireLive: requireLive,
+        );
+        if (verified != null) return verified;
+      }
+    }
+
+    return null;
+  }
+
+  Future<YtmStreamInfo?> _finalizeVideoCandidate(
+    YtmStreamInfo candidate,
+    _AnonymousResolution resolution, {
+    required bool requireLive,
+  }) async {
+    if (requireLive && !candidate.isLive) {
+      return null;
+    }
+    if (!candidate.isHls) {
+      return (!requireLive && candidate.hasVideo) ? candidate : null;
+    }
+
+    try {
+      final response = await resolution.attempt(
+        (childToken) => _dio.get<String>(
+          candidate.url,
+          options: Options(
+            headers: candidate.headers,
+            responseType: ResponseType.plain,
+          ),
+          cancelToken: childToken,
+        ),
+      );
+      final body = response.data;
+      if (body != null && body.isNotEmpty) {
+        final inspection = YtmInnerTubeParser.inspectHlsVideoMaster(body);
+        if (inspection.hasVideo) {
+          return YtmStreamInfo(
+            videoId: candidate.videoId,
+            url: candidate.url,
+            mimeType: 'application/vnd.apple.mpegurl',
+            bitrate: candidate.bitrate,
+            durationSeconds: candidate.durationSeconds,
+            durationMs: candidate.durationMs,
+            hlsUrl: candidate.hlsUrl,
+            fallbackUrl: requireLive ? null : candidate.fallbackUrl,
+            expiresAt: candidate.expiresAt,
+            isHls: true,
+            isLive: candidate.isLive,
+            hasVideo: true,
+            videoWidth: inspection.width ?? candidate.videoWidth,
+            videoHeight: inspection.height ?? candidate.videoHeight,
+            headers: candidate.headers,
+          );
+        }
+      }
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (e.deadlineExceeded) rethrow;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+    } catch (_) {}
+
+    // Audio-only HLS or manifest fetch failure: fall back to muxed MP4 for VOD.
+    final fallbackUrl = candidate.fallbackUrl;
+    if (!requireLive && fallbackUrl != null && fallbackUrl.isNotEmpty) {
+      return YtmStreamInfo(
+        videoId: candidate.videoId,
+        url: fallbackUrl,
+        mimeType: 'video/mp4',
+        bitrate: candidate.bitrate,
+        durationSeconds: candidate.durationSeconds,
+        durationMs: candidate.durationMs,
+        expiresAt:
+            YtmInnerTubeParser.parseStreamExpiry(fallbackUrl) ??
+            candidate.expiresAt,
+        isHls: false,
+        isLive: false,
+        hasVideo: true,
+        videoWidth: candidate.videoWidth,
+        videoHeight: candidate.videoHeight,
+        headers: candidate.headers,
+      );
+    }
+    return null;
+  }
+
   /// 認証済み WEB_REMIX 経路で解決する。全体を [_premiumTimeout] で打ち切り、
   /// タイムアウト時は子 CancelToken を切って裏処理も止める。外側のキャンセル
   /// も子へ伝播させる。失敗・タイムアウトは null（外側のキャンセルは再送出）。
@@ -1385,6 +1875,7 @@ class YtmInnerTubeClient
     required String userAgent,
     required Map<String, dynamic> extraClientContext,
     required _AnonymousResolution resolution,
+    bool forVideo = false,
   }) async {
     try {
       return await _requestPlayerStream(
@@ -1395,6 +1886,7 @@ class YtmInnerTubeClient
         userAgent: userAgent,
         extraClientContext: extraClientContext,
         resolution: resolution,
+        forVideo: forVideo,
       );
     } on _AnonymousAttemptTimeout catch (e) {
       if (e.deadlineExceeded) {
@@ -1565,6 +2057,7 @@ class YtmInnerTubeClient
     required String userAgent,
     required Map<String, dynamic> extraClientContext,
     required _AnonymousResolution resolution,
+    bool forVideo = false,
   }) async {
     final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'player');
     const origin = 'https://www.youtube.com';
@@ -1636,11 +2129,17 @@ class YtmInnerTubeClient
         }
       }
 
-      final stream = YtmInnerTubeParser.parsePlayerStream(
-        data,
-        requestedVideoId: videoId,
-        headers: _isWeb ? const {} : {'User-Agent': userAgent},
-      );
+      final stream = forVideo
+          ? YtmInnerTubeParser.parsePlayerVideoStream(
+              data,
+              requestedVideoId: videoId,
+              headers: _isWeb ? const {} : {'User-Agent': userAgent},
+            )
+          : YtmInnerTubeParser.parsePlayerStream(
+              data,
+              requestedVideoId: videoId,
+              headers: _isWeb ? const {} : {'User-Agent': userAgent},
+            );
       _logAnonymousAttempt(
         route: clientName,
         outcome: stream != null
@@ -2206,6 +2705,46 @@ class YtmInnerTubeClient
     final data = response.data ?? const <String, dynamic>{};
     _captureVisitorData(data);
     return data;
+  }
+
+  /// Sends a strictly signed-out WEB_REMIX request without reading or writing
+  /// account credentials or signed-in visitor data.
+  Future<Map<String, dynamic>> _postWebRemixSignedOut(
+    String endpoint, {
+    required Map<String, dynamic> body,
+    String hl = 'ja',
+    String gl = 'JP',
+    CancelToken? cancelToken,
+  }) async {
+    final url = _buildEndpointUrl(hostAlias: 'music', endpoint: endpoint);
+    final payload = <String, dynamic>{
+      'context': {
+        'client': {
+          'clientName': 'WEB_REMIX',
+          'clientVersion': webRemixClientVersion,
+          'hl': hl,
+          'gl': gl,
+        },
+      },
+      ...body,
+    };
+
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '67',
+      'X-YouTube-Client-Version': webRemixClientVersion,
+      'User-Agent': webRemixUserAgent,
+      'Origin': 'https://music.youtube.com',
+      'Referer': 'https://music.youtube.com/',
+    };
+
+    final response = await _dio.post<Map<String, dynamic>>(
+      url,
+      data: payload,
+      options: Options(headers: headers),
+      cancelToken: cancelToken,
+    );
+    return response.data ?? const <String, dynamic>{};
   }
 
   String _buildEndpointUrl({

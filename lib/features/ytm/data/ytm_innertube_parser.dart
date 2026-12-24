@@ -853,6 +853,7 @@ class YtmInnerTubeParser {
       playlistId: _asString(watch?['playlistId']),
       subtitle: subtitleRuns.join(''),
       itemType: _itemTypeOfWatch(watch),
+      musicVideoType: _musicVideoTypeOfWatch(watch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       isExplicit: _hasExplicitBadge(card),
@@ -871,6 +872,10 @@ class YtmInnerTubeParser {
     final tabs = _asList(tabbed?['tabs']);
 
     final queue = <YtmTrack>[];
+    final counterpartsByPrimaryId = <String, YtmCounterpartPair>{};
+    final panelPrimaryVideoIds = <String>{};
+    final wrappedPrimaryVideoIds = <String>{};
+    var panelHasCounterpartSupport = false;
     String? lyricsBrowseId;
     String? relatedBrowseId;
     String? playlistId;
@@ -905,20 +910,31 @@ class YtmInnerTubeParser {
         for (final entry in _asList(playlistPanel['contents'])) {
           final entryMap = _asMap(entry);
           if (entryMap == null) continue;
+          final wrapper = _asMap(entryMap['playlistPanelVideoWrapperRenderer']);
           final panelVideo =
               _asMap(entryMap['playlistPanelVideoRenderer']) ??
               _asMap(
                 _asMap(
-                  _asMap(
-                    entryMap['playlistPanelVideoWrapperRenderer'],
-                  )?['primaryRenderer'],
+                  wrapper?['primaryRenderer'],
                 )?['playlistPanelVideoRenderer'],
               );
           if (panelVideo == null) continue;
           final parsed = _parsePlaylistPanelVideo(panelVideo);
-          if (parsed != null) {
-            playlistId ??= parsed.playlistId;
-            queue.add(parsed);
+          if (parsed == null) continue;
+          playlistId ??= parsed.playlistId;
+          queue.add(parsed);
+          panelPrimaryVideoIds.add(parsed.videoId);
+
+          if (wrapper != null) {
+            wrappedPrimaryVideoIds.add(parsed.videoId);
+            final rawCounterparts = _asList(wrapper['counterpart']);
+            if (rawCounterparts.isNotEmpty) {
+              panelHasCounterpartSupport = true;
+              final pair = _parseCounterpartPair(parsed, rawCounterparts);
+              if (pair != null) {
+                counterpartsByPrimaryId.putIfAbsent(parsed.videoId, () => pair);
+              }
+            }
           }
         }
       }
@@ -929,7 +945,65 @@ class YtmInnerTubeParser {
       lyricsBrowseId: lyricsBrowseId,
       relatedBrowseId: relatedBrowseId,
       playlistId: playlistId,
+      counterpartsByPrimaryId: counterpartsByPrimaryId,
+      panelPrimaryVideoIds: panelPrimaryVideoIds,
+      wrappedPrimaryVideoIds: wrappedPrimaryVideoIds,
+      panelHasCounterpartSupport: panelHasCounterpartSupport,
     );
+  }
+
+  /// Extracts a matching ATV <-> OMV counterpart and its segment offset.
+  static YtmCounterpartPair? _parseCounterpartPair(
+    YtmTrack primary,
+    List<dynamic> rawCounterparts,
+  ) {
+    final wantOmv = primary.isSongTrack;
+    final wantAtv = primary.isVideoTrack;
+    if (!wantOmv && !wantAtv) return null;
+
+    for (final raw in rawCounterparts) {
+      final entry = _asMap(raw);
+      if (entry == null) continue;
+      final panelVideo = _asMap(
+        _asMap(entry['counterpartRenderer'])?['playlistPanelVideoRenderer'],
+      );
+      if (panelVideo == null) continue;
+      final counterpart = _parsePlaylistPanelVideo(panelVideo);
+      if (counterpart == null || counterpart.videoId == primary.videoId) {
+        continue;
+      }
+      final matched = wantOmv
+          ? counterpart.isOfficialMusicVideo
+          : counterpart.musicVideoType == YtmMusicVideoType.atv;
+      if (!matched) continue;
+
+      final segments = _asList(_asMap(entry['segmentMap'])?['segment']);
+      final firstSegment = segments.isNotEmpty ? _asMap(segments.first) : null;
+      final counterpartStart = _parseIntValue(
+        firstSegment?['counterpartVideoStartTimeMilliseconds'],
+      );
+      final primaryStart = _parseIntValue(
+        firstSegment?['primaryVideoStartTimeMilliseconds'],
+      );
+      final rawOffsetMs = (counterpartStart != null && primaryStart != null)
+          ? counterpartStart - primaryStart
+          : 0;
+      return YtmCounterpartPair(
+        primaryVideoId: primary.videoId,
+        counterpart: counterpart,
+        rawOffsetMs: rawOffsetMs,
+      );
+    }
+    return null;
+  }
+
+  static int? _parseIntValue(Object? raw) {
+    return switch (raw) {
+      int v => v,
+      num v => v.toInt(),
+      String s => int.tryParse(s.trim()),
+      _ => null,
+    };
   }
 
   /// `account/account_menu` レスポンスからサインイン中アカウント情報を抽出する。
@@ -1090,6 +1164,192 @@ class YtmInnerTubeParser {
     }
 
     return null;
+  }
+
+  /// Extracts a candidate video+audio stream from a `player` response.
+  ///
+  /// When an HLS manifest URL is returned, [YtmStreamInfo.hasVideo] starts as
+  /// `false` until the caller fetches the manifest and verifies video
+  /// renditions via [inspectHlsVideoMaster]. Any muxed `video/mp4` format is
+  /// attached as [YtmStreamInfo.fallbackUrl] (or returned directly with
+  /// `hasVideo: true` when no HLS manifest exists).
+  static YtmStreamInfo? parsePlayerVideoStream(
+    Map<String, dynamic> json, {
+    required String requestedVideoId,
+    Map<String, String> headers = const {},
+  }) {
+    final playability = _asMap(json['playabilityStatus']);
+    if (_asString(playability?['status']) != 'OK') {
+      return null;
+    }
+
+    final streamingData = _asMap(json['streamingData']);
+    if (streamingData == null) {
+      return null;
+    }
+
+    final videoDetails = _asMap(json['videoDetails']);
+    final isLive = videoDetails?['isLive'] == true;
+    final durationSeconds = int.tryParse(
+      _asString(videoDetails?['lengthSeconds']) ?? '',
+    );
+    final rawHls = _asString(streamingData['hlsManifestUrl'])?.trim();
+    final hlsUrl = (rawHls != null && rawHls.isNotEmpty) ? rawHls : null;
+
+    final muxedCandidates = <Map<String, dynamic>>[];
+    for (final fmt in _asList(streamingData['formats'])) {
+      final map = _asMap(fmt);
+      if (map == null) continue;
+      final mime = (_asString(map['mimeType']) ?? '').toLowerCase();
+      final url = _asString(map['url'])?.trim();
+      if (url != null && url.isNotEmpty && mime.startsWith('video/mp4')) {
+        muxedCandidates.add(map);
+      }
+    }
+
+    Map<String, dynamic>? bestMuxed;
+    if (muxedCandidates.isNotEmpty) {
+      final capped = [
+        for (final m in muxedCandidates)
+          if (((m['height'] as num?)?.toInt() ?? 0) <= 1080) m,
+      ];
+      final pool = capped.isNotEmpty ? capped : muxedCandidates;
+      pool.sort((a, b) {
+        final ah = (a['height'] as num?)?.toInt() ?? 0;
+        final bh = (b['height'] as num?)?.toInt() ?? 0;
+        if (ah != bh) return bh.compareTo(ah);
+        final ab = (a['bitrate'] as num?)?.toInt() ?? 0;
+        final bb = (b['bitrate'] as num?)?.toInt() ?? 0;
+        return bb.compareTo(ab);
+      });
+      bestMuxed = pool.first;
+    }
+
+    final muxedUrl = bestMuxed == null
+        ? null
+        : _asString(bestMuxed['url'])?.trim();
+    final muxedWidth = (bestMuxed?['width'] as num?)?.toInt();
+    final muxedHeight = (bestMuxed?['height'] as num?)?.toInt();
+    final muxedBitrate = (bestMuxed?['bitrate'] as num?)?.toInt() ?? 0;
+    final muxedMime = _asString(bestMuxed?['mimeType']) ?? 'video/mp4';
+    final rawApprox = bestMuxed?['approxDurationMs'];
+    final approxMs = _parseIntValue(rawApprox);
+    final resolvedDurationMs = (approxMs != null && approxMs > 0)
+        ? approxMs
+        : (durationSeconds != null && durationSeconds > 0
+              ? durationSeconds * 1000
+              : null);
+    final resolvedDurationSeconds =
+        durationSeconds ??
+        (resolvedDurationMs != null
+            ? (resolvedDurationMs / 1000).round()
+            : null);
+
+    if (hlsUrl != null) {
+      return YtmStreamInfo(
+        videoId: requestedVideoId,
+        url: hlsUrl,
+        mimeType: 'application/x-mpegURL',
+        bitrate: muxedBitrate,
+        durationSeconds: resolvedDurationSeconds,
+        durationMs: resolvedDurationMs,
+        hlsUrl: hlsUrl,
+        fallbackUrl: isLive ? null : muxedUrl,
+        expiresAt: parseStreamExpiry(hlsUrl),
+        isHls: true,
+        isLive: isLive,
+        hasVideo: false,
+        videoWidth: muxedWidth,
+        videoHeight: muxedHeight,
+        headers: headers,
+      );
+    }
+
+    if (!isLive && muxedUrl != null && muxedUrl.isNotEmpty) {
+      return YtmStreamInfo(
+        videoId: requestedVideoId,
+        url: muxedUrl,
+        mimeType: muxedMime,
+        bitrate: muxedBitrate,
+        durationSeconds: resolvedDurationSeconds,
+        durationMs: resolvedDurationMs,
+        expiresAt: parseStreamExpiry(muxedUrl),
+        isHls: false,
+        isLive: false,
+        hasVideo: true,
+        videoWidth: muxedWidth,
+        videoHeight: muxedHeight,
+        headers: headers,
+      );
+    }
+
+    return null;
+  }
+
+  /// Inspects an HLS master playlist for real video renditions.
+  ///
+  /// Audio-only HLS manifests return `hasVideo: false`.
+  static ({bool hasVideo, int? width, int? height}) inspectHlsVideoMaster(
+    String masterM3u8,
+  ) {
+    final resRegex = RegExp(r'RESOLUTION=(\d+)x(\d+)', caseSensitive: false);
+    final codecsRegex = RegExp(r'CODECS="([^"]+)"', caseSensitive: false);
+    const videoCodecPrefixes = [
+      'avc1',
+      'avc3',
+      'hev1',
+      'hvc1',
+      'vp09',
+      'vp9',
+      'av01',
+      'mp4v',
+    ];
+
+    var hasVideo = false;
+    int? bestWidth;
+    int? bestHeight;
+
+    for (final rawLine in masterM3u8.split('\n')) {
+      final line = rawLine.trim();
+      if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+
+      final resMatch = resRegex.firstMatch(line);
+      int? w;
+      int? h;
+      if (resMatch != null) {
+        final parsedW = int.tryParse(resMatch.group(1) ?? '');
+        final parsedH = int.tryParse(resMatch.group(2) ?? '');
+        if (parsedW != null && parsedH != null && parsedW > 0 && parsedH > 0) {
+          w = parsedW;
+          h = parsedH;
+          hasVideo = true;
+        }
+      }
+
+      final codecsMatch = codecsRegex.firstMatch(line);
+      if (codecsMatch != null) {
+        final codecs = (codecsMatch.group(1) ?? '')
+            .toLowerCase()
+            .split(',')
+            .map((c) => c.trim());
+        if (codecs.any(
+          (c) => videoCodecPrefixes.any((prefix) => c.startsWith(prefix)),
+        )) {
+          hasVideo = true;
+        }
+      }
+
+      if (w != null && h != null) {
+        if (bestHeight == null ||
+            h > bestHeight ||
+            (h == bestHeight && (bestWidth == null || w > bestWidth))) {
+          bestWidth = w;
+          bestHeight = h;
+        }
+      }
+    }
+
+    return (hasVideo: hasVideo, width: bestWidth, height: bestHeight);
   }
 
   /// HLS マスタープレイリストから音声専用メディアプレイリスト URL を抽出する。
@@ -1558,6 +1818,9 @@ class YtmInnerTubeParser {
       itemType: isCollectionItem
           ? _itemTypeOfBrowse(browseEndpoint)
           : _itemTypeOfWatch(col0Watch ?? overlayWatch ?? navWatch),
+      musicVideoType: isCollectionItem
+          ? null
+          : _musicVideoTypeOfWatch(col0Watch ?? overlayWatch ?? navWatch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
@@ -1648,6 +1911,9 @@ class YtmInnerTubeParser {
           : (videoId.isEmpty
                 ? YtmItemType.playlist
                 : _itemTypeOfWatch(navWatch ?? overlayWatch)),
+      musicVideoType: (isCollectionItem || videoId.isEmpty)
+          ? null
+          : _musicVideoTypeOfWatch(navWatch ?? overlayWatch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
@@ -1799,6 +2065,9 @@ class YtmInnerTubeParser {
       itemType: _itemTypeOfWatch(
         _asMap(_asMap(panel['navigationEndpoint'])?['watchEndpoint']),
       ),
+      musicVideoType: _musicVideoTypeOfWatch(
+        _asMap(_asMap(panel['navigationEndpoint'])?['watchEndpoint']),
+      ),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
       isExplicit: _hasExplicitBadge(panel),
@@ -1873,17 +2142,30 @@ class YtmInnerTubeParser {
 
   /// watchEndpoint の musicVideoType から曲か動画かを判定する。
   static YtmItemType? _itemTypeOfWatch(Map<String, dynamic>? watchEndpoint) {
-    final type = _asString(
+    final type = _rawMusicVideoTypeOfWatch(watchEndpoint);
+    if (type == null) return null;
+    return type == 'MUSIC_VIDEO_TYPE_ATV'
+        ? YtmItemType.song
+        : YtmItemType.video;
+  }
+
+  /// Extracts the raw [YtmMusicVideoType] from a watch endpoint.
+  static YtmMusicVideoType? _musicVideoTypeOfWatch(
+    Map<String, dynamic>? watchEndpoint,
+  ) {
+    return YtmMusicVideoType.fromRaw(_rawMusicVideoTypeOfWatch(watchEndpoint));
+  }
+
+  static String? _rawMusicVideoTypeOfWatch(
+    Map<String, dynamic>? watchEndpoint,
+  ) {
+    return _asString(
       _asMap(
         _asMap(
           watchEndpoint?['watchEndpointMusicSupportedConfigs'],
         )?['watchEndpointMusicConfig'],
       )?['musicVideoType'],
     );
-    if (type == null) return null;
-    return type == 'MUSIC_VIDEO_TYPE_ATV'
-        ? YtmItemType.song
-        : YtmItemType.video;
   }
 
   /// テキストの run からアーティスト（複数）とアルバムへのリンクを集める。

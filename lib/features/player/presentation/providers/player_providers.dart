@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../cast/data/routing_audio_backend.dart';
 import '../../../cast/presentation/cast_providers.dart';
 import '../../data/audio_backend.dart';
+import '../../data/video_backend.dart';
 import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
 
@@ -14,6 +15,15 @@ final audioBackendProvider = Provider<AudioBackend>((ref) {
   final phone = createAudioBackend();
   final tv = ref.watch(castAudioBackendProvider);
   final backend = tv == null ? phone : RoutingAudioBackend(phone, tv);
+  ref.onDispose(() {
+    unawaited(backend.dispose());
+  });
+  return backend;
+});
+
+/// Platform-appropriate [VideoPlaybackBackend] provider.
+final videoBackendProvider = Provider<VideoPlaybackBackend>((ref) {
+  final backend = createVideoBackend();
   ref.onDispose(() {
     unawaited(backend.dispose());
   });
