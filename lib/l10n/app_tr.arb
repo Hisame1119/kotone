@@ -764,5 +764,8 @@
   "playerModeSong": "Şarkı",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Tam ekran",
-  "playerVideoExitFullscreen": "Tam ekrandan çık"
+  "playerVideoExitFullscreen": "Tam ekrandan çık",
+  "stationLiveChat": "Canlı sohbet",
+  "stationLiveChatUnavailable": "Bu yayın için canlı sohbet kullanılamıyor",
+  "stationLiveChatEmpty": "Henüz mesaj yok"
 }

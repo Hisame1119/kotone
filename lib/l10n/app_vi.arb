@@ -764,5 +764,8 @@
   "playerModeSong": "Bài hát",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Toàn màn hình",
-  "playerVideoExitFullscreen": "Thoát toàn màn hình"
+  "playerVideoExitFullscreen": "Thoát toàn màn hình",
+  "stationLiveChat": "Trò chuyện trực tiếp",
+  "stationLiveChatUnavailable": "Trò chuyện trực tiếp không khả dụng cho luồng phát này",
+  "stationLiveChatEmpty": "Chưa có tin nhắn nào"
 }

@@ -764,5 +764,8 @@
   "playerModeSong": "歌曲",
   "playerModeVideo": "影片",
   "playerVideoFullscreen": "全螢幕播放",
-  "playerVideoExitFullscreen": "結束全螢幕"
+  "playerVideoExitFullscreen": "結束全螢幕",
+  "stationLiveChat": "即時聊天室",
+  "stationLiveChatUnavailable": "此直播無法使用即時聊天室",
+  "stationLiveChatEmpty": "目前沒有訊息"
 }

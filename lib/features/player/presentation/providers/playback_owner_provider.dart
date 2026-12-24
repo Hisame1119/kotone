@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../ytm/domain/ytm_models.dart';
 
 /// 共用の再生エンジン（`AudioBackend`）をいま使っている側。
@@ -16,11 +17,70 @@ enum PlaybackOwner {
 }
 
 class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
+  Future<void> Function()? _stationRelease;
+  Future<bool>? _pendingTakeForSong;
+
   @override
-  PlaybackOwner build() => PlaybackOwner.song;
+  PlaybackOwner build() {
+    _stationRelease = null;
+    _pendingTakeForSong = null;
+    return PlaybackOwner.song;
+  }
 
   void set(PlaybackOwner owner) {
     if (state != owner) state = owner;
+  }
+
+  /// Registers the single station backend-release callback idempotently.
+  void registerStationRelease(Future<void> Function() callback) {
+    _stationRelease = callback;
+  }
+
+  /// Unregisters [callback] only if it is still the active registration.
+  void unregisterStationRelease(Future<void> Function() callback) {
+    if (identical(_stationRelease, callback)) {
+      _stationRelease = null;
+    }
+  }
+
+  /// Serializes ownership handoff from station back to song, awaiting full
+  /// backend stop on the station side before flipping ownership to song.
+  /// Concurrent calls coalesce onto the same in-flight Future.
+  ///
+  /// Returns `true` when ownership is confirmed as [PlaybackOwner.song].
+  /// Fails closed (keeps [PlaybackOwner.station] and returns `false`) if the
+  /// registered station release callback throws or the notifier is disposed.
+  Future<bool> takeForSong() {
+    final pending = _pendingTakeForSong;
+    if (pending != null) return pending;
+    if (state == PlaybackOwner.song) return Future<bool>.value(true);
+    final future = _runTakeForSong();
+    _pendingTakeForSong = future;
+    return future;
+  }
+
+  Future<bool> _runTakeForSong() async {
+    try {
+      final release = _stationRelease;
+      if (release != null) {
+        try {
+          await release();
+        } catch (e) {
+          DeviceLog.write(
+            'playback_owner',
+            'station release failed kind=${e.runtimeType}',
+          );
+          return false;
+        }
+      }
+      if (!ref.mounted) return false;
+      if (state != PlaybackOwner.song) {
+        state = PlaybackOwner.song;
+      }
+      return state == PlaybackOwner.song;
+    } finally {
+      _pendingTakeForSong = null;
+    }
   }
 }
 

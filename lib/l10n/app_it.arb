@@ -764,5 +764,8 @@
   "playerModeSong": "Brano",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Schermo intero",
-  "playerVideoExitFullscreen": "Esci da schermo intero"
+  "playerVideoExitFullscreen": "Esci da schermo intero",
+  "stationLiveChat": "Chat dal vivo",
+  "stationLiveChatUnavailable": "La chat dal vivo non è disponibile per questo streaming",
+  "stationLiveChatEmpty": "Nessun messaggio per ora"
 }

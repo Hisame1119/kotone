@@ -1,0 +1,1216 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:ytm_lyrics_ios/app/tap_target.dart';
+import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
+import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
+import 'package:ytm_lyrics_ios/features/station/domain/station_live_chat_models.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_live_chat_controller.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/screens/station_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_chat_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
+
+const _songA = YtmTrack(
+  videoId: 'song_a',
+  title: 'Song A',
+  artist: 'Artist A',
+  durationSeconds: 180,
+  itemType: YtmItemType.song,
+  musicVideoType: YtmMusicVideoType.atv,
+);
+const _station1 = YtmTrack(
+  videoId: 'st_live_1',
+  title: 'Lofi Beats Radio',
+  artist: 'Station Channel One',
+  liveKind: YtmLiveKind.station,
+);
+const _station2 = YtmTrack(
+  videoId: 'st_live_2',
+  title: 'Chill Jazz Live',
+  artist: 'Station Channel Two',
+  liveKind: YtmLiveKind.station,
+);
+
+class _FakeStationLiveApi
+    implements
+        YtmApiClient,
+        YtmLiveStreamApi,
+        YtmVideoStreamApi,
+        YtmPairingApi,
+        YtmLiveChatApi {
+  bool returnLiveVideo = true;
+  Duration liveVideoDelay = Duration.zero;
+  Duration liveAudioDelay = Duration.zero;
+  final List<String> liveVideoCalls = [];
+  final List<String> liveAudioCalls = [];
+  final List<String> chatInitialCalls = [];
+  final List<String> chatContinuationCalls = [];
+
+  Future<StationLiveChatPage> Function(String videoId)? onInitialChat;
+  Future<StationLiveChatPage> Function(String continuation)? onContinuationChat;
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    liveVideoCalls.add(videoId);
+    if (liveVideoDelay > Duration.zero) {
+      await Future<void>.delayed(liveVideoDelay);
+    }
+    if (cancelToken?.isCancelled ?? false) {
+      throw DioException(
+        requestOptions: RequestOptions(path: '/player'),
+        type: DioExceptionType.cancel,
+      );
+    }
+    if (!returnLiveVideo) return null;
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://video.invalid/$videoId.m3u8',
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: 1500000,
+      isHls: true,
+      isLive: true,
+      hasVideo: true,
+      videoWidth: 1280,
+      videoHeight: 720,
+    );
+  }
+
+  @override
+  Future<YtmStreamInfo?> resolveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => YtmStreamInfo(
+    videoId: videoId,
+    url: 'https://vod.invalid/$videoId.m3u8',
+    mimeType: 'application/vnd.apple.mpegurl',
+    bitrate: 1500000,
+    durationSeconds: 180,
+    durationMs: 180000,
+    isHls: true,
+    hasVideo: true,
+    videoWidth: 1280,
+    videoHeight: 720,
+  );
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    liveAudioCalls.add(videoId);
+    if (liveAudioDelay > Duration.zero) {
+      await Future<void>.delayed(liveAudioDelay);
+    }
+    if (cancelToken?.isCancelled ?? false) {
+      throw DioException(
+        requestOptions: RequestOptions(path: '/player'),
+        type: DioExceptionType.cancel,
+      );
+    }
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://live-audio.invalid/$videoId.m3u8',
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: 128000,
+      isHls: true,
+      isLive: true,
+    );
+  }
+
+  @override
+  Future<YtmStreamInfo?> resolveAudioStream(
+    String videoId, {
+    CancelToken? cancelToken,
+    YtmTrack? track,
+    bool allowPremium = true,
+  }) async => YtmStreamInfo(
+    videoId: videoId,
+    url: 'https://audio.invalid/$videoId.m4a',
+    mimeType: 'audio/mp4',
+    bitrate: 128000,
+    durationSeconds: 180,
+    durationMs: 180000,
+  );
+
+  @override
+  Future<YtmTrackPairing> resolveTrackPairing(
+    YtmTrack track, {
+    YtmWatchNextResult? watchNext,
+    bool hideExplicit = false,
+    CancelToken? cancelToken,
+  }) async => YtmTrackPairing.paired(
+    songTrack: track,
+    videoTrack: track.copyWith(
+      videoId: 'mv_${track.videoId}',
+      itemType: YtmItemType.video,
+      musicVideoType: YtmMusicVideoType.omv,
+    ),
+    videoOffsetMs: 0,
+    fromOfficialCounterpart: true,
+  );
+
+  @override
+  void clearPairingCache() {}
+
+  @override
+  Future<StationLiveChatPage> fetchInitialLiveChat(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    chatInitialCalls.add(videoId);
+    if (onInitialChat != null) return onInitialChat!(videoId);
+    return StationLiveChatPage(
+      messages: [
+        StationLiveChatMessage(
+          id: 'm_${videoId}_1',
+          authorName: 'ListenerOne',
+          text: 'Hello from $videoId',
+          badges: const [StationLiveChatAuthorBadge.verified],
+        ),
+        StationLiveChatMessage(
+          id: 'm_${videoId}_2',
+          authorName: 'HostChannel',
+          text: 'Welcome to the live stream',
+          badges: const [StationLiveChatAuthorBadge.owner],
+        ),
+      ],
+      nextContinuation: 'cont_${videoId}_1',
+      pollIntervalMs: 5000,
+    );
+  }
+
+  @override
+  Future<StationLiveChatPage> fetchLiveChatContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  }) async {
+    chatContinuationCalls.add(continuation);
+    if (onContinuationChat != null) return onContinuationChat!(continuation);
+    return const StationLiveChatPage(
+      messages: [],
+      nextContinuation: null,
+      pollIntervalMs: 5000,
+    );
+  }
+
+  @override
+  Future<YtmWatchNextResult> fetchWatchNext(
+    String videoId, {
+    String? playlistId,
+    String? params,
+    CancelToken? cancelToken,
+  }) async => const YtmWatchNextResult(queue: []);
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmShelf>> fetchExplore({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>> search(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<List<YtmShelf>> fetchRelated(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async => const [];
+
+  @override
+  Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<YtmPlaybackHistorySession?> startPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  Future<bool> reportPlaybackWatchTime(
+    YtmPlaybackHistorySession session, {
+    required double startSeconds,
+    required double endSeconds,
+  }) async => true;
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError(invocation.memberName.toString());
+}
+
+Future<void> _pumpFrames(WidgetTester tester, {int count = 16}) async {
+  for (var i = 0; i < count; i++) {
+    await tester.pump(const Duration(milliseconds: 24));
+  }
+}
+
+void _setViewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+}
+
+class _WidgetHarness {
+  _WidgetHarness({
+    required this.container,
+    required this.audio,
+    required this.video,
+    required this.api,
+  });
+
+  final ProviderContainer container;
+  final MockAudioBackend audio;
+  final MockVideoBackend video;
+  final _FakeStationLiveApi api;
+}
+
+Future<_WidgetHarness> _pumpStationScreen(
+  WidgetTester tester, {
+  required Size size,
+  List<YtmTrack> catalog = const [_station1, _station2],
+  Locale locale = const Locale('en'),
+  double textScale = 1.0,
+  EdgeInsets viewPadding = EdgeInsets.zero,
+  bool isPageVisible = true,
+  _FakeStationLiveApi? customApi,
+}) async {
+  _setViewport(tester, size);
+  final audio = MockAudioBackend();
+  final video = MockVideoBackend();
+  final api = customApi ?? _FakeStationLiveApi();
+  addTearDown(() async {
+    await audio.dispose();
+    await video.dispose();
+  });
+
+  final container = ProviderContainer(
+    overrides: [
+      onlineCheckerProvider.overrideWithValue(() async => true),
+      ytmInnerTubeClientProvider.overrideWithValue(api),
+      audioBackendProvider.overrideWithValue(audio),
+      videoBackendProvider.overrideWithValue(video),
+      offlineMediaStoreProvider.overrideWithValue(InMemoryOfflineMediaStore()),
+      lyricsRepositoryProvider.overrideWithValue(
+        LyricsRepository(providers: const []),
+      ),
+      stationCatalogProvider.overrideWith((ref) => catalog),
+    ],
+  );
+  addTearDown(container.dispose);
+
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      key: UniqueKey(),
+      container: container,
+      child: MaterialApp(
+        locale: locale,
+        theme: buildYtmDarkTheme(),
+        localizationsDelegates: kAppLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: size,
+            padding: viewPadding,
+            viewPadding: viewPadding,
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: StationScreen(isPageVisible: isPageVisible),
+        ),
+      ),
+    ),
+  );
+  await _pumpFrames(tester, count: 16);
+  return _WidgetHarness(
+    container: container,
+    audio: audio,
+    video: video,
+    api: api,
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    StationController.resolveRetryDelay = Duration.zero;
+    DeviceLog.clearForTest();
+  });
+
+  group(
+    'A2: Live chat parser, API contract, controller lifecycle, and privacy',
+    () {
+      test('extracts initial continuation and handles disabled chat', () {
+        final enabledNext = {
+          'contents': {
+            'twoColumnWatchNextResults': {
+              'conversationBar': {
+                'liveChatRenderer': {
+                  'continuations': [
+                    {
+                      'reloadContinuationData': {
+                        'continuation': 'init_tok_123',
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        expect(
+          StationLiveChatParser.extractInitialContinuation(enabledNext),
+          'init_tok_123',
+        );
+        expect(
+          StationLiveChatParser.extractInitialContinuation(const {
+            'contents': {},
+          }),
+          isNull,
+        );
+      });
+
+      test('parses text, paid, membership items, emojis, badges, and clamps timeoutMs', () {
+        final response = {
+          'continuationContents': {
+            'liveChatContinuation': {
+              'continuations': [
+                {
+                  'invalidationContinuationData': {
+                    'continuation': 'next_tok_456',
+                    'timeoutMs': 45000,
+                  },
+                },
+              ],
+              'actions': [
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatTextMessageRenderer': {
+                        'id': 'msg_1',
+                        'authorName': {'simpleText': 'Alice'},
+                        'authorPhoto': {
+                          'thumbnails': [
+                            {'url': 'https://img.invalid/small.jpg'},
+                            {'url': 'https://img.invalid/large.jpg'},
+                          ],
+                        },
+                        'message': {
+                          'runs': [
+                            {'text': 'Nice track '},
+                            {
+                              'emoji': {
+                                'isCustomEmoji': true,
+                                'shortcuts': [':wave:'],
+                              },
+                            },
+                          ],
+                        },
+                        'timestampUsec': '1735000000000000',
+                        'authorBadges': [
+                          {
+                            'liveChatAuthorBadgeRenderer': {
+                              'icon': {'iconType': 'MODERATOR'},
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidMessageRenderer': {
+                        'id': 'msg_2',
+                        'authorName': {'simpleText': 'Supporter'},
+                        'purchaseAmountText': {'simpleText': r'$5.00'},
+                        'message': {
+                          'runs': [
+                            {'text': 'Great vibes'},
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatMembershipItemRenderer': {
+                        'id': 'msg_3',
+                        'authorName': {'simpleText': 'MemberOne'},
+                        'headerSubtext': {
+                          'runs': [
+                            {'text': 'Welcome to channel'},
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        final page = StationLiveChatParser.parseLiveChatResponse(response);
+        expect(page.unavailable, isFalse);
+        expect(page.nextContinuation, 'next_tok_456');
+        expect(page.pollIntervalMs, StationLiveChatPage.maxPollIntervalMs);
+        expect(page.messages.length, 3);
+        expect(page.messages[0].authorName, 'Alice');
+        expect(page.messages[0].text, 'Nice track :wave:');
+        expect(
+          page.messages[0].authorPhotoUrl,
+          'https://img.invalid/large.jpg',
+        );
+        expect(page.messages[0].badges, [StationLiveChatAuthorBadge.moderator]);
+        expect(page.messages[1].isHighlighted, isTrue);
+        expect(page.messages[2].text, 'Welcome to channel');
+
+        final missing = StationLiveChatParser.parseLiveChatResponse(const {});
+        expect(missing.unavailable, isTrue);
+      });
+
+      test('caps messages at 200, deduplicates IDs, recovers on retry, and emits no PII or raw exceptions in DeviceLog', () async {
+        final api = _FakeStationLiveApi();
+        var attempt = 0;
+        api.onInitialChat = (videoId) async {
+          attempt++;
+          if (attempt == 1) {
+            throw StateError('SECRET_RAW_EXCEPTION_TOKEN_999');
+          }
+          return StationLiveChatPage(
+            messages: [
+              for (var i = 0; i < 210; i++)
+                StationLiveChatMessage(
+                  id: 'id_$i',
+                  authorName: 'SecretAuthor_$i',
+                  text: 'SecretBody_$i',
+                ),
+              const StationLiveChatMessage(
+                id: 'id_209',
+                authorName: 'SecretAuthor_dup',
+                text: 'Duplicate',
+              ),
+            ],
+            nextContinuation: 'SECRET_CONT_TOKEN_ABC',
+            pollIntervalMs: 5000,
+          );
+        };
+
+        final container = ProviderContainer(
+          overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
+        );
+        addTearDown(container.dispose);
+
+        final chat = container.read(stationLiveChatControllerProvider.notifier);
+        await chat.activate('SECRET_VID_12345');
+        expect(
+          container.read(stationLiveChatControllerProvider).status,
+          StationLiveChatStatus.error,
+        );
+
+        await chat.retry();
+        final ready = container.read(stationLiveChatControllerProvider);
+        expect(ready.status, StationLiveChatStatus.ready);
+        expect(ready.messages.length, 200);
+        expect(ready.messages.first.id, 'id_10');
+        expect(ready.messages.last.id, 'id_209');
+
+        chat.deactivate();
+        expect(
+          container.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+
+        // Verify DeviceLog contains zero PII, videoIds, tokens, or raw exceptions.
+        final logDump = DeviceLog.dump();
+        expect(logDump, isNot(contains('SECRET_RAW_EXCEPTION_TOKEN_999')));
+        expect(logDump, isNot(contains('SECRET_VID_12345')));
+        expect(logDump, isNot(contains('SECRET_CONT_TOKEN_ABC')));
+        expect(logDump, isNot(contains('SecretAuthor_')));
+        expect(logDump, isNot(contains('SecretBody_')));
+      });
+    },
+  );
+
+  group('A3: Station live video playback, fallback, and bidirectional async handoff', () {
+    test('plays live video when visible, falls back to audio when unavailable, and hands off video <-> audio on visibility change', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith(
+            (ref) => const [_station1, _station2],
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final station = container.read(stationControllerProvider.notifier);
+      station.setVideoSurfaceVisible(true);
+      await station.openAndPlay(_station1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      var st = container.read(stationControllerProvider);
+      expect(st.isUsingVideoBackend, isTrue);
+      expect(st.isPlaying, isTrue);
+      expect(video.lastIsLive, isTrue);
+      expect(audio.playCallCount, 0);
+
+      // Hide station surface (e.g. navigate to /home or background) -> stops video, hands off to live audio.
+      station.setVideoSurfaceVisible(false);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      st = container.read(stationControllerProvider);
+      expect(st.isUsingVideoBackend, isFalse);
+      expect(st.isPlaying, isTrue);
+      expect(video.stopCallCount, greaterThanOrEqualTo(1));
+      expect(audio.lastIsLive, isTrue);
+
+      // Return to /station -> resumes live video.
+      station.setVideoSurfaceVisible(true);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      st = container.read(stationControllerProvider);
+      expect(st.isUsingVideoBackend, isTrue);
+      expect(st.isPlaying, isTrue);
+
+      // When live video stream is unavailable, automatically falls back to live audio without error.
+      api.returnLiveVideo = false;
+      await station.skip(1);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      st = container.read(stationControllerProvider);
+      expect(st.loadedVideoId, _station2.videoId);
+      expect(st.isUsingVideoBackend, isFalse);
+      expect(st.isPlaying, isTrue);
+      expect(st.errorMessage, isNull);
+    });
+
+    test('serializes bidirectional song <-> station handoff for both video and audio fallback, coalescing concurrent takeForSong()', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith(
+            (ref) => const [_station1, _station2],
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final player = container.read(playerControllerProvider.notifier);
+      final station = container.read(stationControllerProvider.notifier);
+
+      // 1. Song video -> Station video: song stops video before station claims video backend.
+      await player.setVideoSurfaceVisible(true);
+      await player.playTrack(_songA, queue: const [_songA]);
+      await player.setMediaMode(PlayerMediaMode.video);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        container.read(playerControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+
+      station.setVideoSurfaceVisible(true);
+      await station.openAndPlay(_station1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+      expect(
+        container.read(playerControllerProvider).isUsingVideoBackend,
+        isFalse,
+      );
+      expect(
+        container.read(stationControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+
+      // While station owns backend, PlayerController.setVideoSurfaceVisible does not touch _videoBackend.
+      final stopsBefore = video.stopCallCount;
+      await player.setVideoSurfaceVisible(false);
+      await player.setVideoSurfaceVisible(true);
+      expect(video.stopCallCount, stopsBefore);
+      expect(
+        container.read(stationControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+
+      // 2. Station video -> Song audio via playTrack: station stops video BEFORE song starts.
+      final videoStopsBeforeSong = video.stopCallCount;
+      await player.playTrack(_songA, queue: const [_songA]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+      expect(container.read(stationControllerProvider).isActive, isFalse);
+      expect(video.stopCallCount, greaterThan(videoStopsBeforeSong));
+
+      // 3. Station audio fallback -> Song: station stops audio backend cleanly.
+      api.returnLiveVideo = false;
+      await station.openAndPlay(_station1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        container.read(stationControllerProvider).isUsingVideoBackend,
+        isFalse,
+      );
+      expect(container.read(stationControllerProvider).isPlaying, isTrue);
+
+      // Concurrent takeForSong() calls coalesce onto the same release Future.
+      final ownerNotifier = container.read(playbackOwnerProvider.notifier);
+      await Future.wait([
+        ownerNotifier.takeForSong(),
+        ownerNotifier.takeForSong(),
+      ]);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+      expect(container.read(stationControllerProvider).isActive, isFalse);
+    });
+
+    test('interleaved slow live video resolve cancelled by song selection never restarts inactive backend', () async {
+      final api = _FakeStationLiveApi()
+        ..liveVideoDelay = const Duration(milliseconds: 80);
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith(
+            (ref) => const [_station1, _station2],
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final station = container.read(stationControllerProvider.notifier);
+      final player = container.read(playerControllerProvider.notifier);
+
+      station.setVideoSurfaceVisible(true);
+      final slowOpen = station.openAndPlay(_station1);
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      // Switch to a song while station video resolve is still in flight.
+      await player.playTrack(_songA, queue: const [_songA]);
+      await slowOpen;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+      expect(container.read(stationControllerProvider).isActive, isFalse);
+      expect(
+        container.read(stationControllerProvider).isUsingVideoBackend,
+        isFalse,
+      );
+      expect(video.playCallCount, 0);
+    });
+
+    test('switchPlaybackTarget completes station release before stopping shared backends or invoking select', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith((ref) => const [_station1]),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final ownerNotifier = container.read(playbackOwnerProvider.notifier);
+      final player = container.read(playerControllerProvider.notifier);
+
+      // Register a delayed station release hook to assert exact ordering.
+      final events = <String>[];
+      var releaseFinished = false;
+      ownerNotifier.set(PlaybackOwner.station);
+      ownerNotifier.registerStationRelease(() async {
+        events.add('release_start');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        releaseFinished = true;
+        events.add('release_done');
+      });
+
+      final videoStopsBefore = video.stopCallCount;
+      final future = player.switchPlaybackTarget(
+        select: () {
+          expect(releaseFinished, isTrue);
+          expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+          events.add('select');
+        },
+        resume: false,
+      );
+
+      // While station release is still in flight, PlayerController must not
+      // touch shared backends or flip ownership.
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(video.stopCallCount, videoStopsBefore);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+
+      await future;
+      expect(events, ['release_start', 'release_done', 'select']);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+    });
+
+    test('takeForSong fails closed on release exception, keeping station ownership and blocking song backend calls until retry succeeds', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith((ref) => const [_station1]),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final ownerNotifier = container.read(playbackOwnerProvider.notifier);
+      final player = container.read(playerControllerProvider.notifier);
+
+      var shouldThrow = true;
+      ownerNotifier.set(PlaybackOwner.station);
+      ownerNotifier.registerStationRelease(() async {
+        if (shouldThrow) {
+          throw StateError('SECRET_RELEASE_ERROR_999');
+        }
+      });
+
+      // Concurrent takeForSong() calls fail closed together.
+      final results = await Future.wait([
+        ownerNotifier.takeForSong(),
+        ownerNotifier.takeForSong(),
+      ]);
+      expect(results, [false, false]);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+
+      // switchPlaybackTarget and playTrack must not touch backends or call select.
+      final videoStopsBefore = video.stopCallCount;
+      var selectCalled = false;
+      await player.switchPlaybackTarget(
+        select: () => selectCalled = true,
+        resume: false,
+      );
+      await player.playTrack(_songA, queue: const [_songA]);
+      expect(selectCalled, isFalse);
+      expect(video.stopCallCount, videoStopsBefore);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+      expect(DeviceLog.dump(), isNot(contains('SECRET_RELEASE_ERROR_999')));
+
+      // Once station release recovers, subsequent takeForSong succeeds cleanly.
+      shouldThrow = false;
+      expect(await ownerNotifier.takeForSong(), isTrue);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+    });
+  });
+
+  group('A4-A7: StationScreen Shorts live layout, 16:9 comments sheet, and responsive layouts', () {
+    testWidgets(
+      'A4 & A5: Shorts collapsed layout, tap to strict 16:9 + controls band + read-only comments sheet, and dismiss stops polling',
+      (tester) async {
+        final harness = await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          viewPadding: const EdgeInsets.only(top: 44, bottom: 20),
+        );
+
+        // Collapsed Shorts layout shows independent Play/Pause and Live chat buttons (>= 44pt).
+        final playBtn = find.byKey(const Key('station_play_pause_st_live_1'));
+        final chatBtn = find.byKey(const Key('station_chat_btn'));
+        final chatPill = find.byKey(const Key('station_chat_entry_pill'));
+        expect(playBtn, findsOneWidget);
+        expect(chatBtn, findsOneWidget);
+        expect(chatPill, findsOneWidget);
+        expect(
+          tester.getRect(playBtn).width,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(playBtn).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(chatBtn).width,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(chatBtn).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(chatPill).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+
+        // Tapping Play starts live video without opening the comments sheet.
+        await tester.tap(playBtn);
+        await _pumpFrames(tester, count: 16);
+        expect(
+          harness.container.read(stationControllerProvider).isUsingVideoBackend,
+          isTrue,
+        );
+        expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+
+        // Tapping the video stage opens strict 16:9 video + controls band + read-only comments sheet.
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpFrames(tester, count: 20);
+
+        final videoFrame = find.byKey(
+          const Key('station_expanded_video_frame'),
+        );
+        final controlsBand = find.byKey(
+          const Key('station_sheet_controls_band'),
+        );
+        final commentsSheet = find.byKey(const Key('station_comments_sheet'));
+        final sheetPlayBtn = find.byKey(
+          const Key('station_sheet_play_pause_btn'),
+        );
+        expect(videoFrame, findsOneWidget);
+        expect(controlsBand, findsOneWidget);
+        expect(commentsSheet, findsOneWidget);
+        expect(sheetPlayBtn, findsOneWidget);
+        // Read-only: no text composer.
+        expect(find.byType(TextField), findsNothing);
+        // Single active video surface (no duplicate VideoPlayer surface).
+        expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+
+        final videoRect = tester.getRect(videoFrame);
+        final controlsRect = tester.getRect(controlsBand);
+        final sheetRect = tester.getRect(commentsSheet);
+        expect(videoRect.width / videoRect.height, closeTo(16 / 9, 0.02));
+        expect(videoRect.top, closeTo(44.0 + 52.0, 0.5));
+        expect(controlsRect.top, greaterThanOrEqualTo(videoRect.bottom - 0.5));
+        expect(sheetRect.top, greaterThanOrEqualTo(controlsRect.bottom - 0.5));
+        expect(
+          tester.getRect(sheetPlayBtn).width,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(sheetPlayBtn).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+
+        // Live chat messages loaded.
+        expect(find.text('Hello from st_live_1'), findsOneWidget);
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isTrue,
+        );
+
+        // Vertical swipe on PageView is locked while comments sheet is open.
+        await tester.drag(videoFrame, const Offset(0, -250));
+        await _pumpFrames(tester, count: 12);
+        expect(harness.container.read(stationControllerProvider).index, 0);
+
+        // Station switch while open refreshes chat for the new station.
+        await harness.container
+            .read(stationControllerProvider.notifier)
+            .skip(1);
+        await _pumpFrames(tester, count: 16);
+        expect(find.text('Hello from st_live_2'), findsOneWidget);
+
+        // Drag down on sheet header closes the sheet and stops chat polling.
+        await tester.fling(
+          find.byKey(const Key('station_comments_drag_header')),
+          const Offset(0, 260),
+          900,
+        );
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A6: comments sheet renders unavailable, empty, and error + retry states',
+      (tester) async {
+        final api = _FakeStationLiveApi();
+        var mode = 'unavailable';
+        api.onInitialChat = (videoId) async {
+          if (mode == 'unavailable') {
+            return const StationLiveChatPage.unavailable();
+          }
+          if (mode == 'empty') {
+            return const StationLiveChatPage(
+              messages: [],
+              nextContinuation: null,
+            );
+          }
+          if (mode == 'error') {
+            throw StateError('network failed');
+          }
+          return const StationLiveChatPage(
+            messages: [
+              StationLiveChatMessage(
+                id: 'recovered_1',
+                authorName: 'UserA',
+                text: 'Recovered chat message',
+              ),
+            ],
+            nextContinuation: null,
+          );
+        };
+
+        await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          customApi: api,
+        );
+
+        // Unavailable state.
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(
+          find.byKey(const Key('station_comments_unavailable')),
+          findsOneWidget,
+        );
+
+        // Close, switch to empty state, reopen.
+        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await _pumpFrames(tester, count: 16);
+        mode = 'empty';
+        await tester.tap(find.byKey(const Key('station_chat_entry_pill')));
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('station_comments_empty')), findsOneWidget);
+
+        // Close, switch to error state, reopen, then tap Retry to recover.
+        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await _pumpFrames(tester, count: 16);
+        mode = 'error';
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('station_comments_error')), findsOneWidget);
+
+        mode = 'recovered';
+        await tester.tap(find.byKey(const Key('station_comments_retry_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(find.text('Recovered chat message'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A3 & A7: AppShell isPageVisible false stops video & chat and hands off to audio; layout holds at 360x500 tight-height, 360x640 RTL textScale 1.3, and 915x412 landscape',
+      (tester) async {
+        // 1. Tight-height 360x500 with SafeArea(top: 44, bottom: 20): strict 16:9 AND usable sheet height >= 200pt.
+        await _pumpStationScreen(
+          tester,
+          size: const Size(360, 500),
+          viewPadding: const EdgeInsets.only(top: 44, bottom: 20),
+        );
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await _pumpFrames(tester, count: 20);
+        final tightVideoRect = tester.getRect(
+          find.byKey(const Key('station_expanded_video_frame')),
+        );
+        final tightSheetRect = tester.getRect(
+          find.byKey(const Key('station_comments_sheet')),
+        );
+        expect(
+          tightVideoRect.width / tightVideoRect.height,
+          closeTo(16 / 9, 0.02),
+        );
+        expect(tightSheetRect.height - 20.0, greaterThanOrEqualTo(199.5));
+        expect(tester.takeException(), isNull);
+
+        // 2. 360x640 + RTL (ar) + textScale 1.3 (both collapsed and expanded).
+        await _pumpStationScreen(
+          tester,
+          size: const Size(360, 640),
+          locale: const Locale('ar'),
+          textScale: 1.3,
+        );
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 3. 915x412 wide/landscape safe fallback (audio-only, zero overflow).
+        final wideHarness = await _pumpStationScreen(
+          tester,
+          size: const Size(915, 412),
+        );
+        expect(
+          wideHarness.container
+              .read(stationControllerProvider)
+              .isVideoSurfaceVisible,
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+
+        // 4. AppShell keep-alive visibility toggle: isPageVisible true -> false stops video & chat and continues audio.
+        final toggleApi = _FakeStationLiveApi();
+        final toggleAudio = MockAudioBackend();
+        final toggleVideo = MockVideoBackend();
+        addTearDown(() async {
+          await toggleAudio.dispose();
+          await toggleVideo.dispose();
+        });
+        final toggleContainer = ProviderContainer(
+          overrides: [
+            onlineCheckerProvider.overrideWithValue(() async => true),
+            ytmInnerTubeClientProvider.overrideWithValue(toggleApi),
+            audioBackendProvider.overrideWithValue(toggleAudio),
+            videoBackendProvider.overrideWithValue(toggleVideo),
+            offlineMediaStoreProvider.overrideWithValue(
+              InMemoryOfflineMediaStore(),
+            ),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: const []),
+            ),
+            stationCatalogProvider.overrideWith((ref) => const [_station1]),
+          ],
+        );
+        addTearDown(toggleContainer.dispose);
+        _setViewport(tester, const Size(390, 844));
+
+        Widget buildApp({required bool visible}) => UncontrolledProviderScope(
+          container: toggleContainer,
+          child: MaterialApp(
+            theme: buildYtmDarkTheme(),
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: StationScreen(isPageVisible: visible),
+          ),
+        );
+
+        await tester.pumpWidget(buildApp(visible: true));
+        await _pumpFrames(tester, count: 16);
+        await tester.tap(find.byKey(const Key('station_play_pause_st_live_1')));
+        await _pumpFrames(tester, count: 16);
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(
+          toggleContainer.read(stationControllerProvider).isUsingVideoBackend,
+          isTrue,
+        );
+        expect(
+          toggleContainer.read(stationLiveChatControllerProvider).isActive,
+          isTrue,
+        );
+
+        // Simulate AppShell switching from /station to /home without disposing StationScreen.
+        await tester.pumpWidget(buildApp(visible: false));
+        await _pumpFrames(tester, count: 20);
+        expect(
+          toggleContainer.read(stationControllerProvider).isUsingVideoBackend,
+          isFalse,
+        );
+        expect(
+          toggleContainer.read(stationControllerProvider).isPlaying,
+          isTrue,
+        );
+        expect(
+          toggleContainer.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+}

@@ -764,5 +764,8 @@
   "playerModeSong": "Song",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Vollbild",
-  "playerVideoExitFullscreen": "Vollbild beenden"
+  "playerVideoExitFullscreen": "Vollbild beenden",
+  "stationLiveChat": "Livechat",
+  "stationLiveChatUnavailable": "Der Livechat ist für diesen Stream nicht verfügbar",
+  "stationLiveChatEmpty": "Noch keine Nachrichten"
 }

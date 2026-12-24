@@ -764,5 +764,8 @@
   "playerModeSong": "Песня",
   "playerModeVideo": "Видео",
   "playerVideoFullscreen": "На весь экран",
-  "playerVideoExitFullscreen": "Выйти из полноэкранного режима"
+  "playerVideoExitFullscreen": "Выйти из полноэкранного режима",
+  "stationLiveChat": "Чат",
+  "stationLiveChatUnavailable": "Чат недоступен для этой трансляции",
+  "stationLiveChatEmpty": "Сообщений пока нет"
 }
