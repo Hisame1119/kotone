@@ -301,9 +301,18 @@ void main() {
         reason: 'Duplicate .appiconset folders conflict with .icon bundles in Xcode 26',
       );
 
-      // project.pbxproj の 3 構成すべてに ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES 72 件が登録されていること
+      // project.pbxproj に 73 件すべて folder.iconcomposer.icon として登録され、
+      // 3 構成すべてに ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES 72 件が登録されていること
       final pbxText = File('ios/Runner.xcodeproj/project.pbxproj')
           .readAsStringSync();
+      final iconComposerRefs = RegExp(
+        r'lastKnownFileType = folder\.iconcomposer\.icon; path = ([A-Za-z0-9_]+)\.icon;',
+      ).allMatches(pbxText).map((m) => m.group(1)!).toSet();
+      expect(
+        iconComposerRefs,
+        equals(requiredBundles.toSet()),
+        reason: 'Every .icon bundle must be registered with lastKnownFileType = folder.iconcomposer.icon',
+      );
       final altBlocks = RegExp(
         r'ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = \(([^)]*)\);',
       ).allMatches(pbxText).toList();

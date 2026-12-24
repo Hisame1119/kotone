@@ -278,7 +278,7 @@ def sync_pbxproj(all_bundle_names: list[str], alternate_names: list[str]) -> Non
             f"\t\t{bf_id} /* {fname} in Resources */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fname} */; }};"
         )
         fr_lines.append(
-            f'\t\t{ref_id} /* {fname} */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = {fname}; sourceTree = "<group>"; }};'
+            f'\t\t{ref_id} /* {fname} */ = {{isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = {fname}; sourceTree = "<group>"; }};'
         )
         grp_children.append(f"\t\t\t\t{ref_id} /* {fname} */,")
         res_lines.append(f"\t\t\t\t{bf_id} /* {fname} in Resources */,")
