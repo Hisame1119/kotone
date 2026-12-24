@@ -20,19 +20,21 @@ icon=$data/icons/hicolor/256x256/apps/kotone.png
 # Where this script put the app when it was named ytm-rs.
 old_lib=$HOME/.local/lib/ytm-rs
 
-# Remove the old-named copy, so there's one menu entry and one command. Only what this
-# script or the app installed goes: settings ($data/ytm-rs, or a "data" folder beside a
-# portable copy) and sign-ins stay, and so does a `ytm-rs` command that isn't its link.
+# Remove an installed app ($2) from its folder ($1): only the files this script and the
+# app's updater put there. The folder goes too, unless something else is in it.
+remove_app() {
+    rm -f "$1/$2" "$1/$2.new" "$1/.ytm-rs.new" "$1/install.sh" "$1/install.txt"
+    rmdir "$1" 2>/dev/null || true
+}
+
+# Remove the old-named copy, so there's one menu entry and one command. Settings
+# ($data/ytm-rs) and sign-ins stay, and so does a `ytm-rs` command that isn't its link.
 remove_old() {
     rm -f "$data/applications/ytm-rs.desktop" "$data/icons/hicolor/256x256/apps/ytm-rs.png"
     old_autostart=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/ytm-rs.desktop
     if grep -qF "$old_lib/ytm-rs" "$old_autostart" 2>/dev/null; then rm -f "$old_autostart"; fi
     if [ "$(readlink "$bin/ytm-rs" 2>/dev/null)" = "$old_lib/ytm-rs" ]; then rm -f "$bin/ytm-rs"; fi
-    if [ -e "$old_lib/data" ]; then
-        rm -f "$old_lib/ytm-rs" "$old_lib/install.sh" "$old_lib/install.txt"
-    else
-        rm -rf "$old_lib"
-    fi
+    remove_app "$old_lib" ytm-rs
 }
 
 refresh() {
@@ -41,7 +43,7 @@ refresh() {
 }
 
 if [ "$1" = "--uninstall" ]; then
-    rm -rf "$lib"
+    remove_app "$lib" kotone
     rm -f "$desktop" "$icon"
     # Settings › General › Open when you sign in.
     rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/kotone.desktop"

@@ -493,7 +493,8 @@ jobs:
 
     env:
       IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Pull requests never read the secret.
+      HAS_ARTIFACT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository
@@ -708,7 +709,8 @@ jobs:
     needs: analyze-and-test
 
     env:
-      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Pull requests never read the secret.
+      HAS_ARTIFACT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository

@@ -202,8 +202,11 @@ def write(path: pathlib.Path, text: str = "x", mode: int = 0o644) -> pathlib.Pat
     return path
 
 
-def run_install(portable_data: bool, own_command: bool) -> None:
-    """Install over an old-named copy in a throwaway home, then uninstall."""
+def run_install(own_files: bool) -> None:
+    """Install over an old-named copy in a throwaway home, then uninstall.
+
+    With own_files, the user has files of their own in the places being cleaned.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         home, stubs, download = root / "home", root / "stubs", root / "download"
@@ -224,17 +227,18 @@ def run_install(portable_data: bool, own_command: bool) -> None:
             write(config / "autostart/ytm-rs.desktop", f"Exec={lib}/ytm-rs/ytm-rs --autostart\n"),
         ]
         kept = [write(data / "kotone/settings.json"), write(data / "ytm-rs/settings.json")]
-        if portable_data:
-            kept.append(write(lib / "ytm-rs/data/settings.json"))
         commands.mkdir(parents=True)
-        if own_command:
+        if own_files:
+            kept.append(write(lib / "ytm-rs/data/settings.json"))
+            kept.append(write(lib / "ytm-rs/notes.txt"))
             kept.append(write(commands / "ytm-rs", "#!/bin/sh\n", 0o755))
         else:
+            old.append(lib / "ytm-rs")
             (commands / "ytm-rs").symlink_to(lib / "ytm-rs/ytm-rs")
             old.append(commands / "ytm-rs")
 
         env = {"HOME": str(home), "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(config), "PATH": f"{stubs}:{os.environ['PATH']}"}
-        case = f"install.sh (portable_data={portable_data}, own_command={own_command})"
+        case = f"install.sh (own_files={own_files})"
 
         def run(*args: str) -> None:
             result = subprocess.run(["sh", str(download / "install.sh"), *args], env=env, capture_output=True, text=True)
@@ -250,6 +254,10 @@ def run_install(portable_data: bool, own_command: bool) -> None:
         for path in old:
             check(not os.path.lexists(path), f"{case}: left behind: {path.relative_to(home)}")
         write(config / "autostart/kotone.desktop")
+        if own_files:
+            kept.append(write(lib / "kotone/notes.txt"))
+        else:
+            new.append(lib / "kotone")
         run("--uninstall")
         for path in [*new, commands / "kotone", config / "autostart/kotone.desktop"]:
             check(not os.path.lexists(path), f"{case}: uninstall left {path.relative_to(home)}")
@@ -271,8 +279,8 @@ def main() -> int:
     check_linux()
     sandboxed = sys.platform == "linux"
     if sandboxed:
-        run_install(portable_data=False, own_command=False)
-        run_install(portable_data=True, own_command=True)
+        run_install(own_files=False)
+        run_install(own_files=True)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     if errors:
