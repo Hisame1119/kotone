@@ -32,6 +32,7 @@ import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
+import '../../../ytm/domain/video_pairing_models.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../../ytm/presentation/widgets/library_collection_menu.dart';
@@ -69,6 +70,7 @@ class _MobileQueueGeometry {
     required Size viewportSize,
     required this.safePadding,
     this.includeWebVolumeBar = false,
+    this.videoMode = false,
   }) : isCompactHeight = viewportSize.height < 700,
        fullTop = safePadding.top + QueueMiniBar.height,
        peekBarHeight =
@@ -106,16 +108,42 @@ class _MobileQueueGeometry {
       fullTop + halfControlsBandHeight + 100.0,
       maxHalfSheetTop,
     );
-    final desiredHalfSheetTop = math.min(
-      viewportWidth + halfControlsBandHeight,
-      viewportHeight * 0.56,
-    );
-    halfSheetTop = desiredHalfSheetTop.clamp(minHalfSheetTop, maxHalfSheetTop);
-    halfArtHeight = math.max(
-      halfSheetTop - halfControlsBandHeight,
-      safePadding.top + 96.0,
-    );
-    halfArtRect = Rect.fromLTWH(0.0, 0.0, viewportWidth, halfArtHeight);
+    if (videoMode) {
+      // Reserve top safe area + header band for top-right actions, then place
+      // the 16:9 media frame directly below with controls and half sheet under it.
+      final headerBottom =
+          safePadding.top + PlayerArtworkLayout.artworkHeaderHeight;
+      final videoHeight = viewportWidth * 9.0 / 16.0;
+      final maxVideoBottom = math.max(
+        headerBottom + 96.0,
+        maxHalfSheetTop - halfControlsBandHeight,
+      );
+      halfArtHeight = (headerBottom + videoHeight).clamp(
+        headerBottom + 96.0,
+        maxVideoBottom,
+      );
+      halfSheetTop = halfArtHeight + halfControlsBandHeight;
+      halfArtRect = Rect.fromLTWH(
+        0.0,
+        headerBottom,
+        viewportWidth,
+        halfArtHeight - headerBottom,
+      );
+    } else {
+      final desiredHalfSheetTop = math.min(
+        viewportWidth + halfControlsBandHeight,
+        viewportHeight * 0.56,
+      );
+      halfSheetTop = desiredHalfSheetTop.clamp(
+        minHalfSheetTop,
+        maxHalfSheetTop,
+      );
+      halfArtHeight = math.max(
+        halfSheetTop - halfControlsBandHeight,
+        safePadding.top + 96.0,
+      );
+      halfArtRect = Rect.fromLTWH(0.0, 0.0, viewportWidth, halfArtHeight);
+    }
     fullArtRect = Rect.fromLTWH(14.0, safePadding.top + 10.0, 40.0, 40.0);
 
     playSize = isCompactHeight ? 58.0 : 72.0;
@@ -147,6 +175,7 @@ class _MobileQueueGeometry {
 
   final EdgeInsets safePadding;
   final bool includeWebVolumeBar;
+  final bool videoMode;
   final double viewportWidth;
   final double viewportHeight;
   final bool isCompactHeight;
@@ -640,7 +669,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return done.future;
   }
 
-  /// シートを開く。歌詞ページは全展開、それ以外はモバイル半分・ワイド全展開。
+  bool _isVideoMediaMode(PlayerQueueState playerState) =>
+      playerState.activeMediaMode == PlayerMediaMode.video;
+
+  /// Opens the drawer sheet to [tabIndex].
+  ///
+  /// On mobile portrait: song-mode lyrics open full, video-mode lyrics and
+  /// queue/related open half. Wide viewports always open full.
   void _openDrawer(int tabIndex, {double? targetStage}) {
     final clampedTab = tabIndex.clamp(_pageLyrics, _pageRelated);
     setState(() {
@@ -655,11 +690,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _drawerPageController.jumpToPage(clampedTab);
       _isSyncingDrawerPage = false;
     }
+    final isVideoMode = _isVideoMediaMode(ref.read(playerControllerProvider));
     final resolvedStage =
         targetStage ??
-        (clampedTab == _pageLyrics || _isWideViewport
+        (_isWideViewport
             ? _drawerFull
-            : _drawerHalf);
+            : (clampedTab == _pageLyrics
+                  ? (isVideoMode ? _drawerHalf : _drawerFull)
+                  : _drawerHalf));
     unawaited(_snapDrawerTo(resolvedStage));
   }
 
@@ -691,22 +729,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
-  /// シート内タブ／下部ボタンの選択。状態はどちらも同じ [_drawerTabIndex]。
+  /// Selects a drawer tab from either the bottom action bar or sheet header.
   ///
-  /// 歌詞ページは全展開でのみ表示するため、半分（以下）で歌詞を選んだら
-  /// 全展開へ開いてから表示する。歌詞⇔キューの遷移はページ送りで直通。
+  /// When the sheet is already open (half or full), switching tabs preserves
+  /// the current expansion stage; tapping the active tab in the sheet header
+  /// closes the sheet.
   void _selectDrawerTab(int tabIndex, {bool fromSheetTab = false}) {
     final clamped = tabIndex.clamp(_pageLyrics, _pageRelated);
-    // シート内タブで選択中タブを再押下したら閉じる。下部ボタンは
-    // シートが上のレイヤーにある間は押せないため対象にしない。
+    // Re-tapping the active tab inside the open sheet closes it.
     if (fromSheetTab &&
         clamped == _drawerTabIndex &&
         _drawerController.value >= 0.25) {
       _closeDrawer();
-      return;
-    }
-    if (clamped == _pageLyrics && _drawerController.value < 0.99) {
-      _openDrawer(clamped, targetStage: _drawerFull);
       return;
     }
     if (_drawerController.value < 0.25) {
@@ -1136,12 +1170,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         });
       }
     }
+    final isViewportSettled =
+        !_drawerController.isAnimating &&
+        (v < 0.02 || (v - _drawerHalf).abs() < 0.02 || v > 0.98);
     return PageView.builder(
       key: const Key('queue_sheet_pageview'),
       controller: _drawerPageController,
-      physics: _DrawerPagePhysics(
-        lockLyrics: v < 0.99 && _drawerTabIndex != _pageLyrics,
-      ),
+      physics: const PageScrollPhysics(),
       onPageChanged: (idx) {
         if (_isSyncingDrawerPage) return;
         if (idx != _pageLyrics) {
@@ -1154,12 +1189,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         return switch (index) {
           _pageLyrics =>
             (_drawerTabIndex == _pageLyrics ||
-                    (v > 0.75 && _drawerPagePosition() < 0.9))
+                    (v > 0.45 && _drawerPagePosition() < 0.95))
                 ? _buildLyricsPanel(
                     context,
                     playerState,
                     settings,
                     controlsBottomInset: 24.0 + safePadding.bottom,
+                    extraBottomInset: extraBottomInset,
+                    isViewportSettled: isViewportSettled,
                   )
                 : const SizedBox.shrink(key: Key('lyrics_page_hidden')),
           _pageQueue => _buildQueueList(
@@ -1236,17 +1273,33 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     late final double target;
     if (_drawerTabIndex == _pageLyrics) {
-      // 歌詞ページは半分で止まらない。小さい引きは全展開へ戻り、
-      // 大きい引きは閉じる（peek まで一気に下がる）。
       if (_drawerDragStartStage <= _drawerPeek + 0.01) {
         target =
             (velocityPyPerSec < -240 || (velocityPyPerSec <= 240 && v > 0.18))
-            ? _drawerFull
+            ? (_isVideoMediaMode(ref.read(playerControllerProvider))
+                  ? _drawerHalf
+                  : _drawerFull)
             : _drawerPeek;
+      } else if (_drawerDragStartStage >= _drawerFull - 0.01) {
+        // From full lyrics: quick downward flicks or drags past half close the
+        // sheet; deliberate low-velocity release near half settles at half.
+        if (velocityPyPerSec > 240 || v < 0.46) {
+          target = _drawerPeek;
+        } else if (velocityPyPerSec.abs() <= 240 && v <= 0.72) {
+          target = _drawerHalf;
+        } else {
+          target = _drawerFull;
+        }
       } else {
-        target = (velocityPyPerSec > 240 || v < 0.72)
-            ? _drawerPeek
-            : _drawerFull;
+        // From half lyrics: swipe up expands to full, swipe down closes.
+        if (velocityPyPerSec < -240 || (velocityPyPerSec <= 240 && v > 0.72)) {
+          target = _drawerFull;
+        } else if (velocityPyPerSec > 240 ||
+            (velocityPyPerSec >= -240 && v < 0.28)) {
+          target = _drawerPeek;
+        } else {
+          target = _drawerHalf;
+        }
       }
     } else if (_drawerDragStartStage <= _drawerPeek + 0.01) {
       if (v > 0.76) {
@@ -1825,10 +1878,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
+    final isVideoMode = _isVideoMediaMode(playerState);
     final geom = _MobileQueueGeometry(
       viewportSize: viewportSize,
       safePadding: safePadding,
       includeWebVolumeBar: showWebVolumeBar,
+      videoMode: isVideoMode,
     );
 
     return AnimatedBuilder(
@@ -2082,8 +2137,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                         key: const ValueKey('mobile_stage_half_hero'),
                         left: 0,
                         right: 0,
-                        top: 0,
-                        height: geom.halfArtHeight,
+                        top: geom.halfArtRect.top,
+                        height: geom.halfArtRect.height,
                         child: IgnorePointer(
                           ignoring: halfHeroOpacity < 0.15,
                           child: Opacity(
@@ -2098,67 +2153,129 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 onSwipe: _handleTrackSwipe,
                                 willChangeTrack: _willTrackSwipeChangeTrack,
                                 travel: 140,
-                                child: Align(
-                                  alignment: Alignment.bottomCenter,
-                                  child: SizedBox(
-                                    height: 88.0,
-                                    width: double.infinity,
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Colors.transparent,
-                                            Colors.black.withValues(
-                                              alpha: 0.78,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          16,
-                                          16,
-                                          16,
-                                          20,
-                                        ),
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.end,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              track.title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 16,
-                                                fontWeight: FontWeight.w800,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              track.artist.isEmpty
-                                                  ? 'YouTube Music'
-                                                  : track.artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.78,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    if (!isVideoMode)
+                                      Align(
+                                        alignment: Alignment.topCenter,
+                                        child: IgnorePointer(
+                                          child: SizedBox(
+                                            height: safePadding.top + 60.0,
+                                            width: double.infinity,
+                                            child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                gradient: LinearGradient(
+                                                  begin: Alignment.topCenter,
+                                                  end: Alignment.bottomCenter,
+                                                  colors: [
+                                                    Colors.black.withValues(
+                                                      alpha: 0.48,
+                                                    ),
+                                                    Colors.transparent,
+                                                  ],
                                                 ),
                                               ),
                                             ),
-                                          ],
+                                          ),
+                                        ),
+                                      ),
+                                    Align(
+                                      alignment: Alignment.bottomCenter,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 88.0,
+                                        ),
+                                        child: SizedBox(
+                                          width: double.infinity,
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  Colors.transparent,
+                                                  Colors.black.withValues(
+                                                    alpha: 0.78,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            child: Padding(
+                                              padding:
+                                                  const EdgeInsets.fromLTRB(
+                                                    16,
+                                                    16,
+                                                    16,
+                                                    20,
+                                                  ),
+                                              child: Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.end,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    track.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: Colors.white,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    track.artist.isEmpty
+                                                        ? 'YouTube Music'
+                                                        : track.artist,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.78,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (isDrawerActive && v < 0.98 && halfHeroOpacity > 0.01)
+                      Positioned(
+                        key: const ValueKey('mobile_stage_half_top_actions'),
+                        left: safePadding.left,
+                        right: safePadding.right,
+                        top: safePadding.top,
+                        height: PlayerArtworkLayout.artworkHeaderHeight,
+                        child: ExcludeSemantics(
+                          excluding: halfHeroOpacity < 0.15,
+                          child: IgnorePointer(
+                            ignoring: halfHeroOpacity < 0.15,
+                            child: Opacity(
+                              opacity: halfHeroOpacity,
+                              child: _buildHalfTopActionRow(
+                                context,
+                                playerState,
+                                controller,
+                                track,
                               ),
                             ),
                           ),
@@ -3087,10 +3204,88 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
+  /// Top-right action row shown during mobile half expansion.
+  ///
+  /// Order (LTR left -> right, mirrored in RTL):
+  /// `[Download] [Like] [Add to playlist] [More (...)]`.
+  Widget _buildHalfTopActionRow(
+    BuildContext context,
+    PlayerQueueState playerState,
+    PlayerController controller,
+    YtmTrack track,
+  ) {
+    final actionTrack = playerState.canonicalCurrentTrack ?? track;
+    final showPlaylistButton = canEditYtmPlaylists(ref);
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(end: 8),
+        child: Row(
+          key: const Key('half_top_action_row'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildPlayerDownloadButton(
+              context,
+              actionTrack,
+              buttonKey: const Key('half_action_download_btn'),
+              semanticsKey: const Key('half_action_download_semantics'),
+              queuePositionKey: const Key(
+                'half_action_download_queue_position',
+              ),
+            ),
+            _buildLikeButton(
+              playerState,
+              controller,
+              actionTrack,
+              buttonKey: const Key('half_action_like_btn'),
+            ),
+            if (showPlaylistButton)
+              SizedBox(
+                width: kMinTapTarget,
+                height: kMinTapTarget,
+                child: IconButton(
+                  key: const Key('half_action_add_to_playlist_btn'),
+                  tooltip: context.l10n.playlistAddTitle,
+                  padding: EdgeInsets.zero,
+                  constraints: kMinTapTargetConstraints,
+                  onPressed: () => unawaited(
+                    showAddToPlaylistSheet(context, ref, actionTrack),
+                  ),
+                  icon: Icon(
+                    Icons.playlist_add_rounded,
+                    color: Colors.white.withValues(alpha: 0.88),
+                  ),
+                ),
+              ),
+            SizedBox(
+              width: kMinTapTarget,
+              height: kMinTapTarget,
+              child: IconButton(
+                key: const Key('half_action_more_btn'),
+                tooltip: context.l10n.playerMoreActions,
+                padding: EdgeInsets.zero,
+                constraints: kMinTapTargetConstraints,
+                onPressed: () =>
+                    unawaited(_showPlayerMoreSheet(context, actionTrack)),
+                icon: Icon(
+                  Icons.more_vert_rounded,
+                  size: 24,
+                  color: Colors.white.withValues(alpha: 0.88),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlayerDownloadButton(
     BuildContext context,
     YtmTrack track, {
     required Key buttonKey,
+    Key semanticsKey = const Key('player_download_semantics'),
+    Key queuePositionKey = const Key('player_download_queue_position'),
   }) {
     if (!track.isPlayable) {
       return const SizedBox.shrink();
@@ -3129,7 +3324,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         width: kMinTapTarget,
         height: kMinTapTarget,
         child: Semantics(
-          key: const Key('player_download_semantics'),
+          key: semanticsKey,
           button: true,
           label: tooltip,
           excludeSemantics: true,
@@ -3161,7 +3356,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           right: -6,
                           top: -6,
                           child: Container(
-                            key: const Key('player_download_queue_position'),
+                            key: queuePositionKey,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 4,
                               vertical: 1,
@@ -3837,18 +4032,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     PlayerQueueState playerState,
     LyricsSettingsState settings, {
     double controlsBottomInset = 24.0,
+    double extraBottomInset = 0.0,
+    bool isViewportSettled = true,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
     final unisonState = ref.watch(unisonCommunityProvider);
-    final currentTrack = playerState.currentTrack;
+    final currentTrack = playerState.canonicalCurrentTrack;
 
     final Widget innerChild;
     if (playerState.isLoadingLyrics) {
-      innerChild = const Center(
-        key: ValueKey('lyrics_loading'),
-        child: CircularProgressIndicator(),
+      innerChild = Padding(
+        padding: EdgeInsets.only(bottom: math.max(0.0, extraBottomInset)),
+        child: const Center(
+          key: ValueKey('lyrics_loading'),
+          child: CircularProgressIndicator(),
+        ),
       );
     } else if (outcome == null ||
         outcome.document.syncLevel == LyricsSyncLevel.none ||
@@ -3860,64 +4060,69 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       final reqState = currentTrack != null
           ? unisonState.requestStateFor(currentTrack.videoId)
           : const UnisonRequestUiState();
-      innerChild = Center(
-        key: const ValueKey('lyrics_empty'),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.lyrics_outlined,
-                size: 46,
-                color: Colors.white.withValues(alpha: 0.62),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                context.l10n.playerLyricsNotRegistered,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  IconButton.filledTonal(
-                    tooltip: context.l10n.playerLyricsSearchAgain,
-                    onPressed: () => unawaited(controller.retryCurrentLyrics()),
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-                  if (canRequest && currentTrack != null)
-                    FilledButton.tonalIcon(
-                      key: const Key('lyrics_unison_request_btn'),
-                      onPressed: (reqState.isSubmitting || reqState.isRequested)
-                          ? null
-                          : () => unawaited(
-                              _handleUnisonRequestLyrics(currentTrack),
-                            ),
-                      icon: Icon(
-                        reqState.isRequested
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.add_comment_outlined,
-                        size: 18,
-                      ),
-                      label: Text(
-                        reqState.isSubmitting
-                            ? context.l10n.lyricsRequestSending
-                            : reqState.isRequested
-                            ? (reqState.requestCount != null
-                                  ? context.l10n.lyricsRequestedCount(
-                                      reqState.requestCount!,
-                                    )
-                                  : context.l10n.lyricsRequested)
-                            : context.l10n.lyricsRequestBetterLyrics,
-                      ),
+      innerChild = Padding(
+        padding: EdgeInsets.only(bottom: math.max(0.0, extraBottomInset)),
+        child: Center(
+          key: const ValueKey('lyrics_empty'),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.lyrics_outlined,
+                  size: 46,
+                  color: Colors.white.withValues(alpha: 0.62),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  context.l10n.playerLyricsNotRegistered,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: context.l10n.playerLyricsSearchAgain,
+                      onPressed: () =>
+                          unawaited(controller.retryCurrentLyrics()),
+                      icon: const Icon(Icons.refresh_rounded),
                     ),
-                ],
-              ),
-            ],
+                    if (canRequest && currentTrack != null)
+                      FilledButton.tonalIcon(
+                        key: const Key('lyrics_unison_request_btn'),
+                        onPressed:
+                            (reqState.isSubmitting || reqState.isRequested)
+                            ? null
+                            : () => unawaited(
+                                _handleUnisonRequestLyrics(currentTrack),
+                              ),
+                        icon: Icon(
+                          reqState.isRequested
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.add_comment_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          reqState.isSubmitting
+                              ? context.l10n.lyricsRequestSending
+                              : reqState.isRequested
+                              ? (reqState.requestCount != null
+                                    ? context.l10n.lyricsRequestedCount(
+                                        reqState.requestCount!,
+                                      )
+                                    : context.l10n.lyricsRequested)
+                              : context.l10n.lyricsRequestBetterLyrics,
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -3968,6 +4173,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               subtextScale: settings.subtextScale,
               romanOnly: settings.effectiveRomanOnly,
               controlsBottomInset: controlsBottomInset,
+              extraBottomInset: extraBottomInset,
+              isViewportSettled: isViewportSettled,
               onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
               onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
               unisonScore: voteState?.score,
@@ -5467,33 +5674,6 @@ class _BottomActionIcon extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-/// キューシートのページ送り物理。
-///
-/// 半分の間（[lockLyrics]）は歌詞ページ（先頭）へ送れず、キュー
-/// ページの手前で止まる。全展開では通常のページ送りになる。
-class _DrawerPagePhysics extends PageScrollPhysics {
-  const _DrawerPagePhysics({required this.lockLyrics, super.parent});
-
-  final bool lockLyrics;
-
-  @override
-  _DrawerPagePhysics applyTo(ScrollPhysics? ancestor) {
-    return _DrawerPagePhysics(
-      lockLyrics: lockLyrics,
-      parent: buildParent(ancestor),
-    );
-  }
-
-  @override
-  double applyBoundaryConditions(ScrollMetrics position, double value) {
-    if (lockLyrics && value < position.viewportDimension) {
-      // キューページ（1 ページ分）より手前へは進ませない。
-      return value - position.viewportDimension;
-    }
-    return super.applyBoundaryConditions(position, value);
   }
 }
 
