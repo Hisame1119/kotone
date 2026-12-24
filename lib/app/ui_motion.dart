@@ -61,6 +61,8 @@ class _SpringBottomSheetRouteContainerState
   late final AnimationController _translateController;
   double _sheetHeight = 360.0;
   bool _closing = false;
+  bool _isScrollableDragging = false;
+  bool _draggingFromOverscroll = false;
 
   @override
   void initState() {
@@ -123,6 +125,59 @@ class _SpringBottomSheetRouteContainerState
     }
   }
 
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollStartNotification) {
+      if (notification.dragDetails != null) {
+        _isScrollableDragging = true;
+      }
+      return false;
+    }
+    if (notification is OverscrollNotification) {
+      if (!_closing &&
+          notification.dragDetails != null &&
+          notification.overscroll < 0 &&
+          notification.metrics.pixels <= 0.5) {
+        _draggingFromOverscroll = true;
+        _translateController.value =
+            (_translateController.value - notification.overscroll).clamp(
+              0.0,
+              double.infinity,
+            );
+      }
+      return false;
+    }
+    if (notification is ScrollUpdateNotification) {
+      if (!_closing &&
+          _draggingFromOverscroll &&
+          _translateController.value > 0 &&
+          (notification.scrollDelta ?? 0.0) > 0) {
+        _translateController.value =
+            (_translateController.value - notification.scrollDelta!).clamp(
+              0.0,
+              double.infinity,
+            );
+      }
+      return false;
+    }
+    if (notification is ScrollEndNotification) {
+      _isScrollableDragging = false;
+      if (_draggingFromOverscroll) {
+        _draggingFromOverscroll = false;
+        if (!_closing) {
+          final vy = -(notification.dragDetails?.primaryVelocity ?? 0.0);
+          if (_translateController.value > 70.0 || vy > 450.0) {
+            unawaited(_dismiss(startVelocity: vy));
+          } else {
+            _animateSpringTo(0.0, velocity: vy * 0.25);
+          }
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Material(
@@ -160,12 +215,12 @@ class _SpringBottomSheetRouteContainerState
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onVerticalDragUpdate: (details) {
-                  if (_closing) return;
+                  if (_closing || _isScrollableDragging) return;
                   final next = _translateController.value + details.delta.dy;
                   _translateController.value = next < 0 ? next * 0.15 : next;
                 },
                 onVerticalDragEnd: (details) {
-                  if (_closing) return;
+                  if (_closing || _isScrollableDragging) return;
                   final vy = details.primaryVelocity ?? 0.0;
                   if (_translateController.value > 70.0 || vy > 450.0) {
                     unawaited(_dismiss(startVelocity: vy));
@@ -173,11 +228,14 @@ class _SpringBottomSheetRouteContainerState
                     _animateSpringTo(0.0, velocity: vy * 0.25);
                   }
                 },
-                child: _MeasureSizeBox(
-                  onSize: (size) {
-                    if (size.height > 0) _sheetHeight = size.height;
-                  },
-                  child: widget.builder(context),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleScrollNotification,
+                  child: _MeasureSizeBox(
+                    onSize: (size) {
+                      if (size.height > 0) _sheetHeight = size.height;
+                    },
+                    child: widget.builder(context),
+                  ),
                 ),
               ),
             ),

@@ -23,6 +23,7 @@ import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
@@ -77,6 +78,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _loadingRemotePage = false;
   int _remoteGeneration = 0;
   CancelToken? _remoteCancelToken;
+  bool _sortSheetOpen = false;
 
   @override
   void initState() {
@@ -530,6 +532,75 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
+  Future<void> _openSortSheet(
+    List<YtmLibrarySortOption> serverSortOptions,
+  ) async {
+    if (_sortSheetOpen) return;
+    _sortSheetOpen = true;
+    final openingFilter = _filter;
+    final openingGeneration = _remoteGeneration;
+    final l10n = context.l10n;
+    final useServerSort = serverSortOptions.isNotEmpty;
+    final currentLabel = useServerSort
+        ? (_selectedServerSortLabel ?? serverSortOptions.first.label)
+        : _localSortLabel(l10n, _localSort);
+    final options = useServerSort
+        ? [
+            for (var i = 0; i < serverSortOptions.length; i++)
+              LiquidGlassOptionItem<Object>(
+                key: Key('library_sort_option_$i'),
+                value: serverSortOptions[i],
+                label: serverSortOptions[i].label,
+                selected: serverSortOptions[i].label == currentLabel,
+              ),
+          ]
+        : [
+            for (var i = 0; i < _LocalLibrarySort.values.length; i++)
+              LiquidGlassOptionItem<Object>(
+                key: Key('library_sort_option_$i'),
+                value: _LocalLibrarySort.values[i],
+                label: _localSortLabel(l10n, _LocalLibrarySort.values[i]),
+                selected: _LocalLibrarySort.values[i] == _localSort,
+              ),
+          ];
+
+    Object? selected;
+    try {
+      selected = await showLiquidGlassOptionSheet<Object>(
+        context: context,
+        sheetKey: const Key('library_sort_sheet'),
+        title: l10n.librarySortTooltip,
+        options: options,
+        lowPowerMode: ref.read(effectiveLowPowerProvider),
+      );
+    } finally {
+      _sortSheetOpen = false;
+    }
+
+    if (!mounted ||
+        selected == null ||
+        _filter != openingFilter ||
+        _remoteGeneration != openingGeneration) {
+      return;
+    }
+
+    final chosen = selected;
+    if (chosen is YtmLibrarySortOption) {
+      if (chosen.continuationToken != null) {
+        unawaited(
+          _fetchRemoteLibraryPage(
+            continuation: chosen.continuationToken,
+            selectedSortLabel: chosen.label,
+          ),
+        );
+      } else {
+        setState(() => _selectedServerSortLabel = chosen.label);
+      }
+    } else if (chosen is _LocalLibrarySort) {
+      setState(() => _localSort = chosen);
+    }
+  }
+
   Widget _buildSortAndViewRow(
     BuildContext context,
     List<YtmLibrarySortOption> serverSortOptions,
@@ -543,81 +614,59 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 10, 4),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          PopupMenuButton<Object>(
-            key: const Key('library_sort_dropdown'),
-            tooltip: l10n.librarySortTooltip,
-            onSelected: (selected) {
-              if (selected is YtmLibrarySortOption) {
-                if (selected.continuationToken != null) {
-                  unawaited(
-                    _fetchRemoteLibraryPage(
-                      continuation: selected.continuationToken,
-                      selectedSortLabel: selected.label,
+          Flexible(
+            child: Tooltip(
+              message: l10n.librarySortTooltip,
+              child: Semantics(
+                button: true,
+                label: '${l10n.librarySortTooltip}: $currentLabel',
+                excludeSemantics: true,
+                child: InkWell(
+                  key: const Key('library_sort_dropdown'),
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => unawaited(_openSortSheet(serverSortOptions)),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: kMinTapTarget,
+                      minHeight: kMinTapTarget,
                     ),
-                  );
-                } else {
-                  setState(() => _selectedServerSortLabel = selected.label);
-                }
-              } else if (selected is _LocalLibrarySort) {
-                setState(() => _localSort = selected);
-              }
-            },
-            itemBuilder: (menuContext) {
-              if (useServerSort) {
-                return [
-                  for (final opt in serverSortOptions)
-                    PopupMenuItem<Object>(
-                      value: opt,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 4,
+                      ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Expanded(child: Text(opt.label)),
-                          if (opt.label == currentLabel)
-                            const Icon(Icons.check_rounded, size: 18),
+                          Flexible(
+                            child: Text(
+                              currentLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: context.kotoneTheme.foreground,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 20,
+                            color: context.kotoneTheme.fg(0.85),
+                          ),
                         ],
                       ),
                     ),
-                ];
-              }
-              return [
-                for (final opt in _LocalLibrarySort.values)
-                  PopupMenuItem<Object>(
-                    value: opt,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(_localSortLabel(menuContext.l10n, opt)),
-                        ),
-                        if (opt == _localSort)
-                          const Icon(Icons.check_rounded, size: 18),
-                      ],
-                    ),
                   ),
-              ];
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    currentLabel,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: context.kotoneTheme.foreground,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 20,
-                    color: context.kotoneTheme.fg(0.85),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           IconButton(
             key: const Key('library_view_mode_toggle'),
             tooltip: _isGridView

@@ -156,7 +156,7 @@
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
 | 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない |
-| ガラス表現 | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐） |
+| ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |

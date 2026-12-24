@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_theme.dart';
+import 'tap_target.dart';
 import 'ui_motion.dart';
 
 /// iOS（IPA）ビルドでのみ Liquid Glass を有効化するデザインフラグ。
@@ -373,6 +374,8 @@ Future<T?> showLiquidGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool showDragHandle = true,
+  bool lowPowerMode = false,
+  double? maxWidth,
 }) {
   return showSpringBottomSheet<T>(
     context: context,
@@ -380,32 +383,204 @@ Future<T?> showLiquidGlassSheet<T>({
       final viewInsetsBottom = MediaQuery.viewInsetsOf(sheetContext).bottom;
       return Padding(
         padding: EdgeInsets.only(bottom: viewInsetsBottom),
-        child: FrostedGlassSurface(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          blurSigma: 28,
-          child: SafeArea(
-            top: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showDragHandle)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10, bottom: 6),
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: sheetContext.kotoneTheme.dragHandle,
-                        borderRadius: BorderRadius.circular(999),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          heightFactor: 1.0,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth ?? double.infinity),
+            child: FrostedGlassSurface(
+              lowPowerMode: lowPowerMode,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
+              ),
+              blurSigma: 28,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (showDragHandle)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10, bottom: 6),
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: sheetContext.kotoneTheme.dragHandle,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                Flexible(child: builder(sheetContext)),
-              ],
+                    Flexible(child: builder(sheetContext)),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       );
     },
   );
+}
+
+/// A selectable option row for [showLiquidGlassOptionSheet].
+class LiquidGlassOptionItem<T> {
+  const LiquidGlassOptionItem({
+    required this.value,
+    required this.label,
+    this.selected = false,
+    this.key,
+  });
+
+  final T value;
+  final String label;
+  final bool selected;
+  final Key? key;
+}
+
+/// Presents a single-choice bottom sheet in the unified [showLiquidGlassSheet]
+/// style with a title row, check-marked option rows, >= 44pt tap targets,
+/// scrollable overflow protection, and double-pop safety.
+Future<T?> showLiquidGlassOptionSheet<T>({
+  required BuildContext context,
+  required String title,
+  required List<LiquidGlassOptionItem<T>> options,
+  bool lowPowerMode = false,
+  Key? sheetKey,
+  ScrollController? scrollController,
+}) {
+  return showLiquidGlassSheet<T>(
+    context: context,
+    lowPowerMode: lowPowerMode,
+    maxWidth: 600,
+    builder: (sheetContext) => _LiquidGlassOptionSheetBody<T>(
+      key: sheetKey,
+      title: title,
+      options: options,
+      scrollController: scrollController,
+    ),
+  );
+}
+
+class _LiquidGlassOptionSheetBody<T> extends StatefulWidget {
+  const _LiquidGlassOptionSheetBody({
+    super.key,
+    required this.title,
+    required this.options,
+    this.scrollController,
+  });
+
+  final String title;
+  final List<LiquidGlassOptionItem<T>> options;
+  final ScrollController? scrollController;
+
+  @override
+  State<_LiquidGlassOptionSheetBody<T>> createState() =>
+      _LiquidGlassOptionSheetBodyState<T>();
+}
+
+class _LiquidGlassOptionSheetBodyState<T>
+    extends State<_LiquidGlassOptionSheetBody<T>> {
+  bool _popped = false;
+
+  void _select(BuildContext context, T value) {
+    if (_popped) return;
+    _popped = true;
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.75;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 4, 20, 12),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                widget.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: surface.foreground,
+                ),
+              ),
+            ),
+          ),
+          Divider(height: 1, color: surface.hairline(0.12)),
+          Flexible(
+            child: SingleChildScrollView(
+              controller: widget.scrollController,
+              physics: const ClampingScrollPhysics(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final option in widget.options)
+                    Semantics(
+                      button: true,
+                      selected: option.selected,
+                      child: InkWell(
+                        key: option.key,
+                        onTap: () => _select(context, option.value),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: kMinTapTarget,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              20,
+                              10,
+                              20,
+                              10,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    option.label,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: option.selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: option.selected
+                                          ? surface.foreground
+                                          : surface.fg(0.88),
+                                    ),
+                                  ),
+                                ),
+                                if (option.selected) ...[
+                                  const SizedBox(width: 12),
+                                  Icon(
+                                    Icons.check_rounded,
+                                    size: 20,
+                                    color: surface.accent,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
