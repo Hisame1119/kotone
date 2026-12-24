@@ -115,6 +115,49 @@ void main() {
     });
   });
 
+  group('start position (#159)', () {
+    castTest('a resumed item starts there on the TV', (t) async {
+      await t.playAndConnect([a]);
+      // A downloaded copy cannot be used by the TV.
+      await t.store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: b,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 3,
+          durationMs: 180000,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+      );
+      unawaited(t.player.playTrack(b, queue: [b], startPositionMs: 70000));
+      await t.wait();
+      expect(t.tv.videoId, 'b');
+      expect(t.tv.sent('load').last['pos'], 70000);
+      expect(t.api.resolved, contains('b'));
+
+      unawaited(t.cast.disconnect());
+      await t.wait();
+      unawaited(t.player.togglePlayPause());
+      await t.wait();
+      expect(t.phone.currentPositionMs, closeTo(70000, 1000));
+
+      await t.connect();
+      expect(t.tv.sent('load').last['pos'], closeTo(70000, 2000));
+    });
+
+    castTest('is kept when the target changes before any sound', (t) async {
+      t.api.broken.add('a');
+      unawaited(t.player.playTrack(a, queue: [a], startPositionMs: 70000));
+      await t.wait();
+      expect(t.state.status, PlayerPlaybackStatus.loading);
+      t.api.broken.clear();
+      await t.connect();
+      await t.wait(const Duration(seconds: 2));
+      expect(t.tv.videoId, 'a');
+      expect(t.tv.sent('load').last['pos'], 70000);
+    });
+  });
+
   group('songs', () {
     castTest('the TV gets the next ten songs in order', (t) async {
       final queue = [for (var i = 0; i < 15; i++) song('s$i')];

@@ -464,6 +464,55 @@ void main() {
     );
   });
 
+  group('start position (#159)', () {
+    const episode = YtmTrack(
+      videoId: 'episode_001',
+      title: 'Episode',
+      artist: 'Host',
+      durationSeconds: 180,
+      itemType: YtmItemType.video,
+      musicVideoType: YtmMusicVideoType.podcastEpisode,
+      episodeBrowseId: 'MPEDepisode_001',
+    );
+
+    test('carries over to video without an offset', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      await ctrl.setVideoSurfaceVisible(true);
+      await ctrl.playTrack(ugcTrack, queue: const [ugcTrack]);
+      await _pumpMicrotasks();
+      await ctrl.setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      await ctrl.playTrack(
+        episode,
+        queue: const [episode],
+        startPositionMs: 40000,
+      );
+      await _pumpMicrotasks(12);
+      final state = container.read(playerControllerProvider);
+      expect(state.isUsingVideoBackend, isTrue);
+      expect(state.currentPairing?.kind, YtmTrackMediaKind.videoOnly);
+      expect(videoBackend.currentPositionMs, 40000);
+    });
+
+    test('watch time starts where playback resumed', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      await ctrl.playTrack(
+        episode,
+        queue: const [episode],
+        startPositionMs: 40000,
+      );
+      await _pumpMicrotasks();
+      expect(audioBackend.currentPositionMs, 40000);
+      audioBackend.simulatePosition(52000);
+      await _pumpMicrotasks();
+      await ctrl.togglePlayPause();
+      await _pumpMicrotasks();
+      expect(api.watchTimeReports, hasLength(1));
+      expect(api.watchTimeReports.single.start, closeTo(40, 0.2));
+      expect(api.watchTimeReports.single.end, closeTo(52, 0.2));
+    });
+  });
+
   test(
     'video completion advances queue through unified listener (A7)',
     () async {

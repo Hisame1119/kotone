@@ -1057,6 +1057,7 @@ class _ErrorPlayerController extends PlayerController {
   @override
   Future<void> playTrack(
     YtmTrack track, {
+    int startPositionMs = 0,
     List<YtmTrack>? queue,
     String? overrideStreamUrl,
     String? fallbackStreamUrl,

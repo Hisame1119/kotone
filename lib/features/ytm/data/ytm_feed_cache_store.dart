@@ -67,11 +67,8 @@ class YtmFeedCacheStore {
     if (prefs == null) return;
     final capped = [
       for (final shelf in shelves.take(_maxShelves))
-        YtmShelf(
-          title: shelf.title,
-          items: shelf.items.take(_maxShelfItems).toList(growable: false),
-          browseId: shelf.browseId,
-          browseParams: shelf.browseParams,
+        shelf.withItems(
+          shelf.items.take(_maxShelfItems).toList(growable: false),
         ),
     ];
     final payload = jsonEncode({

@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_podcast_show_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
@@ -2194,6 +2195,37 @@ void main() {
       await _pumpFrames(tester, count: 14);
       expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
       expect(find.byKey(const Key('nav_tab_home')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('episode and show pages keep the folded tab bar (#159)', (
+      tester,
+    ) async {
+      await openPlayer(tester);
+      await _tapArtistAlbumLink(tester, 'Guest');
+      await _pumpFrames(tester, count: 14);
+      final router = GoRouter.of(
+        tester.element(find.byKey(const Key('artist_name'))),
+      );
+      for (final (path, extra) in <(String, Object)>[
+        (
+          '/episode',
+          const YtmTrack(
+            videoId: 'aaaaaaaaaaa',
+            title: 'Episode',
+            artist: 'Host',
+            episodeBrowseId: 'MPEDaaaaaaaaaaa',
+          ),
+        ),
+        (
+          '/podcast',
+          const YtmPodcastShowRouteArgs(title: 'Show', browseId: 'VLPL1'),
+        ),
+      ]) {
+        unawaited(router.push(path, extra: extra));
+        await _pumpFrames(tester, count: 14);
+        expect(find.byKey(const Key('nav_bar_expand_btn')), findsOneWidget);
+      }
       expect(tester.takeException(), isNull);
     });
 

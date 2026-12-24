@@ -5050,6 +5050,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     child: YtmTrackTile(
                       track: autoplayTracks[autoIndex],
                       openPlayerOnPlay: false,
+                      playEpisodesDirectly: true,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,
@@ -5078,6 +5079,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   track: item,
                   queueContext: queue,
                   openPlayerOnPlay: false,
+                  playEpisodesDirectly: true,
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 6,

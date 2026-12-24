@@ -13,7 +13,10 @@ import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
+import '../features/ytm/domain/ytm_models.dart';
 import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
+import '../features/ytm/presentation/screens/ytm_episode_screen.dart';
+import '../features/ytm/presentation/screens/ytm_podcast_show_screen.dart';
 import '../l10n/app_l10n.dart';
 import 'app_layout.dart';
 import 'app_shell.dart';
@@ -105,6 +108,31 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 child: YtmArtistScreen(args: args),
               );
             },
+          ),
+          GoRoute(
+            path: '/episode',
+            pageBuilder: (context, state) => CupertinoPage<void>(
+              key: state.pageKey,
+              child: YtmEpisodeScreen(
+                track: state.extra is YtmTrack
+                    ? state.extra! as YtmTrack
+                    : const YtmTrack(videoId: '', title: '', artist: ''),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/podcast',
+            pageBuilder: (context, state) => CupertinoPage<void>(
+              key: state.pageKey,
+              child: YtmPodcastShowScreen(
+                args: state.extra is YtmPodcastShowRouteArgs
+                    ? state.extra! as YtmPodcastShowRouteArgs
+                    : YtmPodcastShowRouteArgs(
+                        title: context.l10n.podcastFallbackTitle,
+                        browseId: '',
+                      ),
+              ),
+            ),
           ),
           GoRoute(
             path: LibraryHistoryScreen.routePath,

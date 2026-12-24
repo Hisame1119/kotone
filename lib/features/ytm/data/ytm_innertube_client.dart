@@ -11,6 +11,7 @@ import '../../auth/domain/auth_models.dart';
 import '../../station/data/station_live_chat_parser.dart';
 import '../../station/domain/station_live_chat_models.dart';
 import '../domain/video_pairing_models.dart';
+import '../domain/ytm_episode_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
@@ -19,6 +20,8 @@ import 'ytm_live_stream_api.dart';
 import 'ytm_pairing_matcher.dart';
 import 'ytm_playback_stream_api.dart';
 import 'ytm_playlist_api.dart';
+import 'ytm_podcast_api.dart';
+import 'ytm_podcast_parser.dart';
 import 'ytm_video_api.dart';
 
 /// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
@@ -214,6 +217,7 @@ class YtmInnerTubeClient
         YtmPlaybackStreamApi,
         YtmLiveChatApi,
         YtmPairingApi,
+        YtmPodcastApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
@@ -1036,7 +1040,7 @@ class YtmInnerTubeClient
       body: {'browseId': browseId},
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseArtistPage(json);
+    return YtmInnerTubeParser.parseArtistPage(json, browseId: browseId);
   }
 
   /// 曲のクレジット（作詞・作曲など）を取得する。クレジットページが
@@ -2494,6 +2498,92 @@ class YtmInnerTubeClient
       body: {
         'target': {'videoId': videoId},
       },
+      cancelToken: cancelToken,
+    );
+  }
+
+  // ---- Episodes and podcast shows (YtmPodcastApi) ----
+
+  @override
+  Future<YtmEpisodeDetail> fetchEpisode(
+    String episodeBrowseId, {
+    CancelToken? cancelToken,
+  }) async {
+    final videoId = ytmPodcastEpisodeVideoId(episodeBrowseId);
+    if (videoId == null) throw const YtmPodcastParseException('episode id');
+    final json = await _postWebRemix(
+      'browse',
+      body: {'browseId': episodeBrowseId},
+      cancelToken: cancelToken,
+    );
+    final detail = YtmPodcastParser.parseEpisodeDetail(json, videoId: videoId);
+    if (detail == null) throw const YtmPodcastParseException('episode');
+    return detail;
+  }
+
+  @override
+  Future<YtmPodcastShowPage> fetchPodcastShow(
+    String showBrowseId, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _postWebRemix(
+      'browse',
+      body: {'browseId': showBrowseId},
+      cancelToken: cancelToken,
+    );
+    final page = YtmPodcastParser.parseShow(json);
+    if (page == null) throw const YtmPodcastParseException('show');
+    return page;
+  }
+
+  @override
+  Future<YtmEpisodeList> fetchPodcastEpisodes(
+    String token, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _postWebRemix(
+      'browse',
+      body: {'continuation': token},
+      cancelToken: cancelToken,
+    );
+    if (json['continuationContents'] is! Map) {
+      throw const YtmPodcastParseException('episodes');
+    }
+    return YtmPodcastParser.parseEpisodeList(json);
+  }
+
+  @override
+  Future<void> setEpisodeSavedForLater(
+    String videoId, {
+    required bool saved,
+    String? markUnplayedToken,
+    CancelToken? cancelToken,
+  }) async {
+    const cleanUp = {'action': 'ACTION_REMOVE_WATCHED_VIDEOS'};
+    if (saved && markUnplayedToken != null) {
+      // Otherwise the clean-up below would drop the episode again.
+      await sendFeedback(markUnplayedToken, cancelToken: cancelToken);
+    }
+    await _editPlaylist(
+      saved ? 'save episode' : 'unsave episode',
+      YtmPodcastParser.watchLaterPlaylistId,
+      saved
+          ? [
+              cleanUp,
+              {
+                'action': 'ACTION_ADD_VIDEO',
+                'addedVideoId': videoId,
+                'dedupeOption': 'DEDUPE_OPTION_CHECK',
+                'addedVideoPositionIfManualSort': 0,
+              },
+            ]
+          : [
+              {
+                'action': 'ACTION_REMOVE_VIDEO_BY_VIDEO_ID',
+                'removedVideoId': videoId,
+              },
+              cleanUp,
+            ],
       cancelToken: cancelToken,
     );
   }
