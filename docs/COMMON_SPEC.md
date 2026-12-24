@@ -123,6 +123,14 @@
   - ステーションの音源は `YtmLiveStreamApi.resolveLiveAudioStream`（匿名経路、HLS の音声だけのプレイリスト、Premium・代替曲なし）。履歴は音が出た時点で 1 再生 1 回（ステーション履歴 `station_history_v1`、端末内の最近再生、ログイン中は YouTube Music の開始記録のみ）。
   - ステーション一覧（#112）: 固定→ホーム→履歴→検索の順で重複除去し、ステーション以外は入れない。ホーム取得（`fetchHome`）は初回応答の棚数によらず続きを辿り、「一緒に聴く」棚が入った時点で止める（上限4ページ・棚24件、続きの失敗時はそこまでで返す）。続き応答は旧形式 `sectionListContinuation` と新形式 `appendContinuationItemsAction` の両方を読む。検索発見は見つかれば6時間、0件成功は10分だけ保持する。先頭・末尾では止まり巻き戻らず、高速連続スワイプでは最後に止まった位置だけ再生し、件数は `現在 / 総数` を表示する。診断ログ（`[home]` / `[station]`）に取得元別件数（判定前後）・続き取得の有無・対象棚有無の真偽値を恒常的に残し、棚タイトル・曲名・videoId・URL・認証情報は出さない（個人化棚のタイトルには曲名・アーティスト名・表示名が入り得るため）。
 - 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
+- ストリーミング音源の再試行（#171。`PlayerController._acquireStream`、規則は `StreamRetryPolicy`）:
+  - 取得は `YtmPlaybackStreamApi.resolvePlaybackStream` を使い、失敗を `rateLimited`（いずれかの player 経路が 429）／`unavailable`（全経路が `UNPLAYABLE` か `ERROR` で、通信エラー・時間切れが混ざらない）／`transient`（それ以外すべて。`LOGIN_REQUIRED`・未知の status を含む）に分ける。認証経路が理由なしで空を返した場合は、全経路が `ERROR` のときだけ `unavailable` のままにする。ダウンロードと TV への先渡しは `resolveAudioStream` のままで、条件も変えない。
+  - 失敗したら 1・2・3・5・5…秒空けて取り直す。最初の失敗から 30 秒を過ぎる試行は始めない（実行中の試行は最後まで待つ）。`rateLimited` は即座に、`unavailable` は 2 回続いたら諦める。5 秒続けて再生できたら 1 件の失敗が終わったとみなし、それより早い再失敗は同じ予算を使う。
+  - 粘っている間は読み込み中のままにし、エラーは諦めた後だけ出す。自動で次の曲へは進まない。
+  - 取得は同時に 1 件（`_acquisition`）。曲の変更・ステーション・再生先や動画への切り替え・キューを閉じる操作では `_cancelAcquisition` を呼ぶ。`await` の後は `_isCurrentAcquisition` を確かめ、旧い取得の結果や後始末を新しい曲へ及ぼさない。
+  - 取得中の再生ボタンは一時停止（直前の再生操作から 1 秒以内の押下は無視）。OS の再生要求は無視し、OS の一時停止は取得を止める。一時停止後・諦めた後は `_needsStreamReacquire` が立ち、次の再生が新しい予算で取り直す。その間はバックエンドのイベントを捨てる。
+  - 取得中のシークは開始位置だけを動かし、再生エンジンには触れない。位置は `currentPlaybackPositionMs` を使う（音源が無い間、エンジンの位置は前の曲のものになるため）。
+  - 再生エンジンの失敗から始まった取得は匿名経路だけを使う。TV の再生失敗の回復は 1 曲 1 回、動画は 1 回取り直した後に音声へ切り替える（その音声取得は上の規則で粘る）。
 - 動画モード基盤（#137）:
   - `YtmTrack.musicVideoType` に生の `YtmMusicVideoType`（`atv` / `omv` / `ugc` / `officialSourceMusic` / `podcastEpisode` / `unknown`）を保持する（既存の `MPED` 解析経路 #97 は変えず、#159 のエピソード分離と整合させる）。
   - ペアリング（`YtmPairingApi` / `YtmTrackPairing`）: Premium 時は `watchNext`（`enablePersistentPlaylistPanel: true`）の `counterpart` と `segmentMap` を使い、非 Premium・ゲスト・対象曲不在時は認証ヘッダ・ログイン `visitorData` を一切送らない専用サインアウト検索（`_postWebRemixSignedOut`）で公式 `OMV` のみ厳格照合する。ペア有り曲は常に `ATV` を正本（`PlayerQueueState.canonicalCurrentTrack`）としていいね・歌詞・履歴・ダウンロードに使い、動画再生時は歌詞へ `activeVideoLyricsOffsetMs = -videoOffsetMs` を加え、履歴 watchtime は正本曲座標へ変換して報告する。

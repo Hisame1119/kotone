@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playback_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
 class _FakePremiumResolver implements PremiumAudioResolver {
@@ -79,7 +80,10 @@ class _SlowPremiumResolver implements PremiumAudioResolver {
 }
 
 class _Adapter implements HttpClientAdapter {
-  _Adapter({this.unplayable = false});
+  _Adapter({this.unplayable = false, this.answers = const {}});
+
+  /// Playability status (String) or HTTP status (int) per client name.
+  final Map<String, Object> answers;
 
   /// true なら匿名の全経路が UNPLAYABLE を返す（Premium 限定曲の再現）。
   final bool unplayable;
@@ -106,10 +110,14 @@ class _Adapter implements HttpClientAdapter {
     final clientName =
         ((body['context'] as Map)['client'] as Map)['clientName'] as String;
     clients.add(clientName);
-    if (unplayable) {
+    final answer = answers[clientName] ?? (unplayable ? 'UNPLAYABLE' : null);
+    if (answer is int) {
+      return ResponseBody.fromString('{}', answer);
+    }
+    if (answer != null) {
       return ResponseBody.fromString(
         jsonEncode({
-          'playabilityStatus': {'status': 'UNPLAYABLE'},
+          'playabilityStatus': {'status': answer},
         }),
         200,
         headers: {
@@ -409,6 +417,106 @@ void main() {
         premiumResolver: premium,
       );
       expect(await client.resolveAudioStream('vid1'), isNull);
+      expect(premium.resolveCalls, 0);
+    });
+  });
+
+  group('resolvePlaybackStream', () {
+    Map<String, Object> all(Object answer) => {
+      for (final c in ['VISIONOS', 'IOS', 'IOS_PRODUCER']) c: answer,
+    };
+
+    YtmInnerTubeClient client(
+      _Adapter adapter, {
+      PremiumAudioResolver? premium,
+      bool highQuality = false,
+    }) => YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: false,
+      isIos: true,
+      credentialsProvider: () => premium == null ? null : _creds,
+      highQualityAudioProvider: () => highQuality,
+      premiumResolver: premium,
+    );
+
+    final kinds = <String, (Map<String, Object>, YtmStreamFailure)>{
+      'all 429': (all(429), YtmStreamFailure.rateLimited),
+      '429 hidden by LOGIN_REQUIRED': (
+        {'VISIONOS': 429, 'IOS': 'LOGIN_REQUIRED'},
+        YtmStreamFailure.rateLimited,
+      ),
+      '503 hidden by UNPLAYABLE': (
+        {'VISIONOS': 503, 'IOS': 'UNPLAYABLE'},
+        YtmStreamFailure.transient,
+      ),
+      'all LOGIN_REQUIRED': (all('LOGIN_REQUIRED'), YtmStreamFailure.transient),
+      'one LOGIN_REQUIRED': (
+        {...all('UNPLAYABLE'), 'IOS': 'LOGIN_REQUIRED'},
+        YtmStreamFailure.transient,
+      ),
+      'unknown status': (all('SOMETHING_NEW'), YtmStreamFailure.transient),
+      'OK without formats': (all('OK'), YtmStreamFailure.transient),
+      'all UNPLAYABLE': (all('UNPLAYABLE'), YtmStreamFailure.unavailable),
+      'all ERROR': (all('ERROR'), YtmStreamFailure.unavailable),
+    };
+    kinds.forEach((name, expected) {
+      test('$name is ${expected.$2.name}', () async {
+        final attempt = await client(_Adapter(answers: expected.$1))
+            .resolvePlaybackStream('vid1');
+        expect(attempt.stream, isNull);
+        expect(attempt.failure, expected.$2);
+      });
+    });
+
+    test('LOGIN_REQUIRED on every route reaches the signed-in route', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      final adapter = _Adapter(answers: all('LOGIN_REQUIRED'));
+      final attempt = await client(
+        adapter,
+        premium: premium,
+      ).resolvePlaybackStream('vid1');
+      expect(attempt.stream?.url, contains('tag=premium'));
+      expect(premium.lastResortFlags, [true]);
+
+      // The plain API used by downloads keeps its condition.
+      expect(
+        await client(adapter, premium: premium).resolveAudioStream('vid1'),
+        isNull,
+      );
+      expect(premium.resolveCalls, 1);
+    });
+
+    test('high quality still gets the last resort', () async {
+      final premium = _FakePremiumResolver(null);
+      final attempt = await client(
+        _Adapter(unplayable: true),
+        premium: premium,
+        highQuality: true,
+      ).resolvePlaybackStream('vid1');
+      expect(premium.lastResortFlags, [false, true]);
+      // The signed-in route does not say why it returned nothing.
+      expect(attempt.failure, YtmStreamFailure.transient);
+    });
+
+    test('a missing video stays unavailable when signed in', () async {
+      final attempt = await client(
+        _Adapter(answers: all('ERROR')),
+        premium: _FakePremiumResolver(null),
+      ).resolvePlaybackStream('vid1');
+      expect(attempt.failure, YtmStreamFailure.unavailable);
+    });
+
+    test('the signed-in route is not used without permission or after a '
+        'network error', () async {
+      final premium = _FakePremiumResolver(_premiumInfo());
+      await client(
+        _Adapter(answers: all('LOGIN_REQUIRED')),
+        premium: premium,
+      ).resolvePlaybackStream('vid1', allowPremium: false);
+      await client(
+        _Adapter(answers: {'VISIONOS': 503, 'IOS': 'LOGIN_REQUIRED'}),
+        premium: premium,
+      ).resolvePlaybackStream('vid1');
       expect(premium.resolveCalls, 0);
     });
   });

@@ -67,6 +67,7 @@ class _FakeYtmApiClient implements YtmApiClient {
   int? streamDurationSecondsOverride;
   bool streamNoDuration = false;
   Completer<void>? resolveGate;
+  Object? resolveError;
   Completer<YtmWatchNextResult>? delayedWatchNextCompleter;
   final Map<String, int> perTrackStreamCount = {};
 
@@ -291,6 +292,8 @@ class _FakeYtmApiClient implements YtmApiClient {
     allowPremiumCalls.add(allowPremium);
     final gate = resolveGate;
     if (gate != null) await gate.future;
+    final error = resolveError;
+    if (error != null) throw error;
     final count = (perTrackStreamCount[videoId] ?? 0) + 1;
     perTrackStreamCount[videoId] = count;
     return YtmStreamInfo(
@@ -675,13 +678,15 @@ void main() {
     await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
     await _flushMicrotasks();
     controller.setSleepTimer(const Duration(minutes: 5));
-    // 1回目は自動回復するので、2回目でエラー表示が残る状態にする。
+    // 429 は取り直さずに諦めるので、エラー表示が残る。
+    fakeApi.resolveError = DioException(
+      requestOptions: RequestOptions(),
+      type: DioExceptionType.badResponse,
+      response: Response(requestOptions: RequestOptions(), statusCode: 429),
+    );
     mockBackend.simulateError(const AppMessage.server('HTTP 403 Forbidden'));
     await _flushMicrotasks();
-    mockBackend.simulateError(
-      const AppMessage.server('HTTP 403 Forbidden again'),
-    );
-    await _flushMicrotasks();
+    fakeApi.resolveError = null;
     expect(container.read(playerControllerProvider).errorMessage, isNotNull);
 
     await controller.clearQueueAndStop();
@@ -1322,7 +1327,7 @@ void main() {
   });
 
   test(
-    'stream error triggers single automatic re-resolution preserving position',
+    'stream error re-resolves at once, a quick second one waits first',
     () async {
       final controller = container.read(playerControllerProvider.notifier);
 
@@ -1343,7 +1348,7 @@ void main() {
       expect(mockBackend.currentPositionMs, 42000);
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
 
-      // 2回目の連続エラーでは無限ループせず停止する
+      // 直後の再失敗は、間隔を空けて取り直す（詳細は stream_retry_test）。
       mockBackend.simulateError(
         const AppMessage.server('HTTP 403 Forbidden again'),
       );
@@ -1351,7 +1356,7 @@ void main() {
       expect(fakeApi.perTrackStreamCount['track_a'], 2);
       expect(
         container.read(playerControllerProvider).status,
-        PlayerPlaybackStatus.error,
+        PlayerPlaybackStatus.loading,
       );
     },
   );
