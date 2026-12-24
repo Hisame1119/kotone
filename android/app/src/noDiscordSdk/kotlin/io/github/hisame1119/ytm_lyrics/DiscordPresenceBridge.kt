@@ -6,10 +6,10 @@ import android.app.Activity
  * No-op Discord Rich Presence bridge compiled when `discord_partner_sdk.aar`
  * is not bundled with the build.
  */
-class DiscordPresenceBridge {
+object DiscordPresenceBridge {
   fun onActivityCreated(activity: Activity) {}
 
-  fun onActivityDestroyed() {}
+  fun onActivityDestroyed(activity: Activity) {}
 
   fun isSdkBundled(): Boolean = false
 

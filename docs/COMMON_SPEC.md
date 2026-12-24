@@ -219,7 +219,7 @@
 | ダウンロードの永続化形式 | 旧形式の読み込み（`_loadSavedRecords` 周辺）、復元テスト |
 | 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
 | 新しい設定キーをバックアップ対象にする | `SettingsBackupService.allowedKeys` と値の検証 |
-| Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な `KOTONE_DISCORD_APP_ID`）を設定 UI・プライバシー画面・送信制御で共用 |
+| Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。両ソースセットの `DiscordPresenceBridge` は同じシグネチャに保つ。SDK のマニフェストが持ち込むマイク・Bluetooth 権限、OAuth 画面、マイク用サービスは `AndroidManifest.xml` の `tools:node="remove"` で必ず外す（SDK 更新時は APK の権限一覧を確認）。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な Application ID。既定値はコード内、`KOTONE_DISCORD_APP_ID` で上書き可）を設定 UI・プライバシー画面・送信制御で共用 |
 | ストアの API | IO（`offline_media_store_io.dart`）・Web（`offline_media_store_web.dart`）・インメモリの 3 系統 |
 
 ### 必須検証

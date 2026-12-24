@@ -71,6 +71,17 @@ android {
         }
     }
 
+    if (enableDiscordSdk) {
+        buildFeatures {
+            prefab = true
+        }
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+            }
+        }
+    }
+
     lint {
         checkReleaseBuilds = false
         abortOnError = false
@@ -82,6 +93,16 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (enableDiscordSdk) {
+            externalNativeBuild {
+                cmake {
+                    // The SDK exposes a C ABI, so the C++ runtime stays private.
+                    arguments("-DANDROID_STL=c++_static")
+                    // Match the ABIs shipped by Flutter; the SDK also has x86.
+                    abiFilters("arm64-v8a", "armeabi-v7a", "x86_64")
+                }
+            }
+        }
     }
 
     signingConfigs {
@@ -115,4 +136,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    if (enableDiscordSdk) {
+        implementation(files(discordSdkAar))
+    }
 }

@@ -17,6 +17,24 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
+private val discordPresenceEngineListener =
+  object : FlutterEngine.EngineLifecycleListener {
+    override fun onPreEngineRestart() {
+      clearPresence()
+    }
+
+    override fun onEngineWillDestroy() {
+      clearPresence()
+    }
+
+    private fun clearPresence() {
+      try {
+        DiscordPresenceBridge.clearPresence()
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
 class MainActivity : AudioServiceActivity() {
   companion object {
     private const val DEFAULT_ALIAS = ".MainActivityDefault"
@@ -98,15 +116,13 @@ class MainActivity : AudioServiceActivity() {
     )
   }
 
-  private val discordPresenceBridge = DiscordPresenceBridge()
-
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    discordPresenceBridge.onActivityCreated(this)
+    DiscordPresenceBridge.onActivityCreated(this)
   }
 
   override fun onDestroy() {
-    discordPresenceBridge.onActivityDestroyed()
+    DiscordPresenceBridge.onActivityDestroyed(this)
     super.onDestroy()
   }
 
@@ -183,12 +199,14 @@ class MainActivity : AudioServiceActivity() {
       "ytm_lyrics_ios/device_power_events",
     ).setStreamHandler(devicePowerStreamHandler)
 
+    // Dart cannot clear the card once its engine is gone, so do it natively.
+    flutterEngine.addEngineLifecycleListener(discordPresenceEngineListener)
     MethodChannel(
       flutterEngine.dartExecutor.binaryMessenger,
       "ytm_lyrics_ios/discord_presence",
     ).setMethodCallHandler { call, result ->
       when (call.method) {
-        "isSdkBundled" -> result.success(discordPresenceBridge.isSdkBundled())
+        "isSdkBundled" -> result.success(DiscordPresenceBridge.isSdkBundled())
         "updatePresence" -> {
           val appId = call.argument<String>("appId").orEmpty()
           val name = call.argument<String>("name").orEmpty()
@@ -203,7 +221,7 @@ class MainActivity : AudioServiceActivity() {
           val statusDisplayType =
             call.argument<String>("statusDisplayType") ?: "details"
           val ok = try {
-            discordPresenceBridge.updatePresence(
+            DiscordPresenceBridge.updatePresence(
               appId = appId,
               name = name,
               details = details,
@@ -221,7 +239,7 @@ class MainActivity : AudioServiceActivity() {
         }
         "clearPresence" -> {
           val cleared = try {
-            discordPresenceBridge.clearPresence()
+            DiscordPresenceBridge.clearPresence()
           } catch (_: Throwable) {
             false
           }

@@ -7,10 +7,10 @@ import '../../ytm/domain/ytm_models.dart';
 
 /// Discord Rich Presence configuration resolved at build time.
 abstract final class DiscordPresenceConfig {
-  /// Public Kotone Discord Application ID injected via `--dart-define`.
+  /// Public Kotone Discord Application ID (overridable via `--dart-define`).
   static const String defaultAppId = String.fromEnvironment(
     'KOTONE_DISCORD_APP_ID',
-    defaultValue: '',
+    defaultValue: '1585672125065199778',
   );
 
   /// Display name shown in "Listening to Kotone".
