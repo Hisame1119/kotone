@@ -53,6 +53,9 @@ jobs:
       - name: Run unit and widget tests
         run: flutter test
 
+      - name: Run Cast receiver tests
+        run: node --test cast_receiver/test/*.test.mjs
+
   build-ios-ipa:
     name: Build iOS IPA
     if: github.event_name != 'pull_request'
