@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "การถอดเสียงเป็นอักษรโรมันและการทับศัพท์อัตโนมัติ",
   "settingsLyricsAutoTranslitSubtitle": "สร้างคำอ่านภาษาญี่ปุ่นแบบคานะและคำอ่านบอกการออกเสียงโดยอัตโนมัติ",
   "settingsLyricsAppearanceSection": "รูปลักษณ์ของเนื้อเพลง",
+  "settingsLyricsTextEffectsTitle": "เนื้อเพลงลอยขึ้นและเรืองแสง",
+  "settingsLyricsTextEffectsSubtitle": "คำที่กำลังร้องจะลอยขึ้นเล็กน้อยและเรืองแสง ไม่เรืองแสงในโหมดประหยัดแบตเตอรี่",
   "settingsLyricsFontSize": "ขนาดตัวอักษร",
   "settingsLyricsFontWeight": "ความหนาของตัวอักษร",
   "settingsLyricsSubtextSize": "ขนาดคำแปลและอักษรโรมัน",

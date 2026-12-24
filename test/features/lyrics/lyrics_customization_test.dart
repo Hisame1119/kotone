@@ -22,6 +22,8 @@ void main() {
       await notifier.setFontWeight(LyricsFontWeightOption.extraBold);
       await notifier.setSubtextScale(0.80);
       await notifier.setRomanOnly(true);
+      expect(container.read(lyricsSettingsProvider).textEffects, isFalse);
+      await notifier.setTextEffects(true);
       await notifier.setGlobalOffsetMs(350);
 
       final state = container.read(lyricsSettingsProvider);
@@ -66,6 +68,7 @@ void main() {
       expect(restored.fontWeight, LyricsFontWeightOption.extraBold);
       expect(restored.subtextScale, closeTo(0.80, 0.001));
       expect(restored.romanOnly, isTrue);
+      expect(restored.textEffects, isTrue);
       expect(restored.globalOffsetMs, 0);
     });
 

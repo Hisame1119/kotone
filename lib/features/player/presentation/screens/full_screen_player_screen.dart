@@ -4618,6 +4618,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               bgFontWeight: settings.fontWeight.backgroundWeight,
               subtextScale: settings.subtextScale,
               romanOnly: settings.effectiveRomanOnly,
+              textEffects: settings.textEffects,
               controlsBottomInset: controlsBottomInset,
               extraBottomInset: extraBottomInset,
               isViewportSettled: isViewportSettled,

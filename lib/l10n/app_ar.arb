@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "النقحرة اللاتينية التلقائية",
   "settingsLyricsAutoTranslitSubtitle": "إنشاء قراءات الكانا اليابانية وأدلة النطق تلقائيًا.",
   "settingsLyricsAppearanceSection": "مظهر كلمات الأغنية",
+  "settingsLyricsTextEffectsTitle": "ارتفاع كلمات الأغنية وتوهّجها",
+  "settingsLyricsTextEffectsSubtitle": "ترتفع الكلمات قليلاً وتتوهّج أثناء غنائها. لا يظهر التوهّج في وضع توفير الطاقة.",
   "settingsLyricsFontSize": "حجم الخط",
   "settingsLyricsFontWeight": "سمك الخط",
   "settingsLyricsSubtextSize": "حجم الترجمة والنقحرة اللاتينية",

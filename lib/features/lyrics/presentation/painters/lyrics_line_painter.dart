@@ -598,7 +598,10 @@ class _CachedSpanBoxes {
 }
 
 /// 事前レイアウト済みキャッシュを用いて Better Lyrics 3.0.2 準拠の
-/// 音節単体発光・フェザーグラデーションワイプ・浮き上がりを描画する CustomPainter。
+/// フェザーグラデーションワイプを描画する CustomPainter。
+///
+/// 音節の浮き上がりは [enableLift]、発光は [LyricsLineLayoutCache.enableGlow]
+/// が true のときだけ付ける。
 class LyricsLinePainter extends CustomPainter {
   LyricsLinePainter({
     required this.layoutCache,
@@ -606,6 +609,7 @@ class LyricsLinePainter extends CustomPainter {
     required this.effectivePositionMs,
     this.positionMsListenable,
     this.offsetMs = 0,
+    this.enableLift = false,
   }) : super(repaint: positionMsListenable);
 
   final LyricsLineLayoutCache layoutCache;
@@ -613,6 +617,9 @@ class LyricsLinePainter extends CustomPainter {
   final int effectivePositionMs;
   final ValueListenable<int>? positionMsListenable;
   final int offsetMs;
+
+  /// Whether syllables rise slightly while they light up.
+  final bool enableLift;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -801,7 +808,7 @@ class LyricsLinePainter extends CustomPainter {
       }
 
       // 未発光音節は定位置、発光・余韻音節は背景レイヤーと同一の liftY で一体描画する
-      final double liftY;
+      double liftY;
       final bool isRecentGlow;
       if (!isActiveLine || progress <= 0.0) {
         liftY = 0.0;
@@ -817,6 +824,7 @@ class LyricsLinePainter extends CustomPainter {
         liftY = -0.052 * fontSizeForLift * tailWave * settleT;
         isRecentGlow = afterEnd <= 240;
       }
+      if (!enableLift) liftY = 0.0;
 
       // 単一ボックス音節はクリップ矩形を一切使わず専用ペインターで直接描画する
       if (entry.boxes.length == 1 &&
@@ -960,6 +968,7 @@ class LyricsLinePainter extends CustomPainter {
     return oldDelegate.layoutCache != layoutCache ||
         oldDelegate.isActiveLine != isActiveLine ||
         oldDelegate.offsetMs != offsetMs ||
+        oldDelegate.enableLift != enableLift ||
         oldDelegate.positionMsListenable != positionMsListenable ||
         (isActiveLine &&
             oldDelegate.effectivePositionMs != effectivePositionMs);

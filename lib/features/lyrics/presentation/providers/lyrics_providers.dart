@@ -181,6 +181,7 @@ class LyricsSettingsState {
     this.fontWeight = LyricsFontWeightOption.themeDefault,
     this.subtextScale = 1.0,
     this.romanOnly = false,
+    this.textEffects = false,
   });
 
   final bool showTranslation;
@@ -221,6 +222,9 @@ class LyricsSettingsState {
 
   /// ローマ字歌詞のみ表示（[showTransliteration] が OFF の間は原文表示）。
   final bool romanOnly;
+
+  /// 歌っている音節の浮き上がりと発光（発光は省電力モード中は出さない）。
+  final bool textEffects;
 
   /// 全体オフセットと曲別オフセットを合算した実効オフセット（ms）。
   int get effectiveOffsetMs => (globalOffsetMs + offsetMs).clamp(
@@ -264,6 +268,7 @@ class LyricsSettingsState {
     LyricsFontWeightOption? fontWeight,
     double? subtextScale,
     bool? romanOnly,
+    bool? textEffects,
   }) {
     return LyricsSettingsState(
       showTranslation: showTranslation ?? this.showTranslation,
@@ -286,6 +291,7 @@ class LyricsSettingsState {
       fontWeight: fontWeight ?? this.fontWeight,
       subtextScale: subtextScale ?? this.subtextScale,
       romanOnly: romanOnly ?? this.romanOnly,
+      textEffects: textEffects ?? this.textEffects,
     );
   }
 
@@ -310,7 +316,8 @@ class LyricsSettingsState {
           fontScale == other.fontScale &&
           fontWeight == other.fontWeight &&
           subtextScale == other.subtextScale &&
-          romanOnly == other.romanOnly;
+          romanOnly == other.romanOnly &&
+          textEffects == other.textEffects;
 
   @override
   int get hashCode => Object.hash(
@@ -331,6 +338,7 @@ class LyricsSettingsState {
     fontWeight,
     subtextScale,
     romanOnly,
+    textEffects,
   );
 }
 
@@ -349,6 +357,7 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   static const String fontWeightKey = 'lyrics_pref_font_weight_v1';
   static const String subtextScaleKey = 'lyrics_pref_subtext_scale_v1';
   static const String romanOnlyKey = 'lyrics_pref_roman_only_v1';
+  static const String textEffectsKey = 'lyrics_pref_text_effects_v1';
   static const String globalOffsetMsKey = 'lyrics_pref_global_offset_ms_v1';
 
   bool _mutatedProviderPrefs = false;
@@ -445,6 +454,7 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
         prefs.getString(fontWeightKey),
       );
       final savedRomanOnly = prefs.getBool(romanOnlyKey) ?? false;
+      final savedTextEffects = prefs.getBool(textEffectsKey) ?? false;
       final savedGlobalOffset = _readClampedInt(
         prefs,
         globalOffsetMsKey,
@@ -495,6 +505,9 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
         romanOnly: (!forceOverwrite && _mutatedDisplayPrefs)
             ? state.romanOnly
             : savedRomanOnly,
+        textEffects: (!forceOverwrite && _mutatedDisplayPrefs)
+            ? state.textEffects
+            : savedTextEffects,
         globalOffsetMs: (!forceOverwrite && _mutatedDisplayPrefs)
             ? state.globalOffsetMs
             : savedGlobalOffset,
@@ -689,6 +702,12 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
     _mutatedDisplayPrefs = true;
     state = state.copyWith(romanOnly: value);
     await _saveBool(romanOnlyKey, value);
+  }
+
+  Future<void> setTextEffects(bool value) async {
+    _mutatedDisplayPrefs = true;
+    state = state.copyWith(textEffects: value);
+    await _saveBool(textEffectsKey, value);
   }
 
   Future<void> setGlobalOffsetMs(int offsetMs) async {
