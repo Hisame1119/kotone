@@ -6,6 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../cast/domain/cast_models.dart';
+import '../../../cast/presentation/cast_controller.dart';
+import '../../../cast/presentation/cast_providers.dart';
 import '../../../player/data/audio_backend.dart';
 import '../../../player/domain/player_models.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
@@ -193,7 +196,7 @@ class StationController extends Notifier<StationState> {
       if (!state.isPlaying) await _backend.play();
       return;
     }
-    await _playIndex(state.index);
+    await _playIndex(state.index, chosenByUser: true);
   }
 
   /// 縦スワイプで表示位置が変わったとき。止まってから [settleDelay] 後に、
@@ -227,7 +230,7 @@ class StationController extends Notifier<StationState> {
       return;
     }
     state = state.copyWith(autoPlayArmed: true);
-    await _playIndex(state.index);
+    await _playIndex(state.index, chosenByUser: true);
   }
 
   /// 再生中のステーションの再生・一時停止（ミニプレイヤー用）。
@@ -284,8 +287,26 @@ class StationController extends Notifier<StationState> {
     );
   }
 
-  Future<void> _playIndex(int index, {bool recovery = false}) async {
+  /// ステーションは TV に出せない。TV へつないでいる間は、利用者が選んだ
+  /// 時だけ確認し、スワイプ後の自動再生などでは始めない。
+  Future<bool> _leaveTv({required bool chosenByUser}) async {
+    if (!chosenByUser) return false;
+    final leave = await ref.read(castStationPromptProvider.notifier).ask();
+    if (!leave || !ref.mounted) return false;
+    await ref.read(castControllerProvider.notifier).disconnect();
+    return ref.mounted;
+  }
+
+  Future<void> _playIndex(
+    int index, {
+    bool recovery = false,
+    bool chosenByUser = false,
+  }) async {
     if (index < 0 || index >= state.items.length) return;
+    if (ref.read(playbackTargetProvider) != PlaybackTarget.phone) {
+      if (!await _leaveTv(chosenByUser: chosenByUser)) return;
+      if (index >= state.items.length) return;
+    }
     final track = state.items[index];
     final generation = ++_generation;
     if (!recovery) _recoveryAttempts = 0;

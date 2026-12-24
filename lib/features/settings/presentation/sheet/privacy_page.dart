@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../cast/domain/cast_models.dart';
 import 'sheet_route.dart';
 
 /// 外部規約・プライバシー文書へのリンク先。
@@ -30,6 +31,7 @@ class PrivacySettingsPage extends StatelessWidget {
       (l10n.privacyUnisonTitle, l10n.privacyUnisonBody),
       (l10n.privacyTranslationTitle, l10n.privacyTranslationBody),
       (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
+      if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),
       (l10n.privacyStorageTitle, l10n.privacyStorageBody),
       (l10n.privacyAnalyticsTitle, l10n.privacyAnalyticsBody),

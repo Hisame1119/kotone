@@ -2848,5 +2848,101 @@
   },
   "@settingsAppIconStyleMusicIosLiquidDescription": {
     "description": "Description for pure iOS app icon style"
+  },
+  "castButton": "TV で再生",
+  "@castButton": {
+    "description": "Player top bar button and menu item (verb): opens the list of TVs to play on"
+  },
+  "castSheetTitle": "接続先",
+  "@castSheetTitle": {
+    "description": "Title of the sheet that lists the TVs"
+  },
+  "castSearching": "TV を探しています…",
+  "@castSearching": {
+    "description": "TV list: shown while looking for TVs"
+  },
+  "castNotFound": "TV が見つかりません。スマホと TV が同じ Wi-Fi につながっているか確認してください。",
+  "@castNotFound": {
+    "description": "TV list: shown when no TV was found after a while"
+  },
+  "castLocalNetworkHint": "見つからない場合は、「設定」で Kotone の「ローカルネットワーク」を許可してください。",
+  "@castLocalNetworkHint": {
+    "description": "TV list on iOS: how to allow local network access when no TV was found. \"Local Network\" is the name of the iOS setting"
+  },
+  "castOpenSettings": "設定を開く",
+  "@castOpenSettings": {
+    "description": "TV list on iOS: button that opens the iOS settings of the app (verb)"
+  },
+  "castUnavailable": "この端末では TV に接続できません。",
+  "@castUnavailable": {
+    "description": "TV list: this device cannot cast (for example without Google Play services)"
+  },
+  "castConnecting": "接続中…",
+  "@castConnecting": {
+    "description": "TV list: state of the selected TV while connecting"
+  },
+  "castReconnecting": "TV につなぎ直しています…",
+  "@castReconnecting": {
+    "description": "Shown while the connection to the TV is being restored"
+  },
+  "castPlayingOn": "{device} で再生中",
+  "@castPlayingOn": {
+    "description": "Shown while playing on a TV",
+    "placeholders": {
+      "device": {
+        "type": "String",
+        "example": "Living Room TV"
+      }
+    }
+  },
+  "castDisconnect": "切断",
+  "@castDisconnect": {
+    "description": "TV list: button that ends casting (verb)"
+  },
+  "castLyricsTiming": "この TV の歌詞タイミング",
+  "@castLyricsTiming": {
+    "description": "TV list: heading of the lyrics timing adjustment that applies to the connected TV only"
+  },
+  "castLockHint": "スマホをロックしても、最大 {count} 曲まで TV で続けて再生します。",
+  "@castLockHint": {
+    "description": "TV list: explains that the TV keeps playing while the phone is locked",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "10"
+      }
+    }
+  },
+  "castStationTitle": "ステーションは TV に出せません",
+  "@castStationTitle": {
+    "description": "Dialog title: a station was started while casting"
+  },
+  "castStationMessage": "TV を切断して、スマホで再生しますか？",
+  "@castStationMessage": {
+    "description": "Dialog message: asks whether to disconnect the TV and play the station on the phone"
+  },
+  "castStationConfirm": "スマホで再生",
+  "@castStationConfirm": {
+    "description": "Dialog button (verb): disconnects the TV and plays the station on the phone"
+  },
+  "castConnectFailed": "TV に接続できませんでした。",
+  "@castConnectFailed": {
+    "description": "Message: connecting to the TV failed"
+  },
+  "castLost": "TV との接続が切れました。スマホで続きから再生できます。",
+  "@castLost": {
+    "description": "Message: the connection to the TV was lost and playback is paused on the phone"
+  },
+  "castPlaybackFailed": "この曲を TV で再生できませんでした。",
+  "@castPlaybackFailed": {
+    "description": "Error: the TV could not play this song"
+  },
+  "privacyCastTitle": "TV での再生",
+  "@privacyCastTitle": {
+    "description": "Privacy page: heading of the TV casting section"
+  },
+  "privacyCastBody": "TV を選んで接続すると、曲名・アーティスト名・ジャケット画像の URL・歌詞・音源の URL を、同じネットワークの TV に送ります。音源と画像は TV が直接読み込みます。ログイン情報は送りません。接続には Google Cast を使います。TV は、選ぶ画面を開いた時だけ探します。",
+  "@privacyCastBody": {
+    "description": "Privacy page: what is sent to the TV when casting"
   }
 }

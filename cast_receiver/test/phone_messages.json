@@ -1,0 +1,30 @@
+{
+  "item": {
+    "key": "k-1",
+    "url": "https://r1.googlevideo.com/videoplayback?mime=audio%2Fmp4",
+    "alt": "https://r2.googlevideo.com/videoplayback?mime=audio%2Fwebm",
+    "mime": "audio/mp4",
+    "title": "Title",
+    "artist": "Artist",
+    "art": "https://example.com/a.jpg",
+    "dur": 123456
+  },
+  "lyrics": {
+    "sync": "word",
+    "offset": 150,
+    "source": "Unison",
+    "submitter": "Submitter",
+    "link": "https://unison.betterlyrics.org/song/v",
+    "lines": [
+      {
+        "s": 1000,
+        "e": 3000,
+        "t": "Hello world",
+        "w": [
+          { "t": "Hello ", "s": 1000, "e": 2000 },
+          { "t": "world", "s": 2000, "e": 3000 }
+        ]
+      }
+    ]
+  }
+}

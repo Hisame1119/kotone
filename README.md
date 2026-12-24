@@ -123,6 +123,7 @@ Rights to all lyrics remain with their respective copyright holders.
 
 ### Acknowledgments
 
+- [flutter_chrome_cast](https://github.com/felnanuke2/flutter_google_cast) — Google Cast plugin (BSD-3-Clause, copy in [`third_party/`](third_party/flutter_chrome_cast/)). It uses the Google Cast SDK, which is subject to Google's terms
 - [grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs) — Inspiration for the YouTube Music client architecture and synced lyrics experience, and upstream base of the PC edition
 - [Better Lyrics](https://better-lyrics.boidu.dev/) / [Unison](https://unison.betterlyrics.org/) — Rich synced TTML lyrics ecosystem and community lyrics data
 - [LRCLIB](https://lrclib.net/) — Line-synced and plain lyrics API

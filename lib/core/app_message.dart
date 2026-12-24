@@ -16,6 +16,7 @@ enum AppMessageKind {
   invalidSapisidCookie,
   explicitSkipped,
   streamUnavailable,
+  castPlaybackFailed,
   streamLoadFailed,
   playbackStartFailed,
   streamRefetchFailed,

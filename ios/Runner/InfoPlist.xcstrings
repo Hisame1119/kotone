@@ -1,0 +1,119 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSLocalNetworkUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم للعثور على أجهزة التلفاز على شبكة Wi-Fi وتشغيل الموسيقى عليها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Findet Fernseher in Ihrem WLAN, um darauf Musik wiederzugeben."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finds TVs on your Wi-Fi network so that you can play music on them."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Busca televisores en tu red Wi-Fi para reproducir música en ellos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permet de trouver les téléviseurs de votre réseau Wi-Fi pour y lire de la musique."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपके Wi-Fi नेटवर्क पर TV खोजकर उन पर संगीत चलाने के लिए उपयोग होता है।"
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mencari TV di jaringan Wi-Fi Anda untuk memutar musik di TV tersebut."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trova le TV sulla tua rete Wi-Fi per riprodurvi la musica."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じ Wi-Fi にある TV を探し、音楽を再生するために使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "같은 Wi-Fi에 있는 TV를 찾아 음악을 재생하는 데 사용합니다."
+          }
+        },
+        "pt": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encontra TVs na sua rede Wi-Fi para reproduzir músicas nelas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется для поиска телевизоров в вашей сети Wi-Fi и воспроизведения на них музыки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ใช้ค้นหาทีวีในเครือข่าย Wi-Fi ของคุณเพื่อเล่นเพลงบนทีวี"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi ağınızdaki TV’leri bulup müzik çalmak için kullanılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується для пошуку телевізорів у вашій мережі Wi-Fi та відтворення на них музики."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tìm TV trong mạng Wi-Fi của bạn để phát nhạc trên đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于查找同一 Wi-Fi 中的电视并在电视上播放音乐。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於尋找同一 Wi-Fi 中的電視並在電視上播放音樂。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

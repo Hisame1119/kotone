@@ -3,13 +3,17 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../cast/data/routing_audio_backend.dart';
+import '../../../cast/presentation/cast_providers.dart';
 import '../../data/audio_backend.dart';
 import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
 
 /// プラットフォームに適した [AudioBackend] プロバイダ。
 final audioBackendProvider = Provider<AudioBackend>((ref) {
-  final backend = createAudioBackend();
+  final phone = createAudioBackend();
+  final tv = ref.watch(castAudioBackendProvider);
+  final backend = tv == null ? phone : RoutingAudioBackend(phone, tv);
   ref.onDispose(() {
     unawaited(backend.dispose());
   });

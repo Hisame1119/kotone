@@ -7,6 +7,8 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../cast/presentation/cast_controller.dart';
+import '../../../cast/presentation/cast_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
@@ -52,6 +54,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       return const SizedBox.shrink();
     }
     final isCandidate = currentTrack == null;
+    final castDevice = ref.watch(playbackTargetProvider).isCast
+        ? ref.watch(castControllerProvider.select((s) => s.device))
+        : null;
 
     final isPlaying = ref.watch(
       playerControllerProvider.select((s) => s.isPlaying),
@@ -244,6 +249,30 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                                 Icons.device_thermostat_rounded,
                                                 key: const Key(
                                                   'mini_player_thermal_low_power',
+                                                ),
+                                                size: 12,
+                                                color: surface.fg(0.72),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      if (castDevice != null)
+                                        WidgetSpan(
+                                          alignment:
+                                              PlaceholderAlignment.middle,
+                                          child: Padding(
+                                            padding:
+                                                const EdgeInsetsDirectional.only(
+                                                  end: 4,
+                                                ),
+                                            child: Semantics(
+                                              label: l10n.castPlayingOn(
+                                                castDevice.name,
+                                              ),
+                                              child: Icon(
+                                                Icons.cast_connected_rounded,
+                                                key: const Key(
+                                                  'mini_player_casting',
                                                 ),
                                                 size: 12,
                                                 color: surface.fg(0.72),

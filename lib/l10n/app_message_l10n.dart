@@ -19,6 +19,7 @@ extension AppMessageL10n on AppLocalizations {
       AppMessageKind.invalidSapisidCookie => authInvalidSapisidCookie,
       AppMessageKind.explicitSkipped => playerExplicitSkipped,
       AppMessageKind.streamUnavailable => playerStreamUnavailable,
+      AppMessageKind.castPlaybackFailed => castPlaybackFailed,
       AppMessageKind.streamLoadFailed => playerStreamLoadFailed(
         message.detail ?? '',
       ),
