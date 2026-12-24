@@ -1597,31 +1597,31 @@ class YtmInnerTubeClient
       if (verified != null) return verified;
     }
 
-    if (visionOs.playabilityUnavailable && ios.playabilityUnavailable) {
-      await _ensurePlayerVisitorData(resolution);
-      final producer = await _tryPlayerRoute(
-        videoId: videoId,
-        clientName: 'IOS_PRODUCER',
-        clientVersion: iosProducerClientVersion,
-        clientId: '92',
-        userAgent: iosProducerUserAgent,
-        extraClientContext: const {
-          'deviceMake': 'Apple',
-          'deviceModel': 'iPhone16,2',
-          'osName': 'iPhone',
-          'osVersion': '18.3.2.22D82',
-        },
-        resolution: resolution,
-        forVideo: true,
+    // Proceed to IOS_PRODUCER whenever neither VISIONOS nor IOS yielded a
+    // verified video stream (including OK responses with audio-only HLS).
+    await _ensurePlayerVisitorData(resolution);
+    final producer = await _tryPlayerRoute(
+      videoId: videoId,
+      clientName: 'IOS_PRODUCER',
+      clientVersion: iosProducerClientVersion,
+      clientId: '92',
+      userAgent: iosProducerUserAgent,
+      extraClientContext: const {
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+      },
+      resolution: resolution,
+      forVideo: true,
+    );
+    if (producer.stream != null) {
+      final verified = await _finalizeVideoCandidate(
+        producer.stream!,
+        resolution,
+        requireLive: requireLive,
       );
-      if (producer.stream != null) {
-        final verified = await _finalizeVideoCandidate(
-          producer.stream!,
-          resolution,
-          requireLive: requireLive,
-        );
-        if (verified != null) return verified;
-      }
+      if (verified != null) return verified;
     }
 
     return null;

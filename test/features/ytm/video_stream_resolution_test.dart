@@ -249,5 +249,55 @@ void main() {
       final liveAudioOnly = await client.resolveLiveVideoStream('live_2');
       expect(liveAudioOnly, isNull);
     });
+
+    test('tries IOS_PRODUCER even when VISIONOS and IOS return OK audio-only HLS without muxed fallback', () async {
+      final requestedClients = <String>[];
+      final adapter = _VideoStreamTestAdapter((options, body) {
+        if (options.uri.path.endsWith('/browse')) {
+          return {
+            'responseContext': {'visitorData': 'ANON_VD'},
+          };
+        }
+        if (options.uri.toString() == 'https://hls.example/audio_only.m3u8') {
+          return _audioOnlyHlsManifest;
+        }
+        if (options.uri.toString() == 'https://hls.example/producer.m3u8') {
+          return _videoHlsManifest;
+        }
+        final clientName = _clientNameOf(body);
+        requestedClients.add(clientName);
+        if (clientName == 'VISIONOS' || clientName == 'IOS') {
+          return {
+            'playabilityStatus': {'status': 'OK'},
+            'videoDetails': {'lengthSeconds': '200'},
+            'streamingData': {
+              'hlsManifestUrl': 'https://hls.example/audio_only.m3u8',
+            },
+          };
+        }
+        if (clientName == 'IOS_PRODUCER') {
+          return {
+            'playabilityStatus': {'status': 'OK'},
+            'videoDetails': {'lengthSeconds': '200'},
+            'streamingData': {
+              'hlsManifestUrl': 'https://hls.example/producer.m3u8',
+            },
+          };
+        }
+        return {
+          'playabilityStatus': {'status': 'UNPLAYABLE'},
+        };
+      });
+
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = YtmInnerTubeClient(dio: dio, isWeb: false);
+
+      final stream = await client.resolveVideoStream('mv_producer_fallback');
+      expect(requestedClients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
+      expect(stream, isNotNull);
+      expect(stream!.hasVideo, isTrue);
+      expect(stream.isHls, isTrue);
+      expect(stream.url, 'https://hls.example/producer.m3u8');
+    });
   });
 }
