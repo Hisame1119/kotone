@@ -293,6 +293,31 @@ void main() {
       expect(t.state.errorMessage?.kind, AppMessageKind.castPlaybackFailed);
     });
 
+    castTest('acquisition for the TV persists', (t) async {
+      t.api.broken.add('b');
+      await t.playAndConnect([a, b]);
+      unawaited(t.player.skipToNext());
+      await t.wait(const Duration(seconds: 2));
+      expect(t.state.status, PlayerPlaybackStatus.loading);
+      t.api.broken.clear();
+      await t.wait(const Duration(seconds: 3));
+      expect(t.tv.videoId, 'b');
+      expect(t.state.isPlaying, isTrue);
+    });
+
+    castTest('a prepared address is not used again for a retry', (t) async {
+      await t.playAndConnect([a, b]);
+      await t.wait();
+      unawaited(t.player.skipToNext());
+      await t.wait();
+      expect(t.api.resolved.where((id) => id == 'b').length, 1);
+      t.tv.status = 'error';
+      t.tv.report();
+      await t.wait();
+      expect(t.api.resolved.where((id) => id == 'b').length, 2);
+      expect(t.tv.status, 'playing');
+    });
+
     castTest('no local address is ever sent', (t) async {
       await t.playAndConnect([a, b, c]);
       await t.wait();
