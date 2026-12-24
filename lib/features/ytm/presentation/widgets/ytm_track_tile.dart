@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
@@ -456,8 +457,10 @@ Future<void> showYtmTrackMenu(
           if (nowPinned == wasPinned &&
               context.mounted &&
               (messenger?.mounted ?? false)) {
-            messenger?.showSnackBar(
-              SnackBar(content: Text(context.l10n.menuPinSyncFailed)),
+            showAppMessage(
+              context,
+              context.l10n.menuPinSyncFailed,
+              severity: AppMessageSeverity.error,
             );
           }
         }),
@@ -501,9 +504,8 @@ Future<void> startYtmTrackMix(
   required String failureMessage,
 }) async {
   void notify(String text) {
-    if (messenger?.mounted ?? false) {
-      messenger!.showSnackBar(SnackBar(content: Text(text)));
-    }
+    AppMessagePresenter.fromMessenger(messenger)
+        .show(text, severity: AppMessageSeverity.error);
   }
 
   try {

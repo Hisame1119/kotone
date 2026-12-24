@@ -28,6 +28,14 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
     required this.navGradientEnd,
     required this.pillSelectedBg,
     required this.pillUnselectedBg,
+    required this.infoColor,
+    required this.successColor,
+    required this.warningColor,
+    required this.errorColor,
+    required this.destructiveBg,
+    required this.onDestructive,
+    required this.messageSurfaceBg,
+    required this.messageSurfaceBorder,
   });
 
   final Brightness brightness;
@@ -50,6 +58,14 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
   final Color navGradientEnd;
   final Color pillSelectedBg;
   final Color pillUnselectedBg;
+  final Color infoColor;
+  final Color successColor;
+  final Color warningColor;
+  final Color errorColor;
+  final Color destructiveBg;
+  final Color onDestructive;
+  final Color messageSurfaceBg;
+  final Color messageSurfaceBorder;
 
   bool get isDark => brightness == Brightness.dark;
   bool get isLight => brightness == Brightness.light;
@@ -87,6 +103,7 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
         );
 
   factory KotoneSurfaceTheme.dark(AppAccentColorOption accentOption) {
+    final isLiquid = AppGlass.isLiquidGlass;
     final accent = accentOption.resolveFor(Brightness.dark);
     final onAccent = accentOption.onAccentFor(Brightness.dark);
     return KotoneSurfaceTheme(
@@ -110,10 +127,23 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
       navGradientEnd: const Color(0xF0030306),
       pillSelectedBg: Colors.white.withValues(alpha: 0.14),
       pillUnselectedBg: Colors.white.withValues(alpha: 0.10),
+      infoColor: const Color(0xFF60A5FA),
+      successColor: const Color(0xFF4ADE80),
+      warningColor: const Color(0xFFFBBF24),
+      errorColor: const Color(0xFFF87171),
+      destructiveBg: const Color(0xFFE11D48),
+      onDestructive: Colors.white,
+      messageSurfaceBg: isLiquid
+          ? const Color(0xFF161722).withValues(alpha: 0.90)
+          : const Color(0xFF181922),
+      messageSurfaceBorder: Colors.white.withValues(
+        alpha: isLiquid ? 0.22 : 0.12,
+      ),
     );
   }
 
   factory KotoneSurfaceTheme.light(AppAccentColorOption accentOption) {
+    final isLiquid = AppGlass.isLiquidGlass;
     final accent = accentOption.resolveFor(Brightness.light);
     final onAccent = accentOption.onAccentFor(Brightness.light);
     return KotoneSurfaceTheme(
@@ -137,6 +167,18 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
       navGradientEnd: const Color(0xF0F5F6FA),
       pillSelectedBg: Colors.black.withValues(alpha: 0.08),
       pillUnselectedBg: Colors.black.withValues(alpha: 0.05),
+      infoColor: const Color(0xFF2563EB),
+      successColor: const Color(0xFF15803D),
+      warningColor: const Color(0xFFB45309),
+      errorColor: const Color(0xFFDC2626),
+      destructiveBg: const Color(0xFFE11D48),
+      onDestructive: Colors.white,
+      messageSurfaceBg: isLiquid
+          ? const Color(0xFFFFFFFF).withValues(alpha: 0.94)
+          : const Color(0xFFFFFFFF),
+      messageSurfaceBorder: Colors.black.withValues(
+        alpha: isLiquid ? 0.14 : 0.10,
+      ),
     );
   }
 
@@ -162,6 +204,14 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
     Color? navGradientEnd,
     Color? pillSelectedBg,
     Color? pillUnselectedBg,
+    Color? infoColor,
+    Color? successColor,
+    Color? warningColor,
+    Color? errorColor,
+    Color? destructiveBg,
+    Color? onDestructive,
+    Color? messageSurfaceBg,
+    Color? messageSurfaceBorder,
   }) {
     return KotoneSurfaceTheme(
       brightness: brightness ?? this.brightness,
@@ -184,6 +234,14 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
       navGradientEnd: navGradientEnd ?? this.navGradientEnd,
       pillSelectedBg: pillSelectedBg ?? this.pillSelectedBg,
       pillUnselectedBg: pillUnselectedBg ?? this.pillUnselectedBg,
+      infoColor: infoColor ?? this.infoColor,
+      successColor: successColor ?? this.successColor,
+      warningColor: warningColor ?? this.warningColor,
+      errorColor: errorColor ?? this.errorColor,
+      destructiveBg: destructiveBg ?? this.destructiveBg,
+      onDestructive: onDestructive ?? this.onDestructive,
+      messageSurfaceBg: messageSurfaceBg ?? this.messageSurfaceBg,
+      messageSurfaceBorder: messageSurfaceBorder ?? this.messageSurfaceBorder,
     );
   }
 
@@ -221,6 +279,22 @@ class KotoneSurfaceTheme extends ThemeExtension<KotoneSurfaceTheme> {
       pillUnselectedBg: Color.lerp(
         pillUnselectedBg,
         other.pillUnselectedBg,
+        t,
+      )!,
+      infoColor: Color.lerp(infoColor, other.infoColor, t)!,
+      successColor: Color.lerp(successColor, other.successColor, t)!,
+      warningColor: Color.lerp(warningColor, other.warningColor, t)!,
+      errorColor: Color.lerp(errorColor, other.errorColor, t)!,
+      destructiveBg: Color.lerp(destructiveBg, other.destructiveBg, t)!,
+      onDestructive: Color.lerp(onDestructive, other.onDestructive, t)!,
+      messageSurfaceBg: Color.lerp(
+        messageSurfaceBg,
+        other.messageSurfaceBg,
+        t,
+      )!,
+      messageSurfaceBorder: Color.lerp(
+        messageSurfaceBorder,
+        other.messageSurfaceBorder,
         t,
       )!,
     );
@@ -298,6 +372,22 @@ ThemeData buildYtmDarkTheme({
         side: BorderSide(color: glassBorderColor, width: 0.8),
       ),
     ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: surfaceTheme.messageSurfaceBg,
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: surfaceTheme.messageSurfaceBorder, width: 0.8),
+      ),
+      contentTextStyle: TextStyle(
+        color: surfaceTheme.foreground,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+      ),
+      actionTextColor: surfaceTheme.accent,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+    ),
     extensions: [surfaceTheme],
   );
 }
@@ -362,6 +452,22 @@ ThemeData buildYtmLightTheme({
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         side: BorderSide(color: glassBorderColor, width: 0.8),
       ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: surfaceTheme.messageSurfaceBg,
+      elevation: 8,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: surfaceTheme.messageSurfaceBorder, width: 0.8),
+      ),
+      contentTextStyle: TextStyle(
+        color: surfaceTheme.foreground,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w500,
+      ),
+      actionTextColor: surfaceTheme.accent,
+      insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
     ),
     extensions: [surfaceTheme],
   );

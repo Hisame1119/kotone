@@ -16,6 +16,7 @@ import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/search_screen.dart';
 import '../l10n/app_l10n.dart';
+import 'app_messages.dart';
 import 'app_theme.dart';
 import 'floating_glass_nav_bar.dart';
 import 'nav_bar_scroll_tracker.dart';
@@ -154,36 +155,25 @@ class _AppShellState extends ConsumerState<AppShell> {
   void _onThermalAutoLowPowerChanged(bool? previous, bool next) {
     if (previous == null || previous == next) return;
     if (ref.read(lyricsSettingsProvider).lowPowerMode) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
     final l10n = context.l10n;
     // タブバー・ミニプレイヤーの上に出し、操作を遮らない。
     final hasTrack = ref.read(miniPlayerVisibleProvider);
     final navCollapsed = ref.read(appNavBarCollapsedProvider);
-    final chromeHeight = (hasTrack && !navCollapsed) ? 168.0 : 88.0;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          key: const Key('thermal_low_power_notice'),
-          behavior: SnackBarBehavior.floating,
-          margin: EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8),
-          duration: const Duration(seconds: 4),
-          content: Row(
-            children: [
-              const Icon(Icons.device_thermostat_rounded, size: 18),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  next
-                      ? l10n.thermalLowPowerOnNotice
-                      : l10n.thermalLowPowerOffNotice,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+    final margin = widget.targetTabIndex == AppShell.stationTabIndex
+        ? kDefaultAppMessageMargin
+        : appMainTabMessageMargin(
+            hasTrack: hasTrack,
+            navCollapsed: navCollapsed,
+          );
+    showAppMessage(
+      context,
+      next ? l10n.thermalLowPowerOnNotice : l10n.thermalLowPowerOffNotice,
+      severity: AppMessageSeverity.info,
+      iconOverride: Icons.device_thermostat_rounded,
+      duration: const Duration(seconds: 4),
+      snackBarKey: const Key('thermal_low_power_notice'),
+      margin: margin,
+    );
   }
 
   @override
@@ -242,11 +232,29 @@ class _AppShellState extends ConsumerState<AppShell> {
                     context.go(_pathForTab(index));
                   }
                 },
-                children: const [
-                  _KeepAliveTab(child: StationScreen()),
-                  _KeepAliveTab(child: HomeScreen()),
-                  _KeepAliveTab(child: SearchScreen()),
-                  _KeepAliveTab(child: LibraryScreen()),
+                children: [
+                  const _KeepAliveTab(child: StationScreen()),
+                  AppMessageInsets(
+                    margin: appMainTabMessageMargin(
+                      hasTrack: hasTrack,
+                      navCollapsed: navCollapsed,
+                    ),
+                    child: const _KeepAliveTab(child: HomeScreen()),
+                  ),
+                  AppMessageInsets(
+                    margin: appMainTabMessageMargin(
+                      hasTrack: hasTrack,
+                      navCollapsed: navCollapsed,
+                    ),
+                    child: const _KeepAliveTab(child: SearchScreen()),
+                  ),
+                  AppMessageInsets(
+                    margin: appMainTabMessageMargin(
+                      hasTrack: hasTrack,
+                      navCollapsed: navCollapsed,
+                    ),
+                    child: const _KeepAliveTab(child: LibraryScreen()),
+                  ),
                 ],
               ),
             ),

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -215,8 +216,10 @@ class _NativeYtmWebViewLoginPageState
     if (rawCookies == null ||
         YtmAuthCredentials.parseFromCookieHeader(rawCookies) == null) {
       if (!silent) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.authLoginIncomplete)),
+        showAppMessage(
+          context,
+          context.l10n.authLoginIncomplete,
+          severity: AppMessageSeverity.warning,
         );
       }
       return;

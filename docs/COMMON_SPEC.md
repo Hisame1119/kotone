@@ -173,6 +173,7 @@
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |
+| 一時通知（SnackBar）・エラー文言変換 | `lib/app/app_messages.dart`（`showAppMessage`、`AppMessagePresenter`、`AppMessageInsets`、`closeAppMessageController`、`localizeUserError`）。画面から直接 `showSnackBar` を呼ばず、生例外 `'$e'` を表示しない |
 | エラー | `AppMessage`／`AppMessageException` |
 | 診断ログ | `DeviceLog.write` |
 

@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
@@ -118,12 +119,20 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     setState(() => _highlights = items);
   }
 
+  AppMessagePresenter _messagePresenter() => AppMessagePresenter.of(
+    context,
+    margin: appSubRouteMessageMargin(
+      hasTrack: ref.read(miniPlayerVisibleProvider),
+    ),
+  );
+
   Future<void> _onSubscribePressed(String artistName) async {
     if (_subscribing || _isLoading) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final presenter = _messagePresenter();
     if (!ref.read(authControllerProvider).isSignedIn) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(context.l10n.artistSubscribeLoginRequired)),
+      presenter.show(
+        context.l10n.artistSubscribeLoginRequired,
+        severity: AppMessageSeverity.warning,
       );
       return;
     }
@@ -182,12 +191,18 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         _page = _page?.copyWith(subscription: previousSub);
       });
       final l10n = context.l10n;
-      final message = e is YtmAuthRequiredException
+      final isAuthRequired = e is YtmAuthRequiredException;
+      final message = isAuthRequired
           ? l10n.artistSubscribeLoginRequired
           : (targetSubscribed
                 ? l10n.artistSubscribeFailed
                 : l10n.artistUnsubscribeFailed);
-      messenger?.showSnackBar(SnackBar(content: Text(message)));
+      presenter.show(
+        message,
+        severity: isAuthRequired
+            ? AppMessageSeverity.warning
+            : AppMessageSeverity.error,
+      );
     }
   }
 
@@ -195,7 +210,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
   Future<void> _playTarget(YtmWatchTarget target) async {
     if (_startingPlayback) return;
     setState(() => _startingPlayback = true);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final presenter = _messagePresenter();
     final token = CancelToken();
     _playToken = token;
     try {
@@ -213,8 +228,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
           if (t.isPlayable) t,
       ];
       if (queue.isEmpty) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(context.l10n.artistNoPlayableTracks)),
+        presenter.show(
+          context.l10n.artistNoPlayableTracks,
+          severity: AppMessageSeverity.info,
         );
         return;
       }
@@ -223,8 +239,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     } catch (e) {
       if (!mounted || token.isCancelled) return;
       DeviceLog.write('artist', 'play failed kind=${e.runtimeType}');
-      messenger?.showSnackBar(
-        SnackBar(content: Text(context.l10n.artistPlaybackStartFailed)),
+      presenter.show(
+        context.l10n.artistPlaybackStartFailed,
+        severity: AppMessageSeverity.error,
       );
     } finally {
       if (mounted) setState(() => _startingPlayback = false);
@@ -256,105 +273,112 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         ? page!.name
         : widget.args.name;
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        backgroundColor: _showAppBarTitle
-            ? Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92)
-            : Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: IconButton(
-          tooltip: context.l10n.commonBack,
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: const BackButtonIcon(),
-        ),
-        title: AnimatedOpacity(
-          opacity: _showAppBarTitle ? 1.0 : 0.0,
-          duration: AppMotion.fast,
-          curve: AppMotion.standard,
-          child: Text(name),
-        ),
-        actions: [
-          IconButton(
-            key: const Key('artist_more_btn'),
-            tooltip: context.l10n.playerMoreActions,
-            icon: const Icon(Icons.more_vert_rounded),
-            onPressed: () => unawaited(
-              showLibraryCollectionMenu(
-                context,
-                ref,
-                LibraryCollectionTarget(
-                  kind: LibraryCollectionKind.artist,
-                  title: name,
-                  browseId: widget.args.browseId,
-                  artworkUrl: page?.artworkUrl ?? widget.args.artworkUrl,
-                  artistSubscribed: page?.subscription?.subscribed ?? false,
-                  artistSubscriptionEnabled:
-                      !_isLoading &&
-                      !_subscribing &&
-                      page?.subscription != null,
-                  onToggleArtistSubscription: () => _onSubscribePressed(name),
-                ),
-              ),
+    return AppMessageInsets(
+      margin: appSubRouteMessageMargin(hasTrack: hasTrack),
+      child: Builder(
+        builder: (context) => Scaffold(
+          extendBodyBehindAppBar: true,
+          appBar: AppBar(
+            backgroundColor: _showAppBarTitle
+                ? Theme.of(context).scaffoldBackgroundColor
+                      .withValues(alpha: 0.92)
+                : Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            leading: IconButton(
+              tooltip: context.l10n.commonBack,
+              onPressed: () => Navigator.of(context).maybePop(),
+              icon: const BackButtonIcon(),
             ),
-          ),
-        ],
-      ),
-      body: ListView(
-        key: const Key('artist_screen_list'),
-        controller: _scrollController,
-        padding: EdgeInsets.only(bottom: bottomInset),
-        children: [
-          _buildHeader(context, name, page),
-          if (_isLoading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_hasError || page == null)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Text(context.l10n.artistLoadFailed),
-                  const SizedBox(height: 12),
-                  IconButton.filledTonal(
-                    key: const Key('artist_retry_btn'),
-                    tooltip: context.l10n.commonRetry,
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh_rounded),
+            title: AnimatedOpacity(
+              opacity: _showAppBarTitle ? 1.0 : 0.0,
+              duration: AppMotion.fast,
+              curve: AppMotion.standard,
+              child: Text(name),
+            ),
+            actions: [
+              IconButton(
+                key: const Key('artist_more_btn'),
+                tooltip: context.l10n.playerMoreActions,
+                icon: const Icon(Icons.more_vert_rounded),
+                onPressed: () => unawaited(
+                  showLibraryCollectionMenu(
+                    context,
+                    ref,
+                    LibraryCollectionTarget(
+                      kind: LibraryCollectionKind.artist,
+                      title: name,
+                      browseId: widget.args.browseId,
+                      artworkUrl: page?.artworkUrl ?? widget.args.artworkUrl,
+                      artistSubscribed: page?.subscription?.subscribed ?? false,
+                      artistSubscriptionEnabled:
+                          !_isLoading &&
+                          !_subscribing &&
+                          page?.subscription != null,
+                      onToggleArtistSubscription: () =>
+                          _onSubscribePressed(name),
+                    ),
                   ),
-                ],
-              ),
-            )
-          else ...[
-            if (_highlights.isNotEmpty) _buildHighlightsStrip(context),
-            for (final shelf in filterExplicitShelves(
-              page.shelves,
-              hideExplicit: ref.watch(hideExplicitProvider),
-            ))
-              YtmShelfSection(
-                shelf: shelf,
-                layout: shelf.isTrackList
-                    ? YtmShelfLayout.list
-                    : YtmShelfLayout.carousel,
-                // 「動画」「トップソング」棚だけ単曲＋自動再生（#115）。
-                singleTrackQueue: ytmIsArtistSingleTrackShelf(shelf),
-              ),
-            if (page.description?.isNotEmpty ?? false)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                child: Text(
-                  page.description!,
-                  maxLines: 8,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: context.kotoneTheme.fg(0.70)),
                 ),
               ),
-          ],
-        ],
+            ],
+          ),
+          body: ListView(
+            key: const Key('artist_screen_list'),
+            controller: _scrollController,
+            padding: EdgeInsets.only(bottom: bottomInset),
+            children: [
+              _buildHeader(context, name, page),
+              if (_isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_hasError || page == null)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    children: [
+                      Text(context.l10n.artistLoadFailed),
+                      const SizedBox(height: 12),
+                      IconButton.filledTonal(
+                        key: const Key('artist_retry_btn'),
+                        tooltip: context.l10n.commonRetry,
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                    ],
+                  ),
+                )
+              else ...[
+                if (_highlights.isNotEmpty) _buildHighlightsStrip(context),
+                for (final shelf in filterExplicitShelves(
+                  page.shelves,
+                  hideExplicit: ref.watch(hideExplicitProvider),
+                ))
+                  YtmShelfSection(
+                    shelf: shelf,
+                    layout: shelf.isTrackList
+                        ? YtmShelfLayout.list
+                        : YtmShelfLayout.carousel,
+                    // 「動画」「トップソング」棚だけ単曲＋自動再生（#115）。
+                    singleTrackQueue: ytmIsArtistSingleTrackShelf(shelf),
+                  ),
+                if (page.description?.isNotEmpty ?? false)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                    child: Text(
+                      page.description!,
+                      maxLines: 8,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: context.kotoneTheme.fg(0.70)),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

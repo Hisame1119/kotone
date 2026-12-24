@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/ui_glass.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
@@ -27,12 +28,12 @@ Future<YtmTrack> resolveTrackRefs(
   if ((hasArtist && track.albumBrowseId != null) || track.videoId.isEmpty) {
     return track;
   }
-  final loading = messenger?.showSnackBar(
-    SnackBar(
-      key: const Key('navigate_resolving_snackbar'),
-      content: Text(loadingMessage),
-      duration: const Duration(seconds: 10),
-    ),
+  final presenter = AppMessagePresenter.fromMessenger(messenger);
+  final loading = presenter.show(
+    loadingMessage,
+    severity: AppMessageSeverity.info,
+    duration: const Duration(seconds: 10),
+    snackBarKey: const Key('navigate_resolving_snackbar'),
   );
   try {
     final result = await ref
@@ -51,12 +52,13 @@ Future<YtmTrack> resolveTrackRefs(
     DeviceLog.write('navigate', 'resolve failed kind=${e.runtimeType}');
     return track;
   } finally {
-    loading?.close();
+    closeAppMessageController(loading);
   }
 }
 
 void _notFound(ScaffoldMessengerState? messenger, String message) {
-  messenger?.showSnackBar(SnackBar(content: Text(message)));
+  AppMessagePresenter.fromMessenger(messenger)
+      .show(message, severity: AppMessageSeverity.info);
 }
 
 /// 曲のアーティスト画面へ移動する。[artist] を指定するとその人へ、

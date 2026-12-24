@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -644,17 +645,21 @@ Future<void> _runAction(
   _CollectionMenuAction action, {
   Rect? shareOrigin,
 }) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final l10n = context.l10n;
   final pinSyncFailed = l10n.menuPinSyncFailed;
   final container = ProviderScope.containerOf(context, listen: false);
   void notify(String? text) {
     // await の後で画面が閉じていたら、古い画面には出さない
-    if (!context.mounted || messenger == null || !messenger.mounted) return;
-    messenger.hideCurrentSnackBar();
-    if (text == null) return;
-    messenger.showSnackBar(
-      SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+    if (!context.mounted) return;
+    if (text == null) {
+      presenter.hideCurrent();
+      return;
+    }
+    presenter.show(
+      text,
+      severity: AppMessageSeverity.info,
+      duration: const Duration(seconds: 2),
     );
   }
 

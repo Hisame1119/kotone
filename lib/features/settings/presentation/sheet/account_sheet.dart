@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
@@ -346,7 +347,7 @@ class _AccountActions extends ConsumerWidget {
   }
 
   Future<void> _showCookieSheet(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     final rawCookie = await showStackedSheet<String>(
       context,
@@ -355,26 +356,24 @@ class _AccountActions extends ConsumerWidget {
     if (rawCookie == null || rawCookie.isEmpty || !context.mounted) return;
 
     if (YtmAuthCredentials.parseFromCookieHeader(rawCookie) == null) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.accountCookieMissing)),
+      presenter.show(
+        l10n.accountCookieMissing,
+        severity: AppMessageSeverity.warning,
       );
       return;
     }
     final ok = await ref
         .read(authControllerProvider.notifier)
         .signInWithCookieHeader(rawCookie);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          ok
-              ? l10n.accountSignInSuccess
-              : (ref.read(authControllerProvider).errorMessage != null
-                    ? l10n.resolveAppMessage(
-                        ref.read(authControllerProvider).errorMessage!,
-                      )
-                    : l10n.accountSignInFailed),
-        ),
-      ),
+    presenter.show(
+      ok
+          ? l10n.accountSignInSuccess
+          : (ref.read(authControllerProvider).errorMessage != null
+                ? l10n.resolveAppMessage(
+                    ref.read(authControllerProvider).errorMessage!,
+                  )
+                : l10n.accountSignInFailed),
+      severity: ok ? AppMessageSeverity.success : AppMessageSeverity.error,
     );
   }
 }
@@ -1453,29 +1452,29 @@ class AppIconSettingsPage extends ConsumerWidget {
     Future<void> handleSelect(AppIconVariant variant) async {
       final ok = await notifier.selectVariant(variant);
       if (!context.mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
       if (ok) {
-        messenger?.showSnackBar(
-          SnackBar(
-            content: Text(
-              isAndroid
-                  ? l10n.settingsAppIconChangedAndroid(
-                      _appIconVariantName(l10n, variant),
-                    )
-                  : l10n.settingsAppIconChangedIos(
-                      _appIconVariantName(l10n, variant),
-                    ),
-            ),
-            duration: const Duration(seconds: 2),
-          ),
+        showAppMessage(
+          context,
+          isAndroid
+              ? l10n.settingsAppIconChangedAndroid(
+                  _appIconVariantName(l10n, variant),
+                )
+              : l10n.settingsAppIconChangedIos(
+                  _appIconVariantName(l10n, variant),
+                ),
+          severity: AppMessageSeverity.success,
+          duration: const Duration(seconds: 2),
         );
       } else {
         final iconError = ref.read(appIconProvider).errorMessage;
         final msg = iconError != null
             ? l10n.resolveAppMessage(iconError)
             : l10n.settingsAppIconChangeFailed;
-        messenger?.showSnackBar(
-          SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+        showAppMessage(
+          context,
+          msg,
+          severity: AppMessageSeverity.error,
+          duration: const Duration(seconds: 3),
         );
       }
     }
@@ -1729,8 +1728,10 @@ class _DownloadsSettingsPageState extends ConsumerState<DownloadsSettingsPage> {
       await ref.read(lyricsTranslationServiceProvider).clearCache();
       await _refreshCacheCount();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.settingsCacheCleared)),
+        showAppMessage(
+          context,
+          context.l10n.settingsCacheCleared,
+          severity: AppMessageSeverity.success,
         );
       }
     } finally {
@@ -1792,16 +1793,18 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     setState(() => _clearing = true);
     try {
       await ref.read(downloadControllerProvider.notifier).clearAllDownloads();
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.settingsDownloadsCleared)),
+      presenter.show(
+        l10n.settingsDownloadsCleared,
+        severity: AppMessageSeverity.success,
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.settingsDownloadsClearFailed('$e'))),
+      presenter.show(
+        l10n.settingsDownloadsClearFailed(localizeUserError(l10n, e)),
+        severity: AppMessageSeverity.error,
       );
     } finally {
       if (mounted) setState(() => _clearing = false);
@@ -2077,7 +2080,7 @@ class ConnectionsSettingsPage extends ConsumerWidget {
   }
 
   Future<void> _exportIdentity(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     try {
       final exportedJson = await ref
@@ -2145,19 +2148,21 @@ class ConnectionsSettingsPage extends ConsumerWidget {
         ),
       );
       if (copied == true) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(l10n.settingsUnisonExportCopied)),
+        presenter.show(
+          l10n.settingsUnisonExportCopied,
+          severity: AppMessageSeverity.success,
         );
       }
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.settingsUnisonExportFailed('$e'))),
+      presenter.show(
+        l10n.settingsUnisonExportFailed(localizeUserError(l10n, e)),
+        severity: AppMessageSeverity.error,
       );
     }
   }
 
   Future<void> _importIdentity(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     final rawJson = await showStackedSheet<String>(
       context,
@@ -2171,23 +2176,26 @@ class ConnectionsSettingsPage extends ConsumerWidget {
       final shortId = newKeyId.length > 16
           ? '${newKeyId.substring(0, 8)}…${newKeyId.substring(newKeyId.length - 8)}'
           : newKeyId;
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.settingsUnisonImported(shortId))),
+      presenter.show(
+        l10n.settingsUnisonImported(shortId),
+        severity: AppMessageSeverity.success,
       );
     } on AppMessageException catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.resolveAppMessage(e.message))),
+      presenter.show(
+        l10n.resolveAppMessage(e.message),
+        severity: AppMessageSeverity.error,
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.settingsUnisonImportFailed('$e'))),
+      presenter.show(
+        l10n.settingsUnisonImportFailed(localizeUserError(l10n, e)),
+        severity: AppMessageSeverity.error,
       );
     }
   }
 }
 
 Future<void> _exportSettingsBackup(BuildContext context) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final l10n = context.l10n;
   try {
     final exportedJson = await SettingsBackupService.exportToJson();
@@ -2265,19 +2273,21 @@ Future<void> _exportSettingsBackup(BuildContext context) async {
       ),
     );
     if (copied == true) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text(l10n.settingsBackupCopied)),
+      presenter.show(
+        l10n.settingsBackupCopied,
+        severity: AppMessageSeverity.success,
       );
     }
   } catch (e) {
-    messenger?.showSnackBar(
-      SnackBar(content: Text(l10n.settingsBackupExportFailed('$e'))),
+    presenter.show(
+      l10n.settingsBackupExportFailed(localizeUserError(l10n, e)),
+      severity: AppMessageSeverity.error,
     );
   }
 }
 
 Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final l10n = context.l10n;
   final raw = await showStackedSheet<String>(
     context,
@@ -2288,8 +2298,9 @@ Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
   try {
     parsed = SettingsBackupService.parseAndValidate(raw);
   } on SettingsBackupException catch (e) {
-    messenger?.showSnackBar(
-      SnackBar(content: Text(l10n.resolveAppMessage(e.message))),
+    presenter.show(
+      l10n.resolveAppMessage(e.message),
+      severity: AppMessageSeverity.error,
     );
     return;
   }
@@ -2307,16 +2318,23 @@ Future<void> _importSettingsBackup(BuildContext context, WidgetRef ref) async {
   try {
     final result = await SettingsBackupService.applyBackup(parsed, ref: ref);
     final postL10n = context.mounted ? context.l10n : l10n;
-    final summary = result.warningMessage != null
+    final hasWarning = result.warningMessage != null;
+    final summary = hasWarning
         ? postL10n.settingsBackupImportedWithWarning(
             result.appliedCount,
             postL10n.resolveAppMessage(result.warningMessage!),
           )
         : postL10n.settingsBackupImported(result.appliedCount);
-    messenger?.showSnackBar(SnackBar(content: Text(summary)));
+    presenter.show(
+      summary,
+      severity: hasWarning
+          ? AppMessageSeverity.warning
+          : AppMessageSeverity.success,
+    );
   } catch (e) {
-    messenger?.showSnackBar(
-      SnackBar(content: Text(l10n.settingsBackupImportFailed('$e'))),
+    presenter.show(
+      l10n.settingsBackupImportFailed(localizeUserError(l10n, e)),
+      severity: AppMessageSeverity.error,
     );
   }
 }
@@ -2522,11 +2540,11 @@ class FeedbackSettingsPage extends StatelessWidget {
                     ClipboardData(text: text.isEmpty ? '(no logs)' : text),
                   ),
                 );
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  SnackBar(
-                    content: Text(l10n.settingsCopyDiagnosticsDone),
-                    duration: const Duration(seconds: 2),
-                  ),
+                showAppMessage(
+                  context,
+                  l10n.settingsCopyDiagnosticsDone,
+                  severity: AppMessageSeverity.success,
+                  duration: const Duration(seconds: 2),
                 );
               },
             ),
