@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.gstatic.com https://ajax.googleapis.com; style-src 'self' 'unsafe-inline'; img-src 'self' https:; font-src 'self' https://fonts.gstatic.com; media-src blob: https://*.googlevideo.com; connect-src 'self' https://www.gstatic.com https://*.googlevideo.com ws://localhost:8008; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Kotone</title>
+<link rel="stylesheet" href="receiver.css">
+</head>
+<body data-view="idle">
+<video id="media" playsinline></video>
+<main id="lyrics" aria-live="off"><div id="lines"></div></main>
+<section id="song">
+  <img id="art" alt="">
+  <div><h1 id="title"></h1><p id="artist"></p></div>
+</section>
+<section id="idle"><h1>Kotone</h1></section>
+<footer id="credit"></footer>
+<div id="paused" aria-hidden="true"></div>
+<script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+<script type="module" src="receiver.js"></script>
+</body>
+</html>
