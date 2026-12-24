@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Автоматическая романизация и транслитерация",
   "settingsLyricsAutoTranslitSubtitle": "Автоматически создавать чтение японского текста каной и подсказки по произношению.",
   "settingsLyricsAppearanceSection": "Оформление текста песни",
+  "settingsLyricsTextEffectsTitle": "Подъём и свечение текста",
+  "settingsLyricsTextEffectsSubtitle": "Слова слегка приподнимаются и светятся, когда их поют. В режиме энергосбережения свечения нет.",
   "settingsLyricsFontSize": "Размер шрифта",
   "settingsLyricsFontWeight": "Насыщенность шрифта",
   "settingsLyricsSubtextSize": "Размер перевода и романизации",

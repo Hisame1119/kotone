@@ -89,9 +89,10 @@ void main() {
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
     expect(settings[AppLocaleNotifier.prefKey], 'en');
-    expect(SettingsBackupService.allowedKeys.length, 27);
+    expect(SettingsBackupService.allowedKeys.length, 28);
     expect(settings[AutoLowPowerSettingNotifier.prefKey], isTrue);
     expect(settings[DiscordPresenceSettingNotifier.prefKey], isFalse);
+    expect(settings[LyricsSettingsNotifier.textEffectsKey], isFalse);
   });
 
   test(
@@ -114,6 +115,7 @@ void main() {
           AppIconNotifier.prefKey: 'kotone_ytm_emerald',
           LyricsSettingsNotifier.showTranslitKey: false,
           LyricsSettingsNotifier.romanOnlyKey: true,
+          LyricsSettingsNotifier.textEffectsKey: true,
           LyricsSettingsNotifier.fontScaleKey: 1, // int も double として受理
           LyricsSettingsNotifier.fontWeightKey: 'bold',
           LyricsSettingsNotifier.subtextScaleKey: 1.2,
@@ -136,7 +138,7 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 18);
+      expect(result.appliedCount, 19);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
@@ -163,6 +165,7 @@ void main() {
       expect(lyrics.showTransliteration, isFalse);
       expect(lyrics.romanOnly, isTrue);
       expect(lyrics.effectiveRomanOnly, isFalse);
+      expect(lyrics.textEffects, isTrue);
       expect(lyrics.fontScale, 1.0);
       expect(lyrics.fontWeight, LyricsFontWeightOption.bold);
       expect(lyrics.subtextScale, 1.2);

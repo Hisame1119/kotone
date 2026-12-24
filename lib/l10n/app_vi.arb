@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Phiên âm & chuyển tự tự động",
   "settingsLyricsAutoTranslitSubtitle": "Tự động tạo cách đọc kana tiếng Nhật và hướng dẫn phát âm.",
   "settingsLyricsAppearanceSection": "Giao diện lời bài hát",
+  "settingsLyricsTextEffectsTitle": "Hiệu ứng nổi và phát sáng của lời bài hát",
+  "settingsLyricsTextEffectsSubtitle": "Từ đang được hát sẽ nổi nhẹ lên và phát sáng. Không phát sáng ở chế độ tiết kiệm pin.",
   "settingsLyricsFontSize": "Cỡ chữ",
   "settingsLyricsFontWeight": "Độ đậm của chữ",
   "settingsLyricsSubtextSize": "Cỡ bản dịch & phiên âm",

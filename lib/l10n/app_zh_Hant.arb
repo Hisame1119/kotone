@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "自動羅馬字與音譯",
   "settingsLyricsAutoTranslitSubtitle": "自動生成日文假名讀音和外語發音指南",
   "settingsLyricsAppearanceSection": "歌詞外觀",
+  "settingsLyricsTextEffectsTitle": "歌詞浮起與發光",
+  "settingsLyricsTextEffectsSubtitle": "正在演唱的文字會輕微浮起並發光。省電模式下不發光。",
   "settingsLyricsFontSize": "文字大小",
   "settingsLyricsFontWeight": "字重",
   "settingsLyricsSubtextSize": "歌詞翻譯與羅馬字大小",

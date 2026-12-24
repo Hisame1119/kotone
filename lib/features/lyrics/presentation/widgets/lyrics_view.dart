@@ -33,6 +33,15 @@ double lyricsLineBlurSigma({
   };
 }
 
+/// Duration shared by the line-advance scroll and the line's own scale,
+/// opacity and blur change, so that they read as a single motion.
+const Duration lyricsLineTransitionDuration = Duration(milliseconds: 520);
+
+/// Easing shared by the same two animations. It stays gentle so the scroll,
+/// which starts [_LyricsViewState._scrollLookaheadMs] earlier, is still moving
+/// when the line change begins.
+const Curve lyricsLineTransitionCurve = Curves.easeInOut;
+
 /// Computes monotonic 10-stop vertical fade positions for [LyricsView].
 ///
 /// Accounts for [effectiveBottomInset] (controls bar + occluded off-screen
@@ -75,6 +84,7 @@ class LyricsView extends StatefulWidget {
     this.showTranslation = true,
     this.showTransliteration = true,
     this.lowPowerMode = false,
+    this.textEffects = false,
     this.fontScale = 1.0,
     this.mainFontWeight,
     this.bgFontWeight,
@@ -101,6 +111,9 @@ class LyricsView extends StatefulWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+
+  /// Syllable lift and glow. The glow stays off while [lowPowerMode] is on.
+  final bool textEffects;
   final double fontScale;
   final FontWeight? mainFontWeight;
   final FontWeight? bgFontWeight;
@@ -132,7 +145,7 @@ class LyricsView extends StatefulWidget {
 class _LyricsViewState extends State<LyricsView> {
   static const int _scrollLookaheadMs = 340;
   static const int _richSyncLeadMs = 150;
-  static const Curve _scrollCurve = Cubic(0.86, 0.0, 0.2, 1.0);
+  static const Curve _jumpScrollCurve = Cubic(0.86, 0.0, 0.2, 1.0);
 
   final ScrollController _scrollController = ScrollController();
   final LyricsScrollSyncTracker _syncTracker = LyricsScrollSyncTracker();
@@ -150,7 +163,19 @@ class _LyricsViewState extends State<LyricsView> {
   Timer? _autoResumeTimer;
   double _lastLayoutWidth = -1;
   double _lastFontSize = -1;
+
+  /// Latest lookahead target. Kept up to date even while the user scrolls.
   int _lastScrollTargetIndex = -1;
+
+  /// Line the last scroll was really issued for. Only used to avoid restarting
+  /// that scroll when the line becomes active.
+  int? _issuedScrollIndex;
+
+  /// Off-screen line an estimated jump is currently heading for.
+  int? _estimatingScrollIndex;
+
+  /// Invalidates the completion of an estimated jump once superseded.
+  int _scrollGeneration = 0;
   double _lastSettledExtraBottomInset = 0.0;
 
   int get _syncLeadMs => widget.document.syncLevel == LyricsSyncLevel.syllable
@@ -182,6 +207,7 @@ class _LyricsViewState extends State<LyricsView> {
       _itemKeys.clear();
       _syncTracker.reset();
       _lastScrollTargetIndex = -1;
+      _forgetIssuedScroll();
       _userScrollingNotifier.value = false;
       _hoveredIndexNotifier.value = null;
       _autoResumeTimer?.cancel();
@@ -327,8 +353,11 @@ class _LyricsViewState extends State<LyricsView> {
       }
     } else if (activeChanged &&
         scrollIfNeeded &&
-        !_syncTracker.isUserScrolling) {
-      _scrollToLine(_syncTracker.activeLineIndex);
+        !_syncTracker.isUserScrolling &&
+        scrollTarget != _issuedScrollIndex &&
+        scrollTarget != _estimatingScrollIndex) {
+      // 先読みで出したスクロールは、行の開始時にやり直さない。
+      _scrollToLine(scrollTarget);
     }
 
     final gap = findActiveGap(doc.lines, effectiveMs);
@@ -342,7 +371,14 @@ class _LyricsViewState extends State<LyricsView> {
     }
   }
 
+  void _forgetIssuedScroll() {
+    _scrollGeneration++;
+    _issuedScrollIndex = null;
+    _estimatingScrollIndex = null;
+  }
+
   void _handleUserScroll() {
+    _forgetIssuedScroll();
     _syncTracker.markUserScrolling(DateTime.now());
     if (!_userScrollingNotifier.value) {
       _userScrollingNotifier.value = true;
@@ -369,16 +405,18 @@ class _LyricsViewState extends State<LyricsView> {
     _scrollToLine(target);
   }
 
-  void _scrollToLine(int targetIndex) {
+  void _scrollToLine(int targetIndex, {bool isRetry = false}) {
     if (!mounted || !_scrollController.hasClients) {
       return;
     }
+    _forgetIssuedScroll();
+    final generation = _scrollGeneration;
 
     if (targetIndex < 0) {
       _scrollController.animateTo(
         0,
         duration: const Duration(milliseconds: 460),
-        curve: _scrollCurve,
+        curve: _jumpScrollCurve,
       );
       return;
     }
@@ -395,11 +433,12 @@ class _LyricsViewState extends State<LyricsView> {
     final key = _itemKeys[targetIndex];
     final itemContext = key?.currentContext;
     if (itemContext != null) {
+      _issuedScrollIndex = targetIndex;
       Scrollable.ensureVisible(
         itemContext,
         alignment: targetAlignment,
-        duration: const Duration(milliseconds: 520),
-        curve: _scrollCurve,
+        duration: lyricsLineTransitionDuration,
+        curve: lyricsLineTransitionCurve,
       );
       return;
     }
@@ -414,16 +453,19 @@ class _LyricsViewState extends State<LyricsView> {
       _scrollController.position.maxScrollExtent,
     );
 
+    _estimatingScrollIndex = targetIndex;
     _scrollController
         .animateTo(
           desired,
           duration: const Duration(milliseconds: 440),
-          curve: _scrollCurve,
+          curve: _jumpScrollCurve,
         )
         .then((_) {
-          if (!mounted || _syncTracker.isUserScrolling) return;
+          if (!mounted || generation != _scrollGeneration) return;
+          _estimatingScrollIndex = null;
           final mountedCtx = _itemKeys[targetIndex]?.currentContext;
           if (mountedCtx != null && mountedCtx.mounted) {
+            _issuedScrollIndex = targetIndex;
             final latestRaw = _scrollController.hasClients
                 ? _scrollController.position.viewportDimension
                 : rawViewport;
@@ -443,6 +485,9 @@ class _LyricsViewState extends State<LyricsView> {
               duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
             );
+          } else if (!isRetry && _lastScrollTargetIndex == targetIndex) {
+            // 行の高さの見積もりが外れて届かなかった場合に 1 回だけやり直す。
+            _scrollToLine(targetIndex, isRetry: true);
           }
         });
   }
@@ -624,6 +669,7 @@ class _LyricsViewState extends State<LyricsView> {
                           showTranslation: widget.showTranslation,
                           showTransliteration: widget.showTransliteration,
                           lowPowerMode: widget.lowPowerMode,
+                          textEffects: widget.textEffects,
                           cacheLookup: _getOrCreateCache,
                           onHeightMeasured: (h) {
                             _measuredHeights[lineIndex] = h;
@@ -996,6 +1042,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
     required this.showTranslation,
     required this.showTransliteration,
     required this.lowPowerMode,
+    required this.textEffects,
     required this.cacheLookup,
     required this.onHeightMeasured,
     required this.onHoverChanged,
@@ -1016,6 +1063,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+  final bool textEffects;
   final LyricsLineLayoutCache Function({
     required int lineIndex,
     required LyricsLine line,
@@ -1091,7 +1139,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                   showTranslation: showTranslation,
                   showTransliteration: showTransliteration,
                   baseAlpha: baseAlpha,
-                  enableGlow: !lowPowerMode,
+                  enableGlow: textEffects && !lowPowerMode,
                 );
 
                 onHeightMeasured(cache.totalHeight + verticalPadding * 2);
@@ -1103,6 +1151,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                   // アクティブ行のみ毎フレーム（60/120fps）再描画し、非アクティブ行を省電力化する
                   positionMsListenable: isActive ? positionMsListenable : null,
                   offsetMs: offsetMs,
+                  enableLift: textEffects,
                 );
 
                 Widget content = SizedBox(
@@ -1114,8 +1163,8 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                 if (!lowPowerMode) {
                   content = TweenAnimationBuilder<double>(
                     tween: Tween<double>(end: effectiveSigma),
-                    duration: const Duration(milliseconds: 340),
-                    curve: Curves.easeInOut,
+                    duration: lyricsLineTransitionDuration,
+                    curve: lyricsLineTransitionCurve,
                     builder: (context, sigma, child) {
                       if (sigma < 0.08) {
                         return child!;
@@ -1139,13 +1188,13 @@ class _SyncedLyricsLineTile extends StatelessWidget {
 
                   content = AnimatedOpacity(
                     opacity: targetOpacity,
-                    duration: const Duration(milliseconds: 340),
-                    curve: Curves.easeInOut,
+                    duration: lyricsLineTransitionDuration,
+                    curve: lyricsLineTransitionCurve,
                     child: AnimatedScale(
                       scale: isActive ? 1.0 : 0.95,
                       alignment: scaleAlignment,
-                      duration: const Duration(milliseconds: 340),
-                      curve: Curves.easeOutCubic,
+                      duration: lyricsLineTransitionDuration,
+                      curve: lyricsLineTransitionCurve,
                       child: content,
                     ),
                   );

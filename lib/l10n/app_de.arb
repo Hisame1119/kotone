@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Automatische Romanisierung und Transliteration",
   "settingsLyricsAutoTranslitSubtitle": "Japanische Kana-Lesungen und Aussprachehilfen automatisch erzeugen.",
   "settingsLyricsAppearanceSection": "Darstellung des Songtexts",
+  "settingsLyricsTextEffectsTitle": "Songtext anheben und leuchten lassen",
+  "settingsLyricsTextEffectsSubtitle": "Gerade gesungene Wörter heben sich leicht an und leuchten. Im Energiesparmodus leuchten sie nicht.",
   "settingsLyricsFontSize": "Schriftgröße",
   "settingsLyricsFontWeight": "Schriftstärke",
   "settingsLyricsSubtextSize": "Größe von Übersetzung und Romanisierung",

@@ -134,6 +134,8 @@
   "settingsLyricsAutoTranslitTitle": "自動ローマ字・音訳を有効化",
   "settingsLyricsAutoTranslitSubtitle": "日本語かな変換と外国語発音ガイドを補完します",
   "settingsLyricsAppearanceSection": "歌詞の見た目",
+  "settingsLyricsTextEffectsTitle": "歌詞の浮き上がりと発光",
+  "settingsLyricsTextEffectsSubtitle": "歌っている部分の文字を少し浮かせて光らせます。省電力モード中は光りません",
   "settingsLyricsFontSize": "文字サイズ",
   "settingsLyricsFontWeight": "字の太さ",
   "settingsLyricsSubtextSize": "訳・ローマ字の大きさ",

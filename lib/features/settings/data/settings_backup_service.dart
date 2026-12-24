@@ -82,6 +82,7 @@ class SettingsBackupService {
     LyricsSettingsNotifier.fontWeightKey,
     LyricsSettingsNotifier.subtextScaleKey,
     LyricsSettingsNotifier.romanOnlyKey,
+    LyricsSettingsNotifier.textEffectsKey,
     LyricsSettingsNotifier.globalOffsetMsKey,
     KeepScreenOnNotifier.prefKey,
     AutoLowPowerSettingNotifier.prefKey,
@@ -180,6 +181,7 @@ class SettingsBackupService {
               .toDouble()
         : 1.0;
     putBool(LyricsSettingsNotifier.romanOnlyKey, false);
+    putBool(LyricsSettingsNotifier.textEffectsKey, false);
     final globalOffset =
         store.getInt(LyricsSettingsNotifier.globalOffsetMsKey) ?? 0;
     settings[LyricsSettingsNotifier.globalOffsetMsKey] = globalOffset.clamp(
@@ -323,6 +325,7 @@ class SettingsBackupService {
       case LyricsSettingsNotifier.autoTranslitKey:
       case LyricsSettingsNotifier.perfOverlayKey:
       case LyricsSettingsNotifier.romanOnlyKey:
+      case LyricsSettingsNotifier.textEffectsKey:
       case KeepScreenOnNotifier.prefKey:
       case AutoLowPowerSettingNotifier.prefKey:
       case HideExplicitNotifier.prefKey:

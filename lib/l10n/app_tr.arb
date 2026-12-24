@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Otomatik Latin harfleriyle yazım ve çeviri yazımı",
   "settingsLyricsAutoTranslitSubtitle": "Japonca kana okunuşlarını ve telaffuz kılavuzlarını otomatik oluşturur.",
   "settingsLyricsAppearanceSection": "Şarkı sözü görünümü",
+  "settingsLyricsTextEffectsTitle": "Şarkı sözlerinde yükselme ve parlama",
+  "settingsLyricsTextEffectsSubtitle": "Söylenen kelimeler hafifçe yükselir ve parlar. Güç tasarrufu modunda parlama olmaz.",
   "settingsLyricsFontSize": "Yazı boyutu",
   "settingsLyricsFontWeight": "Yazı kalınlığı",
   "settingsLyricsSubtextSize": "Çeviri ve Latin harfleriyle yazım boyutu",

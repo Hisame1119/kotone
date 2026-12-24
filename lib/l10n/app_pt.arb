@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Romanização e transliteração automáticas",
   "settingsLyricsAutoTranslitSubtitle": "Gera automaticamente leituras em kana japonês e guias de pronúncia.",
   "settingsLyricsAppearanceSection": "Aparência da letra",
+  "settingsLyricsTextEffectsTitle": "Elevação e brilho da letra",
+  "settingsLyricsTextEffectsSubtitle": "As palavras sobem um pouco e brilham ao serem cantadas. Sem brilho no modo de economia de energia.",
   "settingsLyricsFontSize": "Tamanho do texto",
   "settingsLyricsFontWeight": "Peso do texto",
   "settingsLyricsSubtextSize": "Tamanho da tradução e da romanização",

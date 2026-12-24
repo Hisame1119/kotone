@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Auto romanization & transliteration",
   "settingsLyricsAutoTranslitSubtitle": "Generate Japanese kana readings and pronunciation guides automatically.",
   "settingsLyricsAppearanceSection": "Lyrics appearance",
+  "settingsLyricsTextEffectsTitle": "Lyrics bounce and glow",
+  "settingsLyricsTextEffectsSubtitle": "Lifts and lights up the words as they are sung. No glow in low power mode.",
   "settingsLyricsFontSize": "Font size",
   "settingsLyricsFontWeight": "Font weight",
   "settingsLyricsSubtextSize": "Translation & romanization size",

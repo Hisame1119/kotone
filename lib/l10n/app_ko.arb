@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "자동 로마자 표기 및 음역",
   "settingsLyricsAutoTranslitSubtitle": "일본어 가나 읽기와 외국어 발음 가이드를 자동으로 만들어요",
   "settingsLyricsAppearanceSection": "가사 표시",
+  "settingsLyricsTextEffectsTitle": "가사 떠오름 및 빛 효과",
+  "settingsLyricsTextEffectsSubtitle": "부르고 있는 글자가 살짝 떠오르며 빛납니다. 절전 모드에서는 빛나지 않습니다.",
   "settingsLyricsFontSize": "글자 크기",
   "settingsLyricsFontWeight": "글자 굵기",
   "settingsLyricsSubtextSize": "번역 및 로마자 표기 크기",

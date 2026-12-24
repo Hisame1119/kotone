@@ -93,6 +93,8 @@
   "settingsLyricsAutoTranslitTitle": "Автоматична романізація та транслітерація",
   "settingsLyricsAutoTranslitSubtitle": "Автоматично створювати читання японського тексту каною та підказки щодо вимови.",
   "settingsLyricsAppearanceSection": "Оформлення тексту пісні",
+  "settingsLyricsTextEffectsTitle": "Підйом і світіння тексту",
+  "settingsLyricsTextEffectsSubtitle": "Слова трохи піднімаються та світяться, коли їх співають. У режимі енергоощадження світіння немає.",
   "settingsLyricsFontSize": "Розмір шрифту",
   "settingsLyricsFontWeight": "Насиченість шрифту",
   "settingsLyricsSubtextSize": "Розмір перекладу та романізації",
