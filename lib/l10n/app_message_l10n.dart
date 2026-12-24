@@ -146,7 +146,11 @@ extension AppMessageL10n on AppLocalizations {
       AppMessageKind.settingsBackupKeyMustBeNumber =>
         settingsBackupKeyMustBeNumber(message.keyName ?? ''),
       AppMessageKind.settingsBackupSaveRolledBack =>
-        settingsBackupSaveRolledBack(message.detail ?? ''),
+        settingsBackupSaveRolledBack(
+          (message.detail != null && message.detail!.trim().isNotEmpty)
+              ? message.detail!
+              : errorCommunication,
+        ),
       AppMessageKind.settingsBackupIconSwitchRolledBack =>
         settingsBackupIconSwitchRolledBack,
       AppMessageKind.appIconChangeFailed => settingsAppIconChangeFailed,

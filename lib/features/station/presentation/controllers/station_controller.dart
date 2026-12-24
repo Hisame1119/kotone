@@ -353,9 +353,8 @@ class StationController extends Notifier<StationState> {
       );
       state = state.copyWith(
         status: StationPlaybackStatus.error,
-        errorMessage: AppMessage(
-          AppMessageKind.playbackStartFailed,
-          detail: '$e',
+        errorMessage: const AppMessage(
+          AppMessageKind.audioLoadOrPlaybackFailed,
         ),
       );
     }

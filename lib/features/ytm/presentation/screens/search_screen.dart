@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
@@ -114,7 +115,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _isSearching = false;
   bool _categoriesExpanded = false;
   bool _isSearchFocused = false;
-  String? _errorMessage;
+  Object? _errorMessage;
   int _searchGeneration = 0;
 
   @override
@@ -207,7 +208,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
         _isSearching = false;
-        _errorMessage = '$e';
+        _errorMessage = e;
       });
     }
   }
@@ -823,24 +824,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_errorMessage != null) {
       return Center(
         key: const ValueKey('search_error'),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                context.l10n.searchFailed(_errorMessage!),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
-              IconButton.filledTonal(
-                tooltip: context.l10n.commonRetry,
-                onPressed: () =>
-                    unawaited(_executeSearch(_queryController.text)),
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-            ],
+        child: AppErrorState(
+          message: context.l10n.searchFailed(
+            localizeUserError(context.l10n, _errorMessage!),
           ),
+          retryTooltip: context.l10n.commonRetry,
+          onRetry: () => unawaited(_executeSearch(_queryController.text)),
         ),
       );
     }

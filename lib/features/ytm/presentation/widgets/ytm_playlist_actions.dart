@@ -115,59 +115,60 @@ class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
   Widget build(BuildContext context) {
     final canSubmit = _title.text.trim().isNotEmpty;
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.heading),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('playlist_title_field'),
-              controller: _title,
-              autofocus: true,
-              maxLength: 150,
-              decoration: InputDecoration(
-                labelText: context.l10n.playlistTitleField,
-              ),
-              onChanged: (_) => setState(() {}),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            key: const Key('playlist_title_field'),
+            controller: _title,
+            autofocus: true,
+            maxLength: 150,
+            decoration: InputDecoration(
+              labelText: context.l10n.playlistTitleField,
             ),
-            TextField(
-              key: const Key('playlist_description_field'),
-              controller: _description,
-              maxLength: 5000,
-              maxLines: 3,
-              minLines: 1,
-              decoration: InputDecoration(
-                labelText: context.l10n.playlistDescriptionField,
-              ),
+            onChanged: (_) => setState(() {}),
+          ),
+          TextField(
+            key: const Key('playlist_description_field'),
+            controller: _description,
+            maxLength: 5000,
+            maxLines: 3,
+            minLines: 1,
+            decoration: InputDecoration(
+              labelText: context.l10n.playlistDescriptionField,
             ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<YtmPlaylistPrivacy>(
-              key: const Key('playlist_privacy_field'),
-              initialValue: _privacy,
-              decoration: InputDecoration(
-                labelText: context.l10n.playlistPrivacyField,
-              ),
-              items: [
-                for (final p in YtmPlaylistPrivacy.values)
-                  DropdownMenuItem(
-                    value: p,
-                    child: Text(_playlistPrivacyLabel(context.l10n, p)),
-                  ),
-              ],
-              onChanged: (p) {
-                if (p != null) setState(() => _privacy = p);
-              },
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<YtmPlaylistPrivacy>(
+            key: const Key('playlist_privacy_field'),
+            initialValue: _privacy,
+            decoration: InputDecoration(
+              labelText: context.l10n.playlistPrivacyField,
             ),
-          ],
-        ),
+            items: [
+              for (final p in YtmPlaylistPrivacy.values)
+                DropdownMenuItem(
+                  value: p,
+                  child: Text(_playlistPrivacyLabel(context.l10n, p)),
+                ),
+            ],
+            onChanged: (p) {
+              if (p != null) setState(() => _privacy = p);
+            },
+          ),
+        ],
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(),
           child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('playlist_draft_confirm'),
+          style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: canSubmit
               ? () => Navigator.of(context).pop(
                   YtmPlaylistDraft(
@@ -311,28 +312,14 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
   if (alreadyAdded) {
     // 確認には画面が要る。離れていたら追加しない（重複を黙って入れない）。
     if (!context.mounted) return YtmPlaylistAddOutcome.cancelled;
-    final again = await showDialog<bool>(
-      context: context,
-      useRootNavigator: true,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(dialogContext.l10n.playlistAlreadyAddedTitle),
-        content: Text(
-          dialogContext.l10n.playlistAlreadyAddedMessage(playlistTitle),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(context.l10n.commonCancel),
-          ),
-          FilledButton(
-            key: const Key('playlist_duplicate_confirm'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(dialogContext.l10n.playlistAddAction),
-          ),
-        ],
-      ),
+    final again = await showAppConfirmDialog(
+      context,
+      title: context.l10n.playlistAlreadyAddedTitle,
+      message: context.l10n.playlistAlreadyAddedMessage(playlistTitle),
+      confirmLabel: context.l10n.playlistAddAction,
+      confirmButtonKey: const Key('playlist_duplicate_confirm'),
     );
-    if (again != true) return YtmPlaylistAddOutcome.cancelled;
+    if (!again) return YtmPlaylistAddOutcome.cancelled;
   }
   try {
     final setVideoId = await api.addToPlaylist(
@@ -515,30 +502,15 @@ Future<bool> deleteYtmPlaylist(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final container = _containerOf(context);
   final l10n = context.l10n;
-  final ok = await showDialog<bool>(
-    context: context,
-    useRootNavigator: true,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(dialogContext.l10n.playlistDeleteConfirmTitle),
-      content: Text(dialogContext.l10n.playlistDeleteConfirmMessage(title)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(context.l10n.commonCancel),
-        ),
-        FilledButton(
-          key: const Key('playlist_delete_confirm'),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFFF2D55),
-            foregroundColor: Colors.white,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(dialogContext.l10n.commonDelete),
-        ),
-      ],
-    ),
+  final ok = await showAppConfirmDialog(
+    context,
+    title: l10n.playlistDeleteConfirmTitle,
+    message: l10n.playlistDeleteConfirmMessage(title),
+    confirmLabel: l10n.commonDelete,
+    destructive: true,
+    confirmButtonKey: const Key('playlist_delete_confirm'),
   );
-  if (ok != true) return false;
+  if (!ok) return false;
   try {
     await api.deletePlaylist(playlistId);
     _toast(

@@ -3094,15 +3094,16 @@ class DownloadController extends Notifier<DownloadsState> {
           task.status == DownloadTaskStatus.queued) {
         return;
       }
-      _handleDownloadFailure(
-        id,
-        AppMessage(
-          AppMessageKind.downloadFailedDetail,
-          detail: deadlineReason != null
-              ? 'deadline:$deadlineReason'
-              : (e.message ?? e.type.name),
-        ),
-      );
+      final dioFailure = e.response?.statusCode == 429
+          ? const AppMessage(AppMessageKind.rateLimited)
+          : (deadlineReason != null ||
+                e.type == DioExceptionType.connectionTimeout ||
+                e.type == DioExceptionType.sendTimeout ||
+                e.type == DioExceptionType.receiveTimeout ||
+                e.type == DioExceptionType.connectionError)
+          ? const AppMessage(AppMessageKind.networkError)
+          : const AppMessage(AppMessageKind.communicationError);
+      _handleDownloadFailure(id, dioFailure);
     } catch (e) {
       if (deadlineReason == null && audioToken.isCancelled) return;
       final task = state.activeTasks[id];
@@ -3115,7 +3116,7 @@ class DownloadController extends Notifier<DownloadsState> {
         id,
         e is AppMessageException
             ? e.message
-            : AppMessage(AppMessageKind.downloadFailedDetail, detail: '$e'),
+            : const AppMessage(AppMessageKind.communicationError),
       );
     } finally {
       artworkDeadlineTimer?.cancel();

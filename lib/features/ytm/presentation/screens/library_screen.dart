@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
@@ -762,43 +763,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         for (final task in manualFailures)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Container(
+            child: AppInlineMessageBanner(
               key: Key('download_failed_${task.track.videoId}'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: context.kotoneTheme.fill(0.06),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: context.kotoneTheme.hairline(0.10)),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 18,
-                    color: context.kotoneTheme.fg(0.70),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '${task.track.title} · ${context.l10n.downloadsLyricsFailed}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: context.kotoneTheme.fg(0.70),
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    key: Key('download_retry_${task.track.videoId}'),
-                    onPressed: () => unawaited(
-                      ref
-                          .read(downloadControllerProvider.notifier)
-                          .downloadTrack(task.track),
-                    ),
-                    child: Text(context.l10n.commonRetry),
-                  ),
-                ],
+              severity: AppMessageSeverity.error,
+              message:
+                  '${task.track.title} · ${context.l10n.downloadsLyricsFailed}',
+              maxLines: 1,
+              trailing: TextButton(
+                key: Key('download_retry_${task.track.videoId}'),
+                style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+                onPressed: () => unawaited(
+                  ref
+                      .read(downloadControllerProvider.notifier)
+                      .downloadTrack(task.track),
+                ),
+                child: Text(context.l10n.commonRetry),
               ),
             ),
           ),

@@ -627,8 +627,8 @@ class SettingsBackupService {
           await restoreRawKey(entry.key, entry.value);
         } catch (_) {}
       }
-      throw SettingsBackupException(
-        AppMessage(AppMessageKind.settingsBackupSaveRolledBack, detail: '$e'),
+      throw const SettingsBackupException(
+        AppMessage(AppMessageKind.settingsBackupSaveRolledBack),
       );
     }
 

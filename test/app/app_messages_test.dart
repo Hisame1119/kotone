@@ -1,14 +1,28 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app_messages.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/ui_glass.dart';
 import 'package:ytm_lyrics_ios/core/app_message.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:ytm_lyrics_ios/l10n/app_message_l10n.dart';
 
 Widget _buildTestApp({
   required Widget child,
@@ -556,4 +570,499 @@ void main() {
       );
     });
   });
+
+  group('showAppConfirmDialog (A4 & A7)', () {
+    testWidgets(
+      'inherits dialogTheme, enforces button order, destructive tokens, and 44pt targets',
+      (tester) async {
+        bool? result;
+        await tester.pumpWidget(
+          _buildTestApp(
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    result = await showAppConfirmDialog(
+                      context,
+                      title: 'Delete playlist?',
+                      message: 'This action cannot be undone.',
+                      confirmLabel: 'Delete',
+                      destructive: true,
+                      confirmButtonKey: const Key('confirm_delete_btn'),
+                    );
+                  },
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
+        expect(dialog.backgroundColor, isNull);
+        expect(dialog.actions!.length, 2);
+        expect(dialog.actions![0], isA<TextButton>());
+        expect(dialog.actions![1], isA<FilledButton>());
+
+        final cancelRect = tester.getRect(find.byType(TextButton).last);
+        final confirmFinder = find.byKey(const Key('confirm_delete_btn'));
+        final confirmRect = tester.getRect(confirmFinder);
+        expect(cancelRect.width, greaterThanOrEqualTo(44.0));
+        expect(cancelRect.height, greaterThanOrEqualTo(44.0));
+        expect(confirmRect.width, greaterThanOrEqualTo(44.0));
+        expect(confirmRect.height, greaterThanOrEqualTo(44.0));
+
+        final surface = buildYtmDarkTheme().extension<KotoneSurfaceTheme>()!;
+        final confirmBtn = tester.widget<FilledButton>(confirmFinder);
+        expect(
+          confirmBtn.style?.backgroundColor?.resolve({}),
+          surface.destructiveBg,
+        );
+        expect(
+          confirmBtn.style?.foregroundColor?.resolve({}),
+          surface.onDestructive,
+        );
+
+        await tester.tap(confirmFinder);
+        await tester.pumpAndSettle();
+        expect(result, isTrue);
+      },
+    );
+
+    testWidgets(
+      'returns false on cancel and renders cleanly on 915x412 & RTL',
+      (tester) async {
+        for (final scenario in [
+          (
+            size: const Size(360, 720),
+            locale: const Locale('ja'),
+            isDark: true,
+          ),
+          (
+            size: const Size(360, 720),
+            locale: const Locale('ar'),
+            isDark: false,
+          ),
+          (
+            size: const Size(915, 412),
+            locale: const Locale('en'),
+            isDark: true,
+          ),
+        ]) {
+          tester.view.physicalSize = scenario.size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          bool? result;
+          await tester.pumpWidget(
+            _buildTestApp(
+              locale: scenario.locale,
+              textScale: 1.3,
+              theme: scenario.isDark
+                  ? buildYtmDarkTheme()
+                  : buildYtmLightTheme(),
+              child: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () async {
+                      result = await showAppConfirmDialog(
+                        context,
+                        title: 'Confirm action',
+                        message: 'Detailed confirmation body that wraps cleanly across narrow and landscape viewports.',
+                        confirmLabel: 'Confirm',
+                        cancelLabel: 'Cancel',
+                      );
+                    },
+                    child: const Text('Ask'),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          await tester.tap(find.text('Ask'));
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(result, isFalse);
+        }
+      },
+    );
+  });
+
+  group('AppErrorState & AppInlineMessageBanner (A5 & A7)', () {
+    testWidgets('AppErrorState renders semantic error color and 44pt retry', (
+      tester,
+    ) async {
+      var retried = false;
+      for (final scenario in [
+        (
+          size: const Size(360, 720),
+          locale: const Locale('ja'),
+          isDark: true,
+          liquid: true,
+        ),
+        (
+          size: const Size(360, 720),
+          locale: const Locale('ar'),
+          isDark: false,
+          liquid: false,
+        ),
+        (
+          size: const Size(915, 412),
+          locale: const Locale('en'),
+          isDark: true,
+          liquid: true,
+        ),
+      ]) {
+        AppGlass.debugOverrideLiquidGlass = scenario.liquid;
+        tester.view.physicalSize = scenario.size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final theme = scenario.isDark
+            ? buildYtmDarkTheme()
+            : buildYtmLightTheme();
+        final surface = theme.extension<KotoneSurfaceTheme>()!;
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            locale: scenario.locale,
+            textScale: 1.3,
+            theme: theme,
+            child: Scaffold(
+              body: AppErrorState(
+                message: 'Could not load content',
+                detail: 'Please check your connection and try again.',
+                retryButtonKey: const Key('err_retry_btn'),
+                onRetry: () => retried = true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final icon = tester.widget<Icon>(
+          find.byIcon(Icons.error_outline_rounded),
+        );
+        expect(icon.color, surface.errorColor);
+
+        final retryRect = tester.getRect(
+          find.byKey(const Key('err_retry_btn')),
+        );
+        expect(retryRect.width, greaterThanOrEqualTo(44.0));
+        expect(retryRect.height, greaterThanOrEqualTo(44.0));
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.tap(find.byKey(const Key('err_retry_btn')));
+      await tester.pump();
+      expect(retried, isTrue);
+    });
+
+    testWidgets(
+      'AppInlineMessageBanner renders 4 severities, trailing action, and onLongPress',
+      (tester) async {
+        var longPressed = false;
+        var trailingTapped = false;
+        tester.view.physicalSize = const Size(915, 412);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final theme = buildYtmDarkTheme();
+        final surface = theme.extension<KotoneSurfaceTheme>()!;
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            textScale: 1.3,
+            theme: theme,
+            child: Scaffold(
+              body: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  for (final severity in AppMessageSeverity.values)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: AppInlineMessageBanner(
+                        key: Key('banner_${severity.name}'),
+                        severity: severity,
+                        message:
+                            'Inline ${severity.name} message with enough text to test wrapping cleanly.',
+                        onLongPress: severity == AppMessageSeverity.error
+                            ? () => longPressed = true
+                            : null,
+                        trailing: severity == AppMessageSeverity.error
+                            ? IconButton(
+                                key: const Key('banner_retry'),
+                                constraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                                onPressed: () => trailingTapped = true,
+                                icon: const Icon(Icons.refresh_rounded),
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        for (final severity in AppMessageSeverity.values) {
+          final icon = tester.widget<Icon>(
+            find.descendant(
+              of: find.byKey(Key('banner_${severity.name}')),
+              matching: find.byIcon(severity.icon),
+            ),
+          );
+          expect(icon.color, severity.colorOf(surface));
+        }
+
+        await tester.longPress(find.byKey(const Key('banner_error')));
+        await tester.pump();
+        expect(longPressed, isTrue);
+
+        await tester.tap(find.byKey(const Key('banner_retry')));
+        await tester.pump();
+        expect(trailingTapped, isTrue);
+      },
+    );
+  });
+
+  group('Raw exception elimination & dialog hygiene guards (A4 & A5)', () {
+    test(
+      'no AppMessage(..., detail:) calls remain outside app_message.dart',
+      () {
+        final libDir = Directory('lib');
+        final hits = <String>[];
+        final pattern = RegExp(r'AppMessage\([^)]*detail\s*:', dotAll: true);
+        for (final entity in libDir.listSync(recursive: true)) {
+          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+          final normalized = entity.path.replaceAll('\\', '/');
+          if (normalized == 'lib/core/app_message.dart') continue;
+          final content = entity.readAsStringSync();
+          if (pattern.hasMatch(content)) {
+            hits.add(normalized);
+          }
+        }
+        expect(hits, isEmpty);
+      },
+    );
+
+    test('no user-facing AlertDialog specifies a hardcoded backgroundColor outside playground', () {
+      final libDir = Directory('lib');
+      final hits = <String>[];
+      final pattern = RegExp(
+        r'AlertDialog\((?:(?![\n\r]\s*\)).)*?backgroundColor\s*:',
+        dotAll: true,
+      );
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final normalized = entity.path.replaceAll('\\', '/');
+        if (normalized.endsWith('lyrics_playground_screen.dart')) continue;
+        final content = entity.readAsStringSync();
+        if (pattern.hasMatch(content)) {
+          hits.add(normalized);
+        }
+      }
+      expect(hits, isEmpty);
+    });
+
+    testWidgets(
+      'settingsBackupSaveRolledBack resolves safely when detail is omitted',
+      (tester) async {
+        late AppLocalizations l10n;
+        await tester.pumpWidget(
+          _buildTestApp(
+            child: Builder(
+              builder: (context) {
+                l10n = context.l10n;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+
+        final resolved = l10n.resolveAppMessage(
+          const AppMessage(AppMessageKind.settingsBackupSaveRolledBack),
+        );
+        expect(resolved, contains(l10n.errorCommunication));
+      },
+    );
+  });
+
+  group('Representative migrated screens & player banner (A5 & A6)', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    testWidgets(
+      'HomeScreen shows AppErrorState and hides raw exception string',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              ytmHomeShelvesProvider.overrideWith(
+                _FailingHomeShelvesNotifier.new,
+              ),
+            ],
+            child: _buildTestApp(child: const HomeScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('home_error')), findsOneWidget);
+        expect(find.byType(AppErrorState), findsOneWidget);
+        expect(find.textContaining('raw-home-secret'), findsNothing);
+        expect(find.textContaining('StateError'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'YtmArtistScreen failure renders AppErrorState with artist_retry_btn',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              ytmInnerTubeClientProvider.overrideWithValue(
+                _FailingArtistYtmClient(),
+              ),
+            ],
+            child: _buildTestApp(
+              child: const YtmArtistScreen(
+                args: YtmArtistRouteArgs(
+                  browseId: 'UC_fail_artist',
+                  name: 'Test Artist',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppErrorState), findsOneWidget);
+        expect(find.byKey(const Key('artist_retry_btn')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Main player error banner uses AppInlineMessageBanner with retry & long-press copy (A6)',
+      (tester) async {
+        String? copiedText;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>;
+                copiedText = args['text'] as String?;
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        final fakeController = _ErrorPlayerController();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              playerControllerProvider.overrideWith(() => fakeController),
+            ],
+            child: _buildTestApp(child: const FullScreenPlayerScreen()),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final bannerFinder = find.byType(AppInlineMessageBanner);
+        expect(bannerFinder, findsOneWidget);
+
+        // Long press copies diagnostic logs and displays a unified success SnackBar.
+        await tester.longPress(bannerFinder);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(copiedText, isNotNull);
+        expect(find.byType(SnackBar), findsOneWidget);
+
+        // Tapping retry inside the banner invokes playTrack on PlayerController.
+        final retryFinder = find.descendant(
+          of: bannerFinder,
+          matching: find.byIcon(Icons.refresh_rounded),
+        );
+        expect(retryFinder, findsOneWidget);
+        await tester.tap(retryFinder);
+        await tester.pump();
+        expect(fakeController.retryCount, 1);
+      },
+    );
+  });
+}
+
+class _FailingHomeShelvesNotifier extends YtmHomeShelvesNotifier {
+  @override
+  Future<List<YtmShelf>> build() async {
+    throw StateError('raw-home-secret');
+  }
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _FailingArtistYtmClient extends YtmInnerTubeClient {
+  @override
+  Future<YtmArtistPage> fetchArtist(
+    String browseId, {
+    CancelToken? cancelToken,
+  }) async {
+    throw StateError('raw-artist-secret');
+  }
+}
+
+class _ErrorPlayerController extends PlayerController {
+  int retryCount = 0;
+
+  static const _track = YtmTrack(
+    videoId: 'err_vid_1',
+    title: 'Error Track',
+    artist: 'Test Artist',
+    durationSeconds: 180,
+  );
+
+  @override
+  PlayerQueueState build() {
+    return const PlayerQueueState(
+      queue: [_track],
+      currentIndex: 0,
+      status: PlayerPlaybackStatus.error,
+      errorMessage: AppMessage(AppMessageKind.networkError),
+    );
+  }
+
+  @override
+  Future<void> playTrack(
+    YtmTrack track, {
+    List<YtmTrack>? queue,
+    String? overrideStreamUrl,
+    String? fallbackStreamUrl,
+    bool fetchWatchNextContext = true,
+    bool routeLiveToStation = true,
+  }) async {
+    retryCount++;
+  }
 }

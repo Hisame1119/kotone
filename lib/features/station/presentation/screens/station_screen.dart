@@ -5,12 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/app_messages.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../player/presentation/widgets/auto_scroll_text.dart';
 import '../../../player/presentation/widgets/player_more_sheet.dart';
+import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -345,16 +348,34 @@ class _StationPage extends ConsumerWidget {
                   height: 44,
                   child: hasError
                       ? Center(
-                          child: Text(
-                            l10n.stationPlaybackFailed,
-                            key: const Key('station_error_text'),
-                            maxLines: 2,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.white.withValues(alpha: 0.8),
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                AppMessageSeverity.error.icon,
+                                size: 16,
+                                color: KotoneSurfaceTheme.dark(
+                                  AppAccentColorOption.defaultOption,
+                                ).errorColor,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  l10n.stationPlaybackFailed,
+                                  key: const Key('station_error_text'),
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: KotoneSurfaceTheme.dark(
+                                      AppAccentColorOption.defaultOption,
+                                    ).errorColor,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         )
                       : null,

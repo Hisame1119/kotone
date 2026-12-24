@@ -106,7 +106,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
   bool _loadingSuggestions = false;
   bool _suggestionsRequested = false;
   bool _isLoading = true;
-  String? _errorMessage;
+  Object? _errorMessage;
   StreamSubscription<YtmCollectionPage>? _tracksSub;
   CancelToken? _tracksCancelToken;
   int _loadGeneration = 0;
@@ -209,7 +209,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             setState(() {
               _isLoading = false;
               if (_tracks.isEmpty) {
-                _errorMessage = '$e';
+                _errorMessage = e;
               }
             });
             if (_tracks.isEmpty) _maybeOpenEdit(failed: true);
@@ -949,25 +949,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                         : _errorMessage != null
                         ? Center(
                             key: const ValueKey('collection_error'),
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    context.l10n.collectionLoadFailed(
-                                      _errorMessage!,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  IconButton.filledTonal(
-                                    tooltip: context.l10n.commonRetry,
-                                    onPressed: _load,
-                                    icon: const Icon(Icons.refresh_rounded),
-                                  ),
-                                ],
+                            child: AppErrorState(
+                              message: context.l10n.collectionLoadFailed(
+                                localizeUserError(context.l10n, _errorMessage!),
                               ),
+                              retryTooltip: context.l10n.commonRetry,
+                              onRetry: _load,
                             ),
                           )
                         : Center(
