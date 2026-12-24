@@ -13,7 +13,6 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../player/presentation/widgets/auto_scroll_text.dart';
 import '../../../player/presentation/widgets/player_more_sheet.dart';
-import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -355,9 +354,7 @@ class _StationPage extends ConsumerWidget {
                               Icon(
                                 AppMessageSeverity.error.icon,
                                 size: 16,
-                                color: KotoneSurfaceTheme.dark(
-                                  AppAccentColorOption.defaultOption,
-                                ).errorColor,
+                                color: context.kotoneTheme.errorColor,
                               ),
                               const SizedBox(width: 6),
                               Flexible(
@@ -369,9 +366,7 @@ class _StationPage extends ConsumerWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 13,
-                                    color: KotoneSurfaceTheme.dark(
-                                      AppAccentColorOption.defaultOption,
-                                    ).errorColor,
+                                    color: context.kotoneTheme.errorColor,
                                   ),
                                 ),
                               ),

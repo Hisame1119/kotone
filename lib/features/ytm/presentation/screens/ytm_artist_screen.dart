@@ -146,6 +146,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         context,
         message: context.l10n.artistUnsubscribeConfirm(artistName),
         confirmLabel: context.l10n.artistUnsubscribeAction,
+        destructive: true,
         useRootNavigator: false,
       );
       if (!confirmed || !mounted || gen != _generation) return;
