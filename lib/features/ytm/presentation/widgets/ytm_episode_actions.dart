@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
-import '../../../../core/diagnostics/device_log.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -101,42 +100,23 @@ Future<void> setEpisodeSavedForLater(
     );
     return;
   }
-  final notifier = ref.read(savedEpisodesProvider.notifier);
-  final api = ref.read(ytmPodcastApiProvider);
-  final detailId = track.episodeDetailBrowseId;
-  var episode = known;
-  if (episode == null && saved && api != null && detailId != null) {
-    try {
-      episode = (await api.fetchEpisode(detailId)).episode;
-    } catch (e) {
-      DeviceLog.write('episode', 'lookup failed kind=${e.runtimeType}');
+  final result = await ref
+      .read(savedEpisodesProvider.notifier)
+      .setSaved(track, saved: saved, known: known);
+  switch (result) {
+    case EpisodeSaveResult.ignored:
+      break;
+    case EpisodeSaveResult.done:
+      presenter.show(
+        saved ? l10n.episodeSavedNotice : l10n.episodeRemovedNotice,
+        severity: AppMessageSeverity.info,
+      );
+    case EpisodeSaveResult.failed:
       presenter.show(
         l10n.episodeSaveFailed,
         severity: AppMessageSeverity.error,
       );
-      return;
-    }
-    if (episode.isSavedForLater) {
-      notifier.markKnown(track.videoId, saved: true);
-      presenter.show(
-        l10n.episodeSavedNotice,
-        severity: AppMessageSeverity.info,
-      );
-      return;
-    }
   }
-  final ok = await notifier.setSaved(
-    track.videoId,
-    saved: saved,
-    markUnplayedToken: episode?.markUnplayedToken,
-  );
-  if (ok == null) return;
-  presenter.show(
-    ok
-        ? (saved ? l10n.episodeSavedNotice : l10n.episodeRemovedNotice)
-        : l10n.episodeSaveFailed,
-    severity: ok ? AppMessageSeverity.info : AppMessageSeverity.error,
-  );
 }
 
 /// The saved state to show for [episode].

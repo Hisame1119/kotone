@@ -149,7 +149,11 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     ref.listen(
       authControllerProvider.select((s) => (s.isSignedIn, s.feedCacheScope)),
       (prev, next) {
-        if (prev != next) unawaited(_load());
+        // Progress and the saved state belong to the previous account.
+        if (prev != next) {
+          _detail = null;
+          unawaited(_load());
+        }
       },
     );
     final l10n = context.l10n;
@@ -526,9 +530,7 @@ class _EpisodeDescriptionState extends State<EpisodeDescription> {
                 text: run.text,
                 style: TextStyle(
                   color: surface.foreground,
-                  decoration: run.url != null
-                      ? TextDecoration.underline
-                      : TextDecoration.none,
+                  decoration: TextDecoration.underline,
                 ),
                 recognizer: _recognizerFor(run),
               )

@@ -1285,6 +1285,7 @@ class _LibraryItemRow extends ConsumerWidget {
             artworkUrl: item.artworkUrl,
             subtitle: subtitle,
             itemType: item.itemType,
+            isPodcastShow: item.isPodcastShow,
           ),
         ),
         onMenu: (anchor) => unawaited(

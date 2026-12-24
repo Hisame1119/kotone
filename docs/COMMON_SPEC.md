@@ -124,7 +124,7 @@
   - 詳細ページ・番組の行・エピソード棚の再生は `toggleEpisodePlayback`（選んだ 1 話だけの明示キュー。現在の曲なら一時停止／再開）。番組の全話再生は、並べ替え・絞り込みを適用した一覧を最後まで読んでからキューにする。
   - 再開位置: YouTube Music は視聴済みの割合（整数）しか返さないため、1〜99% は総尺 × 割合、0%・100%・尺不明は先頭から（`YtmEpisodeProgress.resumePositionMs`）。`playTrack(startPositionMs:)` は渡した曲自身の位置で、尺以上なら 0 にする。履歴の視聴区間には渡さない（実際の再生位置から作られる）。
   - 並べ替え・絞り込みは応答のチップのトークンを使う。絞り込みのトークンは、それを返した応答の並び順を引き継ぐため、絞り込みなしの応答のチップ（`_controls`）から取る。「ダウンロード済み」だけは端末側で絞る。
-  - 「後で視聴するエピソード」はプレイリスト `SE` の編集。変更後の状態は `savedEpisodesProvider` を先に見る。再生済みの回を保存する時は、公式と同じく先に未再生へ戻す。
+  - 「後で視聴するエピソード」はプレイリスト `SE` の編集。変更は `SavedEpisodesNotifier.setSaved` だけを通す（取得から送信までを 1 件ずつ・同じアカウントの間だけ行う）。変更後の状態は `savedEpisodesProvider` を先に見る。再生済みの回を保存する時は、公式と同じく先に未再生へ戻す。
   - エピソードは新しくクイックアクセスに固定できない（メニューに出さず、`togglePin` でも拒否）。旧版で固定済みのものは残し、解除だけできる。
 - ステーション・配信中ライブ（#93）: 一覧の LIVE バッジから `YtmTrack.liveKind`（`station` / `live`、`isLiveStream`）を判定する（`YtmInnerTubeParser.liveKindOf`、ラベル「ステーション」は `hl: ja` 固定前提）。画面から選んだライブ配信は `playTrack` の先頭で `stationOpenRequestProvider` へ渡し、曲の状態・キューに触れない（`routeLiveToStation`、既定 true）。キュー内の遷移（次へ・前へ・キュー選択・自動再生・完了時）は `routeLiveToStation: false` で、ライブは現行どおり長さ 0 秒で次へ進む。明示キュー・`playQueue`・次に再生／キューに追加・ダウンロード（`downloadTrack` / `downloadTracks`）からライブ配信を除く。曲メニューでもキュー・プレイリスト・ダウンロード・ミックスを出さない。
   - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 7 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
@@ -224,6 +224,7 @@
 | ボタン列の高さを 44 にした分 | 前後の間隔を同じ量だけ詰めて見た目の間隔を保つ（現行: 横長 `titleGap`／`actionGap` 通常 6・コンパクト 0、縦画面 8／4） |
 | 設定ヘッダーのボタン寸法 | `SheetHeaderBar._edgeInset`、`settings_account_integration_test.dart` で位置を比べる `expect` の値 |
 | 文字リンクの上に当たり判定を重ねる | テストは `tapOnText` で文字を押せなくなる。当たり判定（`Semantics(link)`）を押す形にする（例: `_tapArtistAlbumLink`） |
+| 新しい下位画面（`ShellRoute` 内のルート） | `player_overlay_host.dart` の `showsSubRouteNav`（折りたたみ式の下部タブバーを出す画面の一覧） |
 | `YtmTrack`／`YtmShelf` の項目 | `fromJson`・`toJson`・`copyWith`・`==`・`hashCode`、棚は `withItems`、旧データの読み込みテスト |
 | 新しい文言 | 18 ロケールの ARB、`glossary.md`（定訳）、必要なら `arb_consistency_test.dart` の許可リスト |
 | 新しいロケール | ARB、`AppLocaleOption`、`Info.plist` の `CFBundleLocalizations`、`glossary.md` の言語節、狭幅・RTL の一式テスト |

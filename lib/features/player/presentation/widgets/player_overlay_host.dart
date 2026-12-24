@@ -63,8 +63,13 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   int _lastMainTabIndex = 0;
 
   /// 下部タブバーを（折りたたんだ形で）出すサブ画面か。
-  static bool showsSubRouteNav(String location) =>
-      location == '/browse' || location == '/artist' || location == '/history';
+  static bool showsSubRouteNav(String location) => const {
+    '/browse',
+    '/artist',
+    '/history',
+    '/episode',
+    '/podcast',
+  }.contains(location);
 
   @override
   void didUpdateWidget(covariant PlayerOverlayHost oldWidget) {

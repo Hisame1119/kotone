@@ -227,9 +227,15 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
           list = await api.fetchPodcastEpisodes(sortToken, cancelToken: token);
         }
         if (!mounted || generation != _generation) return;
-        if (list.sortOptions.isNotEmpty || list.filterTokens.isNotEmpty) {
-          _controls = list;
-        }
+        // Old filter tokens would bring back the previous order.
+        _controls = YtmEpisodeList(
+          episodes: list.episodes,
+          continuation: list.continuation,
+          sortOptions: list.sortOptions.isEmpty
+              ? _controls.sortOptions
+              : list.sortOptions,
+          filterTokens: list.filterTokens,
+        );
       } else {
         list = _controls;
       }
@@ -423,6 +429,7 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
 
   Future<void> _pickSort(BuildContext context) async {
     final current = _sort;
+    final controls = _controls;
     final picked = await showLiquidGlassSheet<YtmEpisodeSortOption>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -456,7 +463,9 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
         ),
       ),
     );
-    if (picked == null || !mounted || picked.label == current?.label) return;
+    // The page may have been reloaded for another account meanwhile.
+    if (picked == null || !mounted || !identical(controls, _controls)) return;
+    if (picked.label == current?.label) return;
     await _applyList(sort: picked, filter: _filter);
   }
 
@@ -465,7 +474,17 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
     ref.listen(
       authControllerProvider.select((s) => (s.isSignedIn, s.feedCacheScope)),
       (prev, next) {
-        if (prev != next) unawaited(_loadShow());
+        // Nothing of the previous account's page may stay behind.
+        if (prev != next) {
+          _page = null;
+          _savedOverride = null;
+          _controls = const YtmEpisodeList();
+          _sort = null;
+          _filter = null;
+          _episodes = const [];
+          _continuation = null;
+          unawaited(_loadShow());
+        }
       },
     );
     if (_filter == _Filter.downloaded) {
@@ -535,6 +554,9 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                       isCollectionHeaderMenu: true,
                       inLibrary: _isSaved,
                       isOwnPlaylist: false,
+                      onLibraryChanged: ({required saved}) {
+                        if (mounted) setState(() => _savedOverride = saved);
+                      },
                     ),
                   ),
                 ),
@@ -738,31 +760,36 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                         : () => unawaited(_toggleSaved(context, title)),
                   ),
                   const SizedBox(width: 12),
-                  IconButton(
-                    key: const Key('podcast_play_all_btn'),
-                    tooltip: l10n.commonPlayAll,
-                    onPressed: !canPlay || _startingPlayback
-                        ? null
-                        : () => unawaited(_playAll()),
-                    style: IconButton.styleFrom(
-                      backgroundColor: surface.foreground,
-                      foregroundColor: surface.scaffoldBg,
-                      disabledBackgroundColor: surface.fg(0.40),
-                      disabledForegroundColor: surface.scaffoldBg.withValues(
-                        alpha: 0.7,
+                  Semantics(
+                    button: true,
+                    enabled: canPlay && !_startingPlayback,
+                    label: l10n.commonPlayAll,
+                    onTap: canPlay && !_startingPlayback
+                        ? () => unawaited(_playAll())
+                        : null,
+                    excludeSemantics: true,
+                    child: IconButton(
+                      key: const Key('podcast_play_all_btn'),
+                      tooltip: l10n.commonPlayAll,
+                      onPressed: !canPlay || _startingPlayback
+                          ? null
+                          : () => unawaited(_playAll()),
+                      style: IconButton.styleFrom(
+                        backgroundColor: surface.foreground,
+                        foregroundColor: surface.scaffoldBg,
+                        disabledBackgroundColor: surface.fg(0.40),
+                        disabledForegroundColor: surface.scaffoldBg.withValues(
+                          alpha: 0.7,
+                        ),
+                        minimumSize: const Size(56, 56),
                       ),
-                      minimumSize: const Size(56, 56),
+                      icon: _startingPlayback
+                          ? const SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.play_arrow_rounded, size: 32),
                     ),
-                    icon: _startingPlayback
-                        ? const SizedBox.square(
-                            dimension: 24,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            Icons.play_arrow_rounded,
-                            size: 32,
-                            semanticLabel: l10n.commonPlayAll,
-                          ),
                   ),
                 ],
               ),

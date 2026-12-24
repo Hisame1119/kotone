@@ -731,19 +731,19 @@ class YtmShelf {
 
   bool get isEpisodeShelf => episodes.isNotEmpty;
 
-  /// Copies this shelf with a subset of its items, keeping everything else.
+  /// Copies this shelf with other items, usually a subset, keeping everything
+  /// else. Episode details follow the order of [newItems] and are dropped when
+  /// one of them has none.
   YtmShelf withItems(List<YtmTrack> newItems) {
-    final kept = {for (final t in newItems) t.videoId};
+    final byId = {for (final e in episodes) e.track.videoId: e};
+    final kept = [for (final t in newItems) ?byId[t.videoId]];
     return YtmShelf(
       title: title,
       items: newItems,
       browseId: browseId,
       browseParams: browseParams,
       isTrackList: isTrackList,
-      episodes: [
-        for (final e in episodes)
-          if (kept.contains(e.track.videoId)) e,
-      ],
+      episodes: kept.length == newItems.length ? kept : const [],
     );
   }
 
@@ -772,8 +772,14 @@ class YtmShelf {
           _listEquals(episodes, other.episodes);
 
   @override
-  int get hashCode =>
-      Object.hash(title, browseId, browseParams, Object.hashAll(items));
+  int get hashCode => Object.hash(
+    title,
+    browseId,
+    browseParams,
+    isTrackList,
+    Object.hashAll(items),
+    Object.hashAll(episodes),
+  );
 }
 
 /// Official song/video counterpart entry parsed from a `next` response wrapper.

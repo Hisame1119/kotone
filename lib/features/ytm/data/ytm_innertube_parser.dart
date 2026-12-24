@@ -907,7 +907,7 @@ class YtmInnerTubeParser {
       artist: episodeVideoId == null
           ? meta.artist
           : _episodeArtist(meta, refs.artists),
-      album: meta.album,
+      album: episodeVideoId == null ? meta.album : null,
       durationSeconds: meta.durationSeconds,
       artworkUrl: artwork,
       playlistId: _asString(watch?['playlistId']),

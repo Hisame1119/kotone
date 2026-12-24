@@ -15,6 +15,7 @@ import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../data/ytm_video_api.dart';
+import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
 import '../../../downloads/data/offline_media_store_provider.dart';
 import '../../../downloads/presentation/providers/duration_backfill_providers.dart';
@@ -697,43 +698,54 @@ class SavedEpisodesNotifier extends Notifier<Map<String, bool>> {
     return const {};
   }
 
-  /// Records a state reported by the server.
-  void markKnown(String videoId, {required bool saved}) =>
-      state = {...state, videoId: saved};
-
-  /// Saves or removes an episode. Returns whether it worked, or null when a
-  /// change for the same episode is still being sent.
-  Future<bool?> setSaved(
-    String videoId, {
+  /// Saves or removes an episode.
+  ///
+  /// Without [known], saving looks the episode up first, so an already saved
+  /// one is not sent again and a played one can be marked unplayed. Nothing is
+  /// sent, and [EpisodeSaveResult.ignored] is returned, when a change for the
+  /// same episode is still running or the account changes meanwhile.
+  Future<EpisodeSaveResult> setSaved(
+    YtmTrack track, {
     required bool saved,
-    String? markUnplayedToken,
+    YtmEpisode? known,
   }) async {
     final api = ref.read(ytmPodcastApiProvider);
-    if (api == null) return false;
-    if (!_inFlight.add(videoId)) return null;
+    if (api == null) return EpisodeSaveResult.failed;
+    final videoId = track.videoId;
+    if (!_inFlight.add(videoId)) return EpisodeSaveResult.ignored;
     final generation = _generation;
+    bool isStale() => !ref.mounted || generation != _generation;
     final previous = state[videoId];
     state = {...state, videoId: saved};
     try {
+      var episode = known;
+      final detailId = track.episodeDetailBrowseId;
+      if (episode == null && saved && detailId != null) {
+        episode = (await api.fetchEpisode(detailId)).episode;
+        if (isStale()) return EpisodeSaveResult.ignored;
+        if (episode.isSavedForLater) return EpisodeSaveResult.done;
+      }
       await api.setEpisodeSavedForLater(
         videoId,
         saved: saved,
-        markUnplayedToken: markUnplayedToken,
+        markUnplayedToken: episode?.markUnplayedToken,
       );
-      return true;
+      return isStale() ? EpisodeSaveResult.ignored : EpisodeSaveResult.done;
     } catch (e) {
       DeviceLog.write('episode', 'save failed kind=${e.runtimeType}');
-      if (ref.mounted && generation == _generation) {
-        final restored = {...state}..remove(videoId);
-        if (previous != null) restored[videoId] = previous;
-        state = restored;
-      }
-      return false;
+      if (isStale()) return EpisodeSaveResult.ignored;
+      final restored = {...state}..remove(videoId);
+      if (previous != null) restored[videoId] = previous;
+      state = restored;
+      return EpisodeSaveResult.failed;
     } finally {
       if (generation == _generation) _inFlight.remove(videoId);
     }
   }
 }
+
+/// Outcome of a change to "Episodes to watch later".
+enum EpisodeSaveResult { done, failed, ignored }
 
 final savedEpisodesProvider =
     NotifierProvider<SavedEpisodesNotifier, Map<String, bool>>(

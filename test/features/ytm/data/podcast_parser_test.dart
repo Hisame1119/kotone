@@ -286,6 +286,32 @@ void main() {
       expect(track.album, isNull);
     });
 
+    test('a top result episode has no album', () {
+      final track = YtmInnerTubeParser.parseSearchResults({
+        'contents': {
+          'sectionListRenderer': {
+            'contents': [
+              {
+                'musicCardShelfRenderer': {
+                  'title': runs(
+                    'Talk',
+                    browseEndpoint(
+                      'MPED$_id',
+                      'MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE',
+                    ),
+                  ),
+                  'subtitle': runs('エピソード • 7月9日 • Daily Show'),
+                },
+              },
+            ],
+          },
+        },
+      }).single;
+      expect(track.isEpisode, isTrue);
+      expect(track.artist, 'Daily Show');
+      expect(track.album, isNull);
+    });
+
     test('spelled-out lengths', () {
       expect(YtmInnerTubeParser.parseDurationSeconds('4 分 44 秒'), 284);
       expect(YtmInnerTubeParser.parseDurationSeconds('1 時間 2 分 3 秒'), 3723);
@@ -347,6 +373,27 @@ void main() {
         expect(restored.isEpisodeShelf, isFalse);
         expect(restored.items.single, track);
       }
+    });
+
+    test('withItems keeps details aligned with the new items', () {
+      final b = track.copyWith(videoId: 'bbbbbbbbbbb');
+      final two = YtmShelf.ofEpisodes(
+        title: 'T',
+        episodes: [
+          const YtmEpisode(track: track),
+          YtmEpisode(track: b),
+        ],
+      );
+      final swapped = two.withItems([b, track]);
+      expect([for (final e in swapped.episodes) e.track], [b, track]);
+      expect(two.withItems([b]).episodes.single.track, b);
+      final unknown = two.withItems([b, track.copyWith(videoId: 'x')]);
+      expect(unknown.isEpisodeShelf, isFalse);
+      expect(two.withItems([track, b]).hashCode, two.hashCode);
+      expect(
+        YtmShelf(title: 'T', items: two.items).hashCode,
+        isNot(two.hashCode),
+      );
     });
 
     test('older tracks load as before', () {

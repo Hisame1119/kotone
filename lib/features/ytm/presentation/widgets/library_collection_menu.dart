@@ -58,6 +58,7 @@ class LibraryCollectionTarget {
     this.artistSubscriptionEnabled = true,
     this.onToggleArtistSubscription,
     this.onPlaylistChanged,
+    this.onLibraryChanged,
   });
 
   /// ライブラリの一覧の項目から作る。
@@ -141,6 +142,9 @@ class LibraryCollectionTarget {
   /// 編集・削除が完了したときの通知（ページ側の再読み込み・戻る用）。
   final void Function({required bool deleted})? onPlaylistChanged;
 
+  /// Called after the item was saved to or removed from the library.
+  final void Function({required bool saved})? onLibraryChanged;
+
   LibraryCollectionTarget copyWith({
     bool? isOwnPlaylist,
     YtmCollectionHeader? header,
@@ -166,6 +170,7 @@ class LibraryCollectionTarget {
       artistSubscriptionEnabled: artistSubscriptionEnabled,
       onToggleArtistSubscription: onToggleArtistSubscription,
       onPlaylistChanged: onPlaylistChanged,
+      onLibraryChanged: onLibraryChanged,
     );
   }
 
@@ -784,13 +789,15 @@ Future<void> _runAction(
       notify(l10n.menuDownloadDeletedTitle(target.title));
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
-      await setYtmCollectionInLibrary(
+      final saved = action == _CollectionMenuAction.saveToLibrary;
+      final changed = await setYtmCollectionInLibrary(
         container,
         notify,
         target,
-        saved: action == _CollectionMenuAction.saveToLibrary,
+        saved: saved,
         l10n: l10n,
       );
+      if (changed) target.onLibraryChanged?.call(saved: saved);
     case _CollectionMenuAction.pin:
     case _CollectionMenuAction.unpin:
       final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
@@ -881,7 +888,8 @@ Future<bool> _confirmDeleteDownload(
 }
 
 /// ライブラリに保存・削除する。アルバムは見出しの `audioPlaylistId` を使う。
-Future<void> setYtmCollectionInLibrary(
+/// Returns whether it worked.
+Future<bool> setYtmCollectionInLibrary(
   ProviderContainer container,
   YtmLibraryNotify notify,
   LibraryCollectionTarget target, {
@@ -889,7 +897,7 @@ Future<void> setYtmCollectionInLibrary(
   required AppLocalizations l10n,
 }) async {
   final api = container.read(ytmPlaylistApiProvider);
-  if (api == null) return;
+  if (api == null) return false;
   try {
     String? playlistId;
     if (target.kind == LibraryCollectionKind.album) {
@@ -911,9 +919,11 @@ Future<void> setYtmCollectionInLibrary(
           ? l10n.menuSavedToLibraryTitle(target.title)
           : l10n.menuRemovedFromLibraryTitle(target.title),
     );
+    return true;
   } catch (e) {
     DeviceLog.write('library', 'library save failed kind=${e.runtimeType}');
     notify(l10n.menuLibraryChangeFailed);
+    return false;
   }
 }
 

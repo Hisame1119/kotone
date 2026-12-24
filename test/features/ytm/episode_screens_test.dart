@@ -24,6 +24,8 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_podcast_parser.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_episode_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_artist_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_episode_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_podcast_show_screen.dart';
@@ -49,6 +51,16 @@ class _Auth extends AuthController {
   _Auth(this.signedIn);
 
   final bool signedIn;
+
+  void switchAccount() => state = YtmAuthState(
+    credentials: YtmAuthCredentials(
+      rawCookie: 'SAPISID=b',
+      sapisid: 'b',
+      savedAt: DateTime.utc(2026, 2),
+      accountName: 'Other',
+      accountHandle: '@other',
+    ),
+  );
 
   @override
   YtmAuthState build() => signedIn
@@ -206,6 +218,35 @@ class _Client implements YtmApiClient, YtmPodcastApi, YtmPlaylistApi {
   Future<List<YtmShelf>> fetchLibrary({CancelToken? cancelToken}) async =>
       const [];
 
+  List<YtmShelf> home = const [];
+  List<YtmTrack> found = const [];
+  List<YtmTrack> library = const [];
+
+  @override
+  Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => home;
+
+  @override
+  Future<List<YtmTrack>> search(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async => found;
+
+  @override
+  Future<YtmLibraryPage> fetchLibraryPage({
+    String browseId = 'FEmusic_library_landing',
+    String? continuation,
+    CancelToken? cancelToken,
+  }) async => YtmLibraryPage(items: library);
+
+  @override
+  Future<List<YtmTrack>> fetchLikedSongs({CancelToken? cancelToken}) async =>
+      const [];
+
+  @override
+  Future<List<YtmTrack>?> fetchPlaybackHistory({
+    CancelToken? cancelToken,
+  }) async => null;
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError(invocation.memberName.toString());
@@ -222,6 +263,7 @@ class _Bench {
   final bool signedIn;
   final Locale locale;
   final double textScale;
+  late final auth = _Auth(signedIn);
   final client = _Client();
   final player = _Player();
   final _Downloads downloads;
@@ -257,7 +299,7 @@ class _Bench {
       ProviderScope(
         overrides: [
           ytmInnerTubeClientProvider.overrideWithValue(client),
-          authControllerProvider.overrideWith(() => _Auth(signedIn)),
+          authControllerProvider.overrideWith(() => auth),
           playerControllerProvider.overrideWith(() => player),
           downloadControllerProvider.overrideWith(() => downloads),
           offlineMediaStoreProvider.overrideWithValue(
@@ -738,6 +780,143 @@ void main() {
       await b.tap(tester, find.text('Latest 1'));
       expect(b.pushed, ['episode:MPEDlatest00001']);
     });
+  });
+
+  group('home and library', () {
+    testWidgets('quick access plays; other shelves and moods open the page', (
+      tester,
+    ) async {
+      _size(tester, const Size(390, 2400));
+      YtmTrack episode(String title) => _track.copyWith(title: title);
+      final b = _Bench();
+      b.client
+        ..home = [
+          YtmShelf(title: 'もう一度聴く', items: [episode('Quick')]),
+          YtmShelf(title: 'Other', items: [episode('Shelf')]),
+        ]
+        ..found = [episode('Mood')];
+      await b.pump(tester, const HomeScreen());
+      await b.tap(tester, find.text('Quick'));
+      expect(b.player.played, ['$_id@0']);
+      expect(b.pushed, isEmpty);
+      await b.tap(tester, find.text('Shelf'));
+      expect(b.pushed, ['episode:MPED$_id']);
+      await tester.tap(find.byType(BackButton));
+      await b.settle(tester);
+      await b.tapKey(tester, 'home_mood_chip_relax');
+      await b.tap(tester, find.text('Mood'));
+      expect(b.pushed, hasLength(2));
+      expect(b.player.played, hasLength(1));
+    });
+
+    testWidgets('library rows open shows and episodes', (tester) async {
+      _size(tester, const Size(390, 1200));
+      final b = _Bench();
+      b.client.library = const [
+        YtmTrack(
+          videoId: '',
+          title: 'A show',
+          artist: '',
+          browseId: 'VLPL1',
+          itemType: YtmItemType.playlist,
+          isPodcastShow: true,
+        ),
+        _track,
+      ];
+      await b.pump(tester, const LibraryScreen());
+      await b.tap(tester, find.text('A show'));
+      expect(b.pushed, ['podcast:VLPL1']);
+      await tester.tap(find.byType(BackButton));
+      await b.settle(tester);
+      await b.tap(tester, find.text('Finder'));
+      expect(b.pushed.last, 'episode:MPED$_id');
+    });
+  });
+
+  group('account change', () {
+    testWidgets('the detail page drops the previous account progress', (
+      tester,
+    ) async {
+      _size(tester, const Size(400, 1400));
+      final b = _Bench();
+      await b.pump(tester, _episodeScreen);
+      expect(find.text('30:20 left'), findsOneWidget);
+      b.client.episode = () => Future.error(StateError('offline'));
+      b.auth.switchAccount();
+      await b.settle(tester);
+      expect(find.text('30:20 left'), findsNothing);
+      await b.tapKey(tester, 'episode_play_btn');
+      expect(b.player.played, ['$_id@0']);
+    });
+
+    testWidgets('a show page is not kept when reloading fails', (tester) async {
+      _size(tester, const Size(700, 1200));
+      final b = _Bench();
+      b.client.show = () =>
+          showResponse(rows: [episodeRow(_id, title: 'One')], saved: true);
+      await b.pump(tester, _showScreen);
+      expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+      b.client.show = () => throw StateError('offline');
+      b.auth.switchAccount();
+      await b.settle(tester);
+      expect(find.text('One'), findsNothing);
+      expect(find.byIcon(Icons.bookmark_rounded), findsNothing);
+      expect(find.byKey(const Key('podcast_sort_chip')), findsNothing);
+    });
+
+    testWidgets('a pending save is not sent for the next account', (
+      tester,
+    ) async {
+      _size(tester, const Size(400, 1000));
+      final b = _Bench();
+      final lookup = Completer<YtmEpisodeDetail>();
+      final answer = await b.client.episode();
+      var lookups = 0;
+      b.client.episode = () {
+        lookups++;
+        return lookup.future;
+      };
+      await b.pump(tester, const Scaffold(body: YtmTrackTile(track: _track)));
+      final saves = b.container.read(savedEpisodesProvider.notifier);
+      final first = saves.setSaved(_track, saved: true);
+      // A repeated tap does not start a second lookup.
+      expect(
+        await saves.setSaved(_track, saved: true),
+        EpisodeSaveResult.ignored,
+      );
+      expect(lookups, 1);
+      b.auth.switchAccount();
+      await b.settle(tester);
+      expect(b.container.read(savedEpisodesProvider), isEmpty);
+      lookup.complete(answer);
+      expect(await first, EpisodeSaveResult.ignored);
+      expect(b.client.saves, isEmpty);
+      expect(b.container.read(savedEpisodesProvider), isEmpty);
+    });
+  });
+
+  testWidgets('saving a show from its menu updates the button', (tester) async {
+    _size(tester, const Size(400, 1200));
+    final b = _Bench();
+    await b.pump(tester, _showScreen);
+    expect(find.byIcon(Icons.bookmark_rounded), findsNothing);
+    await b.tapKey(tester, 'podcast_more_btn');
+    await b.tapKey(tester, 'collection_menu_saveToLibrary');
+    expect(b.client.librarySaves, [true]);
+    expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
+  });
+
+  testWidgets('filters of the previous order are not reused', (tester) async {
+    _size(tester, const Size(700, 1200));
+    final b = _Bench();
+    b.client
+      ..show = (() => showResponse(rows: [episodeRow(_id)]))
+      ..list = (_) async => listResponse(rows: [episodeRow(_id)]);
+    await b.pump(tester, _showScreen);
+    await b.tapKey(tester, 'podcast_sort_chip');
+    await b.tap(tester, find.text('Oldest first'));
+    expect(find.byKey(const Key('podcast_filter_unplayed')), findsNothing);
+    expect(find.byKey(const Key('podcast_sort_chip')), findsOneWidget);
   });
 
   group('menu', () {
