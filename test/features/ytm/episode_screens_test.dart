@@ -477,7 +477,12 @@ void main() {
       final b = _Bench();
       b.client.show = () => showResponse(
         rows: [
-          episodeRow(_id, percent: 50, title: 'One'),
+          episodeRow(
+            _id,
+            percent: 50,
+            title: 'One',
+            description: 'First line\n\nSecond line\nHidden line',
+          ),
           episodeRow('bbbbbbbbbbb', description: null, title: 'Two'),
         ],
       );
@@ -497,6 +502,7 @@ void main() {
         findsNothing,
       );
       expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+      expect(find.text('First line\nSecond line'), findsOneWidget);
 
       await b.tapKey(tester, 'episode_play_$_id');
       expect(b.player.played, ['$_id@142000']);
@@ -557,6 +563,9 @@ void main() {
       await b.tapKey(tester, 'podcast_sort_chip');
       await b.tap(tester, find.text('Oldest first'));
       expect(find.text('Episode o0000000000'), findsOneWidget);
+      // Only the first response names the artist.
+      await b.tapKey(tester, 'episode_play_o0000000000');
+      expect(b.player.state.currentTrack?.artist, 'Host');
       await b.tapKey(tester, 'podcast_filter_unplayed');
       expect(b.client.tokens, ['sort:古い順', 'filter:未再生:古い順']);
       expect(find.byKey(const Key('podcast_empty')), findsOneWidget);

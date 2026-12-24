@@ -19,6 +19,7 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
+import '../../data/ytm_podcast_parser.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -123,11 +124,21 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
 
   void _showList(YtmEpisodeList list) {
     _usedTokens.clear();
-    _episodes = _dedupe(const [], list.episodes);
+    _episodes = _dedupe(const [], _withArtist(list.episodes));
     _continuation = list.continuation;
     _loadMoreFailed = false;
     _isLoading = false;
     _hasError = false;
+  }
+
+  /// Rows name no artist, and only the first response has the show's header.
+  List<YtmEpisode> _withArtist(List<YtmEpisode> episodes) {
+    final artists = _page?.header.artists ?? const <YtmArtistRef>[];
+    final name = artists.map((a) => a.name).join('、');
+    return [
+      for (final e in episodes)
+        YtmPodcastParser.withFallbackArtist(e, name, artists),
+    ];
   }
 
   static List<YtmEpisode> _dedupe(
@@ -279,7 +290,7 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
       if (!mounted || generation != _generation) return false;
       _usedTokens.add(token);
       setState(() {
-        _episodes = _dedupe(_episodes, list.episodes);
+        _episodes = _dedupe(_episodes, _withArtist(list.episodes));
         // A repeated token would load the same page forever.
         _continuation = _usedTokens.contains(list.continuation)
             ? null

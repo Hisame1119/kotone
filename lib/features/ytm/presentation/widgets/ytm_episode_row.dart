@@ -85,8 +85,7 @@ class YtmEpisodeRow extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsetsDirectional.only(top: 10, end: 12),
                 child: Text(
-                  // Blank lines would use up the two visible lines.
-                  description.replaceAll(RegExp(r'\s*\n\s*'), '\n'),
+                  _descriptionStart(description),
                   key: Key('episode_description_${track.videoId}'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -132,6 +131,16 @@ class YtmEpisodeRow extends ConsumerWidget {
     );
   }
 }
+
+/// The first two non-blank lines. Only these are visible, so screen readers
+/// should not read the rest either.
+String _descriptionStart(String description) => description
+    .split('\n')
+    .map((line) => line.trim())
+    .where((line) => line.isNotEmpty)
+    .take(2)
+    .map((line) => line.length > 200 ? '${line.characters.take(200)}…' : line)
+    .join('\n');
 
 /// Play button that also shows how much has been played.
 class _PlayPill extends ConsumerWidget {
