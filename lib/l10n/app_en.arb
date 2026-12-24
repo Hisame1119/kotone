@@ -760,5 +760,9 @@
   "castLost": "The connection to the TV was lost. You can continue on your phone.",
   "castPlaybackFailed": "This song could not be played on the TV.",
   "privacyCastTitle": "Playing on a TV",
-  "privacyCastBody": "When you choose a TV, the app sends the song title, artist, artwork URL, lyrics and audio URL to that TV on your network. The TV loads the audio and artwork itself. No sign-in data is sent. The connection uses Google Cast. The app looks for TVs only while you have the list open."
+  "privacyCastBody": "When you choose a TV, the app sends the song title, artist, artwork URL, lyrics and audio URL to that TV on your network. The TV loads the audio and artwork itself. No sign-in data is sent. The connection uses Google Cast. The app looks for TVs only while you have the list open.",
+  "playerModeSong": "Song",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Full screen",
+  "playerVideoExitFullscreen": "Exit full screen"
 }

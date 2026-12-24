@@ -760,5 +760,9 @@
   "castLost": "Die Verbindung zum Fernseher wurde unterbrochen. Sie können auf dem Smartphone fortfahren.",
   "castPlaybackFailed": "Dieser Titel konnte nicht auf dem Fernseher wiedergegeben werden.",
   "privacyCastTitle": "Wiedergabe auf einem Fernseher",
-  "privacyCastBody": "Wenn Sie einen Fernseher auswählen, sendet die App Titel, Interpret, Cover-URL, Songtext und Audio-URL an diesen Fernseher in Ihrem Netzwerk. Der Fernseher lädt Audio und Cover selbst. Anmeldedaten werden nicht gesendet. Die Verbindung nutzt Google Cast. Die App sucht nur nach Fernsehern, solange die Liste geöffnet ist."
+  "privacyCastBody": "Wenn Sie einen Fernseher auswählen, sendet die App Titel, Interpret, Cover-URL, Songtext und Audio-URL an diesen Fernseher in Ihrem Netzwerk. Der Fernseher lädt Audio und Cover selbst. Anmeldedaten werden nicht gesendet. Die Verbindung nutzt Google Cast. Die App sucht nur nach Fernsehern, solange die Liste geöffnet ist.",
+  "playerModeSong": "Song",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Vollbild",
+  "playerVideoExitFullscreen": "Vollbild beenden"
 }

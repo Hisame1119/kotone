@@ -760,5 +760,9 @@
   "castLost": "La connessione alla TV è stata persa. Puoi continuare sul telefono.",
   "castPlaybackFailed": "Impossibile riprodurre questo brano sulla TV.",
   "privacyCastTitle": "Riproduzione su una TV",
-  "privacyCastBody": "Quando scegli una TV, l’app invia titolo del brano, artista, URL della copertina, testo e URL dell’audio a quella TV sulla tua rete. La TV carica direttamente l’audio e la copertina. Non vengono inviati dati di accesso. La connessione usa Google Cast. L’app cerca le TV solo mentre l’elenco è aperto."
+  "privacyCastBody": "Quando scegli una TV, l’app invia titolo del brano, artista, URL della copertina, testo e URL dell’audio a quella TV sulla tua rete. La TV carica direttamente l’audio e la copertina. Non vengono inviati dati di accesso. La connessione usa Google Cast. L’app cerca le TV solo mentre l’elenco è aperto.",
+  "playerModeSong": "Brano",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Schermo intero",
+  "playerVideoExitFullscreen": "Esci da schermo intero"
 }

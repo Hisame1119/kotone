@@ -760,5 +760,9 @@
   "castLost": "TV bağlantısı kesildi. Telefonda devam edebilirsiniz.",
   "castPlaybackFailed": "Bu şarkı TV’de çalınamadı.",
   "privacyCastTitle": "TV’de çalma",
-  "privacyCastBody": "Bir TV seçtiğinizde uygulama şarkı adını, sanatçıyı, kapak görseli URL’sini, şarkı sözlerini ve ses URL’sini ağınızdaki o TV’ye gönderir. Sesi ve kapağı TV kendisi yükler. Oturum açma bilgileri gönderilmez. Bağlantı Google Cast kullanır. Uygulama yalnızca liste açıkken TV arar."
+  "privacyCastBody": "Bir TV seçtiğinizde uygulama şarkı adını, sanatçıyı, kapak görseli URL’sini, şarkı sözlerini ve ses URL’sini ağınızdaki o TV’ye gönderir. Sesi ve kapağı TV kendisi yükler. Oturum açma bilgileri gönderilmez. Bağlantı Google Cast kullanır. Uygulama yalnızca liste açıkken TV arar.",
+  "playerModeSong": "Şarkı",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Tam ekran",
+  "playerVideoExitFullscreen": "Tam ekrandan çık"
 }

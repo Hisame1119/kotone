@@ -2944,5 +2944,21 @@
   "privacyCastBody": "TV を選んで接続すると、曲名・アーティスト名・ジャケット画像の URL・歌詞・音源の URL を、同じネットワークの TV に送ります。音源と画像は TV が直接読み込みます。ログイン情報は送りません。接続には Google Cast を使います。TV は、選ぶ画面を開いた時だけ探します。",
   "@privacyCastBody": {
     "description": "Privacy page: what is sent to the TV when casting"
+  },
+  "playerModeSong": "曲",
+  "@playerModeSong": {
+    "description": "Main player header segmented toggle label (noun): switches playback view to song/artwork mode"
+  },
+  "playerModeVideo": "動画",
+  "@playerModeVideo": {
+    "description": "Main player header segmented toggle label (noun): switches playback view to video mode"
+  },
+  "playerVideoFullscreen": "フルスクリーンで再生",
+  "@playerVideoFullscreen": {
+    "description": "Main player 16:9 video expand button tooltip/semantics (verb phrase): enters landscape fullscreen video playback"
+  },
+  "playerVideoExitFullscreen": "フルスクリーンを終了",
+  "@playerVideoExitFullscreen": {
+    "description": "Fullscreen video screen exit button tooltip/semantics (verb phrase): exits landscape fullscreen video playback"
   }
 }

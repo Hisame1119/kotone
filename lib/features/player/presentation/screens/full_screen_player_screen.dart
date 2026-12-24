@@ -54,12 +54,15 @@ import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
+import '../providers/video_surface_provider.dart';
 import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
 import '../widgets/player_more_sheet.dart';
 import '../widgets/queue_mini_bar.dart';
 import '../widgets/scrub_seek.dart';
 import '../widgets/track_artist_album_line.dart';
+import '../widgets/video_surface_view.dart';
+import 'fullscreen_video_screen.dart';
 
 enum _VerticalDragTarget { none, collapsePlayer, drawer }
 
@@ -92,12 +95,32 @@ class _MobileQueueGeometry {
       artworkSize: artSize,
     );
     final safeWidth = viewportWidth - safePadding.horizontal;
-    peekArtRect = Rect.fromLTWH(
-      safePadding.left + (safeWidth - artSize) / 2,
-      safePadding.top + PlayerArtworkLayout.artworkHeaderHeight + topGap,
-      artSize,
-      artSize,
-    );
+    final squareTop =
+        safePadding.top + PlayerArtworkLayout.artworkHeaderHeight + topGap;
+    peekMetaTop = squareTop + artSize;
+    if (videoMode) {
+      // Keep an exact 16:9 video frame centered vertically inside the artwork
+      // slot so metadata and transport controls stay steady across mode switches.
+      final maxPeekVideoHeight = math.max(96.0, artSize);
+      final peekVideoHeight = math.min(
+        safeWidth * 9.0 / 16.0,
+        maxPeekVideoHeight,
+      );
+      final peekVideoWidth = peekVideoHeight * 16.0 / 9.0;
+      peekArtRect = Rect.fromLTWH(
+        safePadding.left + (safeWidth - peekVideoWidth) / 2.0,
+        squareTop + (artSize - peekVideoHeight) / 2.0,
+        peekVideoWidth,
+        peekVideoHeight,
+      );
+    } else {
+      peekArtRect = Rect.fromLTWH(
+        safePadding.left + (safeWidth - artSize) / 2,
+        squareTop,
+        artSize,
+        artSize,
+      );
+    }
 
     halfControlsBandHeight = isCompactHeight ? 72.0 : 84.0;
     final maxHalfSheetTop = math.max(
@@ -110,24 +133,26 @@ class _MobileQueueGeometry {
     );
     if (videoMode) {
       // Reserve top safe area + header band for top-right actions, then place
-      // the 16:9 media frame directly below with controls and half sheet under it.
+      // an exact 16:9 media frame directly below (scaling both width and height
+      // proportionally on tight-height viewports) with controls and sheet under it.
       final headerBottom =
           safePadding.top + PlayerArtworkLayout.artworkHeaderHeight;
-      final videoHeight = viewportWidth * 9.0 / 16.0;
-      final maxVideoBottom = math.max(
-        headerBottom + 96.0,
-        maxHalfSheetTop - halfControlsBandHeight,
+      final availableHalfVideoHeight = math.max(
+        96.0,
+        maxHalfSheetTop - halfControlsBandHeight - headerBottom,
       );
-      halfArtHeight = (headerBottom + videoHeight).clamp(
-        headerBottom + 96.0,
-        maxVideoBottom,
+      final halfVideoHeight = math.min(
+        viewportWidth * 9.0 / 16.0,
+        availableHalfVideoHeight,
       );
+      final halfVideoWidth = halfVideoHeight * 16.0 / 9.0;
+      halfArtHeight = headerBottom + halfVideoHeight;
       halfSheetTop = halfArtHeight + halfControlsBandHeight;
       halfArtRect = Rect.fromLTWH(
-        0.0,
+        (viewportWidth - halfVideoWidth) / 2.0,
         headerBottom,
-        viewportWidth,
-        halfArtHeight - headerBottom,
+        halfVideoWidth,
+        halfVideoHeight,
       );
     } else {
       final desiredHalfSheetTop = math.min(
@@ -154,20 +179,18 @@ class _MobileQueueGeometry {
     final peekControlsHeight =
         44.0 + transportGap + playSize + webVolumeExtraHeight;
     final baseMetaHeight = isCompactHeight ? 118.0 : 148.0;
-    final availableBelowArt = peekSheetTop - peekArtRect.bottom;
+    final availableBelowArt = peekSheetTop - peekMetaTop;
     final extraSpace = math.max(
       0.0,
       availableBelowArt - baseMetaHeight - peekControlsHeight,
     );
     final metaGapExtra = (extraSpace * 0.08).clamp(0.0, 10.0);
-    final minPeekDockTop =
-        peekArtRect.bottom + (isCompactHeight ? 114.0 : 146.0);
+    final minPeekDockTop = peekMetaTop + (isCompactHeight ? 114.0 : 146.0);
     final maxPeekDockTop = math.max(
       minPeekDockTop,
       peekSheetTop - peekControlsHeight - (isCompactHeight ? 8.0 : 16.0),
     );
-    final desiredPeekDockTop =
-        peekArtRect.bottom + baseMetaHeight + metaGapExtra;
+    final desiredPeekDockTop = peekMetaTop + baseMetaHeight + metaGapExtra;
     peekDockTop = desiredPeekDockTop.clamp(minPeekDockTop, maxPeekDockTop);
     // PlayerCapsuleScrubBar のトラック中心 (y = 14) を全面ジャケ写の下端に合わせる
     halfDockTop = halfArtHeight - 14.0;
@@ -184,6 +207,7 @@ class _MobileQueueGeometry {
   final double peekSheetTop;
   final double artSize;
   late final double topGap;
+  late final double peekMetaTop;
   late final Rect peekArtRect;
   late final double halfControlsBandHeight;
   late final double halfSheetTop;
@@ -317,10 +341,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   final ValueNotifier<double> _mobileQueueSwipe = ValueNotifier(0.0);
   final ValueNotifier<double> _wideQueueSwipe = ValueNotifier(0.0);
 
+  late final VideoSurfaceLeaseNotifier _leaseNotifier;
+  late final VideoFullscreenActiveNotifier _fullscreenNotifier;
+  bool _openingFullscreenVideo = false;
+  bool _videoLeaseSyncScheduled = false;
+  bool? _lastMainLeaseAcquired;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _leaseNotifier = ref.read(videoSurfaceLeaseProvider.notifier);
+    _fullscreenNotifier = ref.read(videoFullscreenActiveProvider.notifier);
     _appResumed =
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
@@ -328,20 +360,37 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
+    _drawerController.addListener(_scheduleVideoSurfaceSync);
     _layoutFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
       value: 1.0,
     );
     _drawerPageController = PageController(initialPage: _pageQueue);
+    _scheduleVideoSurfaceSync();
     // 位置同期は用途別間隔のタイマーで行う（Ticker で毎フレーム起こさない）。
     // 書き込み自体は PlayerPositionNotifier.update へ一本化され、
     // バックエンドの位置ストリーム経由の書き込みと二重にならない。
   }
 
   @override
+  void didUpdateWidget(covariant FullScreenPlayerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.overlayProgress != widget.overlayProgress) {
+      _scheduleVideoSurfaceSync();
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _drawerController.removeListener(_scheduleVideoSurfaceSync);
+    final leaseNotifier = _leaseNotifier;
+    unawaited(
+      Future<void>.microtask(
+        () => leaseNotifier.release(kMainPlayerVideoLease),
+      ),
+    );
     _positionSyncTimer?.cancel();
     _armedLocalHideTimer?.cancel();
     _armedLocalHideTimer = null;
@@ -357,6 +406,78 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _mobileQueueSwipe.dispose();
     _wideQueueSwipe.dispose();
     super.dispose();
+  }
+
+  void _scheduleVideoSurfaceSync() {
+    if (_videoLeaseSyncScheduled || !mounted) return;
+    _videoLeaseSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _videoLeaseSyncScheduled = false;
+      _syncMainPlayerVideoLease();
+    });
+  }
+
+  void _syncMainPlayerVideoLease() {
+    if (!mounted) return;
+    _leaseNotifier.setAppResumed(_appResumed);
+    final isFullscreen = ref.read(videoFullscreenActiveProvider);
+    final hasTrack = ref.read(playerControllerProvider).currentTrack != null;
+    // Track structural visibility here; foreground/background gating is handled
+    // synchronously via _leaseNotifier.setAppResumed so resuming from background
+    // restores video immediately even when no new Flutter frame is scheduled.
+    final desired =
+        hasTrack &&
+        !_isWideViewport &&
+        widget.overlayProgress > 0.05 &&
+        _drawerController.value < 0.95 &&
+        !isFullscreen;
+    if (_lastMainLeaseAcquired == desired) return;
+    _lastMainLeaseAcquired = desired;
+    if (desired) {
+      _leaseNotifier.acquire(kMainPlayerVideoLease);
+    } else {
+      _leaseNotifier.release(kMainPlayerVideoLease);
+    }
+  }
+
+  Future<void> _openFullscreenVideo() async {
+    if (_openingFullscreenVideo || ref.read(videoFullscreenActiveProvider)) {
+      return;
+    }
+    _openingFullscreenVideo = true;
+    // Acquire the fullscreen lease and flip the single fullscreen active flag
+    // BEFORE pushing the route so the main player's VideoSurfaceView deactivates
+    // without causing a brief empty-lease stream reload or dual surface mount.
+    _leaseNotifier.acquire(kFullscreenVideoLease);
+    _fullscreenNotifier.setActive(true);
+    try {
+      await Navigator.of(context, rootNavigator: true).push<void>(
+        PageRouteBuilder<void>(
+          settings: const RouteSettings(name: 'fullscreen_video'),
+          pageBuilder: (_, _, _) => const FullscreenVideoScreen(),
+          transitionDuration: const Duration(milliseconds: 180),
+          reverseTransitionDuration: const Duration(milliseconds: 180),
+          transitionsBuilder: (_, animation, _, child) =>
+              FadeTransition(opacity: animation, child: child),
+        ),
+      );
+    } finally {
+      _openingFullscreenVideo = false;
+      _fullscreenNotifier.setActive(false);
+      if (mounted) {
+        _scheduleVideoSurfaceSync();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _leaseNotifier.release(kFullscreenVideoLease);
+        });
+      } else {
+        final leaseNotifier = _leaseNotifier;
+        unawaited(
+          Future<void>.microtask(
+            () => leaseNotifier.release(kFullscreenVideoLease),
+          ),
+        );
+      }
+    }
   }
 
   /// portrait ⇔ wide の切替をフェードスルーで行う。
@@ -380,6 +501,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         _pendingLayout = null;
         _isWideViewport = target.isWide;
       });
+      _scheduleVideoSurfaceSync();
       return;
     }
     await _layoutFadeController.animateTo(
@@ -402,6 +524,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _pendingLayout = null;
       _isWideViewport = target.isWide;
     });
+    _scheduleVideoSurfaceSync();
     await _layoutFadeController.animateTo(
       1.0,
       duration: const Duration(milliseconds: 180),
@@ -428,7 +551,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
+    _leaseNotifier.setAppResumed(_appResumed);
     if (!mounted) return;
+    _scheduleVideoSurfaceSync();
     _syncPositionTimerState(ref.read(playerControllerProvider).isPlaying);
   }
 
@@ -1452,6 +1577,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final playerState = ref.watch(playerControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     _effectiveLowPower = ref.watch(effectiveLowPowerProvider);
+    ref.watch(videoFullscreenActiveProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
     final accentOption = ref.watch(appAccentColorProvider);
     final darkTheme = buildYtmDarkTheme(accent: accentOption);
@@ -1500,6 +1626,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     if (track == null) {
+      _scheduleVideoSurfaceSync();
       return wrapDark(
         Scaffold(
           backgroundColor: const Color(0xFF07070B),
@@ -1548,6 +1675,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 }
                 final isWide = _displayedLayout!.isWide;
                 _isWideViewport = isWide;
+                _scheduleVideoSurfaceSync();
                 if (_pendingLayout == null) {
                   _displayedViewportSize = viewportSize;
                 }
@@ -1773,7 +1901,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     final leftPaneColumn = Column(
       children: [
-        _buildTopHeaderBar(context, playerState, overlay, track),
+        _buildTopHeaderBar(context, playerState, overlay, track, isWide: true),
         SizedBox(height: metrics.topGap),
         _buildSwipeableArtworkCarousel(
           playerState: playerState,
@@ -1879,6 +2007,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final controller = ref.read(playerControllerProvider.notifier);
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
     final isVideoMode = _isVideoMediaMode(playerState);
+    final isFullscreenVideoOpen = ref.watch(videoFullscreenActiveProvider);
     final geom = _MobileQueueGeometry(
       viewportSize: viewportSize,
       safePadding: safePadding,
@@ -1913,7 +2042,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final double morphRadius;
         if (v <= _drawerHalf) {
           morphRect = Rect.lerp(geom.peekArtRect, geom.halfArtRect, tHalfIn)!;
-          morphRadius = lerpDouble(16.0, 0.0, tHalfIn)!;
+          morphRadius = isVideoMode ? 0.0 : lerpDouble(16.0, 0.0, tHalfIn)!;
         } else {
           morphRect = Rect.lerp(
             geom.halfArtRect,
@@ -2018,6 +2147,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 playerState,
                                 overlay,
                                 track,
+                                isWide: false,
                               ),
                             ),
                           ),
@@ -2029,7 +2159,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       left: safePadding.left,
                       right: safePadding.right,
                       top: geom.peekArtRect.top,
-                      height: geom.artSize,
+                      height: geom.peekArtRect.height,
                       child: ExcludeSemantics(
                         excluding: isDrawerActive,
                         child: IgnorePointer(
@@ -2037,9 +2167,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           child: _buildSwipeableArtworkCarousel(
                             playerState: playerState,
                             artSize: geom.artSize,
-                            borderRadius: 16,
+                            borderRadius: isVideoMode ? 0 : 16,
                             isWide: false,
                             hideCurrentArtwork: isDrawerActive,
+                            isVideoMode: isVideoMode,
+                            videoFrameSize: geom.peekArtRect.size,
+                            isFullscreenVideoOpen: isFullscreenVideoOpen,
                           ),
                         ),
                       ),
@@ -2048,7 +2181,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       key: const ValueKey('mobile_stage_meta'),
                       left: safePadding.left,
                       right: safePadding.right,
-                      top: geom.peekArtRect.bottom,
+                      top: geom.peekMetaTop,
                       child: ExcludeSemantics(
                         excluding: v > 0.05,
                         child: IgnorePointer(
@@ -2109,25 +2242,60 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           child: IgnorePointer(
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(morphRadius),
-                              child: FittedBox(
-                                fit: BoxFit.cover,
-                                alignment: Alignment.center,
-                                clipBehavior: Clip.hardEdge,
-                                child: YtmArtwork(
-                                  artworkUrl:
-                                      ref.watch(
-                                        downloadControllerProvider.select(
-                                          (s) => s.offlineArtworkUrlFor(
-                                            track.videoId,
+                              child: (isVideoMode && v < 0.95)
+                                  ? ColoredBox(
+                                      color: Colors.black,
+                                      child: VideoSurfaceView(
+                                        key: const Key(
+                                          'player_half_video_surface',
+                                        ),
+                                        active:
+                                            !widget.hideActiveArtwork &&
+                                            !isFullscreenVideoOpen &&
+                                            v < 0.95,
+                                        fit: BoxFit.contain,
+                                        fallback: FittedBox(
+                                          fit: BoxFit.cover,
+                                          alignment: Alignment.center,
+                                          clipBehavior: Clip.hardEdge,
+                                          child: YtmArtwork(
+                                            artworkUrl:
+                                                ref.watch(
+                                                  downloadControllerProvider
+                                                      .select(
+                                                        (s) => s
+                                                            .offlineArtworkUrlFor(
+                                                              track.videoId,
+                                                            ),
+                                                      ),
+                                                ) ??
+                                                track.artworkUrl,
+                                            size: morphTextureSize,
+                                            networkSize: 544,
+                                            borderRadius: BorderRadius.zero,
                                           ),
                                         ),
-                                      ) ??
-                                      track.artworkUrl,
-                                  size: morphTextureSize,
-                                  networkSize: 544,
-                                  borderRadius: BorderRadius.zero,
-                                ),
-                              ),
+                                      ),
+                                    )
+                                  : FittedBox(
+                                      fit: BoxFit.cover,
+                                      alignment: Alignment.center,
+                                      clipBehavior: Clip.hardEdge,
+                                      child: YtmArtwork(
+                                        artworkUrl:
+                                            ref.watch(
+                                              downloadControllerProvider.select(
+                                                (s) => s.offlineArtworkUrlFor(
+                                                  track.videoId,
+                                                ),
+                                              ),
+                                            ) ??
+                                            track.artworkUrl,
+                                        size: morphTextureSize,
+                                        networkSize: 544,
+                                        borderRadius: BorderRadius.zero,
+                                      ),
+                                    ),
                             ),
                           ),
                         ),
@@ -2135,9 +2303,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     if (isDrawerActive && v < 0.98 && halfHeroOpacity > 0.01)
                       Positioned(
                         key: const ValueKey('mobile_stage_half_hero'),
-                        left: 0,
-                        right: 0,
+                        left: geom.halfArtRect.left,
                         top: geom.halfArtRect.top,
+                        width: geom.halfArtRect.width,
                         height: geom.halfArtRect.height,
                         child: IgnorePointer(
                           ignoring: halfHeroOpacity < 0.15,
@@ -2146,113 +2314,138 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                             child: GestureDetector(
                               key: const Key('queue_half_artwork_hero'),
                               behavior: HitTestBehavior.opaque,
-                              onTap: _closeDrawer,
+                              // Tapping the 16:9 video screen does nothing in
+                              // video mode; song mode retains tap-to-close.
+                              onTap: isVideoMode ? null : _closeDrawer,
                               child: HorizontalTrackSwipe(
                                 key: const Key('queue_half_artwork_swipe'),
                                 offset: _mobileQueueSwipe,
                                 onSwipe: _handleTrackSwipe,
                                 willChangeTrack: _willTrackSwipeChangeTrack,
                                 travel: 140,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    if (!isVideoMode)
-                                      Align(
-                                        alignment: Alignment.topCenter,
-                                        child: IgnorePointer(
-                                          child: SizedBox(
-                                            height: safePadding.top + 60.0,
-                                            width: double.infinity,
-                                            child: DecoratedBox(
-                                              decoration: BoxDecoration(
-                                                gradient: LinearGradient(
-                                                  begin: Alignment.topCenter,
-                                                  end: Alignment.bottomCenter,
-                                                  colors: [
-                                                    Colors.black.withValues(
-                                                      alpha: 0.48,
+                                child: isVideoMode
+                                    ? Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          PositionedDirectional(
+                                            end: 4,
+                                            bottom: 4,
+                                            child: _buildVideoExpandButton(
+                                              context,
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    : Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Align(
+                                            alignment: Alignment.topCenter,
+                                            child: IgnorePointer(
+                                              child: SizedBox(
+                                                height: safePadding.top + 60.0,
+                                                width: double.infinity,
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin:
+                                                          Alignment.topCenter,
+                                                      end: Alignment
+                                                          .bottomCenter,
+                                                      colors: [
+                                                        Colors.black.withValues(
+                                                          alpha: 0.48,
+                                                        ),
+                                                        Colors.transparent,
+                                                      ],
                                                     ),
-                                                    Colors.transparent,
-                                                  ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ),
-                                        ),
-                                      ),
-                                    Align(
-                                      alignment: Alignment.bottomCenter,
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          minHeight: 88.0,
-                                        ),
-                                        child: SizedBox(
-                                          width: double.infinity,
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              gradient: LinearGradient(
-                                                begin: Alignment.topCenter,
-                                                end: Alignment.bottomCenter,
-                                                colors: [
-                                                  Colors.transparent,
-                                                  Colors.black.withValues(
-                                                    alpha: 0.78,
-                                                  ),
-                                                ],
+                                          Align(
+                                            alignment: Alignment.bottomCenter,
+                                            child: ConstrainedBox(
+                                              constraints: const BoxConstraints(
+                                                minHeight: 88.0,
                                               ),
-                                            ),
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                    16,
-                                                    16,
-                                                    16,
-                                                    20,
-                                                  ),
-                                              child: Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.end,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    track.title,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontSize: 16,
-                                                      fontWeight:
-                                                          FontWeight.w800,
-                                                      color: Colors.white,
+                                              child: SizedBox(
+                                                width: double.infinity,
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    gradient: LinearGradient(
+                                                      begin:
+                                                          Alignment.topCenter,
+                                                      end: Alignment
+                                                          .bottomCenter,
+                                                      colors: [
+                                                        Colors.transparent,
+                                                        Colors.black.withValues(
+                                                          alpha: 0.78,
+                                                        ),
+                                                      ],
                                                     ),
                                                   ),
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    track.artist.isEmpty
-                                                        ? 'YouTube Music'
-                                                        : track.artist,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 13,
-                                                      color: Colors.white
-                                                          .withValues(
-                                                            alpha: 0.78,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.fromLTRB(
+                                                          16,
+                                                          16,
+                                                          16,
+                                                          20,
+                                                        ),
+                                                    child: Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      mainAxisAlignment:
+                                                          MainAxisAlignment.end,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Text(
+                                                          track.title,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 16,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                                color: Colors
+                                                                    .white,
+                                                              ),
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 2,
+                                                        ),
+                                                        Text(
+                                                          track.artist.isEmpty
+                                                              ? 'YouTube Music'
+                                                              : track.artist,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 13,
+                                                            color: Colors.white
+                                                                .withValues(
+                                                                  alpha: 0.78,
+                                                                ),
                                                           ),
+                                                        ),
+                                                      ],
                                                     ),
                                                   ),
-                                                ],
+                                                ),
                                               ),
                                             ),
                                           ),
-                                        ),
+                                        ],
                                       ),
-                                    ),
-                                  ],
-                                ),
                               ),
                             ),
                           ),
@@ -3124,8 +3317,62 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState,
     PlayerOverlayController overlay,
-    YtmTrack track,
-  ) {
+    YtmTrack track, {
+    required bool isWide,
+  }) {
+    final showMediaToggle = !isWide && playerState.canSwitchToVideo;
+    final closeButton = SizedBox(
+      width: kMinTapTarget,
+      height: kMinTapTarget,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: context.l10n.commonClose,
+        onPressed: overlay.collapse,
+        icon: const Icon(
+          Icons.keyboard_arrow_down_rounded,
+          size: 30,
+          color: Colors.white,
+        ),
+      ),
+    );
+    final moreButton = SizedBox(
+      width: kMinTapTarget,
+      height: kMinTapTarget,
+      child: IconButton(
+        key: const Key('player_more_btn'),
+        padding: EdgeInsets.zero,
+        tooltip: context.l10n.playerMoreActions,
+        onPressed: () => unawaited(_showPlayerMoreSheet(context, track)),
+        icon: Icon(
+          Icons.more_vert_rounded,
+          size: 24,
+          color: Colors.white.withValues(alpha: 0.88),
+        ),
+      ),
+    );
+    final showCast = ref.watch(castOfferedProvider);
+
+    if (showMediaToggle) {
+      return SizedBox(
+        height: PlayerArtworkLayout.artworkHeaderHeight,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              closeButton,
+              Expanded(
+                child: Center(
+                  child: _buildMediaModeToggle(context, playerState),
+                ),
+              ),
+              if (showCast) const CastButton(),
+              moreButton,
+            ],
+          ),
+        ),
+      );
+    }
+
     return SizedBox(
       height: PlayerArtworkLayout.artworkHeaderHeight,
       child: Padding(
@@ -3147,42 +3394,203 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ),
             Row(
               children: [
-                SizedBox(
-                  width: kMinTapTarget,
-                  height: kMinTapTarget,
-                  child: IconButton(
-                    padding: EdgeInsets.zero,
-                    tooltip: context.l10n.commonClose,
-                    onPressed: overlay.collapse,
-                    icon: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 30,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
+                closeButton,
                 const Spacer(),
-                if (ref.watch(castOfferedProvider)) const CastButton(),
-                SizedBox(
-                  width: kMinTapTarget,
-                  height: kMinTapTarget,
-                  child: IconButton(
-                    key: const Key('player_more_btn'),
-                    padding: EdgeInsets.zero,
-                    tooltip: context.l10n.playerMoreActions,
-                    onPressed: () =>
-                        unawaited(_showPlayerMoreSheet(context, track)),
-                    icon: Icon(
-                      Icons.more_vert_rounded,
-                      size: 24,
-                      color: Colors.white.withValues(alpha: 0.88),
-                    ),
-                  ),
-                ),
+                if (showCast) const CastButton(),
+                moreButton,
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Segmented Song | Video toggle shown centered in the mobile portrait
+  /// top header bar when the current track supports video mode.
+  Widget _buildMediaModeToggle(
+    BuildContext context,
+    PlayerQueueState playerState,
+  ) {
+    final l10n = context.l10n;
+    final isVideo = _isVideoMediaMode(playerState);
+    final controller = ref.read(playerControllerProvider.notifier);
+
+    Widget buildSegment({
+      required Key buttonKey,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Flexible(
+        child: Semantics(
+          container: true,
+          button: true,
+          selected: selected,
+          label: label,
+          excludeSemantics: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: buttonKey,
+              borderRadius: BorderRadius.circular(999),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minWidth: kMinTapTarget,
+                  minHeight: kMinTapTarget,
+                ),
+                child: Center(
+                  widthFactor: 1.0,
+                  child: AnimatedContainer(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    height: 30,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? Colors.white.withValues(alpha: 0.24)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.1,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: selected
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 220),
+      child: SizedBox(
+        key: const Key('player_media_mode_toggle'),
+        height: kMinTapTarget,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: Center(
+                child: IgnorePointer(
+                  child: Container(
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.32),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  buildSegment(
+                    buttonKey: const Key('player_media_mode_song_btn'),
+                    label: l10n.playerModeSong,
+                    selected: !isVideo,
+                    onTap: () => unawaited(
+                      controller.setMediaMode(PlayerMediaMode.song),
+                    ),
+                  ),
+                  buildSegment(
+                    buttonKey: const Key('player_media_mode_video_btn'),
+                    label: l10n.playerModeVideo,
+                    selected: isVideo,
+                    onTap: () => unawaited(
+                      controller.setMediaMode(PlayerMediaMode.video),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Single allowed control inside the 16:9 video frame: enters landscape
+  /// fullscreen video playback.
+  Widget _buildVideoExpandButton(BuildContext context) {
+    final label = context.l10n.playerVideoFullscreen;
+    return Semantics(
+      container: true,
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: SizedBox(
+        width: kMinTapTarget,
+        height: kMinTapTarget,
+        child: IconButton(
+          key: const Key('player_video_expand_btn'),
+          tooltip: label,
+          constraints: kMinTapTargetConstraints,
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+          ),
+          onPressed: () => unawaited(_openFullscreenVideo()),
+          icon: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.black.withValues(alpha: 0.52),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+            ),
+            child: const SizedBox(
+              width: 34,
+              height: 34,
+              child: Icon(
+                Icons.fullscreen_rounded,
+                size: 20,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoFallbackCover(YtmTrack item, Size frameSize) {
+    final offlineUrl = ref.watch(
+      downloadControllerProvider.select(
+        (s) => s.offlineArtworkUrlFor(item.videoId),
+      ),
+    );
+    return FittedBox(
+      fit: BoxFit.cover,
+      alignment: Alignment.center,
+      clipBehavior: Clip.hardEdge,
+      child: YtmArtwork(
+        artworkUrl: offlineUrl ?? item.artworkUrl,
+        size: math.max(frameSize.width, frameSize.height),
+        networkSize: 544,
+        borderRadius: BorderRadius.zero,
       ),
     );
   }
@@ -3408,10 +3816,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required double borderRadius,
     required bool isWide,
     bool hideCurrentArtwork = false,
+    bool isVideoMode = false,
+    Size? videoFrameSize,
+    bool isFullscreenVideoOpen = false,
   }) {
+    final useVideoFrame = isVideoMode && !isWide && videoFrameSize != null;
+    final stageHeight = useVideoFrame ? videoFrameSize.height : artSize;
     final queue = playerState.queue;
     if (queue.isEmpty) {
-      return SizedBox(height: artSize);
+      return SizedBox(height: stageHeight);
     }
     final autoplayOn = ref.watch(autoplayProvider);
     final nextAutoplayTrack =
@@ -3508,7 +3921,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
 
     return SizedBox(
-      height: artSize,
+      height: stageHeight,
       child: Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) {
@@ -3574,42 +3987,75 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     ),
                   );
                 },
-                child: AnimatedScale(
-                  scale:
-                      (isCurrent &&
-                          !widget.hideActiveArtwork &&
-                          !hideCurrentArtwork &&
-                          !playerState.isPlaying)
-                      ? 0.94
-                      : 1.0,
-                  duration: AppMotion.medium,
-                  curve: AppMotion.standard,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(borderRadius),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.48),
-                          blurRadius: 28,
-                          offset: const Offset(0, 12),
+                child: useVideoFrame
+                    ? SizedBox(
+                        key: isCurrent ? const Key('player_video_stage') : null,
+                        width: videoFrameSize.width,
+                        height: videoFrameSize.height,
+                        child: ColoredBox(
+                          color: Colors.black,
+                          child: isCurrent
+                              ? Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    VideoSurfaceView(
+                                      key: const Key('player_video_surface'),
+                                      active:
+                                          !suppressCurrentArt &&
+                                          !isFullscreenVideoOpen,
+                                      fit: BoxFit.contain,
+                                      fallback: _buildVideoFallbackCover(
+                                        item,
+                                        videoFrameSize,
+                                      ),
+                                    ),
+                                    if (!suppressCurrentArt)
+                                      PositionedDirectional(
+                                        end: 4,
+                                        bottom: 4,
+                                        child: _buildVideoExpandButton(context),
+                                      ),
+                                  ],
+                                )
+                              : _buildVideoFallbackCover(item, videoFrameSize),
                         ),
-                      ],
-                    ),
-                    child: YtmArtwork(
-                      artworkUrl:
-                          ref.watch(
-                            downloadControllerProvider.select(
-                              (s) => s.offlineArtworkUrlFor(item.videoId),
-                            ),
-                          ) ??
-                          item.artworkUrl,
-                      size: artSize,
-                      // 歌詞切替でサイズが補間されてもバケット・キャッシュキーを固定（飛行/モーフと共有）
-                      networkSize: 544,
-                      borderRadius: BorderRadius.circular(borderRadius),
-                    ),
-                  ),
-                ),
+                      )
+                    : AnimatedScale(
+                        scale:
+                            (isCurrent &&
+                                !widget.hideActiveArtwork &&
+                                !hideCurrentArtwork &&
+                                !playerState.isPlaying)
+                            ? 0.94
+                            : 1.0,
+                        duration: AppMotion.medium,
+                        curve: AppMotion.standard,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(borderRadius),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.48),
+                                blurRadius: 28,
+                                offset: const Offset(0, 12),
+                              ),
+                            ],
+                          ),
+                          child: YtmArtwork(
+                            artworkUrl:
+                                ref.watch(
+                                  downloadControllerProvider.select(
+                                    (s) => s.offlineArtworkUrlFor(item.videoId),
+                                  ),
+                                ) ??
+                                item.artworkUrl,
+                            size: artSize,
+                            // Keep network size bucket fixed across transitions so cache keys stay shared.
+                            networkSize: 544,
+                            borderRadius: BorderRadius.circular(borderRadius),
+                          ),
+                        ),
+                      ),
               );
             },
           ),

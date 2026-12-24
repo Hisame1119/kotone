@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
+import '../features/player/presentation/providers/video_surface_provider.dart';
 import 'app_layout.dart';
 
 /// 横画面レイアウト設定に応じて画面の向きを固定するホスト。
@@ -26,8 +27,11 @@ class OrientationPolicyHost extends ConsumerStatefulWidget {
 class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
     with WidgetsBindingObserver {
   ProviderSubscription<LyricsSettingsState>? _settingsSubscription;
+  ProviderSubscription<bool>? _fullscreenSubscription;
   double? _lastDisplayShortSide;
   bool? _lastAppliedLandscape;
+  bool _lastAppliedFullscreen = false;
+  bool _dependenciesReady = false;
 
   @override
   void initState() {
@@ -37,13 +41,28 @@ class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
     _settingsSubscription = ref.listenManual<LyricsSettingsState>(
       lyricsSettingsProvider,
       (previous, next) {
+        if (ref.read(videoFullscreenActiveProvider)) return;
         final justLoaded =
             !(previous?.prefsLoaded ?? false) && next.prefsLoaded;
         final toggled =
             previous != null &&
             previous.landscapeLayout != next.landscapeLayout;
         if (justLoaded || toggled) {
-          _applyOrientation(next, force: true);
+          _scheduleOrApplyOrientation(next, force: true);
+        }
+      },
+      fireImmediately: true,
+    );
+    _fullscreenSubscription = ref.listenManual<bool>(
+      videoFullscreenActiveProvider,
+      (previous, next) {
+        if (previous == null && !next) return;
+        if (previous != next) {
+          _scheduleOrApplyOrientation(
+            ref.read(lyricsSettingsProvider),
+            force: true,
+            fullscreenVideoOverride: next,
+          );
         }
       },
       fireImmediately: true,
@@ -51,7 +70,14 @@ class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dependenciesReady = true;
+  }
+
+  @override
   void dispose() {
+    _fullscreenSubscription?.close();
     _settingsSubscription?.close();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -62,24 +88,86 @@ class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
     final shortSide = AppLayout.displayShortSide();
     final previous = _lastDisplayShortSide;
     _lastDisplayShortSide = shortSide;
+    if (ref.read(videoFullscreenActiveProvider)) return;
     if (previous == null || shortSide == null) return;
     final crossed =
         (previous < AppLayout.deviceDefaultThreshold) !=
         (shortSide < AppLayout.deviceDefaultThreshold);
     if (crossed) {
-      _applyOrientation(ref.read(lyricsSettingsProvider), force: true);
+      _scheduleOrApplyOrientation(
+        ref.read(lyricsSettingsProvider),
+        force: true,
+      );
     }
   }
 
-  void _applyOrientation(LyricsSettingsState settings, {bool force = false}) {
-    // 読み込み前は OS の設定どおり（全方向）のままにする
-    if (!settings.prefsLoaded) return;
-    // Web・デスクトップでは効かないため呼ばない
+  void _scheduleOrApplyOrientation(
+    LyricsSettingsState settings, {
+    bool force = false,
+    bool? fullscreenVideoOverride,
+  }) {
+    if (!_dependenciesReady) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _applyOrientation(
+          ref.read(lyricsSettingsProvider),
+          force: force,
+          fullscreenVideoOverride: fullscreenVideoOverride,
+        );
+      });
+      return;
+    }
+    _applyOrientation(
+      settings,
+      force: force,
+      fullscreenVideoOverride: fullscreenVideoOverride,
+    );
+  }
+
+  void _applyOrientation(
+    LyricsSettingsState settings, {
+    bool force = false,
+    bool? fullscreenVideoOverride,
+  }) {
+    final bool fullscreenVideo =
+        fullscreenVideoOverride ?? ref.read(videoFullscreenActiveProvider);
     final view = View.of(context);
     final windowSize = view.physicalSize / view.devicePixelRatio;
     if (!AppLayout.canLockOrientation(windowSize: windowSize)) return;
+
+    if (fullscreenVideo) {
+      if (!force && _lastAppliedFullscreen) return;
+      _lastAppliedFullscreen = true;
+      _lastAppliedLandscape = null;
+      unawaited(
+        SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]),
+      );
+      return;
+    }
+
+    // Before settings finish loading, only restore full orientations if we
+    // previously locked landscape for fullscreen video.
+    if (!settings.prefsLoaded) {
+      if (_lastAppliedFullscreen) {
+        _lastAppliedFullscreen = false;
+        _lastAppliedLandscape = null;
+        unawaited(
+          SystemChrome.setPreferredOrientations(DeviceOrientation.values),
+        );
+      }
+      return;
+    }
+
     final landscape = AppLayout.effectiveLandscape(settings);
-    if (!force && landscape == _lastAppliedLandscape) return;
+    if (!force &&
+        !_lastAppliedFullscreen &&
+        landscape == _lastAppliedLandscape) {
+      return;
+    }
+    _lastAppliedFullscreen = false;
     _lastAppliedLandscape = landscape;
     unawaited(
       SystemChrome.setPreferredOrientations(

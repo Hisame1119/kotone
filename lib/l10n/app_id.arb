@@ -760,5 +760,9 @@
   "castLost": "Koneksi ke TV terputus. Anda dapat melanjutkan di ponsel.",
   "castPlaybackFailed": "Lagu ini tidak dapat diputar di TV.",
   "privacyCastTitle": "Pemutaran di TV",
-  "privacyCastBody": "Saat Anda memilih TV, aplikasi mengirim judul lagu, artis, URL sampul, lirik, dan URL audio ke TV tersebut di jaringan Anda. TV memuat audio dan sampul secara langsung. Data login tidak dikirim. Koneksi menggunakan Google Cast. Aplikasi mencari TV hanya saat daftar terbuka."
+  "privacyCastBody": "Saat Anda memilih TV, aplikasi mengirim judul lagu, artis, URL sampul, lirik, dan URL audio ke TV tersebut di jaringan Anda. TV memuat audio dan sampul secara langsung. Data login tidak dikirim. Koneksi menggunakan Google Cast. Aplikasi mencari TV hanya saat daftar terbuka.",
+  "playerModeSong": "Lagu",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Layar penuh",
+  "playerVideoExitFullscreen": "Keluar dari layar penuh"
 }

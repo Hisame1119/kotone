@@ -760,5 +760,9 @@
   "castLost": "TV와의 연결이 끊어졌습니다. 휴대전화에서 이어서 재생할 수 있습니다.",
   "castPlaybackFailed": "이 곡을 TV에서 재생하지 못했습니다.",
   "privacyCastTitle": "TV에서 재생",
-  "privacyCastBody": "TV를 선택해 연결하면 곡 제목, 아티스트, 앨범 아트 URL, 가사, 음원 URL을 같은 네트워크의 TV로 보냅니다. 음원과 이미지는 TV가 직접 불러옵니다. 로그인 정보는 보내지 않습니다. 연결에는 Google Cast를 사용합니다. 목록을 열었을 때만 TV를 찾습니다."
+  "privacyCastBody": "TV를 선택해 연결하면 곡 제목, 아티스트, 앨범 아트 URL, 가사, 음원 URL을 같은 네트워크의 TV로 보냅니다. 음원과 이미지는 TV가 직접 불러옵니다. 로그인 정보는 보내지 않습니다. 연결에는 Google Cast를 사용합니다. 목록을 열었을 때만 TV를 찾습니다.",
+  "playerModeSong": "곡",
+  "playerModeVideo": "동영상",
+  "playerVideoFullscreen": "전체 화면",
+  "playerVideoExitFullscreen": "전체 화면 종료"
 }
