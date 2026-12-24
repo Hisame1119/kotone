@@ -1445,8 +1445,7 @@ void main() {
       await _pumpFrames(tester, count: 10);
       expect(find.byType(LyricsView), findsOneWidget);
 
-      // 歌詞表示中はシート下の閉じるボタンに触れないので、
-      // ミニバーの下フリックでシートを閉じてから格納する
+      // Close the sheet via downward flick on the mini bar before collapsing.
       expect(find.byTooltip('閉じる').hitTestable(), findsNothing);
       await tester.fling(
         find.byKey(const Key('queue_full_mini_bar')),
@@ -4414,7 +4413,7 @@ void main() {
         await _pumpFrames(tester, count: 10);
         expect(isCurrentTrack(tester, 'Midnight Velocity'), isTrue);
 
-        // ミニバーの下フリックでシートを閉じる
+        // Close the sheet via downward flick on the mini bar.
         await tester.fling(
           find.byKey(const Key('queue_full_mini_bar')),
           const Offset(0, 360),
@@ -4492,13 +4491,13 @@ void main() {
         );
         expect(lyricsTab.left, lessThan(queueTab.left));
         expect(queueTab.left, lessThan(relatedTab.left));
-        // 半分キュー静止時は歌詞ページの中身は作られない
+        // Lyrics page stays unmounted while resting on half-expanded queue.
         expect(find.byType(LyricsView), findsNothing);
         final halfSheetTopBefore = tester
             .getRect(find.byKey(const Key('queue_sheet_container')))
             .top;
 
-        // 半分で歌詞タブを押すと半展開を維持したまま歌詞ページを表示する（#138）。
+        // Tapping the lyrics tab at half preserves half expansion (#138).
         await tester.tap(find.byKey(const Key('drawer_tab_lyrics_btn')));
         for (var frame = 0; frame < 30; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
@@ -4534,7 +4533,7 @@ void main() {
         await _pumpFrames(tester, count: 12);
         expect(find.byType(LyricsView), findsNothing);
 
-        // 半分のまま右へ送ると半展開の歌詞ページへ移る（#138）
+        // Swiping right at half reaches the half-expanded lyrics page (#138).
         await tester.timedDragFrom(
           const Offset(195, 700),
           const Offset(280, 0),
@@ -4548,7 +4547,7 @@ void main() {
           findsOneWidget,
         );
 
-        // キューへ戻ってからおすすめへも送れる
+        // Return to queue, then swipe left to the related page.
         await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
         await _pumpFrames(tester, count: 12);
         await tester.dragFrom(const Offset(195, 700), const Offset(-280, 0));
@@ -4679,8 +4678,7 @@ void main() {
         expect(voteDown.right, lessThanOrEqualTo(more.left + 1));
         expect(find.byKey(const Key('queue_more_btn')), findsNothing);
 
-        // シート（半展開のまま歌詞へ切替済み）とプレイヤーを閉じると
-        // 下部ミニプレイヤーは高評価 → 再生。次へは無い
+        // Close the half-expanded lyrics sheet and player to inspect the mini player.
         await tester.tap(find.byKey(const Key('queue_half_artwork_hero')));
         await _pumpFrames(tester, count: 10);
         await tester.tap(find.byTooltip('閉じる'));
