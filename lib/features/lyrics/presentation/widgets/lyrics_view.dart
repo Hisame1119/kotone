@@ -33,6 +33,37 @@ double lyricsLineBlurSigma({
   };
 }
 
+/// Computes monotonic 10-stop vertical fade positions for [LyricsView].
+///
+/// Accounts for [effectiveBottomInset] (controls bar + occluded off-screen
+/// sheet height during half expansion) so the bottom fade aligns with the
+/// visible screen edge without collapsing on short viewports.
+@visibleForTesting
+List<double> computeLyricsFadeStops({
+  required double height,
+  required double effectiveBottomInset,
+}) {
+  final h = math.max(height, 1.0);
+  final bottomClearStop = ((h - effectiveBottomInset) / h).clamp(0.18, 0.995);
+  final topFadeEnd = math.min(0.10, bottomClearStop * 0.25);
+  final fadeSpan = math.min(0.12, (bottomClearStop - topFadeEnd) * 0.45);
+  final fadeBegin = math.max(topFadeEnd + 0.01, bottomClearStop - fadeSpan);
+  final mid1 = fadeBegin + (bottomClearStop - fadeBegin) * 0.35;
+  final mid2 = fadeBegin + (bottomClearStop - fadeBegin) * 0.70;
+  return [
+    0.0,
+    topFadeEnd * 0.20,
+    topFadeEnd * 0.50,
+    topFadeEnd * 0.75,
+    topFadeEnd,
+    fadeBegin,
+    mid1,
+    mid2,
+    bottomClearStop,
+    1.0,
+  ];
+}
+
 /// ビューポートカリング・事前レイアウトキャッシュ・フェザーワイプを備えた
 /// Better Lyrics 3.0.2 / Dynamic Background 準拠の同期歌詞ビューア。
 class LyricsView extends StatefulWidget {
@@ -50,6 +81,8 @@ class LyricsView extends StatefulWidget {
     this.subtextScale = 1.0,
     this.romanOnly = false,
     this.controlsBottomInset = 24.0,
+    this.extraBottomInset = 0.0,
+    this.isViewportSettled = true,
     this.onSeekToMs,
     this.onRetryFetch,
     this.unisonScore,
@@ -74,6 +107,13 @@ class LyricsView extends StatefulWidget {
   final double subtextScale;
   final bool romanOnly;
   final double controlsBottomInset;
+
+  /// Off-screen bottom height occluded when the parent sheet is translated down
+  /// (e.g. half-expanded mobile lyrics sheet).
+  final double extraBottomInset;
+
+  /// Whether the parent sheet viewport height is currently at rest (not mid-drag/snap).
+  final bool isViewportSettled;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
   final int? unisonScore;
@@ -111,6 +151,7 @@ class _LyricsViewState extends State<LyricsView> {
   double _lastLayoutWidth = -1;
   double _lastFontSize = -1;
   int _lastScrollTargetIndex = -1;
+  double _lastSettledExtraBottomInset = 0.0;
 
   int get _syncLeadMs => widget.document.syncLevel == LyricsSyncLevel.syllable
       ? _richSyncLeadMs
@@ -163,6 +204,25 @@ class _LyricsViewState extends State<LyricsView> {
     }
 
     _recomputeSyncState(scrollIfNeeded: oldWidget.offsetMs != widget.offsetMs);
+
+    // Re-center active line once after a half <-> full viewport height transition settles.
+    if (widget.isViewportSettled &&
+        (widget.extraBottomInset - _lastSettledExtraBottomInset).abs() >=
+            24.0) {
+      _lastSettledExtraBottomInset = widget.extraBottomInset;
+      if (!_syncTracker.isUserScrolling) {
+        final target = _lastScrollTargetIndex >= 0
+            ? _lastScrollTargetIndex
+            : _activeIndexNotifier.value;
+        if (target >= 0) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_syncTracker.isUserScrolling) {
+              _scrollToLine(target);
+            }
+          });
+        }
+      }
+    }
   }
 
   @override
@@ -323,12 +383,21 @@ class _LyricsViewState extends State<LyricsView> {
       return;
     }
 
+    final rawViewport = _scrollController.position.viewportDimension;
+    final occluded = widget.extraBottomInset.clamp(
+      0.0,
+      math.max(0.0, rawViewport - 80.0),
+    );
+    final visibleViewport = math.max(80.0, rawViewport - occluded);
+    final targetAlignment =
+        (0.35 * visibleViewport / math.max(rawViewport, 1.0)).clamp(0.08, 0.35);
+
     final key = _itemKeys[targetIndex];
     final itemContext = key?.currentContext;
     if (itemContext != null) {
       Scrollable.ensureVisible(
         itemContext,
-        alignment: 0.35,
+        alignment: targetAlignment,
         duration: const Duration(milliseconds: 520),
         curve: _scrollCurve,
       );
@@ -340,8 +409,7 @@ class _LyricsViewState extends State<LyricsView> {
     for (var i = 0; i < targetIndex; i++) {
       estimatedOffset += _measuredHeights[i] ?? 96.0;
     }
-    final viewportHeight = _scrollController.position.viewportDimension;
-    final desired = (estimatedOffset - viewportHeight * 0.35).clamp(
+    final desired = (estimatedOffset - visibleViewport * 0.35).clamp(
       0.0,
       _scrollController.position.maxScrollExtent,
     );
@@ -356,9 +424,22 @@ class _LyricsViewState extends State<LyricsView> {
           if (!mounted || _syncTracker.isUserScrolling) return;
           final mountedCtx = _itemKeys[targetIndex]?.currentContext;
           if (mountedCtx != null && mountedCtx.mounted) {
+            final latestRaw = _scrollController.hasClients
+                ? _scrollController.position.viewportDimension
+                : rawViewport;
+            final latestOccluded = widget.extraBottomInset.clamp(
+              0.0,
+              math.max(0.0, latestRaw - 80.0),
+            );
+            final latestVisible = math.max(80.0, latestRaw - latestOccluded);
+            final latestAlignment =
+                (0.35 * latestVisible / math.max(latestRaw, 1.0)).clamp(
+                  0.08,
+                  0.35,
+                );
             Scrollable.ensureVisible(
               mountedCtx,
-              alignment: 0.35,
+              alignment: latestAlignment,
               duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
             );
@@ -414,13 +495,18 @@ class _LyricsViewState extends State<LyricsView> {
           _clearLayoutCaches();
         }
 
-        final viewportHeight = constraints.maxHeight.isFinite
+        final rawHeight = constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : 600.0;
-        final topPad = (viewportHeight * 0.20).clamp(28.0, 140.0);
+        final occludedBottom = widget.extraBottomInset.clamp(
+          0.0,
+          math.max(0.0, rawHeight - 80.0),
+        );
+        final visibleHeight = math.max(80.0, rawHeight - occludedBottom);
+        final topPad = (visibleHeight * 0.18).clamp(16.0, 140.0);
         final bottomPad = math.max(
-          (viewportHeight * 0.34).clamp(84.0, 220.0),
-          widget.controlsBottomInset + 48.0,
+          (visibleHeight * 0.34).clamp(64.0, 220.0),
+          widget.controlsBottomInset + occludedBottom + 48.0,
         );
 
         return Stack(
@@ -433,15 +519,12 @@ class _LyricsViewState extends State<LyricsView> {
                 return ShaderMask(
                   blendMode: BlendMode.dstIn,
                   shaderCallback: (Rect rect) {
-                    final h = math.max(rect.height, 1.0);
-                    final bottomClearStop = ((h - animatedControlsInset) / h)
-                        .clamp(0.42, 0.995);
-                    final fadeBegin = math.max(0.22, bottomClearStop - 0.12);
-                    final mid1 =
-                        fadeBegin + (bottomClearStop - fadeBegin) * 0.35;
-                    final mid2 =
-                        fadeBegin + (bottomClearStop - fadeBegin) * 0.70;
-                    // Better Lyrics 準拠の上端フェード + 操作バー上端での完全フェードアウト
+                    final stops = computeLyricsFadeStops(
+                      height: rect.height,
+                      effectiveBottomInset:
+                          animatedControlsInset + occludedBottom,
+                    );
+                    // Top fade + complete fade-out at visible bottom edge.
                     return LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
@@ -457,18 +540,7 @@ class _LyricsViewState extends State<LyricsView> {
                         Color(0x00FFFFFF),
                         Color(0x00FFFFFF),
                       ],
-                      stops: [
-                        0.0,
-                        0.02,
-                        0.05,
-                        0.075,
-                        0.10,
-                        fadeBegin,
-                        mid1,
-                        mid2,
-                        bottomClearStop,
-                        1.0,
-                      ],
+                      stops: stops,
                     ).createShader(rect);
                   },
                   child: child!,
@@ -593,7 +665,7 @@ class _LyricsViewState extends State<LyricsView> {
               curve: Curves.easeOutCubic,
               left: 0,
               right: 0,
-              bottom: widget.controlsBottomInset + 12.0,
+              bottom: widget.controlsBottomInset + occludedBottom + 12.0,
               child: ValueListenableBuilder<bool>(
                 valueListenable: _userScrollingNotifier,
                 builder: (context, isUserScrolling, _) {
@@ -707,15 +779,16 @@ class _LyricsViewState extends State<LyricsView> {
   }
 
   Widget _buildPlainLyricsView(LyricsDocument doc) {
+    final occluded = math.max(0.0, widget.extraBottomInset);
     return ListView.builder(
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
       padding: EdgeInsets.fromLTRB(
         28,
-        36,
+        occluded > 0 ? 18 : 36,
         28,
-        math.max(64.0, widget.controlsBottomInset + 32.0),
+        math.max(64.0, widget.controlsBottomInset + occluded + 32.0),
       ),
       itemCount: doc.lines.length + 1,
       itemBuilder: (context, index) {
@@ -802,99 +875,105 @@ class _LyricsViewState extends State<LyricsView> {
     bool showRetry = false,
     bool showRequestButton = false,
   }) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.10),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+    final occluded = math.max(0.0, widget.extraBottomInset);
+    return Padding(
+      padding: EdgeInsets.only(bottom: occluded),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.10),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
+                ),
+                child: Icon(
+                  icon,
+                  size: 34,
+                  color: Colors.white.withValues(alpha: 0.88),
+                ),
               ),
-              child: Icon(
-                icon,
-                size: 34,
-                color: Colors.white.withValues(alpha: 0.88),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.45,
-                color: Colors.white.withValues(alpha: 0.68),
-              ),
-            ),
-            if (showRetry || showRequestButton) ...[
               const SizedBox(height: 18),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                alignment: WrapAlignment.center,
-                children: [
-                  if (showRetry)
-                    OutlinedButton.icon(
-                      onPressed: widget.onRetryFetch,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.35),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.45,
+                  color: Colors.white.withValues(alpha: 0.68),
+                ),
+              ),
+              if (showRetry || showRequestButton) ...[
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    if (showRetry)
+                      OutlinedButton.icon(
+                        onPressed: widget.onRetryFetch,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                        label: Text(context.l10n.commonRetry),
+                      ),
+                    if (showRequestButton)
+                      FilledButton.tonalIcon(
+                        key: const Key('lyrics_unison_request_btn'),
+                        onPressed:
+                            (widget.isRequestingUnisonLyrics ||
+                                widget.isUnisonLyricsRequested)
+                            ? null
+                            : widget.onRequestUnisonLyrics,
+                        icon: Icon(
+                          widget.isUnisonLyricsRequested
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.add_comment_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          widget.isRequestingUnisonLyrics
+                              ? context.l10n.lyricsRequestSending
+                              : widget.isUnisonLyricsRequested
+                              ? (widget.unisonRequestCount != null
+                                    ? context.l10n.lyricsRequestedCount(
+                                        widget.unisonRequestCount!,
+                                      )
+                                    : context.l10n.lyricsRequested)
+                              : context.l10n.lyricsRequestBetterLyrics,
                         ),
                       ),
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(context.l10n.commonRetry),
-                    ),
-                  if (showRequestButton)
-                    FilledButton.tonalIcon(
-                      key: const Key('lyrics_unison_request_btn'),
-                      onPressed:
-                          (widget.isRequestingUnisonLyrics ||
-                              widget.isUnisonLyricsRequested)
-                          ? null
-                          : widget.onRequestUnisonLyrics,
-                      icon: Icon(
-                        widget.isUnisonLyricsRequested
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.add_comment_outlined,
-                        size: 18,
-                      ),
-                      label: Text(
-                        widget.isRequestingUnisonLyrics
-                            ? context.l10n.lyricsRequestSending
-                            : widget.isUnisonLyricsRequested
-                            ? (widget.unisonRequestCount != null
-                                  ? context.l10n.lyricsRequestedCount(
-                                      widget.unisonRequestCount!,
-                                    )
-                                  : context.l10n.lyricsRequested)
-                            : context.l10n.lyricsRequestBetterLyrics,
-                      ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
+              if (doc.attribution != null) ...[
+                const SizedBox(height: 12),
+                _buildAttributionFooter(doc),
+              ],
             ],
-            if (doc.attribution != null) ...[
-              const SizedBox(height: 12),
-              _buildAttributionFooter(doc),
-            ],
-          ],
+          ),
         ),
       ),
     );
