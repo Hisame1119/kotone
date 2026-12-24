@@ -118,11 +118,20 @@
 - 曲とコレクションの判定（`YtmTrack.isCollection` / `isPlayable` / `opensCollectionPage`）: browseId を持つ項目はコレクション（タップで画面遷移）、それ以外で videoId を持つ項目は曲（タップで再生）。例外として、自動生成のミックス（`VL` を除いて `RD` で始まり `RDCLAK` 以外。例 `RDAMVM<videoId>`）は browse で中身が取れないため、起点の曲（再生ボタンの videoId、無ければ `RDAMVM` の後ろ 11 文字）が分かればコレクションとして扱わず曲として再生する（#80）。アルバム・プレイリストのカード（ホームのクイックアクセスと棚、アーティスト画面の棚）はタイトル横に遷移アイコン（`chevron_right_rounded`）を出し、曲・ミックス・アーティストには出さない（#79）。
 - ポッドキャスト参照の判定（#97、解析時に `YtmInnerTubeParser` で行う）: アーティストページの「動画」棚などで、エピソードページ（pageType `MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE`、browseId `MPED<videoId>`）への browse 参照で返る項目は browse で曲が取れないため、browseId を持たせず曲として再生する（videoId は再生ボタンの watchEndpoint、無ければ `MPED` の後ろ 11 文字。`ytmPodcastEpisodeVideoId`）。番組（pageType `MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE`、browseId `MPSP<playlistId>`）は番組ページの browse がエピソード形式で曲として解析できないため、プレイリスト `VL<playlistId>`（itemType プレイリスト）に置き換えて開く（`ytmPodcastShowPlaylistBrowseId`）。pageType が別の値の項目は browseId の接頭辞が同じでも触らない。
 - ステーション・配信中ライブ（#93）: 一覧の LIVE バッジから `YtmTrack.liveKind`（`station` / `live`、`isLiveStream`）を判定する（`YtmInnerTubeParser.liveKindOf`、ラベル「ステーション」は `hl: ja` 固定前提）。画面から選んだライブ配信は `playTrack` の先頭で `stationOpenRequestProvider` へ渡し、曲の状態・キューに触れない（`routeLiveToStation`、既定 true）。キュー内の遷移（次へ・前へ・キュー選択・自動再生・完了時）は `routeLiveToStation: false` で、ライブは現行どおり長さ 0 秒で次へ進む。明示キュー・`playQueue`・次に再生／キューに追加・ダウンロード（`downloadTrack` / `downloadTracks`）からライブ配信を除く。曲メニューでもキュー・プレイリスト・ダウンロード・ミックスを出さない。
-  - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 6 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
+  - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 7 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
   - OS の再生要求は、ステーション所有中と曲の読み直し待ちの間だけ `setRemotePlayHandledExternally(true)` で `playRequestedStream` へ流し、所有者が再生する。アプリ内の再生は `playFromBackend()` で外部処理の判定を通らない。ライブは `setAudioSource(isLive: true)` で長さとシーク操作を出さない。
   - ステーションの音源は `YtmLiveStreamApi.resolveLiveAudioStream`（匿名経路、HLS の音声だけのプレイリスト、Premium・代替曲なし）。履歴は音が出た時点で 1 再生 1 回（ステーション履歴 `station_history_v1`、端末内の最近再生、ログイン中は YouTube Music の開始記録のみ）。
   - ステーション一覧（#112）: 固定→ホーム→履歴→検索の順で重複除去し、ステーション以外は入れない。ホーム取得（`fetchHome`）は初回応答の棚数によらず続きを辿り、「一緒に聴く」棚が入った時点で止める（上限4ページ・棚24件、続きの失敗時はそこまでで返す）。続き応答は旧形式 `sectionListContinuation` と新形式 `appendContinuationItemsAction` の両方を読む。検索発見は見つかれば6時間、0件成功は10分だけ保持する。先頭・末尾では止まり巻き戻らず、高速連続スワイプでは最後に止まった位置だけ再生し、件数は `現在 / 総数` を表示する。診断ログ（`[home]` / `[station]`）に取得元別件数（判定前後）・続き取得の有無・対象棚有無の真偽値を恒常的に残し、棚タイトル・曲名・videoId・URL・認証情報は出さない（個人化棚のタイトルには曲名・アーティスト名・表示名が入り得るため）。
 - 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
+- TV へのキャスト（#105。`lib/features/cast/`、フラグ `KOTONE_TV_CAST`）:
+  - 有効なビルドでは `audioBackendProvider` が `RoutingAudioBackend` になり、`playbackTargetProvider`（書くのは `CastController` だけ）に応じてスマホか TV（`CastAudioBackend`）の一方だけへ命令し、その側のイベントだけを流す。切り替えは `PlayerController.switchPlaybackTarget` を通し、位置とキューを保って音源を決め直す。
+  - キャスト中（`reconnecting` を含む）は、ダウンロード済み音源・端末内のジャケットを使わず、`CastSource.of` で選んだ `https` の音声ファイルだけを渡す。終了見張りと再生指示の再送はしない。ロック画面からは操作しない。
+  - キューの正本は `PlayerController`。次の曲は `castUpcoming`（曲が終わった時の進み方と同じ規則）で決め、`CastQueueSync` が最大 10 曲を歌詞と一緒に先に渡す。`_resolveNextIndex` や自動再生の規則を変えたら `castUpcoming` も直す。
+  - TV が自分で次へ進んだら `_followCastItem` で追従する。`playTrack` / `skipToNext` を呼ばない。前の曲の聴いた時間は、受け取った最後の位置で閉じる。
+  - 背面中の切断は異常として扱わない。前面で 15 秒つながらなければ、最後の位置でスマホを一時停止して知らせる。
+  - ステーションは TV に出さない。`StationController._playIndex` が、利用者の操作の時だけ確認し、それ以外では始めない。
+  - TV 側ページとの通信は `cast_receiver/README.md` の表が正本。形を変えたら `cast_receiver/test/phone_messages.json` と両側のテストを同じ変更で直す。
+  - 歌詞の補正は `effectiveOffsetMs` を送り、`defaultOffsetMs` は使わない。TV ごとの補正（`cast_tv_lyrics_offset_ms::<機器 ID>`）はスマホの表示に影響させない。
 - 主音源の読み込みに失敗したら `fallbackUrl` で読み直す（`_selectPlaybackUrls`、`loadNativeAudioSourceWithFallback`）。フォールバック時のログは実際に読み込んだ音源の種別で出す。
 - 一時 URL（ダウンロード音源のファイル URL・オフラインのジャケット URL）をキュー・最近再生などの永続モデルへ混ぜない。
 - 終了見張り（`_checkEndWatch`）: 確定尺を超えて位置が進み続けたら次へ（許容は出所で 700／1500ms、`ResolvedDuration.overrunToleranceMs`）。オフラインで位置が止まり続けたら次へ（利用者シーク後は猶予 1 秒）。内部シークには猶予を付けない。
@@ -170,6 +179,7 @@
 | 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
 | 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
 | ステーション（ライブ配信） | `stationControllerProvider`（再生・縦スワイプ・閉じる）、`stationCatalogProvider`（一覧）。開くのは `playTrack` 経由（`stationOpenRequestProvider`）。ミニプレイヤーの表示判定は `miniPlayerVisibleProvider` |
+| TV へのキャスト | 接続・切断は `castControllerProvider`、一覧は `showCastSheet`、ボタンは `CastButton`、出すかどうかは `castOfferedProvider` |
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |
@@ -207,4 +217,5 @@
 
 - `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
 - `KOTONE_FEEDBACK_FORM`（`lib/features/feedback/domain/feedback_models.dart`）: アプリ内フィードバックフォームの機能フラグ。既定は無効で、設定「フィードバック」にフォーム入口と検証用トークン入力欄を出さない。検証用ビルドだけ `--dart-define=KOTONE_FEEDBACK_FORM=true` で有効化する。配布へ有効化する変更では検証用トークン入力欄の撤去を同じ変更で行う。
+- `KOTONE_TV_CAST`（`lib/features/cast/domain/cast_models.dart`）: TV へのキャストの機能フラグ。`true` / `false` で両 OS をまとめて切り替え、未指定なら OS ごとの既定に従う（現在は両方無効）。検証用ビルドは `ios-build.yml` の手動実行で `tv_cast` を選ぶ。
 - `KOTONE_BUILD_CHANNEL`（`update_models.dart`）: タグビルドだけ `stable` を埋め込む。main・手動ビルドは不明扱い。

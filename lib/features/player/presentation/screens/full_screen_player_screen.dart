@@ -19,6 +19,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
 import '../../../../l10n/locale_format.dart';
+import '../../../cast/presentation/cast_sheet.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -2668,6 +2669,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             : _sleepTimerRemainingLabel(l10n, playerState.sleepTimerEndsAt!);
 
         return [
+          if (sheetRef.watch(castOfferedProvider))
+            PlayerMoreSheetItem(
+              key: const Key('player_menu_cast'),
+              icon: Icons.cast_rounded,
+              label: l10n.castButton,
+              onTap: () => unawaited(showCastSheet(context)),
+            ),
           PlayerMoreSheetItem(
             key: const Key('player_menu_mix'),
             icon: Icons.radio_rounded,
@@ -3035,6 +3043,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
                 const Spacer(),
+                if (ref.watch(castOfferedProvider)) const CastButton(),
                 SizedBox(
                   width: kMinTapTarget,
                   height: kMinTapTarget,

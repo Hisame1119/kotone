@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { LyricsStore, Playlist, activeLine, httpsUrl, isRtl, parseItem, parseLyrics, wordProgress } from '../protocol.js';
 
@@ -131,4 +132,19 @@ test('lyrics cannot grow without limit', () => {
   for (let i = 0; i < 20; i++) s.addChunk(chunk(`p${i}`, 1, 0, 2, '{'));
   assert.equal(s.addChunk(chunk('p0', 1, 1, 2, '}')), null);
   assert.equal(s.addChunk(chunk('p19', 1, 1, 2, '}')), 'p19');
+});
+
+// The app's tests produce the same file, so that both sides are checked against one example.
+test('messages of the phone are understood', () => {
+  const example = JSON.parse(readFileSync(new URL('./phone_messages.json', import.meta.url), 'utf8'));
+  const parsed = parseItem(example.item);
+  assert.deepEqual(
+    [parsed.key, parsed.url, parsed.alt, parsed.mime, parsed.title, parsed.artist, parsed.art, parsed.durationMs],
+    [example.item.key, example.item.url, example.item.alt, 'audio/mp4', 'Title', 'Artist', example.item.art, 123456],
+  );
+  const lyrics = parseLyrics(example.lyrics);
+  assert.deepEqual([lyrics.sync, lyrics.offsetMs, lyrics.source, lyrics.submitter, lyrics.link], [
+    'word', 150, 'Unison', 'Submitter', example.lyrics.link,
+  ]);
+  assert.deepEqual(lyrics.lines[0].words[1], { text: 'world', start: 2000, end: 3000 });
 });

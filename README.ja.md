@@ -123,6 +123,7 @@ flutter run -d windows
 
 ### 謝辞・着想元
 
+- [flutter_chrome_cast](https://github.com/felnanuke2/flutter_google_cast) — Google Cast 用プラグイン（BSD-3-Clause、写しは [`third_party/`](third_party/flutter_chrome_cast/)）。Google Cast SDK を使い、SDK には Google の利用条件が適用されます
 - [grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs) — YouTube Music クライアント設計および同期歌詞体験の着想元、PC 版のベース
 - [Better Lyrics](https://better-lyrics.boidu.dev/) / [Unison](https://unison.betterlyrics.org/) — リッチ同期 TTML 歌詞エコシステムおよびコミュニティデータ提供
 - [LRCLIB](https://lrclib.net/) — 行同期・プレーン歌詞 API

@@ -41,7 +41,8 @@ val resolvedKeystoreFile: File? =
 
 android {
     namespace = "io.github.hisame1119.ytm_lyrics"
-    compileSdk = flutter.compileSdkVersion
+    // The Cast plugin needs 37.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

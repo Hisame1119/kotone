@@ -13,6 +13,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/network/online_status.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../cast/data/cast_audio_backend.dart';
+import '../../../cast/domain/cast_models.dart';
+import '../../../cast/presentation/cast_providers.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
@@ -81,6 +84,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
   StreamSubscription<void>? _skipPrevSub;
   StreamSubscription<void>? _pauseRequestedSub;
   StreamSubscription<void>? _playRequestedSub;
+  StreamSubscription<CastItemChange>? _castItemSub;
+
+  /// TV 側の再生。キャスト機能が無効なビルドでは null。
+  CastAudioBackend? _tv;
+
+  /// 曲を TV で再生しているか（つなぎ直し中を含む）。
+  bool get _casting => _tv != null && ref.read(playbackTargetProvider).isCast;
 
   /// ステーションへ再生エンジンを譲った後、曲の音源を読み直す必要があるか。
   /// 再生エンジンの音源はステーションへ差し替わっているため、次に再生する
@@ -198,6 +208,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Duration playbackStartWatchdogDelay = const Duration(seconds: 2);
 
   static const int _maxPlaybackStartRetries = 2;
+
+  /// TV で再生が始まるのを待つ時間。
+  static const Duration castStartTimeout = Duration(seconds: 20);
   List<YtmTrack>? _unshuffledQueue;
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
@@ -250,6 +263,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   PlayerQueueState build() {
     _api = ref.watch(ytmInnerTubeClientProvider);
     _backend = ref.watch(audioBackendProvider);
+    _tv = ref.watch(castAudioBackendProvider);
     _lyricsRepository = ref.watch(lyricsRepositoryProvider);
     _translationService = ref.watch(lyricsTranslationServiceProvider);
     _offlineStore = ref.watch(offlineMediaStoreProvider);
@@ -331,6 +345,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _skipPrevSub?.cancel();
     _pauseRequestedSub?.cancel();
     _playRequestedSub?.cancel();
+    _castItemSub?.cancel();
+    _castItemSub = _tv?.itemChanges.listen(_followCastItem);
 
     _stateSub = _backend.stateStream.listen((backendState) {
       if (!ref.mounted || _suppressBackendEvents || _stationOwnsBackend) {
@@ -572,6 +588,167 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// 再生先をスマホと TV の間で切り替える。位置とキューを保ち、新しい側で
+  /// 音源を決め直す。[select] は、古い側を止めた後に呼ぶ。
+  ///
+  /// [resume] が false なら一時停止のままにし、次の再生で読み直す。
+  Future<void> switchPlaybackTarget({
+    required void Function() select,
+    required bool resume,
+  }) async {
+    if (!_stationOwnsBackend) await suspendForStation();
+    if (!ref.mounted) return;
+    _suppressBackendEvents = true;
+    try {
+      await _backend.stop();
+    } catch (_) {
+      // 切断済みの TV は止められない。
+    }
+    if (!ref.mounted) return;
+    select();
+    _suppressBackendEvents = false;
+    ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+    _syncRemotePlayRouting();
+    if (resume && state.currentTrack != null) await _reloadAfterStation();
+  }
+
+  /// TV へ先に渡す曲。並びは曲が終わった時の進み方と同じ規則で決める。
+  ///
+  /// 1 曲リピートは TV 側で繰り返す（loop）。
+  ({List<YtmTrack> tracks, bool loop}) castUpcoming(int max) {
+    final queue = state.queue;
+    final index = state.currentIndex;
+    if (state.sleepTimerAtTrackEnd || index < 0 || index >= queue.length) {
+      return (tracks: const [], loop: false);
+    }
+    if (state.repeatMode == PlayerRepeatMode.one) {
+      return (tracks: const [], loop: true);
+    }
+    final hideExplicit = ref.read(hideExplicitProvider);
+    final wraps = state.repeatMode == PlayerRepeatMode.all;
+    final candidates = <YtmTrack>[
+      ...queue.skip(index + 1),
+      if (wraps)
+        for (var round = 0; round * queue.length < max; round++) ...queue,
+      if (!wraps && _autoplayEligible()) ...state.autoplayTracks,
+    ].where((t) => !hideExplicit || !t.isExplicit);
+    return (
+      // TV が扱えない項目から先は、スマホがその項目を処理してから渡す。
+      tracks: candidates
+          .takeWhile((t) => t.isPlayable && !t.isLiveStream)
+          .take(max)
+          .toList(growable: false),
+      loop: false,
+    );
+  }
+
+  /// TV が自分で次の項目へ進んだ時に追従する。音源は TV がもう再生して
+  /// いるため、読み込みはしない。
+  void _followCastItem(CastItemChange change) {
+    if (!ref.mounted || !_casting || _stationOwnsBackend) return;
+    // 前の曲は、実際に受け取った最後の位置で閉じる。再生エンジンの位置は
+    // もう新しい曲のものになっている。
+    final lastPositionMs = _historyLastPositionMs;
+    if (lastPositionMs == null) _historySegmentStartMs = null;
+    _endHistorySession(endMs: lastPositionMs);
+    _historyLastPositionMs = null;
+    _playbackStartWatchdog?.cancel();
+    _completionHandledGeneration = -1;
+    _awaitingInitialPlayback = false;
+    _recoveringStream = false;
+    _suppressBackendEvents = false;
+    _streamRecoveryAttempts = 0;
+    _lastUserSeekAt = null;
+    _lastUserSeekCompletedAt = null;
+    _lastStatePositionSyncMs = 0;
+    ref.read(playerPositionNotifierProvider).setImmediate(0);
+
+    if (change.repeated) {
+      _restartHistoryForReplay();
+      state = state.copyWith(positionMs: 0, clearErrorMessage: true);
+      return;
+    }
+
+    final videoId = change.item.track.videoId;
+    bool matches(YtmTrack t) => t.videoId == videoId;
+    var queue = state.queue;
+    List<YtmTrack>? autoplayTracks;
+    var index = queue.indexWhere(matches, state.currentIndex + 1);
+    if (index < 0) index = queue.indexWhere(matches);
+    if (index < 0) {
+      final at = state.autoplayTracks.indexWhere(matches);
+      if (at < 0) {
+        // 渡した直後にキューから外された曲（この読み込みで渡した項目だけが
+        // ここへ来る）。TV がそのまま流すと表示と食い違うため、いまの曲を
+        // 基準に、キューの次へ 1 曲だけ進み直す。
+        unawaited(skipToNext(fromCompletion: true));
+        return;
+      }
+      queue = [...queue, ...state.autoplayTracks.take(at + 1)];
+      index = queue.length - 1;
+      autoplayTracks = state.autoplayTracks.skip(at + 1).toList();
+      // 残りの候補を捨てないよう、種だけ新しい末尾へ進める。
+      _autoplayGeneration++;
+      _autoplayToken?.cancel('autoplay seed changed');
+      _autoplayToken = null;
+      _autoplayInFlight = null;
+      _autoplaySeedId = videoId;
+    }
+
+    final generation = ++_playbackGeneration;
+    _activeCancelToken?.cancel('superseded');
+    final cancelToken = CancelToken();
+    _activeCancelToken = cancelToken;
+    _isPlayingOfflineTrack = false;
+    _activeOverrideUrl = null;
+    _activeFallbackUrl = null;
+    _activeStreamInfo = change.item.stream;
+    _rawLyricsOutcome = null;
+    _confirmedDuration = resolveDuration(
+      streamDurationMs: change.item.stream?.effectiveDurationMs,
+      entryDurationSeconds: queue[index].durationSeconds,
+    );
+    _expectedDurationMs = _confirmedDuration.durationMs;
+    final track = applyResolvedDuration(queue[index], _confirmedDuration);
+    queue = [...queue]..[index] = track;
+    _hasMutatedRecent = true;
+    final recent = _prependRecentTrack(track);
+    state = state.copyWith(
+      queue: queue,
+      currentIndex: index,
+      autoplayTracks: autoplayTracks,
+      status: PlayerPlaybackStatus.loading,
+      isLoadingStream: true,
+      positionMs: 0,
+      durationMs: _confirmedDuration.durationMs,
+      clearErrorMessage: true,
+      clearLyricsOutcome: true,
+      isLoadingLyrics: true,
+      relatedShelves: const [],
+      isLoadingRelated: true,
+      localRecentTracks: recent,
+      recentTracks: _mergedRecent(recent),
+      resumeCandidateDismissed: false,
+    );
+    unawaited(_saveRecentTracks());
+    unawaited(
+      _loadLyricsForTrack(
+        generation: generation,
+        loadSeq: ++_lyricsLoadSeq,
+        track: track,
+        cancelToken: _resetLyricsCancelToken(),
+      ),
+    );
+    unawaited(
+      _loadWatchNextAndRelated(
+        generation: generation,
+        track: track,
+        preserveExplicitQueue: true,
+        cancelToken: cancelToken,
+      ),
+    );
+  }
+
   /// 再生に影響させずに、ライブ配信（ステーション）を端末内の最近再生へ入れる。
   void recordExternalRecent(YtmTrack track) {
     if (!track.isPlayable) return;
@@ -611,6 +788,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _skipPrevSub?.cancel();
     await _pauseRequestedSub?.cancel();
     await _playRequestedSub?.cancel();
+    await _castItemSub?.cancel();
   }
 
   Future<void> _loadPersistedData() async {
@@ -1179,6 +1357,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _completionHandledGeneration == _playbackGeneration) {
       _restartHistoryForReplay();
       await seekToMs(0, userSeek: false);
+    }
+
+    if (_casting && _tv!.takeFinishedWhileAway()) {
+      // 離れている間に TV が渡した曲を使い切っていたら、続きの曲から始める。
+      await skipToNext(fromCompletion: true);
+      return;
     }
 
     // ステーションの後は再生エンジンの音源が差し替わっているため、音源を
@@ -2205,6 +2389,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
     YtmStreamInfo streamInfo, {
     String? explicitFallback,
   }) {
+    if (_casting) {
+      final source = CastSource.of(streamInfo);
+      if (source == null) {
+        throw const AppMessageException(
+          AppMessage(AppMessageKind.castPlaybackFailed),
+        );
+      }
+      return (url: source.url, fallbackUrl: source.fallback);
+    }
     if (kIsWeb && streamInfo.hlsUrl != null && streamInfo.hlsUrl!.isNotEmpty) {
       return (
         url: YtmInnerTubeClient.resolveHlsPlaybackUrl(streamInfo.hlsUrl!),
@@ -2253,7 +2446,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       } else {
         String? offlineUrl;
         try {
-          offlineUrl = await _offlineStore.resolvePlaybackUrl(track.videoId);
+          // TV から端末内のファイルは読めない。
+          offlineUrl = _casting
+              ? null
+              : await _offlineStore.resolvePlaybackUrl(track.videoId);
         } catch (_) {
           offlineUrl = null;
         }
@@ -2294,11 +2490,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
             effectiveTrack = effectiveTrack.copyWith(artworkUrl: offlineArt);
           }
         } else {
-          final streamInfo = await _api.resolveAudioStream(
-            track.videoId,
-            cancelToken: cancelToken,
-            track: track,
-          );
+          // TV へ先に渡した曲なら、調べた結果をそのまま使う。
+          final prepared = _casting
+              ? ref.read(castStreamCacheProvider).fresh(track.videoId)
+              : null;
+          final streamInfo =
+              prepared ??
+              await _api.resolveAudioStream(
+                track.videoId,
+                cancelToken: cancelToken,
+                track: track,
+              );
           if (!ref.mounted || generation != _playbackGeneration) return;
           if (streamInfo == null) {
             DeviceLog.write('player', 'stream unavailable');
@@ -2402,9 +2604,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
-        errorMessage: const AppMessage(
-          AppMessageKind.audioLoadOrPlaybackFailed,
-        ),
+        errorMessage: e is AppMessageException
+            ? e.message
+            : const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
       );
     }
   }
@@ -2414,6 +2616,24 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 再生が始まっていなければ、再生指示を限られた回数だけ再送する。
   void _schedulePlaybackStartCheck(int generation) {
     _playbackStartWatchdog?.cancel();
+    if (_casting) {
+      // TV へは再送せず、再生が始まらなければ失敗として知らせる。
+      _playbackStartWatchdog = Timer(castStartTimeout, () {
+        if (!ref.mounted ||
+            generation != _playbackGeneration ||
+            !_awaitingInitialPlayback ||
+            !_casting) {
+          return;
+        }
+        _awaitingInitialPlayback = false;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.error,
+          isLoadingStream: false,
+          errorMessage: const AppMessage(AppMessageKind.castPlaybackFailed),
+        );
+      });
+      return;
+    }
     _playbackStartWatchdog = Timer(playbackStartWatchdogDelay, () {
       if (!ref.mounted ||
           generation != _playbackGeneration ||
@@ -2429,6 +2649,34 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
   }
 
+  /// 保存済みの歌詞を優先して 1 曲分の歌詞を取る。
+  Future<LyricsFetchOutcome> _fetchLyrics(
+    YtmTrack track, {
+    bool forceRefresh = false,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final stored = await _offlineStore.readLyrics(track.videoId);
+      if (stored != null &&
+          stored.document.syncLevel != LyricsSyncLevel.none &&
+          stored.document.lines.isNotEmpty &&
+          !await _hiddenLyricsStore.isHidden(stored.document)) {
+        return stored;
+      }
+    } catch (_) {
+      // 保存済みの歌詞が読めなければ取り直す。
+    }
+    return _lyricsRepository.getLyrics(
+      track.toLyricsQuery(),
+      forceRefresh: forceRefresh,
+      cancelToken: cancelToken,
+    );
+  }
+
+  /// TV へ先に渡す曲の歌詞。いまの曲の表示には影響しない。
+  Future<LyricsFetchOutcome> fetchLyricsForCast(YtmTrack track) =>
+      _fetchLyrics(track);
+
   Future<void> _loadLyricsForTrack({
     required int generation,
     required int loadSeq,
@@ -2440,25 +2688,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       await ref
           .read(lyricsSettingsProvider.notifier)
           .loadOffsetForTrack(track.videoId);
-      LyricsFetchOutcome? offlineOutcome;
-      try {
-        final stored = await _offlineStore.readLyrics(track.videoId);
-        if (stored != null &&
-            stored.document.syncLevel != LyricsSyncLevel.none &&
-            stored.document.lines.isNotEmpty &&
-            !await _hiddenLyricsStore.isHidden(stored.document)) {
-          offlineOutcome = stored;
-        }
-      } catch (_) {
-        offlineOutcome = null;
-      }
-      final outcome =
-          offlineOutcome ??
-          await _lyricsRepository.getLyrics(
-            track.toLyricsQuery(),
-            forceRefresh: forceRefresh,
-            cancelToken: cancelToken,
-          );
+      final outcome = await _fetchLyrics(
+        track,
+        forceRefresh: forceRefresh,
+        cancelToken: cancelToken,
+      );
       if (!ref.mounted ||
           generation != _playbackGeneration ||
           loadSeq != _lyricsLoadSeq) {
@@ -2750,8 +2984,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   /// 曲の切り替え・破棄の前に、残りの区間を報告してセッションを閉じる。
-  void _endHistorySession() {
-    _flushHistorySegment();
+  void _endHistorySession({int? endMs}) {
+    _flushHistorySegment(endMs: endMs);
     _historySession = null;
   }
 
@@ -2817,6 +3051,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       _activeStreamInfo = refreshed;
+      if (_casting) {
+        ref.read(castStreamCacheProvider).put(track.videoId, refreshed);
+      }
       _suppressBackendEvents = true;
       final effectiveTrack = await _applyStreamDuration(
         track,
@@ -2893,6 +3130,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   void _startEndWatch() {
+    // TV は終了を自分で知らせる。
+    if (_casting) return;
     if (_endWatchTimer != null) return;
     _endWatchLastPositionMs = -1;
     _endWatchStallTicks = 0;

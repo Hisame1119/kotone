@@ -11,6 +11,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/floating_glass_nav_bar.dart';
 import '../../../../app/nav_bar_scroll_tracker.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../cast/presentation/cast_sheet.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -129,6 +130,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
   @override
   Widget build(BuildContext context) {
+    listenCastMessages(context, ref);
     // 候補（最後に再生した曲）から実際の曲に替わる時は出現し直さない。
     ref.listen<bool>(miniPlayerVisibleProvider, (prev, next) {
       if (prev == false && next == true) {

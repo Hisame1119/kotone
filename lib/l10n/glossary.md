@@ -48,6 +48,7 @@
 | ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |
 | ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
 | ステーション | station | YouTube Music のチャンネルごとの無限 MV ライブ配信。ページ名は複数形（Stations）。各言語の定訳: ko 스테이션、zh 电台、zh_Hant 電台、ar محطة、es estación、pt estação、fr station、de Station、it stazione、ru станция、uk станція、hi स्टेशन、id stasiun、th สถานี、vi đài phát、tr istasyon。ライブのバッジ（LIVE）は配信中の印 |
+| TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」は Apple の各言語の表記に合わせる |
 
 ## 訳さない固有名詞
 
