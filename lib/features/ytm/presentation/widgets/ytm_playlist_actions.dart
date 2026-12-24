@@ -4,11 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_messages.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -102,18 +104,80 @@ class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
   late final TextEditingController _description = TextEditingController(
     text: widget.initialDescription,
   );
+  final FocusNode _titleFocus = FocusNode();
+  final FocusNode _descriptionFocus = FocusNode();
   late YtmPlaylistPrivacy _privacy = widget.initialPrivacy;
+  bool _privacySheetOpen = false;
 
   @override
   void dispose() {
     _title.dispose();
     _description.dispose();
+    _titleFocus.dispose();
+    _descriptionFocus.dispose();
     super.dispose();
+  }
+
+  bool _readEffectiveLowPower(BuildContext context) {
+    try {
+      return ProviderScope.containerOf(
+        context,
+        listen: false,
+      ).read(effectiveLowPowerProvider);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _openPrivacySheet() async {
+    if (_privacySheetOpen) return;
+    _privacySheetOpen = true;
+    final previousFocus = _titleFocus.hasFocus
+        ? _titleFocus
+        : (_descriptionFocus.hasFocus ? _descriptionFocus : null);
+    final l10n = context.l10n;
+    final lowPower = _readEffectiveLowPower(context);
+    YtmPlaylistPrivacy? picked;
+    try {
+      picked = await showLiquidGlassOptionSheet<YtmPlaylistPrivacy>(
+        context: context,
+        sheetKey: const Key('playlist_privacy_sheet'),
+        title: l10n.playlistPrivacyField,
+        lowPowerMode: lowPower,
+        options: [
+          for (final p in YtmPlaylistPrivacy.values)
+            LiquidGlassOptionItem<YtmPlaylistPrivacy>(
+              key: Key('playlist_privacy_option_${p.name}'),
+              value: p,
+              label: _playlistPrivacyLabel(l10n, p),
+              selected: p == _privacy,
+            ),
+        ],
+      );
+    } finally {
+      _privacySheetOpen = false;
+    }
+
+    if (!mounted) return;
+    if (picked != null && picked != _privacy) {
+      setState(() => _privacy = picked!);
+    }
+    if (previousFocus != null && previousFocus.canRequestFocus) {
+      previousFocus.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            previousFocus.canRequestFocus &&
+            !previousFocus.hasFocus) {
+          previousFocus.requestFocus();
+        }
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final canSubmit = _title.text.trim().isNotEmpty;
+    final privacyLabel = _playlistPrivacyLabel(context.l10n, _privacy);
     return AlertDialog(
       scrollable: true,
       title: Text(widget.heading),
@@ -123,6 +187,7 @@ class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
           TextField(
             key: const Key('playlist_title_field'),
             controller: _title,
+            focusNode: _titleFocus,
             autofocus: true,
             maxLength: 150,
             decoration: InputDecoration(
@@ -133,6 +198,7 @@ class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
           TextField(
             key: const Key('playlist_description_field'),
             controller: _description,
+            focusNode: _descriptionFocus,
             maxLength: 5000,
             maxLines: 3,
             minLines: 1,
@@ -141,22 +207,30 @@ class _PlaylistDraftDialogState extends State<_PlaylistDraftDialog> {
             ),
           ),
           const SizedBox(height: 8),
-          DropdownButtonFormField<YtmPlaylistPrivacy>(
-            key: const Key('playlist_privacy_field'),
-            initialValue: _privacy,
-            decoration: InputDecoration(
-              labelText: context.l10n.playlistPrivacyField,
-            ),
-            items: [
-              for (final p in YtmPlaylistPrivacy.values)
-                DropdownMenuItem(
-                  value: p,
-                  child: Text(_playlistPrivacyLabel(context.l10n, p)),
+          Semantics(
+            button: true,
+            label: '${context.l10n.playlistPrivacyField}: $privacyLabel',
+            excludeSemantics: true,
+            child: InkWell(
+              key: const Key('playlist_privacy_field'),
+              canRequestFocus: false,
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => unawaited(_openPrivacySheet()),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: kMinTapTarget),
+                child: InputDecorator(
+                  decoration: InputDecoration(
+                    labelText: context.l10n.playlistPrivacyField,
+                    suffixIcon: const Icon(Icons.keyboard_arrow_down_rounded),
+                  ),
+                  child: Text(
+                    privacyLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-            ],
-            onChanged: (p) {
-              if (p != null) setState(() => _privacy = p);
-            },
+              ),
+            ),
           ),
         ],
       ),
