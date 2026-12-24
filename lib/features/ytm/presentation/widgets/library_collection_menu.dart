@@ -418,7 +418,11 @@ _buildItems(
           _CollectionMenuAction.artistMix,
           Icons.radio_rounded,
           l10n.menuStartMix,
-          iconWidget: const MixIcon(),
+          // The mix drawing reaches its box edges while the neighbouring
+          // standard icons (size 26 in the tile) keep inner padding, so
+          // size 21 matches their visual width (#166). If the tile icon
+          // size changes, adjust this with it.
+          iconWidget: const MixIcon(size: 21),
         ),
         if (!kIsWeb && hasBrowseId)
           _item(

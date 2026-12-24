@@ -28,6 +28,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/downloaded_mark.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_menu.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/library_collection_row.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/mix_icon.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_shelf_section.dart';
@@ -910,6 +911,91 @@ void main() {
     await _openMenuOf(tester, 'Singer');
     await _tapMenu(tester, 'share');
     expect(h.shared, ['https://music.youtube.com/channel/UCsinger']);
+  });
+
+  testWidgets('artist menu quick tiles size the mix icon to match its '
+      'neighbours', (tester) async {
+    await _pump(tester);
+    await _filter(tester, 'artists');
+    await _openMenuOf(tester, 'Singer');
+
+    final shuffle = find.byIcon(Icons.shuffle_rounded);
+    final mix = find.byType(MixIcon);
+    final share = find.byIcon(Icons.share_rounded);
+    expect(shuffle, findsOneWidget);
+    expect(mix, findsOneWidget);
+    expect(share, findsOneWidget);
+    // 標準アイコンは 26 の箱に余白を持ち、ミックスは縁まで描くため、
+    // 見た目の幅を隣の平均に合わせて 21 にする（#166）。
+    expect(tester.getSize(shuffle), const Size(26, 26));
+    expect(tester.getSize(mix), const Size(21, 21));
+    expect(tester.getSize(share), const Size(26, 26));
+    final centerY = tester.getCenter(shuffle).dy;
+    expect(tester.getCenter(mix).dy, closeTo(centerY, 0.01));
+    expect(tester.getCenter(share).dy, closeTo(centerY, 0.01));
+    // 順序とタイルの高さは変えない。
+    expect(tester.getCenter(shuffle).dx, lessThan(tester.getCenter(mix).dx));
+    expect(tester.getCenter(mix).dx, lessThan(tester.getCenter(share).dx));
+    for (final name in ['artistShuffle', 'artistMix', 'share']) {
+      expect(
+        tester.getSize(find.byKey(Key('collection_menu_$name'))).height,
+        60,
+      );
+    }
+  });
+
+  testWidgets('artist menu without share keeps two balanced quick tiles', (
+    tester,
+  ) async {
+    // browseId が無いアーティストは一覧行にメニューボタンが出ないため、
+    // メニューを直接開いて共有タイルの省略経路を通す。
+    tester.view.physicalSize = const Size(430, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => TextButton(
+                onPressed: () => showLibraryCollectionMenu(
+                  context,
+                  ref,
+                  const LibraryCollectionTarget(
+                    kind: LibraryCollectionKind.artist,
+                    title: 'Singer',
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+
+    expect(_menuItems(), ['artistShuffle', 'artistMix']);
+    final shuffle = find.byIcon(Icons.shuffle_rounded);
+    final mix = find.byType(MixIcon);
+    expect(tester.getSize(shuffle), const Size(26, 26));
+    expect(tester.getSize(mix), const Size(21, 21));
+    expect(
+      tester.getCenter(mix).dy,
+      closeTo(tester.getCenter(shuffle).dy, 0.01),
+    );
+    final shuffleTile = tester.getSize(
+      find.byKey(const Key('collection_menu_artistShuffle')),
+    );
+    final mixTile = tester.getSize(
+      find.byKey(const Key('collection_menu_artistMix')),
+    );
+    expect(shuffleTile.height, 60);
+    expect(mixTile.height, 60);
+    expect(mixTile.width, closeTo(shuffleTile.width, 0.01));
   });
 
   Finder tileOf(String title) =>

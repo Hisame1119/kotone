@@ -402,10 +402,14 @@ class YtmMenuQuickActionTile extends StatelessWidget {
               child: SizedBox(
                 height: 60,
                 width: double.infinity,
-                child: ytmMenuActionIcon(
-                  action,
-                  color: action.iconColor,
-                  size: 26,
+                // Center so custom-drawn icons keep their requested size
+                // instead of stretching to fill the tile (#166).
+                child: Center(
+                  child: ytmMenuActionIcon(
+                    action,
+                    color: action.iconColor,
+                    size: 26,
+                  ),
                 ),
               ),
             ),
