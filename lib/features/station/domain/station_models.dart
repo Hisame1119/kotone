@@ -13,6 +13,8 @@ class StationState {
     this.status = StationPlaybackStatus.idle,
     this.loadedVideoId,
     this.autoPlayArmed = false,
+    this.isUsingVideoBackend = false,
+    this.isVideoSurfaceVisible = false,
     this.errorMessage,
   });
 
@@ -32,6 +34,12 @@ class StationState {
 
   /// 一度再生ボタンを押した後か。以後は縦スワイプで止まったら自動再生する。
   final bool autoPlayArmed;
+
+  /// True while the active station stream is playing on [VideoPlaybackBackend].
+  final bool isUsingVideoBackend;
+
+  /// True while a foreground mobile portrait station video surface is visible.
+  final bool isVideoSurfaceVisible;
 
   final AppMessage? errorMessage;
 
@@ -62,6 +70,8 @@ class StationState {
     String? loadedVideoId,
     bool clearLoaded = false,
     bool? autoPlayArmed,
+    bool? isUsingVideoBackend,
+    bool? isVideoSurfaceVisible,
     AppMessage? errorMessage,
     bool clearError = false,
   }) {
@@ -72,6 +82,9 @@ class StationState {
       status: status ?? this.status,
       loadedVideoId: clearLoaded ? null : (loadedVideoId ?? this.loadedVideoId),
       autoPlayArmed: autoPlayArmed ?? this.autoPlayArmed,
+      isUsingVideoBackend: isUsingVideoBackend ?? this.isUsingVideoBackend,
+      isVideoSurfaceVisible:
+          isVideoSurfaceVisible ?? this.isVideoSurfaceVisible,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }

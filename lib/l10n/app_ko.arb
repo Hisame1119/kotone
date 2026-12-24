@@ -764,5 +764,8 @@
   "playerModeSong": "곡",
   "playerModeVideo": "동영상",
   "playerVideoFullscreen": "전체 화면",
-  "playerVideoExitFullscreen": "전체 화면 종료"
+  "playerVideoExitFullscreen": "전체 화면 종료",
+  "stationLiveChat": "실시간 채팅",
+  "stationLiveChatUnavailable": "이 스트림에서는 실시간 채팅을 사용할 수 없어요",
+  "stationLiveChatEmpty": "아직 메시지가 없어요"
 }

@@ -729,12 +729,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
-  /// 曲の再生を始める前に、ステーションから再生エンジンを取り戻す。
-  /// 新しく音源を読み込むので、読み直しの印は落とす。
-  void _takeBackendFromStation() {
+  /// Serializes ownership return from station back to song, awaiting station
+  /// backend stop before starting song playback.
+  Future<void> _takeBackendFromStation() async {
     _needsAudioReloadAfterStation = false;
     _cancelAcquisition();
-    ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+    await ref.read(playbackOwnerProvider.notifier).takeForSong();
+    if (!ref.mounted) return;
     _syncRemotePlayRouting();
   }
 
@@ -773,12 +774,23 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _awaitingInitialPlayback = false;
     _videoRecovery = null;
     _flushHistorySegment(endMs: position);
-    if (wasUsingVideo) {
-      await _videoBackend.pause();
-      await _videoBackend.stop();
-    } else if (state.isPlaying ||
-        state.status == PlayerPlaybackStatus.loading) {
-      await _backend.pause();
+    _mediaSwitchSuppressCount++;
+    try {
+      if (wasUsingVideo) {
+        try {
+          await _videoBackend.pause();
+        } catch (_) {}
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+      } else if (state.isPlaying ||
+          state.status == PlayerPlaybackStatus.loading) {
+        try {
+          await _backend.pause();
+        } catch (_) {}
+      }
+    } finally {
+      _mediaSwitchSuppressCount--;
     }
     if (!ref.mounted) return;
     _stationResumePositionMs = position;
@@ -807,7 +819,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (track == null || _reloadingAfterStation) return;
     _reloadingAfterStation = true;
     try {
-      ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+      await ref.read(playbackOwnerProvider.notifier).takeForSong();
+      if (!ref.mounted) return;
       final generation = _playbackGeneration;
       final cancelToken = CancelToken();
       _activeCancelToken?.cancel('superseded');
@@ -871,7 +884,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (!ref.mounted) return;
     select();
     _suppressBackendEvents = false;
-    ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
+    await ref.read(playbackOwnerProvider.notifier).takeForSong();
+    if (!ref.mounted) return;
     _syncRemotePlayRouting();
     if (resume && state.currentTrack != null) await _reloadAfterStation();
   }
@@ -1219,7 +1233,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ref.read(stationOpenRequestProvider.notifier).request(track);
       return;
     }
-    _takeBackendFromStation();
+    await _takeBackendFromStation();
+    if (!ref.mounted) return;
     if (routeLiveToStation) _lastPlayPressAt = monotonicNow();
 
     _endHistorySession();
@@ -1471,7 +1486,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// ローカルバンドル済みデモ楽曲を全画面プレイヤーで再生する。
   Future<void> playLocalDemo(LoadedLocalDemo demo) async {
-    _takeBackendFromStation();
+    await _takeBackendFromStation();
+    if (!ref.mounted) return;
     final track = YtmTrack(
       videoId: demo.manifest.videoId,
       title: demo.manifest.title,
@@ -3783,6 +3799,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if (state.isVideoSurfaceVisible &&
           !_casting &&
+          !_stationOwnsBackend &&
           !state.isUsingVideoBackend) {
         await _switchToVideoBackend(
           generation: _playbackGeneration,
@@ -3798,7 +3815,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       activeMediaMode: PlayerMediaMode.song,
     );
     // Standalone video items keep the same stream running (gapless toggle).
-    if (pairing.isVideoOnly) {
+    if (pairing.isVideoOnly || _stationOwnsBackend) {
       return;
     }
     if (state.isUsingVideoBackend) {
@@ -3817,6 +3834,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// resynchronizes if the logical mode is [PlayerMediaMode.video].
   Future<void> setVideoSurfaceVisible(bool visible) async {
     if (!ref.mounted) return;
+    if (_stationOwnsBackend) {
+      // While the station owns the shared video backend, record visibility for
+      // when song playback resumes without touching either backend.
+      if (state.isVideoSurfaceVisible != visible) {
+        state = state.copyWith(isVideoSurfaceVisible: visible);
+      }
+      return;
+    }
     if (!visible) {
       // Cancel any in-flight video activation before deciding whether audio
       // handoff is needed.
@@ -3875,6 +3900,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (!_videoBackend.isSupported ||
         videoApi == null ||
         _casting ||
+        _stationOwnsBackend ||
         !state.isVideoSurfaceVisible) {
       if (!autoStart && ref.mounted && generation == _playbackGeneration) {
         _videoFailedGeneration = generation;
@@ -4052,7 +4078,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required int generation,
     required YtmTrackPairing? pairing,
   }) async {
-    if (!state.isUsingVideoBackend) return;
+    if (!state.isUsingVideoBackend || _stationOwnsBackend) return;
     final switchGen = ++_mediaSwitchGeneration;
     _videoSwitchCancelToken?.cancel('switch_to_audio');
     _videoSwitchCancelToken = null;

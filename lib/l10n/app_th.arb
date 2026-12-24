@@ -764,5 +764,8 @@
   "playerModeSong": "เพลง",
   "playerModeVideo": "วิดีโอ",
   "playerVideoFullscreen": "เต็มหน้าจอ",
-  "playerVideoExitFullscreen": "ออกจากโหมดเต็มหน้าจอ"
+  "playerVideoExitFullscreen": "ออกจากโหมดเต็มหน้าจอ",
+  "stationLiveChat": "แชทสด",
+  "stationLiveChatUnavailable": "ไม่สามารถใช้แชทสดสำหรับสตรีมนี้ได้",
+  "stationLiveChatEmpty": "ยังไม่มีข้อความ"
 }

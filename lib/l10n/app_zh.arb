@@ -764,5 +764,8 @@
   "playerModeSong": "歌曲",
   "playerModeVideo": "视频",
   "playerVideoFullscreen": "全屏播放",
-  "playerVideoExitFullscreen": "退出全屏"
+  "playerVideoExitFullscreen": "退出全屏",
+  "stationLiveChat": "实时聊天",
+  "stationLiveChatUnavailable": "此直播暂不支持实时聊天",
+  "stationLiveChatEmpty": "暂无消息"
 }

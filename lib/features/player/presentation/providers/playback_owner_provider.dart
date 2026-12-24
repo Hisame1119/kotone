@@ -16,11 +16,58 @@ enum PlaybackOwner {
 }
 
 class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
+  Future<void> Function()? _stationRelease;
+  Future<void>? _pendingTakeForSong;
+
   @override
-  PlaybackOwner build() => PlaybackOwner.song;
+  PlaybackOwner build() {
+    _stationRelease = null;
+    _pendingTakeForSong = null;
+    return PlaybackOwner.song;
+  }
 
   void set(PlaybackOwner owner) {
     if (state != owner) state = owner;
+  }
+
+  /// Registers the single station backend-release callback idempotently.
+  void registerStationRelease(Future<void> Function() callback) {
+    _stationRelease = callback;
+  }
+
+  /// Unregisters [callback] only if it is still the active registration.
+  void unregisterStationRelease(Future<void> Function() callback) {
+    if (identical(_stationRelease, callback)) {
+      _stationRelease = null;
+    }
+  }
+
+  /// Serializes ownership handoff from station back to song, awaiting full
+  /// backend stop on the station side before flipping ownership to song.
+  /// Concurrent calls coalesce onto the same in-flight Future.
+  Future<void> takeForSong() {
+    final pending = _pendingTakeForSong;
+    if (pending != null) return pending;
+    if (state == PlaybackOwner.song) return Future<void>.value();
+    final future = _runTakeForSong();
+    _pendingTakeForSong = future;
+    return future;
+  }
+
+  Future<void> _runTakeForSong() async {
+    try {
+      final release = _stationRelease;
+      if (release != null) {
+        try {
+          await release();
+        } catch (_) {}
+      }
+      if (ref.mounted && state != PlaybackOwner.song) {
+        state = PlaybackOwner.song;
+      }
+    } finally {
+      _pendingTakeForSong = null;
+    }
   }
 }
 

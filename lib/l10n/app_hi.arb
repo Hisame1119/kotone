@@ -764,5 +764,8 @@
   "playerModeSong": "गाना",
   "playerModeVideo": "वीडियो",
   "playerVideoFullscreen": "फ़ुल स्क्रीन",
-  "playerVideoExitFullscreen": "फ़ुल स्क्रीन से बाहर निकलें"
+  "playerVideoExitFullscreen": "फ़ुल स्क्रीन से बाहर निकलें",
+  "stationLiveChat": "लाइव चैट",
+  "stationLiveChatUnavailable": "इस स्ट्रीम के लिए लाइव चैट उपलब्ध नहीं है",
+  "stationLiveChatEmpty": "अभी कोई संदेश नहीं है"
 }

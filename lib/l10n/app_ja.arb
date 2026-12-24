@@ -2960,5 +2960,17 @@
   "playerVideoExitFullscreen": "フルスクリーンを終了",
   "@playerVideoExitFullscreen": {
     "description": "Fullscreen video screen exit button tooltip/semantics (verb phrase): exits landscape fullscreen video playback"
+  },
+  "stationLiveChat": "ライブチャット",
+  "@stationLiveChat": {
+    "description": "Station screen live chat sheet title and entry button label (noun)"
+  },
+  "stationLiveChatUnavailable": "この配信ではライブチャットを利用できません",
+  "@stationLiveChatUnavailable": {
+    "description": "Station live chat sheet message shown when live chat is disabled or unavailable"
+  },
+  "stationLiveChatEmpty": "まだメッセージはありません",
+  "@stationLiveChatEmpty": {
+    "description": "Station live chat sheet message shown when live chat is open but has no messages yet"
   }
 }

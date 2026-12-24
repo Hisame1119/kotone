@@ -8,10 +8,13 @@ import 'package:flutter/foundation.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../../auth/data/sapisid_hash.dart';
 import '../../auth/domain/auth_models.dart';
+import '../../station/data/station_live_chat_parser.dart';
+import '../../station/domain/station_live_chat_models.dart';
 import '../domain/video_pairing_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
+import 'ytm_live_chat_api.dart';
 import 'ytm_live_stream_api.dart';
 import 'ytm_pairing_matcher.dart';
 import 'ytm_playback_stream_api.dart';
@@ -209,6 +212,7 @@ class YtmInnerTubeClient
         YtmCreditsApi,
         YtmLiveStreamApi,
         YtmPlaybackStreamApi,
+        YtmLiveChatApi,
         YtmPairingApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
@@ -302,6 +306,7 @@ class YtmInnerTubeClient
   static const Duration artistHighlightsReceiveTimeout = Duration(seconds: 10);
 
   static const String webClientVersion = '2.20250101.01.00';
+  static const String webLiveChatClientVersion = '2.20260401.00.00';
 
   final Dio _dio;
   final bool _isWeb;
@@ -2814,6 +2819,84 @@ class YtmInnerTubeClient
       cancelToken: cancelToken,
     );
     return response.data ?? const <String, dynamic>{};
+  }
+
+  /// Sends a strictly signed-out YouTube WEB request without account cookies
+  /// or authorization headers (used by read-only live chat).
+  Future<Map<String, dynamic>> _postYouTubeWeb(
+    String endpoint, {
+    required Map<String, dynamic> body,
+    CancelToken? cancelToken,
+  }) async {
+    final url = _buildEndpointUrl(hostAlias: 'www', endpoint: endpoint);
+    final payload = <String, dynamic>{
+      'context': {
+        'client': {
+          'clientName': 'WEB',
+          'clientVersion': webLiveChatClientVersion,
+          'hl': 'en',
+          'gl': 'US',
+        },
+      },
+      ...body,
+    };
+
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': webLiveChatClientVersion,
+      'User-Agent': webRemixUserAgent,
+      'Origin': 'https://www.youtube.com',
+      'Referer': 'https://www.youtube.com/',
+    };
+
+    final response = await _dio.post<Map<String, dynamic>>(
+      url,
+      data: payload,
+      options: Options(headers: headers),
+      cancelToken: cancelToken,
+    );
+    return response.data ?? const <String, dynamic>{};
+  }
+
+  @override
+  Future<StationLiveChatPage> fetchInitialLiveChat(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = videoId.trim();
+    if (_isWeb || trimmed.isEmpty) {
+      return const StationLiveChatPage.unavailable();
+    }
+    final nextJson = await _postYouTubeWeb(
+      'next',
+      body: {'videoId': trimmed},
+      cancelToken: cancelToken,
+    );
+    final continuation = StationLiveChatParser.extractInitialContinuation(
+      nextJson,
+    );
+    if (continuation == null || continuation.isEmpty) {
+      return const StationLiveChatPage.unavailable();
+    }
+    return fetchLiveChatContinuation(continuation, cancelToken: cancelToken);
+  }
+
+  @override
+  Future<StationLiveChatPage> fetchLiveChatContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = continuation.trim();
+    if (_isWeb || trimmed.isEmpty) {
+      return const StationLiveChatPage.unavailable();
+    }
+    final chatJson = await _postYouTubeWeb(
+      'live_chat/get_live_chat',
+      body: {'continuation': trimmed},
+      cancelToken: cancelToken,
+    );
+    return StationLiveChatParser.parseLiveChatResponse(chatJson);
   }
 
   String _buildEndpointUrl({

@@ -1,0 +1,48 @@
+/// Author role badge attached to a read-only live chat message.
+enum StationLiveChatAuthorBadge { owner, moderator, verified, member }
+
+/// Single read-only message parsed from YouTube InnerTube `live_chat/get_live_chat`.
+class StationLiveChatMessage {
+  const StationLiveChatMessage({
+    required this.id,
+    required this.authorName,
+    required this.text,
+    this.authorPhotoUrl,
+    this.timestampUsec,
+    this.badges = const <StationLiveChatAuthorBadge>[],
+    this.isHighlighted = false,
+  });
+
+  final String id;
+  final String authorName;
+  final String text;
+  final String? authorPhotoUrl;
+  final int? timestampUsec;
+  final List<StationLiveChatAuthorBadge> badges;
+  final bool isHighlighted;
+}
+
+/// One page returned from initial live chat resolution or continuation polling.
+class StationLiveChatPage {
+  const StationLiveChatPage({
+    this.messages = const <StationLiveChatMessage>[],
+    this.nextContinuation,
+    this.pollIntervalMs = defaultPollIntervalMs,
+    this.unavailable = false,
+  });
+
+  const StationLiveChatPage.unavailable()
+    : messages = const <StationLiveChatMessage>[],
+      nextContinuation = null,
+      pollIntervalMs = defaultPollIntervalMs,
+      unavailable = true;
+
+  static const int minPollIntervalMs = 2000;
+  static const int defaultPollIntervalMs = 5000;
+  static const int maxPollIntervalMs = 15000;
+
+  final List<StationLiveChatMessage> messages;
+  final String? nextContinuation;
+  final int pollIntervalMs;
+  final bool unavailable;
+}

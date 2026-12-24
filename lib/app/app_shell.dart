@@ -233,7 +233,12 @@ class _AppShellState extends ConsumerState<AppShell> {
                   }
                 },
                 children: [
-                  const _KeepAliveTab(child: StationScreen()),
+                  _KeepAliveTab(
+                    child: StationScreen(
+                      isPageVisible:
+                          widget.targetTabIndex == AppShell.stationTabIndex,
+                    ),
+                  ),
                   AppMessageInsets(
                     margin: appMainTabMessageMargin(
                       hasTrack: hasTrack,

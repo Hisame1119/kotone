@@ -764,5 +764,8 @@
   "playerModeSong": "Lagu",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Layar penuh",
-  "playerVideoExitFullscreen": "Keluar dari layar penuh"
+  "playerVideoExitFullscreen": "Keluar dari layar penuh",
+  "stationLiveChat": "Obrolan langsung",
+  "stationLiveChatUnavailable": "Obrolan langsung tidak tersedia untuk siaran ini",
+  "stationLiveChatEmpty": "Belum ada pesan"
 }

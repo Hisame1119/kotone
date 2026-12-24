@@ -764,5 +764,8 @@
   "playerModeSong": "Música",
   "playerModeVideo": "Vídeo",
   "playerVideoFullscreen": "Tela cheia",
-  "playerVideoExitFullscreen": "Sair da tela cheia"
+  "playerVideoExitFullscreen": "Sair da tela cheia",
+  "stationLiveChat": "Chat ao vivo",
+  "stationLiveChatUnavailable": "O chat ao vivo não está disponível nesta transmissão",
+  "stationLiveChatEmpty": "Ainda não há mensagens"
 }

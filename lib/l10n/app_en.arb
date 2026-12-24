@@ -764,5 +764,8 @@
   "playerModeSong": "Song",
   "playerModeVideo": "Video",
   "playerVideoFullscreen": "Full screen",
-  "playerVideoExitFullscreen": "Exit full screen"
+  "playerVideoExitFullscreen": "Exit full screen",
+  "stationLiveChat": "Live chat",
+  "stationLiveChatUnavailable": "Live chat is unavailable for this stream",
+  "stationLiveChatEmpty": "No messages yet"
 }
