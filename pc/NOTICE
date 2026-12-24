@@ -30,6 +30,15 @@ Modified by Kotone (Hisame1119) on 2026-12-16:
 - Pointed release/update checks to `Hisame1119/kotone` releases.
 - Added GPL-3.0 upstream attribution in the in-app Settings > About screen.
 
+Modified on 2026-12-25:
+- Redesigned the Windows installer (icon, languages, usage notes, wizard images) and renamed the
+  Linux packages, desktop entry and install paths from `ytm-rs` to `kotone`.
+
+Third-Party Files
+-----------------
+The message files in `installer/languages/` come from Inno Setup (https://jrsoftware.org/) and
+its translators, under the license in `installer/languages/LICENSE-innosetup.txt`.
+
 Source Code Availability
 ------------------------
 Full corresponding source code for Kotone PC Edition is published at:

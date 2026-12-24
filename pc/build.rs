@@ -1,6 +1,6 @@
 // Embed the app icon into the Windows executable (Explorer, taskbar, shortcuts).
 fn main() {
-    println!("cargo:rerun-if-changed=assets/icon/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon/kotone.ico");
     theme_presets();
     locales();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -9,7 +9,7 @@ fn main() {
             println!("cargo:rustc-link-arg=/EXPORT:RTSSHooksCompatibility,DATA");
         }
         winresource::WindowsResource::new()
-            .set_icon("assets/icon/icon.ico")
+            .set_icon("assets/icon/kotone.ico")
             .set_manifest(MANIFEST)
             .compile()
             .expect("failed to embed Windows icon");
