@@ -82,7 +82,7 @@ ANDROID_LEGACY_SIZES = {
 # - ytm / ytm_ios: 56dp disc (224px / 432px, 5dp margin inside 66dp safe zone)
 ANDROID_DISC_SIZES_PX = {
     "ytm_flat": round(208 / (780 / 1024)),  # disc radius 390 -> 208px (52dp)
-    "ytm_ios": round(224 / (780 / 1024)),   # disc radius 390 -> 224px (56dp)
+    "ytm_ios": round(224 / (784 / 1024)),   # disc radius 392 -> 224px (56dp)
     "ytm": round(224 / (800.8 / 1024)),     # disc diam 800.8 -> 224px (56dp)
 }
 

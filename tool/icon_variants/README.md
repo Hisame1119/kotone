@@ -18,7 +18,7 @@
 
 ### デザイン（`<style>`・6 系統）
 - `ytm`: **Candy（キャンディ、既定）** — 立体グロス・光沢と完全型抜きリング＆再生三角
-- `ytm_ios`: **ミュージック（iOS 風）** — Apple 1024 グリッド比率（`r=390` = 76.2%、細めリング `r=214, stroke=24`）の純粋なフラット型抜き構造（焼き込み 3D ベベルなし）
+- `ytm_ios`: **ミュージック（iOS 風）** — iOS 26 YouTube Music 偽装アイコン（実測比率 `r=392` = 76.6%、リング `r=232, stroke=28`、正三角形 `440,626 638,512 440,398`、単色ベース＋`system-light`/`system-dark` 背景・`glass: true`・`lighting: individual`・Light/Dark/Tinted 専用ライティング）
 - `ytm_flat`: **ミュージック（Android 風）** — Android 向け YouTube Music 偽装アイコン（Material 52dp キーライン＋Light/Dark Adaptive 背景維持）
 - `current`: **クラシック（音符ライン）** — 旧デフォルト（パステル斜めグラデ＋3 本バー＆八分音符）
 - `a`: **ガラスと歌詞** — アンビエント背景＋透過歌詞カプセル

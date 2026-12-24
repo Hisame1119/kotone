@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -372,6 +373,67 @@ void main() {
         expect(File(v.previewAssetPath).existsSync(), isTrue);
         expect(File(v.inAppAssetPath).existsSync(), isTrue);
         expect(File(v.inAppWhiteAssetPath).existsSync(), isTrue);
+      }
+
+      // 5. ytm_ios (iOS camouflage) .icon manifest & geometry matches official iOS 26 reference
+      for (final color in AppIconColor.values) {
+        final slug = 'kotone_ytm_ios_${color.name}';
+        final manifest = jsonDecode(
+          File('$iosIconsDir/$slug.icon/icon.json').readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final fillSpecs = (manifest['fill-specializations'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        expect(fillSpecs.first['value'], 'system-light');
+        expect(
+          fillSpecs.any(
+            (s) => s['appearance'] == 'dark' && s['value'] == 'system-dark',
+          ),
+          isTrue,
+          reason: '$slug must use system-dark background fill in dark mode',
+        );
+        final group =
+            (manifest['groups'] as List<dynamic>).first as Map<String, dynamic>;
+        expect(group['lighting'], 'individual');
+        expect(group['specular'], isTrue);
+        final layer =
+            (group['layers'] as List<dynamic>).first as Map<String, dynamic>;
+        expect(layer['glass'], isTrue);
+        final layerFills = (layer['fill-specializations'] as List<dynamic>)
+            .cast<Map<String, dynamic>>();
+        expect(
+          layerFills.first['value'],
+          isA<Map<String, dynamic>>().having(
+            (m) => m.containsKey('solid'),
+            'solid',
+            isTrue,
+          ),
+        );
+        expect(
+          layerFills.any(
+            (s) =>
+                s['appearance'] == 'dark' &&
+                s['value'] is Map &&
+                (s['value'] as Map).containsKey('linear-gradient'),
+          ),
+          isTrue,
+          reason: '$slug must define top-to-bottom dark depth gradient',
+        );
+        expect(
+          layerFills.any(
+            (s) =>
+                s['appearance'] == 'tinted' &&
+                s['value'] is Map &&
+                (s['value'] as Map)['solid'] == 'extended-gray:1.00000,1.00000',
+          ),
+          isTrue,
+          reason: '$slug must define full-white tinted layer fill',
+        );
+        final svg = File('$iosIconsDir/$slug.icon/Assets/disc.svg')
+            .readAsStringSync();
+        expect(svg, contains('A392,392'));
+        expect(svg, contains('A246,246'));
+        expect(svg, contains('A218,218'));
+        expect(svg, contains('M440,626 L638,512 L440,398 Z'));
       }
     });
 

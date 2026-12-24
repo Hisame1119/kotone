@@ -1,35 +1,92 @@
 {
   "fill-specializations": [
     {
-      "value": {
-        "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-      }
+      "value": "system-light"
     },
     {
       "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.07843,0.07843,0.09412,1.00000"
-      }
+      "value": "system-dark"
     }
   ],
   "groups": [
     {
       "name": "Disc Cutout",
+      "blur-material": 0.15,
+      "lighting": "individual",
       "layers": [
         {
           "name": "disc",
-          "image-name": "disc.svg"
+          "image-name": "disc.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.09412,0.09412,0.11373,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.35294,0.35294,0.41961,1.00000",
+                  "srgb:0.19608,0.19608,0.23922,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "extended-gray:1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
-      "shadow": {
-        "kind": "layer-color",
-        "opacity": 0.35
-      },
+      "shadow-specializations": [
+        {
+          "value": {
+            "kind": "layer-color",
+            "opacity": 0.55
+          }
+        },
+        {
+          "appearance": "dark",
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.65
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.35
+          }
+        }
+      ],
       "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.45
-      }
+      "translucency-specializations": [
+        {
+          "value": {
+            "enabled": true,
+            "value": 0.5
+          }
+        },
+        {
+          "appearance": "dark",
+          "value": {
+            "enabled": true,
+            "value": 0.4
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "enabled": true,
+            "value": 0.35
+          }
+        }
+      ]
     }
   ],
   "supported-platforms": {

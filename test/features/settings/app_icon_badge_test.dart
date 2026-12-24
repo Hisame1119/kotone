@@ -54,7 +54,7 @@ int _lumaAt(Uint8List rgba, int width, int x, int y) {
 
 double _ringRadius1024(AppIconStyle style) => switch (style) {
   AppIconStyle.ytm => 202.5,
-  AppIconStyle.ytmIos => 214.0,
+  AppIconStyle.ytmIos => 232.0,
   AppIconStyle.ytmFlat => 228.0,
   _ => 0.0,
 };
