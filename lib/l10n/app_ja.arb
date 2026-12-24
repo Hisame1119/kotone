@@ -1704,7 +1704,7 @@
   "@settingsBackupIconSwitchRolledBack": {
     "description": "設定インポートの警告文"
   },
-  "settingsAppIconStyleCurrent": "現行（音符ライン）",
+  "settingsAppIconStyleCurrent": "クラシック（音符ライン）",
   "@settingsAppIconStyleCurrent": {
     "description": "アプリアイコンスタイル名（名詞）"
   },
@@ -1728,7 +1728,7 @@
   "@settingsAppIconStyleAmbientKDescription": {
     "description": "アプリアイコンスタイルの説明"
   },
-  "settingsAppIconStyleMusicIos": "ミュージック（iOS 風）",
+  "settingsAppIconStyleMusicIos": "キャンディ",
   "@settingsAppIconStyleMusicIos": {
     "description": "アプリアイコンスタイル名（名詞）"
   },
@@ -2820,5 +2820,33 @@
   "settingsLyricsHiddenClearAllConfirmMessage": "非表示にしていた歌詞が再び自動選択の対象になります。",
   "@settingsLyricsHiddenClearAllConfirmMessage": {
     "description": "非表示にした歌詞をすべて解除する確認ダイアログの本文"
+  },
+  "settingsAccentSakura": "サクラ",
+  "settingsAccentLime": "ライム",
+  "settingsAccentMint": "ミント",
+  "settingsAccentIndigo": "インディゴ",
+  "settingsAccentMagenta": "マゼンタ",
+  "settingsAppIconStyleMusicIosLiquid": "ミュージック（iOS 風）",
+  "settingsAppIconStyleMusicIosLiquidDescription": "フラットな光沢とリング・再生マーク",
+  "@settingsAccentSakura": {
+    "description": "Accent and app icon color option: Sakura"
+  },
+  "@settingsAccentLime": {
+    "description": "Accent and app icon color option: Lime"
+  },
+  "@settingsAccentMint": {
+    "description": "Accent and app icon color option: Mint"
+  },
+  "@settingsAccentIndigo": {
+    "description": "Accent and app icon color option: Indigo"
+  },
+  "@settingsAccentMagenta": {
+    "description": "Accent and app icon color option: Magenta"
+  },
+  "@settingsAppIconStyleMusicIosLiquid": {
+    "description": "App icon style: pure iOS style"
+  },
+  "@settingsAppIconStyleMusicIosLiquidDescription": {
+    "description": "Description for pure iOS app icon style"
   }
 }

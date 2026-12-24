@@ -933,6 +933,8 @@ void main() {
       await tester.tap(find.byKey(const Key('settings_category_display')));
       await _pumpFrames(tester, count: 8);
       final profilerTile = find.text('フレームタイミング計測（FPS / UI / GPU）');
+      await tester.ensureVisible(profilerTile);
+      await _pumpFrames(tester, count: 4);
       await tester.tap(profilerTile);
       await _pumpFrames(tester);
       expect(

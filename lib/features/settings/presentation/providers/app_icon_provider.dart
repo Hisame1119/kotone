@@ -8,12 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/app_message.dart';
 
-/// アプリアイコンのデザイン系統。
+/// アプリアイコンのデザイン系統（6 系統）。
 enum AppIconStyle {
   current('current'),
   a('a'),
   k3('k3'),
   ytm('ytm'),
+  ytmIos('ytm_ios'),
   ytmFlat('ytm_flat');
 
   const AppIconStyle(this.assetKey);
@@ -21,10 +22,23 @@ enum AppIconStyle {
   final String assetKey;
 }
 
-/// アプリアイコンのカラーバリエーション。
-enum AppIconColor { rose, sunset, amber, emerald, ocean, violet, mono }
+/// アプリアイコンのカラーバリエーション（12 色）。
+enum AppIconColor {
+  rose,
+  sunset,
+  sakura,
+  amber,
+  lime,
+  emerald,
+  mint,
+  ocean,
+  indigo,
+  violet,
+  magenta,
+  mono,
+}
 
-/// アプリアイコンの 1 バリエーション（5 デザイン × 7 色 = 35 種）。
+/// アプリアイコンの 1 バリエーション（6 デザイン × 12 色 = 72 種）。
 class AppIconVariant {
   const AppIconVariant({required this.style, required this.color});
 
@@ -32,9 +46,35 @@ class AppIconVariant {
   final AppIconColor color;
 
   static const AppIconVariant defaultVariant = AppIconVariant(
-    style: AppIconStyle.current,
-    color: AppIconColor.rose,
+    style: AppIconStyle.ytm,
+    color: AppIconColor.sunset,
   );
+
+  /// 設定画面での表示順（既定の Candy と純粋 iOS 風を先頭に配置）。
+  static const List<AppIconStyle> displayStyleOrder = [
+    AppIconStyle.ytm,
+    AppIconStyle.ytmIos,
+    AppIconStyle.ytmFlat,
+    AppIconStyle.current,
+    AppIconStyle.a,
+    AppIconStyle.k3,
+  ];
+
+  /// 設定画面でのカラー表示順（既定の Sunset を先頭に色相順＋モノクロ）。
+  static const List<AppIconColor> displayColorOrder = [
+    AppIconColor.sunset,
+    AppIconColor.rose,
+    AppIconColor.sakura,
+    AppIconColor.amber,
+    AppIconColor.lime,
+    AppIconColor.emerald,
+    AppIconColor.mint,
+    AppIconColor.ocean,
+    AppIconColor.indigo,
+    AppIconColor.violet,
+    AppIconColor.magenta,
+    AppIconColor.mono,
+  ];
 
   static final List<AppIconVariant> all = List<AppIconVariant>.unmodifiable([
     for (final style in AppIconStyle.values)
@@ -43,7 +83,7 @@ class AppIconVariant {
   ]);
 
   static List<AppIconVariant> forStyle(AppIconStyle style) => [
-    for (final color in AppIconColor.values)
+    for (final color in displayColorOrder)
       AppIconVariant(style: style, color: color),
   ];
 
@@ -51,7 +91,7 @@ class AppIconVariant {
   String get id => 'kotone_${style.assetKey}_${color.name}';
 
   bool get isDefault =>
-      style == AppIconStyle.current && color == AppIconColor.rose;
+      style == AppIconStyle.ytm && color == AppIconColor.sunset;
 
   /// ネイティブ API へ渡すアイコン名（既定アイコンは `null`）。
   String? get nativeIconName => isDefault ? null : id;
