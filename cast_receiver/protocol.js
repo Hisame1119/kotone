@@ -5,7 +5,11 @@ export const VERSION = 1;
 export const MAX_UPCOMING = 10;
 
 const MAX_CHUNKS = 64;
+// A Cast message cannot be larger than 64 KB, and no real song comes near two million characters.
+const MAX_CHUNK_CHARS = 65536;
+const MAX_LYRICS_CHARS = 2_000_000;
 const MAX_DOCS = 40;
+const MAX_PARTIAL = MAX_UPCOMING + 2;
 const MAX_OFFSET_MS = 30000;
 
 const text = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -110,6 +114,7 @@ export class LyricsStore {
   addChunk(m) {
     const { key, rev, i, n, data } = m;
     if (typeof key !== 'string' || !key || key.length > 100 || typeof data !== 'string') return null;
+    if (data.length > MAX_CHUNK_CHARS) return null;
     if (!Number.isInteger(rev) || !Number.isInteger(n) || n < 1 || n > MAX_CHUNKS) return null;
     if (!Number.isInteger(i) || i < 0 || i >= n) return null;
     const known = this.#docs.get(key);
@@ -117,8 +122,15 @@ export class LyricsStore {
     let p = this.#partial.get(key);
     if (p && p.rev > rev) return null;
     if (!p || p.rev !== rev || p.parts.length !== n) {
-      p = { rev, parts: new Array(n).fill(null), left: n };
+      p = { rev, parts: new Array(n).fill(null), left: n, chars: 0 };
+      this.#partial.delete(key);
       this.#partial.set(key, p);
+      while (this.#partial.size > MAX_PARTIAL) this.#partial.delete(this.#partial.keys().next().value);
+    }
+    p.chars += data.length - (p.parts[i]?.length ?? 0);
+    if (p.chars > MAX_LYRICS_CHARS) {
+      this.#partial.delete(key);
+      return null;
     }
     if (p.parts[i] === null) p.left--;
     p.parts[i] = data;

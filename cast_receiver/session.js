@@ -2,7 +2,9 @@
 import { LyricsStore, Playlist, VERSION, parseItem } from './protocol.js';
 
 /**
- * `player`: { load(item, positionMs, play) -> Promise, play(), pause(), seek(ms), stop(), positionMs(), durationMs() }
+ * Player events carry the `id` of the load they belong to, so that late ones from a replaced song are ignored.
+ *
+ * `player`: { load(item with id, positionMs, play) -> Promise, play(), pause(), seek(ms), stop(), positionMs(), durationMs() }
  * `send`: posts a message to the connected phones.
  */
 export class Session {
@@ -71,6 +73,7 @@ export class Session {
           return;
         }
         this.playlist.load(item);
+        this.#prune();
         this.#wantPlay = m.play === true;
         this.#start(item, Number.isFinite(m.pos) ? Math.max(0, m.pos) : 0);
         break;
@@ -118,13 +121,15 @@ export class Session {
     }
   }
 
-  onPlaying() {
+  onPlaying(id) {
+    if (!this.#isCurrent(id) || !this.playlist.current) return;
     this.#wantPlay = true;
     this.#setStatus('playing');
   }
 
   /** Also called when the TV remote pauses. */
-  onPaused() {
+  onPaused(id) {
+    if (!this.#isCurrent(id)) return;
     if (this.status === 'loading' || this.status === 'ended' || this.status === 'idle') return;
     this.#wantPlay = false;
     this.#setStatus('paused');
@@ -134,13 +139,13 @@ export class Session {
     if (this.status === 'playing') this.report();
   }
 
-  onFinished() {
-    if (this.status === 'loading' || this.status === 'idle') return;
+  onFinished(id) {
+    if (!this.#isCurrent(id) || this.status === 'loading' || this.status === 'idle') return;
     this.#next();
   }
 
-  onError() {
-    if (this.status === 'idle' || this.status === 'ended') return;
+  onError(id) {
+    if (!this.#isCurrent(id) || this.status === 'idle' || this.status === 'ended') return;
     const item = this.playlist.current;
     if (!item) return;
     if (item.alt && !this.#usedAlt) {
@@ -155,6 +160,10 @@ export class Session {
 
   /** Whether a phone is connected. Replaced by the receiver. */
   hasSender = () => true;
+
+  #isCurrent(id) {
+    return id === String(this.#loadId);
+  }
 
   #hasSender() {
     return this.hasSender();
@@ -178,7 +187,8 @@ export class Session {
     this.#restoreMs = positionMs;
     this.#view.show(item, this.lyrics.get(item.key));
     this.#setStatus('loading');
-    this.#player.load(useAlt ? { ...item, url: item.alt } : item, positionMs, this.#wantPlay).then(
+    const request = { ...item, id: String(id), url: useAlt ? item.alt : item.url };
+    this.#player.load(request, positionMs, this.#wantPlay).then(
       () => {
         if (id !== this.#loadId || this.status !== 'loading') return;
         // The phone may have pressed play or pause while the song was loading.
@@ -190,7 +200,7 @@ export class Session {
         }
       },
       () => {
-        if (id === this.#loadId && this.status === 'loading') this.onError();
+        if (id === this.#loadId && this.status === 'loading') this.onError(String(id));
       },
     );
   }

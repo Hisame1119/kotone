@@ -12,9 +12,11 @@ function setup() {
   let fail = () => false;
   const player = {
     pos: 0,
+    id: undefined,
     load(i, at, play) {
       calls.push(`load ${i.url.split('/').pop()} ${at} ${play}`);
       this.pos = at;
+      this.id = i.id;
       return fail(i) ? Promise.reject(new Error('x')) : Promise.resolve();
     },
     play: () => calls.push('play'),
@@ -26,8 +28,9 @@ function setup() {
   };
   const view = { shown: [], paused: null, show(i, doc) { this.shown.push([i.key, !!doc]); }, idle() { this.shown.push('idle'); }, setPaused(p) { this.paused = p; } };
   const s = new Session({ player, view, send: (m) => sent.push(m), setTimer: (fn, ms) => timers.push({ fn, ms }), clearTimer: () => timers.pop() });
+  const on = Object.fromEntries(['Playing', 'Paused', 'Finished', 'Error'].map((n) => [n, (id = player.id) => s[`on${n}`](id)]));
   const say = (m) => s.handle({ v: 1, ...m });
-  return { s, say, calls, sent, timers, player, view, failWhen: (f) => (fail = f), last: () => sent.at(-1) };
+  return { s, on, say, calls, sent, timers, player, view, failWhen: (f) => (fail = f), last: () => sent.at(-1) };
 }
 
 test('a song loads, plays and moves on by itself', async () => {
@@ -35,15 +38,15 @@ test('a song loads, plays and moves on by itself', async () => {
   t.say({ type: 'load', item: item('a'), pos: 500, play: true });
   assert.deepEqual([t.last().status, t.last().key, t.last().pos], ['loading', 'a', 500]);
   await settle();
-  t.s.onPlaying();
+  t.on.Playing();
   assert.equal(t.last().status, 'playing');
   t.say({ type: 'upcoming', after: 'a', items: [item('b')] });
   assert.equal(t.last().left, 1);
-  t.s.onFinished();
+  t.on.Finished();
   assert.deepEqual([t.last().status, t.last().key], ['loading', 'b']);
   await settle();
-  t.s.onPlaying();
-  t.s.onFinished();
+  t.on.Playing();
+  t.on.Finished();
   assert.deepEqual([t.last().status, t.last().key, t.last().play], ['ended', 'b', false]);
   assert.equal(t.view.shown.at(-1), 'idle');
 });
@@ -88,8 +91,8 @@ test('without a phone a broken song is skipped', async () => {
   t.say({ type: 'load', item: item('a'), play: true });
   t.say({ type: 'upcoming', after: 'a', items: [item('b'), item('c')] });
   await settle();
-  t.s.onPlaying();
-  t.s.onFinished();
+  t.on.Playing();
+  t.on.Finished();
   await settle();
   assert.equal(t.last().key, 'c');
 });
@@ -98,8 +101,8 @@ test('pausing on the TV is reported', async () => {
   const t = setup();
   t.say({ type: 'load', item: item('a'), play: true });
   await settle();
-  t.s.onPlaying();
-  t.s.onPaused();
+  t.on.Playing();
+  t.on.Paused();
   assert.deepEqual([t.last().status, t.last().play], ['paused', false]);
   assert.equal(t.view.paused, true);
 });
@@ -108,8 +111,8 @@ test('seeking after the end starts again', async () => {
   const t = setup();
   t.say({ type: 'load', item: item('a'), play: true });
   await settle();
-  t.s.onPlaying();
-  t.s.onFinished();
+  t.on.Playing();
+  t.on.Finished();
   t.say({ type: 'seek', pos: 0 });
   t.say({ type: 'play' });
   await settle();
@@ -120,7 +123,7 @@ test('the sleep timer pauses and can be cancelled', async () => {
   const t = setup();
   t.say({ type: 'load', item: item('a'), play: true });
   await settle();
-  t.s.onPlaying();
+  t.on.Playing();
   t.say({ type: 'sleep', ms: 5000 });
   assert.equal(t.timers[0].ms, 5000);
   t.say({ type: 'sleep', ms: null });
@@ -150,9 +153,9 @@ test('stop clears everything', () => {
   t.say({ type: 'load', item: item('a'), play: true });
   t.say({ type: 'stop' });
   assert.deepEqual([t.last().status, t.last().key], ['idle', null]);
-  t.s.onPaused();
-  t.s.onFinished();
-  t.s.onError();
+  t.on.Paused();
+  t.on.Finished();
+  t.on.Error();
   assert.equal(t.last().status, 'idle');
 });
 
@@ -164,4 +167,48 @@ test('unknown or broken messages are ignored', () => {
   assert.deepEqual(t.last(), { v: 1, type: 'rejected', key: 'z' });
   t.s.handle(JSON.stringify({ v: 1, type: 'hello' }));
   assert.equal(t.last().type, 'state');
+});
+
+test('late events from a replaced song are ignored', async () => {
+  const t = setup();
+  t.say({ type: 'load', item: item('a'), play: true });
+  await settle();
+  t.on.Playing();
+  const old = t.player.id;
+  t.say({ type: 'load', item: item('b', { alt: 'https://r1.googlevideo.com/b2' }), play: true });
+  t.on.Error(old);
+  t.on.Playing(old);
+  assert.deepEqual([t.last().status, t.last().key, t.calls.at(-1)], ['loading', 'b', 'load b 0 true']);
+  await settle();
+  t.on.Playing();
+  t.on.Finished(old);
+  t.on.Paused(old);
+  t.s.onError(undefined);
+  assert.deepEqual([t.last().status, t.last().key], ['playing', 'b']);
+});
+
+test('an error after loading started uses the other address', async () => {
+  const t = setup();
+  t.say({ type: 'load', item: item('a', { alt: 'https://r1.googlevideo.com/a2' }), play: true });
+  await settle();
+  const first = t.player.id;
+  t.on.Error();
+  assert.equal(t.calls.at(-1), 'load a2 0 true');
+  t.on.Error(first);
+  assert.equal(t.last().status, 'loading');
+  await settle();
+  t.on.Error();
+  assert.equal(t.last().status, 'error');
+});
+
+test('a new song drops the lyrics of the previous list', () => {
+  const t = setup();
+  const data = JSON.stringify({ sync: 'line', lines: [{ s: 0, t: 'x' }] });
+  t.say({ type: 'load', item: item('a'), play: true });
+  t.say({ type: 'lyrics', key: 'a', rev: 1, i: 0, n: 1, data });
+  t.say({ type: 'lyrics', key: 'old', rev: 1, i: 0, n: 2, data });
+  t.say({ type: 'load', item: item('b'), play: true });
+  assert.equal(t.s.lyrics.get('a'), null);
+  t.say({ type: 'lyrics', key: 'old', rev: 1, i: 1, n: 2, data: '' });
+  assert.equal(t.s.lyrics.get('old'), null);
 });

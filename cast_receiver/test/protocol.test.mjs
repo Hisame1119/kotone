@@ -120,3 +120,15 @@ test('text direction follows the first letter', () => {
   assert.equal(isRtl('日本語'), false);
   assert.equal(isRtl('♪'), false);
 });
+
+test('lyrics cannot grow without limit', () => {
+  const s = new LyricsStore();
+  assert.equal(s.addChunk(chunk('a', 1, 0, 1, ' '.repeat(65537))), null);
+  const big = ' '.repeat(65536);
+  for (let i = 0; i < 31; i++) s.addChunk(chunk('a', 1, i, 32, big));
+  assert.equal(s.addChunk(chunk('a', 1, 31, 32, '{}')), null);
+  assert.equal(s.get('a'), null);
+  for (let i = 0; i < 20; i++) s.addChunk(chunk(`p${i}`, 1, 0, 2, '{'));
+  assert.equal(s.addChunk(chunk('p0', 1, 1, 2, '}')), null);
+  assert.equal(s.addChunk(chunk('p19', 1, 1, 2, '}')), 'p19');
+});

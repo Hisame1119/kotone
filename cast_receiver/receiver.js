@@ -27,7 +27,7 @@ function positionMs() {
 const player = {
   load(item, atMs, play) {
     const info = new messages.MediaInformation();
-    info.contentId = item.key;
+    info.contentId = item.id;
     info.contentUrl = item.url;
     info.contentType = item.mime;
     info.streamType = messages.StreamType.BUFFERED;
@@ -60,12 +60,16 @@ const session = new Session({
 session.hasSender = () => context.getSenders().length > 0;
 
 const { EventType } = events;
-manager.addEventListener(EventType.PLAYING, () => session.onPlaying());
-manager.addEventListener(EventType.PAUSE, () => session.onPaused());
+const loadId = () => manager.getMediaInformation()?.contentId;
+manager.addEventListener(EventType.PLAYING, () => session.onPlaying(loadId()));
+manager.addEventListener(EventType.PAUSE, () => session.onPaused(loadId()));
 manager.addEventListener(EventType.BUFFERING, () => session.onBuffering());
-manager.addEventListener(EventType.ERROR, () => session.onError());
+manager.addEventListener(EventType.ERROR, () => session.onError(loadId()));
+// The media information may already be gone when a song ends, so remember which one was playing.
+let playingId;
+manager.addEventListener(EventType.PLAYING, () => (playingId = loadId()));
 manager.addEventListener(EventType.MEDIA_FINISHED, (e) => {
-  if (e.endedReason === events.EndedReason.END_OF_STREAM) session.onFinished();
+  if (e.endedReason === events.EndedReason.END_OF_STREAM) session.onFinished(playingId);
 });
 context.addEventListener(system.EventType.SENDER_CONNECTED, () => session.report());
 context.addCustomMessageListener(NAMESPACE, (e) => session.handle(e.data));

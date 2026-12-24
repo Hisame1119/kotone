@@ -38,7 +38,7 @@ An item is `key`, `url`, `alt`, `mime`, `title`, `artist`, `art`, `dur`. Repeats
 - Never send account data, cookies or headers to the TV.
 - Received strings are written as text, never as HTML. Links must be `https:`, audio must come from `googlevideo.com`.
 - Never log titles, ids or addresses.
-- The page needs `www.gstatic.com` and `ajax.googleapis.com` for the SDK, `*.googlevideo.com` for audio and `https:` images.
+- The page needs `www.gstatic.com` and `ajax.googleapis.com` for the SDK, `*.googlevideo.com` for audio and `https:` images. `index.html` allows only these.
 
 ## Tests
 
