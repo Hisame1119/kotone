@@ -27,8 +27,8 @@ class AppIconBadge extends ConsumerWidget {
   /// テスト用: 欠損アセット時のフォールバック検証に使う上書きパス。
   final String? assetPathOverride;
 
-  static const String fallbackAssetPath =
-      'assets/icons/in_app/current_rose.png';
+  static String get fallbackAssetPath =>
+      AppIconVariant.defaultVariant.inAppAssetPath;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -30,8 +30,16 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('全 35 種のアイコンバリエーション定義とプレビュー画像ファイルが存在する', () {
-    expect(AppIconVariant.all.length, 35);
+  test('全 72 種のアイコンバリエーション定義とプレビュー画像ファイルが存在する', () {
+    expect(AppIconVariant.all.length, 72);
+    expect(
+      AppIconVariant.defaultVariant.inAppAssetPath,
+      'assets/icons/in_app/ytm_sunset.png',
+    );
+    expect(
+      AppIconBadge.fallbackAssetPath,
+      AppIconVariant.defaultVariant.inAppAssetPath,
+    );
     for (final variant in AppIconVariant.all) {
       final file = File(variant.previewAssetPath);
       expect(

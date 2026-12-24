@@ -75,11 +75,12 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
 
-    // 既定はダーク・ローズ
+    // 既定はダーク・サンセット
     expect(container.read(appThemeModeProvider), AppThemeModeOption.dark);
-    expect(container.read(appAccentColorProvider), AppAccentColorOption.rose);
+    expect(container.read(appAccentColorProvider), AppAccentColorOption.sunset);
 
-    // 3 モード・7 色の保存と再読込
+    // 3 モード・12 色の保存と再読込
+    expect(AppAccentColorOption.values.length, 12);
     await container
         .read(appThemeModeProvider.notifier)
         .setThemeMode(AppThemeModeOption.light);
@@ -104,15 +105,30 @@ void main() {
       AppAccentColorOption.emerald,
     );
 
-    // 不正値は既定へフォールバック
+    // 既存ユーザーが明示的に rose を保存済みの場合は rose を維持する
+    SharedPreferences.setMockInitialValues({
+      AppAccentColorNotifier.prefKey: 'rose',
+    });
+    final migrated = ProviderContainer();
+    addTearDown(migrated.dispose);
+    migrated.read(appAccentColorProvider);
+    await migrated.read(appAccentColorProvider.notifier).reloadFromPrefs();
+    expect(migrated.read(appAccentColorProvider), AppAccentColorOption.rose);
+
+    // 不正値は既定（サンセット）へフォールバック
     expect(AppThemeModeOption.fromStorage('unknown'), AppThemeModeOption.dark);
     expect(
       AppAccentColorOption.fromStorage('unknown'),
-      AppAccentColorOption.rose,
+      AppAccentColorOption.sunset,
     );
   });
 
-  test('ライト・ダーク両テーマおよび全 7 色アクセントが十分な輝度コントラストを満たす', () {
+  test('ライト・ダーク両テーマおよび全 12 色アクセントが WCAG AA（>= 4.5:1）を満たす', () {
+    const darkScaffold = Color(0xFF09090D);
+    const darkCard = Color(0xFF14151E);
+    const lightScaffold = Color(0xFFFFFFFF);
+    const lightCard = Color(0xFFF5F6FA);
+
     for (final accent in AppAccentColorOption.values) {
       final light = KotoneSurfaceTheme.light(accent);
       final dark = KotoneSurfaceTheme.dark(accent);
@@ -131,31 +147,41 @@ void main() {
       expect(dark.foreground.computeLuminance(), greaterThan(0.90));
       expect(_contrastRatio(dark.foreground, dark.scaffoldBg), greaterThan(10));
 
-      // アクセントカラーも各背景に対して明確な視認性がある
+      // 全 12 色がダーク面 2 種・ライト面 2 種の計 4 面に対して WCAG AA (>= 4.5:1)
       expect(
-        _contrastRatio(light.accent, light.cardBg),
-        greaterThanOrEqualTo(3.5),
-        reason: 'light accent contrast failed for ${accent.storageKey}',
+        _contrastRatio(light.accent, lightScaffold),
+        greaterThanOrEqualTo(4.5),
+        reason: 'light accent vs #FFFFFF failed for ${accent.storageKey}',
       );
       expect(
-        _contrastRatio(dark.accent, dark.cardBg),
-        greaterThanOrEqualTo(3.5),
-        reason: 'dark accent contrast failed for ${accent.storageKey}',
+        _contrastRatio(light.accent, lightCard),
+        greaterThanOrEqualTo(4.5),
+        reason: 'light accent vs #F5F6FA failed for ${accent.storageKey}',
+      );
+      expect(
+        _contrastRatio(dark.accent, darkScaffold),
+        greaterThanOrEqualTo(4.5),
+        reason: 'dark accent vs #09090D failed for ${accent.storageKey}',
+      );
+      expect(
+        _contrastRatio(dark.accent, darkCard),
+        greaterThanOrEqualTo(4.5),
+        reason: 'dark accent vs #14151E failed for ${accent.storageKey}',
       );
       expect(
         _contrastRatio(light.onAccent, light.accent),
-        greaterThanOrEqualTo(3.5),
+        greaterThanOrEqualTo(4.5),
         reason: 'light onAccent contrast failed for ${accent.storageKey}',
       );
       expect(
         _contrastRatio(dark.onAccent, dark.accent),
-        greaterThanOrEqualTo(3.5),
+        greaterThanOrEqualTo(4.5),
         reason: 'dark onAccent contrast failed for ${accent.storageKey}',
       );
     }
   });
 
-  testWidgets('外観画面からテーマモード（選択ページ）・7 色アクセントを即時切替できる', (tester) async {
+  testWidgets('外観画面からテーマモード（選択ページ）・12 色アクセントを即時切替できる', (tester) async {
     SharedPreferences.setMockInitialValues({});
     late BuildContext capturedContext;
 
@@ -185,7 +211,7 @@ void main() {
     expect(Theme.of(capturedContext).brightness, Brightness.dark);
     expect(
       capturedContext.kotoneTheme.accent,
-      AppAccentColorOption.rose.darkAccent,
+      AppAccentColorOption.sunset.darkAccent,
     );
 
     // ライトモードへ切替（入口行→選択ページ→候補）
@@ -218,7 +244,7 @@ void main() {
     );
     expect(find.text('オーシャン'), findsOneWidget);
 
-    // 7 色すべてのスウォッチが存在し、タップ領域は 44 以上
+    // 12 色すべてのスウォッチが存在し、タップ領域は 44 以上
     Rect? previous;
     for (final option in AppAccentColorOption.values) {
       final swatch = find.byKey(

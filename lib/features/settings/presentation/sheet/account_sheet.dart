@@ -1492,7 +1492,7 @@ class AppIconSettingsPage extends ConsumerWidget {
               ),
             ],
           ),
-        for (final style in AppIconStyle.values)
+        for (final style in AppIconVariant.displayStyleOrder)
           SettingsGroup(
             header: _appIconStyleLabel(l10n, style),
             footer: _appIconStyleDescription(l10n, style),
@@ -2857,12 +2857,17 @@ String _themeModeLabel(AppLocalizations l10n, AppThemeModeOption option) {
 
 String _accentColorLabel(AppLocalizations l10n, AppAccentColorOption option) {
   return switch (option) {
-    AppAccentColorOption.rose => l10n.settingsAccentRose,
     AppAccentColorOption.sunset => l10n.settingsAccentSunset,
+    AppAccentColorOption.rose => l10n.settingsAccentRose,
+    AppAccentColorOption.sakura => l10n.settingsAccentSakura,
     AppAccentColorOption.amber => l10n.settingsAccentAmber,
+    AppAccentColorOption.lime => l10n.settingsAccentLime,
     AppAccentColorOption.emerald => l10n.settingsAccentEmerald,
+    AppAccentColorOption.mint => l10n.settingsAccentMint,
     AppAccentColorOption.ocean => l10n.settingsAccentOcean,
+    AppAccentColorOption.indigo => l10n.settingsAccentIndigo,
     AppAccentColorOption.violet => l10n.settingsAccentViolet,
+    AppAccentColorOption.magenta => l10n.settingsAccentMagenta,
     AppAccentColorOption.mono => l10n.settingsAccentMono,
   };
 }
@@ -2887,6 +2892,7 @@ String _appIconStyleLabel(AppLocalizations l10n, AppIconStyle style) {
     AppIconStyle.a => l10n.settingsAppIconStyleGlassLyrics,
     AppIconStyle.k3 => l10n.settingsAppIconStyleAmbientK,
     AppIconStyle.ytm => l10n.settingsAppIconStyleMusicIos,
+    AppIconStyle.ytmIos => l10n.settingsAppIconStyleMusicIosLiquid,
     AppIconStyle.ytmFlat => l10n.settingsAppIconStyleMusicAndroid,
   };
 }
@@ -2897,18 +2903,24 @@ String _appIconStyleDescription(AppLocalizations l10n, AppIconStyle style) {
     AppIconStyle.a => l10n.settingsAppIconStyleGlassLyricsDescription,
     AppIconStyle.k3 => l10n.settingsAppIconStyleAmbientKDescription,
     AppIconStyle.ytm => l10n.settingsAppIconStyleMusicIosDescription,
+    AppIconStyle.ytmIos => l10n.settingsAppIconStyleMusicIosLiquidDescription,
     AppIconStyle.ytmFlat => l10n.settingsAppIconStyleMusicAndroidDescription,
   };
 }
 
 String _appIconColorLabel(AppLocalizations l10n, AppIconColor color) {
   return switch (color) {
-    AppIconColor.rose => l10n.settingsAccentRose,
     AppIconColor.sunset => l10n.settingsAccentSunset,
+    AppIconColor.rose => l10n.settingsAccentRose,
+    AppIconColor.sakura => l10n.settingsAccentSakura,
     AppIconColor.amber => l10n.settingsAccentAmber,
+    AppIconColor.lime => l10n.settingsAccentLime,
     AppIconColor.emerald => l10n.settingsAccentEmerald,
+    AppIconColor.mint => l10n.settingsAccentMint,
     AppIconColor.ocean => l10n.settingsAccentOcean,
+    AppIconColor.indigo => l10n.settingsAccentIndigo,
     AppIconColor.violet => l10n.settingsAccentViolet,
+    AppIconColor.magenta => l10n.settingsAccentMagenta,
     AppIconColor.mono => l10n.settingsAccentMono,
   };
 }

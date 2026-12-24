@@ -34,28 +34,42 @@ enum AppThemeModeOption {
   }
 }
 
-/// アプリのアクセントカラー 7 色（アプリアイコンの 7 色パレットと一致）。
+/// アプリのアクセントカラー 12 色（アプリアイコンの 12 色パレットと一致）。
 enum AppAccentColorOption {
-  rose(
-    storageKey: 'rose',
-    seedColor: Color(0xFFFF0033),
-    darkAccent: Color(0xFFFF2D55),
-    lightAccent: Color(0xFFD9002B),
-    swatchColor: Color(0xFFFF0033),
-  ),
   sunset(
     storageKey: 'sunset',
     seedColor: Color(0xFFFF5E1A),
     darkAccent: Color(0xFFFF6B35),
-    lightAccent: Color(0xFFD9480F),
+    lightAccent: Color(0xFFC2410C),
     swatchColor: Color(0xFFFF6B35),
+  ),
+  rose(
+    storageKey: 'rose',
+    seedColor: Color(0xFFFF0033),
+    darkAccent: Color(0xFFFF2D55),
+    lightAccent: Color(0xFFC80028),
+    swatchColor: Color(0xFFFF0033),
+  ),
+  sakura(
+    storageKey: 'sakura',
+    seedColor: Color(0xFFEC4899),
+    darkAccent: Color(0xFFF472B6),
+    lightAccent: Color(0xFFBE185D),
+    swatchColor: Color(0xFFEC4899),
   ),
   amber(
     storageKey: 'amber',
     seedColor: Color(0xFFF59E0B),
     darkAccent: Color(0xFFF59E0B),
-    lightAccent: Color(0xFFB45309),
+    lightAccent: Color(0xFF9A5B04),
     swatchColor: Color(0xFFF59E0B),
+  ),
+  lime(
+    storageKey: 'lime',
+    seedColor: Color(0xFF84CC16),
+    darkAccent: Color(0xFFA3E635),
+    lightAccent: Color(0xFF4D7C0F),
+    swatchColor: Color(0xFF84CC16),
   ),
   emerald(
     storageKey: 'emerald',
@@ -64,6 +78,13 @@ enum AppAccentColorOption {
     lightAccent: Color(0xFF047857),
     swatchColor: Color(0xFF10B981),
   ),
+  mint(
+    storageKey: 'mint',
+    seedColor: Color(0xFF14B8A6),
+    darkAccent: Color(0xFF2DD4BF),
+    lightAccent: Color(0xFF0F766E),
+    swatchColor: Color(0xFF14B8A6),
+  ),
   ocean(
     storageKey: 'ocean',
     seedColor: Color(0xFF2563EB),
@@ -71,12 +92,26 @@ enum AppAccentColorOption {
     lightAccent: Color(0xFF1D4ED8),
     swatchColor: Color(0xFF2563EB),
   ),
+  indigo(
+    storageKey: 'indigo',
+    seedColor: Color(0xFF4F46E5),
+    darkAccent: Color(0xFF818CF8),
+    lightAccent: Color(0xFF4338CA),
+    swatchColor: Color(0xFF4F46E5),
+  ),
   violet(
     storageKey: 'violet',
     seedColor: Color(0xFF8B5CF6),
     darkAccent: Color(0xFFA78BFA),
     lightAccent: Color(0xFF6D28D9),
     swatchColor: Color(0xFF8B5CF6),
+  ),
+  magenta(
+    storageKey: 'magenta',
+    seedColor: Color(0xFFD946EF),
+    darkAccent: Color(0xFFE879F9),
+    lightAccent: Color(0xFFA21CAF),
+    swatchColor: Color(0xFFD946EF),
   ),
   mono(
     storageKey: 'mono',
@@ -100,7 +135,7 @@ enum AppAccentColorOption {
   final Color lightAccent;
   final Color swatchColor;
 
-  static const AppAccentColorOption defaultOption = AppAccentColorOption.rose;
+  static const AppAccentColorOption defaultOption = AppAccentColorOption.sunset;
 
   Color resolveFor(Brightness brightness) =>
       brightness == Brightness.dark ? darkAccent : lightAccent;
@@ -199,7 +234,7 @@ class AppAccentColorNotifier extends Notifier<AppAccentColorOption> {
         state = saved;
       }
     } catch (_) {
-      // 読み込み失敗時は既定値（ローズ）のまま継続する
+      // 読み込み失敗時は既定値（サンセット）のまま継続する
     }
   }
 

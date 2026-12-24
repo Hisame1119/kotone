@@ -14,57 +14,21 @@
   ],
   "groups": [
     {
-      "name": "Outer Disc",
+      "name": "Disc Cutout",
       "layers": [
         {
-          "name": "circle",
-          "image-name": "circle.svg"
+          "name": "disc",
+          "image-name": "disc.svg"
         }
       ],
       "shadow": {
         "kind": "layer-color",
-        "opacity": 0.45
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.55
-      }
-    },
-    {
-      "name": "Inner Ring",
-      "layers": [
-        {
-          "name": "ring",
-          "image-name": "ring.svg"
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
         "opacity": 0.35
       },
       "specular": true,
       "translucency": {
         "enabled": true,
-        "value": 0.5
-      }
-    },
-    {
-      "name": "Play Triangle",
-      "layers": [
-        {
-          "name": "triangle",
-          "image-name": "triangle.svg"
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.35
+        "value": 0.45
       }
     }
   ],
