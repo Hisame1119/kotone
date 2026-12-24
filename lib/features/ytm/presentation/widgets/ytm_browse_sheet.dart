@@ -6,6 +6,7 @@ import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../domain/ytm_models.dart';
 import '../screens/ytm_artist_screen.dart';
 import '../screens/ytm_collection_screen.dart';
+import '../screens/ytm_podcast_show_screen.dart';
 
 /// アルバム・プレイリスト詳細画面へ移動する。
 /// アーティストはアーティスト画面へ振り分ける（全ての入口がここを通る）。
@@ -17,6 +18,7 @@ Future<void> showYtmBrowseSheet(
   String? artworkUrl,
   String? subtitle,
   YtmItemType? itemType,
+  bool isPodcastShow = false,
 }) async {
   final isArtist =
       itemType == YtmItemType.artist ||
@@ -34,6 +36,18 @@ Future<void> showYtmBrowseSheet(
   }
 
   _collapsePlayer(context);
+  if (isPodcastShow) {
+    await context.push(
+      '/podcast',
+      extra: YtmPodcastShowRouteArgs(
+        title: title,
+        browseId: browseId,
+        artworkUrl: artworkUrl,
+        subtitle: subtitle,
+      ),
+    );
+    return;
+  }
   await context.push(
     '/browse',
     extra: YtmCollectionRouteArgs(
@@ -44,6 +58,12 @@ Future<void> showYtmBrowseSheet(
       subtitle: subtitle,
     ),
   );
+}
+
+/// Opens the detail page of an episode-treated item.
+Future<void> showYtmEpisode(BuildContext context, YtmTrack track) async {
+  _collapsePlayer(context);
+  await context.push('/episode', extra: track);
 }
 
 /// アーティスト画面へ移動する。

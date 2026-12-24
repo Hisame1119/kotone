@@ -1472,11 +1472,16 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
           artworkUrl: track.artworkUrl,
           subtitle: subtitle,
           itemType: track.itemType,
+          isPodcastShow: track.isPodcastShow,
         ),
       );
       return;
     }
     if (!track.isPlayable) return;
+    if (track.isEpisode) {
+      unawaited(showYtmEpisode(context, track));
+      return;
+    }
     final effectiveQueue = widget.queueContext.isNotEmpty
         ? widget.queueContext
         : [track];

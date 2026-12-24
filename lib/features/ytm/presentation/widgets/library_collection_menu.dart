@@ -19,6 +19,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import 'mix_icon.dart';
+import 'ytm_browse_sheet.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_tile.dart';
@@ -666,6 +667,19 @@ Future<void> _runAction(
   switch (action) {
     case _CollectionMenuAction.open:
       if (!context.mounted) return;
+      if (target.pinItem.isPodcastShow && !target.fromDownloads) {
+        unawaited(
+          showYtmBrowseSheet(
+            context,
+            title: target.title,
+            browseId: target.browseId,
+            artworkUrl: target.artworkUrl,
+            subtitle: target.subtitle,
+            isPodcastShow: true,
+          ),
+        );
+        return;
+      }
       unawaited(
         context.push(
           '/browse',

@@ -14,11 +14,13 @@ import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
 import 'library_collection_menu.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_episode_actions.dart';
 import 'mix_icon.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
@@ -32,6 +34,8 @@ enum _TrackMenuAction {
   toggleQuickPin,
   goToArtist,
   goToAlbum,
+  goToEpisode,
+  toggleSavedForLater,
   addToPlaylist,
   removeFromPlaylist,
   startMix,
@@ -54,6 +58,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
     this.onRemoveFromPlaylist,
     this.dimmed = false,
     this.openMenuOnLongPress = true,
+    this.playEpisodesDirectly = false,
   });
 
   final YtmTrack track;
@@ -71,6 +76,10 @@ class YtmTrackTile extends ConsumerStatefulWidget {
 
   /// 長押しでメニューを開く（曲は 3 点メニューと同じ、まとまりはまとまりのメニュー）。
   final bool openMenuOnLongPress;
+
+  /// Plays an episode-treated item on tap. By default its detail page opens
+  /// instead, even when [onTap] is set.
+  final bool playEpisodesDirectly;
 
   @override
   ConsumerState<YtmTrackTile> createState() => _YtmTrackTileState();
@@ -119,7 +128,9 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     );
 
     return InkWell(
-      onTap: widget.onTap ?? () => _handleDefaultTap(context, subtitleText),
+      onTap: track.isEpisode && !widget.playEpisodesDirectly
+          ? () => unawaited(showYtmEpisode(context, track))
+          : widget.onTap ?? () => _handleDefaultTap(context, subtitleText),
       onLongPress:
           widget.openMenuOnLongPress &&
               (track.isPlayable ||
@@ -277,6 +288,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
           artworkUrl: track.artworkUrl,
           subtitle: subtitleText,
           itemType: track.itemType,
+          isPodcastShow: track.isPodcastShow,
         ),
       );
       return;
@@ -299,13 +311,24 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
 
 /// 曲の 3 点メニュー（長押しでも同じメニューを開く）。
 /// ホームの長押しと同じ形のシートで出す。
+///
+/// Pass [episode] when its saved state is known. [showGoToEpisode] is false on
+/// the detail page itself.
 Future<void> showYtmTrackMenu(
   BuildContext context,
   WidgetRef ref,
   YtmTrack track, {
   VoidCallback? onRemoveFromPlaylist,
+  YtmEpisode? episode,
+  bool showGoToEpisode = true,
 }) async {
   if (!track.isPlayable) return;
+  final isEpisode = track.isEpisode;
+  final savedForLater =
+      isEpisode &&
+      (ref.read(savedEpisodesProvider)[track.videoId] ??
+          episode?.isSavedForLater ??
+          false);
   final isLiked = ref
       .read(playerControllerProvider)
       .likedVideoIds
@@ -397,27 +420,49 @@ Future<void> showYtmTrackMenu(
               ? l10n.menuCancelDownload
               : l10n.menuDownload,
         ),
-      // 動画にはアルバムが無い（ID がある時だけ出す）
-      if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
+      if (isEpisode)
         YtmMenuSheetAction(
-          key: const Key('track_menu_go_album'),
-          value: _TrackMenuAction.goToAlbum,
-          icon: Icons.album_rounded,
-          label: l10n.menuGoToAlbum,
+          key: const Key('track_menu_save_for_later'),
+          value: _TrackMenuAction.toggleSavedForLater,
+          icon: savedForLater
+              ? Icons.check_circle_rounded
+              : Icons.add_circle_outline_rounded,
+          iconColor: savedForLater ? accent : null,
+          label: savedForLater
+              ? l10n.episodeRemoveFromLater
+              : l10n.episodeSaveForLater,
         ),
+      if (isEpisode && showGoToEpisode)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_go_episode'),
+          value: _TrackMenuAction.goToEpisode,
+          icon: Icons.podcasts_rounded,
+          label: l10n.episodeOpen,
+        ),
+      // 動画にはアルバムが無い（ID がある時だけ出す）      if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
+      YtmMenuSheetAction(
+        key: const Key('track_menu_go_album'),
+        value: _TrackMenuAction.goToAlbum,
+        icon: Icons.album_rounded,
+        label: l10n.menuGoToAlbum,
+      ),
       YtmMenuSheetAction(
         key: const Key('track_menu_go_artist'),
         value: _TrackMenuAction.goToArtist,
         icon: Icons.person_rounded,
         label: l10n.menuGoToArtist,
       ),
-      YtmMenuSheetAction(
-        key: const Key('track_menu_pin'),
-        value: _TrackMenuAction.toggleQuickPin,
-        icon: isQuickPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-        iconColor: isQuickPinned ? accent : null,
-        label: isQuickPinned ? l10n.menuUnpin : l10n.menuPinQuickAccess,
-      ),
+      // Episodes cannot be pinned; ones pinned by older versions can be removed.
+      if (!isEpisode || isQuickPinned)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_pin'),
+          value: _TrackMenuAction.toggleQuickPin,
+          icon: isQuickPinned
+              ? Icons.push_pin_rounded
+              : Icons.push_pin_outlined,
+          iconColor: isQuickPinned ? accent : null,
+          label: isQuickPinned ? l10n.menuUnpin : l10n.menuPinQuickAccess,
+        ),
       if (onRemoveFromPlaylist != null)
         YtmMenuSheetAction(
           key: const Key('track_menu_remove_from_playlist'),
@@ -467,6 +512,18 @@ Future<void> showYtmTrackMenu(
       );
     case _TrackMenuAction.goToArtist:
       unawaited(goToTrackArtist(context, ref, track));
+    case _TrackMenuAction.goToEpisode:
+      unawaited(showYtmEpisode(context, track));
+    case _TrackMenuAction.toggleSavedForLater:
+      unawaited(
+        setEpisodeSavedForLater(
+          context,
+          ref,
+          track,
+          saved: !savedForLater,
+          known: episode,
+        ),
+      );
     case _TrackMenuAction.goToAlbum:
       unawaited(goToTrackAlbum(context, ref, track));
     case _TrackMenuAction.addToPlaylist:

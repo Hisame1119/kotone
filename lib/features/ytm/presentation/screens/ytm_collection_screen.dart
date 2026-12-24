@@ -1627,6 +1627,8 @@ class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
                         final done = _added.contains(track.videoId);
                         return YtmTrackTile(
                           track: track,
+                          // Stays in this sheet.
+                          playEpisodesDirectly: true,
                           queueContext: _results,
                           trailingWidget: IconButton(
                             key: Key('add_song_result_$i'),

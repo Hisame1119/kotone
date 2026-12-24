@@ -697,6 +697,10 @@ class SavedEpisodesNotifier extends Notifier<Map<String, bool>> {
     return const {};
   }
 
+  /// Records a state reported by the server.
+  void markKnown(String videoId, {required bool saved}) =>
+      state = {...state, videoId: saved};
+
   /// Saves or removes an episode. Returns whether it worked, or null when a
   /// change for the same episode is still being sent.
   Future<bool?> setSaved(

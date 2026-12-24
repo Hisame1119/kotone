@@ -343,6 +343,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                         : YtmShelfLayout.carousel,
                     // 「動画」「トップソング」棚だけ単曲＋自動再生（#115）。
                     singleTrackQueue: ytmIsArtistSingleTrackShelf(shelf),
+                    playEpisodesDirectly: ytmIsArtistVideoShelf(shelf),
                   ),
                 if (page.description?.isNotEmpty ?? false)
                   Padding(
