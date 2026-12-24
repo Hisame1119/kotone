@@ -3752,24 +3752,32 @@ fn compact_integrated_body(
         excluded_rects.push(sh_hit);
         let sh_resp = interact_sheet_handle(ui, sheet_r, sh_hit);
 
+        // Tab row geometry, computed before the mini player so its button
+        // group can share the tab row's right edge; the tab row drawing
+        // further down reuses this same rect.
+        let tab_y = sheet_r.top() + handle_offset;
+        let tab_row = Rect::from_min_size(pos2(sheet_r.left() + 14.0, tab_y), vec2((sheet_r.width() - 28.0).max(160.0), 36.0));
+
         // Full-stage top mini player, one part for every tab (#30): the
         // 40x40 thumb the artwork morphs into, semibold 14 title + 12
         // artist, and fixed right slots [vote up][vote down][...][play].
         // Votes show only on the lyrics tab; their slot stays reserved
         // so the other buttons never shift. A horizontal swipe skips
         // tracks, a vertical drag drags the sheet, a click closes it.
+        // The row sits below the header, so it need not dodge the window
+        // buttons like `top_right_end` does; its right edge matches the
+        // tab row's close chevron instead (#178).
         let full_hdr_a = ((full_t - 0.45) / 0.55).clamp(0.0, 1.0) * content_fade;
         if full_hdr_a > 0.02 {
             let mini_r = Rect::from_min_max(
                 pos2(area.left() + 14.0, g.full_art_r.top() - 8.0),
-                pos2(top_right_end, g.full_art_r.bottom() + 8.0),
+                pos2(tab_row.right(), g.full_art_r.bottom() + 8.0),
             );
             let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("cmp-full-mini")).max_rect(mini_r));
             hui.multiply_opacity(full_hdr_a);
             let cy = mini_r.center().y;
             let end = mini_r.right();
-            let (opt_r, vote_rs) = compact_header_rects(end - 38.0, cy, has_votes);
-            let play_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(34.0));
+            let (opt_r, vote_rs, play_r) = compact_mini_player_rects(tab_row.right(), cy, has_votes);
             excluded_rects.push(opt_r);
             excluded_rects.push(play_r);
             if let Some((up_r, down_r)) = vote_rs {
@@ -3918,8 +3926,6 @@ fn compact_integrated_body(
 
         // Sheet top tab row (Kotone mobile exact order, icons only):
         // Left: [🎤 Lyrics] [≡ Up Next] [✨ Related]   ...   Right: [Expand/Collapse] [∨ Close]
-        let tab_y = sheet_r.top() + handle_offset;
-        let tab_row = Rect::from_min_size(pos2(sheet_r.left() + 14.0, tab_y), vec2((sheet_r.width() - 28.0).max(160.0), 36.0));
         let mut tx = tab_row.left();
         let left_tabs = [
             (NpTab::Lyrics, icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
@@ -4507,6 +4513,16 @@ fn compact_header_rects(end: f32, cy: f32, has_votes: bool) -> (Rect, Option<(Re
     } else {
         (slot0, None)
     }
+}
+
+/// The full-sheet mini player's right column, left to right
+/// `[up] -> [down] -> [...] -> [play]`, ending flush at `end` (the tab
+/// row's right edge, #178): the options rect, the vote rects and the
+/// play rect, in the slots the row has always occupied.
+fn compact_mini_player_rects(end: f32, cy: f32, has_votes: bool) -> (Rect, Option<(Rect, Rect)>, Rect) {
+    let (opt_r, vote_rs) = compact_header_rects(end - 38.0, cy, has_votes);
+    let play_r = Rect::from_center_size(pos2(end - 17.0, cy), Vec2::splat(34.0));
+    (opt_r, vote_rs, play_r)
 }
 
 /// Explicit lyrics ON/OFF, synced between the PC display's tab and the
@@ -7299,6 +7315,22 @@ mod tests {
         assert_eq!(opt.right(), 999.0);
         let (opt, votes) = super::compact_header_rects(1000.0, 32.0, false);
         assert!(votes.is_none() && opt.right() == 1000.0);
+    }
+
+    /// The full-sheet mini player's button group ends flush at the given
+    /// right edge (the tab row's, #178), left to right
+    /// [up] -> [down] -> [...] -> [play]. With votes present the slots
+    /// are fixed, so hiding the votes on non-lyrics tabs moves nothing.
+    #[test]
+    fn compact_mini_player_buttons_end_at_tab_row_right_edge() {
+        let (opt, votes, play) = super::compact_mini_player_rects(1000.0, 32.0, true);
+        let (up, down) = votes.unwrap();
+        assert!(up.right() <= down.left() && down.right() <= opt.left() && opt.right() <= play.left());
+        assert_eq!((up.left(), down.left(), opt.left(), play.left()), (856.0, 893.0, 929.0, 966.0));
+        assert_eq!(play.right(), 1000.0);
+        let (opt, votes, play) = super::compact_mini_player_rects(1000.0, 32.0, false);
+        assert!(votes.is_none() && opt.right() <= play.left());
+        assert_eq!(play.right(), 1000.0);
     }
 
     /// Explicit lyrics ON/OFF syncs both displays; OFF leaves another
