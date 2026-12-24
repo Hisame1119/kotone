@@ -439,13 +439,14 @@ Future<void> showYtmTrackMenu(
           icon: Icons.podcasts_rounded,
           label: l10n.episodeOpen,
         ),
-      // 動画にはアルバムが無い（ID がある時だけ出す）      if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
-      YtmMenuSheetAction(
-        key: const Key('track_menu_go_album'),
-        value: _TrackMenuAction.goToAlbum,
-        icon: Icons.album_rounded,
-        label: l10n.menuGoToAlbum,
-      ),
+      // 動画にはアルバムが無い（ID がある時だけ出す）
+      if (track.itemType != YtmItemType.video || track.albumBrowseId != null)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_go_album'),
+          value: _TrackMenuAction.goToAlbum,
+          icon: Icons.album_rounded,
+          label: l10n.menuGoToAlbum,
+        ),
       YtmMenuSheetAction(
         key: const Key('track_menu_go_artist'),
         value: _TrackMenuAction.goToArtist,

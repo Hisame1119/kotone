@@ -758,6 +758,7 @@ void main() {
       await b.pump(tester, const Scaffold(body: YtmTrackTile(track: _track)));
       await openMenu(tester, b, _track);
       expect(find.byKey(const Key('track_menu_pin')), findsNothing);
+      expect(find.byKey(const Key('track_menu_go_album')), findsNothing);
       expect(find.byKey(const Key('track_menu_add_to_queue')), findsOneWidget);
       await b.tapKey(tester, 'track_menu_save_for_later');
       // The state was unknown, so the episode was looked up first.
@@ -812,6 +813,7 @@ void main() {
       await b.pump(tester, const Scaffold(body: YtmTrackTile(track: song)));
       await openMenu(tester, b, song);
       expect(find.byKey(const Key('track_menu_pin')), findsOneWidget);
+      expect(find.byKey(const Key('track_menu_go_album')), findsOneWidget);
       expect(find.byKey(const Key('track_menu_go_episode')), findsNothing);
       expect(find.byKey(const Key('track_menu_save_for_later')), findsNothing);
     });
