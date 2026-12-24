@@ -236,6 +236,33 @@ class UpdateChecker {
     return notify ? effectiveLatest : null;
   }
 
+  /// Fetches the latest version for the user's selected update channel without
+  /// applying the "don't show again" filter. Used for manual update checks.
+  Future<LatestVersion?> fetchLatestForSelectedChannel() async {
+    var channel = await _channelStore.loadChannel();
+    LatestVersion? latest;
+    try {
+      if (channel == UpdateChannel.early) {
+        try {
+          latest = await _fetcher(channel);
+        } catch (error) {
+          if (!_isAuthFailure(error)) rethrow;
+          channel = UpdateChannel.standard;
+          latest = await _fetcher(channel);
+        }
+      } else {
+        latest = await _fetcher(channel);
+      }
+    } catch (_) {
+      return null;
+    }
+    if (latest == null) return null;
+    if (channel == UpdateChannel.standard) {
+      await _cacheStableBuildNumber(latest.buildNumber);
+    }
+    return latest.copyWith(channel: channel);
+  }
+
   /// 「このバージョンでは二度と表示しない」を選んだビルド番号を記憶する。
   ///
   /// [channel] は通知を取得した受け取り方。認証失敗で通常へ戻した

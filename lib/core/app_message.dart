@@ -89,6 +89,23 @@ enum AppMessageKind {
   settingsBackupIconSwitchRolledBack,
   appIconChangeFailed,
   appIconChangeFailedDetail,
+  tvLoginInvalidAddress,
+  tvLoginInvalidPin,
+  tvLoginWrongPin,
+  tvLoginTooManyAttempts,
+  tvLoginSessionExpired,
+  tvLoginVerificationFailed,
+  tvLoginNetworkFailed,
+  tvLoginNotSignedIn,
+  tvLoginInvalidCredentials,
+  tvLoginServerStartFailed,
+  tvUpdateMetadataUnavailable,
+  tvUpdateNoNewerVersion,
+  tvUpdatePermissionRequired,
+  tvUpdateStorageUnavailable,
+  tvUpdateDownloadFailed,
+  tvUpdateVerificationFailed,
+  tvUpdateInstallFailed,
 }
 
 /// UI 層で解決する表示メッセージ（種別＋差し込み値）。

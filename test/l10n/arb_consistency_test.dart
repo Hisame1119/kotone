@@ -28,6 +28,7 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'tr:podcastFallbackTitle': 'Podcast is the usual word in this language',
   'vi:podcastFallbackTitle': 'Podcast is the usual word in this language',
   'fr:stationTitle': 'フランス語でもステーションは Stations（英語と同綴り）',
+  'fr:tvStationsSubtitle': 'フランス語でも {count} stations は英語と同綴り',
   'ja:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',
   'ja:settingsSmartLastRefreshedOn': 'プレースホルダ {date} のみで訳す文字列がない',
   'ko:errorServerMessage': 'プレースホルダ {detail} のみで訳す文字列がない',

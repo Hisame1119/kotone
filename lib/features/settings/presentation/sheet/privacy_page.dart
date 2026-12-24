@@ -31,6 +31,7 @@ class PrivacySettingsPage extends StatelessWidget {
       (l10n.privacyUnisonTitle, l10n.privacyUnisonBody),
       (l10n.privacyTranslationTitle, l10n.privacyTranslationBody),
       (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
+      (l10n.privacyTvLoginTitle, l10n.privacyTvLoginBody),
       if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),
       (l10n.privacyStorageTitle, l10n.privacyStorageBody),

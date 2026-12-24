@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform/tv_platform.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/video_surface_provider.dart';
 import 'app_layout.dart';
@@ -129,6 +130,8 @@ class _OrientationPolicyHostState extends ConsumerState<OrientationPolicyHost>
     bool force = false,
     bool? fullscreenVideoOverride,
   }) {
+    // TV devices run natively in landscape and must never be locked to portrait.
+    if (ref.read(isTvModeProvider)) return;
     final bool fullscreenVideo =
         fullscreenVideoOverride ?? ref.read(videoFullscreenActiveProvider);
     final view = View.of(context);
