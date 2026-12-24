@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -6,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
@@ -33,6 +36,25 @@ class _FakeAppIconService implements AppIconService {
     }
     currentIconName = iconName;
   }
+}
+
+double _relativeLuminance(int r, int g, int b) {
+  double lin(int c) {
+    final s = c / 255.0;
+    return s <= 0.03928
+        ? s / 12.92
+        : math.pow((s + 0.055) / 1.055, 2.4).toDouble();
+  }
+
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+double _contrastRatioRgb((int, int, int) a, (int, int, int) b) {
+  final la = _relativeLuminance(a.$1, a.$2, a.$3);
+  final lb = _relativeLuminance(b.$1, b.$2, b.$3);
+  final hi = math.max(la, lb);
+  final lo = math.min(la, lb);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 void main() {
@@ -84,6 +106,10 @@ void main() {
       expect(
         pureIosSakura.inAppAssetPath,
         'assets/icons/in_app/ytm_ios_sakura.png',
+      );
+      expect(
+        pureIosSakura.inAppWhiteAssetPath,
+        'assets/icons/in_app_white/ytm_ios_sakura.png',
       );
       expect(
         AppIconVariant.fromNativeName('kotone_ytm_ios_sakura'),
@@ -146,7 +172,6 @@ void main() {
     test(
       'マイグレーション: 旧デフォルト未保存は Candy+Sunset、旧 kotone_ytm_sunset は新デフォルトへ解決される',
       () async {
-        // 未設定端末（旧デフォルト利用中）→ 新デフォルト Candy + Sunset
         final defaultService = _FakeAppIconService(currentIconName: null);
         final c1 = ProviderContainer(
           overrides: [appIconServiceProvider.overrideWithValue(defaultService)],
@@ -159,7 +184,6 @@ void main() {
           AppIconVariant.defaultVariant,
         );
 
-        // 旧版で kotone_ytm_sunset を選択していた端末 → 新デフォルトとして扱う
         final legacySunsetService = _FakeAppIconService(
           currentIconName: 'kotone_ytm_sunset',
         );
@@ -205,10 +229,11 @@ void main() {
   });
 
   group('Native & Asset Parity', () {
-    test('Dart 非デフォルト 71 種と iOS / Android Manifest / MainActivity / Flutter アセットが完全一致する', () {
+    test('Dart 72 種と iOS 26 .icon バンドル・pbxproj・Android Manifest・MainActivity・Flutter アセットが完全一致する', () {
       final nonDefault = AppIconVariant.all.where((v) => !v.isDefault).toList();
       expect(nonDefault.length, 71);
       final expectedNonDefaultIds = nonDefault.map((v) => v.id).toSet();
+      final expectedAllIds = AppIconVariant.all.map((v) => v.id).toSet();
 
       // 1. MainActivity.kt の ALTERNATE_ICON_ALIASES（非デフォルト 71 種、デフォルト重複禁止）
       final ktText = File(
@@ -246,119 +271,202 @@ void main() {
       };
       expect(manifestAliases, equals({...ktAliases, '.IconAlias_ytm_sunset'}));
 
-      // 3. iOS AppIcon + 非デフォルト 71 種 + 互換 1 種（kotone_ytm_sunset）
-      const iosAssetsDir = 'ios/Runner/Assets.xcassets';
-      final requiredIosSets = <String>[
-        'AppIcon.appiconset',
-        'kotone_ytm_sunset.appiconset',
-        for (final v in nonDefault) '${v.id}.appiconset',
-      ];
-      for (final setName in requiredIosSets) {
-        for (final fileName in [
-          'Contents.json',
-          'icon.png',
-          'icon_dark.png',
-          'icon_tinted.png',
-        ]) {
-          expect(
-            File('$iosAssetsDir/$setName/$fileName').existsSync(),
-            isTrue,
-            reason: 'Missing iOS icon asset: $iosAssetsDir/$setName/$fileName',
-          );
-        }
+      // 3. iOS 26 .icon バンドル 73 種（AppIcon.icon + 全 72 種 kotone_*.icon）と pbxproj 同期
+      const iosIconsDir = 'ios/Runner/Icons';
+      final requiredBundles = <String>['AppIcon', ...expectedAllIds];
+      for (final name in requiredBundles) {
+        expect(
+          File('$iosIconsDir/$name.icon/icon.json').existsSync(),
+          isTrue,
+          reason:
+              'Missing iOS .icon manifest: $iosIconsDir/$name.icon/icon.json',
+        );
+        final assetsDir = Directory('$iosIconsDir/$name.icon/Assets');
+        expect(
+          assetsDir.existsSync() &&
+              assetsDir.listSync().whereType<File>().isNotEmpty,
+          isTrue,
+          reason: 'Missing iOS .icon Assets: $iosIconsDir/$name.icon/Assets',
+        );
+      }
+      // Assets.xcassets に重複 .appiconset が残っていないこと
+      final legacySets = Directory('ios/Runner/Assets.xcassets')
+          .listSync()
+          .whereType<Directory>()
+          .where((d) => d.path.endsWith('.appiconset'))
+          .toList();
+      expect(
+        legacySets,
+        isEmpty,
+        reason: 'Duplicate .appiconset folders conflict with .icon bundles in Xcode 26',
+      );
+
+      // project.pbxproj の 3 構成すべてに ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES 72 件が登録されていること
+      final pbxText = File('ios/Runner.xcodeproj/project.pbxproj')
+          .readAsStringSync();
+      final altBlocks = RegExp(
+        r'ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = \(([^)]*)\);',
+      ).allMatches(pbxText).toList();
+      expect(
+        altBlocks.length,
+        3,
+        reason: 'All 3 Runner build configs (Debug/Release/Profile) must list alternate icons',
+      );
+      for (final match in altBlocks) {
+        final listed = RegExp(r'kotone_[a-z0-9_]+')
+            .allMatches(match.group(1)!)
+            .map((m) => m.group(0)!)
+            .toSet();
+        expect(listed, equals(expectedAllIds));
       }
 
-      // 4. Android Adaptive Icon day/night XML & Flutter assets
+      // 4. Android Adaptive Icon day/night XML（本家準拠の白/暗背景維持）& Flutter assets
       const androidRes = 'android/app/src/main/res';
+      expect(
+        File('$androidRes/drawable/ic_launcher_bg_light.xml')
+            .readAsStringSync(),
+        contains('#FFFFFF'),
+      );
+      expect(
+        File('$androidRes/drawable/ic_launcher_bg_dark.xml').readAsStringSync(),
+        contains('#141418'),
+      );
       for (final dir in ['mipmap-anydpi-v26', 'mipmap-night-anydpi-v26']) {
-        expect(
-          File('$androidRes/$dir/ic_launcher.xml').existsSync(),
-          isTrue,
-          reason: 'Missing $dir/ic_launcher.xml',
-        );
+        final expectedBg = dir == 'mipmap-anydpi-v26'
+            ? '@drawable/ic_launcher_bg_light'
+            : '@drawable/ic_launcher_bg_dark';
+        final defXml = File('$androidRes/$dir/ic_launcher.xml')
+            .readAsStringSync();
+        expect(defXml, contains(expectedBg));
         expect(
           File('$androidRes/$dir/ic_launcher_round.xml').existsSync(),
           isTrue,
-          reason: 'Missing $dir/ic_launcher_round.xml',
         );
         for (final v in nonDefault) {
           final slug = '${v.style.assetKey}_${v.color.name}';
-          expect(
-            File('$androidRes/$dir/ic_launcher_$slug.xml').existsSync(),
-            isTrue,
-            reason: 'Missing $dir/ic_launcher_$slug.xml',
-          );
+          final xml = File('$androidRes/$dir/ic_launcher_$slug.xml')
+              .readAsStringSync();
+          if (v.isDiscStyle) {
+            expect(xml, contains(expectedBg));
+            if (dir == 'mipmap-night-anydpi-v26' &&
+                v.color == AppIconColor.mono) {
+              expect(xml, contains('ic_launcher_${slug}_dark_foreground'));
+            } else {
+              expect(xml, contains('ic_launcher_${slug}_foreground'));
+            }
+          }
         }
       }
       expect(File('assets/branding/app_icon.png').existsSync(), isTrue);
+      expect(File('assets/branding/app_icon_white.png').existsSync(), isTrue);
       for (final v in AppIconVariant.all) {
         expect(File(v.previewAssetPath).existsSync(), isTrue);
         expect(File(v.inAppAssetPath).existsSync(), isTrue);
+        expect(File(v.inAppWhiteAssetPath).existsSync(), isTrue);
       }
     });
 
-    test(
-      'iOS Clear/Tinted（Candy・純粋 iOS 風・Android 風）が白ディスク＋黒抜きリング＆三角の極性である',
-      () async {
-        final targets = [
-          'ios/Runner/Assets.xcassets/AppIcon.appiconset/icon_tinted.png',
-          'ios/Runner/Assets.xcassets/kotone_ytm_ios_sunset.appiconset/icon_tinted.png',
-          'ios/Runner/Assets.xcassets/kotone_ytm_flat_sunset.appiconset/icon_tinted.png',
-        ];
+    test('Android ディスク系非 mono 前景は内側型抜き、mono ダーク前景は白内抜きでコントラスト >= 4.5:1', () async {
+      Future<({int width, Uint8List rgba})> load(String path) async {
+        final bytes = await File(path).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final data = await frame.image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        final w = frame.image.width;
+        final out = Uint8List.fromList(data!.buffer.asUint8List());
+        frame.image.dispose();
+        codec.dispose();
+        return (width: w, rgba: out);
+      }
 
-        for (final path in targets) {
-          final bytes = await File(path).readAsBytes();
-          final codec = await ui.instantiateImageCodec(bytes);
-          final frame = await codec.getNextFrame();
-          final data = await frame.image.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          );
-          final width = frame.image.width;
-          int lumaAt(int x, int y) => data!.getUint8((y * width + x) * 4);
+      // Non-mono cutout foregrounds (ytm default, ytm_ios sunset, ytm_flat sunset)
+      for (final path in [
+        'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png',
+        'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_ytm_ios_sunset_foreground.png',
+        'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_ytm_flat_sunset_foreground.png',
+      ]) {
+        final img = await load(path);
+        final c = img.width ~/ 2;
+        // Center of play triangle must be transparent alpha == 0
+        expect(
+          img.rgba[(c * img.width + c) * 4 + 3],
+          0,
+          reason: '$path center must be cutout transparent',
+        );
+      }
 
-          // 四隅の背景は黒（< 15）
-          expect(lumaAt(10, 10), lessThan(15), reason: '$path corner');
-          // ディスク外周部（r=312）は高輝度白（> 200）
-          expect(lumaAt(512, 200), greaterThan(200), reason: '$path disc top');
-          expect(
-            lumaAt(512, 824),
-            greaterThan(200),
-            reason: '$path disc bottom',
-          );
-          // 内円リング抜き部は黒（< 30）
-          var ringMin = 255;
-          for (var r = 190; r <= 250; r++) {
-            final l = lumaAt(512, 512 - r);
-            if (l < ringMin) ringMin = l;
-          }
-          expect(ringMin, lessThan(30), reason: '$path inner ring cutout');
-          // 中央の再生三角抜き部は黒（< 30）
-          expect(lumaAt(512, 512), lessThan(30), reason: '$path play triangle');
-
-          frame.image.dispose();
-          codec.dispose();
-        }
-      },
-    );
+      // Mono dark foregrounds: white inner (alpha==255, luma>240) with >= 4.5:1 contrast vs disc
+      for (final slug in ['ytm_mono', 'ytm_ios_mono', 'ytm_flat_mono']) {
+        final path =
+            'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_${slug}_dark_foreground.png';
+        final img = await load(path);
+        final c = img.width ~/ 2;
+        final ci = (c * img.width + c) * 4;
+        final innerRgb = (img.rgba[ci], img.rgba[ci + 1], img.rgba[ci + 2]);
+        expect(img.rgba[ci + 3], 255, reason: '$path center must be opaque');
+        expect(
+          (0.299 * innerRgb.$1 + 0.587 * innerRgb.$2 + 0.114 * innerRgb.$3)
+              .round(),
+          greaterThan(240),
+          reason: '$path center must be white',
+        );
+        // Disc body sample at top band (offset ~84px above center inside 208..224px disc)
+        final dy = c - 80;
+        final di = (dy * img.width + c) * 4;
+        final discRgb = (img.rgba[di], img.rgba[di + 1], img.rgba[di + 2]);
+        expect(img.rgba[di + 3], 255, reason: '$path disc body opaque');
+        expect(
+          _contrastRatioRgb(innerRgb, discRgb),
+          greaterThanOrEqualTo(4.5),
+          reason: '$path white inner vs dark mono disc must be >= 4.5:1',
+        );
+      }
+    });
   });
 
   group('AppIconSettingsPage UI', () {
-    testWidgets('全 6 デザイン × 12 色の選択とデフォルト復帰が動作する', (tester) async {
+    testWidgets('全 6 デザイン × 12 色の選択とデフォルト復帰・ダーク時 mono 白内抜きが動作する', (
+      tester,
+    ) async {
       final fake = _FakeAppIconService();
       await tester.pumpWidget(
         ProviderScope(
           overrides: [appIconServiceProvider.overrideWithValue(fake)],
-          child: const MaterialApp(home: Scaffold(body: AppIconSettingsPage())),
+          child: MaterialApp(
+            theme: buildYtmDarkTheme(accent: AppAccentColorOption.sunset),
+            home: const Scaffold(body: AppIconSettingsPage()),
+          ),
         ),
       );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('settings_app_icon_page')), findsOneWidget);
-      // 先頭に Candy (ytm) + Sunset が並ぶ
-      expect(
-        find.byKey(const Key('app_icon_option_kotone_ytm_sunset')),
-        findsOneWidget,
+      // 先頭に Candy (ytm) + Sunset が並び、透過 previews を参照する
+      final sunsetTile = find.byKey(
+        const Key('app_icon_option_kotone_ytm_sunset'),
       );
+      expect(sunsetTile, findsOneWidget);
+      final sunsetImg = tester.widget<Image>(
+        find.descendant(of: sunsetTile, matching: find.byType(Image)).first,
+      );
+      expect(
+        (sunsetImg.image as AssetImage).assetName,
+        'assets/icons/previews/ytm_sunset.png',
+      );
+
+      // ダークテーマ時のディスク系 mono は白内抜き版を参照する
+      final monoTile = find.byKey(const Key('app_icon_option_kotone_ytm_mono'));
+      expect(monoTile, findsOneWidget);
+      final monoImg = tester.widget<Image>(
+        find.descendant(of: monoTile, matching: find.byType(Image)).first,
+      );
+      expect(
+        (monoImg.image as AssetImage).assetName,
+        'assets/icons/in_app_white/ytm_mono.png',
+      );
+
       // 純粋 iOS 風 + 新色も選択できる
       final pureIosSakura = find.byKey(
         const Key('app_icon_option_kotone_ytm_ios_sakura'),

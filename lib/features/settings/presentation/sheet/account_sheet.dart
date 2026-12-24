@@ -1615,7 +1615,7 @@ class _AppIconOptionTile extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(13),
                       child: Image.asset(
-                        variant.previewAssetPath,
+                        variant.resolvePreviewAssetPath(isDark: surface.isDark),
                         width: 56,
                         height: 56,
                         fit: BoxFit.cover,

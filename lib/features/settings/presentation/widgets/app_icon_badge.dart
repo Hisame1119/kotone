@@ -5,8 +5,9 @@ import '../../../../app/app_theme.dart';
 import '../providers/app_icon_provider.dart';
 
 /// 選択中のアプリアイコンをアプリ内（ホームタイトル横・設定・About 等）に
-/// 連動表示する共通バッジウィジェット。背景を透過にしたアプリ内表示用
-/// アセットを使う（ランチャー用・選択プレビューは背景つきのまま）。
+/// 連動表示する共通バッジウィジェット。基本は背景透過・内側型抜きアセットを使い、
+/// 白シンボルが必要な場面（[preferWhiteInner] またはダーク時のディスク系 mono）では
+/// 外側透過・内側白塗り版へ切り替える。
 class AppIconBadge extends ConsumerWidget {
   const AppIconBadge({
     super.key,
@@ -15,6 +16,7 @@ class AppIconBadge extends ConsumerWidget {
     this.semanticLabel = 'Kotone',
     this.variantOverride,
     this.assetPathOverride,
+    this.preferWhiteInner = false,
   });
 
   final double size;
@@ -27,15 +29,30 @@ class AppIconBadge extends ConsumerWidget {
   /// テスト用: 欠損アセット時のフォールバック検証に使う上書きパス。
   final String? assetPathOverride;
 
+  /// 内側白塗り版（`assets/icons/in_app_white/`）を優先して表示するかどうか。
+  final bool preferWhiteInner;
+
   static String get fallbackAssetPath =>
       AppIconVariant.defaultVariant.inAppAssetPath;
+
+  static String get fallbackWhiteAssetPath =>
+      AppIconVariant.defaultVariant.inAppWhiteAssetPath;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppIconVariant variant =
         variantOverride ??
         ref.watch(appIconProvider.select((s) => s.currentVariant));
-    final assetPath = assetPathOverride ?? variant.inAppAssetPath;
+    final isDark = context.kotoneTheme.isDark;
+    final assetPath =
+        assetPathOverride ??
+        variant.resolveInAppAssetPath(
+          isDark: isDark,
+          preferWhiteInner: preferWhiteInner,
+        );
+    final effectiveFallback = preferWhiteInner
+        ? fallbackWhiteAssetPath
+        : fallbackAssetPath;
 
     return Image.asset(
       assetPath,
@@ -44,11 +61,11 @@ class AppIconBadge extends ConsumerWidget {
       fit: BoxFit.cover,
       semanticLabel: semanticLabel,
       errorBuilder: (context, error, stackTrace) {
-        if (assetPath == fallbackAssetPath) {
+        if (assetPath == effectiveFallback) {
           return _fallbackGlyph(context);
         }
         return Image.asset(
-          fallbackAssetPath,
+          effectiveFallback,
           width: size,
           height: size,
           fit: BoxFit.cover,

@@ -1,0 +1,55 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.03529,0.12941,0.14118,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.03922,0.03922,0.06275,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Ambient Background",
+      "layers": [
+        {
+          "name": "ambient",
+          "image-name": "background.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.0
+      },
+      "specular": false
+    },
+    {
+      "name": "K Sweep Mark",
+      "layers": [
+        {
+          "name": "k-mark",
+          "image-name": "k_mark.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.4
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

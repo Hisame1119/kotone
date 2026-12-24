@@ -17,6 +17,81 @@
 		A1C0105A2EFB000000000002 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A1C0105A2EFB000000000001 /* InfoPlist.xcstrings */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		/* Begin Kotone Icons BF */
+		DD8D07C62D9E11D2E9140480 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 07D3BA34A44C0807F2B5287F /* AppIcon.icon */; };
+		0266C9D8456449AFE46EF503 /* kotone_a_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = 959C382FE8AF706EC0741E4F /* kotone_a_amber.icon */; };
+		8BA6B3F374FA6573CC6E1718 /* kotone_a_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = 5A1333F99B8FE2A968AC336F /* kotone_a_emerald.icon */; };
+		0C38A1A6E82304D81AEBA63D /* kotone_a_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = 85EFBDAF4630E3530373CAD4 /* kotone_a_indigo.icon */; };
+		BE8390ADCBAA566B899CCA0B /* kotone_a_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1C59D17421DF5956BE1A2346 /* kotone_a_lime.icon */; };
+		F8B01D25D1D73EC593F650F6 /* kotone_a_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = DBF5101C46C1F46E70072A17 /* kotone_a_magenta.icon */; };
+		3DE58F3BFDD3C3172AD84C0D /* kotone_a_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = 778D63BD8AC9E8BAB637FC81 /* kotone_a_mint.icon */; };
+		A44BDB166031B5237BC917D7 /* kotone_a_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = EBCA0D9B1525A71FB381434C /* kotone_a_mono.icon */; };
+		D1D5FA1271F79B241F3D4BD6 /* kotone_a_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = AD2F82E3DF107BEDB9713BD3 /* kotone_a_ocean.icon */; };
+		5D64E4CCA4BD5B9762FEA8EC /* kotone_a_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7C63B732A7C282863991CAB4 /* kotone_a_rose.icon */; };
+		1DEC8931B200C321155A5C5D /* kotone_a_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = C5044EFBCBD7B491FE863BFF /* kotone_a_sakura.icon */; };
+		BA8D3B9063C15B8ECCB42187 /* kotone_a_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = 46F5860D0EB454FBA80EB459 /* kotone_a_sunset.icon */; };
+		80FE22847BE54347DE81D1B1 /* kotone_a_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = DD6667CFDA4F61FD62650A42 /* kotone_a_violet.icon */; };
+		72FFE142F74F9931C168A1D9 /* kotone_current_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = E280A978B448EA24CBAD5556 /* kotone_current_amber.icon */; };
+		6A349DE10A51A7FB332A10C5 /* kotone_current_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = FCF5BFE43AAE4152493D6FB4 /* kotone_current_emerald.icon */; };
+		FFDF8BCA91790035B0063D23 /* kotone_current_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = A6399912E9B63704681F31E3 /* kotone_current_indigo.icon */; };
+		4279EF7823AD3D90B9A2AE05 /* kotone_current_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = D44BDF1EC156A5F6F8BFA9FD /* kotone_current_lime.icon */; };
+		5377A5C20D55F9801EC0AD6B /* kotone_current_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = B889545736A759CC4177532C /* kotone_current_magenta.icon */; };
+		C72171EBE3DED9CE7F015F43 /* kotone_current_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = 54D685F1BE169415FB1189FE /* kotone_current_mint.icon */; };
+		D963CACE06742A53D09E6FA5 /* kotone_current_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = DC9DEB16F9C6A1EDE1814EE9 /* kotone_current_mono.icon */; };
+		7A558A01981B53C95505130C /* kotone_current_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = 793D27DB66BED3555CEC00E4 /* kotone_current_ocean.icon */; };
+		CB93D8AE3683BC412ADFB520 /* kotone_current_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = E78B8E70CFB707E775DC18D2 /* kotone_current_rose.icon */; };
+		59FF199EFA3DCBB3EE8CC44C /* kotone_current_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = 89A3F26C03D92060C78208F9 /* kotone_current_sakura.icon */; };
+		120853EFA6C251B00A99DE01 /* kotone_current_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = 88E287CF72122CF8957F5BA8 /* kotone_current_sunset.icon */; };
+		DB143423C9D51FC7AB54B1A6 /* kotone_current_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = AE3F001F93CB9A653DE03E26 /* kotone_current_violet.icon */; };
+		7B076B965A41F1222E0E4C3C /* kotone_k3_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = E13BE61BA20B523E2AFEF9EF /* kotone_k3_amber.icon */; };
+		97B087D31B169D5566D85BF5 /* kotone_k3_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = 65EA39DFC9701DCFE7F1C39A /* kotone_k3_emerald.icon */; };
+		DC674B245E9EA024C1307018 /* kotone_k3_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = 39F9AB8C8974F61864993109 /* kotone_k3_indigo.icon */; };
+		9DBCA21B6482E592DB45862D /* kotone_k3_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = CC022763B179B7190462C032 /* kotone_k3_lime.icon */; };
+		2BD39BB4C40D60BC85B174C2 /* kotone_k3_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = 054935E0C1131FD2B2B5FB7E /* kotone_k3_magenta.icon */; };
+		B8A84C8A074CCD1205872C01 /* kotone_k3_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = A16C356F94DC00A18BBC75E9 /* kotone_k3_mint.icon */; };
+		5BA6D6967BDB2534D87C6F0A /* kotone_k3_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3F8413ECEFAB6C6799165A48 /* kotone_k3_mono.icon */; };
+		202A5C8E1865824F78EA6841 /* kotone_k3_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = CF2B5828F18D4481D2008A07 /* kotone_k3_ocean.icon */; };
+		AB5A0DFE0DC95668A08EA712 /* kotone_k3_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = 5F04D2CF1CB10A70EA99FF49 /* kotone_k3_rose.icon */; };
+		38C8EF43B741144C1B30C9B7 /* kotone_k3_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = A76640DD566AD4416C0F29BB /* kotone_k3_sakura.icon */; };
+		AB16C3DA380866BFEE06DC2D /* kotone_k3_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = B07ADC7118C7382BEEFF75F6 /* kotone_k3_sunset.icon */; };
+		E8F1784C100C9DCB0EC2D5B4 /* kotone_k3_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = 92EDF3C5418374CE73D87C6C /* kotone_k3_violet.icon */; };
+		4441BF7CEC75BAB7039665EA /* kotone_ytm_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = B836BA8C3F73EFEF60D96710 /* kotone_ytm_amber.icon */; };
+		1B039B1543D2573894C48B50 /* kotone_ytm_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = 5D13F0F46E02635FA1B29619 /* kotone_ytm_emerald.icon */; };
+		6D628D21C724FE2D535CAE3A /* kotone_ytm_flat_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = E05B86E9EFC9D9BB43F8D8EC /* kotone_ytm_flat_amber.icon */; };
+		CD0B60EA61697E9C5DA23A82 /* kotone_ytm_flat_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = 71EC94A6C9B6FCB43E20A834 /* kotone_ytm_flat_emerald.icon */; };
+		748E1E1A95A84254B7D3934F /* kotone_ytm_flat_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = 934E60CF11CBE1BF9C699B93 /* kotone_ytm_flat_indigo.icon */; };
+		9991D17E2556204EBA9403E8 /* kotone_ytm_flat_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = A5BD8D6C97A074CB57CAC710 /* kotone_ytm_flat_lime.icon */; };
+		D5C3CBACD638C1078D0BCE13 /* kotone_ytm_flat_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = CD1B643D769E96BF67A76682 /* kotone_ytm_flat_magenta.icon */; };
+		0BFF34084B80DA01C362E42D /* kotone_ytm_flat_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = B031BA3025ADB271C6B555AC /* kotone_ytm_flat_mint.icon */; };
+		66D6EF201ED002041822E9D8 /* kotone_ytm_flat_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = 622E215D950E02DFD4275811 /* kotone_ytm_flat_mono.icon */; };
+		3B7E40D29C504CA5B99849BF /* kotone_ytm_flat_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = 16369335EB6FDB849C9C599A /* kotone_ytm_flat_ocean.icon */; };
+		41E7F9C59D733F7FA4052982 /* kotone_ytm_flat_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = CF7C7D66E997FC2CE9201EFE /* kotone_ytm_flat_rose.icon */; };
+		90290684FFB82A2EAB86FA00 /* kotone_ytm_flat_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = 37636CDD84077EAC62EA0404 /* kotone_ytm_flat_sakura.icon */; };
+		CD53E8B5199C989C12CD4012 /* kotone_ytm_flat_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = 44E11E9A8A8D24531ED7671A /* kotone_ytm_flat_sunset.icon */; };
+		B33972AFC560DCC768E428B9 /* kotone_ytm_flat_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = 12BA64C69570EE7A463F85F4 /* kotone_ytm_flat_violet.icon */; };
+		FA5E6DB07F25F951607129FB /* kotone_ytm_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = 19909A0DA56742BFE2DA66D0 /* kotone_ytm_indigo.icon */; };
+		45248EF7A77B3CB0397E1C48 /* kotone_ytm_ios_amber.icon in Resources */ = {isa = PBXBuildFile; fileRef = 801D23BF4D398578B2851283 /* kotone_ytm_ios_amber.icon */; };
+		1D84564F502D6C8390D46809 /* kotone_ytm_ios_emerald.icon in Resources */ = {isa = PBXBuildFile; fileRef = 2302A77700728E56E7F35411 /* kotone_ytm_ios_emerald.icon */; };
+		294B4C451CC895BA4F84B8AD /* kotone_ytm_ios_indigo.icon in Resources */ = {isa = PBXBuildFile; fileRef = A25608F2B576A0E8F42DA6A7 /* kotone_ytm_ios_indigo.icon */; };
+		09DFF14F2E36B7034BE0B2EB /* kotone_ytm_ios_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = 948FB1C8C3EF274CCC161C15 /* kotone_ytm_ios_lime.icon */; };
+		E7D7B6600BD98B362EB484FF /* kotone_ytm_ios_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = 055FEFF717A28A6A013BDDA9 /* kotone_ytm_ios_magenta.icon */; };
+		D15BB5865424C413AD725AEE /* kotone_ytm_ios_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8C56D6D1C5D3065C15E5DBAD /* kotone_ytm_ios_mint.icon */; };
+		80B02C601F4E97A487701E26 /* kotone_ytm_ios_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = 844676399A3992C9BC2F8478 /* kotone_ytm_ios_mono.icon */; };
+		1714CC595DA05E3E1072260A /* kotone_ytm_ios_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4B76368696903302D94838D5 /* kotone_ytm_ios_ocean.icon */; };
+		FD5867D4B8E1F1073DF8A40A /* kotone_ytm_ios_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = 6A78F947C32D11796C3280DB /* kotone_ytm_ios_rose.icon */; };
+		C7C6351761F4A4EE4310422B /* kotone_ytm_ios_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = 27B8C5672085434E7A6F7D66 /* kotone_ytm_ios_sakura.icon */; };
+		EB2FF4A7415B71AF531977C5 /* kotone_ytm_ios_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8A80664535F4A8BE70C2B767 /* kotone_ytm_ios_sunset.icon */; };
+		7C65CA8B904976C2F934BE64 /* kotone_ytm_ios_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8150337226616A0D6594DD09 /* kotone_ytm_ios_violet.icon */; };
+		53A6F8E015CB86C2EFC62EB9 /* kotone_ytm_lime.icon in Resources */ = {isa = PBXBuildFile; fileRef = 982A063CB1072CC0E066AF7C /* kotone_ytm_lime.icon */; };
+		8FE63D1584932349932155E9 /* kotone_ytm_magenta.icon in Resources */ = {isa = PBXBuildFile; fileRef = 15A2CEE2D70E090A0DF3ABFB /* kotone_ytm_magenta.icon */; };
+		3B4114E85181CF892D13510C /* kotone_ytm_mint.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9DCF30543A385AEF684F73E2 /* kotone_ytm_mint.icon */; };
+		27534FEA926ED8E214730699 /* kotone_ytm_mono.icon in Resources */ = {isa = PBXBuildFile; fileRef = DBA339040444C95B4DC7E8EF /* kotone_ytm_mono.icon */; };
+		32CE364E2D3893259C172A68 /* kotone_ytm_ocean.icon in Resources */ = {isa = PBXBuildFile; fileRef = E8BF7666A1C0B6D200AA35A0 /* kotone_ytm_ocean.icon */; };
+		9484B4903B2F86A18A14BDB6 /* kotone_ytm_rose.icon in Resources */ = {isa = PBXBuildFile; fileRef = 1EBD795BE5AC893268CA7D76 /* kotone_ytm_rose.icon */; };
+		B20B6F0CBADBC96BED04FD62 /* kotone_ytm_sakura.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9F8C04B32C2E7123A286950A /* kotone_ytm_sakura.icon */; };
+		49F05ED5BD5325667A24A56A /* kotone_ytm_sunset.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4CA29960A1FC84B026B28721 /* kotone_ytm_sunset.icon */; };
+		B432CA0775090A16A2BF4BB9 /* kotone_ytm_violet.icon in Resources */ = {isa = PBXBuildFile; fileRef = B5F35D9E48FED68B55CEF3F5 /* kotone_ytm_violet.icon */; };
+		/* End Kotone Icons BF */
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +136,81 @@
 		97C146FD1CF9000F007C117D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		/* Begin Kotone Icons FR */
+		07D3BA34A44C0807F2B5287F /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AppIcon.icon; sourceTree = "<group>"; };
+		959C382FE8AF706EC0741E4F /* kotone_a_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_amber.icon; sourceTree = "<group>"; };
+		5A1333F99B8FE2A968AC336F /* kotone_a_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_emerald.icon; sourceTree = "<group>"; };
+		85EFBDAF4630E3530373CAD4 /* kotone_a_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_indigo.icon; sourceTree = "<group>"; };
+		1C59D17421DF5956BE1A2346 /* kotone_a_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_lime.icon; sourceTree = "<group>"; };
+		DBF5101C46C1F46E70072A17 /* kotone_a_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_magenta.icon; sourceTree = "<group>"; };
+		778D63BD8AC9E8BAB637FC81 /* kotone_a_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_mint.icon; sourceTree = "<group>"; };
+		EBCA0D9B1525A71FB381434C /* kotone_a_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_mono.icon; sourceTree = "<group>"; };
+		AD2F82E3DF107BEDB9713BD3 /* kotone_a_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_ocean.icon; sourceTree = "<group>"; };
+		7C63B732A7C282863991CAB4 /* kotone_a_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_rose.icon; sourceTree = "<group>"; };
+		C5044EFBCBD7B491FE863BFF /* kotone_a_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_sakura.icon; sourceTree = "<group>"; };
+		46F5860D0EB454FBA80EB459 /* kotone_a_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_sunset.icon; sourceTree = "<group>"; };
+		DD6667CFDA4F61FD62650A42 /* kotone_a_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_a_violet.icon; sourceTree = "<group>"; };
+		E280A978B448EA24CBAD5556 /* kotone_current_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_amber.icon; sourceTree = "<group>"; };
+		FCF5BFE43AAE4152493D6FB4 /* kotone_current_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_emerald.icon; sourceTree = "<group>"; };
+		A6399912E9B63704681F31E3 /* kotone_current_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_indigo.icon; sourceTree = "<group>"; };
+		D44BDF1EC156A5F6F8BFA9FD /* kotone_current_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_lime.icon; sourceTree = "<group>"; };
+		B889545736A759CC4177532C /* kotone_current_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_magenta.icon; sourceTree = "<group>"; };
+		54D685F1BE169415FB1189FE /* kotone_current_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_mint.icon; sourceTree = "<group>"; };
+		DC9DEB16F9C6A1EDE1814EE9 /* kotone_current_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_mono.icon; sourceTree = "<group>"; };
+		793D27DB66BED3555CEC00E4 /* kotone_current_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_ocean.icon; sourceTree = "<group>"; };
+		E78B8E70CFB707E775DC18D2 /* kotone_current_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_rose.icon; sourceTree = "<group>"; };
+		89A3F26C03D92060C78208F9 /* kotone_current_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_sakura.icon; sourceTree = "<group>"; };
+		88E287CF72122CF8957F5BA8 /* kotone_current_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_sunset.icon; sourceTree = "<group>"; };
+		AE3F001F93CB9A653DE03E26 /* kotone_current_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_current_violet.icon; sourceTree = "<group>"; };
+		E13BE61BA20B523E2AFEF9EF /* kotone_k3_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_amber.icon; sourceTree = "<group>"; };
+		65EA39DFC9701DCFE7F1C39A /* kotone_k3_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_emerald.icon; sourceTree = "<group>"; };
+		39F9AB8C8974F61864993109 /* kotone_k3_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_indigo.icon; sourceTree = "<group>"; };
+		CC022763B179B7190462C032 /* kotone_k3_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_lime.icon; sourceTree = "<group>"; };
+		054935E0C1131FD2B2B5FB7E /* kotone_k3_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_magenta.icon; sourceTree = "<group>"; };
+		A16C356F94DC00A18BBC75E9 /* kotone_k3_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_mint.icon; sourceTree = "<group>"; };
+		3F8413ECEFAB6C6799165A48 /* kotone_k3_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_mono.icon; sourceTree = "<group>"; };
+		CF2B5828F18D4481D2008A07 /* kotone_k3_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_ocean.icon; sourceTree = "<group>"; };
+		5F04D2CF1CB10A70EA99FF49 /* kotone_k3_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_rose.icon; sourceTree = "<group>"; };
+		A76640DD566AD4416C0F29BB /* kotone_k3_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_sakura.icon; sourceTree = "<group>"; };
+		B07ADC7118C7382BEEFF75F6 /* kotone_k3_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_sunset.icon; sourceTree = "<group>"; };
+		92EDF3C5418374CE73D87C6C /* kotone_k3_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_k3_violet.icon; sourceTree = "<group>"; };
+		B836BA8C3F73EFEF60D96710 /* kotone_ytm_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_amber.icon; sourceTree = "<group>"; };
+		5D13F0F46E02635FA1B29619 /* kotone_ytm_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_emerald.icon; sourceTree = "<group>"; };
+		E05B86E9EFC9D9BB43F8D8EC /* kotone_ytm_flat_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_amber.icon; sourceTree = "<group>"; };
+		71EC94A6C9B6FCB43E20A834 /* kotone_ytm_flat_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_emerald.icon; sourceTree = "<group>"; };
+		934E60CF11CBE1BF9C699B93 /* kotone_ytm_flat_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_indigo.icon; sourceTree = "<group>"; };
+		A5BD8D6C97A074CB57CAC710 /* kotone_ytm_flat_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_lime.icon; sourceTree = "<group>"; };
+		CD1B643D769E96BF67A76682 /* kotone_ytm_flat_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_magenta.icon; sourceTree = "<group>"; };
+		B031BA3025ADB271C6B555AC /* kotone_ytm_flat_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_mint.icon; sourceTree = "<group>"; };
+		622E215D950E02DFD4275811 /* kotone_ytm_flat_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_mono.icon; sourceTree = "<group>"; };
+		16369335EB6FDB849C9C599A /* kotone_ytm_flat_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_ocean.icon; sourceTree = "<group>"; };
+		CF7C7D66E997FC2CE9201EFE /* kotone_ytm_flat_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_rose.icon; sourceTree = "<group>"; };
+		37636CDD84077EAC62EA0404 /* kotone_ytm_flat_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_sakura.icon; sourceTree = "<group>"; };
+		44E11E9A8A8D24531ED7671A /* kotone_ytm_flat_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_sunset.icon; sourceTree = "<group>"; };
+		12BA64C69570EE7A463F85F4 /* kotone_ytm_flat_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_flat_violet.icon; sourceTree = "<group>"; };
+		19909A0DA56742BFE2DA66D0 /* kotone_ytm_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_indigo.icon; sourceTree = "<group>"; };
+		801D23BF4D398578B2851283 /* kotone_ytm_ios_amber.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_amber.icon; sourceTree = "<group>"; };
+		2302A77700728E56E7F35411 /* kotone_ytm_ios_emerald.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_emerald.icon; sourceTree = "<group>"; };
+		A25608F2B576A0E8F42DA6A7 /* kotone_ytm_ios_indigo.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_indigo.icon; sourceTree = "<group>"; };
+		948FB1C8C3EF274CCC161C15 /* kotone_ytm_ios_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_lime.icon; sourceTree = "<group>"; };
+		055FEFF717A28A6A013BDDA9 /* kotone_ytm_ios_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_magenta.icon; sourceTree = "<group>"; };
+		8C56D6D1C5D3065C15E5DBAD /* kotone_ytm_ios_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_mint.icon; sourceTree = "<group>"; };
+		844676399A3992C9BC2F8478 /* kotone_ytm_ios_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_mono.icon; sourceTree = "<group>"; };
+		4B76368696903302D94838D5 /* kotone_ytm_ios_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_ocean.icon; sourceTree = "<group>"; };
+		6A78F947C32D11796C3280DB /* kotone_ytm_ios_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_rose.icon; sourceTree = "<group>"; };
+		27B8C5672085434E7A6F7D66 /* kotone_ytm_ios_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_sakura.icon; sourceTree = "<group>"; };
+		8A80664535F4A8BE70C2B767 /* kotone_ytm_ios_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_sunset.icon; sourceTree = "<group>"; };
+		8150337226616A0D6594DD09 /* kotone_ytm_ios_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ios_violet.icon; sourceTree = "<group>"; };
+		982A063CB1072CC0E066AF7C /* kotone_ytm_lime.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_lime.icon; sourceTree = "<group>"; };
+		15A2CEE2D70E090A0DF3ABFB /* kotone_ytm_magenta.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_magenta.icon; sourceTree = "<group>"; };
+		9DCF30543A385AEF684F73E2 /* kotone_ytm_mint.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_mint.icon; sourceTree = "<group>"; };
+		DBA339040444C95B4DC7E8EF /* kotone_ytm_mono.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_mono.icon; sourceTree = "<group>"; };
+		E8BF7666A1C0B6D200AA35A0 /* kotone_ytm_ocean.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_ocean.icon; sourceTree = "<group>"; };
+		1EBD795BE5AC893268CA7D76 /* kotone_ytm_rose.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_rose.icon; sourceTree = "<group>"; };
+		9F8C04B32C2E7123A286950A /* kotone_ytm_sakura.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_sakura.icon; sourceTree = "<group>"; };
+		4CA29960A1FC84B026B28721 /* kotone_ytm_sunset.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_sunset.icon; sourceTree = "<group>"; };
+		B5F35D9E48FED68B55CEF3F5 /* kotone_ytm_violet.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = kotone_ytm_violet.icon; sourceTree = "<group>"; };
+		/* End Kotone Icons FR */
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -119,6 +269,9 @@
 			children = (
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
+				/* Begin Kotone Icons GRPCHILD */
+				C0701E000000000000000001 /* Icons */,
+				/* End Kotone Icons GRPCHILD */
 				A1C0105A2EFB000000000001 /* InfoPlist.xcstrings */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
 				97C147021CF9000F007C117D /* Info.plist */,
@@ -131,6 +284,88 @@
 			path = Runner;
 			sourceTree = "<group>";
 		};
+		/* Begin Kotone Icons GRP */
+		C0701E000000000000000001 /* Icons */ = {
+			isa = PBXGroup;
+			children = (
+				07D3BA34A44C0807F2B5287F /* AppIcon.icon */,
+				959C382FE8AF706EC0741E4F /* kotone_a_amber.icon */,
+				5A1333F99B8FE2A968AC336F /* kotone_a_emerald.icon */,
+				85EFBDAF4630E3530373CAD4 /* kotone_a_indigo.icon */,
+				1C59D17421DF5956BE1A2346 /* kotone_a_lime.icon */,
+				DBF5101C46C1F46E70072A17 /* kotone_a_magenta.icon */,
+				778D63BD8AC9E8BAB637FC81 /* kotone_a_mint.icon */,
+				EBCA0D9B1525A71FB381434C /* kotone_a_mono.icon */,
+				AD2F82E3DF107BEDB9713BD3 /* kotone_a_ocean.icon */,
+				7C63B732A7C282863991CAB4 /* kotone_a_rose.icon */,
+				C5044EFBCBD7B491FE863BFF /* kotone_a_sakura.icon */,
+				46F5860D0EB454FBA80EB459 /* kotone_a_sunset.icon */,
+				DD6667CFDA4F61FD62650A42 /* kotone_a_violet.icon */,
+				E280A978B448EA24CBAD5556 /* kotone_current_amber.icon */,
+				FCF5BFE43AAE4152493D6FB4 /* kotone_current_emerald.icon */,
+				A6399912E9B63704681F31E3 /* kotone_current_indigo.icon */,
+				D44BDF1EC156A5F6F8BFA9FD /* kotone_current_lime.icon */,
+				B889545736A759CC4177532C /* kotone_current_magenta.icon */,
+				54D685F1BE169415FB1189FE /* kotone_current_mint.icon */,
+				DC9DEB16F9C6A1EDE1814EE9 /* kotone_current_mono.icon */,
+				793D27DB66BED3555CEC00E4 /* kotone_current_ocean.icon */,
+				E78B8E70CFB707E775DC18D2 /* kotone_current_rose.icon */,
+				89A3F26C03D92060C78208F9 /* kotone_current_sakura.icon */,
+				88E287CF72122CF8957F5BA8 /* kotone_current_sunset.icon */,
+				AE3F001F93CB9A653DE03E26 /* kotone_current_violet.icon */,
+				E13BE61BA20B523E2AFEF9EF /* kotone_k3_amber.icon */,
+				65EA39DFC9701DCFE7F1C39A /* kotone_k3_emerald.icon */,
+				39F9AB8C8974F61864993109 /* kotone_k3_indigo.icon */,
+				CC022763B179B7190462C032 /* kotone_k3_lime.icon */,
+				054935E0C1131FD2B2B5FB7E /* kotone_k3_magenta.icon */,
+				A16C356F94DC00A18BBC75E9 /* kotone_k3_mint.icon */,
+				3F8413ECEFAB6C6799165A48 /* kotone_k3_mono.icon */,
+				CF2B5828F18D4481D2008A07 /* kotone_k3_ocean.icon */,
+				5F04D2CF1CB10A70EA99FF49 /* kotone_k3_rose.icon */,
+				A76640DD566AD4416C0F29BB /* kotone_k3_sakura.icon */,
+				B07ADC7118C7382BEEFF75F6 /* kotone_k3_sunset.icon */,
+				92EDF3C5418374CE73D87C6C /* kotone_k3_violet.icon */,
+				B836BA8C3F73EFEF60D96710 /* kotone_ytm_amber.icon */,
+				5D13F0F46E02635FA1B29619 /* kotone_ytm_emerald.icon */,
+				E05B86E9EFC9D9BB43F8D8EC /* kotone_ytm_flat_amber.icon */,
+				71EC94A6C9B6FCB43E20A834 /* kotone_ytm_flat_emerald.icon */,
+				934E60CF11CBE1BF9C699B93 /* kotone_ytm_flat_indigo.icon */,
+				A5BD8D6C97A074CB57CAC710 /* kotone_ytm_flat_lime.icon */,
+				CD1B643D769E96BF67A76682 /* kotone_ytm_flat_magenta.icon */,
+				B031BA3025ADB271C6B555AC /* kotone_ytm_flat_mint.icon */,
+				622E215D950E02DFD4275811 /* kotone_ytm_flat_mono.icon */,
+				16369335EB6FDB849C9C599A /* kotone_ytm_flat_ocean.icon */,
+				CF7C7D66E997FC2CE9201EFE /* kotone_ytm_flat_rose.icon */,
+				37636CDD84077EAC62EA0404 /* kotone_ytm_flat_sakura.icon */,
+				44E11E9A8A8D24531ED7671A /* kotone_ytm_flat_sunset.icon */,
+				12BA64C69570EE7A463F85F4 /* kotone_ytm_flat_violet.icon */,
+				19909A0DA56742BFE2DA66D0 /* kotone_ytm_indigo.icon */,
+				801D23BF4D398578B2851283 /* kotone_ytm_ios_amber.icon */,
+				2302A77700728E56E7F35411 /* kotone_ytm_ios_emerald.icon */,
+				A25608F2B576A0E8F42DA6A7 /* kotone_ytm_ios_indigo.icon */,
+				948FB1C8C3EF274CCC161C15 /* kotone_ytm_ios_lime.icon */,
+				055FEFF717A28A6A013BDDA9 /* kotone_ytm_ios_magenta.icon */,
+				8C56D6D1C5D3065C15E5DBAD /* kotone_ytm_ios_mint.icon */,
+				844676399A3992C9BC2F8478 /* kotone_ytm_ios_mono.icon */,
+				4B76368696903302D94838D5 /* kotone_ytm_ios_ocean.icon */,
+				6A78F947C32D11796C3280DB /* kotone_ytm_ios_rose.icon */,
+				27B8C5672085434E7A6F7D66 /* kotone_ytm_ios_sakura.icon */,
+				8A80664535F4A8BE70C2B767 /* kotone_ytm_ios_sunset.icon */,
+				8150337226616A0D6594DD09 /* kotone_ytm_ios_violet.icon */,
+				982A063CB1072CC0E066AF7C /* kotone_ytm_lime.icon */,
+				15A2CEE2D70E090A0DF3ABFB /* kotone_ytm_magenta.icon */,
+				9DCF30543A385AEF684F73E2 /* kotone_ytm_mint.icon */,
+				DBA339040444C95B4DC7E8EF /* kotone_ytm_mono.icon */,
+				E8BF7666A1C0B6D200AA35A0 /* kotone_ytm_ocean.icon */,
+				1EBD795BE5AC893268CA7D76 /* kotone_ytm_rose.icon */,
+				9F8C04B32C2E7123A286950A /* kotone_ytm_sakura.icon */,
+				4CA29960A1FC84B026B28721 /* kotone_ytm_sunset.icon */,
+				B5F35D9E48FED68B55CEF3F5 /* kotone_ytm_violet.icon */,
+			);
+			path = Icons;
+			sourceTree = "<group>";
+		};
+		/* End Kotone Icons GRP */
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -248,6 +483,81 @@
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
+				/* Begin Kotone Icons RES */
+				DD8D07C62D9E11D2E9140480 /* AppIcon.icon in Resources */,
+				0266C9D8456449AFE46EF503 /* kotone_a_amber.icon in Resources */,
+				8BA6B3F374FA6573CC6E1718 /* kotone_a_emerald.icon in Resources */,
+				0C38A1A6E82304D81AEBA63D /* kotone_a_indigo.icon in Resources */,
+				BE8390ADCBAA566B899CCA0B /* kotone_a_lime.icon in Resources */,
+				F8B01D25D1D73EC593F650F6 /* kotone_a_magenta.icon in Resources */,
+				3DE58F3BFDD3C3172AD84C0D /* kotone_a_mint.icon in Resources */,
+				A44BDB166031B5237BC917D7 /* kotone_a_mono.icon in Resources */,
+				D1D5FA1271F79B241F3D4BD6 /* kotone_a_ocean.icon in Resources */,
+				5D64E4CCA4BD5B9762FEA8EC /* kotone_a_rose.icon in Resources */,
+				1DEC8931B200C321155A5C5D /* kotone_a_sakura.icon in Resources */,
+				BA8D3B9063C15B8ECCB42187 /* kotone_a_sunset.icon in Resources */,
+				80FE22847BE54347DE81D1B1 /* kotone_a_violet.icon in Resources */,
+				72FFE142F74F9931C168A1D9 /* kotone_current_amber.icon in Resources */,
+				6A349DE10A51A7FB332A10C5 /* kotone_current_emerald.icon in Resources */,
+				FFDF8BCA91790035B0063D23 /* kotone_current_indigo.icon in Resources */,
+				4279EF7823AD3D90B9A2AE05 /* kotone_current_lime.icon in Resources */,
+				5377A5C20D55F9801EC0AD6B /* kotone_current_magenta.icon in Resources */,
+				C72171EBE3DED9CE7F015F43 /* kotone_current_mint.icon in Resources */,
+				D963CACE06742A53D09E6FA5 /* kotone_current_mono.icon in Resources */,
+				7A558A01981B53C95505130C /* kotone_current_ocean.icon in Resources */,
+				CB93D8AE3683BC412ADFB520 /* kotone_current_rose.icon in Resources */,
+				59FF199EFA3DCBB3EE8CC44C /* kotone_current_sakura.icon in Resources */,
+				120853EFA6C251B00A99DE01 /* kotone_current_sunset.icon in Resources */,
+				DB143423C9D51FC7AB54B1A6 /* kotone_current_violet.icon in Resources */,
+				7B076B965A41F1222E0E4C3C /* kotone_k3_amber.icon in Resources */,
+				97B087D31B169D5566D85BF5 /* kotone_k3_emerald.icon in Resources */,
+				DC674B245E9EA024C1307018 /* kotone_k3_indigo.icon in Resources */,
+				9DBCA21B6482E592DB45862D /* kotone_k3_lime.icon in Resources */,
+				2BD39BB4C40D60BC85B174C2 /* kotone_k3_magenta.icon in Resources */,
+				B8A84C8A074CCD1205872C01 /* kotone_k3_mint.icon in Resources */,
+				5BA6D6967BDB2534D87C6F0A /* kotone_k3_mono.icon in Resources */,
+				202A5C8E1865824F78EA6841 /* kotone_k3_ocean.icon in Resources */,
+				AB5A0DFE0DC95668A08EA712 /* kotone_k3_rose.icon in Resources */,
+				38C8EF43B741144C1B30C9B7 /* kotone_k3_sakura.icon in Resources */,
+				AB16C3DA380866BFEE06DC2D /* kotone_k3_sunset.icon in Resources */,
+				E8F1784C100C9DCB0EC2D5B4 /* kotone_k3_violet.icon in Resources */,
+				4441BF7CEC75BAB7039665EA /* kotone_ytm_amber.icon in Resources */,
+				1B039B1543D2573894C48B50 /* kotone_ytm_emerald.icon in Resources */,
+				6D628D21C724FE2D535CAE3A /* kotone_ytm_flat_amber.icon in Resources */,
+				CD0B60EA61697E9C5DA23A82 /* kotone_ytm_flat_emerald.icon in Resources */,
+				748E1E1A95A84254B7D3934F /* kotone_ytm_flat_indigo.icon in Resources */,
+				9991D17E2556204EBA9403E8 /* kotone_ytm_flat_lime.icon in Resources */,
+				D5C3CBACD638C1078D0BCE13 /* kotone_ytm_flat_magenta.icon in Resources */,
+				0BFF34084B80DA01C362E42D /* kotone_ytm_flat_mint.icon in Resources */,
+				66D6EF201ED002041822E9D8 /* kotone_ytm_flat_mono.icon in Resources */,
+				3B7E40D29C504CA5B99849BF /* kotone_ytm_flat_ocean.icon in Resources */,
+				41E7F9C59D733F7FA4052982 /* kotone_ytm_flat_rose.icon in Resources */,
+				90290684FFB82A2EAB86FA00 /* kotone_ytm_flat_sakura.icon in Resources */,
+				CD53E8B5199C989C12CD4012 /* kotone_ytm_flat_sunset.icon in Resources */,
+				B33972AFC560DCC768E428B9 /* kotone_ytm_flat_violet.icon in Resources */,
+				FA5E6DB07F25F951607129FB /* kotone_ytm_indigo.icon in Resources */,
+				45248EF7A77B3CB0397E1C48 /* kotone_ytm_ios_amber.icon in Resources */,
+				1D84564F502D6C8390D46809 /* kotone_ytm_ios_emerald.icon in Resources */,
+				294B4C451CC895BA4F84B8AD /* kotone_ytm_ios_indigo.icon in Resources */,
+				09DFF14F2E36B7034BE0B2EB /* kotone_ytm_ios_lime.icon in Resources */,
+				E7D7B6600BD98B362EB484FF /* kotone_ytm_ios_magenta.icon in Resources */,
+				D15BB5865424C413AD725AEE /* kotone_ytm_ios_mint.icon in Resources */,
+				80B02C601F4E97A487701E26 /* kotone_ytm_ios_mono.icon in Resources */,
+				1714CC595DA05E3E1072260A /* kotone_ytm_ios_ocean.icon in Resources */,
+				FD5867D4B8E1F1073DF8A40A /* kotone_ytm_ios_rose.icon in Resources */,
+				C7C6351761F4A4EE4310422B /* kotone_ytm_ios_sakura.icon in Resources */,
+				EB2FF4A7415B71AF531977C5 /* kotone_ytm_ios_sunset.icon in Resources */,
+				7C65CA8B904976C2F934BE64 /* kotone_ytm_ios_violet.icon in Resources */,
+				53A6F8E015CB86C2EFC62EB9 /* kotone_ytm_lime.icon in Resources */,
+				8FE63D1584932349932155E9 /* kotone_ytm_magenta.icon in Resources */,
+				3B4114E85181CF892D13510C /* kotone_ytm_mint.icon in Resources */,
+				27534FEA926ED8E214730699 /* kotone_ytm_mono.icon in Resources */,
+				32CE364E2D3893259C172A68 /* kotone_ytm_ocean.icon in Resources */,
+				9484B4903B2F86A18A14BDB6 /* kotone_ytm_rose.icon in Resources */,
+				B20B6F0CBADBC96BED04FD62 /* kotone_ytm_sakura.icon in Resources */,
+				49F05ED5BD5325667A24A56A /* kotone_ytm_sunset.icon in Resources */,
+				B432CA0775090A16A2BF4BB9 /* kotone_ytm_violet.icon in Resources */,
+				/* End Kotone Icons RES */
 				A1C0105A2EFB000000000002 /* InfoPlist.xcstrings in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 			);
@@ -397,6 +707,80 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					kotone_a_amber,
+					kotone_a_emerald,
+					kotone_a_indigo,
+					kotone_a_lime,
+					kotone_a_magenta,
+					kotone_a_mint,
+					kotone_a_mono,
+					kotone_a_ocean,
+					kotone_a_rose,
+					kotone_a_sakura,
+					kotone_a_sunset,
+					kotone_a_violet,
+					kotone_current_amber,
+					kotone_current_emerald,
+					kotone_current_indigo,
+					kotone_current_lime,
+					kotone_current_magenta,
+					kotone_current_mint,
+					kotone_current_mono,
+					kotone_current_ocean,
+					kotone_current_rose,
+					kotone_current_sakura,
+					kotone_current_sunset,
+					kotone_current_violet,
+					kotone_k3_amber,
+					kotone_k3_emerald,
+					kotone_k3_indigo,
+					kotone_k3_lime,
+					kotone_k3_magenta,
+					kotone_k3_mint,
+					kotone_k3_mono,
+					kotone_k3_ocean,
+					kotone_k3_rose,
+					kotone_k3_sakura,
+					kotone_k3_sunset,
+					kotone_k3_violet,
+					kotone_ytm_amber,
+					kotone_ytm_emerald,
+					kotone_ytm_flat_amber,
+					kotone_ytm_flat_emerald,
+					kotone_ytm_flat_indigo,
+					kotone_ytm_flat_lime,
+					kotone_ytm_flat_magenta,
+					kotone_ytm_flat_mint,
+					kotone_ytm_flat_mono,
+					kotone_ytm_flat_ocean,
+					kotone_ytm_flat_rose,
+					kotone_ytm_flat_sakura,
+					kotone_ytm_flat_sunset,
+					kotone_ytm_flat_violet,
+					kotone_ytm_indigo,
+					kotone_ytm_ios_amber,
+					kotone_ytm_ios_emerald,
+					kotone_ytm_ios_indigo,
+					kotone_ytm_ios_lime,
+					kotone_ytm_ios_magenta,
+					kotone_ytm_ios_mint,
+					kotone_ytm_ios_mono,
+					kotone_ytm_ios_ocean,
+					kotone_ytm_ios_rose,
+					kotone_ytm_ios_sakura,
+					kotone_ytm_ios_sunset,
+					kotone_ytm_ios_violet,
+					kotone_ytm_lime,
+					kotone_ytm_magenta,
+					kotone_ytm_mint,
+					kotone_ytm_mono,
+					kotone_ytm_ocean,
+					kotone_ytm_rose,
+					kotone_ytm_sakura,
+					kotone_ytm_sunset,
+					kotone_ytm_violet,
+				);
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
@@ -579,6 +963,80 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					kotone_a_amber,
+					kotone_a_emerald,
+					kotone_a_indigo,
+					kotone_a_lime,
+					kotone_a_magenta,
+					kotone_a_mint,
+					kotone_a_mono,
+					kotone_a_ocean,
+					kotone_a_rose,
+					kotone_a_sakura,
+					kotone_a_sunset,
+					kotone_a_violet,
+					kotone_current_amber,
+					kotone_current_emerald,
+					kotone_current_indigo,
+					kotone_current_lime,
+					kotone_current_magenta,
+					kotone_current_mint,
+					kotone_current_mono,
+					kotone_current_ocean,
+					kotone_current_rose,
+					kotone_current_sakura,
+					kotone_current_sunset,
+					kotone_current_violet,
+					kotone_k3_amber,
+					kotone_k3_emerald,
+					kotone_k3_indigo,
+					kotone_k3_lime,
+					kotone_k3_magenta,
+					kotone_k3_mint,
+					kotone_k3_mono,
+					kotone_k3_ocean,
+					kotone_k3_rose,
+					kotone_k3_sakura,
+					kotone_k3_sunset,
+					kotone_k3_violet,
+					kotone_ytm_amber,
+					kotone_ytm_emerald,
+					kotone_ytm_flat_amber,
+					kotone_ytm_flat_emerald,
+					kotone_ytm_flat_indigo,
+					kotone_ytm_flat_lime,
+					kotone_ytm_flat_magenta,
+					kotone_ytm_flat_mint,
+					kotone_ytm_flat_mono,
+					kotone_ytm_flat_ocean,
+					kotone_ytm_flat_rose,
+					kotone_ytm_flat_sakura,
+					kotone_ytm_flat_sunset,
+					kotone_ytm_flat_violet,
+					kotone_ytm_indigo,
+					kotone_ytm_ios_amber,
+					kotone_ytm_ios_emerald,
+					kotone_ytm_ios_indigo,
+					kotone_ytm_ios_lime,
+					kotone_ytm_ios_magenta,
+					kotone_ytm_ios_mint,
+					kotone_ytm_ios_mono,
+					kotone_ytm_ios_ocean,
+					kotone_ytm_ios_rose,
+					kotone_ytm_ios_sakura,
+					kotone_ytm_ios_sunset,
+					kotone_ytm_ios_violet,
+					kotone_ytm_lime,
+					kotone_ytm_magenta,
+					kotone_ytm_mint,
+					kotone_ytm_mono,
+					kotone_ytm_ocean,
+					kotone_ytm_rose,
+					kotone_ytm_sakura,
+					kotone_ytm_sunset,
+					kotone_ytm_violet,
+				);
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
@@ -602,6 +1060,80 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
+					kotone_a_amber,
+					kotone_a_emerald,
+					kotone_a_indigo,
+					kotone_a_lime,
+					kotone_a_magenta,
+					kotone_a_mint,
+					kotone_a_mono,
+					kotone_a_ocean,
+					kotone_a_rose,
+					kotone_a_sakura,
+					kotone_a_sunset,
+					kotone_a_violet,
+					kotone_current_amber,
+					kotone_current_emerald,
+					kotone_current_indigo,
+					kotone_current_lime,
+					kotone_current_magenta,
+					kotone_current_mint,
+					kotone_current_mono,
+					kotone_current_ocean,
+					kotone_current_rose,
+					kotone_current_sakura,
+					kotone_current_sunset,
+					kotone_current_violet,
+					kotone_k3_amber,
+					kotone_k3_emerald,
+					kotone_k3_indigo,
+					kotone_k3_lime,
+					kotone_k3_magenta,
+					kotone_k3_mint,
+					kotone_k3_mono,
+					kotone_k3_ocean,
+					kotone_k3_rose,
+					kotone_k3_sakura,
+					kotone_k3_sunset,
+					kotone_k3_violet,
+					kotone_ytm_amber,
+					kotone_ytm_emerald,
+					kotone_ytm_flat_amber,
+					kotone_ytm_flat_emerald,
+					kotone_ytm_flat_indigo,
+					kotone_ytm_flat_lime,
+					kotone_ytm_flat_magenta,
+					kotone_ytm_flat_mint,
+					kotone_ytm_flat_mono,
+					kotone_ytm_flat_ocean,
+					kotone_ytm_flat_rose,
+					kotone_ytm_flat_sakura,
+					kotone_ytm_flat_sunset,
+					kotone_ytm_flat_violet,
+					kotone_ytm_indigo,
+					kotone_ytm_ios_amber,
+					kotone_ytm_ios_emerald,
+					kotone_ytm_ios_indigo,
+					kotone_ytm_ios_lime,
+					kotone_ytm_ios_magenta,
+					kotone_ytm_ios_mint,
+					kotone_ytm_ios_mono,
+					kotone_ytm_ios_ocean,
+					kotone_ytm_ios_rose,
+					kotone_ytm_ios_sakura,
+					kotone_ytm_ios_sunset,
+					kotone_ytm_ios_violet,
+					kotone_ytm_lime,
+					kotone_ytm_magenta,
+					kotone_ytm_mint,
+					kotone_ytm_mono,
+					kotone_ytm_ocean,
+					kotone_ytm_rose,
+					kotone_ytm_sakura,
+					kotone_ytm_sunset,
+					kotone_ytm_violet,
+				);
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;

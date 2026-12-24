@@ -108,6 +108,15 @@ jobs:
           echo "DISPLAY_VERSION=$version" >> "$GITHUB_ENV"
           echo "Display version: $version (build ${GITHUB_RUN_NUMBER})"
 
+      - name: Verify Xcode 26+ for .icon Liquid Glass bundles
+        run: |
+          xcodebuild -version
+          major="$(xcodebuild -version | awk '/^Xcode /{split($2,a,"."); print a[1]}')"
+          if [ -z "$major" ] || [ "$major" -lt 26 ]; then
+            echo "::error::Xcode 26+ is required to compile .icon bundles (found Xcode ${major:-unknown})."
+            exit 1
+          fi
+
       - name: Build unsigned iOS app (SideStore / AltStore)
         if: env.HAS_SIGNING_SECRETS != 'true'
         run: |
@@ -125,6 +134,16 @@ jobs:
             define="$define --dart-define=KOTONE_FEEDBACK_FORM=true"
           fi
           flutter build ios --release --no-codesign --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
+          python3 - <<'PY'
+          import plistlib, pathlib, sys
+          info_path = pathlib.Path("build/ios/iphoneos/Runner.app/Info.plist")
+          info = plistlib.loads(info_path.read_bytes())
+          alt = info.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})
+          if len(alt) != 72:
+              print(f"::error::Expected 72 CFBundleAlternateIcons in Info.plist, found {len(alt)}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified CFBundleAlternateIcons count: {len(alt)}")
+          PY
           mkdir -p Payload dist
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -r -y dist/ytm-lyrics-ios-unsigned.ipa Payload
@@ -172,6 +191,16 @@ jobs:
           flutter build ipa --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" --export-options-plist="$RUNNER_TEMP/ExportOptions.plist" $define
           mkdir -p dist
           cp build/ios/ipa/*.ipa dist/ytm-lyrics-ios-signed.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile, sys
+          with zipfile.ZipFile("dist/ytm-lyrics-ios-signed.ipa") as zf:
+              info = plistlib.loads(zf.read("Payload/Runner.app/Info.plist"))
+          alt = info.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})
+          if len(alt) != 72:
+              print(f"::error::Expected 72 CFBundleAlternateIcons in signed IPA Info.plist, found {len(alt)}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified signed IPA CFBundleAlternateIcons count: {len(alt)}")
+          PY
 
       - name: Cleanup signing credentials
         if: always() && env.HAS_SIGNING_SECRETS == 'true'

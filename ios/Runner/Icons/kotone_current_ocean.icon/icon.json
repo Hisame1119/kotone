@@ -1,0 +1,65 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.79608,0.89412,0.98039,1.00000",
+          "srgb:0.74902,0.78431,0.96078,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.06667,0.12157,0.20000,1.00000",
+          "srgb:0.08235,0.09804,0.18824,1.00000"
+        ]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Lyrics & Note",
+      "layers": [
+        {
+          "name": "lines-and-note",
+          "image-name": "lines_and_note.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.35
+      }
+    },
+    {
+      "name": "Active Line",
+      "layers": [
+        {
+          "name": "active-line",
+          "image-name": "active_line.svg"
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.45
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.45
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
