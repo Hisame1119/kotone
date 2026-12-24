@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the .deb: the app in /usr/lib/ytm-rs, a `ytm-rs` command, and a menu entry with
+# Build the .deb: the app in /usr/lib/kotone, a `kotone` command, and a menu entry with
 # its icon. Beside the app goes deb.txt, which has it tell you when a new version is out
 # instead of updating itself (apt owns the files). A new .deb installs over the old one.
 #
@@ -20,12 +20,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # dpkg and apt go by the Version inside.
 debver=$(echo "$version" | sed 's/-nightly\./~nightly./')
 filever=$(echo "$version" | sed 's/-nightly\./+nightly./')
-# 2.0.x was a joke: from 0.4.0 on, an epoch (1:) puts a version after it,
-# as the app's updater does. The file's name leaves it out.
-case $version in
-    2.0.*) epoch= ;;
-    *) epoch=1: ;;
-esac
 case $(uname -m) in
     x86_64) arch=amd64 ;;
     aarch64) arch=arm64 ;;
@@ -36,45 +30,49 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
-install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .deb. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/deb.txt"
+install -Dm755 "$bin" "$pkg/usr/lib/kotone/kotone"
+echo "Installed from the .deb. This file has Kotone tell you about new versions instead of updating itself." > "$pkg/usr/lib/kotone/deb.txt"
 mkdir -p "$pkg/usr/bin"
-ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
-install -Dm644 "$root/linux/ytm-rs.desktop" "$pkg/usr/share/applications/ytm-rs.desktop"
-install -Dm644 "$root/assets/icon/icon.png" "$pkg/usr/share/icons/hicolor/256x256/apps/ytm-rs.png"
-install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/ytm-rs/copyright"
-install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/doc/ytm-rs/LICENSE-openssl.txt"
-chmod 644 "$pkg/usr/lib/ytm-rs/deb.txt"
+ln -s ../lib/kotone/kotone "$pkg/usr/bin/kotone"
+install -Dm644 "$root/linux/kotone.desktop" "$pkg/usr/share/applications/kotone.desktop"
+install -Dm644 "$root/assets/icon/kotone.png" "$pkg/usr/share/icons/hicolor/256x256/apps/kotone.png"
+install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/kotone/copyright"
+install -Dm644 "$root/NOTICE" "$pkg/usr/share/doc/kotone/NOTICE"
+install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/doc/kotone/LICENSE-openssl.txt"
+chmod 644 "$pkg/usr/lib/kotone/deb.txt"
 
 # The libraries it links, at the versions it was built against. The tray's
 # appindicator is loaded at run time, so it's added by hand. So are the window's
 # libraries: GTK and WebKitGTK bring Wayland's, EGL and most of X11's, but not
 # libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils
-# builds the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays
+# builds the MIME cache that `kotone://` links are found through. WebKitGTK plays
 # sound through GStreamer's good plugins, without which sign-in freezes at Google's
-# captcha (#625); libwebkit2gtk-4.1-0 depends on them today, and so does the app.
+# captcha (upstream #625); libwebkit2gtk-4.1-0 depends on them today, and so does the app.
 mkdir -p "$work/debian"
-printf 'Source: ytm-rs\n\nPackage: ytm-rs\nArchitecture: any\n' > "$work/debian/control"
-shlibs=$(cd "$work" && dpkg-shlibdeps -O "$pkg/usr/lib/ytm-rs/ytm-rs" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+printf 'Source: kotone\n\nPackage: kotone\nArchitecture: any\n' > "$work/debian/control"
+shlibs=$(cd "$work" && dpkg-shlibdeps -O "$pkg/usr/lib/kotone/kotone" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no libraries"; exit 1; }
 depends="$shlibs, libayatana-appindicator3-1 | libappindicator3-1, libxkbcommon-x11-0, gstreamer1.0-plugins-good, desktop-file-utils"
 
+# The package was named ytm-rs before: Conflicts and Replaces have this one take its place.
 mkdir -p "$pkg/DEBIAN"
 cat > "$pkg/DEBIAN/control" <<EOF
-Package: ytm-rs
-Version: $epoch$debver
+Package: kotone
+Version: $debver
 Architecture: $arch
-Maintainer: grapedjuice <82706397+grapedjuice@users.noreply.github.com>
+Maintainer: Kotone <https://github.com/Hisame1119/kotone>
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Depends: $depends
+Replaces: ytm-rs
+Conflicts: ytm-rs
 Section: sound
 Priority: optional
-Homepage: https://github.com/grapedjuice/ytm-rs
+Homepage: https://github.com/Hisame1119/kotone
 Description: Native YouTube Music client
  A fast, native YouTube Music client.
 EOF
 
 mkdir -p "$out"
-deb="$out/ytm-rs_${filever}_$arch.deb"
+deb="$out/kotone_${filever}_$arch.deb"
 dpkg-deb --build --root-owner-group "$pkg" "$deb"
 echo "Built $deb"

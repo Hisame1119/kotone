@@ -33,3 +33,5 @@ Place `installer/portable.txt` next to `kotone.exe` to store all settings and ca
 ```powershell
 iscc pc/installer/kotone.iss
 ```
+
+Languages, images, the ARM64 build and checks: [`installer/README.md`](./installer/README.md).
