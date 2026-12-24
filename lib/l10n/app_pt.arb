@@ -760,5 +760,9 @@
   "castLost": "A conexão com a TV foi perdida. Você pode continuar no celular.",
   "castPlaybackFailed": "Não foi possível reproduzir esta música na TV.",
   "privacyCastTitle": "Reprodução em uma TV",
-  "privacyCastBody": "Ao escolher uma TV, o app envia o título da música, o artista, a URL da capa, a letra e a URL do áudio para essa TV na sua rede. A TV carrega o áudio e a capa diretamente. Nenhum dado de login é enviado. A conexão usa o Google Cast. O app procura TVs somente enquanto a lista está aberta."
+  "privacyCastBody": "Ao escolher uma TV, o app envia o título da música, o artista, a URL da capa, a letra e a URL do áudio para essa TV na sua rede. A TV carrega o áudio e a capa diretamente. Nenhum dado de login é enviado. A conexão usa o Google Cast. O app procura TVs somente enquanto a lista está aberta.",
+  "playerModeSong": "Música",
+  "playerModeVideo": "Vídeo",
+  "playerVideoFullscreen": "Tela cheia",
+  "playerVideoExitFullscreen": "Sair da tela cheia"
 }

@@ -211,6 +211,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 最近再生の尺掃除の世代（古い掃除結果を捨てる）。
   int _recentCleanGeneration = 0;
   bool _suppressBackendEvents = false;
+  int _mediaSwitchSuppressCount = 0;
+  bool get _isSuppressingBackendEvents =>
+      _suppressBackendEvents || _mediaSwitchSuppressCount > 0;
   bool _awaitingInitialPlayback = false;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
@@ -465,7 +468,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required bool fromVideo,
   }) {
     if (!ref.mounted ||
-        _suppressBackendEvents ||
+        _isSuppressingBackendEvents ||
         _stationOwnsBackend ||
         fromVideo != state.isUsingVideoBackend) {
       return;
@@ -549,7 +552,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   void _handleBackendPosition(int posMs, {required bool fromVideo}) {
     if (!ref.mounted ||
-        _suppressBackendEvents ||
+        _isSuppressingBackendEvents ||
         _stationOwnsBackend ||
         fromVideo != state.isUsingVideoBackend) {
       return;
@@ -578,7 +581,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   void _handleBackendCompleted({required bool fromVideo}) {
     if (!ref.mounted ||
-        _suppressBackendEvents ||
+        _isSuppressingBackendEvents ||
         _stationOwnsBackend ||
         fromVideo != state.isUsingVideoBackend) {
       return;
@@ -612,7 +615,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> suspendForStation() async {
     final hadTrack = state.currentTrack != null;
     final wasUsingVideo = state.isUsingVideoBackend;
-    final rawPosition = currentPlaybackPositionMs > 0 && !_suppressBackendEvents
+    final rawPosition =
+        currentPlaybackPositionMs > 0 && !_isSuppressingBackendEvents
         ? currentPlaybackPositionMs
         : state.positionMs;
     final position =
@@ -3241,6 +3245,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// Switches the user's preferred media mode between song/thumbnail and video.
   Future<void> setMediaMode(PlayerMediaMode mode) async {
+    if (!ref.mounted) return;
     final preferredVideo = mode == PlayerMediaMode.video;
     final pairing = state.currentPairing;
     final nextMode = resolveActiveMediaMode(
@@ -3302,8 +3307,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// [PlayerQueueState.activeMediaMode]. When shown again, video playback
   /// resynchronizes if the logical mode is [PlayerMediaMode.video].
   Future<void> setVideoSurfaceVisible(bool visible) async {
-    state = state.copyWith(isVideoSurfaceVisible: visible);
+    if (!ref.mounted) return;
     if (!visible) {
+      // Cancel any in-flight video activation before deciding whether audio
+      // handoff is needed.
+      final pendingVideoToken = _videoSwitchCancelToken;
+      if (pendingVideoToken != null) {
+        _mediaSwitchGeneration++;
+        _videoSwitchCancelToken = null;
+        pendingVideoToken.cancel('surface_hidden');
+      } else if (state.isUsingVideoBackend) {
+        _mediaSwitchGeneration++;
+      }
+      if (!state.isVideoSurfaceVisible && !state.isUsingVideoBackend) {
+        return;
+      }
+      state = state.copyWith(isVideoSurfaceVisible: false);
       if (state.isUsingVideoBackend) {
         await _switchToAudioBackend(
           generation: _playbackGeneration,
@@ -3312,6 +3331,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       return;
     }
+
+    state = state.copyWith(isVideoSurfaceVisible: true);
 
     final pairing = state.currentPairing;
     final logicalMode = resolveActiveMediaMode(
@@ -3421,88 +3442,94 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
 
     _flushHistorySegment(endMs: currentAudioPos);
-    _suppressBackendEvents = true;
+    var shouldStartVideoPlayback = false;
+    _mediaSwitchSuppressCount++;
     try {
-      await _videoBackend.setVolume(state.volume);
-      await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
-      await _videoBackend.setVideoSource(
-        url: stream.url,
-        headers: stream.headers,
-        initialPositionMs: targetVideoPos,
-        fallbackUrl: stream.fallbackUrl,
-        isLive: stream.isLive,
-      );
-    } catch (_) {
       try {
-        await _videoBackend.stop();
+        await _videoBackend.setVolume(state.volume);
+        await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
+        await _videoBackend.setVideoSource(
+          url: stream.url,
+          headers: stream.headers,
+          initialPositionMs: targetVideoPos,
+          fallbackUrl: stream.fallbackUrl,
+          isLive: stream.isLive,
+        );
+      } catch (_) {
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+        if (ref.mounted && generation == _playbackGeneration) {
+          _videoFailedGeneration = generation;
+          state = state.copyWith(
+            isUsingVideoBackend: false,
+            activeMediaMode: PlayerMediaMode.song,
+          );
+        }
+        return;
+      }
+
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          switchGen != _mediaSwitchGeneration ||
+          !state.isVideoSurfaceVisible ||
+          _casting ||
+          state.activeMediaMode != PlayerMediaMode.video) {
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+        return;
+      }
+
+      // Single-active-backend invariant: cancel any in-flight audio load and
+      // pause audio before activating video.
+      _activeCancelToken?.cancel('switched_to_video');
+      try {
+        await _backend.pause();
       } catch (_) {}
-      if (ref.mounted && generation == _playbackGeneration) {
-        _suppressBackendEvents = false;
-        _videoFailedGeneration = generation;
-        state = state.copyWith(
-          isUsingVideoBackend: false,
-          activeMediaMode: PlayerMediaMode.song,
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          switchGen != _mediaSwitchGeneration) {
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+        return;
+      }
+
+      _activeVideoStreamInfo = stream;
+      _isPlayingOfflineTrack = false;
+      final videoDurationMs = stream.effectiveDurationMs > 0
+          ? stream.effectiveDurationMs
+          : (pairing.videoTrack?.durationSeconds ?? 0) * 1000;
+      if (videoDurationMs > 0) {
+        _expectedDurationMs = videoDurationMs;
+        _confirmedDuration = resolveDuration(
+          streamDurationMs: stream.effectiveDurationMs,
+          entryDurationSeconds: pairing.videoTrack?.durationSeconds,
         );
       }
-      return;
-    }
-
-    if (!ref.mounted ||
-        generation != _playbackGeneration ||
-        switchGen != _mediaSwitchGeneration ||
-        !state.isVideoSurfaceVisible ||
-        _casting ||
-        state.activeMediaMode != PlayerMediaMode.video) {
-      try {
-        await _videoBackend.stop();
-      } catch (_) {}
-      if (ref.mounted && generation == _playbackGeneration) {
-        _suppressBackendEvents = false;
-      }
-      return;
-    }
-
-    // Single-active-backend invariant: cancel any in-flight audio load and
-    // pause audio before activating video.
-    _activeCancelToken?.cancel('switched_to_video');
-    await _backend.pause();
-    if (!ref.mounted ||
-        generation != _playbackGeneration ||
-        switchGen != _mediaSwitchGeneration) {
-      try {
-        await _videoBackend.stop();
-      } catch (_) {}
-      return;
-    }
-
-    _activeVideoStreamInfo = stream;
-    _isPlayingOfflineTrack = false;
-    final videoDurationMs = stream.effectiveDurationMs > 0
-        ? stream.effectiveDurationMs
-        : (pairing.videoTrack?.durationSeconds ?? 0) * 1000;
-    if (videoDurationMs > 0) {
-      _expectedDurationMs = videoDurationMs;
-      _confirmedDuration = resolveDuration(
-        streamDurationMs: stream.effectiveDurationMs,
-        entryDurationSeconds: pairing.videoTrack?.durationSeconds,
+      ref.read(playerPositionNotifierProvider).setImmediate(targetVideoPos);
+      _lastStatePositionSyncMs = targetVideoPos;
+      state = state.copyWith(
+        isUsingVideoBackend: true,
+        activeMediaMode: PlayerMediaMode.video,
+        positionMs: targetVideoPos,
+        durationMs: videoDurationMs > 0 ? videoDurationMs : state.durationMs,
+        isLoadingStream: false,
+        status: wasPlaying
+            ? PlayerPlaybackStatus.loading
+            : PlayerPlaybackStatus.paused,
+        clearErrorMessage: true,
       );
+      shouldStartVideoPlayback = wasPlaying;
+    } finally {
+      _mediaSwitchSuppressCount--;
     }
-    ref.read(playerPositionNotifierProvider).setImmediate(targetVideoPos);
-    _lastStatePositionSyncMs = targetVideoPos;
-    state = state.copyWith(
-      isUsingVideoBackend: true,
-      activeMediaMode: PlayerMediaMode.video,
-      positionMs: targetVideoPos,
-      durationMs: videoDurationMs > 0 ? videoDurationMs : state.durationMs,
-      isLoadingStream: false,
-      status: wasPlaying
-          ? PlayerPlaybackStatus.loading
-          : PlayerPlaybackStatus.paused,
-      clearErrorMessage: true,
-    );
-    _suppressBackendEvents = false;
 
-    if (wasPlaying) {
+    if (shouldStartVideoPlayback &&
+        ref.mounted &&
+        generation == _playbackGeneration &&
+        switchGen == _mediaSwitchGeneration) {
       _awaitingInitialPlayback = true;
       await _videoBackend.play();
     }
@@ -3528,33 +3555,42 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
     _flushHistorySegment(endMs: songPos);
     _stopEndWatch();
-    _suppressBackendEvents = true;
-    await _videoBackend.pause();
-    await _videoBackend.stop();
-    if (!ref.mounted ||
-        generation != _playbackGeneration ||
-        switchGen != _mediaSwitchGeneration) {
-      return;
-    }
 
-    final targetTrack = pairing?.canonicalTrack ?? state.currentTrack;
-    if (targetTrack == null) {
-      _suppressBackendEvents = false;
-      state = state.copyWith(isUsingVideoBackend: false);
-      return;
-    }
+    YtmTrack? targetTrack;
+    _mediaSwitchSuppressCount++;
+    try {
+      try {
+        await _videoBackend.pause();
+      } catch (_) {}
+      try {
+        await _videoBackend.stop();
+      } catch (_) {}
+      if (!ref.mounted ||
+          generation != _playbackGeneration ||
+          switchGen != _mediaSwitchGeneration) {
+        return;
+      }
 
-    ref.read(playerPositionNotifierProvider).setImmediate(songPos);
-    _lastStatePositionSyncMs = songPos;
-    state = state.copyWith(
-      isUsingVideoBackend: false,
-      positionMs: songPos,
-      status: wasPlaying
-          ? PlayerPlaybackStatus.loading
-          : PlayerPlaybackStatus.paused,
-      isLoadingStream: wasPlaying,
-      clearErrorMessage: true,
-    );
+      targetTrack = pairing?.canonicalTrack ?? state.currentTrack;
+      if (targetTrack == null) {
+        state = state.copyWith(isUsingVideoBackend: false);
+        return;
+      }
+
+      ref.read(playerPositionNotifierProvider).setImmediate(songPos);
+      _lastStatePositionSyncMs = songPos;
+      state = state.copyWith(
+        isUsingVideoBackend: false,
+        positionMs: songPos,
+        status: wasPlaying
+            ? PlayerPlaybackStatus.loading
+            : PlayerPlaybackStatus.paused,
+        isLoadingStream: wasPlaying,
+        clearErrorMessage: true,
+      );
+    } finally {
+      _mediaSwitchSuppressCount--;
+    }
 
     final cancelToken = CancelToken();
     _activeCancelToken?.cancel('switch_to_audio');
@@ -3945,7 +3981,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 進まなければ、終了の合図が来なくても終わったものとして次へ進める。
   void _checkEndWatch() {
     if (!ref.mounted ||
-        _suppressBackendEvents ||
+        _isSuppressingBackendEvents ||
         _recoveringStream ||
         _awaitingInitialPlayback) {
       return;

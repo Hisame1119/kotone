@@ -760,5 +760,9 @@
   "castLost": "Đã mất kết nối với TV. Bạn có thể tiếp tục trên điện thoại.",
   "castPlaybackFailed": "Không thể phát bài hát này trên TV.",
   "privacyCastTitle": "Phát trên TV",
-  "privacyCastBody": "Khi bạn chọn một TV, ứng dụng sẽ gửi tên bài hát, nghệ sĩ, URL ảnh bìa, lời bài hát và URL âm thanh đến TV đó trong mạng của bạn. TV tự tải âm thanh và ảnh bìa. Thông tin đăng nhập không được gửi. Kết nối sử dụng Google Cast. Ứng dụng chỉ tìm TV khi danh sách đang mở."
+  "privacyCastBody": "Khi bạn chọn một TV, ứng dụng sẽ gửi tên bài hát, nghệ sĩ, URL ảnh bìa, lời bài hát và URL âm thanh đến TV đó trong mạng của bạn. TV tự tải âm thanh và ảnh bìa. Thông tin đăng nhập không được gửi. Kết nối sử dụng Google Cast. Ứng dụng chỉ tìm TV khi danh sách đang mở.",
+  "playerModeSong": "Bài hát",
+  "playerModeVideo": "Video",
+  "playerVideoFullscreen": "Toàn màn hình",
+  "playerVideoExitFullscreen": "Thoát toàn màn hình"
 }

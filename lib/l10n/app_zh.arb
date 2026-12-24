@@ -760,5 +760,9 @@
   "castLost": "与电视的连接已断开。可以在手机上继续播放。",
   "castPlaybackFailed": "无法在电视上播放此歌曲。",
   "privacyCastTitle": "在电视上播放",
-  "privacyCastBody": "选择电视并连接后，应用会将歌曲名、艺人名、封面图片 URL、歌词和音频 URL 发送到同一网络中的电视。音频和图片由电视直接加载。不会发送登录信息。连接使用 Google Cast。仅在打开设备列表时查找电视。"
+  "privacyCastBody": "选择电视并连接后，应用会将歌曲名、艺人名、封面图片 URL、歌词和音频 URL 发送到同一网络中的电视。音频和图片由电视直接加载。不会发送登录信息。连接使用 Google Cast。仅在打开设备列表时查找电视。",
+  "playerModeSong": "歌曲",
+  "playerModeVideo": "视频",
+  "playerVideoFullscreen": "全屏播放",
+  "playerVideoExitFullscreen": "退出全屏"
 }

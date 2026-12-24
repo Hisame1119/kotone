@@ -760,5 +760,9 @@
   "castLost": "La connexion à la TV a été perdue. Vous pouvez continuer sur le téléphone.",
   "castPlaybackFailed": "Impossible de lire ce titre sur la TV.",
   "privacyCastTitle": "Lecture sur une TV",
-  "privacyCastBody": "Lorsque vous choisissez une TV, l’application envoie le titre du morceau, l’artiste, l’URL de la pochette, les paroles et l’URL audio à cette TV sur votre réseau. La TV charge elle-même l’audio et la pochette. Aucune donnée de connexion n’est envoyée. La connexion utilise Google Cast. L’application recherche des téléviseurs uniquement lorsque la liste est ouverte."
+  "privacyCastBody": "Lorsque vous choisissez une TV, l’application envoie le titre du morceau, l’artiste, l’URL de la pochette, les paroles et l’URL audio à cette TV sur votre réseau. La TV charge elle-même l’audio et la pochette. Aucune donnée de connexion n’est envoyée. La connexion utilise Google Cast. L’application recherche des téléviseurs uniquement lorsque la liste est ouverte.",
+  "playerModeSong": "Chanson",
+  "playerModeVideo": "Vidéo",
+  "playerVideoFullscreen": "Plein écran",
+  "playerVideoExitFullscreen": "Quitter le plein écran"
 }

@@ -760,5 +760,9 @@
   "castLost": "與電視的連線已中斷。可以在手機上繼續播放。",
   "castPlaybackFailed": "無法在電視上播放這首歌曲。",
   "privacyCastTitle": "在電視上播放",
-  "privacyCastBody": "選擇電視並連線後，應用程式會將歌曲名稱、藝人名稱、封面圖片 URL、歌詞和音訊 URL 傳送到同一網路中的電視。音訊和圖片由電視直接載入。不會傳送登入資訊。連線使用 Google Cast。只有在開啟裝置清單時才會尋找電視。"
+  "privacyCastBody": "選擇電視並連線後，應用程式會將歌曲名稱、藝人名稱、封面圖片 URL、歌詞和音訊 URL 傳送到同一網路中的電視。音訊和圖片由電視直接載入。不會傳送登入資訊。連線使用 Google Cast。只有在開啟裝置清單時才會尋找電視。",
+  "playerModeSong": "歌曲",
+  "playerModeVideo": "影片",
+  "playerVideoFullscreen": "全螢幕播放",
+  "playerVideoExitFullscreen": "結束全螢幕"
 }
