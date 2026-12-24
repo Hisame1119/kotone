@@ -1,4 +1,5 @@
 import '../../lyrics/domain/lyrics_models.dart';
+import 'ytm_episode_models.dart';
 
 /// YouTube Music の検索対象フィルタ。
 enum YtmSearchFilter {
@@ -98,7 +99,8 @@ String? ytmDynamicMixPlaylistId(String? id) {
 ///
 /// アーティストページの「動画」棚の項目は、エピソードページ
 /// （`MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE`）への browse 参照で返ることがある。
-/// その browse では曲が取れず空のプレイリスト画面になるため、曲として再生する。
+/// The item stays a playable track; the page itself is opened through
+/// [YtmTrack.episodeDetailBrowseId] (#159).
 String? ytmPodcastEpisodeVideoId(String? browseId) {
   const prefix = 'MPED';
   final id = browseId?.trim() ?? '';
@@ -110,14 +112,21 @@ String? ytmPodcastEpisodeVideoId(String? browseId) {
 /// ポッドキャスト番組の参照（`MPSP<playlistId>`）を、中身を取得できる
 /// プレイリストの browseId（`VL<playlistId>`）に置き換える（#97）。
 ///
-/// 番組ページの browse はエピソード形式で返り曲として解析できないが、
-/// 番組の実体は通常のプレイリストなので、プレイリストとして開く。
+/// Pins and downloads identify a show by this playlist ID. The show page is
+/// opened with [ytmPodcastShowBrowseId] instead (#159).
 String? ytmPodcastShowPlaylistBrowseId(String? browseId) {
   const prefix = 'MPSP';
   final id = browseId?.trim() ?? '';
   if (!id.startsWith(prefix)) return null;
   final playlistId = id.substring(prefix.length);
   return playlistId.isEmpty ? null : 'VL$playlistId';
+}
+
+/// The show page ID (`MPSP<playlistId>`) for a show's playlist ID.
+String ytmPodcastShowBrowseId(String playlistBrowseId) {
+  final id = playlistBrowseId.trim();
+  if (id.startsWith('MPSP')) return id;
+  return 'MPSP${id.startsWith('VL') ? id.substring(2) : id}';
 }
 
 /// 曲のミックス（`RDAMVM<videoId>`）から起点の曲の videoId を取り出す。
@@ -157,6 +166,15 @@ bool ytmIsArtistSingleTrackShelf(YtmShelf shelf) {
     _ => false,
   };
 }
+
+/// Whether this is the artist page's "Videos" shelf, whose episode-treated
+/// items keep playing directly instead of opening the detail page (#159).
+bool ytmIsArtistVideoShelf(YtmShelf shelf) =>
+    !shelf.isEpisodeShelf &&
+    switch (shelf.title.trim()) {
+      '動画' || 'Videos' => true,
+      _ => false,
+    };
 
 /// アーティストへの参照（表示名と browseId）。
 class YtmArtistRef {
@@ -245,6 +263,8 @@ class YtmTrack {
     this.unpinFeedbackToken,
     this.isExplicit = false,
     this.liveKind = YtmLiveKind.none,
+    this.episodeBrowseId,
+    this.isPodcastShow = false,
   });
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
@@ -252,6 +272,7 @@ class YtmTrack {
     final albumId = json['albumBrowseId'];
     final count = json['itemCount'];
     final browseId = json['browseId'] as String?;
+    final episodeId = json['episodeBrowseId'];
     var videoId = (json['videoId'] as String? ?? '').trim();
     if (videoId.isEmpty) {
       // 旧データのミックス項目は videoId を持たないため、ID から補う。
@@ -277,6 +298,10 @@ class YtmTrack {
       subtitle: json['subtitle'] as String?,
       isExplicit: json['isExplicit'] == true,
       liveKind: YtmLiveKind.fromJson(json['liveKind']),
+      episodeBrowseId: episodeId is String && episodeId.isNotEmpty
+          ? episodeId
+          : null,
+      isPodcastShow: json['isPodcastShow'] == true,
     );
   }
 
@@ -321,6 +346,23 @@ class YtmTrack {
   /// ライブ配信の種類。ライブ配信（[isLiveStream]）は曲用プレイヤーではなく
   /// ステーション専用プレイヤーで再生する。
   final YtmLiveKind liveKind;
+
+  /// Episode page reference (`MPED<videoId>`). [browseId] stays null so the
+  /// item is still a playable track everywhere else.
+  final String? episodeBrowseId;
+
+  /// Whether this playlist reference is a podcast show.
+  final bool isPodcastShow;
+
+  /// Whether YouTube Music treats this item as an episode, not a song.
+  bool get isEpisode =>
+      isPlayable &&
+      (episodeBrowseId != null ||
+          musicVideoType == YtmMusicVideoType.podcastEpisode);
+
+  /// The episode page to open, or null when this is not an episode.
+  String? get episodeDetailBrowseId =>
+      isEpisode ? (episodeBrowseId ?? 'MPED$videoId') : null;
 
   /// ステーションまたは配信中ライブか。
   bool get isLiveStream => liveKind != YtmLiveKind.none;
@@ -421,6 +463,8 @@ class YtmTrack {
       if (itemCount != null) 'itemCount': itemCount,
       if (isExplicit) 'isExplicit': true,
       if (liveKind != YtmLiveKind.none) 'liveKind': liveKind.name,
+      if (episodeBrowseId != null) 'episodeBrowseId': episodeBrowseId,
+      if (isPodcastShow) 'isPodcastShow': true,
     };
   }
 
@@ -446,8 +490,12 @@ class YtmTrack {
     String? unpinFeedbackToken,
     bool? isExplicit,
     YtmLiveKind? liveKind,
+    String? episodeBrowseId,
+    bool? isPodcastShow,
   }) {
     return YtmTrack(
+      episodeBrowseId: episodeBrowseId ?? this.episodeBrowseId,
+      isPodcastShow: isPodcastShow ?? this.isPodcastShow,
       liveKind: liveKind ?? this.liveKind,
       itemType: itemType ?? _itemType,
       musicVideoType: musicVideoType ?? this.musicVideoType,
@@ -493,6 +541,8 @@ class YtmTrack {
           itemCount == other.itemCount &&
           isExplicit == other.isExplicit &&
           liveKind == other.liveKind &&
+          episodeBrowseId == other.episodeBrowseId &&
+          isPodcastShow == other.isPodcastShow &&
           _artistListEquals(artists, other.artists);
 
   @override
@@ -512,6 +562,8 @@ class YtmTrack {
     itemCount,
     isExplicit,
     liveKind,
+    episodeBrowseId,
+    isPodcastShow,
     Object.hashAll(artists),
   );
 }
@@ -538,15 +590,7 @@ List<YtmShelf> filterExplicitShelves(
   for (final shelf in shelves) {
     final items = filterExplicitTracks(shelf.items, hideExplicit: true);
     if (items.isEmpty) continue;
-    result.add(
-      YtmShelf(
-        title: shelf.title,
-        items: items,
-        browseId: shelf.browseId,
-        browseParams: shelf.browseParams,
-        isTrackList: shelf.isTrackList,
-      ),
-    );
+    result.add(shelf.withItems(items));
   }
   return result;
 }
@@ -626,7 +670,17 @@ class YtmShelf {
     this.browseId,
     this.browseParams,
     this.isTrackList = false,
+    this.episodes = const [],
   });
+
+  /// A shelf of episodes, whose [items] are the tracks of [episodes].
+  YtmShelf.ofEpisodes({
+    required this.title,
+    required this.episodes,
+    this.browseId,
+    this.browseParams,
+  }) : items = [for (final e in episodes) e.track],
+       isTrackList = false;
 
   factory YtmShelf.fromJson(Map<String, dynamic> json) {
     final rawItems = json['items'];
@@ -646,7 +700,21 @@ class YtmShelf {
       browseId: json['browseId'] as String?,
       browseParams: json['browseParams'] as String?,
       isTrackList: json['isTrackList'] == true,
+      episodes: _episodesFromJson(json['episodes'], parsedItems),
     );
+  }
+
+  /// Restores the episode details. Older data has none; details that do not
+  /// line up with [items] are dropped so the shelf is shown as a plain one.
+  static List<YtmEpisode> _episodesFromJson(Object? raw, List<YtmTrack> items) {
+    if (raw is! List || raw.length != items.length) return const [];
+    final result = <YtmEpisode>[];
+    for (var i = 0; i < raw.length; i++) {
+      final episode = YtmEpisode.tryFromExtrasJson(raw[i], items[i]);
+      if (episode == null) return const [];
+      result.add(episode);
+    }
+    return result;
   }
 
   final String title;
@@ -657,6 +725,28 @@ class YtmShelf {
   /// 曲の一覧として表示する棚か（アーティスト画面の人気曲など）。
   final bool isTrackList;
 
+  /// Episode details for each of [items], in the same order. Empty for every
+  /// other kind of shelf.
+  final List<YtmEpisode> episodes;
+
+  bool get isEpisodeShelf => episodes.isNotEmpty;
+
+  /// Copies this shelf with a subset of its items, keeping everything else.
+  YtmShelf withItems(List<YtmTrack> newItems) {
+    final kept = {for (final t in newItems) t.videoId};
+    return YtmShelf(
+      title: title,
+      items: newItems,
+      browseId: browseId,
+      browseParams: browseParams,
+      isTrackList: isTrackList,
+      episodes: [
+        for (final e in episodes)
+          if (kept.contains(e.track.videoId)) e,
+      ],
+    );
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'title': title,
@@ -664,6 +754,8 @@ class YtmShelf {
       if (browseId != null) 'browseId': browseId,
       if (browseParams != null) 'browseParams': browseParams,
       if (isTrackList) 'isTrackList': true,
+      if (episodes.isNotEmpty)
+        'episodes': [for (final e in episodes) e.toExtrasJson()],
     };
   }
 
@@ -676,7 +768,8 @@ class YtmShelf {
           title == other.title &&
           browseId == other.browseId &&
           browseParams == other.browseParams &&
-          _listEquals(items, other.items);
+          _listEquals(items, other.items) &&
+          _listEquals(episodes, other.episodes);
 
   @override
   int get hashCode =>

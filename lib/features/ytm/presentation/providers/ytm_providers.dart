@@ -12,6 +12,7 @@ import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_live_chat_api.dart';
 import '../../data/ytm_live_stream_api.dart';
 import '../../data/ytm_playlist_api.dart';
+import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../data/ytm_video_api.dart';
 import '../../domain/ytm_models.dart';
@@ -569,6 +570,8 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     );
     final wasPinned = existingIdx >= 0;
     final nowPinned = !wasPinned;
+    // Episodes can no longer be pinned, only unpinned (#159).
+    if (nowPinned && track.isEpisode) return false;
 
     final cachedTokens = _tokenCache[targetKey];
     final pinToken = track.pinFeedbackToken ?? cachedTokens?.pinToken;
@@ -671,6 +674,67 @@ final ytmPlaylistApiProvider = Provider<YtmPlaylistApi?>((ref) {
   final client = ref.watch(ytmInnerTubeClientProvider);
   return client is YtmPlaylistApi ? client as YtmPlaylistApi : null;
 });
+
+/// Episode pages and shows (null when the client does not support them).
+final ytmPodcastApiProvider = Provider<YtmPodcastApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmPodcastApi ? client as YtmPodcastApi : null;
+});
+
+/// Changes made here to "Episodes to watch later", by video ID.
+///
+/// Lists, the detail page, and menus read this first so they agree without
+/// reloading. It is discarded when the account changes.
+class SavedEpisodesNotifier extends Notifier<Map<String, bool>> {
+  final Set<String> _inFlight = {};
+  int _generation = 0;
+
+  @override
+  Map<String, bool> build() {
+    ref.watch(authControllerProvider.select((s) => s.feedCacheScope));
+    _generation++;
+    _inFlight.clear();
+    return const {};
+  }
+
+  /// Saves or removes an episode. Returns whether it worked, or null when a
+  /// change for the same episode is still being sent.
+  Future<bool?> setSaved(
+    String videoId, {
+    required bool saved,
+    String? markUnplayedToken,
+  }) async {
+    final api = ref.read(ytmPodcastApiProvider);
+    if (api == null) return false;
+    if (!_inFlight.add(videoId)) return null;
+    final generation = _generation;
+    final previous = state[videoId];
+    state = {...state, videoId: saved};
+    try {
+      await api.setEpisodeSavedForLater(
+        videoId,
+        saved: saved,
+        markUnplayedToken: markUnplayedToken,
+      );
+      return true;
+    } catch (e) {
+      DeviceLog.write('episode', 'save failed kind=${e.runtimeType}');
+      if (ref.mounted && generation == _generation) {
+        final restored = {...state}..remove(videoId);
+        if (previous != null) restored[videoId] = previous;
+        state = restored;
+      }
+      return false;
+    } finally {
+      if (generation == _generation) _inFlight.remove(videoId);
+    }
+  }
+}
+
+final savedEpisodesProvider =
+    NotifierProvider<SavedEpisodesNotifier, Map<String, bool>>(
+      SavedEpisodesNotifier.new,
+    );
 
 /// ライブ配信（ステーション）の音源解決（本体のクライアントが対応していなければ null）。
 final ytmLiveStreamApiProvider = Provider<YtmLiveStreamApi?>((ref) {

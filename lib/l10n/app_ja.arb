@@ -2974,5 +2974,106 @@
   "stationLiveChatEmpty": "まだメッセージはありません",
   "@stationLiveChatEmpty": {
     "description": "Station live chat sheet message shown when live chat is open but has no messages yet"
+  },
+  "episodeOpen": "エピソードへ移動",
+  "@episodeOpen": {
+    "description": "曲メニュー項目（動詞句）。エピソードの詳細ページを開く"
+  },
+  "episodeSaveForLater": "「後で視聴するエピソード」に保存",
+  "@episodeSaveForLater": {
+    "description": "ボタンの読み上げ・曲メニュー項目（動詞句）。YouTube Music の「後で視聴するエピソード」に保存する"
+  },
+  "episodeRemoveFromLater": "「後で視聴するエピソード」から削除",
+  "@episodeRemoveFromLater": {
+    "description": "ボタンの読み上げ・曲メニュー項目（動詞句）。「後で視聴するエピソード」から削除する"
+  },
+  "episodeSavedNotice": "「後で視聴するエピソード」に保存しました",
+  "@episodeSavedNotice": {
+    "description": "「後で視聴するエピソード」に保存した後の通知（文）"
+  },
+  "episodeRemovedNotice": "「後で視聴するエピソード」から削除しました",
+  "@episodeRemovedNotice": {
+    "description": "「後で視聴するエピソード」から削除した後の通知（文）"
+  },
+  "episodeSaveFailed": "「後で視聴するエピソード」を変更できませんでした",
+  "@episodeSaveFailed": {
+    "description": "「後で視聴するエピソード」の変更に失敗したときの通知（文）"
+  },
+  "episodeSaveLoginRequired": "エピソードを保存するにはログインが必要です",
+  "@episodeSaveLoginRequired": {
+    "description": "未ログインで「後で視聴するエピソード」に保存しようとしたときの通知（文）"
+  },
+  "episodeLoadFailed": "エピソードの詳細を読み込めませんでした",
+  "@episodeLoadFailed": {
+    "description": "エピソードの詳細ページを読み込めなかったときの文"
+  },
+  "episodePlayed": "再生済み",
+  "@episodePlayed": {
+    "description": "最後まで再生したエピソードの状態ラベル"
+  },
+  "episodeTimeLeft": "残り {time}",
+  "@episodeTimeLeft": {
+    "description": "途中まで再生したエピソードの残り時間。time は 1:23 形式",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "episodeOpenLinkFailed": "リンクを開けませんでした",
+  "@episodeOpenLinkFailed": {
+    "description": "概要のリンクを開けなかったときの通知（文）"
+  },
+  "podcastFallbackTitle": "ポッドキャスト",
+  "@podcastFallbackTitle": {
+    "description": "番組名が分からないときの番組画面の題名（名詞）"
+  },
+  "podcastLoadFailed": "番組を読み込めませんでした",
+  "@podcastLoadFailed": {
+    "description": "番組画面を読み込めなかったときの文"
+  },
+  "podcastEmpty": "エピソードがありません",
+  "@podcastEmpty": {
+    "description": "番組にエピソードが無いときの文"
+  },
+  "podcastFilterEmpty": "条件に合うエピソードはありません",
+  "@podcastFilterEmpty": {
+    "description": "絞り込みに合うエピソードが無いときの文"
+  },
+  "podcastClearFilter": "絞り込みを解除",
+  "@podcastClearFilter": {
+    "description": "絞り込みを外すボタン（動詞句）"
+  },
+  "podcastSort": "並べ替え",
+  "@podcastSort": {
+    "description": "番組のエピソードの並べ替えシートの見出し（名詞）"
+  },
+  "podcastSortNewest": "新しい順",
+  "@podcastSortNewest": {
+    "description": "並べ替えの選択肢。新しい順"
+  },
+  "podcastSortOldest": "古い順",
+  "@podcastSortOldest": {
+    "description": "並べ替えの選択肢。古い順"
+  },
+  "podcastSortPopular": "人気順",
+  "@podcastSortPopular": {
+    "description": "並べ替えの選択肢。人気順"
+  },
+  "podcastSortCreator": "作者が指定した順",
+  "@podcastSortCreator": {
+    "description": "並べ替えの選択肢。番組の作者が決めた順序"
+  },
+  "podcastFilterInProgress": "再生途中",
+  "@podcastFilterInProgress": {
+    "description": "絞り込みチップ。途中まで再生したエピソード"
+  },
+  "podcastFilterUnplayed": "未再生",
+  "@podcastFilterUnplayed": {
+    "description": "絞り込みチップ。まだ再生していないエピソード"
+  },
+  "podcastFilterDownloaded": "ダウンロード済み",
+  "@podcastFilterDownloaded": {
+    "description": "絞り込みチップ。端末に保存したエピソード"
   }
 }
