@@ -3190,6 +3190,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return showPlayerMoreSheet(
       context,
       title: context.l10n.menuSleepTimer,
+      titleOnlyHeader: true,
       itemsBuilder: (sheetContext, sheetRef) {
         final l10n = sheetContext.l10n;
         final playerState = sheetRef.watch(playerControllerProvider);
@@ -4659,6 +4660,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     return showPlayerMoreSheet(
       context,
       title: context.l10n.menuProviderSelection,
+      titleOnlyHeader: true,
       itemsBuilder: (sheetContext, sheetRef) {
         final l10n = sheetContext.l10n;
         final playerState = sheetRef.watch(playerControllerProvider);
