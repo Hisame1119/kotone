@@ -730,13 +730,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   /// Serializes ownership return from station back to song, awaiting station
-  /// backend stop before starting song playback.
-  Future<void> _takeBackendFromStation() async {
-    _needsAudioReloadAfterStation = false;
+  /// backend stop before starting song playback. Returns `false` if handoff
+  /// fails closed or the controller is disposed.
+  Future<bool> _takeBackendFromStation() async {
     _cancelAcquisition();
-    await ref.read(playbackOwnerProvider.notifier).takeForSong();
-    if (!ref.mounted) return;
+    final taken = await ref.read(playbackOwnerProvider.notifier).takeForSong();
+    if (!taken || !ref.mounted) return false;
+    _needsAudioReloadAfterStation = false;
     _syncRemotePlayRouting();
+    return true;
   }
 
   /// ステーションへ再生エンジンを譲る。曲は一時停止し、位置・キュー・状態は
@@ -819,8 +821,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (track == null || _reloadingAfterStation) return;
     _reloadingAfterStation = true;
     try {
-      await ref.read(playbackOwnerProvider.notifier).takeForSong();
-      if (!ref.mounted) return;
+      final taken = await ref
+          .read(playbackOwnerProvider.notifier)
+          .takeForSong();
+      if (!taken || !ref.mounted) return;
       final generation = _playbackGeneration;
       final cancelToken = CancelToken();
       _activeCancelToken?.cancel('superseded');
@@ -870,21 +874,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required void Function() select,
     required bool resume,
   }) async {
-    if (!_stationOwnsBackend) await suspendForStation();
-    if (!ref.mounted) return;
-    _suppressBackendEvents = true;
-    try {
-      await _videoBackend.stop();
-    } catch (_) {}
-    try {
-      await _backend.stop();
-    } catch (_) {
-      // 切断済みの TV は止められない。
+    if (_stationOwnsBackend) {
+      // Complete station backend release and ownership handoff before
+      // touching any shared backend or switching the routing target.
+      final taken = await ref
+          .read(playbackOwnerProvider.notifier)
+          .takeForSong();
+      if (!taken || !ref.mounted) return;
+    } else {
+      await suspendForStation();
+      if (!ref.mounted) return;
     }
-    if (!ref.mounted) return;
-    select();
-    _suppressBackendEvents = false;
-    await ref.read(playbackOwnerProvider.notifier).takeForSong();
+    _mediaSwitchSuppressCount++;
+    try {
+      try {
+        await _videoBackend.stop();
+      } catch (_) {}
+      try {
+        await _backend.stop();
+      } catch (_) {
+        // A disconnected TV backend cannot be stopped.
+      }
+      if (!ref.mounted) return;
+      select();
+    } finally {
+      _mediaSwitchSuppressCount--;
+    }
     if (!ref.mounted) return;
     _syncRemotePlayRouting();
     if (resume && state.currentTrack != null) await _reloadAfterStation();
@@ -1233,8 +1248,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ref.read(stationOpenRequestProvider.notifier).request(track);
       return;
     }
-    await _takeBackendFromStation();
-    if (!ref.mounted) return;
+    if (!await _takeBackendFromStation()) return;
     if (routeLiveToStation) _lastPlayPressAt = monotonicNow();
 
     _endHistorySession();
@@ -1486,8 +1500,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// ローカルバンドル済みデモ楽曲を全画面プレイヤーで再生する。
   Future<void> playLocalDemo(LoadedLocalDemo demo) async {
-    await _takeBackendFromStation();
-    if (!ref.mounted) return;
+    if (!await _takeBackendFromStation()) return;
     final track = YtmTrack(
       videoId: demo.manifest.videoId,
       title: demo.manifest.title,

@@ -779,6 +779,129 @@ void main() {
       );
       expect(video.playCallCount, 0);
     });
+
+    test('switchPlaybackTarget completes station release before stopping shared backends or invoking select', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith((ref) => const [_station1]),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final ownerNotifier = container.read(playbackOwnerProvider.notifier);
+      final player = container.read(playerControllerProvider.notifier);
+
+      // Register a delayed station release hook to assert exact ordering.
+      final events = <String>[];
+      var releaseFinished = false;
+      ownerNotifier.set(PlaybackOwner.station);
+      ownerNotifier.registerStationRelease(() async {
+        events.add('release_start');
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        releaseFinished = true;
+        events.add('release_done');
+      });
+
+      final videoStopsBefore = video.stopCallCount;
+      final future = player.switchPlaybackTarget(
+        select: () {
+          expect(releaseFinished, isTrue);
+          expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+          events.add('select');
+        },
+        resume: false,
+      );
+
+      // While station release is still in flight, PlayerController must not
+      // touch shared backends or flip ownership.
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(video.stopCallCount, videoStopsBefore);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+
+      await future;
+      expect(events, ['release_start', 'release_done', 'select']);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+    });
+
+    test('takeForSong fails closed on release exception, keeping station ownership and blocking song backend calls until retry succeeds', () async {
+      final api = _FakeStationLiveApi();
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final container = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(audio),
+          videoBackendProvider.overrideWithValue(video),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith((ref) => const [_station1]),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+
+      final ownerNotifier = container.read(playbackOwnerProvider.notifier);
+      final player = container.read(playerControllerProvider.notifier);
+
+      var shouldThrow = true;
+      ownerNotifier.set(PlaybackOwner.station);
+      ownerNotifier.registerStationRelease(() async {
+        if (shouldThrow) {
+          throw StateError('SECRET_RELEASE_ERROR_999');
+        }
+      });
+
+      // Concurrent takeForSong() calls fail closed together.
+      final results = await Future.wait([
+        ownerNotifier.takeForSong(),
+        ownerNotifier.takeForSong(),
+      ]);
+      expect(results, [false, false]);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+
+      // switchPlaybackTarget and playTrack must not touch backends or call select.
+      final videoStopsBefore = video.stopCallCount;
+      var selectCalled = false;
+      await player.switchPlaybackTarget(
+        select: () => selectCalled = true,
+        resume: false,
+      );
+      await player.playTrack(_songA, queue: const [_songA]);
+      expect(selectCalled, isFalse);
+      expect(video.stopCallCount, videoStopsBefore);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+      expect(DeviceLog.dump(), isNot(contains('SECRET_RELEASE_ERROR_999')));
+
+      // Once station release recovers, subsequent takeForSong succeeds cleanly.
+      shouldThrow = false;
+      expect(await ownerNotifier.takeForSong(), isTrue);
+      expect(container.read(playbackOwnerProvider), PlaybackOwner.song);
+    });
   });
 
   group('A4-A7: StationScreen Shorts live layout, 16:9 comments sheet, and responsive layouts', () {

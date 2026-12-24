@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/device_log.dart';
 import '../../../ytm/domain/ytm_models.dart';
 
 /// 共用の再生エンジン（`AudioBackend`）をいま使っている側。
@@ -17,7 +18,7 @@ enum PlaybackOwner {
 
 class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
   Future<void> Function()? _stationRelease;
-  Future<void>? _pendingTakeForSong;
+  Future<bool>? _pendingTakeForSong;
 
   @override
   PlaybackOwner build() {
@@ -45,26 +46,38 @@ class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
   /// Serializes ownership handoff from station back to song, awaiting full
   /// backend stop on the station side before flipping ownership to song.
   /// Concurrent calls coalesce onto the same in-flight Future.
-  Future<void> takeForSong() {
+  ///
+  /// Returns `true` when ownership is confirmed as [PlaybackOwner.song].
+  /// Fails closed (keeps [PlaybackOwner.station] and returns `false`) if the
+  /// registered station release callback throws or the notifier is disposed.
+  Future<bool> takeForSong() {
     final pending = _pendingTakeForSong;
     if (pending != null) return pending;
-    if (state == PlaybackOwner.song) return Future<void>.value();
+    if (state == PlaybackOwner.song) return Future<bool>.value(true);
     final future = _runTakeForSong();
     _pendingTakeForSong = future;
     return future;
   }
 
-  Future<void> _runTakeForSong() async {
+  Future<bool> _runTakeForSong() async {
     try {
       final release = _stationRelease;
       if (release != null) {
         try {
           await release();
-        } catch (_) {}
+        } catch (e) {
+          DeviceLog.write(
+            'playback_owner',
+            'station release failed kind=${e.runtimeType}',
+          );
+          return false;
+        }
       }
-      if (ref.mounted && state != PlaybackOwner.song) {
+      if (!ref.mounted) return false;
+      if (state != PlaybackOwner.song) {
         state = PlaybackOwner.song;
       }
+      return state == PlaybackOwner.song;
     } finally {
       _pendingTakeForSong = null;
     }
