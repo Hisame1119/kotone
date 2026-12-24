@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../core/diagnostics/device_log.dart';
@@ -559,16 +560,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   void _armLocalHide(BuildContext context, String docKey) {
     _armedLocalHideTimer?.cancel();
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
     setState(() {
       _armedLocalHideDocKey = docKey;
     });
-    final controller = messenger.showSnackBar(
-      SnackBar(
-        content: Text(context.l10n.playerLyricsHideStep1Guide),
-        duration: _localHideArmDuration,
-      ),
+    final controller = showAppMessage(
+      context,
+      context.l10n.playerLyricsHideStep1Guide,
+      severity: AppMessageSeverity.info,
+      duration: _localHideArmDuration,
     );
     _armedGuideSnackBarController = controller;
     _armedLocalHideTimer = Timer(_localHideArmDuration, () {
@@ -582,10 +581,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _armedLocalHideTimer = null;
     final guide = _armedGuideSnackBarController;
     _armedGuideSnackBarController = null;
-    if (closeGuideSnackBar && guide != null) {
-      try {
-        guide.close();
-      } catch (_) {}
+    if (closeGuideSnackBar) {
+      closeAppMessageController(guide);
     }
     if (_armedLocalHideDocKey != null) {
       if (mounted) {
@@ -1408,12 +1405,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     Widget wrapDark(Widget child) {
       // overlayProgress の変化でウィジェットツリーの階層が変わらないよう、
-      // 常に同じ AnnotatedRegion -> Theme 構造を保ち value のみ切り替える。
+      // 常に同じ AnnotatedRegion -> Theme -> AppMessageInsets 構造を保ち value のみ切り替える。
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: widget.overlayProgress >= 0.5
             ? darkSurface.systemUiOverlayStyle
             : parentOverlayStyle,
-        child: Theme(data: darkTheme, child: child),
+        child: Theme(
+          data: darkTheme,
+          child: AppMessageInsets(
+            margin: kDefaultAppMessageMargin,
+            child: child,
+          ),
+        ),
       );
     }
 
@@ -2552,12 +2555,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// 即時反映し、遷移系はシートを閉じてから実行する。
   Future<void> _showPlayerMoreSheet(BuildContext context, YtmTrack track) {
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final presenter = AppMessagePresenter.of(context);
     void notify(String? text) {
       if (text == null) return;
-      if (messenger?.mounted ?? false) {
-        messenger!.showSnackBar(SnackBar(content: Text(text)));
-      }
+      presenter.show(text, severity: AppMessageSeverity.info);
     }
 
     YtmTrack targetOf(WidgetRef sheetRef) =>
@@ -2675,7 +2676,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             onTap: () => unawaited(
               startYtmTrackMix(
                 container,
-                messenger,
+                presenter.messenger,
                 target,
                 failureMessage: l10n.menuMixStartFailed,
               ),
@@ -3598,10 +3599,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Future<void> _copyDiagnostics() async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final presenter = AppMessagePresenter.of(context);
     final message = context.l10n.settingsCopyDiagnosticsDone;
     await Clipboard.setData(ClipboardData(text: DeviceLog.dump()));
-    messenger?.showSnackBar(SnackBar(content: Text(message)));
+    presenter.show(message, severity: AppMessageSeverity.success);
   }
 
   Widget _buildErrorBanner(PlayerQueueState playerState) {
@@ -3670,7 +3671,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   void _showHiddenLyricsUndoSnackBar({
-    required ScaffoldMessengerState messenger,
+    required AppMessagePresenter presenter,
     required String message,
     required String undoLabel,
     required HiddenLyricsEntry? entry,
@@ -3678,26 +3679,22 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }) {
     final playerController = ref.read(playerControllerProvider.notifier);
     var undoHandled = false;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(message),
-        action: entry == null
-            ? null
-            : SnackBarAction(
-                label: undoLabel,
-                onPressed: () {
-                  if (undoHandled) return;
-                  undoHandled = true;
-                  unawaited(
-                    playerController.unhideAndRestoreLyrics(
-                      entry,
-                      cancelUnisonVote: cancelUnisonVote,
-                    ),
-                  );
-                },
-              ),
-      ),
+    presenter.show(
+      message,
+      severity: AppMessageSeverity.info,
+      actionLabel: entry == null ? null : undoLabel,
+      onAction: entry == null
+          ? null
+          : () {
+              if (undoHandled) return;
+              undoHandled = true;
+              unawaited(
+                playerController.unhideAndRestoreLyrics(
+                  entry,
+                  cancelUnisonVote: cancelUnisonVote,
+                ),
+              );
+            },
     );
   }
 
@@ -3707,7 +3704,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required int vote,
     LyricsAttribution? attribution,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     final communityState = ref.read(unisonCommunityProvider);
     final initialVote = communityState
@@ -3721,9 +3718,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (!mounted) return;
 
     if (!result.success || !isCastingDownvote) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.resolveAppMessage(result.message))),
+      final severity = !result.success
+          ? AppMessageSeverity.error
+          : (!result.counted
+                ? AppMessageSeverity.warning
+                : AppMessageSeverity.success);
+      presenter.show(
+        l10n.resolveAppMessage(result.message),
+        severity: severity,
       );
       return;
     }
@@ -3749,7 +3751,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ? l10n.playerLyricsUnisonDownvoteSwitched
         : l10n.playerLyricsUnisonDownvoteHidden;
     _showHiddenLyricsUndoSnackBar(
-      messenger: messenger,
+      presenter: presenter,
       message: message,
       undoLabel: l10n.commonUndo,
       entry: switchResult.hiddenEntry,
@@ -3759,7 +3761,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   Future<void> _handleConfirmLocalHide() async {
     if (_isHidingLyrics) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     _disarmLocalHide(closeGuideSnackBar: true);
     setState(() => _isHidingLyrics = true);
@@ -3775,7 +3777,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
     if (!mounted || hideResult.hiddenEntry == null) return;
     _showHiddenLyricsUndoSnackBar(
-      messenger: messenger,
+      presenter: presenter,
       message: l10n.playerLyricsHiddenMessage,
       undoLabel: l10n.commonUndo,
       entry: hideResult.hiddenEntry,
@@ -3784,7 +3786,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }
 
   Future<void> _handleUnisonRequestLyrics(YtmTrack track) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final controller = ref.read(playerControllerProvider.notifier);
     final result = await ref
         .read(unisonCommunityProvider.notifier)
@@ -3795,16 +3797,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           thumbnailUrl: track.artworkUrl,
         );
     if (!mounted) return;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(context.l10n.resolveAppMessage(result.message)),
-        action: result.status == UnisonRequestStatus.alreadyAvailable
-            ? SnackBarAction(
-                label: context.l10n.playerLyricsRetry,
-                onPressed: () => unawaited(controller.retryCurrentLyrics()),
-              )
-            : null,
-      ),
+    final severity = !result.success
+        ? AppMessageSeverity.error
+        : result.status == UnisonRequestStatus.created
+        ? AppMessageSeverity.success
+        : AppMessageSeverity.info;
+    presenter.show(
+      context.l10n.resolveAppMessage(result.message),
+      severity: severity,
+      actionLabel: result.status == UnisonRequestStatus.alreadyAvailable
+          ? context.l10n.playerLyricsRetry
+          : null,
+      onAction: result.status == UnisonRequestStatus.alreadyAvailable
+          ? () => unawaited(controller.retryCurrentLyrics())
+          : null,
     );
   }
 
@@ -3812,7 +3818,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required int lyricsId,
     LyricsAttribution? attribution,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final draft = await showDialog<_UnisonReportDraft>(
       context: context,
       builder: (_) => const _UnisonReportDialog(),
@@ -3828,8 +3834,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           attribution: attribution,
         );
     if (!mounted) return;
-    messenger.showSnackBar(
-      SnackBar(content: Text(context.l10n.resolveAppMessage(result.message))),
+    presenter.show(
+      context.l10n.resolveAppMessage(result.message),
+      severity: result.success
+          ? AppMessageSeverity.success
+          : AppMessageSeverity.error,
     );
   }
 
@@ -4050,18 +4059,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   Future<void> _handleSelectLyricsProvider(
     LyricsProviderType? providerType,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final presenter = AppMessagePresenter.of(context);
     final found = await ref
         .read(playerControllerProvider.notifier)
         .selectLyricsProvider(providerType);
     if (!mounted) return;
     if (providerType != null && !found) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.playerLyricsProviderNotFound(providerType.displayName),
-          ),
-        ),
+      presenter.show(
+        context.l10n.playerLyricsProviderNotFound(providerType.displayName),
+        severity: AppMessageSeverity.info,
       );
     }
   }

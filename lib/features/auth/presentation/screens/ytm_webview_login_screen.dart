@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -92,8 +93,10 @@ class _YtmManualCookieLoginBodyState
         status.signedIn &&
         (!prevSignedIn || status.pcLoginStatus == 'completed')) {
       _awaitingPcLogin = false;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.accountSignInSuccess)),
+      showAppMessage(
+        context,
+        context.l10n.accountSignInSuccess,
+        severity: AppMessageSeverity.success,
       );
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
@@ -123,8 +126,10 @@ class _YtmManualCookieLoginBodyState
       _awaitingPcLogin = false;
       await ref.read(authControllerProvider.notifier).refreshServerSession();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.accountSignInSuccess)),
+      showAppMessage(
+        context,
+        context.l10n.accountSignInSuccess,
+        severity: AppMessageSeverity.success,
       );
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
@@ -148,8 +153,10 @@ class _YtmManualCookieLoginBodyState
     if (_submittingCookie) return;
     final raw = _cookieController.text.trim();
     if (YtmAuthCredentials.parseFromCookieHeader(raw) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.authCookieInputRequired)),
+      showAppMessage(
+        context,
+        context.l10n.authCookieInputRequired,
+        severity: AppMessageSeverity.warning,
       );
       return;
     }
@@ -169,7 +176,7 @@ class _YtmManualCookieLoginBodyState
       final err = errorMessage != null
           ? context.l10n.resolveAppMessage(errorMessage)
           : context.l10n.authLoginFailed;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+      showAppMessage(context, err, severity: AppMessageSeverity.error);
     }
   }
 

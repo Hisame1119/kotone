@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/app_messages.dart';
 import '../../../../app/ui_glass.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
@@ -23,8 +24,12 @@ bool canEditYtmPlaylistsNow(WidgetRef ref) =>
     ref.read(authControllerProvider).isSignedIn &&
     ref.read(ytmPlaylistApiProvider) != null;
 
-void _toast(ScaffoldMessengerState? messenger, String text) {
-  messenger?.showSnackBar(SnackBar(content: Text(text)));
+void _toast(
+  ScaffoldMessengerState? messenger,
+  String text, {
+  AppMessageSeverity severity = AppMessageSeverity.info,
+}) {
+  AppMessagePresenter.fromMessenger(messenger).show(text, severity: severity);
 }
 
 /// 画面が先に破棄されても使えるよう、await の前に取っておく。
@@ -209,13 +214,18 @@ Future<({String id, String title})?> createYtmPlaylist(
       videoId == null
           ? l10n.playlistCreatedTitle(draft.title)
           : l10n.playlistCreatedAndAddedTitle(draft.title),
+      severity: AppMessageSeverity.success,
     );
     container.read(ytmCreatedPlaylistsProvider.notifier).add(id);
     refreshYtmLibrary(container);
     return (id: id, title: draft.title);
   } catch (e) {
     DeviceLog.write('playlist', 'create ui failed kind=${e.runtimeType}');
-    _toast(messenger, l10n.playlistCreateFailed);
+    _toast(
+      messenger,
+      l10n.playlistCreateFailed,
+      severity: AppMessageSeverity.error,
+    );
     return null;
   }
 }
@@ -277,11 +287,10 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
     alreadyAdded = knownVideoIds.contains(track.videoId);
   } else {
     // 公式の応答には「すでに入っているか」が無いので、中身を読んで確かめる。
-    final checking = messenger?.showSnackBar(
-      SnackBar(
-        content: Text(l10n.playlistChecking),
-        duration: const Duration(seconds: 15),
-      ),
+    final checking = AppMessagePresenter.fromMessenger(messenger).show(
+      l10n.playlistChecking,
+      severity: AppMessageSeverity.info,
+      duration: const Duration(seconds: 15),
     );
     try {
       final items = await container
@@ -296,7 +305,7 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
       );
       alreadyAdded = false;
     } finally {
-      checking?.close();
+      closeAppMessageController(checking);
     }
   }
   if (alreadyAdded) {
@@ -333,12 +342,20 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
     );
     onAdded?.call(setVideoId);
     if (showSuccessToast) {
-      _toast(messenger, l10n.playlistAddedToTitle(playlistTitle));
+      _toast(
+        messenger,
+        l10n.playlistAddedToTitle(playlistTitle),
+        severity: AppMessageSeverity.success,
+      );
     }
     return YtmPlaylistAddOutcome.added;
   } catch (e) {
     DeviceLog.write('playlist', 'add ui failed kind=${e.runtimeType}');
-    _toast(messenger, l10n.playlistAddFailed);
+    _toast(
+      messenger,
+      l10n.playlistAddFailed,
+      severity: AppMessageSeverity.error,
+    );
     return YtmPlaylistAddOutcome.failed;
   }
 }
@@ -468,12 +485,20 @@ Future<bool> editYtmPlaylistDetails(
           : null,
       privacy: draft.privacy != oldPrivacy ? draft.privacy : null,
     );
-    _toast(messenger, l10n.playlistUpdated);
+    _toast(
+      messenger,
+      l10n.playlistUpdated,
+      severity: AppMessageSeverity.success,
+    );
     refreshYtmLibrary(container);
     return true;
   } catch (e) {
     DeviceLog.write('playlist', 'edit ui failed kind=${e.runtimeType}');
-    _toast(messenger, l10n.playlistUpdateFailed);
+    _toast(
+      messenger,
+      l10n.playlistUpdateFailed,
+      severity: AppMessageSeverity.error,
+    );
     return false;
   }
 }
@@ -516,7 +541,11 @@ Future<bool> deleteYtmPlaylist(
   if (ok != true) return false;
   try {
     await api.deletePlaylist(playlistId);
-    _toast(messenger, l10n.playlistDeletedTitle(title));
+    _toast(
+      messenger,
+      l10n.playlistDeletedTitle(title),
+      severity: AppMessageSeverity.success,
+    );
     container
         .read(ytmCreatedPlaylistsProvider.notifier)
         .remove(bareYtmPlaylistId(playlistId));
@@ -529,7 +558,11 @@ Future<bool> deleteYtmPlaylist(
     return true;
   } catch (e) {
     DeviceLog.write('playlist', 'delete ui failed kind=${e.runtimeType}');
-    _toast(messenger, l10n.playlistDeleteFailed);
+    _toast(
+      messenger,
+      l10n.playlistDeleteFailed,
+      severity: AppMessageSeverity.error,
+    );
     return false;
   }
 }
