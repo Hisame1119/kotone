@@ -206,9 +206,7 @@ class _UpdatedDialog extends StatelessWidget {
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     return AlertDialog(
-      backgroundColor: surface.isDark
-          ? const Color(0xFF17171F)
-          : surface.cardBg,
+      scrollable: true,
       title: Text(l10n.updateUpdatedTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -226,10 +224,12 @@ class _UpdatedDialog extends StatelessWidget {
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(false),
           child: Text(l10n.commonClose),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(l10n.commonDetails),
         ),
@@ -289,9 +289,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     return AlertDialog(
-      backgroundColor: surface.isDark
-          ? const Color(0xFF17171F)
-          : surface.cardBg,
+      scrollable: true,
       title: Text(l10n.updateAvailableTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -340,10 +338,12 @@ class _UpdateDialogState extends State<_UpdateDialog> {
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(false),
           child: Text(l10n.commonLater),
         ),
         FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(true),
           child: Text(l10n.commonDownload),
         ),

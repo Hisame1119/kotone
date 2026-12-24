@@ -250,23 +250,18 @@ class AppIconNotifier extends Notifier<AppIconState> {
       );
       unawaited(_persist(variant));
       return true;
-    } on PlatformException catch (e) {
+    } on PlatformException catch (_) {
       if (!ref.mounted) return false;
       state = state.copyWith(
         isApplying: false,
-        errorMessage: e.message != null && e.message!.isNotEmpty
-            ? AppMessage.server(e.message!)
-            : const AppMessage(AppMessageKind.appIconChangeFailed),
+        errorMessage: const AppMessage(AppMessageKind.appIconChangeFailed),
       );
       return false;
-    } catch (e) {
+    } catch (_) {
       if (!ref.mounted) return false;
       state = state.copyWith(
         isApplying: false,
-        errorMessage: AppMessage(
-          AppMessageKind.appIconChangeFailedDetail,
-          detail: '$e',
-        ),
+        errorMessage: const AppMessage(AppMessageKind.appIconChangeFailed),
       );
       return false;
     }

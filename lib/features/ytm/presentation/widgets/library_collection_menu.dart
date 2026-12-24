@@ -849,35 +849,20 @@ Future<void> _runAction(
   }
 }
 
-Future<bool?> _confirmDeleteDownload(
+Future<bool> _confirmDeleteDownload(
   BuildContext context,
   LibraryCollectionTarget target,
 ) {
   final body = target.isSmart
       ? context.l10n.downloadsDeleteSmartCollectionMessage(target.title)
       : context.l10n.menuDeleteDownloadedCollectionMessage(target.title);
-  return showDialog<bool>(
-    context: context,
-    useRootNavigator: true,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(dialogContext.l10n.menuDeleteDownloadTitle),
-      content: Text(body),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(dialogContext.l10n.commonCancel),
-        ),
-        FilledButton(
-          key: const Key('collection_delete_download_confirm'),
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color(0xFFFF2D55),
-            foregroundColor: Colors.white,
-          ),
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(dialogContext.l10n.commonDelete),
-        ),
-      ],
-    ),
+  return showAppConfirmDialog(
+    context,
+    title: context.l10n.menuDeleteDownloadTitle,
+    message: body,
+    confirmLabel: context.l10n.commonDelete,
+    destructive: true,
+    confirmButtonKey: const Key('collection_delete_download_confirm'),
   );
 }
 

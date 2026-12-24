@@ -471,12 +471,9 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       _audio.load();
 
       await loadCompleter.future;
-    } catch (e) {
+    } catch (_) {
       if (_disposed || generation != _loadGeneration) return;
-      final msg = AppMessage(
-        AppMessageKind.audioDecodePrepareFailed,
-        detail: '$e',
-      );
+      const msg = AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
       _lastErrorMessage = msg;
       _isLoaded = false;
       onError?.call(msg);
@@ -508,7 +505,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
         final mediaErr = _audio.error;
         _lastErrorMessage = mediaErr != null
             ? _formatMediaError(mediaErr)
-            : AppMessage(AppMessageKind.playbackFailedDetail, detail: '$e');
+            : const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
       }
       return false;
     }
@@ -640,14 +637,6 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
       4 => 'MEDIA_ERR_SRC_NOT_SUPPORTED',
       _ => 'CODE_${error.code}',
     };
-    final detail = error.message.trim();
-    if (detail.isNotEmpty) {
-      return AppMessage(
-        AppMessageKind.audioErrorCodeDetail,
-        codeLabel: codeLabel,
-        detail: detail,
-      );
-    }
     return AppMessage(AppMessageKind.audioErrorCode, codeLabel: codeLabel);
   }
 }

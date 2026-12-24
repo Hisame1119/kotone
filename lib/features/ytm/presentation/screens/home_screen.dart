@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
@@ -59,7 +60,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   _HomeMood? _selectedMood;
   final Map<_HomeMood, List<YtmTrack>> _moodCache = {};
   bool _isLoadingMood = false;
-  String? _moodError;
+  Object? _moodError;
   int _moodRequestGen = 0;
 
   Future<void> _selectMood(_HomeMood mood, {bool forceRefresh = false}) async {
@@ -125,7 +126,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted || gen != _moodRequestGen) return;
       setState(() {
         _isLoadingMood = false;
-        _moodError = '$e';
+        _moodError = e;
       });
     }
   }
@@ -375,26 +376,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
     if (_moodError != null) {
-      return Padding(
+      return AppErrorState(
         key: ValueKey<String>('home_mood_${mood.name}_error'),
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            Text(
-              context.l10n.homeMoodLoadFailed(_moodError!),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            IconButton.filledTonal(
-              tooltip: context.l10n.commonRefresh,
-              onPressed: () {
-                _moodCache.remove(mood);
-                unawaited(_selectMood(mood, forceRefresh: true));
-              },
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
+        message: context.l10n.homeMoodLoadFailed(
+          localizeUserError(context.l10n, _moodError!),
         ),
+        retryTooltip: context.l10n.commonRefresh,
+        onRetry: () {
+          _moodCache.remove(mood);
+          unawaited(_selectMood(mood, forceRefresh: true));
+        },
       );
     }
     if (tracks.isEmpty) {
@@ -509,40 +500,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             singleTrackQueue: true,
           ),
-        Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              Icon(
-                Icons.cloud_off_rounded,
-                size: 44,
-                color: context.kotoneTheme.fg(0.60),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                l10n.homeLoadFailed,
-                style: Theme.of(context).textTheme.titleSmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '$error',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: context.kotoneTheme.fg(0.56)),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              IconButton.filledTonal(
-                tooltip: l10n.commonRefresh,
-                onPressed: () => unawaited(
-                  ref.read(ytmHomeShelvesProvider.notifier).refresh(),
-                ),
-                icon: const Icon(Icons.refresh_rounded),
-              ),
-            ],
-          ),
+        AppErrorState(
+          icon: Icons.cloud_off_rounded,
+          message: l10n.homeLoadFailed,
+          detail: localizeUserError(l10n, error),
+          retryTooltip: l10n.commonRefresh,
+          onRetry: () =>
+              unawaited(ref.read(ytmHomeShelvesProvider.notifier).refresh()),
         ),
       ],
     );

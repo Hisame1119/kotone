@@ -3607,53 +3607,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   Widget _buildErrorBanner(PlayerQueueState playerState) {
     final track = playerState.currentTrack;
+    final message = playerState.errorMessage == null
+        ? ''
+        : context.l10n.resolveAppMessage(playerState.errorMessage!);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: GestureDetector(
-        // 長押しで再生経路の診断ログをコピーする（不具合報告用）。
+      child: AppInlineMessageBanner(
+        severity: AppMessageSeverity.error,
+        message: message,
+        maxLines: 2,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        // Long press copies diagnostic logs for bug reports.
         onLongPress: () => unawaited(_copyDiagnostics()),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFF0033).withValues(alpha: 0.22),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: const Color(0xFFFF4D6D).withValues(alpha: 0.5),
-            ),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                size: 18,
-                color: Color(0xFFFF9EB0),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  playerState.errorMessage == null
-                      ? ''
-                      : context.l10n.resolveAppMessage(
-                          playerState.errorMessage!,
-                        ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
+        trailing: track != null
+            ? IconButton(
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                tooltip: context.l10n.commonRetry,
+                onPressed: () => unawaited(
+                  ref
+                      .read(playerControllerProvider.notifier)
+                      .playTrack(track, queue: playerState.queue),
                 ),
-              ),
-              if (track != null)
-                IconButton(
-                  tooltip: context.l10n.commonRetry,
-                  onPressed: () => unawaited(
-                    ref
-                        .read(playerControllerProvider.notifier)
-                        .playTrack(track, queue: playerState.queue),
-                  ),
-                  icon: const Icon(Icons.refresh_rounded, size: 20),
-                ),
-            ],
-          ),
-        ),
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+              )
+            : null,
       ),
     );
   }
@@ -5535,7 +5512,6 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       scrollable: true,
-      backgroundColor: const Color(0xFF17171F),
       title: Text(context.l10n.unisonReportDialogTitle),
       content: SizedBox(
         width: 380,
@@ -5574,11 +5550,13 @@ class _UnisonReportDialogState extends State<_UnisonReportDialog> {
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(),
           child: Text(context.l10n.commonCancel),
         ),
         FilledButton(
           key: const Key('unison_report_submit_btn'),
+          style: FilledButton.styleFrom(minimumSize: const Size(44, 44)),
           onPressed: () => Navigator.of(context).pop(
             _UnisonReportDraft(
               reason: _selectedReason,

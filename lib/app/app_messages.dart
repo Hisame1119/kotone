@@ -293,3 +293,211 @@ String localizeUserError(AppLocalizations l10n, Object error) {
   }
   return l10n.errorCommunication;
 }
+
+/// Displays a unified confirmation dialog inheriting `Theme.of(context).dialogTheme`.
+///
+/// Button order is fixed: cancel (`TextButton`) first, confirm (`FilledButton`) second.
+/// When [destructive] is true, the confirm button uses `KotoneSurfaceTheme.destructiveBg`
+/// and `KotoneSurfaceTheme.onDestructive`. Both buttons guarantee >= 44pt tap targets.
+Future<bool> showAppConfirmDialog(
+  BuildContext context, {
+  String? title,
+  required String message,
+  required String confirmLabel,
+  String? cancelLabel,
+  bool destructive = false,
+  Key? confirmButtonKey,
+  bool useRootNavigator = true,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    useRootNavigator: useRootNavigator,
+    builder: (dialogContext) {
+      final surface = dialogContext.kotoneTheme;
+      final effectiveCancel = cancelLabel ?? dialogContext.l10n.commonCancel;
+      return AlertDialog(
+        scrollable: true,
+        title: title != null ? Text(title) : null,
+        content: Text(message),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(effectiveCancel),
+          ),
+          FilledButton(
+            key: confirmButtonKey,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              backgroundColor: destructive ? surface.destructiveBg : null,
+              foregroundColor: destructive ? surface.onDestructive : null,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed == true;
+}
+
+/// Unified screen/section-level error display with semantic error icon,
+/// primary message, optional localized detail, and an optional 44pt retry button.
+class AppErrorState extends StatelessWidget {
+  const AppErrorState({
+    super.key,
+    required this.message,
+    this.detail,
+    this.icon = Icons.error_outline_rounded,
+    this.onRetry,
+    this.retryTooltip,
+    this.retryButtonKey,
+    this.padding = const EdgeInsets.all(24),
+  });
+
+  final String message;
+  final String? detail;
+  final IconData icon;
+  final VoidCallback? onRetry;
+  final String? retryTooltip;
+  final Key? retryButtonKey;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final borderColor = Color.alphaBlend(
+      surface.errorColor.withValues(alpha: surface.isDark ? 0.30 : 0.24),
+      surface.messageSurfaceBorder,
+    );
+    return Padding(
+      padding: padding,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            decoration: BoxDecoration(
+              color: surface.messageSurfaceBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: borderColor, width: 0.9),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 36, color: surface.errorColor),
+                const SizedBox(height: 12),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: surface.foreground,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+                if (detail != null && detail!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    detail!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: surface.fg(0.68),
+                      fontSize: 12.5,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                if (onRetry != null) ...[
+                  const SizedBox(height: 14),
+                  IconButton.filledTonal(
+                    key: retryButtonKey,
+                    tooltip: retryTooltip ?? context.l10n.commonRetry,
+                    constraints: const BoxConstraints(
+                      minWidth: 44,
+                      minHeight: 44,
+                    ),
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Unified glass-styled inline message banner for list rows, forms, and the
+/// main player error slot.
+class AppInlineMessageBanner extends StatelessWidget {
+  const AppInlineMessageBanner({
+    super.key,
+    required this.message,
+    this.severity = AppMessageSeverity.error,
+    this.iconOverride,
+    this.maxLines = 2,
+    this.trailing,
+    this.onLongPress,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    this.textKey,
+  });
+
+  final String message;
+  final AppMessageSeverity severity;
+  final IconData? iconOverride;
+  final int? maxLines;
+  final Widget? trailing;
+  final VoidCallback? onLongPress;
+  final EdgeInsetsGeometry padding;
+  final Key? textKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final severityColor = severity.colorOf(surface);
+    final borderColor = Color.alphaBlend(
+      severityColor.withValues(alpha: surface.isDark ? 0.35 : 0.28),
+      surface.messageSurfaceBorder,
+    );
+
+    final banner = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: surface.messageSurfaceBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 0.9),
+      ),
+      child: Row(
+        children: [
+          Icon(iconOverride ?? severity.icon, size: 18, color: severityColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              key: textKey,
+              maxLines: maxLines,
+              overflow: maxLines != null ? TextOverflow.ellipsis : null,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.35,
+                color: surface.foreground,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 4), trailing!],
+        ],
+      ),
+    );
+
+    if (onLongPress == null) return banner;
+    return GestureDetector(onLongPress: onLongPress, child: banner);
+  }
+}

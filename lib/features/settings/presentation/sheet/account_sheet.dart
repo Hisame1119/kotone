@@ -2813,8 +2813,8 @@ Future<bool> _confirm(
           key: const Key('sheet_confirm_btn'),
           style: destructive
               ? FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFE11D48),
-                  foregroundColor: Colors.white,
+                  backgroundColor: sheetContext.kotoneTheme.destructiveBg,
+                  foregroundColor: sheetContext.kotoneTheme.onDestructive,
                 )
               : null,
           onPressed: () => Navigator.of(sheetContext).pop(true),

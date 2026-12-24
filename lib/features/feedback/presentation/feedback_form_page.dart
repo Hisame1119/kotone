@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/app_messages.dart';
 import '../../../app/app_theme.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../../../l10n/app_l10n.dart';
@@ -445,16 +446,11 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
         if (_error != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Text(
-              _errorText(l10n, _error!),
-              key: const Key('feedback_error_text'),
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.45,
-                color: surface.isDark
-                    ? const Color(0xFFFF5A6E)
-                    : const Color(0xFFD32F2F),
-              ),
+            child: AppInlineMessageBanner(
+              severity: AppMessageSeverity.error,
+              message: _errorText(l10n, _error!),
+              textKey: const Key('feedback_error_text'),
+              maxLines: null,
             ),
           ),
         FilledButton(

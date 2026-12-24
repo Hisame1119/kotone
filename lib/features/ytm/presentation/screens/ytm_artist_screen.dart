@@ -142,25 +142,14 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     final gen = _generation;
     final targetSubscribed = !sub.subscribed;
     if (!targetSubscribed) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          content: Text(
-            dialogContext.l10n.artistUnsubscribeConfirm(artistName),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(dialogContext.l10n.commonCancel),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(dialogContext.l10n.artistUnsubscribeAction),
-            ),
-          ],
-        ),
+      final confirmed = await showAppConfirmDialog(
+        context,
+        message: context.l10n.artistUnsubscribeConfirm(artistName),
+        confirmLabel: context.l10n.artistUnsubscribeAction,
+        destructive: true,
+        useRootNavigator: false,
       );
-      if (confirmed != true || !mounted || gen != _generation) return;
+      if (!confirmed || !mounted || gen != _generation) return;
     }
 
     final currentPage = _page;
@@ -335,20 +324,11 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
                   child: Center(child: CircularProgressIndicator()),
                 )
               else if (_hasError || page == null)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    children: [
-                      Text(context.l10n.artistLoadFailed),
-                      const SizedBox(height: 12),
-                      IconButton.filledTonal(
-                        key: const Key('artist_retry_btn'),
-                        tooltip: context.l10n.commonRetry,
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh_rounded),
-                      ),
-                    ],
-                  ),
+                AppErrorState(
+                  message: context.l10n.artistLoadFailed,
+                  retryButtonKey: const Key('artist_retry_btn'),
+                  retryTooltip: context.l10n.commonRetry,
+                  onRetry: _load,
                 )
               else ...[
                 if (_highlights.isNotEmpty) _buildHighlightsStrip(context),

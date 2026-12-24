@@ -2370,13 +2370,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
           generation != _playbackGeneration) {
         return;
       }
+      final dioErrorMessage = e.response?.statusCode == 429
+          ? const AppMessage(AppMessageKind.rateLimited)
+          : switch (e.type) {
+              DioExceptionType.connectionTimeout ||
+              DioExceptionType.sendTimeout ||
+              DioExceptionType.receiveTimeout ||
+              DioExceptionType.connectionError => const AppMessage(
+                AppMessageKind.networkError,
+              ),
+              _ => const AppMessage(AppMessageKind.communicationError),
+            };
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
-        errorMessage: AppMessage(
-          AppMessageKind.streamLoadFailed,
-          detail: e.message ?? e.type.name,
-        ),
+        errorMessage: dioErrorMessage,
       );
     } catch (e) {
       if (generation == _playbackGeneration) {
@@ -2394,9 +2402,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       state = state.copyWith(
         status: PlayerPlaybackStatus.error,
         isLoadingStream: false,
-        errorMessage: AppMessage(
-          AppMessageKind.playbackStartFailed,
-          detail: '$e',
+        errorMessage: const AppMessage(
+          AppMessageKind.audioLoadOrPlaybackFailed,
         ),
       );
     }
@@ -2840,10 +2847,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state = state.copyWith(
           status: PlayerPlaybackStatus.error,
           isLoadingStream: false,
-          errorMessage: AppMessage(
-            AppMessageKind.streamRefetchFailedDetail,
-            detail: '$e',
-          ),
+          errorMessage: const AppMessage(AppMessageKind.streamRefetchFailed),
         );
       }
     } finally {

@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../app/app_messages.dart';
+import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -345,16 +347,30 @@ class _StationPage extends ConsumerWidget {
                   height: 44,
                   child: hasError
                       ? Center(
-                          child: Text(
-                            l10n.stationPlaybackFailed,
-                            key: const Key('station_error_text'),
-                            maxLines: 2,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.white.withValues(alpha: 0.8),
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                AppMessageSeverity.error.icon,
+                                size: 16,
+                                color: context.kotoneTheme.errorColor,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  l10n.stationPlaybackFailed,
+                                  key: const Key('station_error_text'),
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: context.kotoneTheme.errorColor,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         )
                       : null,
