@@ -767,5 +767,10 @@
   "playerVideoExitFullscreen": "Keluar dari layar penuh",
   "stationLiveChat": "Obrolan langsung",
   "stationLiveChatUnavailable": "Obrolan langsung tidak tersedia untuk siaran ini",
-  "stationLiveChatEmpty": "Belum ada pesan"
+  "stationLiveChatEmpty": "Belum ada pesan",
+  "settingsDiscordPresenceTitle": "Tampilkan yang diputar di Discord",
+  "settingsDiscordPresenceFooter": "Menampilkan judul lagu, artis, album, sampul, dan progres pemutaran di profil Discord Anda. Memerlukan aplikasi Discord yang terpasang dan sudah masuk di perangkat ini. Tidak perlu menautkan akun Discord.",
+  "privacyDiscordTitle": "Status pemutaran Discord",
+  "privacyDiscordBody": "Hanya saat diaktifkan di Pengaturan > Koneksi: judul lagu, artis, album, URL sampul, dan progres pemutaran dibagikan ke Discord melalui aplikasi Discord di perangkat ini. Fitur ini nonaktif secara default dan tidak mengirim apa pun saat nonaktif. Tidak ada penautan akun Discord yang dilakukan.",
+  "privacyLinkDiscord": "Kebijakan Privasi Discord"
 }

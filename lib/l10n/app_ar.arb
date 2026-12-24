@@ -767,5 +767,10 @@
   "playerVideoExitFullscreen": "إنهاء ملء الشاشة",
   "stationLiveChat": "المحادثة المباشرة",
   "stationLiveChatUnavailable": "المحادثة المباشرة غير متاحة لهذا البث",
-  "stationLiveChatEmpty": "لا توجد رسائل بعد"
+  "stationLiveChatEmpty": "لا توجد رسائل بعد",
+  "settingsDiscordPresenceTitle": "عرض ما يُشغَّل الآن على Discord",
+  "settingsDiscordPresenceFooter": "يعرض عنوان الأغنية والفنان والألبوم والغلاف وتقدم التشغيل على ملفك في Discord. يتطلب تثبيت تطبيق Discord وتسجيل الدخول إليه على هذا الجهاز. لا يتطلب ربط حساب Discord.",
+  "privacyDiscordTitle": "حالة التشغيل على Discord",
+  "privacyDiscordBody": "فقط عند التفعيل من الإعدادات > الارتباطات: تتم مشاركة عنوان الأغنية والفنان والألبوم ورابط الغلاف وتقدم التشغيل مع Discord عبر تطبيق Discord على هذا الجهاز. هذه الميزة متوقفة افتراضيًا ولا يُرسل أي شيء عند إيقافها، ولا يتم ربط حساب Discord.",
+  "privacyLinkDiscord": "سياسة خصوصية Discord"
 }

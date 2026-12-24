@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -97,6 +98,18 @@ class MainActivity : AudioServiceActivity() {
     )
   }
 
+  private val discordPresenceBridge = DiscordPresenceBridge()
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    discordPresenceBridge.onActivityCreated(this)
+  }
+
+  override fun onDestroy() {
+    discordPresenceBridge.onActivityDestroyed()
+    super.onDestroy()
+  }
+
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
     MethodChannel(
@@ -169,6 +182,54 @@ class MainActivity : AudioServiceActivity() {
       flutterEngine.dartExecutor.binaryMessenger,
       "ytm_lyrics_ios/device_power_events",
     ).setStreamHandler(devicePowerStreamHandler)
+
+    MethodChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/discord_presence",
+    ).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isSdkBundled" -> result.success(discordPresenceBridge.isSdkBundled())
+        "updatePresence" -> {
+          val appId = call.argument<String>("appId").orEmpty()
+          val name = call.argument<String>("name").orEmpty()
+          val details = call.argument<String>("details").orEmpty()
+          val state = call.argument<String>("state")
+          val largeText = call.argument<String>("largeText")
+          val largeImageUrl = call.argument<String>("largeImageUrl")
+          val startTimestampMs =
+            (call.argument<Number>("startTimestampMs")?.toLong()) ?: 0L
+          val endTimestampMs =
+            call.argument<Number>("endTimestampMs")?.toLong()
+          val statusDisplayType =
+            call.argument<String>("statusDisplayType") ?: "details"
+          val ok = try {
+            discordPresenceBridge.updatePresence(
+              appId = appId,
+              name = name,
+              details = details,
+              state = state,
+              largeText = largeText,
+              largeImageUrl = largeImageUrl,
+              startTimestampMs = startTimestampMs,
+              endTimestampMs = endTimestampMs,
+              statusDisplayType = statusDisplayType,
+            )
+          } catch (_: Throwable) {
+            false
+          }
+          result.success(ok)
+        }
+        "clearPresence" -> {
+          val cleared = try {
+            discordPresenceBridge.clearPresence()
+          } catch (_: Throwable) {
+            false
+          }
+          result.success(cleared)
+        }
+        else -> result.notImplemented()
+      }
+    }
   }
 
   private var powerEventSink: EventChannel.EventSink? = null

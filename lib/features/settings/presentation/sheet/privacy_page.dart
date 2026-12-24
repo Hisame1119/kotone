@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../cast/domain/cast_models.dart';
+import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
 import 'sheet_route.dart';
 
 /// 外部規約・プライバシー文書へのリンク先。
@@ -13,18 +15,20 @@ const String privacyGooglePolicyUrl = 'https://policies.google.com/privacy';
 const String privacyYouTubeTermsUrl = 'https://www.youtube.com/t/terms';
 const String privacyBetterLyricsUrl = 'https://betterlyrics.org/';
 const String privacyUnisonUrl = 'https://unison.betterlyrics.org/';
+const String privacyDiscordPolicyUrl = 'https://discord.com/privacy';
 
 /// プライバシー説明ページ。
 ///
 /// 設定「Kotone について」から、機能フラグの状態によらず通常表示で
 /// 到達できる。記載は現在の実装の実態（送信先・既定値・端末内保持）に
 /// 合わせる。送信先や既定値を変えたら、この画面の文言も合わせて直す。
-class PrivacySettingsPage extends StatelessWidget {
+class PrivacySettingsPage extends ConsumerWidget {
   const PrivacySettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final discordAvailable = ref.watch(discordPresenceAvailableProvider);
     final sections = <(String, String)>[
       (l10n.privacyYtmTitle, l10n.privacyYtmBody),
       (l10n.privacyLyricsTitle, l10n.privacyLyricsBody),
@@ -32,6 +36,7 @@ class PrivacySettingsPage extends StatelessWidget {
       (l10n.privacyTranslationTitle, l10n.privacyTranslationBody),
       (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
       if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
+      if (discordAvailable) (l10n.privacyDiscordTitle, l10n.privacyDiscordBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),
       (l10n.privacyStorageTitle, l10n.privacyStorageBody),
       (l10n.privacyAnalyticsTitle, l10n.privacyAnalyticsBody),
@@ -57,6 +62,12 @@ class PrivacySettingsPage extends StatelessWidget {
         l10n.privacyLinkUnison,
         privacyUnisonUrl,
       ),
+      if (discordAvailable)
+        (
+          'settings_privacy_link_discord',
+          l10n.privacyLinkDiscord,
+          privacyDiscordPolicyUrl,
+        ),
     ];
     return SheetPage(
       pageKey: const Key('settings_privacy_page'),

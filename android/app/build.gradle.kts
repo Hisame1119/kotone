@@ -39,6 +39,19 @@ val resolvedKeystoreFile: File? =
         null
     }
 
+val discordSdkAar = file("libs/discord_partner_sdk.aar")
+val hasDiscordSdkAar = discordSdkAar.exists()
+val hasDiscordSdkSources = file("src/discordSdk/kotlin").exists()
+val requireDiscordSdk =
+    System.getenv("KOTONE_REQUIRE_DISCORD_SDK") == "true" ||
+        project.findProperty("requireDiscordSdk")?.toString() == "true"
+if (requireDiscordSdk && (!hasDiscordSdkAar || !hasDiscordSdkSources)) {
+    throw org.gradle.api.GradleException(
+        "KOTONE_REQUIRE_DISCORD_SDK is enabled, but android/app/libs/discord_partner_sdk.aar or src/discordSdk/kotlin is missing.",
+    )
+}
+val enableDiscordSdk = hasDiscordSdkAar && hasDiscordSdkSources
+
 android {
     namespace = "io.github.hisame1119.ytm_lyrics"
     // The Cast plugin needs 37.
@@ -48,6 +61,14 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName("main") {
+            java.srcDir(
+                if (enableDiscordSdk) "src/discordSdk/kotlin" else "src/noDiscordSdk/kotlin",
+            )
+        }
     }
 
     lint {

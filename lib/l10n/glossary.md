@@ -52,11 +52,12 @@
 | ステーション | station | YouTube Music のチャンネルごとの無限 MV ライブ配信。ページ名は複数形（Stations）。各言語の定訳: ko 스테이션、zh 电台、zh_Hant 電台、ar محطة、es estación、pt estação、fr station、de Station、it stazione、ru станция、uk станція、hi स्टेशन、id stasiun、th สถานี、vi đài phát、tr istasyon。ライブのバッジ（LIVE）は配信中の印 |
 | ライブチャット | live chat | ステーションライブ画面の読み取り専用ライブチャット。各言語: ko 실시간 채팅、zh 实时聊天、zh_Hant 即時聊天室、ar المحادثة المباشرة、es Chat en vivo、pt Chat ao vivo、fr Chat en direct、de Livechat、it Chat dal vivo、ru Чат、uk Чат、hi लाइव चैट、id Obrolan langsung、th แชทสด、vi Trò chuyện trực tiếp、tr Canlı sohbet |
 | TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」は Apple の各言語の表記に合わせる |
+| Discord への再生中表示 | Discord Presence | Android で端末内の Discord アプリ経由により再生中の曲をプロフィールへ表示する機能。固有名詞 `Discord` は全ロケールで原文のまま |
 
 ## 訳さない固有名詞
 
 Kotone、YouTube Music、YouTube、Unison、Better Lyrics（BetterLyrics）、
-Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレイリスト名
+Offline Mix、Google、Discord、Premium、Recap、曲名・アーティスト名・プレイリスト名
 などの利用者コンテンツ、鍵 ID やバージョン番号などの識別子。
 これらは全ロケールで原文のまま置く。
 

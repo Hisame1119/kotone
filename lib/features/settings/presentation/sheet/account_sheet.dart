@@ -21,6 +21,7 @@ import '../../../../l10n/app_message_l10n.dart';
 import '../../../../l10n/locale_format.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
 import '../../../feedback/presentation/feedback_form_page.dart';
@@ -2022,11 +2023,30 @@ class ConnectionsSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unisonState = ref.watch(unisonCommunityProvider);
+    final discordAvailable = ref.watch(discordPresenceAvailableProvider);
+    final discordEnabled = ref.watch(discordPresenceSettingProvider);
     final l10n = context.l10n;
     return SheetPage(
       pageKey: const Key('settings_connections_page'),
       title: l10n.settingsCatConnections,
       children: [
+        if (discordAvailable)
+          SettingsGroup(
+            header: 'Discord',
+            footer: l10n.settingsDiscordPresenceFooter,
+            children: [
+              SettingsSwitchTile(
+                key: const Key('settings_discord_presence_switch'),
+                title: l10n.settingsDiscordPresenceTitle,
+                value: discordEnabled,
+                onChanged: (value) => unawaited(
+                  ref
+                      .read(discordPresenceSettingProvider.notifier)
+                      .setEnabled(value),
+                ),
+              ),
+            ],
+          ),
         SettingsGroup(
           header: 'Unison / BetterLyrics',
           footer: l10n.settingsUnisonFooter,

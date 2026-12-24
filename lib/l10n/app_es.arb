@@ -767,5 +767,10 @@
   "playerVideoExitFullscreen": "Salir de pantalla completa",
   "stationLiveChat": "Chat en vivo",
   "stationLiveChatUnavailable": "El chat en vivo no está disponible en esta transmisión",
-  "stationLiveChatEmpty": "Aún no hay mensajes"
+  "stationLiveChatEmpty": "Aún no hay mensajes",
+  "settingsDiscordPresenceTitle": "Mostrar reproducción en Discord",
+  "settingsDiscordPresenceFooter": "Muestra el título, artista, álbum, portada y progreso de la canción en tu perfil de Discord. Requiere tener la app de Discord instalada y con sesión iniciada en este dispositivo. No requiere vincular tu cuenta de Discord.",
+  "privacyDiscordTitle": "Presencia en Discord",
+  "privacyDiscordBody": "Solo cuando se activa en Configuración > Conexiones: el título de la canción, artista, álbum, URL de la portada y progreso de reproducción se comparten con Discord mediante la app de Discord en este dispositivo. Esta función está desactivada de forma predeterminada y no envía nada mientras está desactivada. No se vincula ninguna cuenta de Discord.",
+  "privacyLinkDiscord": "Política de privacidad de Discord"
 }

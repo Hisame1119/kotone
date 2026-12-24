@@ -84,6 +84,9 @@ xcuserdata/
 *.key
 *.pem
 
+# Proprietary Discord Social SDK binary (must not be committed to public repo)
+android/app/libs/discord_partner_sdk.aar
+
 # Local development demo media & release artifacts (never commit)
 local_demo/
 dist/

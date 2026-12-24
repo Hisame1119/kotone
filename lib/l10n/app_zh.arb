@@ -767,5 +767,10 @@
   "playerVideoExitFullscreen": "退出全屏",
   "stationLiveChat": "实时聊天",
   "stationLiveChatUnavailable": "此直播暂不支持实时聊天",
-  "stationLiveChatEmpty": "暂无消息"
+  "stationLiveChatEmpty": "暂无消息",
+  "settingsDiscordPresenceTitle": "在 Discord 显示正在播放",
+  "settingsDiscordPresenceFooter": "在你的 Discord 个人资料中显示当前播放的歌曲名称、艺人、专辑、封面和播放进度。需要本设备已安装并登录 Discord 应用。无需关联 Discord 账号。",
+  "privacyDiscordTitle": "Discord 播放状态",
+  "privacyDiscordBody": "仅当你在“设置 > 关联”中开启 Discord 显示时，当前播放的歌曲名称、艺人、专辑、封面图片 URL 和播放进度才会通过本设备上的 Discord 应用共享给 Discord。该功能默认关闭，关闭期间不会发送任何内容，也不会进行 Discord 账号关联。",
+  "privacyLinkDiscord": "Discord 隐私政策"
 }

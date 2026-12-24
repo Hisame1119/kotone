@@ -90,7 +90,7 @@
 | ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
 | 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`） | SharedPreferences やログへ出さない |
-| 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
+| 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ（Android Discord Presence 設定 `discord_presence_enabled_v1` を含む。stale 記録 `discord_presence_dirty_v1` は端末内のみで対象外）。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
 | YouTube Music 再生履歴 | サーバー（`fetchPlaybackHistory`） | 公式履歴は書き換えない。表示上の尺だけ記録で補正する |
 
 ### 2.2 永続化順序・原子的更新・汚染防止
@@ -219,6 +219,7 @@
 | ダウンロードの永続化形式 | 旧形式の読み込み（`_loadSavedRecords` 周辺）、復元テスト |
 | 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
 | 新しい設定キーをバックアップ対象にする | `SettingsBackupService.allowedKeys` と値の検証 |
+| Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な `KOTONE_DISCORD_APP_ID`）を設定 UI・プライバシー画面・送信制御で共用 |
 | ストアの API | IO（`offline_media_store_io.dart`）・Web（`offline_media_store_web.dart`）・インメモリの 3 系統 |
 
 ### 必須検証

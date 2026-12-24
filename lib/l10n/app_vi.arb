@@ -767,5 +767,10 @@
   "playerVideoExitFullscreen": "Thoát toàn màn hình",
   "stationLiveChat": "Trò chuyện trực tiếp",
   "stationLiveChatUnavailable": "Trò chuyện trực tiếp không khả dụng cho luồng phát này",
-  "stationLiveChatEmpty": "Chưa có tin nhắn nào"
+  "stationLiveChatEmpty": "Chưa có tin nhắn nào",
+  "settingsDiscordPresenceTitle": "Hiển thị đang phát trên Discord",
+  "settingsDiscordPresenceFooter": "Hiển thị tên bài hát, nghệ sĩ, album, ảnh bìa và tiến độ phát trên hồ sơ Discord của bạn. Yêu cầu thiết bị đã cài đặt và đăng nhập ứng dụng Discord. Không cần liên kết tài khoản Discord.",
+  "privacyDiscordTitle": "Trạng thái phát trên Discord",
+  "privacyDiscordBody": "Chỉ khi được bật trong Cài đặt > Kết nối: tên bài hát, nghệ sĩ, album, URL ảnh bìa và tiến độ phát sẽ được chia sẻ với Discord thông qua ứng dụng Discord trên thiết bị này. Tính năng này mặc định tắt và không gửi bất kỳ dữ liệu nào khi tắt. Không thực hiện liên kết tài khoản Discord.",
+  "privacyLinkDiscord": "Chính sách quyền riêng tư của Discord"
 }

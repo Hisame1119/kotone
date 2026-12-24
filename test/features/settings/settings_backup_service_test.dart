@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/discord_presence_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/data/settings_backup_service.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
@@ -88,8 +89,9 @@ void main() {
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
     expect(settings[AppLocaleNotifier.prefKey], 'en');
-    expect(SettingsBackupService.allowedKeys.length, 26);
+    expect(SettingsBackupService.allowedKeys.length, 27);
     expect(settings[AutoLowPowerSettingNotifier.prefKey], isTrue);
+    expect(settings[DiscordPresenceSettingNotifier.prefKey], isFalse);
   });
 
   test(
@@ -123,6 +125,7 @@ void main() {
           AppThemeModeNotifier.prefKey: 'light',
           AppAccentColorNotifier.prefKey: 'violet',
           AppLocaleNotifier.prefKey: 'en',
+          DiscordPresenceSettingNotifier.prefKey: true,
           'future_unknown_key_v99': 'ignored',
         },
       });
@@ -133,7 +136,7 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 17);
+      expect(result.appliedCount, 18);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
@@ -149,6 +152,7 @@ void main() {
         AppAccentColorOption.violet,
       );
       expect(container.read(appLocaleProvider), AppLocaleOption.en);
+      expect(container.read(discordPresenceSettingProvider), isTrue);
       expect(
         container.read(appIconProvider).currentVariant.id,
         'kotone_ytm_emerald',
