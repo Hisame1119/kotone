@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "Error al descargar el archivo de actualización.",
   "msgTvUpdateVerificationFailed": "Falló la verificación del archivo. Se canceló la instalación.",
   "msgTvUpdateInstallFailed": "No se pudo abrir el instalador.",
-  "tvLoginSenderDescriptionManual": "Escanea el código QR del TV en el mismo Wi-Fi o introduce la dirección y el código de 6 dígitos que aparecen en la pantalla del TV."
+  "tvLoginSenderDescriptionManual": "Escanea el código QR del TV en el mismo Wi-Fi o introduce la dirección y el código de 6 dígitos que aparecen en la pantalla del TV.",
+  "playerLikeCount": "{count, plural, one{{count} Me gusta} many{{count} Me gusta} other{{count} Me gusta}}"
 }

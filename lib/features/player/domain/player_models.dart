@@ -68,6 +68,7 @@ class PlayerQueueState {
     this.lyricsOutcome,
     this.isLoadingLyrics = false,
     this.likedVideoIds = const {},
+    this.currentTrackLikeCount,
     this.recentTracks = const [],
     this.localRecentTracks = const [],
     this.remoteHistoryIds = const {},
@@ -99,6 +100,9 @@ class PlayerQueueState {
   final LyricsFetchOutcome? lyricsOutcome;
   final bool isLoadingLyrics;
   final Set<String> likedVideoIds;
+
+  /// Transient like count for the currently playing track (never persisted).
+  final int? currentTrackLikeCount;
 
   /// 「最近再生した曲」の表示用（端末内の履歴と公式履歴をまとめたもの）。
   final List<YtmTrack> recentTracks;
@@ -216,6 +220,8 @@ class PlayerQueueState {
     bool clearLyricsOutcome = false,
     bool? isLoadingLyrics,
     Set<String>? likedVideoIds,
+    int? currentTrackLikeCount,
+    bool clearCurrentTrackLikeCount = false,
     List<YtmTrack>? recentTracks,
     List<YtmTrack>? localRecentTracks,
     Set<String>? remoteHistoryIds,
@@ -254,6 +260,9 @@ class PlayerQueueState {
           : (lyricsOutcome ?? this.lyricsOutcome),
       isLoadingLyrics: isLoadingLyrics ?? this.isLoadingLyrics,
       likedVideoIds: likedVideoIds ?? this.likedVideoIds,
+      currentTrackLikeCount: clearCurrentTrackLikeCount
+          ? null
+          : (currentTrackLikeCount ?? this.currentTrackLikeCount),
       recentTracks: recentTracks ?? this.recentTracks,
       localRecentTracks: localRecentTracks ?? this.localRecentTracks,
       remoteHistoryIds: remoteHistoryIds ?? this.remoteHistoryIds,

@@ -207,12 +207,18 @@ abstract interface class YtmCreditsApi {
   });
 }
 
+/// Optional interface for fetching a track's exact numeric like count.
+abstract interface class YtmTrackLikeCountApi {
+  Future<int?> fetchTrackLikeCount(String videoId, {CancelToken? cancelToken});
+}
+
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
     implements
         YtmApiClient,
         YtmPlaylistApi,
         YtmCreditsApi,
+        YtmTrackLikeCountApi,
         YtmLiveStreamApi,
         YtmPlaybackStreamApi,
         YtmLiveChatApi,
@@ -311,6 +317,7 @@ class YtmInnerTubeClient
 
   static const String webClientVersion = '2.20250101.01.00';
   static const String webLiveChatClientVersion = '2.20260401.00.00';
+  static const Duration trackLikeCountReceiveTimeout = Duration(seconds: 8);
 
   final Dio _dio;
   final bool _isWeb;
@@ -2503,6 +2510,53 @@ class YtmInnerTubeClient
       json,
       limit: maxPlaybackHistoryTracks,
     );
+  }
+
+  @override
+  Future<int?> fetchTrackLikeCount(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    final id = videoId.trim();
+    if (id.isEmpty) return null;
+    final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'player');
+    final payload = <String, dynamic>{
+      'context': {
+        'client': {
+          'clientName': 'WEB',
+          'clientVersion': webClientVersion,
+          'hl': 'ja',
+          'gl': 'JP',
+        },
+      },
+      'videoId': id,
+      'contentCheckOk': true,
+      'racyCheckOk': true,
+    };
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': webClientVersion,
+      if (_isWeb)
+        'X-Ytm-Target-Ua': webRemixUserAgent
+      else ...{
+        'User-Agent': webRemixUserAgent,
+        'Origin': 'https://www.youtube.com',
+        'Referer': 'https://www.youtube.com/',
+      },
+    };
+    final response = await _dio.post<Map<String, dynamic>>(
+      url,
+      data: payload,
+      options: Options(
+        headers: headers,
+        receiveTimeout: trackLikeCountReceiveTimeout,
+      ),
+      cancelToken: cancelToken,
+    );
+    final data = response.data;
+    if (data == null) return null;
+    return YtmInnerTubeParser.parseWebPlayerLikeCount(data);
   }
 
   @override

@@ -3427,5 +3427,14 @@
   "tvLoginSenderDescriptionManual": "同じ Wi-Fi に接続したテレビの QR コードを読み取るか、テレビ画面に表示されているアドレスと 6 桁の確認コードを入力してください。",
   "@tvLoginSenderDescriptionManual": {
     "description": "スマホ側TVログイン送信シートの説明文（自動探索非対応のiOS等向け・QRまたはアドレス手入力案内）"
+  },
+  "playerLikeCount": "{count, plural, other{いいね {count} 件}}",
+  "@playerLikeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    },
+    "description": "メインプレイヤーの高評価ボタン下に表示するいいね件数の読み上げラベル（名詞句）。{count}はいいね件数"
   }
 }

@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "अपडेट फ़ाइल डाउनलोड करने में विफल।",
   "msgTvUpdateVerificationFailed": "अपडेट सत्यापन विफल रहा। इंस्टॉलेशन रद्द किया गया।",
   "msgTvUpdateInstallFailed": "पैकेज इंस्टॉलर खोला नहीं जा सका।",
-  "tvLoginSenderDescriptionManual": "एक ही Wi-Fi पर टीवी स्क्रीन का QR कोड स्कैन करें, या टीवी पर दिख रहा पता और 6 अंकों का कोड दर्ज करें।"
+  "tvLoginSenderDescriptionManual": "एक ही Wi-Fi पर टीवी स्क्रीन का QR कोड स्कैन करें, या टीवी पर दिख रहा पता और 6 अंकों का कोड दर्ज करें।",
+  "playerLikeCount": "{count, plural, one{{count} पसंद} other{{count} पसंद}}"
 }

@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "ดาวน์โหลดไฟล์อัปเดตไม่สำเร็จ",
   "msgTvUpdateVerificationFailed": "ตรวจสอบไฟล์อัปเดตไม่ผ่าน ยกเลิกการติดตั้งแล้ว",
   "msgTvUpdateInstallFailed": "ไม่สามารถเปิดตัวติดตั้งได้",
-  "tvLoginSenderDescriptionManual": "สแกนคิวอาร์โค้ดบนทีวีใน Wi-Fi เดียวกัน หรือกรอกที่อยู่ทีวีและรหัส 6 หลักที่แสดงบนหน้าจอทีวี"
+  "tvLoginSenderDescriptionManual": "สแกนคิวอาร์โค้ดบนทีวีใน Wi-Fi เดียวกัน หรือกรอกที่อยู่ทีวีและรหัส 6 หลักที่แสดงบนหน้าจอทีวี",
+  "playerLikeCount": "{count, plural, other{ถูกใจ {count} ครั้ง}}"
 }

@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "下载更新文件失败。",
   "msgTvUpdateVerificationFailed": "更新文件校验失败，已中止安装。",
   "msgTvUpdateInstallFailed": "无法启动安装程序。",
-  "tvLoginSenderDescriptionManual": "请扫描同一 Wi-Fi 下电视屏幕上的二维码，或输入电视屏幕上显示的地址和 6 位验证码。"
+  "tvLoginSenderDescriptionManual": "请扫描同一 Wi-Fi 下电视屏幕上的二维码，或输入电视屏幕上显示的地址和 6 位验证码。",
+  "playerLikeCount": "{count, plural, other{{count}次喜欢}}"
 }

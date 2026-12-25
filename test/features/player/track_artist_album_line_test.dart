@@ -188,4 +188,53 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('アルバムが無い曲はアーティストのみ表示しアルバムリンクを作らない', (tester) async {
+    const albumless = YtmTrack(
+      videoId: 'v3',
+      title: 'Cover Song',
+      artist: 'Solo Artist',
+      artists: [YtmArtistRef(name: 'Solo Artist', browseId: 'UCsolo')],
+      subtitle: 'Solo Artist • 50万回視聴 • 高評価 2.1万 件',
+    );
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              height: 60,
+              child: Stack(
+                children: [
+                  TrackArtistAlbumLine(track: albumless, style: _lineStyle),
+                  Positioned.fill(
+                    child: TrackArtistAlbumHitLayer(
+                      track: albumless,
+                      centered: false,
+                      style: _lineStyle,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(_linkBox('Solo Artist'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.link == true,
+      ),
+      findsOneWidget,
+    );
+    final richText = tester.widget<RichText>(
+      find.descendant(
+        of: find.byKey(const Key('player_artist_album_line')),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(richText.text.toPlainText(), 'Solo Artist');
+    expect(richText.text.toPlainText(), isNot(contains('高評価')));
+  });
 }
