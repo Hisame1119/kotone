@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Speicherort für das Update konnte nicht vorbereitet werden.",
   "msgTvUpdateDownloadFailed": "Download der Update-Datei fehlgeschlagen.",
   "msgTvUpdateVerificationFailed": "Prüfung der Update-Datei fehlgeschlagen. Installation abgebrochen.",
-  "msgTvUpdateInstallFailed": "Installationsprogramm konnte nicht gestartet werden."
+  "msgTvUpdateInstallFailed": "Installationsprogramm konnte nicht gestartet werden.",
+  "tvLoginSenderDescriptionManual": "Scanne den QR-Code auf dem TV im selben WLAN oder gib die TV-Adresse und den 6-stelligen Code vom TV-Bildschirm ein."
 }

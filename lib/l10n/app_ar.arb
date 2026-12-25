@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "تعذّر تجهيز مساحة التخزين لملف التحديث.",
   "msgTvUpdateDownloadFailed": "فشل تنزيل ملف التحديث.",
   "msgTvUpdateVerificationFailed": "فشل التحقق من ملف التحديث وتم إلغاء التثبيت.",
-  "msgTvUpdateInstallFailed": "تعذّر تشغيل مثبّت الحزمة."
+  "msgTvUpdateInstallFailed": "تعذّر تشغيل مثبّت الحزمة.",
+  "tvLoginSenderDescriptionManual": "امسح رمز QR على التلفاز في شبكة Wi-Fi نفسها، أو أدخل عنوان التلفاز والرمز المكوّن من 6 أرقام الظاهر على الشاشة."
 }

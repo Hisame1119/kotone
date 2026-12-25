@@ -76,6 +76,7 @@ class TvLoginServer {
 
   int _failedAttempts = 0;
   int _activeRequests = 0;
+  bool _completing = false;
   bool _completed = false;
   bool _stopped = false;
 
@@ -171,6 +172,38 @@ class TvLoginServer {
     }
   }
 
+  Future<bool> _rejectIfUnavailable(HttpResponse response) async {
+    if (_completed ||
+        _stopped ||
+        _sessionId == null ||
+        _w == null ||
+        _y == null ||
+        _pB == null) {
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_closed',
+      });
+      return true;
+    }
+
+    if (_now().isAfter(expiresAt)) {
+      DeviceLog.write('tv-login', 'reject_expired');
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_expired',
+      });
+      _emitEvent(TvLoginServerEvent.expired);
+      unawaited(stop());
+      return true;
+    }
+
+    if (_failedAttempts >= kTvLoginMaxFailedAttempts) {
+      await _writeJson(response, HttpStatus.tooManyRequests, const {
+        'error': 'too_many_attempts',
+      });
+      return true;
+    }
+    return false;
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     final remoteAddr = request.connectionInfo?.remoteAddress;
@@ -183,29 +216,7 @@ class TvLoginServer {
       return;
     }
 
-    if (_completed || _stopped) {
-      await _writeJson(response, HttpStatus.gone, const {
-        'error': 'session_closed',
-      });
-      return;
-    }
-
-    if (_now().isAfter(expiresAt)) {
-      DeviceLog.write('tv-login', 'reject_expired');
-      await _writeJson(response, HttpStatus.gone, const {
-        'error': 'session_expired',
-      });
-      _emitEvent(TvLoginServerEvent.expired);
-      unawaited(stop());
-      return;
-    }
-
-    if (_failedAttempts >= kTvLoginMaxFailedAttempts) {
-      await _writeJson(response, HttpStatus.tooManyRequests, const {
-        'error': 'too_many_attempts',
-      });
-      return;
-    }
+    if (await _rejectIfUnavailable(response)) return;
 
     final path = request.uri.path;
     if (request.method == 'GET' && path == '/v1/pair/challenge') {
@@ -227,11 +238,20 @@ class TvLoginServer {
   }
 
   Future<void> _handleChallenge(HttpResponse response) async {
+    final sessionId = _sessionId;
+    final salt = _salt;
+    final pB = _pB;
+    if (sessionId == null || salt == null || pB == null || _stopped) {
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_closed',
+      });
+      return;
+    }
     await _writeJson(response, HttpStatus.ok, <String, Object>{
       'version': 1,
-      'sessionId': _sessionId!,
-      'salt': TvLoginCrypto.base64UrlEncodeNoPad(_salt!),
-      'tvShare': TvLoginCrypto.base64UrlEncodeNoPad(_pB!),
+      'sessionId': sessionId,
+      'salt': TvLoginCrypto.base64UrlEncodeNoPad(salt),
+      'tvShare': TvLoginCrypto.base64UrlEncodeNoPad(pB),
       'deviceName': deviceName,
       'expiresAtEpochSec': expiresAt.millisecondsSinceEpoch ~/ 1000,
     });
@@ -244,12 +264,27 @@ class TvLoginServer {
     final body = await _readBoundedJsonObject(request, response);
     if (body == null) return;
 
+    // Re-check lockout, expiry, and closed state synchronously after async body
+    // read so concurrent pipelined requests can never exceed 5 attempts or
+    // dereference secrets wiped by stop().
+    if (await _rejectIfUnavailable(response)) return;
+    final sessionId = _sessionId;
+    final y = _y;
+    final w = _w;
+    final pB = _pB;
+    if (sessionId == null || y == null || w == null || pB == null) {
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_closed',
+      });
+      return;
+    }
+
     final reqSessionId = body['sessionId'];
     final phoneShareB64 = body['phoneShare'];
     final confirmAB64 = body['confirmA'];
     if (reqSessionId is! String ||
         !_tvLoginSessionIdPattern.hasMatch(reqSessionId) ||
-        reqSessionId != _sessionId ||
+        reqSessionId != sessionId ||
         phoneShareB64 is! String ||
         confirmAB64 is! String) {
       await _writeJson(response, HttpStatus.badRequest, const {
@@ -277,8 +312,8 @@ class TvLoginServer {
     }
 
     final kBytes = TvLoginCrypto.computeSharedSecretAsTv(
-      y: _y!,
-      w: _w!,
+      y: y,
+      w: w,
       pABytes: pABytes,
     );
     if (kBytes == null) {
@@ -288,13 +323,13 @@ class TvLoginServer {
 
     final derived = TvLoginCrypto.deriveSessionKeys(
       idA: Uint8List.fromList(utf8.encode(tvLoginPhoneIdentity())),
-      idB: Uint8List.fromList(utf8.encode(tvLoginTvIdentity(_sessionId!))),
+      idB: Uint8List.fromList(utf8.encode(tvLoginTvIdentity(sessionId))),
       pA: pABytes,
-      pB: _pB!,
+      pB: pB,
       kBytes: kBytes,
-      w: _w!,
-      aad: tvLoginAad(_sessionId!),
-      encryptionContextId: _sessionId!,
+      w: w,
+      aad: tvLoginAad(sessionId),
+      encryptionContextId: sessionId,
     );
 
     if (!TvLoginCrypto.constantTimeEquals(derived.confirmA, receivedConfirmA)) {
@@ -320,12 +355,28 @@ class TvLoginServer {
     final body = await _readBoundedJsonObject(request, response);
     if (body == null) return;
 
+    // Re-check session state synchronously after async body read.
+    if (await _rejectIfUnavailable(response)) return;
+    if (_completing) {
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_closed',
+      });
+      return;
+    }
+    final sessionId = _sessionId;
+    if (sessionId == null) {
+      await _writeJson(response, HttpStatus.gone, const {
+        'error': 'session_closed',
+      });
+      return;
+    }
+
     final reqSessionId = body['sessionId'];
     final exchangeToken = body['exchangeToken'];
     final nonceB64 = body['nonce'];
     final ciphertextB64 = body['ciphertext'];
     if (reqSessionId is! String ||
-        reqSessionId != _sessionId ||
+        reqSessionId != sessionId ||
         exchangeToken is! String ||
         !_tvLoginSessionIdPattern.hasMatch(exchangeToken) ||
         nonceB64 is! String ||
@@ -364,7 +415,7 @@ class TvLoginServer {
       key: key,
       nonce: nonce,
       ciphertext: ciphertext,
-      aad: tvLoginAad(_sessionId!),
+      aad: tvLoginAad(sessionId),
     );
     if (plaintext == null) {
       await _recordFailure(response, 'decrypt_failed');
@@ -402,7 +453,8 @@ class TvLoginServer {
       return;
     }
 
-    // Consume the one-time token before handing off credentials so replays fail.
+    // Consume the one-time token and mark completing before async handoff.
+    _completing = true;
     _verifiedExchangeToken = null;
     _verifiedEncryptionKey = null;
 
@@ -413,6 +465,7 @@ class TvLoginServer {
       accepted = false;
     }
     if (!accepted) {
+      _completing = false;
       DeviceLog.write('tv-login', 'credentials_save_failed');
       await _writeJson(response, HttpStatus.unprocessableEntity, const {
         'error': 'credentials_rejected',

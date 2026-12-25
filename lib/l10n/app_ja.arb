@@ -3391,5 +3391,9 @@
   "msgTvUpdateInstallFailed": "インストーラを起動できませんでした。",
   "@msgTvUpdateInstallFailed": {
     "description": "AppMessage: インストーラを起動できない"
+  },
+  "tvLoginSenderDescriptionManual": "同じ Wi-Fi に接続したテレビの QR コードを読み取るか、テレビ画面に表示されているアドレスと 6 桁の確認コードを入力してください。",
+  "@tvLoginSenderDescriptionManual": {
+    "description": "スマホ側TVログイン送信シートの説明文（自動探索非対応のiOS等向け・QRまたはアドレス手入力案内）"
   }
 }

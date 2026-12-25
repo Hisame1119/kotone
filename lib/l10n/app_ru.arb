@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Не удалось подготовить хранилище для файла обновления.",
   "msgTvUpdateDownloadFailed": "Не удалось загрузить файл обновления.",
   "msgTvUpdateVerificationFailed": "Проверка файла не пройдена. Установка отменена.",
-  "msgTvUpdateInstallFailed": "Не удалось запустить установщик."
+  "msgTvUpdateInstallFailed": "Не удалось запустить установщик.",
+  "tvLoginSenderDescriptionManual": "Отсканируйте QR-код на ТВ в той же сети Wi-Fi или введите адрес ТВ и 6-значный код с экрана телевизора."
 }

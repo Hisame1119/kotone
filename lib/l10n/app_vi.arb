@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Không thể chuẩn bị bộ nhớ cho tệp cập nhật.",
   "msgTvUpdateDownloadFailed": "Tải xuống tệp cập nhật thất bại.",
   "msgTvUpdateVerificationFailed": "Xác minh tệp thất bại. Đã hủy cài đặt.",
-  "msgTvUpdateInstallFailed": "Không thể mở trình cài đặt gói."
+  "msgTvUpdateInstallFailed": "Không thể mở trình cài đặt gói.",
+  "tvLoginSenderDescriptionManual": "Quét mã QR trên TV cùng mạng Wi-Fi hoặc nhập địa chỉ TV và mã 6 chữ số hiển thị trên màn hình TV."
 }

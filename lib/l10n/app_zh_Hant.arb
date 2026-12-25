@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "無法準備更新檔的儲存空間。",
   "msgTvUpdateDownloadFailed": "更新檔下載失敗。",
   "msgTvUpdateVerificationFailed": "更新檔核驗失敗，已中止安裝。",
-  "msgTvUpdateInstallFailed": "無法啟動安裝程式。"
+  "msgTvUpdateInstallFailed": "無法啟動安裝程式。",
+  "tvLoginSenderDescriptionManual": "請掃描同一 Wi-Fi 下電視畫面上的 QR 碼，或輸入電視畫面上顯示的位址與 6 位數驗證碼。"
 }

@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Tidak dapat menyiapkan penyimpanan untuk berkas pembaruan.",
   "msgTvUpdateDownloadFailed": "Gagal mengunduh berkas pembaruan.",
   "msgTvUpdateVerificationFailed": "Verifikasi berkas gagal. Pemasangan dibatalkan.",
-  "msgTvUpdateInstallFailed": "Tidak dapat membuka pemasang paket."
+  "msgTvUpdateInstallFailed": "Tidak dapat membuka pemasang paket.",
+  "tvLoginSenderDescriptionManual": "Pindai kode QR di TV pada Wi-Fi yang sama, atau masukkan alamat TV dan kode 6 digit yang tampil di layar TV."
 }

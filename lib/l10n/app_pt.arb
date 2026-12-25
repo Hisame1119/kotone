@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Não foi possível preparar o armazenamento para a atualização.",
   "msgTvUpdateDownloadFailed": "Falha ao baixar o arquivo de atualização.",
   "msgTvUpdateVerificationFailed": "Falha na verificação do arquivo. Instalação cancelada.",
-  "msgTvUpdateInstallFailed": "Não foi possível abrir o instalador."
+  "msgTvUpdateInstallFailed": "Não foi possível abrir o instalador.",
+  "tvLoginSenderDescriptionManual": "Escaneie o código QR na TV no mesmo Wi-Fi ou digite o endereço e o código de 6 dígitos mostrados na tela da TV."
 }

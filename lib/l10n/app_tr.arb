@@ -863,5 +863,6 @@
   "msgTvUpdateStorageUnavailable": "Güncelleme dosyası için depolama hazırlanamadı.",
   "msgTvUpdateDownloadFailed": "Güncelleme dosyası indirilemedi.",
   "msgTvUpdateVerificationFailed": "Dosya doğrulaması başarısız oldu. Yükleme iptal edildi.",
-  "msgTvUpdateInstallFailed": "Paket yükleyici başlatılamadı."
+  "msgTvUpdateInstallFailed": "Paket yükleyici başlatılamadı.",
+  "tvLoginSenderDescriptionManual": "Aynı Wi-Fi ağındaki TV'nin QR kodunu tarayın veya TV ekranında görünen adresi ve 6 haneli kodu girin."
 }

@@ -317,6 +317,90 @@ void main() {
         await server.stop();
       }
     });
+
+    test('concurrent pipelined wrong-PIN guesses cannot exceed the 5-attempt lockout', () async {
+      var accepted = false;
+      final server = TvLoginServer(
+        deviceName: 'Lockout Race TV',
+        enableDiscovery: false,
+        bindAddress: InternetAddress.loopbackIPv4,
+        onCredentialsReceived: (_) async {
+          accepted = true;
+          return true;
+        },
+      );
+      await server.start();
+      final sessionId = server.sessionId;
+      final correctPin = server.pin;
+      final wrongPin = correctPin == '000000' ? '111111' : '000000';
+
+      final fakeW = TvLoginCrypto.derivePasswordScalar(
+        pin: wrongPin,
+        salt: TvLoginCrypto.randomBytes(16),
+      );
+      final fakeX = TvLoginCrypto.generateScalar();
+      final fakePa = TvLoginCrypto.computePhoneShare(x: fakeX, w: fakeW);
+      final bodyBytes = utf8.encode(
+        jsonEncode({
+          'sessionId': sessionId,
+          'phoneShare': TvLoginCrypto.base64UrlEncodeNoPad(fakePa),
+          'confirmA': TvLoginCrypto.base64UrlEncodeNoPad(
+            TvLoginCrypto.randomBytes(32),
+          ),
+        }),
+      );
+
+      final sockets = <Socket>[];
+      try {
+        for (var i = 0; i < 8; i++) {
+          final s = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            server.port,
+          );
+          s.write(
+            'POST /v1/pair/exchange HTTP/1.1\r\n'
+            'Host: 127.0.0.1\r\n'
+            'Content-Type: application/json\r\n'
+            'Content-Length: ${bodyBytes.length}\r\n'
+            'Connection: close\r\n\r\n',
+          );
+          await s.flush();
+          sockets.add(s);
+        }
+
+        for (final s in sockets) {
+          s.add(bodyBytes);
+          await s.flush();
+        }
+        await Future.wait(
+          sockets.map((s) => s.drain<void>().catchError((_) {})),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+
+        expect(server.failedAttempts, kTvLoginMaxFailedAttempts);
+        expect(server.isRunning, isFalse);
+
+        final client = TvLoginClient();
+        try {
+          final afterLockout = await client.sendCredentials(
+            host: '127.0.0.1',
+            port: server.port,
+            pin: correctPin,
+            rawCookieHeader: _kValidCookie,
+            expectedSessionId: sessionId,
+          );
+          expect(afterLockout.isSuccess, isFalse);
+          expect(accepted, isFalse);
+        } finally {
+          client.dispose();
+        }
+      } finally {
+        for (final s in sockets) {
+          await s.close();
+        }
+        await server.stop();
+      }
+    });
   });
 
   group('UDP discovery validation and rate limiting', () {

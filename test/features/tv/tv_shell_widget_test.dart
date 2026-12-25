@@ -608,6 +608,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('TVs on this network'), findsNothing);
+        expect(find.textContaining('Scan the QR code'), findsOneWidget);
         expect(
           find.byKey(const Key('tv_login_sender_address_field')),
           findsOneWidget,

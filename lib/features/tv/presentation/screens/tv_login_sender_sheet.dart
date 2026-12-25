@@ -218,7 +218,9 @@ class _TvLoginSenderSheetState extends ConsumerState<TvLoginSenderSheet> {
           )
         else ...[
           Text(
-            l10n.tvLoginSenderDescription,
+            supportsLanBroadcastDiscovery
+                ? l10n.tvLoginSenderDescription
+                : l10n.tvLoginSenderDescriptionManual,
             style: TextStyle(
               fontSize: 13.5,
               height: 1.5,
