@@ -78,6 +78,12 @@
    - **将来拡張（有償 Apple Developer 署名ビルド）**:
      - リポジトリ Secrets（`BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `PROVISIONING_PROFILE_BASE64`, `KEYCHAIN_PASSWORD` 等）が設定されている場合のみ、一時 Keychain への証明書インポートと `flutter build ipa --export-options-plist=...`（`xcodebuild archive` / `-exportArchive`）へ自動分岐できる構造とする。
 
+3. **PC 版ジョブ（Windows x64 / ARM64・Linux・梱包検査）**:
+   - main への push と手動実行では常に動かす。`v*` タグでは x64 と梱包検査だけを動かす。
+   - PR では、PC 版のジョブが使うファイル（`pc/`・`pubspec.yaml`・`.github/workflows/ios-build.yml`）が変わったときだけ動かす。判定は `Detect PC changes` ジョブが行い、判定できないときは動かす。
+   - PC 版のジョブが `pc/` の外のファイルを新しく使うときは、このジョブの一覧にも足す。
+   - 必須チェックは「Analyze & Test」だけで、すべての PR で動かす。ワークフロー全体には `paths` の絞り込みを付けない（必須チェックが報告されず、マージできなくなるため）。
+
 ### 3.4 バージョン体系とアップデート確認
 
 - 表示バージョンの正本は `pubspec.yaml` の `version`（現在 `0.2.0`）とする。ビルド番号は CI run 番号（単調増加）で、CI が pubspec から読んだ表示バージョンを `--build-name` に、run 番号を `--build-number` に渡す。表示バージョンとビルド番号は分けて扱い、設定の詳細表示ではビルド番号を小さく添える。タグで配布する場合はタグ名が `v<表示バージョン>` と一致することを CI が確認する。
