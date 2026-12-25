@@ -179,7 +179,7 @@ function createHarness() {
     const headers = new Headers(init.headers);
     if (init.ip) headers.set("cf-connecting-ip", init.ip);
     if (init.upgradeWs) headers.set("upgrade", "websocket");
-    const req = new Request(`https://presence.kotone.hisameria.com${path}`, {
+    const req = new Request(`https://kotone-presence.hisameria.com${path}`, {
       ...init,
       headers,
     });
