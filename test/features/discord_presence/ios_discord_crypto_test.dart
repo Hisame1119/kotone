@@ -326,7 +326,7 @@ void main() {
     test('allows https and loopback http relay URLs only', () {
       expect(
         IosDiscordRelayConfig.isAllowedRelayUrl(
-          'https://presence.kotone.hisameria.com',
+          'https://kotone-presence.hisameria.com',
         ),
         isTrue,
       );

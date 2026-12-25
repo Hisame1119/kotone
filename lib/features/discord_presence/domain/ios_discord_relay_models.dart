@@ -7,7 +7,7 @@ abstract final class IosDiscordRelayConfig {
   /// Default production relay base URL (overridable via `--dart-define`).
   static const String defaultRelayUrl = String.fromEnvironment(
     'KOTONE_PRESENCE_RELAY_URL',
-    defaultValue: 'https://presence.kotone.hisameria.com',
+    defaultValue: 'https://kotone-presence.hisameria.com',
   );
 
   /// Unambiguous 32-character pairing code alphabet (matches `relay/` and `pc/`).

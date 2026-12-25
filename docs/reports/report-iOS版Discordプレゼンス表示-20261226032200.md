@@ -24,7 +24,7 @@
 
 ### PR 3（本 PR）: モバイル側実装（`lib/`・`ios/`・`test/`・ドキュメント）
 - **暗号・モデル・リレー通信**:
-  - `lib/features/discord_presence/domain/ios_discord_relay_models.dart`: `IosDiscordRelayConfig`（既定 `https://presence.kotone.hisameria.com`、`KOTONE_PRESENCE_RELAY_URL` 上書き可、HTTPS／ループバック検証）、8 文字コード正規化（`XXXX-XXXX`）、`kotone://app/discord-pair?c=XXXX-XXXX` 厳格パース、`IosDiscordPairingCredentials`、`IosDiscordPresencePayload`。
+  - `lib/features/discord_presence/domain/ios_discord_relay_models.dart`: `IosDiscordRelayConfig`（既定 `https://kotone-presence.hisameria.com`、`KOTONE_PRESENCE_RELAY_URL` 上書き可、HTTPS／ループバック検証）、8 文字コード正規化（`XXXX-XXXX`）、`kotone://app/discord-pair?c=XXXX-XXXX` 厳格パース、`IosDiscordPairingCredentials`、`IosDiscordPresencePayload`。
   - `lib/features/discord_presence/data/ios_discord_crypto.dart`: Kotone SRP-6a-3072-SHA512 クライアント側鍵交換・`M2` 定数時間検証・ChaCha20-Poly1305 復号／暗号化（`pc/src/ios_presence.rs` と同一の固定テストベクター 9 項目でバイト完全一致を検証）。
   - `lib/features/discord_presence/data/ios_discord_credential_store.dart`: iOS Keychain（`KeychainAccessibility.first_unlock`、`ios_discord_pair_credentials_v1`）専用保存（`SharedPreferences`・設定バックアップへ一切出さない、`dart:io` 非依存で Web ビルド互換）。
   - `lib/features/discord_presence/data/ios_discord_relay_client.dart`: `dio` ベースのリレークライアント（非 PII ログ `DeviceLog.write('discord_relay', ...)` のみ）。
@@ -67,11 +67,10 @@
 
 ## 4. 実機確認 残件・デプロイ手順・後続事項
 
-### Cloudflare Workers リレーデプロイ（オーナー確認後に実施）
-1. `relay/` で `npm install` → `npx wrangler login` → `npx wrangler deploy` を実行。
-2. カスタムドメイン `presence.kotone.hisameria.com`（または運用ドメイン）を `relay/wrangler.toml` の Worker へ紐付け、`GET https://presence.kotone.hisameria.com/health` が `200 {"ok":true}` を返すことを確認。
+### Cloudflare Workers リレーデプロイ（完了）
+- `relay/wrangler.toml` で 1 階層サブドメイン `kotone-presence.hisameria.com`（`custom_domain = true`、Cloudflare 無料 Universal SSL 対応）を紐付け、`wrangler deploy` を実施。`GET https://kotone-presence.hisameria.com/v1/health` が `HTTP/1.1 200 OK {"ok":true}` を返すことを確認済み（2 階層サブドメイン `presence.kotone.hisameria.com` は無料 Universal SSL 非対応のため変更）。
 
-### 実機確認 残件（A3〜A6、マージ前確認推奨）
+### 実機確認 残件（A3〜A6）
 1. **ペアリング（A2）**: PC 版 Kotone の Settings › Discord › iPhone / iPad (iOS) でコード＆QR を表示し、iOS 実機のカメラ（`kotone://app/discord-pair?c=...`）でシートが開き自動送信されないこと、明示タップでペアリング完了することを確認。
 2. **Discord 表示（A3・A6）**: 共有オン・PC 非再生・iPhone 再生中（Wi-Fi およびモバイル回線）で、別アカウント／別端末から Discord プロフィールに `"Listening to Kotone"` と曲名・アーティスト・カバーアート・進捗（ボタンなし）が出ること、PC 自身の再生およびカスタム表示名上書きも反映されることを確認。
 3. **優先順位（A4）**: PC 再生開始で PC 曲が優先し、PC 停止または一時停止（非表示設定）で再生中 iPhone 曲へ戻ること、PC の Discord オフで iPhone 共有も非表示になることを確認。
@@ -82,5 +81,5 @@
    - PC 終了で Discord 側から消去され、90 秒以上経過後の PC 再起動で古いカードが復活しないこと。
 5. **再ペアリング・解除（A2・A7）**: 同一 PC で再ペアリングすると旧ペア側が自動で未連携（`revoked`）になり、解除・オフライン・リレー不通時も iPhone 再生が一切止まらないこと。
 
-### 別リポジトリ残件
-- 公式サイトのプライバシーページ（`kotone.hisameria.com/privacy`）に、iOS 版の PC 経由 Discord Presence（既定オフ、E2EE リレー最大 90 秒メモリ保持・復号不可、ペアトークンハッシュ保持、Discord アカウント連携なし）の記載を追記する。
+### 別リポジトリ残件（リポジトリ反映済み・本番切替待ち）
+- 公式サイトリポジトリ（`Hisame1119/ytm-lyrics-site` PR #45・#47）にて `/privacy`（日英）へ iOS Discord 共有・`kotone-presence.hisameria.com` E2EE リレー記載をマージ済み（本番サーバーへのデプロイ切替は別途実施）。
