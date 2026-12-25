@@ -105,6 +105,7 @@ const DEFAULT_WEB_UA =
 const MAX_PROXY_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_LYRICS_PROXY_BYTES = 2 * 1024 * 1024;
 const MAX_STREAM_REDIRECTS = 5;
+export const GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES = 1024 * 1024;
 
 const ALLOWED_CORS_HEADERS =
   'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua, X-Ytm-Auth-Cookie, X-Ytm-Auth-Header, X-Origin, X-Goog-AuthUser';
@@ -216,6 +217,65 @@ export function parseAllowedHttpsStreamUrl(rawUrl) {
     return { forbidden: true, url: targetUrl };
   }
   return { forbidden: false, url: targetUrl };
+}
+
+/**
+ * Clamps open-ended or oversized byte Range requests to googlevideo.com
+ * `/videoplayback` streams to a bounded chunk size (1 MiB by default).
+ * YouTube's VISIONOS audio streams reject initial open-ended (`bytes=0-`)
+ * or >1 MiB Range requests with 403 while accepting bounded <=1 MiB chunks
+ * and returning standard HTTP 206 Partial Content so browsers seamlessly fetch
+ * subsequent chunks and seek.
+ */
+export function clampUpstreamStreamRange(
+  rangeHeader,
+  targetUrl,
+  {
+    isSegmentRoute = false,
+    maxChunkBytes = GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES,
+  } = {},
+) {
+  if (typeof rangeHeader !== 'string' || rangeHeader.length === 0) {
+    return null;
+  }
+  const trimmed = rangeHeader.trim();
+  if (isSegmentRoute || !targetUrl) {
+    return trimmed;
+  }
+  const host = String(targetUrl.hostname || '').toLowerCase();
+  const isGoogleVideo =
+    host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+  if (!isGoogleVideo || targetUrl.pathname !== '/videoplayback') {
+    return trimmed;
+  }
+  const match = trimmed.match(/^bytes=(\d+)-(\d*)$/i);
+  if (!match) {
+    return trimmed;
+  }
+  const start = Number(match[1]);
+  const endRaw = match[2];
+  if (!Number.isSafeInteger(start) || start < 0) {
+    return trimmed;
+  }
+  const maxEnd = start + maxChunkBytes - 1;
+  if (endRaw.length > 0) {
+    const requestedEnd = Number(endRaw);
+    if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) {
+      return trimmed;
+    }
+    if (requestedEnd <= maxEnd) {
+      return trimmed;
+    }
+  }
+  let clampedEnd = maxEnd;
+  const clenRaw = targetUrl.searchParams?.get('clen');
+  if (clenRaw && /^\d+$/.test(clenRaw)) {
+    const clen = Number(clenRaw);
+    if (Number.isSafeInteger(clen) && clen > 0 && start < clen) {
+      clampedEnd = Math.min(clampedEnd, clen - 1);
+    }
+  }
+  return `bytes=${start}-${clampedEnd}`;
 }
 
 /**
@@ -782,7 +842,11 @@ export function createWebServer({
       Accept: '*/*',
     };
     if (typeof req.headers.range === 'string' && req.headers.range.length > 0) {
-      upstreamHeaders.Range = req.headers.range;
+      upstreamHeaders.Range = clampUpstreamStreamRange(
+        req.headers.range,
+        parsedTarget.url,
+        { isSegmentRoute },
+      );
     }
 
     const controller = new AbortController();
