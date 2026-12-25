@@ -66,7 +66,7 @@
 ### 1.4 描画制約・アセット
 
 - 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。
-- 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。
+- 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。一時メッセージ窓（`AppGlassMessageSurface`）の `floating` はぼかし半径 16（省電力時・Android はぼかしなし＋高不透明度色面）、`inline` バナーはぼかしなし（`enableBlur: false`）。
 - 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。
 - ダウンロードページの 3 リストの絵は同梱アセット固定（`download_models.dart` の定数、`pubspec.yaml` に個別登録）:
   - 最近再生した曲: `recentlyPlayedArtworkAsset` = `assets/downloads/recently_played.png`
@@ -219,7 +219,7 @@
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |
-| 一時通知・確認ダイアログ・エラー表示 | `lib/app/app_messages.dart`（`showAppMessage`、`AppMessagePresenter`、`AppMessageInsets`、`closeAppMessageController`、`localizeUserError`、`showAppConfirmDialog`、`AppErrorState`、`AppInlineMessageBanner`）。画面から直接 `showSnackBar` を呼ばず、利用者向け確認ダイアログ・画面内エラー・インラインバナーを共通部品へ統一し、画面層・コントローラ／サービス層とも生例外 `'$e'` を表示しない |
+| 一時通知・確認ダイアログ・エラー表示 | `lib/app/app_messages.dart`（`showAppMessage`、`AppMessagePresenter`、`AppMessageInsets`、`AppGlassMessageSurface`、`AppGlassMessageVariant`、`closeAppMessageController`、`localizeUserError`、`showAppConfirmDialog`、`AppErrorState`、`AppInlineMessageBanner`）。画面から直接 `showSnackBar` を呼ばず、一時通知とインラインバナーは `AppGlassMessageSurface` による半透明ガラス窓に統一（通知は下端外からのスライドアップ出現・アクション内蔵 44pt 以上・表示元テーマと省電力状態を捕捉）。確認ダイアログと全画面エラー（`AppErrorState`）は対象外で現行維持し、画面層・コントローラ／サービス層とも生例外 `'$e'` を表示しない |
 | エラー | `AppMessage`／`AppMessageException` |
 | 診断ログ | `DeviceLog.write` |
 
