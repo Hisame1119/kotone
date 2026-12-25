@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Eşleştirme kodu",
   "iosDiscordPairSubmitButton": "Eşleştir",
   "iosDiscordPairSuccess": "PC için Kotone ile eşleştirildi",
-  "privacyDiscordIosBody": "Yalnızca PC için Kotone ile eşleştirildiğinde ve Ayarlar > Bağlantılar bölümünden etkinleştirildiğinde: şarkı adı, sanatçı, albüm, kapak URL’si ve çalma ilerlemesi uçtan uca şifrelenerek Kotone aktarım sunucusu üzerinden PC için Kotone’ye gönderilir ve Discord’da gösterilir. Aktarım sunucusu şifreli veriyi yalnızca bellekte en fazla 90 saniye tutar ve içeriğini çözemez. Bu özellik varsayılan olarak kapalıdır ve kapalıyken ya da eşleştirilmemişken hiçbir veri gönderilmez. Discord hesabı bağlama işlemi yapılmaz."
+  "privacyDiscordIosBody": "Yalnızca PC için Kotone ile eşleştirildiğinde ve Ayarlar > Bağlantılar bölümünden etkinleştirildiğinde: şarkı adı, sanatçı, albüm, kapak URL’si ve çalma ilerlemesi uçtan uca şifrelenerek Kotone aktarım sunucusu üzerinden PC için Kotone’ye gönderilir ve Discord’da gösterilir. Aktarım sunucusu şifreli veriyi yalnızca bellekte en fazla 90 saniye tutar ve içeriğini çözemez. Bu özellik varsayılan olarak kapalıdır ve kapalıyken ya da eşleştirilmemişken hiçbir veri gönderilmez. Discord hesabı bağlama işlemi yapılmaz.",
+  "stationDescriptionTitle": "Açıklama",
+  "stationDescriptionEmpty": "Bu yayın için açıklama yok",
+  "stationOpenLiveChat": "Canlı sohbeti aç"
 }

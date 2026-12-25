@@ -23,6 +23,75 @@ class StationLiveChatParser {
     return _extractContinuationInfo(continuations).continuation;
   }
 
+  /// Extracts the plain-text stream description from an InnerTube `next`
+  /// response, returning null when absent or blank.
+  ///
+  /// Checks `videoSecondaryInfoRenderer` first (`attributedDescription.content`
+  /// then legacy `description`), then falls back to `engagementPanels`'
+  /// `structuredDescriptionContentRenderer`.
+  static String? extractStreamDescription(Map<String, dynamic> nextJson) {
+    final contents = nextJson['contents'];
+    if (contents is Map) {
+      final twoCol = contents['twoColumnWatchNextResults'];
+      if (twoCol is Map) {
+        final resultsOuter = twoCol['results'];
+        final resultsInner = resultsOuter is Map
+            ? resultsOuter['results']
+            : null;
+        final items = resultsInner is Map ? resultsInner['contents'] : null;
+        if (items is List) {
+          for (final item in items) {
+            if (item is! Map) continue;
+            final sec = item['videoSecondaryInfoRenderer'];
+            if (sec is! Map) continue;
+            final attributed = _extractAttributedContent(
+              sec['attributedDescription'],
+            );
+            if (attributed != null) return attributed;
+            final legacy = _extractText(sec['description']).trim();
+            if (legacy.isNotEmpty) return legacy;
+          }
+        }
+      }
+    }
+
+    final panels = nextJson['engagementPanels'];
+    if (panels is List) {
+      for (final panel in panels) {
+        if (panel is! Map) continue;
+        final sectionList = panel['engagementPanelSectionListRenderer'];
+        if (sectionList is! Map) continue;
+        final content = sectionList['content'];
+        if (content is! Map) continue;
+        final structured = content['structuredDescriptionContentRenderer'];
+        if (structured is! Map) continue;
+        final items = structured['items'];
+        if (items is! List) continue;
+        for (final item in items) {
+          if (item is! Map) continue;
+          final expandable = item['expandableVideoDescriptionBodyRenderer'];
+          if (expandable is! Map) continue;
+          final attributed = _extractAttributedContent(
+            expandable['attributedDescriptionBodyText'],
+          );
+          if (attributed != null) return attributed;
+          final legacy = _extractText(expandable['descriptionBodyText']).trim();
+          if (legacy.isNotEmpty) return legacy;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  static String? _extractAttributedContent(dynamic node) {
+    if (node is! Map) return null;
+    final content = node['content'];
+    if (content is! String) return null;
+    final trimmed = content.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   /// Parses a `live_chat/get_live_chat` JSON response into messages and the
   /// next clamped polling continuation.
   static StationLiveChatPage parseLiveChatResponse(Map<String, dynamic> json) {

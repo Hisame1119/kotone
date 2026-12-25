@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Código de vinculación",
   "iosDiscordPairSubmitButton": "Vincular",
   "iosDiscordPairSuccess": "Vinculado con Kotone para PC",
-  "privacyDiscordIosBody": "Solo cuando se vincula con Kotone para PC y se activa en Configuración > Conexiones: el título de la canción, artista, álbum, URL de la portada y progreso de reproducción se cifran de extremo a extremo y se envían mediante el servidor de retransmisión de Kotone a Kotone para PC para mostrarlos en Discord. La retransmisión conserva el texto cifrado en memoria hasta 90 segundos y no puede descifrar tus datos. Esta función está desactivada de forma predeterminada y no envía nada mientras está desactivada o sin vincular. No se vincula ninguna cuenta de Discord."
+  "privacyDiscordIosBody": "Solo cuando se vincula con Kotone para PC y se activa en Configuración > Conexiones: el título de la canción, artista, álbum, URL de la portada y progreso de reproducción se cifran de extremo a extremo y se envían mediante el servidor de retransmisión de Kotone a Kotone para PC para mostrarlos en Discord. La retransmisión conserva el texto cifrado en memoria hasta 90 segundos y no puede descifrar tus datos. Esta función está desactivada de forma predeterminada y no envía nada mientras está desactivada o sin vincular. No se vincula ninguna cuenta de Discord.",
+  "stationDescriptionTitle": "Descripción",
+  "stationDescriptionEmpty": "Esta transmisión no tiene descripción",
+  "stationOpenLiveChat": "Abrir chat en vivo"
 }

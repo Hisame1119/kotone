@@ -228,6 +228,11 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
     required String videoId,
   }) {
     if (!ref.mounted || generation != _generation || !state.isActive) return;
+    if (page.hasStreamDescription) {
+      ref
+          .read(stationDescriptionControllerProvider.notifier)
+          .seed(videoId, page.streamDescription);
+    }
     if (page.unavailable) {
       _nextContinuation = null;
       _pollTimer?.cancel();
@@ -365,4 +370,203 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
 final stationLiveChatControllerProvider =
     NotifierProvider<StationLiveChatController, StationLiveChatState>(
       StationLiveChatController.new,
+    );
+
+/// Loading status for the active station's plain-text stream description panel.
+enum StationDescriptionStatus { idle, loading, ready, empty, error }
+
+/// Immutable state for the station stream description panel.
+class StationDescriptionState {
+  const StationDescriptionState({
+    this.videoId,
+    this.status = StationDescriptionStatus.idle,
+    this.description,
+    this.errorMessage,
+  });
+
+  final String? videoId;
+  final StationDescriptionStatus status;
+  final String? description;
+  final AppMessage? errorMessage;
+}
+
+/// Manages session-cached plain-text stream descriptions for stations.
+///
+/// Reuses descriptions already extracted during initial live chat `next`
+/// requests via [seed], and falls back to standalone `fetchStreamDescription`
+/// when opening the description panel before chat resolution finishes.
+class StationDescriptionController extends Notifier<StationDescriptionState> {
+  static const int maxCachedEntries = 20;
+
+  final Map<String, String?> _cache = <String, String?>{};
+  int _generation = 0;
+  CancelToken? _activeCancelToken;
+
+  @override
+  StationDescriptionState build() {
+    ref.onDispose(() {
+      _generation++;
+      _activeCancelToken?.cancel('disposed');
+      _activeCancelToken = null;
+    });
+    return const StationDescriptionState();
+  }
+
+  /// Stores a description already obtained from a signed-out `next` response.
+  void seed(String videoId, String? description) {
+    if (!ref.mounted) return;
+    final trimmed = videoId.trim();
+    if (trimmed.isEmpty) return;
+    final stored = _normalizeDescription(description);
+    _putCache(trimmed, stored);
+
+    if (state.videoId == trimmed &&
+        (state.status == StationDescriptionStatus.loading ||
+            state.status == StationDescriptionStatus.idle)) {
+      _generation++;
+      _activeCancelToken?.cancel('seeded');
+      _activeCancelToken = null;
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: stored != null
+            ? StationDescriptionStatus.ready
+            : StationDescriptionStatus.empty,
+        description: stored,
+      );
+    }
+  }
+
+  /// Loads the stream description for [videoId], reusing the in-memory cache
+  /// unless [forceRefresh] is true.
+  Future<void> load(String videoId, {bool forceRefresh = false}) async {
+    if (!ref.mounted) return;
+    final trimmed = videoId.trim();
+    if (trimmed.isEmpty) {
+      clear();
+      return;
+    }
+
+    if (!forceRefresh && _cache.containsKey(trimmed)) {
+      _generation++;
+      _activeCancelToken?.cancel('cache_hit');
+      _activeCancelToken = null;
+      final cached = _cache.remove(trimmed);
+      _cache[trimmed] = cached;
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: cached != null
+            ? StationDescriptionStatus.ready
+            : StationDescriptionStatus.empty,
+        description: cached,
+      );
+      return;
+    }
+
+    if (!forceRefresh &&
+        state.videoId == trimmed &&
+        state.status == StationDescriptionStatus.loading) {
+      return;
+    }
+
+    final gen = ++_generation;
+    _activeCancelToken?.cancel('superseded');
+    _activeCancelToken = null;
+
+    final api = ref.read(ytmLiveChatApiProvider);
+    if (api == null) {
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: StationDescriptionStatus.empty,
+      );
+      return;
+    }
+
+    state = StationDescriptionState(
+      videoId: trimmed,
+      status: StationDescriptionStatus.loading,
+    );
+
+    final token = CancelToken();
+    _activeCancelToken = token;
+    try {
+      final raw = await api.fetchStreamDescription(trimmed, cancelToken: token);
+      if (!ref.mounted || gen != _generation) return;
+      final stored = _normalizeDescription(raw);
+      _putCache(trimmed, stored);
+      DeviceLog.write(
+        'station-description',
+        'status=${stored != null ? 'ready' : 'empty'}',
+      );
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: stored != null
+            ? StationDescriptionStatus.ready
+            : StationDescriptionStatus.empty,
+        description: stored,
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) return;
+      if (!ref.mounted || gen != _generation) return;
+      DeviceLog.write(
+        'station-description',
+        'fetch failed kind=${e.runtimeType}',
+      );
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: StationDescriptionStatus.error,
+        errorMessage: const AppMessage(AppMessageKind.networkError),
+      );
+    } catch (e) {
+      if (!ref.mounted || gen != _generation) return;
+      DeviceLog.write(
+        'station-description',
+        'fetch failed kind=${e.runtimeType}',
+      );
+      state = StationDescriptionState(
+        videoId: trimmed,
+        status: StationDescriptionStatus.error,
+        errorMessage: const AppMessage(AppMessageKind.networkError),
+      );
+    }
+  }
+
+  /// Retries fetching the description for the current station.
+  Future<void> retry() async {
+    if (!ref.mounted) return;
+    final id = state.videoId;
+    if (id == null || id.isEmpty) return;
+    await load(id, forceRefresh: true);
+  }
+
+  /// Cancels any in-flight description request and resets visible state while
+  /// keeping the session cache intact.
+  void clear() {
+    if (!ref.mounted) return;
+    _generation++;
+    _activeCancelToken?.cancel('cleared');
+    _activeCancelToken = null;
+    if (state.status != StationDescriptionStatus.idle ||
+        state.videoId != null) {
+      state = const StationDescriptionState();
+    }
+  }
+
+  void _putCache(String videoId, String? description) {
+    _cache.remove(videoId);
+    _cache[videoId] = description;
+    while (_cache.length > maxCachedEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
+
+  static String? _normalizeDescription(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+}
+
+final stationDescriptionControllerProvider =
+    NotifierProvider<StationDescriptionController, StationDescriptionState>(
+      StationDescriptionController.new,
     );

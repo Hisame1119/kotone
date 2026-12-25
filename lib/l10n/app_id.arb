@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Kode penyandingan",
   "iosDiscordPairSubmitButton": "Sandingkan",
   "iosDiscordPairSuccess": "Tersanding dengan Kotone PC",
-  "privacyDiscordIosBody": "Hanya saat tersanding dengan Kotone PC dan diaktifkan di Pengaturan > Koneksi: judul lagu, artis, album, URL sampul, dan progres pemutaran dienkripsi ujung-ke-ujung lalu dikirim melalui server relai Kotone ke Kotone PC untuk ditampilkan di Discord. Relai hanya menyimpan teks terenkripsi di memori hingga 90 detik dan tidak dapat mendekripsi data Anda. Fitur ini nonaktif secara default dan tidak mengirim apa pun saat nonaktif atau belum tersanding. Tidak ada penautan akun Discord yang dilakukan."
+  "privacyDiscordIosBody": "Hanya saat tersanding dengan Kotone PC dan diaktifkan di Pengaturan > Koneksi: judul lagu, artis, album, URL sampul, dan progres pemutaran dienkripsi ujung-ke-ujung lalu dikirim melalui server relai Kotone ke Kotone PC untuk ditampilkan di Discord. Relai hanya menyimpan teks terenkripsi di memori hingga 90 detik dan tidak dapat mendekripsi data Anda. Fitur ini nonaktif secara default dan tidak mengirim apa pun saat nonaktif atau belum tersanding. Tidak ada penautan akun Discord yang dilakukan.",
+  "stationDescriptionTitle": "Deskripsi",
+  "stationDescriptionEmpty": "Tidak ada deskripsi untuk siaran ini",
+  "stationOpenLiveChat": "Buka obrolan langsung"
 }

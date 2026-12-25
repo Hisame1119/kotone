@@ -21,4 +21,11 @@ abstract interface class YtmLiveChatApi {
     String continuation, {
     CancelToken? cancelToken,
   });
+
+  /// Fetches the plain-text stream description for [videoId] via signed-out
+  /// InnerTube `next`, or returns null when absent or unsupported.
+  Future<String?> fetchStreamDescription(
+    String videoId, {
+    CancelToken? cancelToken,
+  });
 }

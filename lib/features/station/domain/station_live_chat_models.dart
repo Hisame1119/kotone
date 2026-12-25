@@ -43,13 +43,17 @@ class StationLiveChatPage {
     this.nextContinuation,
     this.pollIntervalMs = defaultPollIntervalMs,
     this.unavailable = false,
+    this.streamDescription,
+    this.hasStreamDescription = false,
   });
 
-  const StationLiveChatPage.unavailable()
-    : messages = const <StationLiveChatMessage>[],
-      nextContinuation = null,
-      pollIntervalMs = defaultPollIntervalMs,
-      unavailable = true;
+  const StationLiveChatPage.unavailable({
+    this.streamDescription,
+    this.hasStreamDescription = false,
+  }) : messages = const <StationLiveChatMessage>[],
+       nextContinuation = null,
+       pollIntervalMs = defaultPollIntervalMs,
+       unavailable = true;
 
   static const int minPollIntervalMs = 2000;
   static const int defaultPollIntervalMs = 5000;
@@ -59,4 +63,36 @@ class StationLiveChatPage {
   final String? nextContinuation;
   final int pollIntervalMs;
   final bool unavailable;
+
+  /// Plain-text stream description extracted from the initial InnerTube `next`
+  /// response when available.
+  final String? streamDescription;
+
+  /// Whether [streamDescription] was inspected on the `next` payload (distinguishes
+  /// "not fetched yet" from "fetched and empty").
+  final bool hasStreamDescription;
+
+  StationLiveChatPage copyWith({
+    List<StationLiveChatMessage>? messages,
+    String? nextContinuation,
+    bool clearNextContinuation = false,
+    int? pollIntervalMs,
+    bool? unavailable,
+    String? streamDescription,
+    bool clearStreamDescription = false,
+    bool? hasStreamDescription,
+  }) {
+    return StationLiveChatPage(
+      messages: messages ?? this.messages,
+      nextContinuation: clearNextContinuation
+          ? null
+          : (nextContinuation ?? this.nextContinuation),
+      pollIntervalMs: pollIntervalMs ?? this.pollIntervalMs,
+      unavailable: unavailable ?? this.unavailable,
+      streamDescription: clearStreamDescription
+          ? null
+          : (streamDescription ?? this.streamDescription),
+      hasStreamDescription: hasStreamDescription ?? this.hasStreamDescription,
+    );
+  }
 }

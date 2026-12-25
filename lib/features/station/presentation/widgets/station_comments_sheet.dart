@@ -21,12 +21,14 @@ class StationCommentsSheet extends ConsumerStatefulWidget {
     this.onHeaderDragStart,
     this.onHeaderDragUpdate,
     this.onHeaderDragEnd,
+    this.onHeaderDragCancel,
   });
 
   final VoidCallback onClose;
   final GestureDragStartCallback? onHeaderDragStart;
   final GestureDragUpdateCallback? onHeaderDragUpdate;
   final GestureDragEndCallback? onHeaderDragEnd;
+  final VoidCallback? onHeaderDragCancel;
 
   @override
   ConsumerState<StationCommentsSheet> createState() =>
@@ -97,6 +99,7 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
               onVerticalDragStart: widget.onHeaderDragStart,
               onVerticalDragUpdate: widget.onHeaderDragUpdate,
               onVerticalDragEnd: widget.onHeaderDragEnd,
+              onVerticalDragCancel: widget.onHeaderDragCancel,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

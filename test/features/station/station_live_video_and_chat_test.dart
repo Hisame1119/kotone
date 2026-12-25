@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/semantics.dart';
@@ -13,6 +15,8 @@ import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
+import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
@@ -81,9 +85,12 @@ class _FakeStationLiveApi
   final List<String> liveAudioCalls = [];
   final List<String> chatInitialCalls = [];
   final List<String> chatContinuationCalls = [];
+  final List<String> descriptionCalls = [];
+  final List<({String videoId, bool liked})> likeCalls = [];
 
   Future<StationLiveChatPage> Function(String videoId)? onInitialChat;
   Future<StationLiveChatPage> Function(String continuation)? onContinuationChat;
+  Future<String?> Function(String videoId)? onFetchDescription;
 
   @override
   Future<YtmStreamInfo?> resolveLiveVideoStream(
@@ -215,6 +222,9 @@ class _FakeStationLiveApi
       ],
       nextContinuation: 'cont_${videoId}_1',
       pollIntervalMs: 5000,
+      streamDescription:
+          'Stream description for $videoId\nhttps://example.invalid/$videoId',
+      hasStreamDescription: true,
     );
   }
 
@@ -230,6 +240,25 @@ class _FakeStationLiveApi
       nextContinuation: null,
       pollIntervalMs: 5000,
     );
+  }
+
+  @override
+  Future<String?> fetchStreamDescription(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    descriptionCalls.add(videoId);
+    if (onFetchDescription != null) return onFetchDescription!(videoId);
+    return 'Stream description for $videoId\nhttps://example.invalid/$videoId';
+  }
+
+  @override
+  Future<void> setTrackLikeStatus(
+    String videoId, {
+    required bool liked,
+    CancelToken? cancelToken,
+  }) async {
+    likeCalls.add((videoId: videoId, liked: liked));
   }
 
   @override
@@ -331,6 +360,45 @@ class _WidgetHarness {
   final _FakeStationLiveApi api;
 }
 
+class _SignedInAuth extends AuthController {
+  @override
+  YtmAuthState build() => YtmAuthState(
+    credentials: YtmAuthCredentials(
+      rawCookie: 'SAPISID=test',
+      sapisid: 'test',
+      savedAt: DateTime.utc(2026, 12, 24),
+    ),
+    isLoading: false,
+  );
+}
+
+class _SignedOutAuth extends AuthController {
+  @override
+  YtmAuthState build() => const YtmAuthState(isLoading: false);
+}
+
+class _FakeHttpAdapter implements HttpClientAdapter {
+  _FakeHttpAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Future<void> _pumpSingleTapDelay(WidgetTester tester) async {
+  // Wait past kDoubleTapTimeout (300ms) so GestureDetector confirms single tap.
+  await tester.pump(const Duration(milliseconds: 350));
+  await _pumpFrames(tester, count: 16);
+}
+
 Future<_WidgetHarness> _pumpStationScreen(
   WidgetTester tester, {
   required Size size,
@@ -339,6 +407,8 @@ Future<_WidgetHarness> _pumpStationScreen(
   double textScale = 1.0,
   EdgeInsets viewPadding = EdgeInsets.zero,
   bool isPageVisible = true,
+  bool signedIn = false,
+  bool lowPowerMode = false,
   _FakeStationLiveApi? customApi,
 }) async {
   _setViewport(tester, size);
@@ -360,7 +430,11 @@ Future<_WidgetHarness> _pumpStationScreen(
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(providers: const []),
       ),
+      authControllerProvider.overrideWith(
+        signedIn ? _SignedInAuth.new : _SignedOutAuth.new,
+      ),
       stationCatalogProvider.overrideWith((ref) => catalog),
+      if (lowPowerMode) effectiveLowPowerProvider.overrideWithValue(true),
     ],
   );
   addTearDown(container.dispose);
@@ -635,6 +709,305 @@ void main() {
         expect(logDump, isNot(contains('SECRET_CONT_TOKEN_ABC')));
         expect(logDump, isNot(contains('SecretAuthor_')));
         expect(logDump, isNot(contains('SecretBody_')));
+      });
+
+      test('extractStreamDescription handles attributedDescription, legacy description, engagementPanels fallback, and blank/missing payloads', () {
+        // Priority 1a: videoSecondaryInfoRenderer.attributedDescription.content
+        final attributed = {
+          'contents': {
+            'twoColumnWatchNextResults': {
+              'results': {
+                'results': {
+                  'contents': [
+                    {
+                      'videoSecondaryInfoRenderer': {
+                        'attributedDescription': {
+                          'content': '  Attributed stream info\nLine 2  ',
+                        },
+                        'description': {'simpleText': 'Legacy fallback'},
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        expect(
+          StationLiveChatParser.extractStreamDescription(attributed),
+          'Attributed stream info\nLine 2',
+        );
+
+        // Priority 1b: videoSecondaryInfoRenderer.description runs
+        final legacyRuns = {
+          'contents': {
+            'twoColumnWatchNextResults': {
+              'results': {
+                'results': {
+                  'contents': [
+                    {
+                      'videoSecondaryInfoRenderer': {
+                        'description': {
+                          'runs': [
+                            {'text': 'Legacy '},
+                            {'text': 'runs text'},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        };
+        expect(
+          StationLiveChatParser.extractStreamDescription(legacyRuns),
+          'Legacy runs text',
+        );
+
+        // Priority 2a: engagementPanels attributedDescriptionBodyText
+        final panelAttributed = {
+          'engagementPanels': [
+            {
+              'engagementPanelSectionListRenderer': {
+                'content': {
+                  'structuredDescriptionContentRenderer': {
+                    'items': [
+                      {
+                        'expandableVideoDescriptionBodyRenderer': {
+                          'attributedDescriptionBodyText': {
+                            'content': 'Panel attributed description',
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        };
+        expect(
+          StationLiveChatParser.extractStreamDescription(panelAttributed),
+          'Panel attributed description',
+        );
+
+        // Priority 2b: engagementPanels descriptionBodyText
+        final panelLegacy = {
+          'engagementPanels': [
+            {
+              'engagementPanelSectionListRenderer': {
+                'content': {
+                  'structuredDescriptionContentRenderer': {
+                    'items': [
+                      {
+                        'expandableVideoDescriptionBodyRenderer': {
+                          'descriptionBodyText': {
+                            'simpleText': 'Panel legacy text',
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        };
+        expect(
+          StationLiveChatParser.extractStreamDescription(panelLegacy),
+          'Panel legacy text',
+        );
+
+        // Blank / missing -> null
+        expect(
+          StationLiveChatParser.extractStreamDescription(const {
+            'contents': {
+              'twoColumnWatchNextResults': {
+                'results': {
+                  'results': {
+                    'contents': [
+                      {
+                        'videoSecondaryInfoRenderer': {
+                          'attributedDescription': {'content': '   \n\t '},
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+          isNull,
+        );
+        expect(
+          StationLiveChatParser.extractStreamDescription(const {}),
+          isNull,
+        );
+      });
+
+      test('YtmInnerTubeClient fetchInitialLiveChat preserves streamDescription via copyWith and fetchStreamDescription sends signed-out WEB next', () async {
+        final recorded = <RequestOptions>[];
+        var includeContinuation = true;
+        final dio = Dio();
+        dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+          recorded.add(options);
+          if (options.path.contains('/next')) {
+            final payload = <String, dynamic>{
+              'contents': {
+                'twoColumnWatchNextResults': {
+                  if (includeContinuation)
+                    'conversationBar': {
+                      'liveChatRenderer': {
+                        'continuations': [
+                          {
+                            'reloadContinuationData': {
+                              'continuation': 'cont_next_1',
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  'results': {
+                    'results': {
+                      'contents': [
+                        {
+                          'videoSecondaryInfoRenderer': {
+                            'attributedDescription': {
+                              'content': 'Live 24/7 radio description',
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            };
+            return ResponseBody.fromString(
+              jsonEncode(payload),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          final chatPayload = {
+            'continuationContents': {
+              'liveChatContinuation': {
+                'actions': [
+                  {
+                    'addChatItemAction': {
+                      'item': {
+                        'liveChatTextMessageRenderer': {
+                          'id': 'c1',
+                          'authorName': {'simpleText': 'Bob'},
+                          'message': {'simpleText': 'Hi'},
+                        },
+                      },
+                    },
+                  },
+                ],
+                'continuations': [
+                  {
+                    'timedContinuationData': {
+                      'continuation': 'cont_next_2',
+                      'timeoutMs': 4000,
+                    },
+                  },
+                ],
+              },
+            },
+          };
+          return ResponseBody.fromString(
+            jsonEncode(chatPayload),
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['application/json'],
+            },
+          );
+        });
+
+        final client = YtmInnerTubeClient(dio: dio);
+
+        // 1. Continuation present: returns messages AND preserves streamDescription.
+        final page = await client.fetchInitialLiveChat('vid_abc');
+        expect(page.unavailable, isFalse);
+        expect(page.messages, hasLength(1));
+        expect(page.hasStreamDescription, isTrue);
+        expect(page.streamDescription, 'Live 24/7 radio description');
+        expect(recorded.first.headers.containsKey('Cookie'), isFalse);
+        expect(recorded.first.headers.containsKey('Authorization'), isFalse);
+
+        // 2. Continuation absent: unavailable page still preserves description.
+        includeContinuation = false;
+        final unavail = await client.fetchInitialLiveChat('vid_unavail');
+        expect(unavail.unavailable, isTrue);
+        expect(unavail.hasStreamDescription, isTrue);
+        expect(unavail.streamDescription, 'Live 24/7 radio description');
+
+        // 3. Standalone fetchStreamDescription calls signed-out WEB next.
+        final standalone = await client.fetchStreamDescription('vid_only');
+        expect(standalone, 'Live 24/7 radio description');
+      });
+
+      test('StationDescriptionController reuses seeded cache, falls back to fetchStreamDescription on miss, retries on error, and keeps DeviceLog privacy-safe', () async {
+        final api = _FakeStationLiveApi();
+        var descAttempt = 0;
+        api.onFetchDescription = (videoId) async {
+          descAttempt++;
+          if (descAttempt == 1) {
+            throw StateError('SECRET_DESC_ERROR_777');
+          }
+          return 'SECRET_DESC_BODY_$videoId';
+        };
+
+        final container = ProviderContainer(
+          overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
+        );
+        addTearDown(container.dispose);
+
+        // Chat activation seeds description cache -> load hits cache with 0 API calls.
+        await container
+            .read(stationLiveChatControllerProvider.notifier)
+            .activate('vid_seeded');
+        final descCtrl = container.read(
+          stationDescriptionControllerProvider.notifier,
+        );
+        await descCtrl.load('vid_seeded');
+        expect(api.descriptionCalls, isEmpty);
+        expect(
+          container.read(stationDescriptionControllerProvider).status,
+          StationDescriptionStatus.ready,
+        );
+        expect(
+          container.read(stationDescriptionControllerProvider).description,
+          contains('Stream description for vid_seeded'),
+        );
+
+        // Uncached video triggers fetchStreamDescription, fails, then recovers on retry.
+        await descCtrl.load('SECRET_DESC_VID');
+        expect(api.descriptionCalls, ['SECRET_DESC_VID']);
+        expect(
+          container.read(stationDescriptionControllerProvider).status,
+          StationDescriptionStatus.error,
+        );
+
+        await descCtrl.retry();
+        expect(
+          container.read(stationDescriptionControllerProvider).status,
+          StationDescriptionStatus.ready,
+        );
+        expect(
+          container.read(stationDescriptionControllerProvider).description,
+          'SECRET_DESC_BODY_SECRET_DESC_VID',
+        );
+
+        final dump = DeviceLog.dump();
+        expect(dump, isNot(contains('SECRET_DESC_ERROR_777')));
+        expect(dump, isNot(contains('SECRET_DESC_BODY_')));
+        expect(dump, isNot(contains('SECRET_DESC_VID')));
       });
     },
   );
@@ -1121,7 +1494,7 @@ void main() {
 
   group('A4-A7: StationScreen vertical live layout, 16:9 comments sheet, and responsive layouts', () {
     testWidgets(
-      'A4 & A5: auto-plays without permanent play buttons, shows inline faded chat overlay, toggles play/pause on video tap, and opens strict 16:9 + read-only comments sheet on chat tap',
+      'A1-A6: removes top layout button & in-screen play/pause, switches vertical <-> 16:9 on single tap, supports 16:9 vertical swipe paging, and shows description panel after closing chat',
       (tester) async {
         final harness = await _pumpStationScreen(
           tester,
@@ -1129,13 +1502,22 @@ void main() {
           viewPadding: const EdgeInsets.only(top: 44, bottom: 20),
         );
 
-        // No permanent play/pause button or Shorts trailing action column.
+        // A1 & A3: No top-bar layout toggle button, no permanent play/pause
+        // button, and no center play/pause indicator.
+        expect(
+          find.byKey(const Key('station_layout_toggle_btn')),
+          findsNothing,
+        );
         expect(
           find.byKey(const Key('station_play_pause_st_live_1')),
           findsNothing,
         );
         expect(find.byKey(const Key('station_chat_btn')), findsNothing);
         expect(find.byKey(const Key('station_video_tap_area')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_center_playback_indicator')),
+          findsNothing,
+        );
 
         // Entering the visible station tab auto-plays live video and shows
         // the inline top-faded live chat overlay.
@@ -1156,84 +1538,38 @@ void main() {
           greaterThanOrEqualTo(kMinTapTarget),
         );
 
-        // Transient center indicator auto-hides while playing.
-        await tester.pump(StationScreen.indicatorHideDelay);
-        await _pumpFrames(tester, count: 4);
-        expect(
-          find.byKey(const Key('station_center_playback_indicator')),
-          findsNothing,
-        );
-
-        // Single-tapping the video pauses and keeps the indicator visible.
+        // Vertical stage semantics expose standard-view switch label and Like
+        // custom semantics action.
         final semanticsHandle = tester.ensureSemantics();
         try {
           final stageSemantics = tester.getSemantics(
             find.byKey(const Key('station_video_tap_area')),
           );
-          expect(stageSemantics.label, 'Pause');
+          expect(stageSemantics.label, 'Switch to 16:9 and chat layout');
           expect(
             stageSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
             isTrue,
           );
+          expect(
+            stageSemantics.getSemanticsData().customSemanticsActionIds,
+            isNotEmpty,
+          );
         } finally {
           semanticsHandle.dispose();
         }
-        await tester.tapAt(const Offset(195, 360));
-        await _pumpFrames(tester, count: 8);
-        expect(
-          harness.container.read(stationControllerProvider).isPlaying,
-          isFalse,
-        );
-        expect(
-          find.byKey(const Key('station_center_playback_indicator')),
-          findsOneWidget,
-        );
-        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
 
-        // Tapping again resumes playback and auto-hides the indicator.
+        // A2 & A3: Single-tapping vertical stage enters 16:9 + live chat
+        // without toggling play/pause.
         await tester.tapAt(const Offset(195, 360));
-        await _pumpFrames(tester, count: 8);
+        await _pumpSingleTapDelay(tester);
         expect(
           harness.container.read(stationControllerProvider).isPlaying,
           isTrue,
         );
-        await tester.pump(StationScreen.indicatorHideDelay);
-        await _pumpFrames(tester, count: 4);
         expect(
-          find.byKey(const Key('station_center_playback_indicator')),
+          find.byKey(const Key('station_layout_toggle_btn')),
           findsNothing,
         );
-
-        // Top-bar layout toggle button (>= 44pt) switches cleanly between
-        // full-bleed vertical live and 16:9 + half-height comments sheet.
-        final layoutToggleBtn = find.byKey(
-          const Key('station_layout_toggle_btn'),
-        );
-        expect(layoutToggleBtn, findsOneWidget);
-        expect(
-          tester.getRect(layoutToggleBtn).width,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        expect(
-          tester.getRect(layoutToggleBtn).height,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        await tester.tap(layoutToggleBtn);
-        await _pumpFrames(tester, count: 20);
-        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
-        expect(
-          find.byKey(const Key('station_expanded_video_frame')),
-          findsOneWidget,
-        );
-        await tester.tap(layoutToggleBtn);
-        await _pumpFrames(tester, count: 20);
-        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
-
-        // Tapping the inline chat overlay opens strict 16:9 video + metadata
-        // band (no play button) + read-only comments sheet.
-        await tester.tap(chatOverlay);
-        await _pumpFrames(tester, count: 20);
-
         final videoFrame = find.byKey(
           const Key('station_expanded_video_frame'),
         );
@@ -1244,17 +1580,7 @@ void main() {
         expect(videoFrame, findsOneWidget);
         expect(controlsBand, findsOneWidget);
         expect(commentsSheet, findsOneWidget);
-        expect(
-          find.byKey(const Key('station_sheet_play_pause_btn')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const Key('station_expanded_video_tap_area')),
-          findsOneWidget,
-        );
-        // Read-only: no text composer.
         expect(find.byType(TextField), findsNothing);
-        // Single active video surface (no duplicate VideoPlayer surface).
         expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
 
         final videoRect = tester.getRect(videoFrame);
@@ -1264,7 +1590,6 @@ void main() {
         expect(videoRect.top, closeTo(44.0 + 52.0, 0.5));
         expect(controlsRect.top, greaterThanOrEqualTo(videoRect.bottom - 0.5));
         expect(sheetRect.top, greaterThanOrEqualTo(controlsRect.bottom - 0.5));
-
         // Live chat messages loaded.
         expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
         expect(
@@ -1272,14 +1597,13 @@ void main() {
           isTrue,
         );
 
-        // Tapping the expanded 16:9 video toggles pause/play (and exposes
-        // button semantics for screen readers).
+        // Expanded 16:9 video semantics expose vertical-view switch label.
         final expandedSemanticsHandle = tester.ensureSemantics();
         try {
           final expandedSemantics = tester.getSemantics(
             find.byKey(const Key('station_expanded_video_tap_area')),
           );
-          expect(expandedSemantics.label, 'Pause');
+          expect(expandedSemantics.label, 'Switch to vertical live layout');
           expect(
             expandedSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
             isTrue,
@@ -1287,44 +1611,86 @@ void main() {
         } finally {
           expandedSemanticsHandle.dispose();
         }
-        await tester.tap(
-          find.byKey(const Key('station_expanded_video_tap_area')),
+
+        // A6: Vertical swipe up on the 16:9 video switches to next station
+        // while staying in 16:9 + live chat, and clamps at end/start.
+        await tester.fling(videoFrame, const Offset(0, -140), 700);
+        await _pumpFrames(tester, count: 16);
+        expect(harness.container.read(stationControllerProvider).index, 1);
+        expect(videoFrame, findsOneWidget);
+        expect(commentsSheet, findsOneWidget);
+        expect(find.textContaining('Hello from st_live_2'), findsOneWidget);
+
+        // Swiping past the last station clamps at index 1.
+        await tester.fling(videoFrame, const Offset(0, -140), 700);
+        await _pumpFrames(tester, count: 12);
+        expect(harness.container.read(stationControllerProvider).index, 1);
+
+        // Swiping down returns to station 0 and clamps at 0.
+        await tester.fling(videoFrame, const Offset(0, 140), 700);
+        await _pumpFrames(tester, count: 16);
+        expect(harness.container.read(stationControllerProvider).index, 0);
+        expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
+
+        await tester.fling(videoFrame, const Offset(0, 140), 700);
+        await _pumpFrames(tester, count: 12);
+        expect(harness.container.read(stationControllerProvider).index, 0);
+
+        // A5: Dragging down the chat header closes chat -> keeps 16:9 video
+        // and shows description panel while deactivating chat polling.
+        await tester.fling(
+          find.byKey(const Key('station_comments_drag_header')),
+          const Offset(0, 220),
+          900,
         );
-        await _pumpFrames(tester, count: 8);
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        expect(videoFrame, findsOneWidget);
         expect(
-          harness.container.read(stationControllerProvider).isPlaying,
+          find.byKey(const Key('station_description_panel')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Stream description for st_live_1'),
+          findsOneWidget,
+        );
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
           isFalse,
         );
+        // Cached from initial chat next response -> 0 extra description calls.
+        expect(harness.api.descriptionCalls, isEmpty);
+
+        // Reopen live chat button (>= 44pt) switches back to live chat.
+        final reopenBtn = find.byKey(const Key('station_reopen_chat_btn'));
+        expect(reopenBtn, findsOneWidget);
+        expect(
+          tester.getRect(reopenBtn).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        await tester.tap(reopenBtn);
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isTrue,
+        );
+
+        // A2 & A3: Single-tapping the 16:9 video returns to vertical mode
+        // without pausing playback.
         await tester.tap(
           find.byKey(const Key('station_expanded_video_tap_area')),
         );
-        await _pumpFrames(tester, count: 8);
+        await _pumpSingleTapDelay(tester);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsNothing,
+        );
         expect(
           harness.container.read(stationControllerProvider).isPlaying,
           isTrue,
         );
-
-        // Vertical swipe on PageView is locked while comments sheet is open.
-        await tester.drag(videoFrame, const Offset(0, -250));
-        await _pumpFrames(tester, count: 12);
-        expect(harness.container.read(stationControllerProvider).index, 0);
-
-        // Station switch while open refreshes chat for the new station.
-        await harness.container
-            .read(stationControllerProvider.notifier)
-            .skip(1);
-        await _pumpFrames(tester, count: 16);
-        expect(find.textContaining('Hello from st_live_2'), findsOneWidget);
-
-        // Drag down on sheet header closes the sheet while keeping inline chat
-        // polling active on the visible station screen.
-        await tester.fling(
-          find.byKey(const Key('station_comments_drag_header')),
-          const Offset(0, 260),
-          900,
-        );
-        await _pumpFrames(tester, count: 20);
-        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
         expect(
           harness.container.read(stationLiveChatControllerProvider).isActive,
           isTrue,
@@ -1377,9 +1743,19 @@ void main() {
           findsOneWidget,
         );
 
-        // Close, switch to empty state, reopen via retry + pill.
+        // Close chat -> transitions to description panel (stays 16:9); tap
+        // 16:9 video to return to vertical, then switch to empty state.
         await tester.tap(find.byKey(const Key('station_comments_close_btn')));
         await _pumpFrames(tester, count: 16);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('station_expanded_video_tap_area')),
+        );
+        await _pumpSingleTapDelay(tester);
+
         mode = 'empty';
         final container = ProviderScope.containerOf(
           tester.element(find.byKey(const Key('station_screen'))),
@@ -1392,15 +1768,15 @@ void main() {
         await _pumpFrames(tester, count: 16);
         expect(find.byKey(const Key('station_comments_empty')), findsOneWidget);
 
-        // Close, switch to error state, retry, reopen, then tap Retry to recover.
+        // Close chat -> reopen chat after switching to error state.
         await tester.tap(find.byKey(const Key('station_comments_close_btn')));
         await _pumpFrames(tester, count: 16);
         mode = 'error';
+        await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
+        await _pumpFrames(tester, count: 12);
         await container
             .read(stationLiveChatControllerProvider.notifier)
             .retry();
-        await _pumpFrames(tester, count: 12);
-        await tester.tap(find.byKey(const Key('station_chat_entry_pill')));
         await _pumpFrames(tester, count: 16);
         expect(find.byKey(const Key('station_comments_error')), findsOneWidget);
 
@@ -1413,7 +1789,7 @@ void main() {
     );
 
     testWidgets(
-      'A3 & A7: AppShell isPageVisible false stops chat and keeps the video playing (#207); layout holds at 360x500 tight-height, 360x640 RTL textScale 1.3, and 915x412 landscape',
+      'A3 & A7: AppShell isPageVisible false stops chat and keeps the video playing (#207); layout holds at 360x500 tight-height, 360x640 RTL textScale 1.3 (vertical, chat, description), and 915x412 landscape',
       (tester) async {
         // 1. Tight-height 360x500 with SafeArea(top: 44, bottom: 20): strict 16:9 AND usable sheet height >= 200pt.
         await _pumpStationScreen(
@@ -1436,7 +1812,7 @@ void main() {
         expect(tightSheetRect.height - 20.0, greaterThanOrEqualTo(199.5));
         expect(tester.takeException(), isNull);
 
-        // 2. 360x640 + RTL (ar) + textScale 1.3 (both collapsed and expanded).
+        // 2. 360x640 + RTL (ar) + textScale 1.3 (vertical, 16:9 chat, and 16:9 description).
         await _pumpStationScreen(
           tester,
           size: const Size(360, 640),
@@ -1448,8 +1824,21 @@ void main() {
         expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
+        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await _pumpFrames(tester, count: 16);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsOneWidget,
+        );
+        final arReopenRect = tester.getRect(
+          find.byKey(const Key('station_reopen_chat_btn')),
+        );
+        expect(arReopenRect.height, greaterThanOrEqualTo(kMinTapTarget));
+        expect(arReopenRect.width, greaterThanOrEqualTo(kMinTapTarget));
+        expect(tester.takeException(), isNull);
+
         // 3. 915x412 wide/landscape safe fallback (audio-only, zero overflow,
-        // no permanent play button).
+        // no permanent play button, and tapping artwork does not toggle play/pause).
         final wideHarness = await _pumpStationScreen(
           tester,
           size: const Size(915, 412),
@@ -1463,6 +1852,13 @@ void main() {
         expect(
           find.byKey(const Key('station_play_pause_st_live_1')),
           findsNothing,
+        );
+        expect(find.byKey(const Key('station_video_tap_area')), findsNothing);
+        await tester.tapAt(const Offset(457, 160));
+        await _pumpSingleTapDelay(tester);
+        expect(
+          wideHarness.container.read(stationControllerProvider).isPlaying,
+          isTrue,
         );
         expect(tester.takeException(), isNull);
 
@@ -1763,7 +2159,7 @@ void main() {
         await tester.tapAt(const Offset(20, 20));
         await _pumpFrames(tester, count: 10);
 
-        await tester.tap(find.byKey(const Key('station_layout_toggle_btn')));
+        await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
         await _pumpFrames(tester, count: 18);
         expect(videoSurface, findsOneWidget);
         await go(tester, h.router, '/home');
@@ -1969,5 +2365,370 @@ void main() {
         expect(dump, isNot(contains(s)));
       }
     });
+
+    testWidgets(
+      'Issue #235 A3 & A6: horizontal swipe on 16:9 video frame passes through to AppShell (/home) and StationMiniPlayer still toggles play/pause',
+      (tester) async {
+        final h = await pumpFullApp(tester);
+        await go(tester, h.router, '/station', 16);
+
+        // Enter 16:9 + live chat by single-tapping vertical stage.
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpSingleTapDelay(tester);
+        final videoFrame = find.byKey(
+          const Key('station_expanded_video_frame'),
+        );
+        expect(videoFrame, findsOneWidget);
+        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+
+        // Horizontal drag across the 16:9 video frame navigates back to /home
+        // via AppShell's horizontal PageView.
+        final rect = tester.getRect(videoFrame);
+        await tester.flingFrom(
+          Offset(rect.right - 24, rect.center.dy),
+          const Offset(-260, 0),
+          900,
+        );
+        await _pumpFrames(tester, count: 20);
+        expectMiniVideo();
+
+        // A3: StationMiniPlayer play/pause button continues to toggle playback.
+        final miniPlayPause = find.byKey(const Key('station_mini_play_btn'));
+        expect(miniPlayPause, findsOneWidget);
+        expect(h.c.read(stationControllerProvider).isPlaying, isTrue);
+        await tester.tap(miniPlayPause);
+        await _pumpFrames(tester, count: 10);
+        expect(h.c.read(stationControllerProvider).isPlaying, isFalse);
+        await tester.tap(miniPlayPause);
+        await _pumpFrames(tester, count: 10);
+        expect(h.c.read(stationControllerProvider).isPlaying, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Issue #235: double-tap like, description panel states, 16:9 vertical swipe in description, and system back', () {
+    testWidgets(
+      'A4: double-tap toggles like in vertical & 16:9 modes without changing playback ownership, syncs API only when signed in, and exposes dynamic Semantics action + more-menu item',
+      (tester) async {
+        // 1. Signed-out: double-tap saves locally without calling server API.
+        final signedOut = await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          signedIn: false,
+        );
+        expect(
+          signedOut.container.read(playbackOwnerProvider),
+          PlaybackOwner.station,
+        );
+        expect(
+          signedOut.container
+              .read(playerControllerProvider)
+              .likedVideoIds
+              .contains(_station1.videoId),
+          isFalse,
+        );
+
+        // Double-tap on vertical stage likes without entering 16:9 mode.
+        await tester.tapAt(const Offset(195, 360));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpFrames(tester, count: 8);
+
+        expect(
+          signedOut.container
+              .read(playerControllerProvider)
+              .likedVideoIds
+              .contains(_station1.videoId),
+          isTrue,
+        );
+        expect(signedOut.api.likeCalls, isEmpty);
+        expect(
+          signedOut.container.read(playbackOwnerProvider),
+          PlaybackOwner.station,
+        );
+        expect(
+          signedOut.container.read(stationControllerProvider).isPlaying,
+          isTrue,
+        );
+        expect(
+          find.byKey(const Key('station_expanded_video_frame')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('station_like_feedback_indicator')),
+          findsOneWidget,
+        );
+
+        // Feedback indicator auto-hides after likeFeedbackDuration.
+        await tester.pump(StationScreen.likeFeedbackDuration);
+        await _pumpFrames(tester, count: 4);
+        expect(
+          find.byKey(const Key('station_like_feedback_indicator')),
+          findsNothing,
+        );
+
+        // 2. Signed-in: double-tap calls setTrackLikeStatus, Semantics action
+        // dynamically flips Like <-> Remove like, and ... menu item works.
+        SharedPreferences.setMockInitialValues({});
+        final signedIn = await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          signedIn: true,
+        );
+        final semanticsHandle = tester.ensureSemantics();
+        try {
+          final nodeBefore = tester.getSemantics(
+            find.byKey(const Key('station_video_tap_area')),
+          );
+          final actionIdsBefore = nodeBefore
+              .getSemanticsData()
+              .customSemanticsActionIds!;
+          expect(actionIdsBefore, hasLength(1));
+          final actionBefore = CustomSemanticsAction.getAction(
+            actionIdsBefore.first,
+          );
+          expect(actionBefore?.label, 'Like');
+
+          // Triggering custom semantics action toggles like and shows feedback.
+          tester
+              .renderObject(find.byKey(const Key('station_video_tap_area')))
+              .owner!
+              .semanticsOwner!
+              .performAction(
+                nodeBefore.id,
+                SemanticsAction.customAction,
+                actionIdsBefore.first,
+              );
+          await _pumpFrames(tester, count: 8);
+          expect(
+            signedIn.container
+                .read(playerControllerProvider)
+                .likedVideoIds
+                .contains(_station1.videoId),
+            isTrue,
+          );
+          expect(signedIn.api.likeCalls, [
+            (videoId: _station1.videoId, liked: true),
+          ]);
+          expect(
+            find.byKey(const Key('station_like_feedback_indicator')),
+            findsOneWidget,
+          );
+
+          // Semantics action label dynamically updates to Remove like.
+          final nodeAfter = tester.getSemantics(
+            find.byKey(const Key('station_video_tap_area')),
+          );
+          final actionAfter = CustomSemanticsAction.getAction(
+            nodeAfter.getSemanticsData().customSemanticsActionIds!.first,
+          );
+          expect(actionAfter?.label, 'Remove like');
+        } finally {
+          semanticsHandle.dispose();
+        }
+
+        await tester.pump(StationScreen.likeFeedbackDuration);
+        await _pumpFrames(tester, count: 4);
+
+        // Enter 16:9 mode and double-tap the 16:9 video to unlike without
+        // exiting 16:9 or changing playback.
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpSingleTapDelay(tester);
+        final videoFrame = find.byKey(
+          const Key('station_expanded_video_frame'),
+        );
+        expect(videoFrame, findsOneWidget);
+        final frameCenter = tester.getCenter(videoFrame);
+        await tester.tapAt(frameCenter);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(frameCenter);
+        await _pumpFrames(tester, count: 8);
+
+        expect(
+          signedIn.container
+              .read(playerControllerProvider)
+              .likedVideoIds
+              .contains(_station1.videoId),
+          isFalse,
+        );
+        expect(signedIn.api.likeCalls.last, (
+          videoId: _station1.videoId,
+          liked: false,
+        ));
+        expect(videoFrame, findsOneWidget);
+        expect(
+          find.byKey(const Key('station_like_feedback_indicator')),
+          findsOneWidget,
+        );
+
+        // Top ... menu includes Like/Unlike entry that toggles like.
+        await tester.tap(find.byKey(const Key('station_more_btn')));
+        await _pumpFrames(tester, count: 10);
+        final menuLike = find.byKey(const Key('station_menu_like'));
+        expect(menuLike, findsOneWidget);
+        expect(find.text('Like'), findsOneWidget);
+        await tester.tap(menuLike);
+        await _pumpFrames(tester, count: 10);
+        expect(
+          signedIn.container
+              .read(playerControllerProvider)
+              .likedVideoIds
+              .contains(_station1.videoId),
+          isTrue,
+        );
+        expect(signedIn.api.likeCalls.last, (
+          videoId: _station1.videoId,
+          liked: true,
+        ));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A2, A5 & A6: description panel shows loading/empty/error-retry, preserves 16:9 + description on vertical swipe, and system Back returns to vertical in 1 step',
+      (tester) async {
+        final api = _FakeStationLiveApi();
+        // Return chat without stream description so closing chat exercises
+        // the standalone fetchStreamDescription fallback & error/empty paths.
+        api.onInitialChat = (videoId) async => StationLiveChatPage(
+          messages: [
+            StationLiveChatMessage(
+              id: 'msg_$videoId',
+              authorName: 'Host',
+              text: 'Chat for $videoId',
+            ),
+          ],
+          nextContinuation: 'cont_$videoId',
+          pollIntervalMs: 5000,
+        );
+
+        final st1Completer = Completer<String?>();
+        var st2Calls = 0;
+        api.onFetchDescription = (videoId) async {
+          if (videoId == _station1.videoId) {
+            return st1Completer.future;
+          }
+          st2Calls++;
+          if (st2Calls == 1) {
+            throw StateError('description fetch failed');
+          }
+          return null; // Empty description after retry
+        };
+
+        final harness = await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          customApi: api,
+        );
+
+        // Open 16:9 + live chat, then close chat via X -> loading state.
+        await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
+        await _pumpFrames(tester, count: 16);
+        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await _pumpFrames(tester, count: 12);
+        expect(
+          find.byKey(const Key('station_expanded_video_frame')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('station_description_loading')),
+          findsOneWidget,
+        );
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+
+        // Complete description load -> ready plain text.
+        st1Completer.complete('Live lofi music\nhttps://youtube.com/watch?v=1');
+        await _pumpFrames(tester, count: 12);
+        expect(
+          find.byKey(const Key('station_description_text')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Live lofi music'), findsOneWidget);
+
+        // A6: Vertical swipe up on 16:9 video while in description panel
+        // switches to station 2, stays in 16:9 + description, keeps chat
+        // deactivated, and fetches station 2's description (which errors first).
+        final videoFrame = find.byKey(
+          const Key('station_expanded_video_frame'),
+        );
+        await tester.fling(videoFrame, const Offset(0, -140), 700);
+        await _pumpFrames(tester, count: 16);
+        expect(harness.container.read(stationControllerProvider).index, 1);
+        expect(videoFrame, findsOneWidget);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        expect(
+          find.byKey(const Key('station_description_error')),
+          findsOneWidget,
+        );
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+
+        // Tap Retry -> empty description fallback.
+        await tester.tap(
+          find.byKey(const Key('station_description_retry_btn')),
+        );
+        await _pumpFrames(tester, count: 12);
+        expect(
+          find.byKey(const Key('station_description_empty')),
+          findsOneWidget,
+        );
+
+        // A5: System Back (PopScope) from 16:9 + description returns directly
+        // to vertical full-bleed mode in 1 step and resumes inline chat.
+        final popScope = tester.widget<PopScope<Object?>>(
+          find.descendant(
+            of: find.byType(StationScreen),
+            matching: find.byWidgetPredicate((w) => w is PopScope),
+          ),
+        );
+        expect(popScope.canPop, isFalse);
+        popScope.onPopInvokedWithResult?.call(false, null);
+        await _pumpFrames(tester, count: 20);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('station_expanded_video_frame')),
+          findsNothing,
+        );
+        expect(
+          harness.container.read(stationLiveChatControllerProvider).isActive,
+          isTrue,
+        );
+
+        // A2: Re-tapping vertical stage always opens 16:9 + live chat (not description).
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpSingleTapDelay(tester);
+        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsNothing,
+        );
+
+        // System Back from 16:9 + live chat also returns to vertical in 1 step.
+        final popScopeChat = tester.widget<PopScope<Object?>>(
+          find.descendant(
+            of: find.byType(StationScreen),
+            matching: find.byWidgetPredicate((w) => w is PopScope),
+          ),
+        );
+        expect(popScopeChat.canPop, isFalse);
+        popScopeChat.onPopInvokedWithResult?.call(false, null);
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        expect(
+          find.byKey(const Key('station_expanded_video_frame')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

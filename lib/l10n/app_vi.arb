@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Mã ghép nối",
   "iosDiscordPairSubmitButton": "Ghép nối",
   "iosDiscordPairSuccess": "Đã ghép nối với Kotone trên PC",
-  "privacyDiscordIosBody": "Chỉ khi đã ghép nối với Kotone trên PC và bật trong Cài đặt > Kết nối: tên bài hát, nghệ sĩ, album, URL ảnh bìa và tiến độ phát được mã hóa đầu cuối và gửi qua máy chủ chuyển tiếp Kotone tới Kotone trên PC để hiển thị trên Discord. Máy chủ chuyển tiếp chỉ giữ bản mã trong bộ nhớ tối đa 90 giây và không thể giải mã dữ liệu phát của bạn. Tính năng này mặc định tắt và không gửi dữ liệu nào khi tắt hoặc chưa ghép nối. Không thực hiện liên kết tài khoản Discord."
+  "privacyDiscordIosBody": "Chỉ khi đã ghép nối với Kotone trên PC và bật trong Cài đặt > Kết nối: tên bài hát, nghệ sĩ, album, URL ảnh bìa và tiến độ phát được mã hóa đầu cuối và gửi qua máy chủ chuyển tiếp Kotone tới Kotone trên PC để hiển thị trên Discord. Máy chủ chuyển tiếp chỉ giữ bản mã trong bộ nhớ tối đa 90 giây và không thể giải mã dữ liệu phát của bạn. Tính năng này mặc định tắt và không gửi dữ liệu nào khi tắt hoặc chưa ghép nối. Không thực hiện liên kết tài khoản Discord.",
+  "stationDescriptionTitle": "Mô tả",
+  "stationDescriptionEmpty": "Không có mô tả cho luồng phát này",
+  "stationOpenLiveChat": "Mở trò chuyện trực tiếp"
 }

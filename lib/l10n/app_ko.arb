@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "페어링 코드",
   "iosDiscordPairSubmitButton": "페어링",
   "iosDiscordPairSuccess": "PC용 Kotone과 페어링했어요.",
-  "privacyDiscordIosBody": "설정 > 연동에서 PC용 Kotone과 페어링하고 켠 경우에만 재생 중인 곡 제목, 아티스트, 앨범, 아트워크 URL, 재생 진행 상태를 종단간 암호화하여 릴레이 서버를 통해 PC용 Kotone으로 전송하고 Discord에 표시해요. 릴레이 서버는 암호문을 메모리에 최대 90초 동안만 보관하며 곡 내용을 복호화할 수 없어요. 기본값은 꺼짐이며 꺼져 있거나 페어링되지 않은 동안에는 아무것도 전송하지 않아요. Discord 계정 연동은 수행하지 않아요."
+  "privacyDiscordIosBody": "설정 > 연동에서 PC용 Kotone과 페어링하고 켠 경우에만 재생 중인 곡 제목, 아티스트, 앨범, 아트워크 URL, 재생 진행 상태를 종단간 암호화하여 릴레이 서버를 통해 PC용 Kotone으로 전송하고 Discord에 표시해요. 릴레이 서버는 암호문을 메모리에 최대 90초 동안만 보관하며 곡 내용을 복호화할 수 없어요. 기본값은 꺼짐이며 꺼져 있거나 페어링되지 않은 동안에는 아무것도 전송하지 않아요. Discord 계정 연동은 수행하지 않아요.",
+  "stationDescriptionTitle": "설명",
+  "stationDescriptionEmpty": "이 스트림에는 설명이 없어요",
+  "stationOpenLiveChat": "실시간 채팅 열기"
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -15,6 +16,7 @@ import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
+import '../../../player/presentation/providers/player_providers.dart';
 import '../../../player/presentation/widgets/auto_scroll_text.dart';
 import '../../../player/presentation/widgets/player_more_sheet.dart';
 import '../../../player/presentation/widgets/player_overlay_host.dart';
@@ -28,6 +30,7 @@ import '../controllers/station_controller.dart';
 import '../controllers/station_live_chat_controller.dart';
 import '../providers/station_catalog_providers.dart';
 import '../widgets/station_comments_sheet.dart';
+import '../widgets/station_description_panel.dart';
 import '../widgets/station_live_badge.dart';
 
 /// Strict 16:9 geometry for the mobile portrait station live screen when
@@ -76,14 +79,18 @@ class _StationLiveGeometry {
   double get sheetHeight => math.max(0.0, viewportHeight - sheetTop);
 }
 
+/// Portrait layout mode for [StationScreen].
+enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
+
 /// Dedicated station live player screen (left of Home).
 ///
 /// Mirrors YouTube's mobile vertical live stream player (`immersive_live_player`):
-/// no persistent play/pause buttons inside the screen, auto-play when entering
-/// the tab or settling after vertical swipes, single-tap to toggle play/pause
-/// with a transient centered indicator, and a top-faded inline live chat
-/// overlay that expands into a strict 16:9 video + full read-only comments
-/// sheet on tap.
+/// no in-screen play/pause controls (managed via [StationMiniPlayer]),
+/// auto-play when entering the tab or settling after vertical swipes,
+/// single-tap to switch between full-bleed vertical view and 16:9 video,
+/// double-tap to toggle like, a read-only live chat sheet that transitions to
+/// a plain-text stream description panel when closed, and vertical swipe
+/// station paging while in 16:9 mode.
 class StationScreen extends ConsumerStatefulWidget {
   const StationScreen({super.key, this.isPageVisible = true});
 
@@ -93,7 +100,7 @@ class StationScreen extends ConsumerStatefulWidget {
   /// Dark backdrop matching the full-screen song player.
   static const Color backgroundColor = Color(0xFF07070B);
 
-  static const Duration indicatorHideDelay = Duration(milliseconds: 2200);
+  static const Duration likeFeedbackDuration = Duration(milliseconds: 800);
 
   static const List<Color> fallbackPalette = [
     Color(0xFF421526),
@@ -111,15 +118,22 @@ class _StationScreenState extends ConsumerState<StationScreen>
   late final AnimationController _sheetController;
   late final StationController _stationNotifier;
   late final StationLiveChatController _chatNotifier;
+  late final StationDescriptionController _descriptionNotifier;
 
   bool _appResumed = true;
   bool _isWideViewport = false;
-  bool _sheetOpen = false;
+  _StationPortraitLayout _layout = _StationPortraitLayout.vertical;
+  double _chatDismissDragDy = 0.0;
+  bool _expandedVideoDragging = false;
+  double _expandedVideoDragDy = 0.0;
   bool _visibilitySyncScheduled = false;
   bool? _lastReportedVideoVisible;
   bool _wideChatModalOpen = false;
-  bool _flashPlaybackIndicator = false;
-  Timer? _indicatorHideTimer;
+  bool? _likeFeedbackLiked;
+  int _likeFeedbackSeq = 0;
+  Timer? _likeFeedbackTimer;
+
+  bool get _isExpanded => _layout != _StationPortraitLayout.vertical;
 
   @override
   void initState() {
@@ -127,6 +141,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
     WidgetsBinding.instance.addObserver(this);
     _stationNotifier = ref.read(stationControllerProvider.notifier);
     _chatNotifier = ref.read(stationLiveChatControllerProvider.notifier);
+    _descriptionNotifier = ref.read(
+      stationDescriptionControllerProvider.notifier,
+    );
     _appResumed =
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
@@ -158,9 +175,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (!widget.isPageVisible) {
-          _indicatorHideTimer?.cancel();
-          if (_flashPlaybackIndicator) {
-            setState(() => _flashPlaybackIndicator = false);
+          _likeFeedbackTimer?.cancel();
+          if (_likeFeedbackLiked != null) {
+            setState(() => _likeFeedbackLiked = null);
           }
           if (!_wideChatModalOpen) {
             _chatNotifier.deactivate();
@@ -168,6 +185,15 @@ class _StationScreenState extends ConsumerState<StationScreen>
         } else {
           unawaited(_stationNotifier.ensurePlayingCurrent());
           _syncChatActivation();
+          if (_layout == _StationPortraitLayout.expandedDescription) {
+            final currentId = ref
+                .read(stationControllerProvider)
+                .current
+                ?.videoId;
+            if (currentId != null && currentId.isNotEmpty) {
+              unawaited(_descriptionNotifier.load(currentId));
+            }
+          }
         }
       });
     }
@@ -186,14 +212,16 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   @override
   void dispose() {
-    _indicatorHideTimer?.cancel();
+    _likeFeedbackTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     final stationNotifier = _stationNotifier;
     final chatNotifier = _chatNotifier;
+    final descriptionNotifier = _descriptionNotifier;
     unawaited(
       Future<void>.microtask(() {
         stationNotifier.setVideoSurfaceVisible(false);
         chatNotifier.deactivate();
+        descriptionNotifier.clear();
       }),
     );
     _sheetController.dispose();
@@ -225,7 +253,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final shouldPoll =
         widget.isPageVisible &&
         _appResumed &&
-        (!_isWideViewport || _wideChatModalOpen);
+        (!_isWideViewport || _wideChatModalOpen) &&
+        _layout != _StationPortraitLayout.expandedDescription;
     if (!shouldPoll) {
       _chatNotifier.deactivate();
       return;
@@ -238,25 +267,88 @@ class _StationScreenState extends ConsumerState<StationScreen>
     }
   }
 
-  void _handleStageTap() {
-    _indicatorHideTimer?.cancel();
-    if (!_flashPlaybackIndicator) {
-      setState(() => _flashPlaybackIndicator = true);
-    }
-    unawaited(_stationNotifier.togglePlayPause());
-    _indicatorHideTimer = Timer(StationScreen.indicatorHideDelay, () {
+  void _handleDoubleTapLike() {
+    final current = ref.read(stationControllerProvider).current;
+    if (current == null || current.videoId.isEmpty) return;
+    final wasLiked = ref
+        .read(playerControllerProvider)
+        .likedVideoIds
+        .contains(current.videoId);
+    final nextLiked = !wasLiked;
+    unawaited(ref.read(playerControllerProvider.notifier).toggleLike(current));
+    _likeFeedbackTimer?.cancel();
+    setState(() {
+      _likeFeedbackLiked = nextLiked;
+      _likeFeedbackSeq++;
+    });
+    _likeFeedbackTimer = Timer(StationScreen.likeFeedbackDuration, () {
       if (!mounted) return;
-      final state = ref.read(stationControllerProvider);
-      if (state.isPlaying && _flashPlaybackIndicator) {
-        setState(() => _flashPlaybackIndicator = false);
+      if (_likeFeedbackLiked != null) {
+        setState(() => _likeFeedbackLiked = null);
       }
     });
+  }
+
+  void _handleVerticalStageTap() {
+    if (_sheetController.isAnimating || _isExpanded) return;
+    _enterExpandedChat();
+  }
+
+  void _handleExpandedVideoTap() {
+    if (_expandedVideoDragging ||
+        _sheetController.isAnimating ||
+        !_isExpanded) {
+      return;
+    }
+    _exitExpandedToVertical();
+  }
+
+  void _handleExpandedVideoVerticalDragStart(DragStartDetails _) {
+    _expandedVideoDragging = true;
+    _expandedVideoDragDy = 0.0;
+  }
+
+  void _handleExpandedVideoVerticalDragUpdate(DragUpdateDetails details) {
+    _expandedVideoDragDy += details.delta.dy;
+  }
+
+  void _handleExpandedVideoVerticalDragEnd(DragEndDetails details) {
+    final dy = _expandedVideoDragDy;
+    final vy = details.primaryVelocity ?? 0.0;
+    _expandedVideoDragging = false;
+    _expandedVideoDragDy = 0.0;
+
+    var delta = 0;
+    if (vy < -240 || (vy <= 240 && dy <= -44.0)) {
+      delta = 1;
+    } else if (vy > 240 || (vy >= -240 && dy >= 44.0)) {
+      delta = -1;
+    }
+    if (delta == 0) return;
+
+    final stationState = ref.read(stationControllerProvider);
+    if (stationState.items.isEmpty) return;
+    final nextIndex = (stationState.index + delta).clamp(
+      0,
+      stationState.items.length - 1,
+    );
+    if (nextIndex == stationState.index) return;
+    _stationNotifier.onPageChanged(nextIndex);
+  }
+
+  void _handleExpandedVideoVerticalDragCancel() {
+    _expandedVideoDragging = false;
+    _expandedVideoDragDy = 0.0;
   }
 
   void _followIndex(int index) {
     if (!_pageController.hasClients) return;
     final page = _pageController.page?.round();
     if (page == index) return;
+    if (_isExpanded) {
+      _pageController.jumpToPage(index);
+      return;
+    }
     unawaited(
       _pageController.animateToPage(
         index,
@@ -266,11 +358,15 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
-  void _openCommentsSheet() {
+  void _enterExpandedChat() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || _isWideViewport) return;
-    if (!_sheetOpen) {
-      setState(() => _sheetOpen = true);
+    if (_layout != _StationPortraitLayout.expandedChat ||
+        _chatDismissDragDy != 0.0) {
+      setState(() {
+        _layout = _StationPortraitLayout.expandedChat;
+        _chatDismissDragDy = 0.0;
+      });
     }
     unawaited(
       _sheetController.animateTo(
@@ -282,9 +378,47 @@ class _StationScreenState extends ConsumerState<StationScreen>
     unawaited(_chatNotifier.activate(current.videoId));
   }
 
-  void _closeCommentsSheet() {
-    if (_sheetOpen) {
-      setState(() => _sheetOpen = false);
+  void _closeChatToDescription() {
+    if (_isWideViewport) return;
+    final current = ref.read(stationControllerProvider).current;
+    if (current == null) {
+      _exitExpandedToVertical();
+      return;
+    }
+    setState(() {
+      _layout = _StationPortraitLayout.expandedDescription;
+      _chatDismissDragDy = 0.0;
+    });
+    if (_sheetController.value < 1.0) {
+      unawaited(
+        _sheetController.animateTo(
+          1.0,
+          duration: AppMotion.medium,
+          curve: AppMotion.standard,
+        ),
+      );
+    }
+    _chatNotifier.deactivate();
+    unawaited(_descriptionNotifier.load(current.videoId));
+  }
+
+  void _reopenChatFromDescription() {
+    final current = ref.read(stationControllerProvider).current;
+    if (current == null || _isWideViewport) return;
+    setState(() {
+      _layout = _StationPortraitLayout.expandedChat;
+      _chatDismissDragDy = 0.0;
+    });
+    unawaited(_chatNotifier.activate(current.videoId));
+  }
+
+  void _exitExpandedToVertical() {
+    if (_layout != _StationPortraitLayout.vertical ||
+        _chatDismissDragDy != 0.0) {
+      setState(() {
+        _layout = _StationPortraitLayout.vertical;
+        _chatDismissDragDy = 0.0;
+      });
     }
     unawaited(
       _sheetController.animateTo(
@@ -293,35 +427,42 @@ class _StationScreenState extends ConsumerState<StationScreen>
         curve: AppMotion.standard,
       ),
     );
-    // Keep polling while the portrait inline chat overlay remains visible.
-    if (!widget.isPageVisible || !_appResumed || _isWideViewport) {
-      _chatNotifier.deactivate();
+    _syncChatActivation();
+  }
+
+  void _handleChatHeaderDragStart(DragStartDetails _) {
+    if (_layout != _StationPortraitLayout.expandedChat) return;
+    _chatDismissDragDy = 0.0;
+  }
+
+  void _handleChatHeaderDragUpdate(
+    DragUpdateDetails details,
+    double sheetHeight,
+  ) {
+    if (_layout != _StationPortraitLayout.expandedChat) return;
+    final maxDrag = math.max(120.0, sheetHeight);
+    final next = (_chatDismissDragDy + details.delta.dy).clamp(0.0, maxDrag);
+    if (next != _chatDismissDragDy) {
+      setState(() => _chatDismissDragDy = next);
     }
   }
 
-  void _handleSheetDragUpdate(DragUpdateDetails details, double sheetHeight) {
-    final travel = math.max(120.0, sheetHeight);
-    final next = (_sheetController.value - details.delta.dy / travel).clamp(
-      0.0,
-      1.0,
-    );
-    _sheetController.value = next;
+  void _handleChatHeaderDragEnd(DragEndDetails details, double sheetHeight) {
+    if (_layout != _StationPortraitLayout.expandedChat) return;
+    final vy = details.primaryVelocity ?? 0.0;
+    final threshold = math.max(64.0, sheetHeight * 0.25);
+    final shouldClose =
+        vy > 260 || (vy >= -260 && _chatDismissDragDy >= threshold);
+    if (shouldClose) {
+      _closeChatToDescription();
+    } else if (_chatDismissDragDy != 0.0) {
+      setState(() => _chatDismissDragDy = 0.0);
+    }
   }
 
-  void _handleSheetDragEnd(DragEndDetails details) {
-    final vy = details.primaryVelocity ?? 0.0;
-    final shouldClose =
-        vy > 260 || (vy >= -260 && _sheetController.value < 0.6);
-    if (shouldClose) {
-      _closeCommentsSheet();
-    } else {
-      unawaited(
-        _sheetController.animateTo(
-          1.0,
-          duration: AppMotion.medium,
-          curve: AppMotion.standard,
-        ),
-      );
+  void _handleChatHeaderDragCancel() {
+    if (_chatDismissDragDy != 0.0) {
+      setState(() => _chatDismissDragDy = 0.0);
     }
   }
 
@@ -363,30 +504,24 @@ class _StationScreenState extends ConsumerState<StationScreen>
       stationControllerProvider.select((s) => s.current?.videoId),
       (prev, next) {
         if (prev == next) return;
+        _likeFeedbackTimer?.cancel();
+        if (_likeFeedbackLiked != null) {
+          setState(() => _likeFeedbackLiked = null);
+        }
         if (prev == null && next != null && widget.isPageVisible) {
           unawaited(_stationNotifier.ensurePlayingCurrent());
         }
         if (next == null || next.isEmpty) {
-          if (_sheetOpen) _closeCommentsSheet();
+          if (_isExpanded) _exitExpandedToVertical();
           _chatNotifier.deactivate();
+          _descriptionNotifier.clear();
         } else if (widget.isPageVisible && _appResumed && !_isWideViewport) {
-          unawaited(_chatNotifier.activate(next));
-        }
-      },
-    );
-    ref.listen<StationPlaybackStatus>(
-      stationControllerProvider.select((s) => s.status),
-      (prev, next) {
-        if (next == StationPlaybackStatus.playing &&
-            prev != StationPlaybackStatus.playing) {
-          _indicatorHideTimer?.cancel();
-          _indicatorHideTimer = Timer(StationScreen.indicatorHideDelay, () {
-            if (!mounted) return;
-            if (ref.read(stationControllerProvider).isPlaying &&
-                _flashPlaybackIndicator) {
-              setState(() => _flashPlaybackIndicator = false);
-            }
-          });
+          if (_layout == _StationPortraitLayout.expandedDescription) {
+            _chatNotifier.deactivate();
+            unawaited(_descriptionNotifier.load(next));
+          } else {
+            unawaited(_chatNotifier.activate(next));
+          }
         }
       },
     );
@@ -397,13 +532,18 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final isRouteVisible =
         widget.isPageVisible && PlayerOverlayHost.isOnStationPageOf(context);
     final current = state.current;
+    final isCurrentLiked = ref.watch(
+      playerControllerProvider.select(
+        (s) => current != null && s.likedVideoIds.contains(current.videoId),
+      ),
+    );
     final l10n = context.l10n;
 
     return PopScope(
-      canPop: !_sheetOpen,
+      canPop: !_isExpanded,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _sheetOpen) {
-          _closeCommentsSheet();
+        if (!didPop && _isExpanded) {
+          _exitExpandedToVertical();
         }
       },
       child: Scaffold(
@@ -432,8 +572,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 _isWideViewport = isWide;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (!mounted) return;
-                  if (_isWideViewport && _sheetOpen) {
-                    _closeCommentsSheet();
+                  if (_isWideViewport && _isExpanded) {
+                    _exitExpandedToVertical();
                   }
                   _syncChatActivation();
                 });
@@ -476,8 +616,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       geom: geom,
                       lowPowerMode: lowPowerMode,
                       isRouteVisible: isRouteVisible,
+                      isCurrentLiked: isCurrentLiked,
                     ),
-                  _buildTopBar(context, state, current, safePadding, isWide),
+                  _buildTopBar(context, state, current, safePadding),
                 ],
               );
             },
@@ -492,7 +633,6 @@ class _StationScreenState extends ConsumerState<StationScreen>
     StationState state,
     YtmTrack? current,
     EdgeInsets safePadding,
-    bool isWide,
   ) {
     final l10n = context.l10n;
     return Positioned(
@@ -534,31 +674,6 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   ),
                 ),
               ),
-            if (!isWide && current != null)
-              Semantics(
-                container: true,
-                button: true,
-                label: _sheetOpen
-                    ? l10n.stationLayoutVertical
-                    : l10n.stationLayoutStandard,
-                excludeSemantics: true,
-                child: IconButton(
-                  key: const Key('station_layout_toggle_btn'),
-                  tooltip: _sheetOpen
-                      ? l10n.stationLayoutVertical
-                      : l10n.stationLayoutStandard,
-                  constraints: kMinTapTargetConstraints,
-                  onPressed: _sheetOpen
-                      ? _closeCommentsSheet
-                      : _openCommentsSheet,
-                  icon: Icon(
-                    _sheetOpen
-                        ? Icons.fullscreen_rounded
-                        : Icons.view_agenda_outlined,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
             if (current != null)
               IconButton(
                 key: const Key('station_more_btn'),
@@ -579,14 +694,14 @@ class _StationScreenState extends ConsumerState<StationScreen>
       controller: _pageController,
       scrollDirection: Axis.vertical,
       itemCount: state.items.length,
-      onPageChanged: (index) =>
-          ref.read(stationControllerProvider.notifier).onPageChanged(index),
+      onPageChanged: (index) {
+        if (index == ref.read(stationControllerProvider).index) return;
+        ref.read(stationControllerProvider.notifier).onPageChanged(index);
+      },
       itemBuilder: (context, index) => _WideStationPage(
         track: state.items[index],
         isCurrent: index == state.index,
         lowPowerMode: lowPowerMode,
-        flashIndicator: index == state.index && _flashPlaybackIndicator,
-        onTapStage: _handleStageTap,
         onOpenChat: () => _openWideCommentsModal(context, state.items[index]),
       ),
     );
@@ -598,6 +713,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     required _StationLiveGeometry geom,
     required bool lowPowerMode,
     required bool isRouteVisible,
+    required bool isCurrentLiked,
   }) {
     final current = state.current;
     final chatState = ref.watch(stationLiveChatControllerProvider);
@@ -610,15 +726,13 @@ class _StationScreenState extends ConsumerState<StationScreen>
         state.loadedVideoId == current.videoId;
     final loadedCurrent =
         current != null && state.loadedVideoId == current.videoId;
-    final isPlaying = loadedCurrent && state.isPlaying;
-    final isPaused =
-        loadedCurrent && state.status == StationPlaybackStatus.paused;
     final isLoading =
         loadedCurrent && state.status == StationPlaybackStatus.loading;
-    final showCenterIndicator =
-        current != null &&
-        (isPaused || (isPlaying && _flashPlaybackIndicator) || isLoading);
     final chatOverlayMaxHeight = geom.isCompactHeight ? 124.0 : 190.0;
+    final l10n = context.l10n;
+    final likeActionLabel = isCurrentLiked ? l10n.menuUnlike : l10n.menuLike;
+    final reduceMotion =
+        lowPowerMode || MediaQuery.disableAnimationsOf(context);
 
     return AnimatedBuilder(
       animation: _sheetController,
@@ -633,6 +747,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
           t,
         )!;
         final sheetOffsetY = (1.0 - t) * geom.sheetHeight;
+        final isDescriptionPanel =
+            _layout == _StationPortraitLayout.expandedDescription;
 
         return Stack(
           fit: StackFit.expand,
@@ -641,13 +757,16 @@ class _StationScreenState extends ConsumerState<StationScreen>
               key: const Key('station_page_view'),
               controller: _pageController,
               scrollDirection: Axis.vertical,
-              physics: (_sheetOpen || isExpandedTransition)
+              physics: (_isExpanded || isExpandedTransition)
                   ? const NeverScrollableScrollPhysics()
                   : const PageScrollPhysics(),
               itemCount: state.items.length,
-              onPageChanged: (index) => ref
-                  .read(stationControllerProvider.notifier)
-                  .onPageChanged(index),
+              onPageChanged: (index) {
+                if (index == ref.read(stationControllerProvider).index) return;
+                ref
+                    .read(stationControllerProvider.notifier)
+                    .onPageChanged(index);
+              },
               itemBuilder: (context, index) {
                 final track = state.items[index];
                 final isCurrent = index == state.index;
@@ -657,6 +776,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   isCurrent: isCurrent,
                   state: state,
                   lowPowerMode: lowPowerMode,
+                  reduceMotion: reduceMotion,
                   safePadding: geom.safePadding,
                   overlayOpacity: collapsedOverlayOpacity,
                   chatOverlayMaxHeight: chatOverlayMaxHeight,
@@ -665,16 +785,22 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       isVideoReadyForCurrent &&
                       !isExpandedTransition &&
                       isRouteVisible,
-                  showCenterIndicator:
-                      isCurrent && !isExpandedTransition && showCenterIndicator,
+                  showBuffering:
+                      isCurrent && !isExpandedTransition && isLoading,
+                  likeFeedbackLiked: isCurrent && !isExpandedTransition
+                      ? _likeFeedbackLiked
+                      : null,
+                  likeFeedbackSeq: _likeFeedbackSeq,
+                  likeActionLabel: likeActionLabel,
                   chatMessages: isCurrent && isTrackChat
                       ? chatState.messages
                       : const <StationLiveChatMessage>[],
                   chatStatus: isCurrent && isTrackChat
                       ? chatState.status
                       : StationLiveChatStatus.idle,
-                  onTapStage: _handleStageTap,
-                  onOpenComments: _openCommentsSheet,
+                  onTapStage: _handleVerticalStageTap,
+                  onDoubleTapLike: _handleDoubleTapLike,
+                  onOpenComments: _enterExpandedChat,
                 );
               },
             ),
@@ -706,17 +832,28 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       Positioned.fill(
                         child: _StageTapTarget(
                           tapKey: const Key('station_expanded_video_tap_area'),
-                          isPlaying: isPlaying,
-                          isLoading: isLoading,
-                          onTap: _handleStageTap,
+                          semanticLabel: l10n.stationLayoutVertical,
+                          likeActionLabel: likeActionLabel,
+                          onTap: _handleExpandedVideoTap,
+                          onDoubleTap: _handleDoubleTapLike,
+                          onVerticalDragStart:
+                              _handleExpandedVideoVerticalDragStart,
+                          onVerticalDragUpdate:
+                              _handleExpandedVideoVerticalDragUpdate,
+                          onVerticalDragEnd:
+                              _handleExpandedVideoVerticalDragEnd,
+                          onVerticalDragCancel:
+                              _handleExpandedVideoVerticalDragCancel,
                         ),
                       ),
-                      if (showCenterIndicator && t > 0.2)
+                      if (isLoading && t > 0.2)
+                        const IgnorePointer(child: _BufferingIndicator()),
+                      if (_likeFeedbackLiked != null && t > 0.2)
                         IgnorePointer(
-                          child: _CenterPlaybackIndicator(
-                            isPlaying: isPlaying,
-                            isLoading: isLoading,
-                            dimBackdrop: isPaused,
+                          child: _LikeFeedbackIndicator(
+                            liked: _likeFeedbackLiked!,
+                            seq: _likeFeedbackSeq,
+                            reduceMotion: reduceMotion,
                           ),
                         ),
                     ],
@@ -744,13 +881,32 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 right: 0,
                 top: geom.sheetTop,
                 bottom: 0,
-                child: Transform.translate(
-                  offset: Offset(0, sheetOffsetY),
-                  child: StationCommentsSheet(
-                    onClose: _closeCommentsSheet,
-                    onHeaderDragUpdate: (details) =>
-                        _handleSheetDragUpdate(details, geom.sheetHeight),
-                    onHeaderDragEnd: _handleSheetDragEnd,
+                child: ClipRect(
+                  child: Transform.translate(
+                    offset: Offset(
+                      0,
+                      sheetOffsetY +
+                          (isDescriptionPanel ? 0.0 : _chatDismissDragDy),
+                    ),
+                    child: isDescriptionPanel
+                        ? StationDescriptionPanel(
+                            onOpenLiveChat: _reopenChatFromDescription,
+                          )
+                        : StationCommentsSheet(
+                            onClose: _closeChatToDescription,
+                            onHeaderDragStart: _handleChatHeaderDragStart,
+                            onHeaderDragUpdate: (details) =>
+                                _handleChatHeaderDragUpdate(
+                                  details,
+                                  geom.sheetHeight,
+                                ),
+                            onHeaderDragEnd: (details) =>
+                                _handleChatHeaderDragEnd(
+                                  details,
+                                  geom.sheetHeight,
+                                ),
+                            onHeaderDragCancel: _handleChatHeaderDragCancel,
+                          ),
                   ),
                 ),
               ),
@@ -761,111 +917,122 @@ class _StationScreenState extends ConsumerState<StationScreen>
   }
 
   Future<void> _showMore(BuildContext context, YtmTrack track) {
+    final playerNotifier = ref.read(playerControllerProvider.notifier);
     return showPlayerMoreSheet(
       context,
       title: track.title,
       subtitle: track.artist,
       artworkUrl: track.artworkUrl,
-      itemsBuilder: (context, ref) => [
-        PlayerMoreSheetItem(
-          key: const Key('station_open_in_youtube'),
-          icon: Icons.open_in_new_rounded,
-          label: context.l10n.stationOpenInYouTube,
-          onTap: () => launchUrl(
-            Uri.parse(
-              'https://www.youtube.com/watch?v=${Uri.encodeQueryComponent(track.videoId)}',
-            ),
-            mode: LaunchMode.externalApplication,
+      itemsBuilder: (sheetContext, sheetRef) {
+        final isLiked = sheetRef.watch(
+          playerControllerProvider.select(
+            (s) => s.likedVideoIds.contains(track.videoId),
           ),
-        ),
-      ],
+        );
+        return [
+          PlayerMoreSheetItem(
+            key: const Key('station_menu_like'),
+            icon: isLiked
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: isLiked
+                ? sheetContext.l10n.menuUnlike
+                : sheetContext.l10n.menuLike,
+            onTap: () => unawaited(playerNotifier.toggleLike(track)),
+          ),
+          PlayerMoreSheetItem(
+            key: const Key('station_open_in_youtube'),
+            icon: Icons.open_in_new_rounded,
+            label: sheetContext.l10n.stationOpenInYouTube,
+            onTap: () => launchUrl(
+              Uri.parse(
+                'https://www.youtube.com/watch?v=${Uri.encodeQueryComponent(track.videoId)}',
+              ),
+              mode: LaunchMode.externalApplication,
+            ),
+          ),
+        ];
+      },
     );
   }
 }
 
-/// Full-area stage tap target with TalkBack/VoiceOver button semantics for
-/// play/pause toggling.
+/// Full-area stage tap target with TalkBack/VoiceOver semantics for layout
+/// switching and a custom semantics action for like toggling.
 class _StageTapTarget extends StatelessWidget {
   const _StageTapTarget({
     required this.tapKey,
-    required this.isPlaying,
-    required this.isLoading,
+    required this.semanticLabel,
+    required this.likeActionLabel,
     required this.onTap,
+    required this.onDoubleTap,
+    this.onVerticalDragStart,
+    this.onVerticalDragUpdate,
+    this.onVerticalDragEnd,
+    this.onVerticalDragCancel,
   });
 
   final Key? tapKey;
-  final bool isPlaying;
-  final bool isLoading;
+  final String semanticLabel;
+  final String likeActionLabel;
   final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final GestureDragStartCallback? onVerticalDragStart;
+  final GestureDragUpdateCallback? onVerticalDragUpdate;
+  final GestureDragEndCallback? onVerticalDragEnd;
+  final VoidCallback? onVerticalDragCancel;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final gesture = GestureDetector(
       key: tapKey,
       behavior: HitTestBehavior.translucent,
       onTap: onTap,
+      onDoubleTap: onDoubleTap,
+      onVerticalDragStart: onVerticalDragStart,
+      onVerticalDragUpdate: onVerticalDragUpdate,
+      onVerticalDragEnd: onVerticalDragEnd,
+      onVerticalDragCancel: onVerticalDragCancel,
     );
-    if (onTap == null) return gesture;
+    if (onTap == null && onDoubleTap == null) return gesture;
     return Semantics(
       container: true,
       button: true,
-      label: isLoading
-          ? l10n.menuLoading
-          : isPlaying
-          ? l10n.commonPause
-          : l10n.commonPlay,
+      label: semanticLabel,
       onTap: onTap,
+      customSemanticsActions: onDoubleTap != null
+          ? {CustomSemanticsAction(label: likeActionLabel): onDoubleTap!}
+          : null,
       excludeSemantics: true,
       child: gesture,
     );
   }
 }
 
-/// Transient centered translucent play/pause indicator modeled after
-/// YouTube's `immersive_live_player`.
-class _CenterPlaybackIndicator extends StatelessWidget {
-  const _CenterPlaybackIndicator({
-    required this.isPlaying,
-    required this.isLoading,
-    this.dimBackdrop = false,
-  });
-
-  final bool isPlaying;
-  final bool isLoading;
-  final bool dimBackdrop;
+/// Non-interactive buffering spinner shown while a station stream is loading.
+class _BufferingIndicator extends StatelessWidget {
+  const _BufferingIndicator();
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: dimBackdrop
-          ? Colors.black.withValues(alpha: 0.36)
-          : Colors.black.withValues(alpha: 0.14),
-      child: Center(
-        child: ExcludeSemantics(
-          child: Container(
-            key: const Key('station_center_playback_indicator'),
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.48),
-              shape: BoxShape.circle,
+    return Center(
+      child: ExcludeSemantics(
+        child: Container(
+          key: const Key('station_loading_indicator'),
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.44),
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Colors.white,
             ),
-            alignment: Alignment.center,
-            child: isLoading
-                ? const SizedBox(
-                    width: 26,
-                    height: 26,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    size: 36,
-                    color: Colors.white,
-                  ),
           ),
         ),
       ),
@@ -873,23 +1040,78 @@ class _CenterPlaybackIndicator extends StatelessWidget {
   }
 }
 
+/// Transient centered heart indicator shown after double-tapping to like or
+/// unlike the current station track.
+class _LikeFeedbackIndicator extends StatelessWidget {
+  const _LikeFeedbackIndicator({
+    required this.liked,
+    required this.seq,
+    required this.reduceMotion,
+  });
+
+  final bool liked;
+  final int seq;
+  final bool reduceMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = Container(
+      key: const Key('station_like_feedback_indicator'),
+      width: 72,
+      height: 72,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.48),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: 40,
+        color: liked ? const Color(0xFFFF3B5C) : Colors.white,
+      ),
+    );
+
+    return Center(
+      child: ExcludeSemantics(
+        child: reduceMotion
+            ? badge
+            : TweenAnimationBuilder<double>(
+                key: ValueKey('station_like_anim_$seq'),
+                tween: Tween<double>(begin: 0.72, end: 1.0),
+                duration: AppMotion.fast,
+                curve: Curves.easeOutBack,
+                builder: (context, scale, child) =>
+                    Transform.scale(scale: scale, child: child),
+                child: badge,
+              ),
+      ),
+    );
+  }
+}
+
 /// Full-bleed vertical live stream page mirroring YouTube's
-/// `immersive_live_player`: no persistent play button, top-faded inline live
-/// chat overlay above compact metadata, and single-tap play/pause toggle.
+/// `immersive_live_player`: no in-screen play/pause buttons, top-faded inline
+/// live chat overlay above compact metadata, single-tap to enter 16:9 + live
+/// chat, and double-tap to toggle like.
 class _VerticalLiveStationPage extends StatelessWidget {
   const _VerticalLiveStationPage({
     required this.track,
     required this.isCurrent,
     required this.state,
     required this.lowPowerMode,
+    required this.reduceMotion,
     required this.safePadding,
     required this.overlayOpacity,
     required this.chatOverlayMaxHeight,
     required this.renderLiveVideoSurface,
-    required this.showCenterIndicator,
+    required this.showBuffering,
+    required this.likeFeedbackLiked,
+    required this.likeFeedbackSeq,
+    required this.likeActionLabel,
     required this.chatMessages,
     required this.chatStatus,
     required this.onTapStage,
+    required this.onDoubleTapLike,
     required this.onOpenComments,
   });
 
@@ -897,22 +1119,25 @@ class _VerticalLiveStationPage extends StatelessWidget {
   final bool isCurrent;
   final StationState state;
   final bool lowPowerMode;
+  final bool reduceMotion;
   final EdgeInsets safePadding;
   final double overlayOpacity;
   final double chatOverlayMaxHeight;
   final bool renderLiveVideoSurface;
-  final bool showCenterIndicator;
+  final bool showBuffering;
+  final bool? likeFeedbackLiked;
+  final int likeFeedbackSeq;
+  final String likeActionLabel;
   final List<StationLiveChatMessage> chatMessages;
   final StationLiveChatStatus chatStatus;
   final VoidCallback onTapStage;
+  final VoidCallback onDoubleTapLike;
   final VoidCallback onOpenComments;
 
   @override
   Widget build(BuildContext context) {
     final loaded = state.loadedVideoId == track.videoId;
-    final isPlaying = loaded && state.isPlaying;
     final isPaused = loaded && state.status == StationPlaybackStatus.paused;
-    final isLoading = loaded && state.status == StationPlaybackStatus.loading;
     final hasError = loaded && state.status == StationPlaybackStatus.error;
     final l10n = context.l10n;
 
@@ -974,26 +1199,35 @@ class _VerticalLiveStationPage extends StatelessWidget {
             ),
           ),
         ),
-        // Single-tap video stage toggles play/pause with a transient centered
-        // indicator while keeping vertical/horizontal paging untouched.
+        // Single-tap transitions to 16:9 + live chat; double-tap toggles like.
         if (overlayOpacity > 0.05)
           Positioned.fill(
             child: _StageTapTarget(
               tapKey: isCurrent ? const Key('station_video_tap_area') : null,
-              isPlaying: isPlaying,
-              isLoading: isLoading,
+              semanticLabel: l10n.stationLayoutStandard,
+              likeActionLabel: likeActionLabel,
               onTap: isCurrent ? onTapStage : null,
+              onDoubleTap: isCurrent ? onDoubleTapLike : null,
             ),
           ),
-        if (showCenterIndicator && overlayOpacity > 0.05)
+        if (showBuffering && overlayOpacity > 0.05)
           Positioned.fill(
             child: IgnorePointer(
               child: Opacity(
                 opacity: overlayOpacity,
-                child: _CenterPlaybackIndicator(
-                  isPlaying: isPlaying,
-                  isLoading: isLoading,
-                  dimBackdrop: isPaused,
+                child: const _BufferingIndicator(),
+              ),
+            ),
+          ),
+        if (likeFeedbackLiked != null && overlayOpacity > 0.05)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: overlayOpacity,
+                child: _LikeFeedbackIndicator(
+                  liked: likeFeedbackLiked!,
+                  seq: likeFeedbackSeq,
+                  reduceMotion: reduceMotion,
                 ),
               ),
             ),
@@ -1172,8 +1406,8 @@ class _ChatEntryPill extends StatelessWidget {
   }
 }
 
-/// Metadata band sitting directly beneath the 16:9 video when the comments
-/// sheet is open. Play/pause is controlled by tapping the 16:9 video frame.
+/// Metadata band sitting directly beneath the 16:9 video when the lower panel
+/// (live chat or stream description) is open.
 class _StationSheetControlsBand extends StatelessWidget {
   const _StationSheetControlsBand({required this.track});
 
@@ -1225,35 +1459,27 @@ class _StationSheetControlsBand extends StatelessWidget {
 }
 
 /// Safe audio-only wide/landscape fallback layout (e.g. 915x412).
-/// Play/pause is controlled by tapping the artwork rather than a permanent
-/// button.
+/// Play/pause is controlled exclusively via [StationMiniPlayer].
 class _WideStationPage extends ConsumerWidget {
   const _WideStationPage({
     required this.track,
     required this.isCurrent,
     required this.lowPowerMode,
-    required this.flashIndicator,
-    required this.onTapStage,
     required this.onOpenChat,
   });
 
   final YtmTrack track;
   final bool isCurrent;
   final bool lowPowerMode;
-  final bool flashIndicator;
-  final VoidCallback onTapStage;
   final VoidCallback onOpenChat;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(stationControllerProvider);
     final loaded = state.loadedVideoId == track.videoId;
-    final isPlaying = loaded && state.isPlaying;
     final isPaused = loaded && state.status == StationPlaybackStatus.paused;
     final isLoading = loaded && state.status == StationPlaybackStatus.loading;
     final hasError = loaded && state.status == StationPlaybackStatus.error;
-    final showIndicator =
-        isCurrent && (isPaused || (isPlaying && flashIndicator) || isLoading);
     final l10n = context.l10n;
 
     return SafeArea(
@@ -1282,24 +1508,8 @@ class _WideStationPage extends ConsumerWidget {
                         fit: StackFit.expand,
                         children: [
                           _StationArtwork(url: track.artworkUrl),
-                          Positioned.fill(
-                            child: _StageTapTarget(
-                              tapKey: isCurrent
-                                  ? const Key('station_video_tap_area')
-                                  : null,
-                              isPlaying: isPlaying,
-                              isLoading: isLoading,
-                              onTap: isCurrent ? onTapStage : null,
-                            ),
-                          ),
-                          if (showIndicator)
-                            IgnorePointer(
-                              child: _CenterPlaybackIndicator(
-                                isPlaying: isPlaying,
-                                isLoading: isLoading,
-                                dimBackdrop: isPaused,
-                              ),
-                            ),
+                          if (isCurrent && isLoading)
+                            const IgnorePointer(child: _BufferingIndicator()),
                         ],
                       ),
                     ),
