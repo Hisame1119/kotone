@@ -3698,7 +3698,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Key semanticsKey = const Key('player_download_semantics'),
     Key queuePositionKey = const Key('player_download_queue_position'),
   }) {
-    if (!track.isPlayable) {
+    if (isWebRuntime || !track.isPlayable) {
       return const SizedBox.shrink();
     }
     final isDownloaded = ref.watch(

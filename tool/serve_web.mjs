@@ -86,6 +86,7 @@ export const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
   'subscription/subscribe',
   'subscription/unsubscribe',
   'feedback',
+  'live_chat/get_live_chat',
 ]);
 
 const ALLOWED_STREAM_HOST_SUFFIXES = [

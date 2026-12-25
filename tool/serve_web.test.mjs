@@ -93,6 +93,7 @@ test('/api/ytm-proxy allows current 14 endpoints, rejects unknown ones, and bloc
   assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('subscription/subscribe'));
   assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('subscription/unsubscribe'));
   assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('feedback'));
+  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('live_chat/get_live_chat'));
 
   await withServer({ fetchImpl: mockFetch }, async (baseUrl) => {
     const allowed = await fetch(

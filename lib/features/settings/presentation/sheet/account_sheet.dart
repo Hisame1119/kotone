@@ -148,7 +148,7 @@ class AccountPage extends ConsumerWidget {
     final authState = ref.watch(authControllerProvider);
     final isTvMode = ref.watch(isTvModeProvider);
     final showTvLoginEntry =
-        !kIsWeb &&
+        !isWebRuntime &&
         !isTvMode &&
         authState.isSignedIn &&
         authState.credentials != null &&
