@@ -1,7 +1,9 @@
 import 'dart:io';
+import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,7 @@ import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/queue_mini_bar.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
@@ -963,7 +966,7 @@ void main() {
     );
 
     testWidgets(
-      'Main player error banner uses AppInlineMessageBanner with retry & long-press copy (A6)',
+      'Main player error overlay supports long-press & semantics copy, has no refresh icon, and stays floating glass (A2, A6)',
       (tester) async {
         String? copiedText;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -979,38 +982,502 @@ void main() {
               .setMockMethodCallHandler(SystemChannels.platform, null);
         });
 
-        final fakeController = _ErrorPlayerController();
+        final semanticsHandle = tester.ensureSemantics();
+        try {
+          final fakeController = _ErrorPlayerController();
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                onlineCheckerProvider.overrideWithValue(() async => true),
+                playerControllerProvider.overrideWith(() => fakeController),
+              ],
+              child: _buildTestApp(child: const FullScreenPlayerScreen()),
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          final overlayFinder = find.byKey(const Key('player_error_overlay'));
+          expect(overlayFinder, findsOneWidget);
+
+          // No refresh icon inside the error overlay (recovery is via play button).
+          expect(
+            find.descendant(
+              of: overlayFinder,
+              matching: find.byIcon(Icons.refresh_rounded),
+            ),
+            findsNothing,
+          );
+
+          // Uses floating glass variant.
+          final banner = tester.widget<AppInlineMessageBanner>(
+            find.descendant(
+              of: overlayFinder,
+              matching: find.byType(AppInlineMessageBanner),
+            ),
+          );
+          expect(banner.variant, AppGlassMessageVariant.floating);
+
+          // Semantics exposes liveRegion and longPress action.
+          final semanticsNode = tester.getSemantics(overlayFinder);
+          expect(semanticsNode.flagsCollection.isLiveRegion, isTrue);
+          expect(
+            semanticsNode.getSemanticsData().hasAction(
+              SemanticsAction.longPress,
+            ),
+            isTrue,
+          );
+
+          // Long press copies diagnostic logs and displays a unified success SnackBar.
+          await tester.longPress(overlayFinder);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(copiedText, isNotNull);
+          expect(find.byType(SnackBar), findsOneWidget);
+
+          // Semantics long-press action also copies diagnostic logs.
+          copiedText = null;
+          tester.semantics.longPress(
+            find.semantics.byLabel(semanticsNode.label),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(copiedText, isNotNull);
+        } finally {
+          semanticsHandle.dispose();
+        }
+      },
+    );
+  });
+
+  group('Main player error top overlay (A1, A2, A3, A5, A6, A7)', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('top offset clears top bar (52pt) and full mini bar (72pt)', () {
+      expect(playerErrorOverlayTopOffset(24, 0.0), 24 + 60);
+      expect(playerErrorOverlayTopOffset(24, 0.5), 24 + 60);
+      expect(
+        playerErrorOverlayTopOffset(24, 0.8),
+        greaterThanOrEqualTo(24 + QueueMiniBar.height),
+      );
+      expect(playerErrorOverlayTopOffset(24, 1.0), 24 + 80);
+    });
+
+    testWidgets(
+      'narrow layout does not move artwork/meta/seekbar/play and prevents button-row & seekbar overlap (A1)',
+      (tester) async {
+        // Test both compact Android narrow height (360x640) and standard portrait (390x844).
+        for (final size in const [Size(360, 640), Size(390, 844)]) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final controller = _MutableErrorPlayerController();
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                onlineCheckerProvider.overrideWithValue(() async => true),
+                playerControllerProvider.overrideWith(() => controller),
+              ],
+              child: _buildTestApp(child: const FullScreenPlayerScreen()),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final artBefore = tester.getRect(
+            find.byKey(const ValueKey('mobile_stage_artwork')),
+          );
+          final metaBefore = tester.getRect(
+            find.byKey(const ValueKey('mobile_stage_meta')),
+          );
+          final seekBefore = tester.getRect(
+            find.byKey(const ValueKey('mobile_stage_seekbar')),
+          );
+          final playBefore = tester.getRect(
+            find.byKey(const Key('player_play_pause_semantics')),
+          );
+          final lyricsBtnBefore = tester.getRect(
+            find.byKey(const Key('player_lyrics_toggle_btn')),
+          );
+
+          // Trigger stream error -> overlay slides in from above the top edge to below top bar.
+          controller.setError(
+            const AppMessage(AppMessageKind.streamUnavailable),
+          );
+          await tester.pump();
+          await tester.pump();
+          final overlayFinder = find.byKey(const Key('player_error_overlay'));
+          expect(overlayFinder, findsOneWidget);
+          expect(tester.getRect(overlayFinder).top, lessThan(0.0));
+
+          await tester.pump(const Duration(milliseconds: 300));
+          final overlayRect = tester.getRect(overlayFinder);
+          expect(overlayRect.top, closeTo(60.0, 1.0));
+
+          // Layout must be completely unchanged while error is shown.
+          expect(
+            tester.getRect(find.byKey(const ValueKey('mobile_stage_artwork'))),
+            artBefore,
+          );
+          expect(
+            tester.getRect(find.byKey(const ValueKey('mobile_stage_meta'))),
+            metaBefore,
+          );
+          expect(
+            tester.getRect(find.byKey(const ValueKey('mobile_stage_seekbar'))),
+            seekBefore,
+          );
+          expect(
+            tester.getRect(
+              find.byKey(const Key('player_play_pause_semantics')),
+            ),
+            playBefore,
+          );
+
+          // Narrow Android regression check: lyrics/queue button row must not overlap seekbar.
+          final lyricsBtnDuring = tester.getRect(
+            find.byKey(const Key('player_lyrics_toggle_btn')),
+          );
+          expect(lyricsBtnDuring, lyricsBtnBefore);
+          expect(
+            lyricsBtnDuring.overlaps(seekBefore),
+            isFalse,
+            reason:
+                'Narrow $size: lyrics/queue button row must not overlap seekbar while error is shown',
+          );
+          expect(metaBefore.bottom, lessThanOrEqualTo(seekBefore.top + 1.0));
+
+          // After 5s + exit animation, overlay unmounts and layout stays unchanged.
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(overlayFinder, findsNothing);
+          expect(
+            tester.getRect(find.byKey(const ValueKey('mobile_stage_artwork'))),
+            artBefore,
+          );
+          expect(
+            tester.getRect(find.byKey(const ValueKey('mobile_stage_meta'))),
+            metaBefore,
+          );
+          expect(
+            tester.getRect(
+              find.byKey(const Key('player_play_pause_semantics')),
+            ),
+            playBefore,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets(
+      'state machine counts visible time only, pauses when hidden, never re-shows dismissed error, and passes touches around card (A2, A3)',
+      (tester) async {
+        const size = Size(390, 844);
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final controller = _MutableErrorPlayerController();
+        final overlayProgress = ValueNotifier<double>(0.0);
+        addTearDown(overlayProgress.dispose);
+
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               onlineCheckerProvider.overrideWithValue(() async => true),
-              playerControllerProvider.overrideWith(() => fakeController),
+              playerControllerProvider.overrideWith(() => controller),
+            ],
+            child: _buildTestApp(
+              child: ValueListenableBuilder<double>(
+                valueListenable: overlayProgress,
+                builder: (_, progress, _) =>
+                    FullScreenPlayerScreen(overlayProgress: progress),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // 1. Error arrives while player is collapsed (overlayProgress = 0): stays hidden, timer does not tick.
+        controller.setError(const AppMessage(AppMessageKind.streamUnavailable));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.byKey(const Key('player_error_overlay')), findsNothing);
+
+        // 2. Open player -> error appears and starts 5s countdown from full 5s.
+        overlayProgress.value = 1.0;
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final overlayFinder = find.byKey(const Key('player_error_overlay'));
+        expect(overlayFinder, findsOneWidget);
+
+        // Top bar and play button remain interactive while overlay is shown.
+        await tester.tap(find.byKey(const Key('player_play_pause_semantics')));
+        await tester.pump();
+        expect(controller.toggleCount, 1);
+
+        // Tapping top-bar more button succeeds (not blocked by overlay) and covering route pauses timer.
+        await tester.tap(find.byKey(const Key('player_more_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(seconds: 6));
+        Navigator.of(tester.element(find.byType(FullScreenPlayerScreen))).pop();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsOneWidget);
+
+        // 3. Advance 2s -> collapse player -> timer pauses (~2.7s left) & overlay unmounts.
+        await tester.pump(const Duration(seconds: 2));
+        overlayProgress.value = 0.0;
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 8));
+        expect(overlayFinder, findsNothing);
+
+        // 4. Reopen player -> resumes with remaining time (still visible at +1.5s, gone after +2s).
+        overlayProgress.value = 1.0;
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 1500));
+        expect(overlayFinder, findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsNothing);
+
+        // 5. Collapse and reopen with the same dismissed error -> does NOT re-show.
+        overlayProgress.value = 0.0;
+        await tester.pump();
+        overlayProgress.value = 1.0;
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsNothing);
+
+        // 6. Clearing error then re-emitting same error shows it again; clearing immediately hides it.
+        controller.setError(null);
+        await tester.pump();
+        controller.setError(const AppMessage(AppMessageKind.streamUnavailable));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsOneWidget);
+
+        controller.setError(null);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'swipe-up dismisses overlay without moving drawer, coexists with bottom lyrics notice, and clears full mini bar (A1, A5, A6, A7)',
+      (tester) async {
+        const size = Size(390, 844);
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final controller = _MutableErrorPlayerController();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              playerControllerProvider.overrideWith(() => controller),
             ],
             child: _buildTestApp(child: const FullScreenPlayerScreen()),
           ),
         );
+        await tester.pumpAndSettle();
+
+        // Open lyrics sheet to full expansion (song mode opens full).
+        await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+        await tester.pumpAndSettle();
+
+        final miniBarFinder = find.byKey(const Key('queue_full_mini_bar'));
+        expect(miniBarFinder, findsOneWidget);
+        final miniBarRect = tester.getRect(miniBarFinder);
+
+        // Show stream error while lyrics sheet is full-expanded.
+        controller.setError(const AppMessage(AppMessageKind.streamUnavailable));
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-
-        final bannerFinder = find.byType(AppInlineMessageBanner);
-        expect(bannerFinder, findsOneWidget);
-
-        // Long press copies diagnostic logs and displays a unified success SnackBar.
-        await tester.longPress(bannerFinder);
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 250));
-        expect(copiedText, isNotNull);
-        expect(find.byType(SnackBar), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 300));
 
-        // Tapping retry inside the banner invokes playTrack on PlayerController.
-        final retryFinder = find.descendant(
-          of: bannerFinder,
-          matching: find.byIcon(Icons.refresh_rounded),
+        final overlayFinder = find.byKey(const Key('player_error_overlay'));
+        expect(overlayFinder, findsOneWidget);
+        final overlayRect = tester.getRect(overlayFinder);
+        expect(overlayRect.top, greaterThanOrEqualTo(miniBarRect.bottom));
+        expect(overlayRect.overlaps(miniBarRect), isFalse);
+
+        // Show a bottom notification simultaneously (e.g., downvote explanation) -> coexists without overlap.
+        final playerContext = tester.element(
+          find.byType(FullScreenPlayerScreen),
         );
-        expect(retryFinder, findsOneWidget);
-        await tester.tap(retryFinder);
+        showAppMessage(
+          playerContext,
+          'Lyrics downvote explanation',
+          snackBarKey: const Key('sb_lyrics_coexist'),
+        );
+        await tester.pumpAndSettle();
+        final noticeGlass = find.descendant(
+          of: find.byKey(const Key('sb_lyrics_coexist')),
+          matching: find.byType(AppGlassMessageSurface),
+        );
+        expect(noticeGlass, findsOneWidget);
+        final noticeRect = tester.getRect(noticeGlass);
+        expect(overlayRect.overlaps(noticeRect), isFalse);
+        expect(overlayRect.bottom, lessThan(noticeRect.top));
+
+        // Swipe up on the error overlay dismisses it while keeping the lyrics sheet open.
+        await tester.drag(overlayFinder, const Offset(0, -80));
         await tester.pump();
-        expect(fakeController.retryCount, 1);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(overlayFinder, findsNothing);
+        expect(miniBarFinder, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'wide & hinged layout keeps artwork static, clears mini bar, centers in left pane, and passes RTL + 1.3x + 915x412 (A1, A7)',
+      (tester) async {
+        // 1. Portrait 360x720 + RTL Arabic + 1.3x text scale: no overflow.
+        const narrowRtl = Size(360, 720);
+        tester.view.physicalSize = narrowRtl;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final rtlController = _MutableErrorPlayerController();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              playerControllerProvider.overrideWith(() => rtlController),
+            ],
+            child: _buildTestApp(
+              locale: const Locale('ar'),
+              textScale: 1.3,
+              child: const FullScreenPlayerScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        rtlController.setError(
+          const AppMessage(AppMessageKind.streamUnavailable),
+        );
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final overlayFinder = find.byKey(const Key('player_error_overlay'));
+        expect(overlayFinder, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2. Wide landscape 915x412 + RTL Arabic: no overflow, static layout, width <= 440.
+        await tester.pumpWidget(const SizedBox.shrink());
+        const landscape = Size(915, 412);
+        tester.view.physicalSize = landscape;
+        final controller = _MutableErrorPlayerController();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              playerControllerProvider.overrideWith(() => controller),
+            ],
+            child: _buildTestApp(
+              locale: const Locale('ar'),
+              child: const FullScreenPlayerScreen(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final playBefore = tester.getRect(
+          find.byKey(const Key('player_play_pause_semantics')),
+        );
+        controller.setError(const AppMessage(AppMessageKind.streamUnavailable));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(overlayFinder, findsOneWidget);
+        final overlayRect = tester.getRect(overlayFinder);
+        expect(overlayRect.width, lessThanOrEqualTo(440.0 + 0.5));
+        expect(
+          tester.getRect(find.byKey(const Key('player_play_pause_semantics'))),
+          playBefore,
+        );
+        expect(tester.takeException(), isNull);
+
+        // 3. Foldable hinge (1000x800, vertical hinge at x=490..510): overlay stays in left pane even when full-expanded.
+        await tester.pumpWidget(const SizedBox.shrink());
+        const foldable = Size(1000, 800);
+        tester.view.physicalSize = foldable;
+        const hingeFeature = DisplayFeature(
+          bounds: Rect.fromLTWH(490, 0, 20, 800),
+          type: DisplayFeatureType.hinge,
+          state: DisplayFeatureState.postureFlat,
+        );
+        final hingeController = _MutableErrorPlayerController();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              onlineCheckerProvider.overrideWithValue(() async => true),
+              playerControllerProvider.overrideWith(() => hingeController),
+            ],
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: foldable,
+                displayFeatures: [hingeFeature],
+              ),
+              child: MaterialApp(
+                localizationsDelegates: kAppLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                theme: buildYtmDarkTheme(),
+                home: const FullScreenPlayerScreen(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        hingeController.setError(
+          const AppMessage(AppMessageKind.streamUnavailable),
+        );
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final hingedOverlay = tester.getRect(overlayFinder);
+        expect(hingedOverlay.right, lessThanOrEqualTo(490.0));
+        expect(hingedOverlay.center.dx, closeTo(245.0, 1.5));
+
+        // Open wide lyrics sheet -> mini bar appears, overlay clears mini bar and stays in left pane.
+        await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+        await tester.pumpAndSettle();
+        final wideMini = tester.getRect(
+          find.byKey(const Key('queue_full_mini_bar')),
+        );
+        final hingedFullOverlay = tester.getRect(overlayFinder);
+        expect(hingedFullOverlay.top, greaterThanOrEqualTo(wideMini.bottom));
+        expect(hingedFullOverlay.right, lessThanOrEqualTo(490.0));
+        expect(hingedFullOverlay.center.dx, closeTo(245.0, 1.5));
+        expect(tester.takeException(), isNull);
       },
     );
   });
@@ -1571,8 +2038,6 @@ class _FailingArtistYtmClient extends YtmInnerTubeClient {
 }
 
 class _ErrorPlayerController extends PlayerController {
-  int retryCount = 0;
-
   static const _track = YtmTrack(
     videoId: 'err_vid_1',
     title: 'Error Track',
@@ -1589,17 +2054,39 @@ class _ErrorPlayerController extends PlayerController {
       errorMessage: AppMessage(AppMessageKind.networkError),
     );
   }
+}
+
+class _MutableErrorPlayerController extends PlayerController {
+  int toggleCount = 0;
+
+  static const _track = YtmTrack(
+    videoId: 'err_vid_mut',
+    title: 'Overlay Track',
+    artist: 'Overlay Artist',
+    durationSeconds: 180,
+  );
 
   @override
-  Future<void> playTrack(
-    YtmTrack track, {
-    int startPositionMs = 0,
-    List<YtmTrack>? queue,
-    String? overrideStreamUrl,
-    String? fallbackStreamUrl,
-    bool fetchWatchNextContext = true,
-    bool routeLiveToStation = true,
-  }) async {
-    retryCount++;
+  PlayerQueueState build() {
+    return const PlayerQueueState(
+      queue: [_track],
+      currentIndex: 0,
+      status: PlayerPlaybackStatus.paused,
+    );
+  }
+
+  void setError(AppMessage? message) {
+    state = state.copyWith(
+      status: message == null
+          ? PlayerPlaybackStatus.paused
+          : PlayerPlaybackStatus.error,
+      errorMessage: message,
+      clearErrorMessage: message == null,
+    );
+  }
+
+  @override
+  Future<void> togglePlayPause() async {
+    toggleCount++;
   }
 }

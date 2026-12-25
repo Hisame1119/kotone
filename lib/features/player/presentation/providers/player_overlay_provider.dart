@@ -104,7 +104,6 @@ class PlayerArtworkLayout {
   static WidePlayerMetrics wideMetrics({
     required Size viewportSize,
     required EdgeInsets safePadding,
-    bool hasErrorBanner = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
   }) {
@@ -158,13 +157,11 @@ class PlayerArtworkLayout {
     // kMinTapTarget（44）にしているため列の高さは 44。
     const actionBarHeight = kMinTapTarget;
     const scrubBarHeight = 44.0;
-    const errorBannerHeight = 56.0;
     const webVolumeBarHeight = 28.0;
 
     final nonArtworkHeight =
         artworkHeaderHeight +
         topGap +
-        (hasErrorBanner ? errorBannerHeight : 0.0) +
         titleHeight +
         titleGap +
         actionBarHeight +
@@ -212,7 +209,6 @@ class PlayerArtworkLayout {
     Size viewportSize, {
     required bool isWide,
     EdgeInsets safePadding = EdgeInsets.zero,
-    bool hasErrorBanner = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
   }) {
@@ -226,7 +222,6 @@ class PlayerArtworkLayout {
     return wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
     ).artSize;
@@ -238,7 +233,6 @@ class PlayerArtworkLayout {
     AppLayoutClass? layoutClass,
     LyricsSettingsState? settings,
     bool canLockOrientation = true,
-    bool hasErrorBanner = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
   }) {
@@ -268,7 +262,6 @@ class PlayerArtworkLayout {
     final metrics = wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
     );

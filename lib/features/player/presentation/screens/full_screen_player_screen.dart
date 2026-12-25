@@ -13,6 +13,7 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
+import '../../../../core/app_message.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../app/ui_glass.dart';
@@ -250,6 +251,26 @@ class _MobileQueueGeometry {
 }
 
 /// YouTube Music 風の操作系と Better Lyrics 準拠の動的歌詞表示を融合した全画面プレイヤー。
+/// Display lifecycle state of the floating player error overlay.
+enum _ErrorOverlayPhase { pending, showing, paused, dismissed }
+
+typedef _PlayerErrorKey = ({String? videoId, AppMessage message});
+
+/// Computes the vertical top offset of the floating player error overlay so it
+/// sits directly below the top bar (`52pt + 8pt`) at peek/half drawer states
+/// and smoothly clears the full-expanded [QueueMiniBar] (`72pt + 8pt`).
+@visibleForTesting
+double playerErrorOverlayTopOffset(double safeTop, double drawerValue) {
+  final shiftT = ((drawerValue.clamp(0.0, 1.0) - 0.5) / 0.3).clamp(0.0, 1.0);
+  return safeTop +
+      8.0 +
+      lerpDouble(
+        PlayerArtworkLayout.artworkHeaderHeight,
+        QueueMiniBar.height,
+        shiftT,
+      )!;
+}
+
 class FullScreenPlayerScreen extends ConsumerStatefulWidget {
   const FullScreenPlayerScreen({
     super.key,
@@ -340,11 +361,31 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// Duration before the two-step local hide armed state auto-cancels.
   static const Duration _localHideArmDuration = Duration(seconds: 8);
 
+  static const int _errorOverlayDurationMs = 5000;
+  static const int _errorOverlayTickMs = 100;
+  static const double _errorOverlayDismissOffset = 24.0;
+  static const double _errorOverlayDismissVelocity = 240.0;
+
   String? _armedLocalHideDocKey;
   Timer? _armedLocalHideTimer;
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
   _armedGuideSnackBarController;
   bool _isHidingLyrics = false;
+
+  late final AnimationController _errorOverlayController;
+  late final CurvedAnimation _errorOverlayInCurve;
+  late final CurvedAnimation _errorOverlayOutCurve;
+  _PlayerErrorKey? _errorOverlayKey;
+  _ErrorOverlayPhase _errorOverlayPhase = _ErrorOverlayPhase.dismissed;
+  String? _errorOverlayText;
+  int _errorOverlayRemainingMs = _errorOverlayDurationMs;
+  Timer? _errorOverlayTimer;
+  bool _errorOverlayMounted = false;
+  double _errorOverlayDragOffset = 0.0;
+  bool _errorOverlaySyncScheduled = false;
+  _PlayerErrorKey? _pendingErrorSyncKey;
+  bool _pendingErrorSyncVisible = false;
+  String? _pendingErrorSyncText;
 
   /// 上部ミニバー／キュー表示中サムネイルの横スワイプ量（曲送り演出用）。
   final ValueNotifier<double> _mobileQueueSwipe = ValueNotifier(0.0);
@@ -375,6 +416,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       duration: const Duration(milliseconds: 180),
       value: 1.0,
     );
+    _errorOverlayController = AnimationController(
+      vsync: this,
+      duration: AppMotion.medium,
+      reverseDuration: AppMotion.medium,
+    )..addStatusListener(_handleErrorOverlayStatus);
+    _errorOverlayInCurve = CurvedAnimation(
+      parent: _errorOverlayController,
+      curve: AppMotion.standard,
+    );
+    _errorOverlayOutCurve = CurvedAnimation(
+      parent: _errorOverlayController,
+      curve: AppMotion.exit,
+    );
     _drawerPageController = PageController(initialPage: _pageQueue);
     _scheduleVideoSurfaceSync();
     // 位置同期は用途別間隔のタイマーで行う（Ticker で毎フレーム起こさない）。
@@ -404,6 +458,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _armedLocalHideTimer?.cancel();
     _armedLocalHideTimer = null;
     _armedGuideSnackBarController = null;
+    _errorOverlayTimer?.cancel();
+    _errorOverlayTimer = null;
+    _errorOverlayController.removeStatusListener(_handleErrorOverlayStatus);
+    _errorOverlayInCurve.dispose();
+    _errorOverlayOutCurve.dispose();
+    _errorOverlayController.dispose();
     _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     _drawerController.dispose();
     _layoutFadeController.dispose();
@@ -1614,6 +1674,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _syncPositionTimerState(playerState.isPlaying);
 
     final track = playerState.currentTrack;
+    final isRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final errorMsg = playerState.errorMessage;
+    _scheduleErrorOverlaySync(
+      key: (track != null && errorMsg != null)
+          ? (videoId: track.videoId, message: errorMsg)
+          : null,
+      isVisible:
+          widget.overlayProgress >= 0.5 && track != null && isRouteCurrent,
+      resolvedText: errorMsg == null
+          ? null
+          : context.l10n.resolveAppMessage(errorMsg),
+    );
     if (track?.videoId != _lastTrackVideoId) {
       _lastTrackVideoId = track?.videoId;
       _draggingSliderMs = null;
@@ -1815,6 +1887,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 ),
                               ),
                             ),
+                          _buildPlayerErrorOverlay(
+                            context,
+                            safePadding: safePadding,
+                            isWide: isWide,
+                            hinge: hinge,
+                            opacity: overlayFade * layoutFade,
+                          ),
                         ],
                       );
                     },
@@ -1895,7 +1974,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required YtmTrack track,
     Rect? hinge,
   }) {
-    final hasErrorBanner = playerState.errorMessage != null;
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
     // アートワーク寸法はオーバーレイの飛行先と同じ共通計算を使う。
     // 歌詞はキューシート内のページに統一したため、右側ペインは持たない。
@@ -1903,7 +1981,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final metrics = PlayerArtworkLayout.wideMetrics(
       viewportSize: viewportSize,
       safePadding: safePadding,
-      hasErrorBanner: hasErrorBanner,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
     );
@@ -1918,7 +1995,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           borderRadius: 18,
           isWide: true,
         ),
-        _buildAnimatedErrorBanner(playerState, maxWidth: 440),
         const Spacer(),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 440),
@@ -2206,7 +2282,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildAnimatedErrorBanner(playerState),
                                     SizedBox(
                                       height: geom.isCompactHeight ? 10 : 18,
                                     ),
@@ -4314,34 +4389,165 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  Widget _buildAnimatedErrorBanner(
-    PlayerQueueState playerState, {
-    double? maxWidth,
-  }) {
-    final msg = playerState.errorMessage;
-    Widget content = AnimatedSwitcher(
-      duration: AppMotion.fast,
-      switchInCurve: AppMotion.standard,
-      switchOutCurve: AppMotion.exit,
-      child: msg == null
-          ? const SizedBox.shrink(key: ValueKey('player_error_none'))
-          : KeyedSubtree(
-              key: ValueKey<String>('player_error_$msg'),
-              child: _buildErrorBanner(playerState),
-            ),
-    );
-    if (maxWidth != null) {
-      content = ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: content,
-      );
+  void _handleErrorOverlayStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.dismissed &&
+        _errorOverlayPhase != _ErrorOverlayPhase.showing &&
+        _errorOverlayMounted) {
+      setState(() {
+        _errorOverlayMounted = false;
+        _errorOverlayDragOffset = 0.0;
+      });
     }
-    return AnimatedSize(
-      duration: AppMotion.fast,
-      curve: AppMotion.standard,
-      alignment: Alignment.topCenter,
-      child: content,
+  }
+
+  void _scheduleErrorOverlaySync({
+    required _PlayerErrorKey? key,
+    required bool isVisible,
+    required String? resolvedText,
+  }) {
+    _pendingErrorSyncKey = key;
+    _pendingErrorSyncVisible = isVisible;
+    _pendingErrorSyncText = resolvedText;
+    if (_errorOverlaySyncScheduled) return;
+    _errorOverlaySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _errorOverlaySyncScheduled = false;
+      if (!mounted) return;
+      _reconcileErrorOverlay(
+        key: _pendingErrorSyncKey,
+        isVisible: _pendingErrorSyncVisible,
+        resolvedText: _pendingErrorSyncText,
+      );
+    });
+  }
+
+  void _reconcileErrorOverlay({
+    required _PlayerErrorKey? key,
+    required bool isVisible,
+    required String? resolvedText,
+  }) {
+    if (key == null) {
+      _cancelErrorOverlayTimer();
+      _errorOverlayKey = null;
+      _errorOverlayPhase = _ErrorOverlayPhase.dismissed;
+      _errorOverlayRemainingMs = _errorOverlayDurationMs;
+      if (_errorOverlayMounted) {
+        _hideErrorOverlay(immediate: widget.overlayProgress < 0.5);
+      }
+      return;
+    }
+
+    if (key != _errorOverlayKey) {
+      _cancelErrorOverlayTimer();
+      _errorOverlayKey = key;
+      _errorOverlayText = resolvedText;
+      _errorOverlayRemainingMs = _errorOverlayDurationMs;
+      _errorOverlayDragOffset = 0.0;
+      if (isVisible) {
+        _errorOverlayPhase = _ErrorOverlayPhase.showing;
+        _showErrorOverlay();
+        _startErrorOverlayTimer();
+      } else {
+        _errorOverlayPhase = _ErrorOverlayPhase.pending;
+        if (_errorOverlayMounted) {
+          _hideErrorOverlay(immediate: true);
+        }
+      }
+      return;
+    }
+
+    if (resolvedText != null) {
+      _errorOverlayText = resolvedText;
+    }
+    switch (_errorOverlayPhase) {
+      case _ErrorOverlayPhase.pending:
+        if (isVisible) {
+          _errorOverlayPhase = _ErrorOverlayPhase.showing;
+          _errorOverlayDragOffset = 0.0;
+          _showErrorOverlay();
+          _startErrorOverlayTimer();
+        }
+      case _ErrorOverlayPhase.showing:
+        if (!isVisible) {
+          _cancelErrorOverlayTimer();
+          _errorOverlayPhase = _ErrorOverlayPhase.paused;
+          _hideErrorOverlay(immediate: widget.overlayProgress < 0.5);
+        }
+      case _ErrorOverlayPhase.paused:
+        if (isVisible) {
+          if (_errorOverlayRemainingMs <= 0) {
+            _errorOverlayPhase = _ErrorOverlayPhase.dismissed;
+          } else {
+            _errorOverlayPhase = _ErrorOverlayPhase.showing;
+            _errorOverlayDragOffset = 0.0;
+            _showErrorOverlay();
+            _startErrorOverlayTimer();
+          }
+        }
+      case _ErrorOverlayPhase.dismissed:
+        break;
+    }
+  }
+
+  void _startErrorOverlayTimer() {
+    _cancelErrorOverlayTimer();
+    if (_errorOverlayRemainingMs <= 0) {
+      _expireErrorOverlay();
+      return;
+    }
+    _errorOverlayTimer = Timer.periodic(
+      const Duration(milliseconds: _errorOverlayTickMs),
+      (_) {
+        if (!mounted || _errorOverlayPhase != _ErrorOverlayPhase.showing) {
+          _cancelErrorOverlayTimer();
+          return;
+        }
+        _errorOverlayRemainingMs -= _errorOverlayTickMs;
+        if (_errorOverlayRemainingMs <= 0) {
+          _expireErrorOverlay();
+        }
+      },
     );
+  }
+
+  void _cancelErrorOverlayTimer() {
+    _errorOverlayTimer?.cancel();
+    _errorOverlayTimer = null;
+  }
+
+  void _expireErrorOverlay() {
+    _cancelErrorOverlayTimer();
+    _errorOverlayRemainingMs = 0;
+    _errorOverlayPhase = _ErrorOverlayPhase.dismissed;
+    _hideErrorOverlay();
+  }
+
+  void _dismissErrorOverlayByUser() {
+    _cancelErrorOverlayTimer();
+    _errorOverlayRemainingMs = 0;
+    _errorOverlayPhase = _ErrorOverlayPhase.dismissed;
+    _hideErrorOverlay();
+  }
+
+  void _showErrorOverlay() {
+    if (!_errorOverlayMounted) {
+      setState(() => _errorOverlayMounted = true);
+    }
+    unawaited(_errorOverlayController.forward());
+  }
+
+  void _hideErrorOverlay({bool immediate = false}) {
+    if (!_errorOverlayMounted) return;
+    if (immediate) {
+      _errorOverlayController.value = 0.0;
+      setState(() {
+        _errorOverlayMounted = false;
+        _errorOverlayDragOffset = 0.0;
+      });
+      return;
+    }
+    unawaited(_errorOverlayController.reverse());
   }
 
   Future<void> _copyDiagnostics() async {
@@ -4351,33 +4557,132 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     presenter.show(message, severity: AppMessageSeverity.success);
   }
 
-  Widget _buildErrorBanner(PlayerQueueState playerState) {
-    final track = playerState.currentTrack;
-    final message = playerState.errorMessage == null
-        ? ''
-        : context.l10n.resolveAppMessage(playerState.errorMessage!);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: AppInlineMessageBanner(
-        severity: AppMessageSeverity.error,
-        message: message,
-        maxLines: 2,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        // Long press copies diagnostic logs for bug reports.
-        onLongPress: () => unawaited(_copyDiagnostics()),
-        trailing: track != null
-            ? IconButton(
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                tooltip: context.l10n.commonRetry,
-                onPressed: () => unawaited(
-                  ref
-                      .read(playerControllerProvider.notifier)
-                      .playTrack(track, queue: playerState.queue),
+  Widget _buildPlayerErrorOverlay(
+    BuildContext context, {
+    required EdgeInsets safePadding,
+    required bool isWide,
+    required Rect? hinge,
+    required double opacity,
+  }) {
+    final text = _errorOverlayText;
+    if (!_errorOverlayMounted || text == null || text.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final useLeftHingePane = isWide && hinge != null;
+    final leftPaneWidth = useLeftHingePane
+        ? math.max(0.0, hinge.left - safePadding.left)
+        : null;
+    final maxOverlayWidth = leftPaneWidth != null
+        ? math.min(440.0, math.max(0.0, leftPaneWidth - 32.0))
+        : 440.0;
+
+    return AnimatedBuilder(
+      animation: Listenable.merge([_drawerController, _errorOverlayController]),
+      builder: (context, _) {
+        final topOffset = playerErrorOverlayTopOffset(
+          safePadding.top,
+          _drawerController.value,
+        );
+        final isExiting =
+            _errorOverlayPhase != _ErrorOverlayPhase.showing ||
+            _errorOverlayController.status == AnimationStatus.reverse ||
+            _errorOverlayController.status == AnimationStatus.dismissed;
+        final animT =
+            (isExiting
+                    ? _errorOverlayOutCurve.value
+                    : _errorOverlayInCurve.value)
+                .clamp(0.0, 1.0);
+        final remaining = 1.0 - animT;
+        final effectiveOpacity = (opacity * animT).clamp(0.0, 1.0);
+
+        Widget card = Semantics(
+          key: const Key('player_error_overlay'),
+          container: true,
+          liveRegion: !isExiting,
+          label: text,
+          onLongPress: isExiting ? null : () => unawaited(_copyDiagnostics()),
+          excludeSemantics: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            onLongPress: () => unawaited(_copyDiagnostics()),
+            onVerticalDragUpdate: (details) {
+              if (isExiting) return;
+              final next = (_errorOverlayDragOffset + details.delta.dy).clamp(
+                -160.0,
+                0.0,
+              );
+              if (next != _errorOverlayDragOffset) {
+                setState(() => _errorOverlayDragOffset = next);
+              }
+            },
+            onVerticalDragEnd: (details) {
+              if (isExiting) return;
+              final velocity = details.primaryVelocity ?? 0.0;
+              if (_errorOverlayDragOffset <= -_errorOverlayDismissOffset ||
+                  velocity <= -_errorOverlayDismissVelocity) {
+                _dismissErrorOverlayByUser();
+              } else if (_errorOverlayDragOffset != 0.0) {
+                setState(() => _errorOverlayDragOffset = 0.0);
+              }
+            },
+            onVerticalDragCancel: () {
+              if (_errorOverlayDragOffset != 0.0 && mounted) {
+                setState(() => _errorOverlayDragOffset = 0.0);
+              }
+            },
+            child: AppInlineMessageBanner(
+              severity: AppMessageSeverity.error,
+              variant: AppGlassMessageVariant.floating,
+              lowPowerMode: _effectiveLowPower,
+              message: text,
+              maxLines: 2,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            ),
+          ),
+        );
+
+        if (!disableAnimations) {
+          final dy = _errorOverlayDragOffset - remaining * (topOffset + 8.0);
+          card = Transform.translate(
+            offset: Offset(0, dy),
+            child: FractionalTranslation(
+              translation: Offset(0, -remaining),
+              child: card,
+            ),
+          );
+        }
+
+        card = ExcludeSemantics(
+          excluding: isExiting,
+          child: IgnorePointer(
+            ignoring: isExiting,
+            child: Opacity(
+              opacity: effectiveOpacity,
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: 1.0,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: maxOverlayWidth),
+                    child: card,
+                  ),
                 ),
-                icon: const Icon(Icons.refresh_rounded, size: 20),
-              )
-            : null,
-      ),
+              ),
+            ),
+          ),
+        );
+
+        return Positioned(
+          top: topOffset,
+          left: safePadding.left,
+          right: useLeftHingePane ? null : safePadding.right,
+          width: leftPaneWidth,
+          child: card,
+        );
+      },
     );
   }
 
