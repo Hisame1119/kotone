@@ -28,7 +28,7 @@ function setup() {
   };
   const view = { shown: [], paused: null, show(i, doc) { this.shown.push([i.key, !!doc]); }, idle() { this.shown.push('idle'); }, setPaused(p) { this.paused = p; } };
   const s = new Session({ player, view, send: (m) => sent.push(m), setTimer: (fn, ms) => timers.push({ fn, ms }), clearTimer: () => timers.pop() });
-  const on = Object.fromEntries(['Playing', 'Paused', 'Finished', 'Error'].map((n) => [n, (id = player.id) => s[`on${n}`](id)]));
+  const on = Object.fromEntries(['Playing', 'Paused', 'Finished', 'Error'].map((n) => [n, (id = player.id, ...rest) => s[`on${n}`](id, ...rest)]));
   const say = (m) => s.handle({ v: 1, ...m });
   return { s, on, say, calls, sent, timers, player, view, failWhen: (f) => (fail = f), last: () => sent.at(-1) };
 }
@@ -49,6 +49,20 @@ test('a song loads, plays and moves on by itself', async () => {
   t.on.Finished();
   assert.deepEqual([t.last().status, t.last().key, t.last().play], ['ended', 'b', false]);
   assert.equal(t.view.shown.at(-1), 'idle');
+});
+
+test('the pause that comes with the end of a song does not stop the next one', async () => {
+  const t = setup();
+  t.say({ type: 'load', item: item('a'), play: true });
+  await settle();
+  t.on.Playing();
+  t.say({ type: 'upcoming', after: 'a', items: [item('b')] });
+  t.on.Paused(undefined, true);
+  assert.equal(t.last().status, 'playing');
+  t.on.Finished();
+  assert.equal(t.calls.at(-1), 'load b 0 true');
+  await settle();
+  assert.equal(t.calls.at(-1), 'play');
 });
 
 test('play and pause pressed while loading win', async () => {

@@ -1,5 +1,5 @@
 // Draws the TV screen. Everything received is written as text, never as HTML.
-import { activeLine, isRtl, wordProgress } from './protocol.js';
+import { activeLine, isRtl, wordProgress } from './protocol.js?v=2';
 
 const $ = (id) => document.getElementById(id);
 
