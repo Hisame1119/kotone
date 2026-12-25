@@ -993,7 +993,7 @@ void main() {
       // Verify backend events are still processed (not stuck suppressed).
       harness.video.simulatePosition(42000);
       await _pumpFrames(tester, count: 4);
-      expect(container.read(playerControllerProvider).positionMs, 42000);
+      expect(container.read(playerPositionNotifierProvider).value, 42000);
 
       // Unmount FullScreenPlayerScreen -> releases lease without Riverpod dispose error.
       await tester.pumpWidget(const SizedBox.shrink());

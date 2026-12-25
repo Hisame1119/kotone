@@ -57,6 +57,7 @@ import '../../../settings/presentation/widgets/video_quality_sheet.dart';
 import '../../domain/like_count_format.dart';
 import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
+import '../providers/playback_owner_provider.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../providers/video_surface_provider.dart';
@@ -314,7 +315,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   static const int _pageQueue = PlayerArtworkLayout.drawerQueuePage;
   static const int _pageRelated = PlayerArtworkLayout.drawerRelatedPage;
 
-  Timer? _positionSyncTimer;
+  final Object _frameClockOwner = Object();
+  final ValueNotifier<int> _ambientTickMs = ValueNotifier<int>(0);
+  Timer? _frameClockTimer;
+  Timer? _immediatePositionSyncTimer;
+  Duration? _frameClockInterval;
+  bool _clockLyricsVisible = false;
+  bool _clockAmbientActive = false;
+  Duration _clockPosInterval = PositionSyncPolicy.miniInterval;
+  int _clockElapsedMs = 0;
+  int _lastPositionSyncClockMs = -1000;
   PlayerPositionNotifier? _positionNotifier;
 
   /// アプリが前面にあるか。位置同期 Timer はバックグラウンドでも
@@ -410,7 +420,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 300),
     );
-    _drawerController.addListener(_scheduleVideoSurfaceSync);
+    _drawerController.addListener(_onDrawerControllerChanged);
     _layoutFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
@@ -442,19 +452,24 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (oldWidget.overlayProgress != widget.overlayProgress) {
       _scheduleVideoSurfaceSync();
     }
+    if (oldWidget.overlayProgress != widget.overlayProgress ||
+        oldWidget.hideActiveArtwork != widget.hideActiveArtwork) {
+      _syncFrameClock();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _drawerController.removeListener(_scheduleVideoSurfaceSync);
+    _drawerController.removeListener(_onDrawerControllerChanged);
     final leaseNotifier = _leaseNotifier;
     unawaited(
       Future<void>.microtask(
         () => leaseNotifier.release(kMainPlayerVideoLease),
       ),
     );
-    _positionSyncTimer?.cancel();
+    _stopFrameClock();
+    _ambientTickMs.dispose();
     _armedLocalHideTimer?.cancel();
     _armedLocalHideTimer = null;
     _armedGuideSnackBarController = null;
@@ -464,7 +479,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _errorOverlayInCurve.dispose();
     _errorOverlayOutCurve.dispose();
     _errorOverlayController.dispose();
-    _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
     _drawerController.dispose();
     _layoutFadeController.dispose();
     _drawerPageController.dispose();
@@ -623,43 +637,175 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _leaseNotifier.setAppResumed(_appResumed);
     if (!mounted) return;
     _scheduleVideoSurfaceSync();
-    _syncPositionTimerState(ref.read(playerControllerProvider).isPlaying);
+    _syncFrameClock();
   }
 
-  /// 位置同期タイマーの開始・停止。再生中かつ前面のときだけ回し、
-  /// 一時停止中・バックグラウンドでは止める。
-  void _syncPositionTimerState(bool isPlaying) {
-    if (isPlaying && _appResumed) {
-      _positionSyncTimer ??= Timer(Duration.zero, _onPositionSyncTick);
-    } else {
-      _positionSyncTimer?.cancel();
-      _positionSyncTimer = null;
-      _positionNotifier?.minInterval = PositionSyncPolicy.miniInterval;
+  double get _overlayFade {
+    final dismiss = (1.0 - widget.overlayProgress).clamp(0.0, 1.0);
+    return (1.0 - (dismiss / 0.45)).clamp(0.0, 1.0);
+  }
+
+  bool get _isLyricsClockVisible =>
+      _drawerTabIndex == _pageLyrics && _drawerController.value >= 0.48;
+
+  bool get _isAmbientClockActive =>
+      !_effectiveLowPower &&
+      !widget.hideActiveArtwork &&
+      _drawerController.value < 0.95 &&
+      _overlayFade > 0.01;
+
+  void _onDrawerControllerChanged() {
+    _scheduleVideoSurfaceSync();
+    if (_isLyricsClockVisible != _clockLyricsVisible ||
+        _isAmbientClockActive != _clockAmbientActive) {
+      _syncFrameClock();
     }
   }
 
-  Duration get _positionSyncInterval => PositionSyncPolicy.intervalFor(
-    lyricsVisible:
-        _drawerTabIndex == _pageLyrics && _drawerController.value >= 0.48,
-    fullPlayerVisible: widget.overlayProgress > 0.05,
-    lowPowerMode: _effectiveLowPower,
-  );
+  void _stopFrameClock() {
+    _frameClockTimer?.cancel();
+    _frameClockTimer = null;
+    _immediatePositionSyncTimer?.cancel();
+    _immediatePositionSyncTimer = null;
+    _frameClockInterval = null;
+    _clockLyricsVisible = false;
+    _clockAmbientActive = false;
+    _clockPosInterval = PositionSyncPolicy.miniInterval;
+    _positionNotifier?.releaseExternalClock(_frameClockOwner);
+  }
 
-  void _onPositionSyncTick() {
-    _positionSyncTimer = null;
+  /// 背景アニメーションと再生位置同期を単一タイマーへ統合して開始・停止する。
+  /// 再生中・アプリ前面・全画面可視・曲所有のときのみ稼働し、
+  /// それ以外ではタイマーを止めて外部クロック所有権を解放する。
+  void _syncFrameClock({
+    bool? isPlayingOverride,
+    PlaybackOwner? ownerOverride,
+  }) {
     if (!mounted) return;
-    final playerState = ref.read(playerControllerProvider);
-    if (!playerState.isPlaying || !_appResumed) return;
-    final interval = _positionSyncInterval;
+    final isPlaying =
+        isPlayingOverride ?? ref.read(playerControllerProvider).isPlaying;
+    final owner = ownerOverride ?? ref.read(playbackOwnerProvider);
+    final isVisible = widget.overlayProgress > 0.05;
+    if (!isPlaying ||
+        !_appResumed ||
+        !isVisible ||
+        owner != PlaybackOwner.song) {
+      _stopFrameClock();
+      return;
+    }
+
+    final lyricsVisible = _isLyricsClockVisible;
+    final ambientActive = _isAmbientClockActive;
+    final posInterval = PositionSyncPolicy.intervalFor(
+      lyricsVisible: lyricsVisible,
+      fullPlayerVisible: isVisible,
+      lowPowerMode: _effectiveLowPower,
+    );
+    final tickInterval =
+        ambientActive && posInterval > AmbientBackgroundWidget.frameInterval
+        ? AmbientBackgroundWidget.frameInterval
+        : posInterval;
+
     final notifier = ref.read(playerPositionNotifierProvider);
     _positionNotifier = notifier;
-    notifier.minInterval = interval;
-    if (_draggingSliderMs == null && !playerState.isLoadingStream) {
-      notifier.update(
-        ref.read(playerControllerProvider.notifier).currentPlaybackPositionMs,
+    final claimed = notifier.claimExternalClock(
+      _frameClockOwner,
+      minInterval: posInterval,
+    );
+    if (!claimed && !ambientActive) {
+      _frameClockTimer?.cancel();
+      _frameClockTimer = null;
+      _immediatePositionSyncTimer?.cancel();
+      _immediatePositionSyncTimer = null;
+      _frameClockInterval = null;
+      _clockLyricsVisible = false;
+      _clockAmbientActive = false;
+      return;
+    }
+
+    final wasStopped = _frameClockTimer == null;
+    final enteredLyrics = lyricsVisible && !_clockLyricsVisible;
+    final intervalChanged = _frameClockInterval != tickInterval;
+
+    _clockLyricsVisible = lyricsVisible;
+    _clockAmbientActive = ambientActive;
+    _clockPosInterval = posInterval;
+
+    if (wasStopped || intervalChanged) {
+      _frameClockTimer?.cancel();
+      _frameClockInterval = tickInterval;
+      _frameClockTimer = Timer.periodic(tickInterval, _onFrameClockTick);
+    }
+
+    if ((wasStopped || enteredLyrics) && claimed) {
+      _immediatePositionSyncTimer ??= Timer(
+        Duration.zero,
+        _onImmediatePositionSync,
       );
     }
-    _positionSyncTimer = Timer(interval, _onPositionSyncTick);
+  }
+
+  void _onImmediatePositionSync() {
+    _immediatePositionSyncTimer = null;
+    if (!mounted) return;
+    final notifier = ref.read(playerPositionNotifierProvider);
+    _positionNotifier = notifier;
+    if (!notifier.isExternalClockOwnedBy(_frameClockOwner)) return;
+    final playerState = ref.read(playerControllerProvider);
+    if (!playerState.isPlaying ||
+        !_appResumed ||
+        widget.overlayProgress <= 0.05 ||
+        ref.read(playbackOwnerProvider) != PlaybackOwner.song) {
+      return;
+    }
+    _lastPositionSyncClockMs = _clockElapsedMs;
+    _pushPositionToNotifier(notifier, playerState);
+  }
+
+  void _pushPositionToNotifier(
+    PlayerPositionNotifier notifier,
+    PlayerQueueState playerState,
+  ) {
+    if (_draggingSliderMs != null || playerState.isLoadingStream) return;
+    notifier.updateFromExternalClock(
+      _frameClockOwner,
+      ref.read(playerControllerProvider.notifier).currentPlaybackPositionMs,
+    );
+  }
+
+  void _onFrameClockTick(Timer timer) {
+    if (!mounted) {
+      _stopFrameClock();
+      return;
+    }
+    final playerState = ref.read(playerControllerProvider);
+    if (!playerState.isPlaying ||
+        !_appResumed ||
+        widget.overlayProgress <= 0.05 ||
+        ref.read(playbackOwnerProvider) != PlaybackOwner.song) {
+      _stopFrameClock();
+      return;
+    }
+
+    final stepMs =
+        (_frameClockInterval ?? AmbientBackgroundWidget.frameInterval)
+            .inMilliseconds;
+    _clockElapsedMs += stepMs;
+
+    if (_clockAmbientActive) {
+      _ambientTickMs.value = _clockElapsedMs;
+    }
+
+    final notifier = ref.read(playerPositionNotifierProvider);
+    _positionNotifier = notifier;
+    if (notifier.isExternalClockOwnedBy(_frameClockOwner)) {
+      if (_clockLyricsVisible ||
+          _clockElapsedMs - _lastPositionSyncClockMs >=
+              _clockPosInterval.inMilliseconds) {
+        _lastPositionSyncClockMs = _clockElapsedMs;
+        _pushPositionToNotifier(notifier, playerState);
+      }
+    }
   }
 
   void _invalidatePendingArtworkCommit() {
@@ -1671,7 +1817,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    _syncPositionTimerState(playerState.isPlaying);
+    ref.listen<PlaybackOwner>(
+      playbackOwnerProvider,
+      (_, next) => _syncFrameClock(ownerOverride: next),
+    );
+    _syncFrameClock(isPlayingOverride: playerState.isPlaying);
 
     final track = playerState.currentTrack;
     final isRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
@@ -1931,6 +2081,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                           drawerFull ||
                                           overlayFade <= 0.01 ||
                                           !playerState.isPlaying,
+                                      externalTickMs: _ambientTickMs,
                                     ),
                                   ),
                                   Positioned.fill(
@@ -5601,72 +5752,74 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final controller = ref.read(playerControllerProvider.notifier);
     final durationMs = playerState.durationMs;
 
-    return ValueListenableBuilder<int>(
-      valueListenable: positionNotifier,
-      builder: (context, posMs, _) {
-        final hasDuration = durationMs > 0;
-        final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
-        final sliderVal = hasDuration
-            ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
-            : 0.0;
-        final displayPosMs = hasDuration
-            ? sliderVal.round()
-            : (posMs < 0 ? 0 : posMs);
-        final progress = scrubRatioForPosition(
-          positionMs: sliderVal.round(),
-          durationMs: durationMs,
-        );
-        final remainingText = hasDuration
-            ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
-            : '0:00';
+    return RepaintBoundary(
+      child: ValueListenableBuilder<int>(
+        valueListenable: positionNotifier,
+        builder: (context, posMs, _) {
+          final hasDuration = durationMs > 0;
+          final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
+          final sliderVal = hasDuration
+              ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+              : 0.0;
+          final displayPosMs = hasDuration
+              ? sliderVal.round()
+              : (posMs < 0 ? 0 : posMs);
+          final progress = scrubRatioForPosition(
+            positionMs: sliderVal.round(),
+            durationMs: durationMs,
+          );
+          final remainingText = hasDuration
+              ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
+              : '0:00';
 
-        return PlayerCapsuleScrubBar(
-          key: const Key('player_capsule_scrub_bar'),
-          progress: progress,
-          isScrubbing: _draggingSliderMs != null,
-          enabled: hasDuration && pointerEnabled,
-          elapsedText: _formatTimeMs(displayPosMs),
-          remainingText: remainingText,
-          timeLabelsOpacity: timeLabelsOpacity,
-          timeLabelsHeightFactor: timeLabelsHeightFactor,
-          barRadius: barRadius,
-          trackThickness: trackThickness,
-          onScrubStart: (ratio) {
-            if (!hasDuration) return;
-            _isDraggingScrub = true;
-            setState(
-              () => _draggingSliderMs = scrubSeekMsForRatio(
-                ratio,
-                durationMs,
-              ).toDouble(),
-            );
-          },
-          onScrubUpdate: (ratio) {
-            if (!hasDuration) return;
-            setState(
-              () => _draggingSliderMs = scrubSeekMsForRatio(
-                ratio,
-                durationMs,
-              ).toDouble(),
-            );
-          },
-          onScrubEnd: (ratio) {
-            if (!hasDuration) return;
-            final targetMs =
-                _draggingSliderMs?.round() ??
-                scrubSeekMsForRatio(ratio, durationMs);
-            _isDraggingScrub = false;
-            setState(() => _draggingSliderMs = null);
-            unawaited(controller.seekToMs(targetMs));
-          },
-          onScrubCancel: () {
-            if (_isDraggingScrub) return;
-            if (_draggingSliderMs != null) {
+          return PlayerCapsuleScrubBar(
+            key: const Key('player_capsule_scrub_bar'),
+            progress: progress,
+            isScrubbing: _draggingSliderMs != null,
+            enabled: hasDuration && pointerEnabled,
+            elapsedText: _formatTimeMs(displayPosMs),
+            remainingText: remainingText,
+            timeLabelsOpacity: timeLabelsOpacity,
+            timeLabelsHeightFactor: timeLabelsHeightFactor,
+            barRadius: barRadius,
+            trackThickness: trackThickness,
+            onScrubStart: (ratio) {
+              if (!hasDuration) return;
+              _isDraggingScrub = true;
+              setState(
+                () => _draggingSliderMs = scrubSeekMsForRatio(
+                  ratio,
+                  durationMs,
+                ).toDouble(),
+              );
+            },
+            onScrubUpdate: (ratio) {
+              if (!hasDuration) return;
+              setState(
+                () => _draggingSliderMs = scrubSeekMsForRatio(
+                  ratio,
+                  durationMs,
+                ).toDouble(),
+              );
+            },
+            onScrubEnd: (ratio) {
+              if (!hasDuration) return;
+              final targetMs =
+                  _draggingSliderMs?.round() ??
+                  scrubSeekMsForRatio(ratio, durationMs);
+              _isDraggingScrub = false;
               setState(() => _draggingSliderMs = null);
-            }
-          },
-        );
-      },
+              unawaited(controller.seekToMs(targetMs));
+            },
+            onScrubCancel: () {
+              if (_isDraggingScrub) return;
+              if (_draggingSliderMs != null) {
+                setState(() => _draggingSliderMs = null);
+              }
+            },
+          );
+        },
+      ),
     );
   }
 

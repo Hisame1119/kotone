@@ -221,7 +221,7 @@ void main() {
           fullPlayerVisible: true,
           lowPowerMode: true,
         ),
-        PositionSyncPolicy.playerInterval,
+        PositionSyncPolicy.lyricsLowPowerInterval,
       );
       expect(
         PositionSyncPolicy.intervalFor(
@@ -230,6 +230,14 @@ void main() {
           lowPowerMode: false,
         ),
         PositionSyncPolicy.playerInterval,
+      );
+      expect(
+        PositionSyncPolicy.playerInterval,
+        const Duration(milliseconds: 250),
+      );
+      expect(
+        PositionSyncPolicy.lyricsLowPowerInterval,
+        const Duration(milliseconds: 33),
       );
       expect(
         PositionSyncPolicy.intervalFor(
@@ -245,7 +253,7 @@ void main() {
       var now = 0;
       final notifier = PlayerPositionNotifier(nowMs: () => now);
       addTearDown(notifier.dispose);
-      notifier.minInterval = PositionSyncPolicy.playerInterval;
+      notifier.minInterval = PositionSyncPolicy.lyricsLowPowerInterval;
       var notifications = 0;
       notifier.addListener(() => notifications++);
 
@@ -272,6 +280,77 @@ void main() {
       now = 20;
       notifier.setImmediate(0);
       expect(notifier.value, 0);
+    });
+
+    test('外部クロック所有権は別所有者の上書き・解除を拒否しストリーム通常進行のみ抑制する', () {
+      var now = 0;
+      final notifier = PlayerPositionNotifier(nowMs: () => now);
+      addTearDown(notifier.dispose);
+      final ownerA = Object();
+      final ownerB = Object();
+
+      expect(notifier.hasExternalClock, isFalse);
+      expect(
+        notifier.claimExternalClock(
+          ownerA,
+          minInterval: PositionSyncPolicy.lyricsInterval,
+        ),
+        isTrue,
+      );
+      expect(notifier.hasExternalClock, isTrue);
+      expect(notifier.isExternalClockOwnedBy(ownerA), isTrue);
+      expect(notifier.minInterval, PositionSyncPolicy.lyricsInterval);
+
+      // 別所有者の claim は拒否され、所有者・minInterval ともに上書きされない。
+      expect(
+        notifier.claimExternalClock(
+          ownerB,
+          minInterval: PositionSyncPolicy.playerInterval,
+        ),
+        isFalse,
+      );
+      expect(notifier.isExternalClockOwnedBy(ownerA), isTrue);
+      expect(notifier.isExternalClockOwnedBy(ownerB), isFalse);
+      expect(notifier.minInterval, PositionSyncPolicy.lyricsInterval);
+
+      // 同一所有者の更新は許可される。
+      expect(
+        notifier.claimExternalClock(
+          ownerA,
+          minInterval: PositionSyncPolicy.playerInterval,
+        ),
+        isTrue,
+      );
+      expect(notifier.minInterval, PositionSyncPolicy.playerInterval);
+
+      // 外部クロック有効中、バックエンドストリームの通常進行は抑制され、
+      // 外部クロック自身・1000ms ジャンプ・setImmediate は通る。
+      expect(notifier.update(200, fromBackendStream: true), isFalse);
+      expect(notifier.value, 0);
+      expect(notifier.updateFromExternalClock(ownerB, 200), isFalse);
+      expect(notifier.value, 0);
+      expect(notifier.updateFromExternalClock(ownerA, 200), isTrue);
+      expect(notifier.value, 200);
+      now = 300;
+      expect(notifier.update(500, fromBackendStream: true), isFalse);
+      expect(notifier.value, 200);
+      expect(notifier.update(2000, fromBackendStream: true), isTrue);
+      expect(notifier.value, 2000);
+      notifier.setImmediate(2100);
+      expect(notifier.value, 2100);
+
+      // 別所有者からの release は無視される。
+      notifier.releaseExternalClock(ownerB);
+      expect(notifier.hasExternalClock, isTrue);
+      expect(notifier.isExternalClockOwnedBy(ownerA), isTrue);
+
+      // 所有者自身の release で解放され、ストリーム通常進行が再開する。
+      notifier.releaseExternalClock(ownerA);
+      expect(notifier.hasExternalClock, isFalse);
+      expect(notifier.minInterval, PositionSyncPolicy.miniInterval);
+      now = 600;
+      expect(notifier.update(2300, fromBackendStream: true), isTrue);
+      expect(notifier.value, 2300);
     });
   });
 }
