@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/startup_splash_overlay.dart';
 import 'package:ytm_lyrics_ios/core/platform/tv_platform.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
@@ -20,6 +21,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_pro
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/general_settings_provider.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
@@ -37,6 +39,7 @@ class _ControlledYtmClient implements YtmApiClient {
     this.exploreCompleter,
     this.libraryCompleter,
     this.libraryPageCompleter,
+    this.libraryPageHandler,
     this.homeError,
   });
 
@@ -44,6 +47,7 @@ class _ControlledYtmClient implements YtmApiClient {
   final Completer<List<YtmShelf>>? exploreCompleter;
   final Completer<List<YtmShelf>>? libraryCompleter;
   final Completer<YtmLibraryPage>? libraryPageCompleter;
+  final Future<YtmLibraryPage> Function(int callIndex)? libraryPageHandler;
   final Object? homeError;
 
   int fetchHomeCalls = 0;
@@ -95,6 +99,9 @@ class _ControlledYtmClient implements YtmApiClient {
     CancelToken? cancelToken,
   }) async {
     fetchLibraryPageCalls++;
+    if (libraryPageHandler != null) {
+      return libraryPageHandler!(fetchLibraryPageCalls);
+    }
     if (libraryPageCompleter != null) return libraryPageCompleter!.future;
     return const YtmLibraryPage(items: [], shelves: [], sortOptions: []);
   }
@@ -275,6 +282,11 @@ class _NoOpTranslationService extends LyricsTranslationService {
   _NoOpTranslationService() : super(dio: Dio());
 }
 
+class _ArabicLocaleNotifier extends AppLocaleNotifier {
+  @override
+  AppLocaleOption build() => AppLocaleOption.ar;
+}
+
 class _FakeUpdateChecker extends UpdateChecker {
   _FakeUpdateChecker({this.latest}) : super(dio: Dio());
 
@@ -412,6 +424,18 @@ void main() {
           expect(image.height, StartupSplashOverlay.iconSize);
 
           // Underlying tabs must not receive taps while splash is active.
+          final container = ProviderScope.containerOf(
+            tester.element(find.byKey(const Key('startup_splash_overlay'))),
+          );
+          expect(
+            container
+                .read(appRouterProvider)
+                .routeInformationProvider
+                .value
+                .uri
+                .path,
+            '/home',
+          );
           await tester.tap(
             find.byKey(const Key('nav_tab_library')),
             warnIfMissed: false,
@@ -420,6 +444,15 @@ void main() {
           expect(
             find.byKey(const Key('startup_splash_overlay')),
             findsOneWidget,
+          );
+          expect(
+            container
+                .read(appRouterProvider)
+                .routeInformationProvider
+                .value
+                .uri
+                .path,
+            '/home',
           );
 
           // BlockSemantics hides underlying labels and exposes only 'Kotone'.
@@ -496,19 +529,37 @@ void main() {
                 size: size,
                 textScaler: const TextScaler.linear(1.3),
               ),
-              child: Directionality(
-                textDirection: TextDirection.rtl,
-                child: _buildTestApp(
-                  client: _ControlledYtmClient(homeCompleter: homeCompleter),
-                ),
+              child: ProviderScope(
+                overrides: [
+                  ytmInnerTubeClientProvider.overrideWithValue(
+                    _ControlledYtmClient(homeCompleter: homeCompleter),
+                  ),
+                  audioBackendProvider.overrideWithValue(MockAudioBackend()),
+                  lyricsRepositoryProvider.overrideWithValue(
+                    LyricsRepository(providers: [_NoOpLyricsProvider()]),
+                  ),
+                  lyricsTranslationServiceProvider.overrideWithValue(
+                    _NoOpTranslationService(),
+                  ),
+                  authCredentialStoreProvider.overrideWithValue(
+                    _DelayedAuthStore(),
+                  ),
+                  appIconServiceProvider.overrideWithValue(
+                    _FakeAppIconService(),
+                  ),
+                  appLocaleProvider.overrideWith(_ArabicLocaleNotifier.new),
+                ],
+                child: const YtmLyricsApp(),
               ),
             ),
           );
           await tester.pump();
 
+          final overlayFinder = find.byKey(const Key('startup_splash_overlay'));
+          expect(overlayFinder, findsOneWidget);
           expect(
-            find.byKey(const Key('startup_splash_overlay')),
-            findsOneWidget,
+            Directionality.of(tester.element(overlayFinder)),
+            TextDirection.rtl,
           );
           expect(tester.takeException(), isNull);
 
@@ -662,6 +713,153 @@ void main() {
       },
     );
 
+    testWidgets(
+      'StartupTab.library signed in with populated account library dismisses without waiting for remote page',
+      (tester) async {
+        final authCompleter = Completer<YtmAuthCredentials?>();
+        final libraryCompleter = Completer<List<YtmShelf>>();
+        final neverCompletingPage = Completer<YtmLibraryPage>();
+        final client = _ControlledYtmClient(
+          libraryCompleter: libraryCompleter,
+          libraryPageCompleter: neverCompletingPage,
+        );
+        final creds = YtmAuthCredentials(
+          rawCookie: 'SAPISID=test_sapisid_value',
+          sapisid: 'test_sapisid_value',
+          savedAt: DateTime.utc(2026, 12, 26),
+          accountName: 'Test User',
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            client: client,
+            authStore: _DelayedAuthStore(loadCompleter: authCompleter),
+            initialTab: StartupTab.library,
+          ),
+        );
+        await tester.pump();
+        authCompleter.complete(creds);
+        await tester.pump();
+        expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
+
+        libraryCompleter.complete(const [
+          YtmShelf(
+            title: 'Saved Playlists',
+            items: [_ControlledYtmClient.sampleTrack],
+          ),
+        ]);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'StartupTab.library signed in dismisses when initial remote page fetch fails',
+      (tester) async {
+        final authCompleter = Completer<YtmAuthCredentials?>();
+        final libraryCompleter = Completer<List<YtmShelf>>();
+        final pageCompleter = Completer<YtmLibraryPage>();
+        final client = _ControlledYtmClient(
+          libraryCompleter: libraryCompleter,
+          libraryPageCompleter: pageCompleter,
+        );
+        final creds = YtmAuthCredentials(
+          rawCookie: 'SAPISID=test_sapisid_value',
+          sapisid: 'test_sapisid_value',
+          savedAt: DateTime.utc(2026, 12, 26),
+          accountName: 'Test User',
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            client: client,
+            authStore: _DelayedAuthStore(loadCompleter: authCompleter),
+            initialTab: StartupTab.library,
+          ),
+        );
+        await tester.pump();
+        authCompleter.complete(creds);
+        await tester.pump();
+        libraryCompleter.complete(const []);
+        await tester.pump();
+        expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
+
+        pageCompleter.completeError(Exception('remote library failed'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'StartupTab.library holds splash during refetch when account library resolves after empty initial remote page',
+      (tester) async {
+        final authCompleter = Completer<YtmAuthCredentials?>();
+        final libraryCompleter = Completer<List<YtmShelf>>();
+        final firstPageCompleter = Completer<YtmLibraryPage>();
+        final secondPageCompleter = Completer<YtmLibraryPage>();
+        final client = _ControlledYtmClient(
+          libraryCompleter: libraryCompleter,
+          libraryPageHandler: (callIndex) {
+            if (callIndex == 1) return firstPageCompleter.future;
+            return secondPageCompleter.future;
+          },
+        );
+        final creds = YtmAuthCredentials(
+          rawCookie: 'SAPISID=test_sapisid_value',
+          sapisid: 'test_sapisid_value',
+          savedAt: DateTime.utc(2026, 12, 26),
+          accountName: 'Test User',
+        );
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            client: client,
+            authStore: _DelayedAuthStore(loadCompleter: authCompleter),
+            initialTab: StartupTab.library,
+          ),
+        );
+        await tester.pump();
+        authCompleter.complete(creds);
+        await tester.pump();
+        await tester.pump();
+        expect(client.fetchLibraryPageCalls, 1);
+
+        // First remote page completes empty before ytmAccountLibraryProvider resolves.
+        firstPageCompleter.complete(
+          const YtmLibraryPage(items: [], shelves: [], sortOptions: []),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
+
+        // Account library now resolves empty, triggering refetch (call #2).
+        libraryCompleter.complete(const []);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(client.fetchLibraryPageCalls, 2);
+        expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
+
+        // Refetch completes -> now splash dismisses cleanly.
+        secondPageCompleter.complete(
+          const YtmLibraryPage(items: [], shelves: [], sortOptions: []),
+        );
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
+      },
+    );
+
     testWidgets('dismisses immediately when disableAnimations is enabled', (
       tester,
     ) async {
@@ -745,15 +943,24 @@ void main() {
     );
 
     testWidgets(
-      'dismisses immediately on startup feed error even with Riverpod default retry active',
+      'dismisses immediately on startup feed Exception even while Riverpod 3.x is actively retrying',
       (tester) async {
         final client = _ControlledYtmClient(
-          homeError: StateError('network unavailable'),
+          homeError: Exception('network unavailable'),
         );
 
         await tester.pumpWidget(_buildTestApp(client: client));
+        final container = ProviderScope.containerOf(
+          tester.element(find.byKey(const Key('startup_splash_overlay'))),
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
+
+        // Verify Riverpod 3.x default retry is genuinely active (isLoading && hasError).
+        final homeAsync = container.read(ytmHomeShelvesProvider);
+        expect(homeAsync.hasError, isTrue);
+        expect(homeAsync.isLoading, isTrue);
+
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
 
