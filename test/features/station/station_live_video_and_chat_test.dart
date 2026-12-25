@@ -33,6 +33,7 @@ import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_live_chat_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/screens/station_screen.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_comments_sheet.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_mini_player.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_chat_api.dart';
@@ -491,11 +492,27 @@ void main() {
                         'id': 'msg_2',
                         'authorName': {'simpleText': 'Supporter'},
                         'purchaseAmountText': {'simpleText': r'$5.00'},
+                        'headerBackgroundColor': 0xFF1565C0,
+                        'headerTextColor': 0xFFFFFFFF,
+                        'bodyBackgroundColor': 0xFFBBDEFB,
+                        'bodyTextColor': 0xFF000000,
                         'message': {
                           'runs': [
                             {'text': 'Great vibes'},
                           ],
                         },
+                      },
+                    },
+                  },
+                },
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidMessageRenderer': {
+                        'id': 'msg_4',
+                        'authorName': {'simpleText': 'QuietSupporter'},
+                        'purchaseAmountText': {'simpleText': '¥500'},
+                        'bodyBackgroundColor': 0x00000000,
                       },
                     },
                   },
@@ -524,7 +541,7 @@ void main() {
         expect(page.unavailable, isFalse);
         expect(page.nextContinuation, 'next_tok_456');
         expect(page.pollIntervalMs, StationLiveChatPage.maxPollIntervalMs);
-        expect(page.messages.length, 3);
+        expect(page.messages.length, 4);
         expect(page.messages[0].authorName, 'Alice');
         expect(page.messages[0].text, 'Nice track :wave:');
         expect(
@@ -532,8 +549,28 @@ void main() {
           'https://img.invalid/large.jpg',
         );
         expect(page.messages[0].badges, [StationLiveChatAuthorBadge.moderator]);
+        expect(page.messages[0].kind, StationLiveChatMessageKind.normal);
+        expect(page.messages[1].kind, StationLiveChatMessageKind.paid);
         expect(page.messages[1].isHighlighted, isTrue);
-        expect(page.messages[2].text, 'Welcome to channel');
+        expect(page.messages[1].purchaseAmountText, r'$5.00');
+        expect(
+          [
+            page.messages[1].headerBackgroundColorValue,
+            page.messages[1].headerTextColorValue,
+            page.messages[1].bodyBackgroundColorValue,
+            page.messages[1].bodyTextColorValue,
+          ],
+          [0xFF1565C0, 0xFFFFFFFF, 0xFFBBDEFB, 0xFF000000],
+        );
+        // Amount-only paid items are kept; transparent colors read as missing.
+        expect(page.messages[2].kind, StationLiveChatMessageKind.paid);
+        expect(page.messages[2].text, '');
+        expect(page.messages[2].purchaseAmountText, '¥500');
+        expect(page.messages[2].bodyBackgroundColorValue, isNull);
+        expect(page.messages[3].kind, StationLiveChatMessageKind.membership);
+        expect(page.messages[3].isHighlighted, isTrue);
+        expect(page.messages[3].text, '');
+        expect(page.messages[3].headerSubtext, 'Welcome to channel');
 
         final missing = StationLiveChatParser.parseLiveChatResponse(const {});
         expect(missing.unavailable, isTrue);
@@ -601,6 +638,126 @@ void main() {
       });
     },
   );
+
+  group('Issue #236: YouTube-style live chat sheet rows and cards', () {
+    const author = 'VeryLongAuthorNameWithoutBreaks123';
+    const body = 'inlinebodymarker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const amount = r'$1,234,567.89 USD (long amount)';
+    const welcome = 'Welcome to the channel, thanks for joining us today';
+    StationLiveChatMessage msg(
+      String id, {
+      String text = body,
+      List<StationLiveChatAuthorBadge> badges = const [],
+      StationLiveChatMessageKind kind = StationLiveChatMessageKind.normal,
+      String? purchase,
+      String? subtext,
+      bool colors = false,
+    }) => StationLiveChatMessage(
+      id: id,
+      authorName: author,
+      text: text,
+      badges: badges,
+      kind: kind,
+      purchaseAmountText: purchase,
+      headerSubtext: subtext,
+      headerBackgroundColorValue: colors ? 0xFF1565C0 : null,
+      headerTextColorValue: colors ? 0xFFFFFFFF : null,
+      bodyBackgroundColorValue: colors ? 0xFFBBDEFB : null,
+      bodyTextColorValue: colors ? 0xFF000000 : null,
+    );
+    final messages = [
+      msg(
+        'p1',
+        kind: StationLiveChatMessageKind.paid,
+        purchase: amount,
+        colors: true,
+      ),
+      msg(
+        'm1',
+        text: '',
+        kind: StationLiveChatMessageKind.membership,
+        subtext: welcome,
+      ),
+      msg('n1', badges: StationLiveChatAuthorBadge.values),
+      msg(
+        'n2',
+        text: 'member row',
+        badges: const [StationLiveChatAuthorBadge.member],
+      ),
+    ];
+
+    Future<void> pumpSheet(
+      WidgetTester tester,
+      Size size, {
+      Locale locale = const Locale('en'),
+      double scale = 1.0,
+    }) async {
+      _setViewport(tester, size);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            stationLiveChatControllerProvider.overrideWithBuild(
+              (ref, notifier) => StationLiveChatState(
+                status: StationLiveChatStatus.ready,
+                messages: messages,
+                isActive: true,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            locale: locale,
+            theme: buildYtmDarkTheme(),
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: StationCommentsSheet(onClose: () {}),
+          ),
+        ),
+      );
+      await _pumpFrames(tester, count: 8);
+    }
+
+    testWidgets('inline rows, paid/member cards, no overflow at 360pt, RTL, '
+        'text scale 1.3, and landscape 915x412', (tester) async {
+      for (final (size, locale, scale) in <(Size, Locale, double)>[
+        (const Size(360, 640), const Locale('en'), 1.0),
+        (const Size(360, 640), const Locale('ar'), 1.0),
+        (const Size(360, 640), const Locale('en'), 1.3),
+        (const Size(915, 412), const Locale('en'), 1.0),
+      ]) {
+        await pumpSheet(tester, size, locale: locale, scale: scale);
+        expect(tester.takeException(), isNull, reason: '$size $locale $scale');
+        expect(
+          find.byKey(const Key('station_live_chat_paid_card')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('station_live_chat_member_card')),
+          findsOneWidget,
+        );
+        expect(find.textContaining(amount), findsOneWidget);
+        expect(find.textContaining(welcome), findsOneWidget);
+        expect(find.byIcon(Icons.card_membership_rounded), findsOneWidget);
+        expect(find.byType(TextField), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+
+      // Normal messages are one inline flow (author and body share a span)
+      // and supplied YouTube colors are used for the paid card bands.
+      await pumpSheet(tester, const Size(360, 640));
+      final spans = tester
+          .widgetList<Text>(find.textContaining('inlinebodymarker'))
+          .map((t) => t.textSpan?.toPlainText() ?? '');
+      expect(spans.any((t) => t.contains(author) && t.contains(body)), isTrue);
+      for (final color in [const Color(0xFF1565C0), const Color(0xFFBBDEFB)]) {
+        expect(
+          find.byWidgetPredicate((w) => w is ColoredBox && w.color == color),
+          findsOneWidget,
+        );
+      }
+    });
+  });
 
   group('A3: Station live video playback, fallback, and bidirectional async handoff', () {
     test('plays live video when visible, falls back to audio when unavailable, and keeps the video while off screen (#207)', () async {
@@ -1109,7 +1266,7 @@ void main() {
         expect(sheetRect.top, greaterThanOrEqualTo(controlsRect.bottom - 0.5));
 
         // Live chat messages loaded.
-        expect(find.text('Hello from st_live_1'), findsOneWidget);
+        expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
         expect(
           harness.container.read(stationLiveChatControllerProvider).isActive,
           isTrue,
@@ -1157,7 +1314,7 @@ void main() {
             .read(stationControllerProvider.notifier)
             .skip(1);
         await _pumpFrames(tester, count: 16);
-        expect(find.text('Hello from st_live_2'), findsOneWidget);
+        expect(find.textContaining('Hello from st_live_2'), findsOneWidget);
 
         // Drag down on sheet header closes the sheet while keeping inline chat
         // polling active on the visible station screen.
@@ -1250,7 +1407,7 @@ void main() {
         mode = 'recovered';
         await tester.tap(find.byKey(const Key('station_comments_retry_btn')));
         await _pumpFrames(tester, count: 16);
-        expect(find.text('Recovered chat message'), findsOneWidget);
+        expect(find.textContaining('Recovered chat message'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

@@ -1,5 +1,7 @@
 import '../domain/station_live_chat_models.dart';
 
+typedef _Kind = StationLiveChatMessageKind;
+
 /// Pure JSON parser for YouTube InnerTube `next` and `live_chat/get_live_chat`
 /// payloads used by read-only station live chat.
 class StationLiveChatParser {
@@ -102,45 +104,40 @@ class StationLiveChatParser {
   static StationLiveChatMessage? _parseChatItem(Map<dynamic, dynamic> item) {
     final textRenderer = item['liveChatTextMessageRenderer'];
     if (textRenderer is Map) {
-      return _parseRenderer(textRenderer, isHighlighted: false);
+      return _parseRenderer(textRenderer, kind: _Kind.normal);
     }
     final paidRenderer = item['liveChatPaidMessageRenderer'];
     if (paidRenderer is Map) {
-      return _parseRenderer(paidRenderer, isHighlighted: true);
+      return _parseRenderer(paidRenderer, kind: _Kind.paid);
     }
     final memberRenderer = item['liveChatMembershipItemRenderer'];
     if (memberRenderer is Map) {
-      return _parseRenderer(
-        memberRenderer,
-        isHighlighted: true,
-        fallbackHeaderSubtext: true,
-      );
+      return _parseRenderer(memberRenderer, kind: _Kind.membership);
     }
     return null;
   }
 
   static StationLiveChatMessage? _parseRenderer(
     Map<dynamic, dynamic> renderer, {
-    required bool isHighlighted,
-    bool fallbackHeaderSubtext = false,
+    required _Kind kind,
   }) {
     final idRaw = renderer['id'];
     final id = idRaw is String ? idRaw.trim() : '';
     if (id.isEmpty) return null;
 
     final authorName = _extractText(renderer['authorName']).trim();
-    var text = _extractMessageRuns(renderer['message']).trim();
-    if (text.isEmpty && fallbackHeaderSubtext) {
-      text = _extractMessageRuns(renderer['headerSubtext']).trim();
+    final text = _extractMessageRuns(renderer['message']).trim();
+    // Only paid/membership renderers carry these fields; the UI picks by kind.
+    final purchaseAmount = _extractText(renderer['purchaseAmountText']).trim();
+    final headerSubtext = _extractMessageRuns(renderer['headerSubtext']).trim();
+    if (text.isEmpty && purchaseAmount.isEmpty && headerSubtext.isEmpty) {
+      return null;
     }
-    if (text.isEmpty && isHighlighted) {
-      text = _extractText(renderer['purchaseAmountText']).trim();
-    }
-    if (text.isEmpty) return null;
 
     final photoUrl = _extractBestThumbnailUrl(renderer['authorPhoto']);
     final timestampUsec = _parseTimestampUsec(renderer['timestampUsec']);
     final badges = _parseBadges(renderer['authorBadges']);
+    final colors = kind == _Kind.normal ? const <dynamic, dynamic>{} : renderer;
 
     return StationLiveChatMessage(
       id: id,
@@ -149,8 +146,23 @@ class StationLiveChatParser {
       authorPhotoUrl: photoUrl,
       timestampUsec: timestampUsec,
       badges: List<StationLiveChatAuthorBadge>.unmodifiable(badges),
-      isHighlighted: isHighlighted,
+      kind: kind,
+      purchaseAmountText: purchaseAmount.isEmpty ? null : purchaseAmount,
+      headerSubtext: headerSubtext.isEmpty ? null : headerSubtext,
+      headerBackgroundColorValue: _parseColorValue(
+        colors['headerBackgroundColor'],
+      ),
+      headerTextColorValue: _parseColorValue(colors['headerTextColor']),
+      bodyBackgroundColorValue: _parseColorValue(colors['bodyBackgroundColor']),
+      bodyTextColorValue: _parseColorValue(colors['bodyTextColor']),
     );
+  }
+
+  /// ARGB color, or null when absent/fully transparent (missing).
+  static int? _parseColorValue(dynamic raw) {
+    if (raw is! num) return null;
+    final value = raw.toInt() & 0xFFFFFFFF;
+    return (value >> 24) == 0 ? null : value;
   }
 
   static String _extractText(dynamic node) {

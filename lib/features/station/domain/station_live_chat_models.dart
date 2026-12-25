@@ -1,6 +1,9 @@
 /// Author role badge attached to a read-only live chat message.
 enum StationLiveChatAuthorBadge { owner, moderator, verified, member }
 
+/// Kind of a live chat message, mirroring its YouTube renderer.
+enum StationLiveChatMessageKind { normal, paid, membership }
+
 /// Single read-only message parsed from YouTube InnerTube `live_chat/get_live_chat`.
 class StationLiveChatMessage {
   const StationLiveChatMessage({
@@ -10,16 +13,27 @@ class StationLiveChatMessage {
     this.authorPhotoUrl,
     this.timestampUsec,
     this.badges = const <StationLiveChatAuthorBadge>[],
-    this.isHighlighted = false,
+    this.kind = StationLiveChatMessageKind.normal,
+    this.purchaseAmountText,
+    this.headerSubtext,
+    this.headerBackgroundColorValue,
+    this.headerTextColorValue,
+    this.bodyBackgroundColorValue,
+    this.bodyTextColorValue,
   });
 
   final String id;
   final String authorName;
-  final String text;
+  final String text; // May be empty for amount/subtext-only items.
   final String? authorPhotoUrl;
   final int? timestampUsec;
   final List<StationLiveChatAuthorBadge> badges;
-  final bool isHighlighted;
+  final StationLiveChatMessageKind kind;
+  final String? purchaseAmountText, headerSubtext;
+  // ARGB card colors from YouTube; background/text adopted as pairs.
+  final int? headerBackgroundColorValue, headerTextColorValue;
+  final int? bodyBackgroundColorValue, bodyTextColorValue;
+  bool get isHighlighted => kind != StationLiveChatMessageKind.normal;
 }
 
 /// One page returned from initial live chat resolution or continuation polling.
