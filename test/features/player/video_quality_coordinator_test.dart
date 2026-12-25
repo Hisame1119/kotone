@@ -243,6 +243,29 @@ void main() {
       expect(newDriver.selectedTracks.map((t) => t?.height), [360]);
     });
 
+    test('applyNow: false invalidates an in-flight getVideoTracks on the old driver', () async {
+      final coordinator = VideoQualityCoordinator(
+        platformOverride: TargetPlatform.android,
+        isWeb: false,
+      );
+      final pendingFetch = Completer<List<VideoTrack>>();
+      final oldDriver = _FakeVideoTrackDriver(tracks: sampleHlsTracks)
+        ..getTracksCompleter = pendingFetch;
+      coordinator.onSourceAttached(1, oldDriver);
+
+      // Start a live quality change whose track fetch has not finished yet.
+      coordinator.setPreferredMaxHeight(360);
+      await _flushMicrotasks();
+      expect(oldDriver.getTracksCallCount, 1);
+
+      // Caller prepares for an upcoming setVideoSource with applyNow: false
+      // before onSourceClearing runs; the stale fetch must be discarded.
+      coordinator.setPreferredMaxHeight(null, applyNow: false);
+      pendingFetch.complete(sampleHlsTracks);
+      await _flushMicrotasks();
+      expect(oldDriver.selectedTracks, isEmpty);
+    });
+
     test('pending selectVideoTrack does not block caller (avoids Android 5s stall)', () async {
       final coordinator = VideoQualityCoordinator(
         platformOverride: TargetPlatform.android,

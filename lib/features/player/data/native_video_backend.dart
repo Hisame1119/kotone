@@ -163,7 +163,13 @@ class VideoQualityCoordinator {
     final before = effectiveMaxHeight;
     _preferredMaxHeight = maxHeight;
     final after = effectiveMaxHeight;
-    if (!applyNow || before == after) return;
+    if (!applyNow) {
+      // Invalidate any in-flight quality fetch so it cannot apply to the
+      // previous controller before the upcoming setVideoSource runs.
+      _requestSeq++;
+      return;
+    }
+    if (before == after) return;
     unawaited(_applyQuality());
   }
 
