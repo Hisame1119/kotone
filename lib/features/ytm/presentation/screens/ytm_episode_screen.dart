@@ -131,7 +131,14 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     }
     final url = run.url;
     if (url == null) return;
-    final presenter = AppMessagePresenter.of(context);
+    final presenter = AppMessagePresenter.of(
+      context,
+      margin:
+          AppMessageInsets.readMarginOf(context) ??
+          appSubRouteMessageMargin(
+            hasTrack: ref.read(miniPlayerVisibleProvider),
+          ),
+    );
     final message = context.l10n.episodeOpenLinkFailed;
     var opened = false;
     try {
@@ -172,7 +179,9 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     final status = episodeProgressLabel(l10n, episode.progress);
 
     return AppMessageInsets(
-      margin: appSubRouteMessageMargin(hasTrack: hasTrack),
+      margin:
+          AppMessageInsets.maybeMarginOf(context) ??
+          appSubRouteMessageMargin(hasTrack: hasTrack),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,

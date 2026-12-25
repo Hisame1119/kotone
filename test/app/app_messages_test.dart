@@ -429,6 +429,25 @@ void main() {
         subRouteMargin,
       );
     });
+
+    test('appSubRouteMessageMargin reserves space for collapsible sub-route nav with and without a track', () {
+      expect(
+        appSubRouteMessageMargin(hasTrack: false),
+        const EdgeInsets.fromLTRB(16, 0, 16, 96),
+      );
+      expect(
+        appSubRouteMessageMargin(hasTrack: true),
+        const EdgeInsets.fromLTRB(16, 0, 16, 96),
+      );
+      expect(
+        appSubRouteMessageMargin(hasTrack: true, navCollapsed: false),
+        const EdgeInsets.fromLTRB(16, 0, 16, 176),
+      );
+      expect(
+        appSubRouteMessageMargin(hasTrack: false, navCollapsed: false),
+        const EdgeInsets.fromLTRB(16, 0, 16, 96),
+      );
+    });
   });
 
   group('localizeUserError', () {

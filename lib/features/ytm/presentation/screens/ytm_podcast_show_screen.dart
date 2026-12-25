@@ -349,9 +349,11 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
     setState(() => _startingPlayback = true);
     final presenter = AppMessagePresenter.of(
       context,
-      margin: appSubRouteMessageMargin(
-        hasTrack: ref.read(miniPlayerVisibleProvider),
-      ),
+      margin:
+          AppMessageInsets.readMarginOf(context) ??
+          appSubRouteMessageMargin(
+            hasTrack: ref.read(miniPlayerVisibleProvider),
+          ),
     );
     final l10n = context.l10n;
     final generation = _generation;
@@ -505,7 +507,9 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
     final loadingMore = _loadingMore != null;
 
     return AppMessageInsets(
-      margin: appSubRouteMessageMargin(hasTrack: hasTrack),
+      margin:
+          AppMessageInsets.maybeMarginOf(context) ??
+          appSubRouteMessageMargin(hasTrack: hasTrack),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,

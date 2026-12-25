@@ -50,9 +50,10 @@ const EdgeInsets kDefaultAppMessageMargin = EdgeInsets.fromLTRB(16, 0, 16, 16);
 ///
 /// Boundaries:
 /// - Main tab screens (Home / Search / Library) set margin above nav + mini-player.
-/// - Sub-routes under the shell (Collection / Artist) set margin above mini-player only.
+/// - Sub-routes under the shell (Collection / Artist / Episode / Podcast / History)
+///   set margin above the collapsible sub-route nav + mini-player.
 /// - FullScreenPlayerScreen resets margin back to [kDefaultAppMessageMargin].
-/// - Station screen, modal sheets, and login screens omit this widget and use default.
+/// - Station screen, modal sheets, and login screens omit this widget or reset to default.
 class AppMessageInsets extends InheritedWidget {
   const AppMessageInsets({
     super.key,
@@ -90,10 +91,15 @@ EdgeInsets appMainTabMessageMargin({
   return EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8);
 }
 
-/// Computes the floating SnackBar margin for pushed shell routes (Collection/Artist)
-/// that sit under the mini-player without a bottom tab bar.
-EdgeInsets appSubRouteMessageMargin({required bool hasTrack}) {
-  return EdgeInsets.fromLTRB(16, 0, 16, hasTrack ? 88.0 : 16.0);
+/// Computes the floating SnackBar margin for pushed shell routes
+/// (Collection / Artist / Episode / Podcast / History) that show the
+/// collapsible bottom nav bar and, when a track is loaded, the mini-player.
+EdgeInsets appSubRouteMessageMargin({
+  required bool hasTrack,
+  bool navCollapsed = true,
+}) {
+  final chromeHeight = (hasTrack && !navCollapsed) ? 168.0 : 88.0;
+  return EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8);
 }
 
 /// Safely closes a SnackBar feature controller (no-op if already closed or replaced).
@@ -134,6 +140,10 @@ class AppMessagePresenter {
   ///
   /// When [surface] is omitted and [messenger] is mounted, resolves the live
   /// [KotoneSurfaceTheme] from `messenger.context`.
+  ///
+  /// Note: the root `ScaffoldMessenger` typically sits above route-level
+  /// [AppMessageInsets], so callers with a route [BuildContext] should prefer
+  /// [AppMessagePresenter.of] (or pass [margin] explicitly).
   factory AppMessagePresenter.fromMessenger(
     ScaffoldMessengerState? messenger, {
     KotoneSurfaceTheme? surface,
