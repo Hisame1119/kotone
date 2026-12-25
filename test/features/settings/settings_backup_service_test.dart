@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_loca
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/audio_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/autoplay_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/general_settings_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/keep_screen_on_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
@@ -45,6 +46,7 @@ void main() {
       // 許可キーの一部
       AutoplayNotifier.prefKey: false,
       AudioQualityNotifier.prefKey: 'normal',
+      VideoQualityNotifier.prefKey: 'standard',
       LyricsSettingsNotifier.fontScaleKey: 1.25,
       LyricsSettingsNotifier.globalOffsetMsKey: -150,
       StartupTabNotifier.prefKey: 'library',
@@ -82,6 +84,7 @@ void main() {
     expect(settings.containsKey('ytm_player_volume_v1'), isFalse);
     expect(settings[AutoplayNotifier.prefKey], isFalse);
     expect(settings[AudioQualityNotifier.prefKey], 'normal');
+    expect(settings[VideoQualityNotifier.prefKey], 'standard');
     expect(settings[LyricsSettingsNotifier.fontScaleKey], 1.25);
     expect(settings[LyricsSettingsNotifier.globalOffsetMsKey], -150);
     expect(settings[StartupTabNotifier.prefKey], 'library');
@@ -89,7 +92,7 @@ void main() {
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
     expect(settings[AppLocaleNotifier.prefKey], 'en');
-    expect(SettingsBackupService.allowedKeys.length, 28);
+    expect(SettingsBackupService.allowedKeys.length, 29);
     expect(settings[AutoLowPowerSettingNotifier.prefKey], isTrue);
     expect(settings[DiscordPresenceSettingNotifier.prefKey], isFalse);
     expect(settings[LyricsSettingsNotifier.textEffectsKey], isFalse);
@@ -111,6 +114,7 @@ void main() {
         'settings': {
           AutoplayNotifier.prefKey: false,
           AudioQualityNotifier.prefKey: 'normal',
+          VideoQualityNotifier.prefKey: 'low',
           PlaybackHistoryNotifier.prefKey: false,
           AppIconNotifier.prefKey: 'kotone_ytm_emerald',
           LyricsSettingsNotifier.showTranslitKey: false,
@@ -138,12 +142,13 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 19);
+      expect(result.appliedCount, 20);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
       expect(container.read(autoplayProvider), isFalse);
       expect(container.read(audioQualityProvider), AudioQuality.normal);
+      expect(container.read(videoQualityProvider), VideoQuality.low);
       expect(container.read(playbackHistoryProvider), isFalse);
       expect(container.read(keepScreenOnProvider), isTrue);
       expect(container.read(startupTabProvider), StartupTab.search);
@@ -280,6 +285,16 @@ void main() {
           'app': SettingsBackupService.appId,
           'version': 1,
           'settings': {AppLocaleNotifier.prefKey: 'unknown_lang'},
+        }),
+      ),
+      throwsA(isA<SettingsBackupException>()),
+    );
+    expect(
+      () => SettingsBackupService.parseAndValidate(
+        jsonEncode({
+          'app': SettingsBackupService.appId,
+          'version': 1,
+          'settings': {VideoQualityNotifier.prefKey: '4k'},
         }),
       ),
       throwsA(isA<SettingsBackupException>()),

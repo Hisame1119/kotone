@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
@@ -12,25 +13,231 @@ import '../domain/player_models.dart';
 import 'video_backend.dart';
 import 'video_position_clock.dart';
 
+/// Highest picture that still counts as reduced while the full-size video is
+/// not visible on screen. The lowest variants may come with a lower audio
+/// quality, so they are not chosen.
+const int kReducedVideoMaxHeight = 360;
+
+/// Resolves the effective maximum vertical resolution for [platform] given the
+/// user's [preferredMaxHeight] and whether [reducedQuality] is active.
+@visibleForTesting
+int? resolveEffectiveVideoMaxHeight({
+  required int? preferredMaxHeight,
+  required bool reducedQuality,
+  required TargetPlatform platform,
+}) {
+  if (platform == TargetPlatform.iOS) {
+    if (reducedQuality) {
+      return preferredMaxHeight == null
+          ? kReducedVideoMaxHeight
+          : math.min(preferredMaxHeight, kReducedVideoMaxHeight);
+    }
+    return preferredMaxHeight;
+  }
+  if (platform == TargetPlatform.android) {
+    // On Android, layout-driven reduced quality is ignored so collapsing or
+    // expanding the player never triggers a track reset.
+    return preferredMaxHeight;
+  }
+  return null;
+}
+
+/// Picks the best matching [VideoTrack] for [maxHeight].
+///
+/// When [requireBitrate] is true (iOS), only tracks with a positive bitrate are
+/// considered because AVFoundation applies selection via `preferredPeakBitRate`.
+/// When no usable track is at or below [maxHeight], returns the lowest-height
+/// usable track if [fallbackToLowest] is true, or `null` otherwise.
+@visibleForTesting
+VideoTrack? pickVideoTrackForMaxHeight(
+  List<VideoTrack> tracks, {
+  required int maxHeight,
+  required bool requireBitrate,
+  required bool fallbackToLowest,
+}) {
+  VideoTrack? bestWithinCap;
+  VideoTrack? lowestOverall;
+  for (final track in tracks) {
+    final height = track.height ?? 0;
+    final bitrate = track.bitrate ?? 0;
+    if (height <= 0) continue;
+    if (requireBitrate && bitrate <= 0) continue;
+
+    if (height <= maxHeight) {
+      if (bestWithinCap == null ||
+          height > bestWithinCap.height! ||
+          (height == bestWithinCap.height &&
+              bitrate > (bestWithinCap.bitrate ?? 0))) {
+        bestWithinCap = track;
+      }
+    }
+
+    if (fallbackToLowest) {
+      if (lowestOverall == null ||
+          height < lowestOverall.height! ||
+          (height == lowestOverall.height &&
+              bitrate > (lowestOverall.bitrate ?? 0))) {
+        lowestOverall = track;
+      }
+    }
+  }
+  return bestWithinCap ?? (fallbackToLowest ? lowestOverall : null);
+}
+
 /// The sharpest variant that is at most [maxHeight] high and has a bitrate to
 /// limit the stream to, or null when there is none.
 @visibleForTesting
 VideoTrack? pickReducedVideoTrack(
   List<VideoTrack> tracks, {
   required int maxHeight,
-}) {
-  VideoTrack? best;
-  for (final track in tracks) {
-    final height = track.height ?? 0;
-    final bitrate = track.bitrate ?? 0;
-    if (height <= 0 || height > maxHeight || bitrate <= 0) continue;
-    if (best == null ||
-        height > best.height! ||
-        (height == best.height && bitrate > best.bitrate!)) {
-      best = track;
+}) => pickVideoTrackForMaxHeight(
+  tracks,
+  maxHeight: maxHeight,
+  requireBitrate: true,
+  fallbackToLowest: false,
+);
+
+/// Minimal seam over `VideoPlayerController`'s video track API so
+/// [VideoQualityCoordinator] can be tested deterministically without platform
+/// channels.
+@visibleForTesting
+abstract interface class VideoTrackDriver {
+  bool get isVideoTrackSupportAvailable;
+
+  Future<List<VideoTrack>> getVideoTracks();
+
+  Future<void> selectVideoTrack(VideoTrack? track);
+}
+
+class _ControllerTrackDriver implements VideoTrackDriver {
+  _ControllerTrackDriver(this._controller);
+
+  final VideoPlayerController _controller;
+
+  @override
+  bool get isVideoTrackSupportAvailable =>
+      _controller.value.isInitialized &&
+      _controller.isVideoTrackSupportAvailable();
+
+  @override
+  Future<List<VideoTrack>> getVideoTracks() => _controller.getVideoTracks();
+
+  @override
+  Future<void> selectVideoTrack(VideoTrack? track) =>
+      _controller.selectVideoTrack(track);
+}
+
+/// Coordinates user-selected resolution caps and layout-driven reduced quality
+/// across controller lifecycles without blocking playback or touching stale
+/// controllers.
+@visibleForTesting
+class VideoQualityCoordinator {
+  VideoQualityCoordinator({this.platformOverride, bool? isWeb})
+    : _isWeb = isWeb ?? kIsWeb;
+
+  final TargetPlatform? platformOverride;
+  final bool _isWeb;
+
+  int? _preferredMaxHeight;
+  bool _reducedQuality = false;
+  int _requestSeq = 0;
+  int? _activeGeneration;
+  VideoTrackDriver? _driver;
+
+  TargetPlatform get _platform => platformOverride ?? defaultTargetPlatform;
+
+  bool get _isSupportedPlatform =>
+      !_isWeb &&
+      (_platform == TargetPlatform.iOS || _platform == TargetPlatform.android);
+
+  /// Current effective vertical cap (`null` means automatic selection).
+  int? get effectiveMaxHeight => _isSupportedPlatform
+      ? resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: _preferredMaxHeight,
+          reducedQuality: _reducedQuality,
+          platform: _platform,
+        )
+      : null;
+
+  void setPreferredMaxHeight(int? maxHeight, {bool applyNow = true}) {
+    final before = effectiveMaxHeight;
+    _preferredMaxHeight = maxHeight;
+    final after = effectiveMaxHeight;
+    if (!applyNow || before == after) return;
+    unawaited(_applyQuality());
+  }
+
+  void setReducedQuality(bool reduced) {
+    final before = effectiveMaxHeight;
+    _reducedQuality = reduced;
+    final after = effectiveMaxHeight;
+    if (before == after) return;
+    unawaited(_applyQuality());
+  }
+
+  void onSourceClearing() {
+    _requestSeq++;
+    _activeGeneration = null;
+    _driver = null;
+  }
+
+  void onSourceAttached(int generation, VideoTrackDriver driver) {
+    _activeGeneration = generation;
+    _driver = driver;
+    if (effectiveMaxHeight != null) {
+      unawaited(_applyQuality());
     }
   }
-  return best;
+
+  Future<void> _applyQuality() async {
+    if (!_isSupportedPlatform) return;
+    final driver = _driver;
+    final generation = _activeGeneration;
+    if (driver == null || generation == null) return;
+    final request = ++_requestSeq;
+    final targetMaxHeight = effectiveMaxHeight;
+    final fallbackToLowest = _preferredMaxHeight != null;
+    final requireBitrate = _platform == TargetPlatform.iOS;
+
+    bool isCurrent() =>
+        request == _requestSeq &&
+        generation == _activeGeneration &&
+        identical(driver, _driver);
+
+    try {
+      if (!driver.isVideoTrackSupportAvailable) return;
+      if (targetMaxHeight == null) {
+        await driver.selectVideoTrack(null);
+        return;
+      }
+
+      final tracks = await driver.getVideoTracks();
+      if (!isCurrent()) return;
+
+      var usableCount = 0;
+      for (final track in tracks) {
+        final height = track.height ?? 0;
+        final bitrate = track.bitrate ?? 0;
+        if (height > 0 && (!requireBitrate || bitrate > 0)) {
+          usableCount++;
+        }
+      }
+      // Single-quality streams (e.g. MP4 fallback or single-variant HLS) have
+      // nothing to switch between; skip to avoid an unnecessary track reset.
+      if (usableCount <= 1) return;
+
+      final choice = pickVideoTrackForMaxHeight(
+        tracks,
+        maxHeight: targetMaxHeight,
+        requireBitrate: requireBitrate,
+        fallbackToLowest: fallbackToLowest,
+      );
+      if (choice == null || !isCurrent()) return;
+      await driver.selectVideoTrack(choice);
+    } catch (e) {
+      DeviceLog.write('video-backend', 'quality failed kind=${e.runtimeType}');
+    }
+  }
 }
 
 /// Mobile (iOS / Android) [VideoPlaybackBackend] backed by `video_player`.
@@ -56,8 +263,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   int _positionMs = 0;
   int _durationMs = 0;
   final _clock = VideoPositionClock();
-  bool _reducedQuality = false;
-  int _qualityRequest = 0;
+  final _quality = VideoQualityCoordinator();
   double _volume = 0.85;
   double _speed = 1.0;
   bool _isLive = false;
@@ -100,6 +306,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
+    _quality.onSourceClearing();
     _isLive = isLive;
     _completedEmitted = false;
     _positionMs = initialPositionMs < 0 ? 0 : initialPositionMs;
@@ -160,7 +367,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     _durationMs = isLive ? 0 : value.duration.inMilliseconds;
     _positionMs = value.position.inMilliseconds;
     _updateClock(value);
-    if (_reducedQuality) unawaited(_applyQuality());
+    _quality.onSourceAttached(generation, _ControllerTrackDriver(ready));
     final ratio = _safeAspectRatio(value);
     _setSurface(VideoSurfaceState(isReady: true, aspectRatio: ratio));
     _emitState(PlayerPlaybackStatus.paused, _durationMs);
@@ -317,44 +524,19 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     return 16 / 9;
   }
 
-  /// Highest picture that still counts as reduced. The lowest variants may
-  /// come with a lower audio quality, so they are not chosen.
-  static const int _reducedMaxHeight = 360;
-
   @override
   Future<void> setReducedQuality(bool reduced) async {
-    if (_reducedQuality == reduced) return;
-    _reducedQuality = reduced;
-    await _applyQuality();
+    if (_disposed) return;
+    _quality.setReducedQuality(reduced);
   }
 
-  /// iOS only: there it moves a bitrate limit of the running stream. The
-  /// Android plugin turns the video track off and seeks to change resolution,
-  /// which interrupts playback.
-  Future<void> _applyQuality() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
-    final c = _controller;
-    if (_disposed || c == null || !c.value.isInitialized) return;
-    final request = ++_qualityRequest;
-    try {
-      if (!c.isVideoTrackSupportAvailable()) return;
-      VideoTrack? choice;
-      if (_reducedQuality) {
-        choice = pickReducedVideoTrack(
-          await c.getVideoTracks(),
-          maxHeight: _reducedMaxHeight,
-        );
-        if (choice == null) return;
-      }
-      if (_disposed ||
-          request != _qualityRequest ||
-          !identical(_controller, c)) {
-        return;
-      }
-      await c.selectVideoTrack(choice);
-    } catch (e) {
-      DeviceLog.write('video-backend', 'quality failed kind=${e.runtimeType}');
-    }
+  @override
+  Future<void> setPreferredMaxHeight(
+    int? maxHeight, {
+    bool applyNow = true,
+  }) async {
+    if (_disposed) return;
+    _quality.setPreferredMaxHeight(maxHeight, applyNow: applyNow);
   }
 
   @override
@@ -469,6 +651,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   Future<void> stop() async {
     if (_disposed) return;
     _loadGeneration++;
+    _quality.onSourceClearing();
     _completedEmitted = false;
     _positionMs = 0;
     _durationMs = 0;
@@ -541,6 +724,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     if (_disposed) return;
     _disposed = true;
     _loadGeneration++;
+    _quality.onSourceClearing();
     await _disposeActiveController();
     _surfaceNotifier.dispose();
     await _stateController.close();

@@ -46,6 +46,7 @@
 | 再生履歴 | playback history | YouTube Music 側の履歴。watchtime は再生位置の送信 |
 | 更新履歴 | changelog | 版ごとの更新内容。更新情報そのものは release notes |
 | 音質 | audio quality | 高音質は high quality（Premium） |
+| 動画の画質 | video quality | メインプレイヤーの動画解像度上限設定（自動 / 低画質 360p / 標準 720p / 高画質 1080p） |
 | テーマ | theme | 外観テーマ。アクセントカラーは accent color |
 | 同期 | sync | 歌詞の時刻同期と、ライブラリの同期の両方。文脈で区別できる訳にする |
 | ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |

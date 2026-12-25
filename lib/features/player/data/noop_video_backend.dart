@@ -52,6 +52,12 @@ class NoopVideoBackend implements VideoPlaybackBackend {
   Future<void> setReducedQuality(bool reduced) async {}
 
   @override
+  Future<void> setPreferredMaxHeight(
+    int? maxHeight, {
+    bool applyNow = true,
+  }) async {}
+
+  @override
   Future<void> play() async {}
 
   @override

@@ -17,6 +17,7 @@ import '../presentation/providers/general_settings_provider.dart';
 import '../presentation/providers/keep_screen_on_provider.dart';
 import '../presentation/providers/playback_history_provider.dart';
 import '../presentation/providers/thermal_power_provider.dart';
+import '../presentation/providers/video_quality_provider.dart';
 
 /// 設定バックアップのパース・検証失敗時に投げる例外。
 class SettingsBackupException extends AppMessageException {
@@ -66,6 +67,7 @@ class SettingsBackupService {
   static const Set<String> allowedKeys = {
     AutoplayNotifier.prefKey,
     AudioQualityNotifier.prefKey,
+    VideoQualityNotifier.prefKey,
     PlaybackHistoryNotifier.prefKey,
     AppIconNotifier.prefKey,
     libraryGridViewKey,
@@ -124,6 +126,9 @@ class SettingsBackupService {
         (quality == AudioQuality.normal.name)
         ? AudioQuality.normal.name
         : AudioQuality.high.name;
+    settings[VideoQualityNotifier.prefKey] = VideoQuality.fromStorage(
+      store.getString(VideoQualityNotifier.prefKey),
+    ).name;
     putBool(PlaybackHistoryNotifier.prefKey, true);
     final iconId = store.getString(AppIconNotifier.prefKey);
     settings[AppIconNotifier.prefKey] =
@@ -355,6 +360,17 @@ class SettingsBackupService {
         if (value is! String ||
             (value != AudioQuality.high.name &&
                 value != AudioQuality.normal.name)) {
+          throw SettingsBackupException(
+            AppMessage(
+              AppMessageKind.settingsBackupKeyValueInvalid,
+              keyName: key,
+            ),
+          );
+        }
+        return value;
+
+      case VideoQualityNotifier.prefKey:
+        if (value is! String || VideoQuality.tryParse(value) == null) {
           throw SettingsBackupException(
             AppMessage(
               AppMessageKind.settingsBackupKeyValueInvalid,
@@ -645,6 +661,7 @@ class SettingsBackupService {
         await Future.wait<void>([
           ref.read(autoplayProvider.notifier).reloadFromPrefs(),
           ref.read(audioQualityProvider.notifier).reloadFromPrefs(),
+          ref.read(videoQualityProvider.notifier).reloadFromPrefs(),
           ref.read(playbackHistoryProvider.notifier).reloadFromPrefs(),
           ref.read(lyricsSettingsProvider.notifier).reloadFromPrefs(),
           ref.read(keepScreenOnProvider.notifier).reloadFromPrefs(),
@@ -662,6 +679,7 @@ class SettingsBackupService {
         await Future.wait<void>([
           container.read(autoplayProvider.notifier).reloadFromPrefs(),
           container.read(audioQualityProvider.notifier).reloadFromPrefs(),
+          container.read(videoQualityProvider.notifier).reloadFromPrefs(),
           container.read(playbackHistoryProvider.notifier).reloadFromPrefs(),
           container.read(lyricsSettingsProvider.notifier).reloadFromPrefs(),
           container.read(keepScreenOnProvider.notifier).reloadFromPrefs(),

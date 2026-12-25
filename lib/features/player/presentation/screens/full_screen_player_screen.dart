@@ -48,9 +48,11 @@ import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
+import '../../../settings/presentation/providers/video_quality_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
 import '../../../settings/presentation/sheet/sheet_route.dart';
 import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
+import '../../../settings/presentation/widgets/video_quality_sheet.dart';
 import '../../domain/like_count_format.dart';
 import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
@@ -3025,6 +3027,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             ),
             onTap: () => showPlaybackSpeedSheet(context),
           ),
+          if (!isWebRuntime &&
+              sheetRef.watch(videoBackendProvider).isSupported &&
+              playerState.activeMediaMode == PlayerMediaMode.video)
+            PlayerMoreSheetItem(
+              key: const Key('player_more_video_quality'),
+              icon: Icons.high_quality_rounded,
+              label: l10n.settingsVideoQualitySection,
+              trailingText: videoQualityLabel(
+                l10n,
+                sheetRef.watch(videoQualityProvider),
+              ),
+              onTap: () => unawaited(showVideoQualitySheet(context, ref)),
+            ),
           PlayerMoreSheetItem(
             key: const Key('lyrics_more_translation'),
             icon: Icons.translate_rounded,

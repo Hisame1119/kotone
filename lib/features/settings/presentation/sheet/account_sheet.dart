@@ -53,8 +53,10 @@ import '../providers/keep_screen_on_provider.dart';
 import '../providers/playback_history_provider.dart';
 import '../providers/playback_speed_provider.dart';
 import '../providers/thermal_power_provider.dart';
+import '../providers/video_quality_provider.dart';
 import '../widgets/app_icon_badge.dart';
 import '../widgets/playback_speed_sheet.dart';
+import '../widgets/video_quality_sheet.dart';
 import 'privacy_page.dart';
 import 'sheet_route.dart';
 
@@ -1205,6 +1207,8 @@ class AudioSettingsPage extends ConsumerWidget {
     final keepScreenOn = ref.watch(keepScreenOnProvider);
     final hideExplicit = ref.watch(hideExplicitProvider);
     final audioQuality = ref.watch(audioQualityProvider);
+    final videoQuality = ref.watch(videoQualityProvider);
+    final videoSupported = ref.watch(videoBackendProvider).isSupported;
     final recordHistory = ref.watch(playbackHistoryProvider);
     final l10n = context.l10n;
     return SheetPage(
@@ -1268,6 +1272,48 @@ class AudioSettingsPage extends ConsumerWidget {
                 selectedValue: audioQuality,
                 onSelected: (quality) =>
                     ref.read(audioQualityProvider.notifier).setQuality(quality),
+              ),
+            ],
+          ),
+        if (!isWebRuntime && videoSupported)
+          SettingsGroup(
+            footer: l10n.settingsVideoQualityFooter,
+            children: [
+              SettingsSelectionTile<VideoQuality>(
+                tileKeyName: 'settings_video_quality_tile',
+                titleBuilder: (context) =>
+                    context.l10n.settingsVideoQualitySection,
+                optionsBuilder: (context) => [
+                  SettingsSelectionOption(
+                    value: VideoQuality.auto,
+                    label: videoQualityLabel(context.l10n, VideoQuality.auto),
+                    keyName: 'settings_video_quality_auto',
+                  ),
+                  SettingsSelectionOption(
+                    value: VideoQuality.low,
+                    label: videoQualityLabel(context.l10n, VideoQuality.low),
+                    subtitle: context.l10n.settingsVideoQualityLowSubtitle,
+                    keyName: 'settings_video_quality_low',
+                  ),
+                  SettingsSelectionOption(
+                    value: VideoQuality.standard,
+                    label: videoQualityLabel(
+                      context.l10n,
+                      VideoQuality.standard,
+                    ),
+                    keyName: 'settings_video_quality_standard',
+                  ),
+                  SettingsSelectionOption(
+                    value: VideoQuality.high,
+                    label: videoQualityLabel(context.l10n, VideoQuality.high),
+                    keyName: 'settings_video_quality_high',
+                  ),
+                ],
+                selectedValue: videoQuality,
+                footerBuilder: (context) =>
+                    context.l10n.settingsVideoQualityFooter,
+                onSelected: (quality) =>
+                    ref.read(videoQualityProvider.notifier).setQuality(quality),
               ),
             ],
           ),

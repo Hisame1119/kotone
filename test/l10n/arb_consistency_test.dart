@@ -132,6 +132,8 @@ const Map<String, String> _englishIdenticalAllowlist = {
   'de:settingsThemeSystem': 'System はドイツ語でも同じ綴りの定訳',
   'de:settingsLanguageSystem': 'System はドイツ語でも同じ綴りの定訳',
   'de:settingsUpdateStandard': 'Standard はドイツ語でも同じ綴りの定訳',
+  'de:settingsVideoQualityStandard':
+      'Standard (720p) uses the same German spelling as English',
   'de:searchFilterSongs': 'Songs はドイツ語でも同じ綴りの定訳',
   'de:searchFilterVideos': 'Videos はドイツ語でも同じ綴りの定訳',
   'de:playerModeSong': 'Song is the standard German loanword',

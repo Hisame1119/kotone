@@ -24,6 +24,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_pro
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/video_surface_view.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
@@ -1190,6 +1191,43 @@ void main() {
         expect(videoBackend.reducedQuality, isFalse);
       },
     );
+
+    test('user video quality updates backend immediately, survives collapse/expand and track switch (#210)', () async {
+      await startVideo();
+      expect(videoBackend.preferredMaxHeight, isNull);
+      expect(videoBackend.lastPreferredApplyNow, isFalse);
+
+      // Changing quality mid-playback notifies the backend with applyNow: true.
+      await container
+          .read(videoQualityProvider.notifier)
+          .setQuality(VideoQuality.standard);
+      await _pumpMicrotasks(10);
+      expect(videoBackend.preferredMaxHeight, 720);
+      expect(videoBackend.lastPreferredApplyNow, isTrue);
+
+      // Collapsing to mini-player and expanding keeps preferredMaxHeight intact.
+      await ctrl().setVideoSurfaceVisible(false);
+      await ms(2100);
+      expect(videoBackend.reducedQuality, isTrue);
+      expect(videoBackend.preferredMaxHeight, 720);
+      await ctrl().setVideoSurfaceVisible(true);
+      expect(videoBackend.reducedQuality, isFalse);
+      expect(videoBackend.preferredMaxHeight, 720);
+
+      // Track switch re-applies saved preference with applyNow: false before setVideoSource.
+      await ctrl().playTrack(songTwo, queue: const [songTwo]);
+      await _pumpMicrotasks(20);
+      expect(videoBackend.preferredMaxHeight, 720);
+      expect(videoBackend.lastPreferredApplyNow, isFalse);
+
+      // Stream recovery also preserves preference with applyNow: false.
+      videoBackend.simulateError(
+        const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+      );
+      await _pumpMicrotasks(20);
+      expect(videoBackend.preferredMaxHeight, 720);
+      expect(videoBackend.lastPreferredApplyNow, isFalse);
+    });
 
     test(
       'the last mode is kept for new playbacks and restarts (A11)',

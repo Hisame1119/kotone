@@ -39,6 +39,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
   int defaultDurationMs = 200000;
   bool failNextLoad = false;
   bool reducedQuality = false;
+  int? preferredMaxHeight;
+  int setPreferredMaxHeightCallCount = 0;
+  bool? lastPreferredApplyNow;
 
   /// This many play() calls start nothing yet (the first frame is pending).
   int playStartFailuresRemaining = 0;
@@ -125,6 +128,16 @@ class MockVideoBackend implements VideoPlaybackBackend {
   @override
   Future<void> setReducedQuality(bool reduced) async {
     reducedQuality = reduced;
+  }
+
+  @override
+  Future<void> setPreferredMaxHeight(
+    int? maxHeight, {
+    bool applyNow = true,
+  }) async {
+    preferredMaxHeight = maxHeight;
+    setPreferredMaxHeightCallCount++;
+    lastPreferredApplyNow = applyNow;
   }
 
   @override

@@ -64,6 +64,12 @@ abstract class VideoPlaybackBackend {
   /// interrupt playback (Android) or only one quality exists.
   Future<void> setReducedQuality(bool reduced);
 
+  /// Sets the user's preferred maximum vertical resolution (`null` for auto).
+  /// Kept across [setVideoSource]. Pass [applyNow] as `false` when updating
+  /// before an immediate [setVideoSource] call so the previous controller is
+  /// not touched.
+  Future<void> setPreferredMaxHeight(int? maxHeight, {bool applyNow = true});
+
   Future<void> play();
 
   /// Idempotently resumes video playback when returning to the foreground
