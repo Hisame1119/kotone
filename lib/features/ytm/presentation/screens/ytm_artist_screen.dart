@@ -121,9 +121,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
 
   AppMessagePresenter _messagePresenter() => AppMessagePresenter.of(
     context,
-    margin: appSubRouteMessageMargin(
-      hasTrack: ref.read(miniPlayerVisibleProvider),
-    ),
+    margin:
+        AppMessageInsets.readMarginOf(context) ??
+        appSubRouteMessageMargin(hasTrack: ref.read(miniPlayerVisibleProvider)),
   );
 
   Future<void> _onSubscribePressed(String artistName) async {
@@ -263,7 +263,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         : widget.args.name;
 
     return AppMessageInsets(
-      margin: appSubRouteMessageMargin(hasTrack: hasTrack),
+      margin:
+          AppMessageInsets.maybeMarginOf(context) ??
+          appSubRouteMessageMargin(hasTrack: hasTrack),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,

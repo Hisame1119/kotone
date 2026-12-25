@@ -27,11 +27,12 @@ bool canEditYtmPlaylistsNow(WidgetRef ref) =>
     ref.read(ytmPlaylistApiProvider) != null;
 
 void _toast(
-  ScaffoldMessengerState? messenger,
+  AppMessagePresenter presenter,
   String text, {
   AppMessageSeverity severity = AppMessageSeverity.info,
+  EdgeInsetsGeometry? margin,
 }) {
-  AppMessagePresenter.fromMessenger(messenger).show(text, severity: severity);
+  presenter.show(text, severity: severity, margin: margin);
 }
 
 /// 画面が先に破棄されても使えるよう、await の前に取っておく。
@@ -268,7 +269,7 @@ Future<({String id, String title})?> createYtmPlaylist(
 }) async {
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null) return null;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final container = _containerOf(context);
   final l10n = context.l10n;
   final draft = await showPlaylistDraftDialog(
@@ -285,7 +286,7 @@ Future<({String id, String title})?> createYtmPlaylist(
       videoIds: [?videoId],
     );
     _toast(
-      messenger,
+      presenter,
       videoId == null
           ? l10n.playlistCreatedTitle(draft.title)
           : l10n.playlistCreatedAndAddedTitle(draft.title),
@@ -297,7 +298,7 @@ Future<({String id, String title})?> createYtmPlaylist(
   } catch (e) {
     DeviceLog.write('playlist', 'create ui failed kind=${e.runtimeType}');
     _toast(
-      messenger,
+      presenter,
       l10n.playlistCreateFailed,
       severity: AppMessageSeverity.error,
     );
@@ -313,7 +314,7 @@ Future<void> showAddToPlaylistSheet(
 ) async {
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null || track.videoId.isEmpty) return;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final container = _containerOf(context);
   final choice = await showLiquidGlassSheet<Object>(
     context: context,
@@ -332,7 +333,7 @@ Future<void> showAddToPlaylistSheet(
     playlistId: choice.playlistId,
     playlistTitle: choice.title,
     track: track,
-    messenger: messenger,
+    presenter: presenter,
   );
 }
 
@@ -354,15 +355,27 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
   void Function(String? setVideoId)? onAdded,
   bool showSuccessToast = true,
   ScaffoldMessengerState? messenger,
+  AppMessagePresenter? presenter,
 }) async {
-  messenger ??= context.mounted ? ScaffoldMessenger.maybeOf(context) : null;
+  final resolvedPresenter =
+      presenter ??
+      (messenger != null
+          ? AppMessagePresenter.fromMessenger(
+              messenger,
+              margin: context.mounted
+                  ? AppMessageInsets.readMarginOf(context)
+                  : null,
+            )
+          : (context.mounted
+                ? AppMessagePresenter.of(context)
+                : AppMessagePresenter.fromMessenger(null)));
   final l10n = context.l10n;
   bool alreadyAdded;
   if (knownVideoIds != null) {
     alreadyAdded = knownVideoIds.contains(track.videoId);
   } else {
     // 公式の応答には「すでに入っているか」が無いので、中身を読んで確かめる。
-    final checking = AppMessagePresenter.fromMessenger(messenger).show(
+    final checking = resolvedPresenter.show(
       l10n.playlistChecking,
       severity: AppMessageSeverity.info,
       duration: const Duration(seconds: 15),
@@ -404,7 +417,7 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
     onAdded?.call(setVideoId);
     if (showSuccessToast) {
       _toast(
-        messenger,
+        resolvedPresenter,
         l10n.playlistAddedToTitle(playlistTitle),
         severity: AppMessageSeverity.success,
       );
@@ -413,7 +426,7 @@ Future<YtmPlaylistAddOutcome> addTrackToYtmPlaylist(
   } catch (e) {
     DeviceLog.write('playlist', 'add ui failed kind=${e.runtimeType}');
     _toast(
-      messenger,
+      resolvedPresenter,
       l10n.playlistAddFailed,
       severity: AppMessageSeverity.error,
     );
@@ -521,7 +534,7 @@ Future<bool> editYtmPlaylistDetails(
 }) async {
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null) return false;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final container = _containerOf(context);
   final l10n = context.l10n;
   final oldTitle = header.title ?? fallbackTitle ?? '';
@@ -547,7 +560,7 @@ Future<bool> editYtmPlaylistDetails(
       privacy: draft.privacy != oldPrivacy ? draft.privacy : null,
     );
     _toast(
-      messenger,
+      presenter,
       l10n.playlistUpdated,
       severity: AppMessageSeverity.success,
     );
@@ -556,7 +569,7 @@ Future<bool> editYtmPlaylistDetails(
   } catch (e) {
     DeviceLog.write('playlist', 'edit ui failed kind=${e.runtimeType}');
     _toast(
-      messenger,
+      presenter,
       l10n.playlistUpdateFailed,
       severity: AppMessageSeverity.error,
     );
@@ -565,15 +578,19 @@ Future<bool> editYtmPlaylistDetails(
 }
 
 /// 確認してから自分のプレイリストを削除する。削除したら true。
+///
+/// 削除後に現在画面を閉じる導線（プレイリスト詳細画面など）では、戻り先の
+/// 下部クローム（タブバー＋ミニプレイヤー）も避ける余白を [successMargin] で渡す。
 Future<bool> deleteYtmPlaylist(
   BuildContext context,
   WidgetRef ref, {
   required String playlistId,
   required String title,
+  EdgeInsetsGeometry? successMargin,
 }) async {
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null) return false;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final container = _containerOf(context);
   final l10n = context.l10n;
   final ok = await showAppConfirmDialog(
@@ -588,9 +605,10 @@ Future<bool> deleteYtmPlaylist(
   try {
     await api.deletePlaylist(playlistId);
     _toast(
-      messenger,
+      presenter,
       l10n.playlistDeletedTitle(title),
       severity: AppMessageSeverity.success,
+      margin: successMargin,
     );
     container
         .read(ytmCreatedPlaylistsProvider.notifier)
@@ -605,7 +623,7 @@ Future<bool> deleteYtmPlaylist(
   } catch (e) {
     DeviceLog.write('playlist', 'delete ui failed kind=${e.runtimeType}');
     _toast(
-      messenger,
+      presenter,
       l10n.playlistDeleteFailed,
       severity: AppMessageSeverity.error,
     );

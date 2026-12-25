@@ -341,7 +341,7 @@ Future<void> showYtmTrackMenu(
   final isDownloaded = dlState.isDownloaded(track.videoId);
   final live = track.isLiveStream;
   final isDownloading = dlState.isDownloading(track.videoId);
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   final accent = context.kotoneTheme.accent;
   final box = context.findRenderObject() as RenderBox?;
   final shareOrigin = box != null && box.hasSize
@@ -500,11 +500,8 @@ Future<void> showYtmTrackMenu(
         ref.read(ytmQuickAccessPinsProvider.notifier).togglePin(track).then((
           nowPinned,
         ) {
-          if (nowPinned == wasPinned &&
-              context.mounted &&
-              (messenger?.mounted ?? false)) {
-            showAppMessage(
-              context,
+          if (nowPinned == wasPinned && context.mounted) {
+            presenter.show(
               context.l10n.menuPinSyncFailed,
               severity: AppMessageSeverity.error,
             );
@@ -542,9 +539,10 @@ Future<void> showYtmTrackMenu(
       unawaited(
         startYtmTrackMix(
           container,
-          messenger,
+          presenter.messenger,
           track,
           failureMessage: context.l10n.menuMixStartFailed,
+          presenter: presenter,
         ),
       );
   }
@@ -560,10 +558,13 @@ Future<void> startYtmTrackMix(
   ScaffoldMessengerState? messenger,
   YtmTrack track, {
   required String failureMessage,
+  AppMessagePresenter? presenter,
 }) async {
   void notify(String text) {
-    AppMessagePresenter.fromMessenger(messenger)
-        .show(text, severity: AppMessageSeverity.error);
+    (presenter ?? AppMessagePresenter.fromMessenger(messenger)).show(
+      text,
+      severity: AppMessageSeverity.error,
+    );
   }
 
   try {

@@ -14,6 +14,7 @@ import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../station/presentation/widgets/station_mini_player.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -843,11 +844,26 @@ Future<void> _runAction(
       }
     case _CollectionMenuAction.deletePlaylist:
       if (!context.mounted) return;
+      EdgeInsetsGeometry? successMargin;
+      if (target.onPlaylistChanged != null) {
+        final destinationMargin = appMainTabMessageMargin(
+          hasTrack: ref.read(miniPlayerVisibleProvider),
+          navCollapsed: ref.read(appNavBarCollapsedProvider),
+        );
+        final currentMargin = AppMessageInsets.readMarginOf(context)
+            ?.resolve(Directionality.of(context));
+        successMargin =
+            currentMargin != null &&
+                currentMargin.bottom > destinationMargin.bottom
+            ? currentMargin
+            : destinationMargin;
+      }
       final deleted = await deleteYtmPlaylist(
         context,
         ref,
         playlistId: bareYtmPlaylistId(target.browseId),
         title: target.title,
+        successMargin: successMargin,
       );
       if (deleted) target.onPlaylistChanged?.call(deleted: true);
     case _CollectionMenuAction.toggleArtistSubscription:

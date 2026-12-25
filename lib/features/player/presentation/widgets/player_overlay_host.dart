@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_layout.dart';
+import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/floating_glass_nav_bar.dart';
 import '../../../../app/nav_bar_scroll_tracker.dart';
@@ -332,18 +333,31 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       child: Transform.scale(
                         scale: 1.0 - (0.035 * curved),
                         alignment: Alignment.center,
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: (notification) {
-                            if (showsSubRouteNav(widget.location)) {
-                              _subNavScrollTracker.handle(
-                                notification,
-                                expand: () => _setSubNavCollapsed(false),
-                                collapse: () => _setSubNavCollapsed(true),
-                              );
-                            }
-                            return false;
-                          },
-                          child: child!,
+                        child: AppMessageInsets(
+                          margin: isMainTabRoute
+                              ? appMainTabMessageMargin(
+                                  hasTrack: hasMini,
+                                  navCollapsed: navCollapsed,
+                                )
+                              : (showsSubNav
+                                    ? appSubRouteMessageMargin(
+                                        hasTrack: hasMini,
+                                        navCollapsed: navCollapsed,
+                                      )
+                                    : kDefaultAppMessageMargin),
+                          child: NotificationListener<ScrollNotification>(
+                            onNotification: (notification) {
+                              if (showsSubRouteNav(widget.location)) {
+                                _subNavScrollTracker.handle(
+                                  notification,
+                                  expand: () => _setSubNavCollapsed(false),
+                                  collapse: () => _setSubNavCollapsed(true),
+                                );
+                              }
+                              return false;
+                            },
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),

@@ -348,9 +348,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   AppMessagePresenter _messagePresenter() => AppMessagePresenter.of(
     context,
-    margin: appSubRouteMessageMargin(
-      hasTrack: ref.read(miniPlayerVisibleProvider),
-    ),
+    margin:
+        AppMessageInsets.readMarginOf(context) ??
+        appSubRouteMessageMargin(hasTrack: ref.read(miniPlayerVisibleProvider)),
   );
 
   /// 「読み込み後に編集を出す」で開いたときの処理。
@@ -522,7 +522,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         _canModify && _tracks.every((t) => t.setVideoId != null);
 
     return AppMessageInsets(
-      margin: appSubRouteMessageMargin(hasTrack: hasTrack),
+      margin:
+          AppMessageInsets.maybeMarginOf(context) ??
+          appSubRouteMessageMargin(hasTrack: hasTrack),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: !isCardGrid,

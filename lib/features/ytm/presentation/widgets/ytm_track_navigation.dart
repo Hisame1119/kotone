@@ -17,19 +17,21 @@ bool _resolving = false;
 
 /// 曲にアーティスト・アルバムの ID が無ければ、watch-next の自分の項目から
 /// 補う（端末の履歴から復元した曲など）。取れなければ元の曲を返す。
-/// 補完のため通信する間は [messenger] に読み込み中を出す。
+/// 補完のため通信する間は [presenter]（未指定時は [messenger]）に読み込み中を出す。
 Future<YtmTrack> resolveTrackRefs(
   WidgetRef ref,
   YtmTrack track, {
   ScaffoldMessengerState? messenger,
+  AppMessagePresenter? presenter,
   required String loadingMessage,
 }) async {
   final hasArtist = track.artists.any((a) => a.hasPage);
   if ((hasArtist && track.albumBrowseId != null) || track.videoId.isEmpty) {
     return track;
   }
-  final presenter = AppMessagePresenter.fromMessenger(messenger);
-  final loading = presenter.show(
+  final resolvedPresenter =
+      presenter ?? AppMessagePresenter.fromMessenger(messenger);
+  final loading = resolvedPresenter.show(
     loadingMessage,
     severity: AppMessageSeverity.info,
     duration: const Duration(seconds: 10),
@@ -59,9 +61,8 @@ Future<YtmTrack> resolveTrackRefs(
   }
 }
 
-void _notFound(ScaffoldMessengerState? messenger, String message) {
-  AppMessagePresenter.fromMessenger(messenger)
-      .show(message, severity: AppMessageSeverity.info);
+void _notFound(AppMessagePresenter presenter, String message) {
+  presenter.show(message, severity: AppMessageSeverity.info);
 }
 
 /// 曲のアーティスト画面へ移動する。[artist] を指定するとその人へ、
@@ -72,7 +73,7 @@ Future<void> goToTrackArtist(
   YtmTrack track, {
   YtmArtistRef? artist,
 }) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   if (artist != null && artist.hasPage) {
     await showYtmArtist(context, browseId: artist.browseId!, name: artist.name);
     return;
@@ -84,7 +85,7 @@ Future<void> goToTrackArtist(
     resolved = await resolveTrackRefs(
       ref,
       track,
-      messenger: messenger,
+      presenter: presenter,
       loadingMessage: context.l10n.menuNavigateResolving,
     );
   } finally {
@@ -96,7 +97,7 @@ Future<void> goToTrackArtist(
       if (a.hasPage) a,
   ];
   if (artists.isEmpty) {
-    _notFound(messenger, context.l10n.menuNavigateNotFound);
+    _notFound(presenter, context.l10n.menuNavigateNotFound);
     return;
   }
   final target = artists.length == 1
@@ -136,7 +137,7 @@ Future<void> goToTrackAlbum(
   WidgetRef ref,
   YtmTrack track,
 ) async {
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final presenter = AppMessagePresenter.of(context);
   if (_resolving) return;
   _resolving = true;
   final YtmTrack resolved;
@@ -144,7 +145,7 @@ Future<void> goToTrackAlbum(
     resolved = await resolveTrackRefs(
       ref,
       track,
-      messenger: messenger,
+      presenter: presenter,
       loadingMessage: context.l10n.menuNavigateResolving,
     );
   } finally {
@@ -153,7 +154,7 @@ Future<void> goToTrackAlbum(
   if (!context.mounted) return;
   final albumId = resolved.albumBrowseId;
   if (albumId == null || albumId.isEmpty) {
-    _notFound(messenger, context.l10n.menuNavigateNotFound);
+    _notFound(presenter, context.l10n.menuNavigateNotFound);
     return;
   }
   await showYtmBrowseSheet(
