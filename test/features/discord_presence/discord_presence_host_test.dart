@@ -264,6 +264,78 @@ void main() {
     },
   );
 
+  testWidgets('follows playback while the app is in the background (A3/A4)', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      DiscordPresenceSettingNotifier.prefKey: true,
+    });
+    final dirtyStore = _RecordingDirtyStore();
+    final bridge = _FakeDiscordBridge(sharedLog: dirtyStore.events);
+    final player = _FakePlayerController(
+      PlayerQueueState(
+        queue: [_song('1', 'Track One'), _song('2', 'Track Two')],
+        currentIndex: 0,
+        status: PlayerPlaybackStatus.playing,
+        durationMs: 200_000,
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          discordPresenceAvailableProvider.overrideWithValue(true),
+          discordPresenceAppIdProvider.overrideWithValue('1521756469433991299'),
+          discordPresenceBridgeProvider.overrideWithValue(bridge),
+          discordPresenceDirtyStoreProvider.overrideWithValue(dirtyStore),
+          playerControllerProvider.overrideWith(() => player),
+        ],
+        child: MaterialApp(
+          home: DiscordPresenceHost(
+            debounceDuration: const Duration(milliseconds: 50),
+            nowEpochMs: () => 1_700_000_100_000,
+            child: const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(bridge.published.single.details, 'Track One');
+
+    // No frames are drawn from here on, as when another app is in front.
+    addTearDown(
+      () => tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      ),
+    );
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(tester.binding.framesEnabled, isFalse);
+
+    player.setTestState(player.state.copyWith(currentIndex: 1));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(bridge.published.last.details, 'Track Two');
+
+    player.setTestState(
+      player.state.copyWith(status: PlayerPlaybackStatus.paused),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(bridge.clearCalls, 1);
+    expect(dirtyStore.value, isFalse);
+
+    player.setTestState(
+      player.state.copyWith(status: PlayerPlaybackStatus.playing),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(bridge.published, hasLength(3));
+  });
+
   testWidgets('republishes when the track reverts during an update (A4)', (
     tester,
   ) async {

@@ -54,7 +54,31 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
     WidgetsBinding.instance.addObserver(this);
     _positionNotifier = ref.read(playerPositionNotifierProvider);
     _positionNotifier.addListener(_onPositionTick);
+    _listenToPlayback();
     unawaited(_loadInitialDirty());
+  }
+
+  /// Listens directly instead of watching in [build]: no frames are drawn while
+  /// another app is in front, so a rebuild would miss background changes.
+  void _listenToPlayback() {
+    ref.listenManual(discordPresenceAvailableProvider, (_, _) => _reconcile());
+    ref.listenManual(discordPresenceSettingProvider, (_, _) => _reconcile());
+    ref.listenManual(playbackOwnerProvider, (_, _) => _reconcile());
+    ref.listenManual(
+      playerControllerProvider.select(
+        (s) => (
+          status: s.status,
+          canonicalVideoId: s.canonicalCurrentTrack?.videoId,
+          canonicalTitle: s.canonicalCurrentTrack?.title,
+          canonicalArtist: s.canonicalCurrentTrack?.artist,
+          canonicalAlbum: s.canonicalCurrentTrack?.album,
+          canonicalArtworkUrl: s.canonicalCurrentTrack?.artworkUrl,
+          durationMs: s.durationMs,
+          isUsingVideoBackend: s.isUsingVideoBackend,
+        ),
+      ),
+      (_, _) => _reconcile(),
+    );
   }
 
   Future<void> _loadInitialDirty() async {
@@ -222,25 +246,5 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
   }
 
   @override
-  Widget build(BuildContext context) {
-    ref.watch(discordPresenceAvailableProvider);
-    ref.watch(discordPresenceSettingProvider);
-    ref.watch(playbackOwnerProvider);
-    ref.watch(
-      playerControllerProvider.select(
-        (s) => (
-          status: s.status,
-          canonicalVideoId: s.canonicalCurrentTrack?.videoId,
-          canonicalTitle: s.canonicalCurrentTrack?.title,
-          canonicalArtist: s.canonicalCurrentTrack?.artist,
-          canonicalAlbum: s.canonicalCurrentTrack?.album,
-          canonicalArtworkUrl: s.canonicalCurrentTrack?.artworkUrl,
-          durationMs: s.durationMs,
-          isUsingVideoBackend: s.isUsingVideoBackend,
-        ),
-      ),
-    );
-    _reconcile();
-    return widget.child;
-  }
+  Widget build(BuildContext context) => widget.child;
 }
