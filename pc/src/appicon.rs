@@ -713,7 +713,7 @@ mod shortcuts {
 
 /// Linux: GNOME and KDE show the icon of the app's .desktop file, not the window's
 /// (a Wayland window has none), so the chosen icon goes there (#146): into the user's
-/// own ytm-rs.desktop, install.sh's, or else a copy of the system's (the .deb's, the
+/// own kotone.desktop, install.sh's, or else a copy of the system's (the .deb's, the
 /// .rpm's, the Arch package's) that goes again for Classic. Only an entry that launches
 /// this exe.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -722,11 +722,13 @@ mod desktop {
 
     use super::Variant;
 
-    const FILE: &str = "ytm-rs.desktop";
-    /// The icon the entry comes with: the theme's ytm-rs, the classic one.
-    const CLASSIC_ICON: &str = "ytm-rs";
+    const FILE: &str = "kotone.desktop";
+    /// The icon the entry comes with: the theme's kotone, the classic one.
+    const CLASSIC_ICON: &str = "kotone";
     /// Marks a copy of the system's entry as ours, so Classic removes it again.
-    const COPY: &str = "X-ytm-rs-Icon-Copy=true";
+    const COPY: &str = "X-Kotone-Icon-Copy=true";
+    /// Legacy copy marker from before the Linux package rename.
+    const LEGACY_COPY: &str = "X-ytm-rs-Icon-Copy=true";
 
     /// How many entries were changed (0 or 1).
     pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
@@ -741,7 +743,7 @@ mod desktop {
         let apps = data_home.join("applications");
         let changed = sync_at(icon.as_deref(), &apps, &system, &std::env::current_exe()?)?;
         if changed {
-            // GLib finds the `ytm-rs://` handler in the MIME cache of the entry's own
+            // GLib finds the `kotone://` handler in the MIME cache of the entry's own
             // folder, and a copy here hides the system's entry along with its cache line.
             let _ = std::process::Command::new("update-desktop-database").arg("-q").arg(&apps).status();
         }
@@ -795,7 +797,7 @@ mod desktop {
     }
 
     fn is_copy(desktop: &str) -> bool {
-        main_group(desktop).any(|l| l.trim() == COPY)
+        main_group(desktop).any(|l| matches!(l.trim(), COPY | LEGACY_COPY))
     }
 
     /// The lines of the [Desktop Entry] group (the others are its actions).
@@ -845,7 +847,7 @@ mod desktop {
                 if in_main && !has_icon {
                     place(&mut out);
                 }
-            } else if in_main && t == COPY {
+            } else if in_main && matches!(t, COPY | LEGACY_COPY) {
                 // Placed again with the icon, if at all.
             } else if in_main && key_is(line, "Icon") {
                 place(&mut out);
@@ -862,7 +864,7 @@ mod desktop {
     mod tests {
         use super::*;
 
-        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
+        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Kotone\nExec=EXE\nIcon=kotone\nStartupWMClass=kotone\nMimeType=x-scheme-handler/kotone;\n\n[Desktop Action x]\nIcon=other\n";
 
         fn scratch(name: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("ytm-desktop-{name}-{}", std::process::id()));
@@ -883,9 +885,9 @@ mod desktop {
         fn only_the_main_groups_icon_changes() {
             let f = with_icon(ENTRY, "/d/icons/wave.png", true);
             assert_eq!(icon_line(&f), "Icon=/d/icons/wave.png");
-            assert!(is_copy(&f) && f.ends_with("[Desktop Action x]\nIcon=other\n"));
+            assert!(is_copy(&f) && f.contains(COPY) && f.ends_with("[Desktop Action x]\nIcon=other\n"));
             // Back again: as it was.
-            assert_eq!(with_icon(&f, "ytm-rs", false), ENTRY);
+            assert_eq!(with_icon(&f, "kotone", false), ENTRY);
             assert_eq!(icon_line(&with_icon("[Desktop Entry]\nName=x\n", "a.png", false)), "Icon=a.png");
         }
 
@@ -894,16 +896,20 @@ mod desktop {
             let dir = scratch("own");
             let (user, exe) = (dir.join("user"), std::env::current_exe().unwrap());
             std::fs::create_dir_all(&user).unwrap();
-            std::fs::write(user.join(FILE), entry(&exe)).unwrap();
+            let kotone = user.join("kotone.desktop");
+            let legacy = user.join("ytm-rs.desktop");
+            std::fs::write(&kotone, entry(&exe)).unwrap();
+            std::fs::write(&legacy, entry(&exe)).unwrap();
             let icon = dir.join("wave.png");
             assert!(sync_at(Some(&icon), &user, &[], &exe).unwrap());
-            let f = std::fs::read_to_string(user.join(FILE)).unwrap();
+            let f = std::fs::read_to_string(&kotone).unwrap();
             assert_eq!(icon_line(&f), format!("Icon={}", icon.display()));
             assert!(!is_copy(&f));
+            assert_eq!(std::fs::read_to_string(&legacy).unwrap(), entry(&exe));
             assert!(!sync_at(Some(&icon), &user, &[], &exe).unwrap());
             // Classic puts the theme's icon back, and the entry stays.
             assert!(sync_at(None, &user, &[], &exe).unwrap());
-            assert_eq!(std::fs::read_to_string(user.join(FILE)).unwrap(), entry(&exe));
+            assert_eq!(std::fs::read_to_string(&kotone).unwrap(), entry(&exe));
             std::fs::remove_dir_all(&dir).unwrap();
         }
 
@@ -912,16 +918,42 @@ mod desktop {
             let dir = scratch("copy");
             let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
             std::fs::create_dir_all(&system).unwrap();
-            std::fs::write(system.join(FILE), entry(&exe)).unwrap();
+            std::fs::write(system.join("kotone.desktop"), entry(&exe)).unwrap();
             let icon = dir.join("vinyl.png");
             let dirs = [dir.join("none"), system.clone()];
             assert!(sync_at(Some(&icon), &user, &dirs, &exe).unwrap());
-            let f = std::fs::read_to_string(user.join(FILE)).unwrap();
-            assert!(is_copy(&f) && icon_line(&f) == format!("Icon={}", icon.display()));
+            let f = std::fs::read_to_string(user.join("kotone.desktop")).unwrap();
+            assert!(is_copy(&f) && f.contains(COPY) && icon_line(&f) == format!("Icon={}", icon.display()));
             assert!(!sync_at(Some(&icon), &user, &dirs, &exe).unwrap());
             assert!(sync_at(None, &user, &dirs, &exe).unwrap());
-            assert!(!user.join(FILE).exists());
+            assert!(!user.join("kotone.desktop").exists());
             assert!(!sync_at(None, &user, &dirs, &exe).unwrap());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn legacy_copy_marker_is_replaced_and_removed_for_classic() {
+            let dir = scratch("legacy-copy");
+            let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
+            for d in [&user, &system] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let sys_entry = entry(&exe);
+            std::fs::write(system.join("kotone.desktop"), &sys_entry).unwrap();
+            let legacy_copy = sys_entry.replace("Icon=kotone\n", &format!("Icon=/old.png\n{LEGACY_COPY}\n"));
+            assert!(is_copy(&legacy_copy));
+            std::fs::write(user.join("kotone.desktop"), &legacy_copy).unwrap();
+
+            let icon = dir.join("sunset.png");
+            assert!(sync_at(Some(&icon), &user, std::slice::from_ref(&system), &exe).unwrap());
+            let updated = std::fs::read_to_string(user.join("kotone.desktop")).unwrap();
+            assert!(updated.contains(COPY) && !updated.contains(LEGACY_COPY));
+            assert_eq!(icon_line(&updated), format!("Icon={}", icon.display()));
+
+            // Legacy copy is also removed directly when switching back to Classic.
+            std::fs::write(user.join("kotone.desktop"), &legacy_copy).unwrap();
+            assert!(sync_at(None, &user, std::slice::from_ref(&system), &exe).unwrap());
+            assert!(!user.join("kotone.desktop").exists());
             std::fs::remove_dir_all(&dir).unwrap();
         }
 
@@ -929,20 +961,20 @@ mod desktop {
         fn another_copy_of_the_apps_entry_is_left_alone() {
             let dir = scratch("other");
             let (user, system, exe) = (dir.join("user"), dir.join("system"), std::env::current_exe().unwrap());
-            let other = dir.join("ytm-rs");
+            let other = dir.join("kotone");
             std::fs::write(&other, b"not this exe").unwrap();
             for d in [&user, &system] {
                 std::fs::create_dir_all(d).unwrap();
             }
-            std::fs::write(system.join(FILE), entry(&other)).unwrap();
+            std::fs::write(system.join("kotone.desktop"), entry(&other)).unwrap();
             let icon = dir.join("wave.png");
             // No entry of its own made for a package that runs another copy...
             assert!(!sync_at(Some(&icon), &user, std::slice::from_ref(&system), &exe).unwrap());
-            assert!(!user.join(FILE).exists());
+            assert!(!user.join("kotone.desktop").exists());
             // ...and neither another copy's entry nor its icon copy touched.
-            std::fs::write(user.join(FILE), with_icon(&entry(&other), "/x.png", true)).unwrap();
+            std::fs::write(user.join("kotone.desktop"), with_icon(&entry(&other), "/x.png", true)).unwrap();
             assert!(!sync_at(None, &user, std::slice::from_ref(&system), &exe).unwrap());
-            assert!(user.join(FILE).exists());
+            assert!(user.join("kotone.desktop").exists());
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
