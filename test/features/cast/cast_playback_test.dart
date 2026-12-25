@@ -526,7 +526,7 @@ void main() {
       expect(t.target, PlaybackTarget.cast);
       expect(t.state.currentTrack?.videoId, 'c');
       expect(t.state.isPlaying, isTrue);
-      expect(t.state.positionMs, closeTo(30000, 1500));
+      expect(t.player.currentPlaybackPositionMs, closeTo(30000, 1500));
       expect(t.tv.sent('load').length, 1);
     });
 
@@ -542,7 +542,7 @@ void main() {
       t.tv.setLink(CastLinkState.connected);
       await t.wait();
       expect(t.state.currentTrack?.videoId, 'a');
-      expect(t.state.positionMs, closeTo(50000, 1500));
+      expect(t.player.currentPlaybackPositionMs, closeTo(50000, 1500));
       expect(t.api.history, recorded);
     });
 

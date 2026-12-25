@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// アルバムアート事前ブラー加工テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 /// 256×256 テクスチャと手動バイリニア補間シェーダーで描画する。
 /// 動きが遅い背景のため更新は約 30Hz に間引き（[frameInterval]）、
 /// 一時停止中・省電力時はタイマー自体を止めてフレーム描画を発生させない。
+/// [externalTickMs] が渡された場合は独自タイマーを作らず、呼び出し側の単一クロックへ同期する。
 class AmbientBackgroundWidget extends StatefulWidget {
   const AmbientBackgroundWidget({
     super.key,
@@ -16,6 +18,7 @@ class AmbientBackgroundWidget extends StatefulWidget {
     this.artworkProvider,
     this.lowPowerMode = false,
     this.paused = false,
+    this.externalTickMs,
   });
 
   /// アンビエント更新間隔。60/120Hz の表示でも約 30Hz までに抑える。
@@ -25,6 +28,12 @@ class AmbientBackgroundWidget extends StatefulWidget {
   final ImageProvider? artworkProvider;
   final bool lowPowerMode;
   final bool paused;
+
+  /// 外部の単一フレームクロック（単調増加する経過 ms）。
+  ///
+  /// 非 null のときは内部 [Timer] を生成せず、この通知から [frameInterval] 相当の
+  /// 間隔で背景を進める。
+  final ValueListenable<int>? externalTickMs;
 
   @override
   State<AmbientBackgroundWidget> createState() =>
@@ -44,6 +53,8 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   int _artworkLoadGeneration = 0;
 
   Timer? _timer;
+  ValueListenable<int>? _subscribedExternalTick;
+  int? _lastExternalTickMs;
 
   /// アプリが前面にあるか。Timer は Ticker と違いバックグラウンドでも
   /// 発火し続けるため、前面でない間は止めて発熱対策を損なわない。
@@ -218,7 +229,50 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _syncTimer();
   }
 
+  void _unsubscribeExternalTick() {
+    _subscribedExternalTick?.removeListener(_onExternalTick);
+    _subscribedExternalTick = null;
+    _lastExternalTickMs = null;
+  }
+
+  void _onExternalTick() {
+    if (_disposed || !_shouldAnimate) return;
+    final tick = _subscribedExternalTick;
+    if (tick == null) return;
+    final nowMs = tick.value;
+    final prev = _lastExternalTickMs;
+    if (prev == null) {
+      _lastExternalTickMs = nowMs;
+      _advance(AmbientBackgroundWidget.frameInterval);
+      return;
+    }
+    final deltaMs = nowMs - prev;
+    if (deltaMs < AmbientBackgroundWidget.frameInterval.inMilliseconds - 2) {
+      return;
+    }
+    _lastExternalTickMs = nowMs;
+    _advance(Duration(milliseconds: deltaMs.clamp(1, 100)));
+  }
+
   void _syncTimer() {
+    final externalTick = widget.externalTickMs;
+    if (externalTick != null) {
+      _timer?.cancel();
+      _timer = null;
+      if (_shouldAnimate) {
+        if (!identical(_subscribedExternalTick, externalTick)) {
+          _unsubscribeExternalTick();
+          _subscribedExternalTick = externalTick;
+          _lastExternalTickMs = null;
+          externalTick.addListener(_onExternalTick);
+        }
+      } else {
+        _unsubscribeExternalTick();
+      }
+      return;
+    }
+
+    _unsubscribeExternalTick();
     if (_shouldAnimate) {
       _timer ??= Timer.periodic(
         AmbientBackgroundWidget.frameInterval,
@@ -265,7 +319,8 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     }
 
     if (oldWidget.lowPowerMode != widget.lowPowerMode ||
-        oldWidget.paused != widget.paused) {
+        oldWidget.paused != widget.paused ||
+        oldWidget.externalTickMs != widget.externalTickMs) {
       if (widget.lowPowerMode) {
         _paletteLerp = 1.0;
         _currentPalette = _targetPalette;
@@ -281,6 +336,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _disposed = true;
     _artworkLoadGeneration++;
     _timer?.cancel();
+    _unsubscribeExternalTick();
     _clearArtworkStream();
     _dummyTexture?.dispose();
     _artworkTexture?.dispose();

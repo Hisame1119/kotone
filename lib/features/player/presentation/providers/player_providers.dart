@@ -32,12 +32,12 @@ final videoBackendProvider = Provider<VideoPlaybackBackend>((ref) {
 
 /// 再生位置の更新間隔ポリシー（用途別間引き）。
 ///
-/// 歌詞の単語同期が見えているときだけ高頻度（約 60Hz）にし、
-/// 全画面プレイヤーのシークバー等は約 30Hz、ミニプレイヤーの
-/// 進捗バーだけのときは 4Hz に落とす。省電力時は歌詞でも約 30Hz。
+/// 歌詞の単語同期が見えているときだけ高頻度（約 60Hz、省電力時は約 30Hz）にし、
+/// 歌詞が隠れている全画面プレイヤー（シークバーのみ）やミニプレイヤーは 4Hz に落とす。
 abstract final class PositionSyncPolicy {
   static const Duration lyricsInterval = Duration(milliseconds: 16);
-  static const Duration playerInterval = Duration(milliseconds: 33);
+  static const Duration lyricsLowPowerInterval = Duration(milliseconds: 33);
+  static const Duration playerInterval = Duration(milliseconds: 250);
   static const Duration miniInterval = Duration(milliseconds: 250);
 
   static Duration intervalFor({
@@ -46,7 +46,7 @@ abstract final class PositionSyncPolicy {
     required bool lowPowerMode,
   }) {
     if (lyricsVisible) {
-      return lowPowerMode ? playerInterval : lyricsInterval;
+      return lowPowerMode ? lyricsLowPowerInterval : lyricsInterval;
     }
     if (fullPlayerVisible) return playerInterval;
     return miniInterval;
@@ -58,6 +58,8 @@ abstract final class PositionSyncPolicy {
 /// バックエンドの位置ストリームと全画面プレイヤーの同期タイマーの
 /// 両方が [update] を呼ぶが、[minInterval] より短い間隔の書き込みは
 /// 捨てるため、二重書き込みで再描画が増えることはない。
+/// 外部クロック所有者（全画面プレイヤーの単一タイマー等）が有効な間は、
+/// バックエンド位置ストリームの通常進行を抑制して位相ずれフレームを防ぐ。
 /// シーク・曲切替など即時反映が要る場面は [setImmediate] を使う。
 class PlayerPositionNotifier extends ValueNotifier<int> {
   PlayerPositionNotifier({int Function()? nowMs})
@@ -72,15 +74,59 @@ class PlayerPositionNotifier extends ValueNotifier<int> {
   /// 現在の最小書き込み間隔。表示側の用途に応じて切り替える。
   Duration minInterval = PositionSyncPolicy.miniInterval;
 
+  Object? _externalClockOwner;
   int? _lastWriteMs;
 
+  /// 外部クロック所有者が現在有効か。
+  bool get hasExternalClock => _externalClockOwner != null;
+
+  /// 指定トークンが現在の外部クロック所有者か。
+  bool isExternalClockOwnedBy(Object owner) =>
+      identical(_externalClockOwner, owner);
+
+  /// 外部クロック所有権を取得または更新する。
+  ///
+  /// 所有者が空または同一トークンのときのみ [minInterval] を更新して `true` を返す。
+  /// 別の所有者が保持中なら設定を上書きせず `false` を返す。
+  bool claimExternalClock(Object owner, {required Duration minInterval}) {
+    if (_externalClockOwner != null && !identical(_externalClockOwner, owner)) {
+      return false;
+    }
+    _externalClockOwner = owner;
+    this.minInterval = minInterval;
+    return true;
+  }
+
+  /// 自身が保持している外部クロック所有権を解放し、最小間隔を既定値へ戻す。
+  void releaseExternalClock(Object owner) {
+    if (!identical(_externalClockOwner, owner)) return;
+    _externalClockOwner = null;
+    minInterval = PositionSyncPolicy.miniInterval;
+  }
+
+  /// 外部クロック所有者からの同期 tick による位置更新。
+  ///
+  /// 所有者自身は既に用途別周期で間引いて呼ぶため、タイマーの 1ms 揺らぎで
+  /// 更新を取りこぼさないよう [minInterval] による二重間引きを行わない。
+  bool updateFromExternalClock(Object owner, int positionMs) {
+    if (!identical(_externalClockOwner, owner) || positionMs == value) {
+      return false;
+    }
+    _lastWriteMs = _nowMs();
+    value = positionMs;
+    return true;
+  }
+
   /// 間引き付きで位置を更新する。実際に書き込んだら true。
-  bool update(int positionMs) {
+  bool update(int positionMs, {bool fromBackendStream = false}) {
     if (positionMs == value) return false;
+    // 大きく戻る・飛ぶ（シーク・曲切替）は間引き・外部クロック抑制の対象にしない。
+    final jumped = (positionMs - value).abs() >= 1000;
+    if (fromBackendStream && _externalClockOwner != null && !jumped) {
+      return false;
+    }
     final now = _nowMs();
     final last = _lastWriteMs;
-    // 大きく戻る・飛ぶ（シーク・曲切替）は間引き対象にしない。
-    final jumped = (positionMs - value).abs() >= 1000;
     if (!jumped && last != null && now - last < minInterval.inMilliseconds) {
       return false;
     }

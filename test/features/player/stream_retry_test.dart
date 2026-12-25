@@ -826,10 +826,13 @@ void main() {
       await t.run(s * 2);
       expect(t.engine.loads, 2);
       expect(t.state.isPlaying, isTrue);
-      expect(t.state.positionMs, inInclusiveRange(69345, 71500));
+      expect(
+        t.player.currentPlaybackPositionMs,
+        inInclusiveRange(69345, 71500),
+      );
       await t.run(s * 20);
       expect(t.engine.loads, 2);
-      expect(t.state.positionMs, greaterThan(85000));
+      expect(t.player.currentPlaybackPositionMs, greaterThan(85000));
       expect(t.api.calls.map((c) => c.premium), everyElement(isTrue));
       expect(t.sawError, isFalse);
     });
@@ -842,7 +845,7 @@ void main() {
       expect(t.engine.loads, 1);
       await t.run(s * 10);
       expect(t.engine.loads, 2);
-      expect(t.state.positionMs, greaterThan(75000));
+      expect(t.player.currentPlaybackPositionMs, greaterThan(75000));
       expect(t.state.isPlaying, isTrue);
     });
 
@@ -853,7 +856,10 @@ void main() {
       await t.run(s);
       expect(t.engine.loads, 2);
       expect(t.state.isPlaying, isTrue);
-      expect(t.state.positionMs, inInclusiveRange(120000, 121000));
+      expect(
+        t.player.currentPlaybackPositionMs,
+        inInclusiveRange(120000, 121000),
+      );
     });
 
     _retryTest('gives up with an error instead of playing silence', (t) async {
@@ -867,18 +873,18 @@ void main() {
       expect(t.engine.status, PlayerPlaybackStatus.paused);
       expect(t.api.calls.map((c) => c.premium), everyElement(isTrue));
       final loads = t.engine.loads;
-      final position = t.state.positionMs;
+      final position = t.player.currentPlaybackPositionMs;
       t.engine.simulatePosition(100000);
       await t.run(s * 5);
       expect(t.engine.loads, loads);
-      expect(t.state.positionMs, position);
+      expect(t.player.currentPlaybackPositionMs, position);
 
       // The next play tries again.
       t.engine.rawFor = (_) => complete;
       unawaited(t.player.togglePlayPause());
       await t.run(s * 5);
       expect(t.state.isPlaying, isTrue);
-      expect(t.state.positionMs, greaterThan(position));
+      expect(t.player.currentPlaybackPositionMs, greaterThan(position));
     });
 
     _retryTest('changing the track while recovering plays the new one', (
@@ -926,7 +932,7 @@ void main() {
       await t.engine.play();
       await t.run(s * 20);
       expect(t.engine.loads, loads);
-      expect(t.state.positionMs, greaterThan(75000));
+      expect(t.player.currentPlaybackPositionMs, greaterThan(75000));
     });
   });
 }
