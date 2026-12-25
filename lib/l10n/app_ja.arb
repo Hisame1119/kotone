@@ -3564,5 +3564,17 @@
   "privacyDiscordIosBody": "設定の「連携」で PC 版 Kotone とペアリングしてオンにした場合のみ、再生中の曲名・アーティスト・アルバム・ジャケット画像の URL・再生位置を端末間で暗号化し、リレーサーバー経由で PC 版 Kotone へ送信して Discord に表示します。リレーサーバーは暗号文をメモリ上に最大90秒間だけ保持し、曲の内容は復号できません。既定はオフで、オフまたは未ペアリングの間は何も送信しません。Discord アカウントの連携は行いません。",
   "@privacyDiscordIosBody": {
     "description": "Privacy page (iOS): explains that when paired with PC Kotone and enabled, song metadata and progress are end-to-end encrypted through the relay (in-memory up to 90 seconds, unreadable by relay) and shown on Discord, default off, no Discord account linking"
+  },
+  "stationDescriptionTitle": "概要",
+  "@stationDescriptionTitle": {
+    "description": "Station screen: header title (noun) of the stream description panel shown beneath the 16:9 video after closing live chat"
+  },
+  "stationDescriptionEmpty": "この配信には概要がありません",
+  "@stationDescriptionEmpty": {
+    "description": "Station screen: fallback text when the current live stream has no description"
+  },
+  "stationOpenLiveChat": "ライブチャットを開く",
+  "@stationOpenLiveChat": {
+    "description": "Station screen: button label (verb phrase) in the stream description panel to reopen the live chat sheet"
   }
 }

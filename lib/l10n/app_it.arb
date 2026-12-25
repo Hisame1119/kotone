@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Codice di abbinamento",
   "iosDiscordPairSubmitButton": "Abbina",
   "iosDiscordPairSuccess": "Abbinato a Kotone per PC",
-  "privacyDiscordIosBody": "Solo quando è abbinato a Kotone per PC e attivato in Impostazioni > Connessioni: titolo del brano, artista, album, URL della copertina e avanzamento della riproduzione vengono crittografati end-to-end e inviati tramite il server di inoltro Kotone a Kotone per PC per la visualizzazione su Discord. Il server di inoltro conserva il testo cifrato solo in memoria per al massimo 90 secondi e non può decifrare i dati. La funzione è disattivata per impostazione predefinita e non invia nulla finché resta spenta o non abbinata. Non viene effettuato alcun collegamento dell’account Discord."
+  "privacyDiscordIosBody": "Solo quando è abbinato a Kotone per PC e attivato in Impostazioni > Connessioni: titolo del brano, artista, album, URL della copertina e avanzamento della riproduzione vengono crittografati end-to-end e inviati tramite il server di inoltro Kotone a Kotone per PC per la visualizzazione su Discord. Il server di inoltro conserva il testo cifrato solo in memoria per al massimo 90 secondi e non può decifrare i dati. La funzione è disattivata per impostazione predefinita e non invia nulla finché resta spenta o non abbinata. Non viene effettuato alcun collegamento dell’account Discord.",
+  "stationDescriptionTitle": "Descrizione",
+  "stationDescriptionEmpty": "Nessuna descrizione disponibile per questo streaming",
+  "stationOpenLiveChat": "Apri chat dal vivo"
 }

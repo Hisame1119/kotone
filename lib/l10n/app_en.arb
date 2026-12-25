@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Pairing code",
   "iosDiscordPairSubmitButton": "Pair",
   "iosDiscordPairSuccess": "Paired with PC Kotone",
-  "privacyDiscordIosBody": "Only when paired with PC Kotone and enabled in Settings > Connections: the song title, artist, album, artwork URL, and playback progress are end-to-end encrypted and sent through the Kotone relay server to PC Kotone to display on Discord. The relay keeps ciphertext in memory for up to 90 seconds and cannot decrypt your playback data. This feature is off by default, and nothing is sent while it is off or unpaired. No Discord account linking is performed."
+  "privacyDiscordIosBody": "Only when paired with PC Kotone and enabled in Settings > Connections: the song title, artist, album, artwork URL, and playback progress are end-to-end encrypted and sent through the Kotone relay server to PC Kotone to display on Discord. The relay keeps ciphertext in memory for up to 90 seconds and cannot decrypt your playback data. This feature is off by default, and nothing is sent while it is off or unpaired. No Discord account linking is performed.",
+  "stationDescriptionTitle": "Description",
+  "stationDescriptionEmpty": "No description available for this stream",
+  "stationOpenLiveChat": "Open live chat"
 }

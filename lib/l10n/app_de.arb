@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "Kopplungscode",
   "iosDiscordPairSubmitButton": "Koppeln",
   "iosDiscordPairSuccess": "Mit Kotone für PC gekoppelt",
-  "privacyDiscordIosBody": "Nur wenn mit Kotone für PC gekoppelt und unter Einstellungen > Verbindungen aktiviert: Songtitel, Künstler, Album, Cover-URL und Wiedergabefortschritt werden Ende-zu-Ende-verschlüsselt über den Kotone-Relay-Server an Kotone für PC gesendet und auf Discord angezeigt. Das Relay hält verschlüsselte Daten höchstens 90 Sekunden im Arbeitsspeicher und kann sie nicht entschlüsseln. Diese Funktion ist standardmäßig deaktiviert und sendet im ausgeschalteten oder ungekoppelten Zustand nichts. Eine Kontoverknüpfung mit Discord findet nicht statt."
+  "privacyDiscordIosBody": "Nur wenn mit Kotone für PC gekoppelt und unter Einstellungen > Verbindungen aktiviert: Songtitel, Künstler, Album, Cover-URL und Wiedergabefortschritt werden Ende-zu-Ende-verschlüsselt über den Kotone-Relay-Server an Kotone für PC gesendet und auf Discord angezeigt. Das Relay hält verschlüsselte Daten höchstens 90 Sekunden im Arbeitsspeicher und kann sie nicht entschlüsseln. Diese Funktion ist standardmäßig deaktiviert und sendet im ausgeschalteten oder ungekoppelten Zustand nichts. Eine Kontoverknüpfung mit Discord findet nicht statt.",
+  "stationDescriptionTitle": "Beschreibung",
+  "stationDescriptionEmpty": "Für diesen Stream ist keine Beschreibung verfügbar",
+  "stationOpenLiveChat": "Livechat öffnen"
 }

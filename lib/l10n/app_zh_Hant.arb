@@ -905,5 +905,8 @@
   "iosDiscordPairCodeLabel": "配對碼",
   "iosDiscordPairSubmitButton": "配對",
   "iosDiscordPairSuccess": "已與 PC 版 Kotone 配對",
-  "privacyDiscordIosBody": "僅當你在「設定 > 連結」中與 PC 版 Kotone 配對並開啟時，目前播放的歌曲名稱、藝人、專輯、封面圖片 URL 與播放進度才會經過端對端加密，透過 Kotone 中繼伺服器傳送至 PC 版 Kotone 並於 Discord 顯示。中繼伺服器僅在記憶體中保留密文最多 90 秒，無法解密播放內容。此功能預設為關閉，關閉或未配對期間不會傳送任何內容，也不會進行 Discord 帳號連結。"
+  "privacyDiscordIosBody": "僅當你在「設定 > 連結」中與 PC 版 Kotone 配對並開啟時，目前播放的歌曲名稱、藝人、專輯、封面圖片 URL 與播放進度才會經過端對端加密，透過 Kotone 中繼伺服器傳送至 PC 版 Kotone 並於 Discord 顯示。中繼伺服器僅在記憶體中保留密文最多 90 秒，無法解密播放內容。此功能預設為關閉，關閉或未配對期間不會傳送任何內容，也不會進行 Discord 帳號連結。",
+  "stationDescriptionTitle": "說明",
+  "stationDescriptionEmpty": "此直播沒有說明",
+  "stationOpenLiveChat": "開啟即時聊天室"
 }
