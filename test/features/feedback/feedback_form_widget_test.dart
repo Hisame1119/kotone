@@ -11,6 +11,8 @@ import 'package:ytm_lyrics_ios/features/feedback/presentation/feedback_form_page
 import 'package:ytm_lyrics_ios/features/feedback/presentation/providers/feedback_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
+import 'package:ytm_lyrics_ios/features/update/domain/update_models.dart';
+import 'package:ytm_lyrics_ios/features/update/presentation/providers/update_providers.dart';
 
 class _FakePoster {
   _FakePoster(this.statusCode);
@@ -30,11 +32,19 @@ class _FakePoster {
   }
 }
 
-Widget _harness(_FakePoster poster, {Widget? child, String? osVersion}) {
+Widget _harness(
+  _FakePoster poster, {
+  Widget? child,
+  String? osVersion,
+  BuildChannel installedChannel = BuildChannel.unknown,
+}) {
   return ProviderScope(
     overrides: [
       feedbackClientProvider.overrideWith(
         (ref) => FeedbackClient(dio: Dio(), poster: poster.call),
+      ),
+      installedBuildChannelProvider.overrideWith(
+        (ref) async => installedChannel,
       ),
       feedbackEnvironmentProvider.overrideWith(
         (ref) async => FeedbackEnvironment(
@@ -105,6 +115,64 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('GitHubで報告'), findsOneWidget);
+  });
+
+  testWidgets('早期版ビルドではフラグ無効でもフォーム入口を出す', (tester) async {
+    await tester.pumpWidget(
+      _harness(
+        _FakePoster(201),
+        child: const FeedbackSettingsPage(),
+        installedChannel: BuildChannel.early,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('settings_feedback_form_tile')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('settings_feedback_report_tile')),
+      findsOneWidget,
+    );
+  });
+
+  for (final channel in [BuildChannel.stable, BuildChannel.unknown]) {
+    testWidgets('早期版でないビルドではフォーム入口を出さない ($channel)', (tester) async {
+      await tester.pumpWidget(
+        _harness(
+          _FakePoster(201),
+          child: const FeedbackSettingsPage(),
+          installedChannel: channel,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings_feedback_form_tile')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('settings_feedback_report_tile')),
+        findsOneWidget,
+      );
+    });
+  }
+
+  testWidgets('早期版でも検証用トークン欄は出さない', (tester) async {
+    await tester.pumpWidget(
+      _harness(
+        _FakePoster(201),
+        child: const AboutSettingsPage(),
+        installedChannel: BuildChannel.early,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(
+        const Key('feedback_verification_token_field'),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('本文未入力では送信せず必須エラーを出す', (tester) async {
