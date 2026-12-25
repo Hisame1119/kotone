@@ -509,8 +509,26 @@ class NativeVideoBackend implements VideoPlaybackBackend {
               : PlayerPlaybackStatus.paused);
     if (nextStatus != _lastEmittedStatus ||
         nextDurationMs != _lastEmittedDurationMs) {
+      if (nextStatus != _lastEmittedStatus) {
+        DeviceLog.write(
+          'video-backend',
+          'status=${nextStatus.name} live=$_isLive '
+              'playing=${value.isPlaying} buffering=${value.isBuffering}',
+        );
+      }
       _emitState(nextStatus, nextDurationMs);
     }
+  }
+
+  /// Exposes [_onControllerTick] to unit tests so status-transition logging
+  /// can be verified without platform channels.
+  @visibleForTesting
+  void handleControllerValueForTest(
+    VideoPlayerValue value, {
+    bool isLive = false,
+  }) {
+    _isLive = isLive;
+    _onControllerTick(value);
   }
 
   void _updateClock(VideoPlayerValue value) {

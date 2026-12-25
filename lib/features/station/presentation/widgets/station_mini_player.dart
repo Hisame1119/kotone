@@ -9,8 +9,10 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_models.dart';
@@ -31,6 +33,10 @@ class StationMiniPlayer extends ConsumerWidget {
     if (track == null) return const SizedBox.shrink();
     final controller = ref.read(stationControllerProvider.notifier);
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final ownsPlayback =
+        ref.watch(playbackOwnerProvider) == PlaybackOwner.station;
+    final showVideoThumbnail =
+        ownsPlayback && state.isUsingVideoBackend && !lowPowerMode;
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     final isLoading = state.status == StationPlaybackStatus.loading;
@@ -57,10 +63,19 @@ class StationMiniPlayer extends ConsumerWidget {
             ),
             child: Row(
               children: [
-                YtmArtwork(
-                  artworkUrl: track.artworkUrl,
-                  size: PlayerArtworkLayout.miniArtworkSize,
-                  borderRadius: BorderRadius.circular(10),
+                SizedBox.square(
+                  dimension: PlayerArtworkLayout.miniArtworkSize,
+                  child: VideoThumbnail(
+                    key: const Key('station_mini_player_video'),
+                    active: showVideoThumbnail,
+                    enabled: showVideoThumbnail,
+                    borderRadius: BorderRadius.circular(10),
+                    fallback: YtmArtwork(
+                      artworkUrl: track.artworkUrl,
+                      size: PlayerArtworkLayout.miniArtworkSize,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:video_player/video_player.dart';
+import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
@@ -14,16 +19,21 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_live_chat_models.dart';
+import 'package:ytm_lyrics_ios/features/station/domain/station_models.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_live_chat_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/screens/station_screen.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_mini_player.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_chat_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
@@ -31,6 +41,8 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 const _songA = YtmTrack(
@@ -247,6 +259,18 @@ class _FakeStationLiveApi
     String browseId, {
     CancelToken? cancelToken,
   }) async => const [];
+
+  @override
+  Stream<YtmCollectionPage> watchBrowseCollection(
+    String browseId, {
+    String? params,
+    CancelToken? cancelToken,
+  }) async* {
+    yield const YtmCollectionPage(
+      header: YtmCollectionHeader(title: 'Test Album'),
+      items: [_songA],
+    );
+  }
 
   @override
   Future<YtmOfficialLyricsData?> fetchOfficialLyrics(
@@ -1434,6 +1458,359 @@ void main() {
       }
       expect(stVideo.preferredMaxHeight, isNull);
       expect(stVideo.setPreferredMaxHeightCallCount, callsBefore);
+    });
+  });
+
+  group('Issue #225: StationMiniPlayer live video surface continuity', () {
+    final videoSurface = find.byKey(const Key('mock_video_surface'));
+    final stationMini = find.byKey(const Key('station_mini_player'));
+    void expectMiniVideo() {
+      expect(stationMini, findsOneWidget);
+      expect(videoSurface, findsOneWidget);
+      expect(
+        find.descendant(of: stationMini, matching: videoSurface),
+        findsOneWidget,
+      );
+    }
+
+    ProviderContainer makeContainer({
+      required MockAudioBackend audio,
+      required MockVideoBackend video,
+      bool returnLiveVideo = true,
+      bool lowPowerMode = false,
+      List<YtmTrack> catalog = const [_station1, _station2],
+    }) => ProviderContainer(
+      overrides: [
+        onlineCheckerProvider.overrideWithValue(() async => true),
+        ytmInnerTubeClientProvider.overrideWithValue(
+          _FakeStationLiveApi()..returnLiveVideo = returnLiveVideo,
+        ),
+        audioBackendProvider.overrideWithValue(audio),
+        videoBackendProvider.overrideWithValue(video),
+        offlineMediaStoreProvider.overrideWithValue(
+          InMemoryOfflineMediaStore(),
+        ),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: const []),
+        ),
+        stationCatalogProvider.overrideWith((ref) => catalog),
+        if (lowPowerMode) effectiveLowPowerProvider.overrideWithValue(true),
+      ],
+    );
+
+    Future<({ProviderContainer c, MockVideoBackend video, GoRouter router})>
+    pumpFullApp(
+      WidgetTester tester, {
+      Size size = const Size(390, 844),
+      bool returnLiveVideo = true,
+      bool lowPowerMode = false,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      SharedPreferences.setMockInitialValues({
+        AppLocaleNotifier.prefKey: AppLocaleOption.en.storageKey,
+      });
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final c = makeContainer(
+        audio: audio,
+        video: video,
+        returnLiveVideo: returnLiveVideo,
+        lowPowerMode: lowPowerMode,
+      );
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        c.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const YtmLyricsApp()),
+      );
+      await _pumpFrames(tester, count: 14);
+      return (c: c, video: video, router: c.read(appRouterProvider));
+    }
+
+    Future<void> go(WidgetTester t, GoRouter r, String p, [int n = 12]) async {
+      r.go(p);
+      await _pumpFrames(t, count: n);
+    }
+
+    testWidgets(
+      'A1: swipe frames and tab exits keep 1 video surface without reload or spinner',
+      (tester) async {
+        final h = await pumpFullApp(tester);
+        await go(tester, h.router, '/station', 16);
+        expect(videoSurface, findsOneWidget);
+        final before = [
+          h.video.setSourceCallCount,
+          h.video.pauseCallCount,
+          h.video.stopCallCount,
+          h.video.reducedQuality,
+        ];
+
+        final gesture = await tester.startGesture(const Offset(340, 320));
+        for (var i = 0; i < 12; i++) {
+          await gesture.moveBy(const Offset(-28, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(videoSurface, findsOneWidget);
+        }
+        await gesture.up();
+        for (var i = 0; i < 16; i++) {
+          await tester.pump(const Duration(milliseconds: 24));
+          expect(videoSurface, findsOneWidget);
+        }
+
+        expectMiniVideo();
+        expect(
+          find.descendant(
+            of: stationMini,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+        );
+        expect(
+          h.c.read(stationControllerProvider).status,
+          StationPlaybackStatus.playing,
+        );
+        expect([
+          h.video.setSourceCallCount,
+          h.video.pauseCallCount,
+          h.video.stopCallCount,
+          h.video.reducedQuality,
+        ], before);
+
+        for (final path in const ['/search', '/library', '/home']) {
+          await go(tester, h.router, path, 10);
+          expectMiniVideo();
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A2: modal sheet, expanded 16:9 round-trip, and direct /browse push keep 1 surface',
+      (tester) async {
+        final h = await pumpFullApp(tester);
+        await go(tester, h.router, '/station', 16);
+
+        await tester.tap(find.byKey(const Key('station_more_btn')));
+        await _pumpFrames(tester, count: 10);
+        expect(
+          find.byKey(const Key('station_open_in_youtube')),
+          findsOneWidget,
+        );
+        expect(videoSurface, findsOneWidget);
+        await tester.tapAt(const Offset(20, 20));
+        await _pumpFrames(tester, count: 10);
+
+        await tester.tap(find.byKey(const Key('station_layout_toggle_btn')));
+        await _pumpFrames(tester, count: 18);
+        expect(videoSurface, findsOneWidget);
+        await go(tester, h.router, '/home');
+        expectMiniVideo();
+        await tester.tap(stationMini);
+        await _pumpFrames(tester, count: 12);
+        expect(stationMini, findsNothing);
+        expect(videoSurface, findsOneWidget);
+
+        const args = YtmCollectionRouteArgs(
+          title: 'Test Album',
+          browseId: 'MPRE_test',
+        );
+        unawaited(h.router.push('/browse', extra: args));
+        await _pumpFrames(tester, count: 12);
+        expect(find.byType(YtmCollectionScreen), findsOneWidget);
+        expectMiniVideo();
+
+        h.router.pop();
+        await _pumpFrames(tester, count: 12);
+        expect(stationMini, findsNothing);
+        expect(videoSurface, findsOneWidget);
+
+        await go(tester, h.router, '/home', 10);
+        unawaited(h.router.push('/browse', extra: args));
+        await _pumpFrames(tester, count: 12);
+        expectMiniVideo();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A3: wide layout (915x412) and song coexistence keep <= 1 surface',
+      (tester) async {
+        final h = await pumpFullApp(tester, size: const Size(915, 412));
+        await h.c
+            .read(playerControllerProvider.notifier)
+            .playTrack(_songA, queue: const [_songA]);
+        await _pumpFrames(tester, count: 12);
+        expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+
+        await go(tester, h.router, '/station', 16);
+        expect(videoSurface, findsNothing);
+
+        await go(tester, h.router, '/home');
+        expectMiniVideo();
+        expect(find.byKey(const Key('mini_player_active')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('station_mini_close_btn')));
+        await _pumpFrames(tester, count: 12);
+        expect(stationMini, findsNothing);
+        expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A4: low-power and audio-only show static YtmArtwork in StationMiniPlayer',
+      (tester) async {
+        for (final lowPower in const [true, false]) {
+          if (!lowPower) await tester.pumpWidget(const SizedBox.shrink());
+          final h = await pumpFullApp(
+            tester,
+            lowPowerMode: lowPower,
+            returnLiveVideo: lowPower,
+          );
+          await go(tester, h.router, '/station', 16);
+          await go(tester, h.router, '/home');
+          expect(videoSurface, findsNothing);
+          expect(
+            find.descendant(of: stationMini, matching: find.byType(YtmArtwork)),
+            findsOneWidget,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'A5: StationMiniPlayer video thumbnail fits at 360pt, RTL (ar), and 1.3x text scale',
+      (tester) async {
+        _setViewport(tester, const Size(360, 640));
+        final audio = MockAudioBackend();
+        final video = MockVideoBackend();
+        final c = makeContainer(
+          audio: audio,
+          video: video,
+          catalog: const [_station1],
+        );
+        addTearDown(() async {
+          c.dispose();
+          await audio.dispose();
+          await video.dispose();
+        });
+        await c.read(stationControllerProvider.notifier).openAndPlay(_station1);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c,
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              theme: buildYtmDarkTheme(),
+              home: const MediaQuery(
+                data: MediaQueryData(
+                  size: Size(360, 640),
+                  textScaler: TextScaler.linear(1.3),
+                ),
+                child: Scaffold(
+                  body: Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 14),
+                      child: StationMiniPlayer(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _pumpFrames(tester, count: 12);
+        final thumb = find.byKey(const Key('station_mini_player_video'));
+        expect(thumb, findsOneWidget);
+        expect(videoSurface, findsOneWidget);
+        expect(
+          tester.getCenter(thumb).dx,
+          greaterThan(
+            tester
+                .getCenter(find.byKey(const Key('station_mini_close_btn')))
+                .dx,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test('A6: privacy-safe diagnostics log visibility, buffering source, and NativeVideoBackend transitions', () async {
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final nativeVideo = NativeVideoBackend();
+      final c = makeContainer(
+        audio: audio,
+        video: video,
+        catalog: const [_station1],
+      );
+      addTearDown(() async {
+        c.dispose();
+        await audio.dispose();
+        await video.dispose();
+        await nativeVideo.dispose();
+      });
+      final notifier = c.read(stationControllerProvider.notifier);
+      notifier.setVideoSurfaceVisible(true);
+      await notifier.openAndPlay(_station1);
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      DeviceLog.clearForTest();
+      notifier.setVideoSurfaceVisible(false);
+      notifier.setVideoSurfaceVisible(false);
+      video.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await Future<void>.delayed(Duration.zero);
+      video.simulateStateOnly(PlayerPlaybackStatus.playing);
+      await Future<void>.delayed(Duration.zero);
+      VideoPlayerValue v({bool b = false}) => VideoPlayerValue(
+        duration: Duration.zero,
+        size: const Size(1280, 720),
+        isInitialized: true,
+        isPlaying: true,
+        isBuffering: b,
+      );
+      nativeVideo.handleControllerValueForTest(v(), isLive: true);
+      nativeVideo.handleControllerValueForTest(v(), isLive: true);
+      nativeVideo.handleControllerValueForTest(v(b: true), isLive: true);
+      final dump = DeviceLog.dump();
+      final lines = dump.split('\n');
+      expect(
+        lines.where((l) => l.contains('[station] surface visible=false')),
+        hasLength(1),
+      );
+      expect(
+        dump,
+        contains('[station] buffering from=playing video=true visible=false'),
+      );
+      final vb = lines
+          .where((l) => l.contains('[video-backend] status='))
+          .toList();
+      expect(vb, hasLength(2));
+      expect(
+        vb[0],
+        contains('status=playing live=true playing=true buffering=false'),
+      );
+      expect(
+        vb[1],
+        contains('status=loading live=true playing=true buffering=true'),
+      );
+      for (final s in [
+        _station1.title,
+        _station1.artist,
+        _station1.videoId,
+        'video.invalid',
+      ]) {
+        expect(dump, isNot(contains(s)));
+      }
     });
   });
 }

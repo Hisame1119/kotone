@@ -209,6 +209,14 @@ class StationController extends Notifier<StationState> {
       case PlayerPlaybackStatus.paused:
         state = state.copyWith(status: StationPlaybackStatus.paused);
       case PlayerPlaybackStatus.loading:
+        final previousStatus = state.status;
+        if (previousStatus != StationPlaybackStatus.loading) {
+          DeviceLog.write(
+            'station',
+            'buffering from=${previousStatus.name} video=$fromVideo '
+                'visible=${state.isVideoSurfaceVisible}',
+          );
+        }
         state = state.copyWith(status: StationPlaybackStatus.loading);
       case PlayerPlaybackStatus.error:
       case PlayerPlaybackStatus.completed:
@@ -242,8 +250,16 @@ class StationController extends Notifier<StationState> {
   void setVideoSurfaceVisible(bool visible) {
     if (!ref.mounted) return;
     _desiredVideoVisible = visible;
-    if (state.isVideoSurfaceVisible != visible) {
+    final previousVisible = state.isVideoSurfaceVisible;
+    if (previousVisible != visible) {
       state = state.copyWith(isVideoSurfaceVisible: visible);
+      if (state.isActive) {
+        DeviceLog.write(
+          'station',
+          'surface visible=$visible video=${state.isUsingVideoBackend} '
+              'status=${state.status.name}',
+        );
+      }
     }
     if (_visibilityPump != null) return;
     _visibilityPump = _runVisibilityPump();
