@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "ตรวจสอบไฟล์อัปเดตไม่ผ่าน ยกเลิกการติดตั้งแล้ว",
   "msgTvUpdateInstallFailed": "ไม่สามารถเปิดตัวติดตั้งได้",
   "tvLoginSenderDescriptionManual": "สแกนคิวอาร์โค้ดบนทีวีใน Wi-Fi เดียวกัน หรือกรอกที่อยู่ทีวีและรหัส 6 หลักที่แสดงบนหน้าจอทีวี",
-  "playerLikeCount": "{count, plural, other{ถูกใจ {count} ครั้ง}}"
+  "playerLikeCount": "{count, plural, other{ถูกใจ {count} ครั้ง}}",
+  "stationLayoutStandard": "สลับเป็นมุมมอง 16:9 และแชท",
+  "stationLayoutVertical": "สลับเป็นมุมมองไลฟ์แนวตั้ง"
 }

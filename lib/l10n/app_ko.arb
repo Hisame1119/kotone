@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "업데이트 파일 검증에 실패해 중단했습니다.",
   "msgTvUpdateInstallFailed": "설치 프로그램을 열 수 없습니다.",
   "tvLoginSenderDescriptionManual": "같은 Wi-Fi의 TV 화면에 있는 QR 코드를 스캔하거나 TV 주소와 6자리 확인 코드를 입력하세요.",
-  "playerLikeCount": "{count, plural, other{좋아요 {count}개}}"
+  "playerLikeCount": "{count, plural, other{좋아요 {count}개}}",
+  "stationLayoutStandard": "16:9 및 채팅 레이아웃으로 전환",
+  "stationLayoutVertical": "세로 라이브 레이아웃으로 전환"
 }

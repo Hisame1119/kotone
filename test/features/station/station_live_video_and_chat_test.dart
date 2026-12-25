@@ -937,9 +937,9 @@ void main() {
     });
   });
 
-  group('A4-A7: StationScreen Shorts live layout, 16:9 comments sheet, and responsive layouts', () {
+  group('A4-A7: StationScreen vertical live layout, 16:9 comments sheet, and responsive layouts', () {
     testWidgets(
-      'A4 & A5: Shorts collapsed layout, tap to strict 16:9 + controls band + read-only comments sheet, and dismiss stops polling',
+      'A4 & A5: auto-plays without permanent play buttons, shows inline faded chat overlay, toggles play/pause on video tap, and opens strict 16:9 + read-only comments sheet on chat tap',
       (tester) async {
         final harness = await _pumpStationScreen(
           tester,
@@ -947,46 +947,96 @@ void main() {
           viewPadding: const EdgeInsets.only(top: 44, bottom: 20),
         );
 
-        // Collapsed Shorts layout shows independent Play/Pause and Live chat buttons (>= 44pt).
-        final playBtn = find.byKey(const Key('station_play_pause_st_live_1'));
-        final chatBtn = find.byKey(const Key('station_chat_btn'));
-        final chatPill = find.byKey(const Key('station_chat_entry_pill'));
-        expect(playBtn, findsOneWidget);
-        expect(chatBtn, findsOneWidget);
-        expect(chatPill, findsOneWidget);
+        // No permanent play/pause button or Shorts trailing action column.
         expect(
-          tester.getRect(playBtn).width,
-          greaterThanOrEqualTo(kMinTapTarget),
+          find.byKey(const Key('station_play_pause_st_live_1')),
+          findsNothing,
         );
-        expect(
-          tester.getRect(playBtn).height,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        expect(
-          tester.getRect(chatBtn).width,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        expect(
-          tester.getRect(chatBtn).height,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        expect(
-          tester.getRect(chatPill).height,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
+        expect(find.byKey(const Key('station_chat_btn')), findsNothing);
+        expect(find.byKey(const Key('station_video_tap_area')), findsOneWidget);
 
-        // Tapping Play starts live video without opening the comments sheet.
-        await tester.tap(playBtn);
-        await _pumpFrames(tester, count: 16);
+        // Entering the visible station tab auto-plays live video and shows
+        // the inline top-faded live chat overlay.
         expect(
           harness.container.read(stationControllerProvider).isUsingVideoBackend,
           isTrue,
         );
+        expect(
+          harness.container.read(stationControllerProvider).isPlaying,
+          isTrue,
+        );
         expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+        final chatOverlay = find.byKey(const Key('station_live_chat_overlay'));
+        expect(chatOverlay, findsOneWidget);
+        expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
+        expect(
+          tester.getRect(chatOverlay).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+
+        // Transient center indicator auto-hides while playing.
+        await tester.pump(StationScreen.indicatorHideDelay);
+        await _pumpFrames(tester, count: 4);
+        expect(
+          find.byKey(const Key('station_center_playback_indicator')),
+          findsNothing,
+        );
+
+        // Single-tapping the video pauses and keeps the indicator visible.
+        await tester.tapAt(const Offset(195, 360));
+        await _pumpFrames(tester, count: 8);
+        expect(
+          harness.container.read(stationControllerProvider).isPlaying,
+          isFalse,
+        );
+        expect(
+          find.byKey(const Key('station_center_playback_indicator')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
 
-        // Tapping the video stage opens strict 16:9 video + controls band + read-only comments sheet.
+        // Tapping again resumes playback and auto-hides the indicator.
         await tester.tapAt(const Offset(195, 360));
+        await _pumpFrames(tester, count: 8);
+        expect(
+          harness.container.read(stationControllerProvider).isPlaying,
+          isTrue,
+        );
+        await tester.pump(StationScreen.indicatorHideDelay);
+        await _pumpFrames(tester, count: 4);
+        expect(
+          find.byKey(const Key('station_center_playback_indicator')),
+          findsNothing,
+        );
+
+        // Top-bar layout toggle button (>= 44pt) switches cleanly between
+        // full-bleed vertical live and 16:9 + half-height comments sheet.
+        final layoutToggleBtn = find.byKey(
+          const Key('station_layout_toggle_btn'),
+        );
+        expect(layoutToggleBtn, findsOneWidget);
+        expect(
+          tester.getRect(layoutToggleBtn).width,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        expect(
+          tester.getRect(layoutToggleBtn).height,
+          greaterThanOrEqualTo(kMinTapTarget),
+        );
+        await tester.tap(layoutToggleBtn);
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_expanded_video_frame')),
+          findsOneWidget,
+        );
+        await tester.tap(layoutToggleBtn);
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+
+        // Tapping the inline chat overlay opens strict 16:9 video + metadata
+        // band (no play button) + read-only comments sheet.
+        await tester.tap(chatOverlay);
         await _pumpFrames(tester, count: 20);
 
         final videoFrame = find.byKey(
@@ -996,13 +1046,17 @@ void main() {
           const Key('station_sheet_controls_band'),
         );
         final commentsSheet = find.byKey(const Key('station_comments_sheet'));
-        final sheetPlayBtn = find.byKey(
-          const Key('station_sheet_play_pause_btn'),
-        );
         expect(videoFrame, findsOneWidget);
         expect(controlsBand, findsOneWidget);
         expect(commentsSheet, findsOneWidget);
-        expect(sheetPlayBtn, findsOneWidget);
+        expect(
+          find.byKey(const Key('station_sheet_play_pause_btn')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('station_expanded_video_tap_area')),
+          findsOneWidget,
+        );
         // Read-only: no text composer.
         expect(find.byType(TextField), findsNothing);
         // Single active video surface (no duplicate VideoPlayer surface).
@@ -1015,19 +1069,29 @@ void main() {
         expect(videoRect.top, closeTo(44.0 + 52.0, 0.5));
         expect(controlsRect.top, greaterThanOrEqualTo(videoRect.bottom - 0.5));
         expect(sheetRect.top, greaterThanOrEqualTo(controlsRect.bottom - 0.5));
-        expect(
-          tester.getRect(sheetPlayBtn).width,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
-        expect(
-          tester.getRect(sheetPlayBtn).height,
-          greaterThanOrEqualTo(kMinTapTarget),
-        );
 
         // Live chat messages loaded.
         expect(find.text('Hello from st_live_1'), findsOneWidget);
         expect(
           harness.container.read(stationLiveChatControllerProvider).isActive,
+          isTrue,
+        );
+
+        // Tapping the expanded 16:9 video toggles pause/play.
+        await tester.tap(
+          find.byKey(const Key('station_expanded_video_tap_area')),
+        );
+        await _pumpFrames(tester, count: 8);
+        expect(
+          harness.container.read(stationControllerProvider).isPlaying,
+          isFalse,
+        );
+        await tester.tap(
+          find.byKey(const Key('station_expanded_video_tap_area')),
+        );
+        await _pumpFrames(tester, count: 8);
+        expect(
+          harness.container.read(stationControllerProvider).isPlaying,
           isTrue,
         );
 
@@ -1043,7 +1107,8 @@ void main() {
         await _pumpFrames(tester, count: 16);
         expect(find.text('Hello from st_live_2'), findsOneWidget);
 
-        // Drag down on sheet header closes the sheet and stops chat polling.
+        // Drag down on sheet header closes the sheet while keeping inline chat
+        // polling active on the visible station screen.
         await tester.fling(
           find.byKey(const Key('station_comments_drag_header')),
           const Offset(0, 260),
@@ -1053,7 +1118,7 @@ void main() {
         expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
         expect(
           harness.container.read(stationLiveChatControllerProvider).isActive,
-          isFalse,
+          isTrue,
         );
         expect(tester.takeException(), isNull);
       },
@@ -1095,27 +1160,38 @@ void main() {
           customApi: api,
         );
 
-        // Unavailable state.
-        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        // Unavailable state opens via fallback entry pill.
+        await tester.tap(find.byKey(const Key('station_chat_entry_pill')));
         await _pumpFrames(tester, count: 16);
         expect(
           find.byKey(const Key('station_comments_unavailable')),
           findsOneWidget,
         );
 
-        // Close, switch to empty state, reopen.
+        // Close, switch to empty state, reopen via retry + pill.
         await tester.tap(find.byKey(const Key('station_comments_close_btn')));
         await _pumpFrames(tester, count: 16);
         mode = 'empty';
+        final container = ProviderScope.containerOf(
+          tester.element(find.byKey(const Key('station_screen'))),
+        );
+        await container
+            .read(stationLiveChatControllerProvider.notifier)
+            .retry();
+        await _pumpFrames(tester, count: 12);
         await tester.tap(find.byKey(const Key('station_chat_entry_pill')));
         await _pumpFrames(tester, count: 16);
         expect(find.byKey(const Key('station_comments_empty')), findsOneWidget);
 
-        // Close, switch to error state, reopen, then tap Retry to recover.
+        // Close, switch to error state, retry, reopen, then tap Retry to recover.
         await tester.tap(find.byKey(const Key('station_comments_close_btn')));
         await _pumpFrames(tester, count: 16);
         mode = 'error';
-        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await container
+            .read(stationLiveChatControllerProvider.notifier)
+            .retry();
+        await _pumpFrames(tester, count: 12);
+        await tester.tap(find.byKey(const Key('station_chat_entry_pill')));
         await _pumpFrames(tester, count: 16);
         expect(find.byKey(const Key('station_comments_error')), findsOneWidget);
 
@@ -1136,7 +1212,7 @@ void main() {
           size: const Size(360, 500),
           viewPadding: const EdgeInsets.only(top: 44, bottom: 20),
         );
-        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
         await _pumpFrames(tester, count: 20);
         final tightVideoRect = tester.getRect(
           find.byKey(const Key('station_expanded_video_frame')),
@@ -1158,12 +1234,13 @@ void main() {
           locale: const Locale('ar'),
           textScale: 1.3,
         );
-        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
         await _pumpFrames(tester, count: 20);
         expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // 3. 915x412 wide/landscape safe fallback (audio-only, zero overflow).
+        // 3. 915x412 wide/landscape safe fallback (audio-only, zero overflow,
+        // no permanent play button).
         final wideHarness = await _pumpStationScreen(
           tester,
           size: const Size(915, 412),
@@ -1174,9 +1251,15 @@ void main() {
               .isVideoSurfaceVisible,
           isFalse,
         );
+        expect(
+          find.byKey(const Key('station_play_pause_st_live_1')),
+          findsNothing,
+        );
         expect(tester.takeException(), isNull);
 
-        // 4. AppShell keep-alive visibility toggle: isPageVisible true -> false stops chat and keeps the same video stream.
+        // 4. AppShell keep-alive visibility toggle: isPageVisible true -> false
+        // stops chat and keeps the same video stream; entering visible tab
+        // switches over from a playing song.
         final toggleApi = _FakeStationLiveApi();
         final toggleAudio = MockAudioBackend();
         final toggleVideo = MockVideoBackend();
@@ -1212,12 +1295,25 @@ void main() {
           ),
         );
 
+        // Start a song while the station tab is hidden.
+        await toggleContainer
+            .read(playerControllerProvider.notifier)
+            .playTrack(_songA, queue: const [_songA]);
+        await tester.pumpWidget(buildApp(visible: false));
+        await _pumpFrames(tester, count: 12);
+        expect(toggleContainer.read(playbackOwnerProvider), PlaybackOwner.song);
+        expect(
+          toggleContainer.read(stationLiveChatControllerProvider).isActive,
+          isFalse,
+        );
+
+        // Switching to the station tab auto-plays the station and starts chat.
         await tester.pumpWidget(buildApp(visible: true));
         await _pumpFrames(tester, count: 16);
-        await tester.tap(find.byKey(const Key('station_play_pause_st_live_1')));
-        await _pumpFrames(tester, count: 16);
-        await tester.tap(find.byKey(const Key('station_chat_btn')));
-        await _pumpFrames(tester, count: 16);
+        expect(
+          toggleContainer.read(playbackOwnerProvider),
+          PlaybackOwner.station,
+        );
         expect(
           toggleContainer.read(stationControllerProvider).isUsingVideoBackend,
           isTrue,
@@ -1227,7 +1323,8 @@ void main() {
           isTrue,
         );
 
-        // Simulate AppShell switching from /station to /home without disposing StationScreen.
+        // Simulate AppShell switching from /station to /home without disposing
+        // StationScreen.
         final loads = toggleVideo.setSourceCallCount;
         await tester.pumpWidget(buildApp(visible: false));
         await _pumpFrames(tester, count: 20);

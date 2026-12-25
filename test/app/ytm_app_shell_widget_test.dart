@@ -3463,9 +3463,9 @@ void main() {
       expect(find.byKey(const Key('floating_glass_nav_bar')), findsNothing);
       // ステーションは下のタブに置かない。
       expect(find.byKey(const Key('nav_tab_station')), findsNothing);
-      // 開いただけでは再生しない。
-      expect(backend.lastIsLive, isFalse);
-      expect(backend.playCallCount, 0);
+      // 開くと自動再生する（#214）。
+      expect(backend.lastIsLive, isTrue);
+      expect(backend.playCallCount, greaterThan(0));
 
       await tester.dragFrom(const Offset(200, 120), const Offset(-300, 0));
       await _pumpFrames(tester, count: 12);
@@ -3490,8 +3490,9 @@ void main() {
       expect(find.byKey(const Key('station_live_badge')), findsWidgets);
       expect(
         find.byKey(const Key('station_play_pause_wt_station_1')),
-        findsOneWidget,
+        findsNothing,
       );
+      expect(find.byKey(const Key('station_video_tap_area')), findsOneWidget);
       // シークバー・歌詞・ダウンロードは無い。
       expect(find.byType(Slider), findsNothing);
       expect(find.byKey(const Key('player_download_btn')), findsNothing);

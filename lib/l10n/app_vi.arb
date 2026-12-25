@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "Xác minh tệp thất bại. Đã hủy cài đặt.",
   "msgTvUpdateInstallFailed": "Không thể mở trình cài đặt gói.",
   "tvLoginSenderDescriptionManual": "Quét mã QR trên TV cùng mạng Wi-Fi hoặc nhập địa chỉ TV và mã 6 chữ số hiển thị trên màn hình TV.",
-  "playerLikeCount": "{count, plural, other{{count} lượt thích}}"
+  "playerLikeCount": "{count, plural, other{{count} lượt thích}}",
+  "stationLayoutStandard": "Chuyển sang bố cục 16:9 và trò chuyện",
+  "stationLayoutVertical": "Chuyển sang bố cục phát trực tiếp dọc"
 }

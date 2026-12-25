@@ -418,6 +418,210 @@ class _LiveChatMessageRow extends StatelessWidget {
   }
 }
 
+/// Compact top-faded live chat overlay shown over the lower portion of the
+/// vertical station player, matching YouTube's mobile vertical live feed.
+class StationLiveChatOverlay extends StatefulWidget {
+  const StationLiveChatOverlay({
+    super.key,
+    required this.messages,
+    required this.maxHeight,
+    required this.onTap,
+  });
+
+  final List<StationLiveChatMessage> messages;
+  final double maxHeight;
+  final VoidCallback onTap;
+
+  @override
+  State<StationLiveChatOverlay> createState() => _StationLiveChatOverlayState();
+}
+
+class _StationLiveChatOverlayState extends State<StationLiveChatOverlay> {
+  final ScrollController _scrollController = ScrollController();
+  int _lastMessageCount = 0;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    if (widget.messages.length != _lastMessageCount) {
+      _lastMessageCount = widget.messages.length;
+      if (_lastMessageCount > 0) {
+        _scrollToBottom();
+      }
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: l10n.stationLiveChat,
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: const Key('station_live_chat_overlay'),
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: kMinTapTarget,
+            maxHeight: widget.maxHeight,
+          ),
+          child: ShaderMask(
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Colors.white, Colors.white],
+              stops: [0.0, 0.28, 1.0],
+            ).createShader(bounds),
+            blendMode: BlendMode.dstIn,
+            child: ListView.builder(
+              controller: _scrollController,
+              physics: const NeverScrollableScrollPhysics(),
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(top: 18, bottom: 2),
+              itemCount: widget.messages.length,
+              itemBuilder: (context, index) =>
+                  _LiveChatOverlayRow(message: widget.messages[index]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveChatOverlayRow extends StatelessWidget {
+  const _LiveChatOverlayRow({required this.message});
+
+  final StationLiveChatMessage message;
+
+  static const List<Shadow> _textShadows = [
+    Shadow(color: Color(0xB8000000), blurRadius: 4, offset: Offset(0, 1)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final isOwner = message.badges.contains(StationLiveChatAuthorBadge.owner);
+    final isMod = message.badges.contains(StationLiveChatAuthorBadge.moderator);
+    final isVerified = message.badges.contains(
+      StationLiveChatAuthorBadge.verified,
+    );
+    final authorColor = isOwner
+        ? const Color(0xFFFFD54F)
+        : isMod
+        ? const Color(0xFF64B5F6)
+        : Colors.white.withValues(alpha: 0.78);
+    final avatarProvider = resolveArtworkImageProvider(
+      message.authorPhotoUrl,
+      targetSize: 56,
+    );
+    final initial = message.authorName.isEmpty
+        ? '?'
+        : message.authorName.characters.first.toUpperCase();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipOval(
+            child: SizedBox(
+              width: 24,
+              height: 24,
+              child: avatarProvider != null
+                  ? Image(
+                      image: avatarProvider,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          _InitialAvatar(initial: initial),
+                    )
+                  : _InitialAvatar(initial: initial),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: message.authorName,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.32,
+                      fontWeight: FontWeight.w700,
+                      color: authorColor,
+                      shadows: _textShadows,
+                    ),
+                  ),
+                  if (isOwner)
+                    const WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(start: 3),
+                        child: Icon(
+                          Icons.star_rounded,
+                          size: 13,
+                          color: Color(0xFFFFD54F),
+                        ),
+                      ),
+                    )
+                  else if (isMod)
+                    const WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(start: 3),
+                        child: Icon(
+                          Icons.shield_rounded,
+                          size: 13,
+                          color: Color(0xFF64B5F6),
+                        ),
+                      ),
+                    )
+                  else if (isVerified)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 3),
+                        child: Icon(
+                          Icons.verified_rounded,
+                          size: 13,
+                          color: Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    ),
+                  TextSpan(
+                    text: '  ${message.text}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      height: 1.32,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                      shadows: _textShadows,
+                    ),
+                  ),
+                ],
+              ),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _InitialAvatar extends StatelessWidget {
   const _InitialAvatar({required this.initial});
 
