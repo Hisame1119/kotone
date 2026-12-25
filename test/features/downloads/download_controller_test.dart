@@ -312,6 +312,7 @@ class _FailingOfflineOnceBackend extends MockAudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
     loadAttempts++;
     if (url.startsWith('memory://offline/')) {

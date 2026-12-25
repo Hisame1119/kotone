@@ -15,6 +15,7 @@ import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import 'scrub_seek.dart';
+import 'video_surface_view.dart';
 
 /// ボトムナビゲーションバー上部に浮遊するグラスピル型ミニプレイヤー。
 class MiniPlayer extends ConsumerStatefulWidget {
@@ -179,28 +180,36 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                       children: [
                         Opacity(
                           opacity: widget.hideArtwork ? 0.0 : 1.0,
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 200),
-                            switchInCurve: AppMotion.standard,
-                            transitionBuilder: (child, animation) {
-                              return FadeTransition(
-                                opacity: animation,
-                                child: ScaleTransition(
-                                  scale: Tween<double>(
-                                    begin: 0.92,
-                                    end: 1.0,
-                                  ).animate(animation),
-                                  child: child,
-                                ),
-                              );
-                            },
-                            child: YtmArtwork(
-                              key: ValueKey<String>(
-                                'mini_art_${track.videoId}_${effectiveArtworkUrl ?? ''}',
-                              ),
-                              artworkUrl: effectiveArtworkUrl,
-                              size: PlayerArtworkLayout.miniArtworkSize,
+                          child: SizedBox.square(
+                            dimension: PlayerArtworkLayout.miniArtworkSize,
+                            child: VideoThumbnail(
+                              key: const Key('mini_player_video'),
+                              active: !widget.hideArtwork && !isCandidate,
                               borderRadius: BorderRadius.circular(10),
+                              fallback: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 200),
+                                switchInCurve: AppMotion.standard,
+                                transitionBuilder: (child, animation) {
+                                  return FadeTransition(
+                                    opacity: animation,
+                                    child: ScaleTransition(
+                                      scale: Tween<double>(
+                                        begin: 0.92,
+                                        end: 1.0,
+                                      ).animate(animation),
+                                      child: child,
+                                    ),
+                                  );
+                                },
+                                child: YtmArtwork(
+                                  key: ValueKey<String>(
+                                    'mini_art_${track.videoId}_${effectiveArtworkUrl ?? ''}',
+                                  ),
+                                  artworkUrl: effectiveArtworkUrl,
+                                  size: PlayerArtworkLayout.miniArtworkSize,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
                             ),
                           ),
                         ),

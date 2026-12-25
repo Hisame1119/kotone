@@ -49,6 +49,9 @@ class NoopVideoBackend implements VideoPlaybackBackend {
   bool get handlesAudioFocus => false;
 
   @override
+  Future<void> setReducedQuality(bool reduced) async {}
+
+  @override
   Future<void> play() async {}
 
   @override

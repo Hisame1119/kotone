@@ -133,6 +133,7 @@ class RoutingAudioBackend implements AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) => _active.setAudioSource(
     url: url,
     track: track,
@@ -140,6 +141,7 @@ class RoutingAudioBackend implements AudioBackend {
     initialPositionMs: initialPositionMs,
     fallbackUrl: fallbackUrl,
     isLive: isLive,
+    keepExternalPlayback: keepExternalPlayback,
   );
 
   @override

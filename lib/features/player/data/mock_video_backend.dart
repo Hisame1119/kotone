@@ -38,6 +38,10 @@ class MockVideoBackend implements VideoPlaybackBackend {
   int stopCallCount = 0;
   int defaultDurationMs = 200000;
   bool failNextLoad = false;
+  bool reducedQuality = false;
+
+  /// Holds [setVideoSource] until completed (simulates a slow load).
+  Completer<void>? loadGate;
 
   @override
   bool handlesAudioFocus = false;
@@ -80,6 +84,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
   }) async {
     if (_disposed) return;
     setSourceCallCount++;
+    final gate = loadGate;
+    if (gate != null) await gate.future;
+    if (_disposed) return;
     if (failNextLoad) {
       failNextLoad = false;
       _surfaceNotifier.value = const VideoSurfaceState(hasError: true);
@@ -110,6 +117,11 @@ class MockVideoBackend implements VideoPlaybackBackend {
     );
     _emitState();
     _positionController.add(_positionMs);
+  }
+
+  @override
+  Future<void> setReducedQuality(bool reduced) async {
+    reducedQuality = reduced;
   }
 
   @override

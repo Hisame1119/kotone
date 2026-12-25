@@ -423,10 +423,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _leaseNotifier.setAppResumed(_appResumed);
     final isFullscreen = ref.read(videoFullscreenActiveProvider);
     final hasTrack = ref.read(playerControllerProvider).currentTrack != null;
-    // Track foreground UI surface visibility via leases (full sheet, collapsed
-    // overlay, wide layout, and fullscreen handoff). App backgrounding is
-    // forwarded separately via _leaseNotifier.setAppResumed without releasing
-    // leases so video playback continues uninterrupted in the background.
+    // Leases only tell whether the full-size video is on screen (not under the
+    // full sheet, in the mini-player or in the wide layout). The stream keeps
+    // playing either way; only its picture quality follows this.
     final desired =
         hasTrack &&
         !_isWideViewport &&

@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
+import '../../../ytm/domain/video_pairing_models.dart';
 import '../../data/video_backend.dart';
 import '../providers/player_providers.dart';
 
@@ -58,6 +60,45 @@ class VideoSurfaceView extends ConsumerWidget {
         }
         return surface;
       },
+    );
+  }
+}
+
+/// Whether small previews (mini-player, artwork in flight) show the running
+/// video instead of the cover. Low-power mode keeps the still cover.
+final videoThumbnailEnabledProvider = Provider<bool>((ref) {
+  if (ref.watch(effectiveLowPowerProvider)) return false;
+  return ref.watch(
+    playerControllerProvider.select(
+      (s) =>
+          s.isUsingVideoBackend && s.activeMediaMode == PlayerMediaMode.video,
+    ),
+  );
+});
+
+/// The running video cropped to fill its box, or [fallback] (the cover).
+///
+/// Only one place draws the video at a time. The caller sets [active] from the
+/// expansion progress: mini-player at 0, artwork in flight in between, main
+/// player at 1.
+class VideoThumbnail extends ConsumerWidget {
+  const VideoThumbnail({
+    super.key,
+    required this.active,
+    required this.borderRadius,
+    required this.fallback,
+  });
+
+  final bool active;
+  final BorderRadius borderRadius;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!active || !ref.watch(videoThumbnailEnabledProvider)) return fallback;
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: VideoSurfaceView(fit: BoxFit.cover, fallback: fallback),
     );
   }
 }
