@@ -32,7 +32,7 @@
 
 | # | 受け入れ条件 | 手段 | 結果 | 証跡 |
 | :--- | :--- | :--- | :--- | :--- |
-| A1 | 6 系統×12 色＝72 種、`CLASSIC` = Candy+Sunset、`kotone_ytm_sunset` 互換、`kotone_current_rose` 選択可能 | `pc/src/appicon.rs` 単体テスト | PASS | `cargo test --manifest-path pc/Cargo.toml --locked`：`picks_the_smallest_entry_that_fits` ほか全 1567 件 PASS（0 failed） |
+| A1 | 6 系統×12 色＝72 種、`CLASSIC` = Candy+Sunset、`kotone_ytm_sunset` 互換、`kotone_current_rose` 選択可能 | `pc/src/appicon.rs` 単体テスト | PASS | `cargo test --manifest-path pc/Cargo.toml --locked`：`picks_the_smallest_entry_that_fits` ほか全 1569 件 PASS（0 failed） |
 | A2 | 全 72 種 ICO（BMP+mask / PNG）・`G>=1, B>=1`・Discord バッジ 72 件・`icon-macos.png` 一致 | `appicon::tests::*`・`discord::tests::every_app_icon_has_its_badge_on_the_website` | PASS | 全件 PASS（`the_red_icons_have_no_zero_green_or_blue`・`the_bundle_icon_is_the_classic_icon_inset_for_the_dock`・`classic_and_the_others_are_about_as_wide_in_the_dock` 含む） |
 | A3 | インストーラ・パッケージ整合性（`kotone.ico != icon.ico`・20 言語・画像形式） | `python pc/installer/verify_installer.py` | PASS | `Installer and packaging checks passed (20 languages).` |
 | A4 | `kotone.json` アクセント `#ff6b35`・変更ファイル警告ゼロ | `RUSTFLAGS="-D warnings" cargo check --manifest-path pc/Cargo.toml --locked --all-targets` | PASS | 変更ファイル（`appicon.rs` / `pages.rs`）警告 0 件（既存の `src/lyrics.rs` `QrcLine` 10 件のみ） |
