@@ -26,10 +26,207 @@ final startupSplashEnabledProvider = Provider<bool>((ref) {
       defaultTargetPlatform == TargetPlatform.android;
 });
 
-/// Maximum time the splash screen may remain visible before force-opening.
+/// Maximum overall time the splash screen may remain visible before force-opening.
 final startupSplashTimeoutProvider = Provider<Duration>((ref) {
   return const Duration(seconds: 10);
 });
+
+/// Maximum extra wait after startup-tab data is ready for first-view thumbnails
+/// to finish loading (always bounded by [startupSplashTimeoutProvider]).
+final startupSplashThumbnailTimeoutProvider = Provider<Duration>((ref) {
+  return const Duration(seconds: 3);
+});
+
+/// Short grace period after data becomes ready when visible thumbnails exist,
+/// allowing `SmoothContentSwitcher` (220ms) plus a few 60Hz frames to finish
+/// unmounting outgoing loading-body thumbnails before threshold evaluation.
+final startupSplashSwitchSettleProvider = Provider<Duration>((ref) {
+  return const Duration(milliseconds: 280);
+});
+
+/// Registration handle for a single mounted `YtmArtwork` instance.
+class StartupSplashThumbnailHandle {
+  StartupSplashThumbnailHandle({
+    required this.url,
+    required this.contextGetter,
+  });
+
+  final String url;
+  final BuildContext Function() contextGetter;
+  bool settled = false;
+}
+
+/// Tracks mounted first-view `YtmArtwork` widgets during cold launch so the
+/// startup splash waits until most visible thumbnails have painted or failed.
+class StartupSplashThumbnailTracker {
+  StartupSplashThumbnailTracker({required bool initiallyTracking})
+    : _isTracking = initiallyTracking;
+
+  static const int maxTracked = 12;
+  static const double readyRatio = 0.8;
+
+  bool _isTracking;
+  final Set<StartupSplashThumbnailHandle> _handles =
+      <StartupSplashThumbnailHandle>{};
+  VoidCallback? _onChanged;
+  bool _notifyScheduled = false;
+
+  bool get isTracking => _isTracking;
+
+  StartupSplashThumbnailHandle? register({
+    required String url,
+    required BuildContext Function() contextGetter,
+  }) {
+    if (!_isTracking) return null;
+    final handle = StartupSplashThumbnailHandle(
+      url: url,
+      contextGetter: contextGetter,
+    );
+    _handles.add(handle);
+    return handle;
+  }
+
+  void markSettled(StartupSplashThumbnailHandle handle) {
+    if (!_isTracking || !_handles.contains(handle) || handle.settled) return;
+    handle.settled = true;
+    _scheduleNotify();
+  }
+
+  void unregister(StartupSplashThumbnailHandle handle) {
+    final removed = _handles.remove(handle);
+    if (removed && _isTracking) {
+      _scheduleNotify();
+    }
+  }
+
+  void attachListener(VoidCallback listener) {
+    if (!_isTracking) return;
+    _onChanged = listener;
+  }
+
+  /// Collects currently visible mounted thumbnails intersecting the viewport,
+  /// ordered top-to-bottom then left-to-right, deduplicated by resolved URL,
+  /// capped at [maxTracked].
+  List<({String url, bool settled})> _collectVisibleUniqueUrls() {
+    final visibleEntries =
+        <({double top, double left, String url, bool settled})>[];
+
+    for (final handle in _handles) {
+      final ctx = handle.contextGetter();
+      if (!ctx.mounted) continue;
+      final renderObject = ctx.findRenderObject();
+      if (renderObject is! RenderBox ||
+          !renderObject.attached ||
+          !renderObject.hasSize) {
+        continue;
+      }
+      final size = renderObject.size;
+      if (size.width <= 0 || size.height <= 0) continue;
+      final screenSize = MediaQuery.maybeSizeOf(ctx);
+      if (screenSize == null ||
+          screenSize.width <= 0 ||
+          screenSize.height <= 0) {
+        continue;
+      }
+      final topLeft = renderObject.localToGlobal(Offset.zero);
+      final rect = topLeft & size;
+      final viewport = Offset.zero & screenSize;
+      if (!rect.overlaps(viewport)) continue;
+
+      visibleEntries.add((
+        top: rect.top,
+        left: rect.left,
+        url: handle.url,
+        settled: handle.settled,
+      ));
+    }
+
+    visibleEntries.sort((a, b) {
+      final byTop = a.top.compareTo(b.top);
+      if (byTop != 0) return byTop;
+      return a.left.compareTo(b.left);
+    });
+
+    final settledByUrl = <String, bool>{};
+    final orderedUrls = <String>[];
+    for (final entry in visibleEntries) {
+      final existing = settledByUrl[entry.url];
+      if (existing != null) {
+        if (entry.settled && !existing) {
+          settledByUrl[entry.url] = true;
+        }
+        continue;
+      }
+      if (orderedUrls.length >= maxTracked) continue;
+      orderedUrls.add(entry.url);
+      settledByUrl[entry.url] = entry.settled;
+    }
+
+    return [
+      for (final url in orderedUrls) (url: url, settled: settledByUrl[url]!),
+    ];
+  }
+
+  bool get hasVisibleThumbnails => _collectVisibleUniqueUrls().isNotEmpty;
+
+  bool get isThresholdMet {
+    final visible = _collectVisibleUniqueUrls();
+    if (visible.isEmpty) return true;
+    final settledCount = visible.where((e) => e.settled).length;
+    final requiredCount = (visible.length * readyRatio).ceil();
+    return settledCount >= requiredCount;
+  }
+
+  void _scheduleNotify() {
+    if (!_isTracking || _onChanged == null || _notifyScheduled) return;
+    _notifyScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _notifyScheduled = false;
+      final callback = _onChanged;
+      if (!_isTracking || callback == null) return;
+      callback();
+    });
+    binding.ensureVisualUpdate();
+  }
+
+  void stopTracking() {
+    _isTracking = false;
+    _handles.clear();
+    _onChanged = null;
+    _notifyScheduled = false;
+  }
+}
+
+final startupSplashThumbnailTrackerProvider =
+    Provider<StartupSplashThumbnailTracker>((ref) {
+      final enabled = ref.read(startupSplashEnabledProvider);
+      final tracker = StartupSplashThumbnailTracker(initiallyTracking: enabled);
+      ref.onDispose(tracker.stopTracking);
+      return tracker;
+    });
+
+/// Exposes [StartupSplashThumbnailTracker] to `YtmArtwork` without rebuilding
+/// artwork widgets when splash state changes.
+class StartupSplashThumbnailScope extends InheritedWidget {
+  const StartupSplashThumbnailScope({
+    super.key,
+    required this.tracker,
+    required super.child,
+  });
+
+  final StartupSplashThumbnailTracker tracker;
+
+  static StartupSplashThumbnailTracker? maybeOf(BuildContext context) {
+    return context
+        .getInheritedWidgetOfExactType<StartupSplashThumbnailScope>()
+        ?.tracker;
+  }
+
+  @override
+  bool updateShouldNotify(covariant StartupSplashThumbnailScope oldWidget) =>
+      oldWidget.tracker != tracker;
+}
 
 /// Tracks the initial remote page fetch inside `LibraryScreen`.
 typedef LibraryInitialRemoteStatus = ({bool settled, bool loading});
@@ -104,37 +301,96 @@ final startupTabReadyProvider = Provider<bool>((ref) {
 ///
 /// Once dismissed, warm resumes and widget rebuilds never re-show the splash.
 class StartupSplashController extends Notifier<StartupSplashPhase> {
+  late StartupSplashThumbnailTracker _tracker;
   Timer? _timeoutTimer;
+  Timer? _thumbnailTimeoutTimer;
+  Timer? _switchSettleTimer;
   ProviderSubscription<bool>? _readySubscription;
+  bool _dataReady = false;
+  bool _switchSettled = false;
 
   @override
   StartupSplashPhase build() {
+    _tracker = ref.read(startupSplashThumbnailTrackerProvider);
     ref.onDispose(_cleanup);
     final enabled = ref.read(startupSplashEnabledProvider);
     if (!enabled) {
+      _tracker.stopTracking();
       return StartupSplashPhase.dismissed;
     }
-    if (ref.read(startupTabReadyProvider)) {
-      return StartupSplashPhase.fadingOut;
-    }
+
     final timeout = ref.read(startupSplashTimeoutProvider);
     _timeoutTimer = Timer(timeout, beginDismiss);
-    _readySubscription = ref.listen<bool>(startupTabReadyProvider, (_, ready) {
-      if (ready) {
-        beginDismiss();
-      }
-    });
+
+    if (ref.read(startupTabReadyProvider)) {
+      _onDataReady();
+    } else {
+      _readySubscription = ref.listen<bool>(startupTabReadyProvider, (
+        _,
+        ready,
+      ) {
+        if (ready) {
+          _onDataReady();
+        }
+      });
+    }
     return StartupSplashPhase.active;
   }
 
+  void _onDataReady() {
+    if (_dataReady) return;
+    _dataReady = true;
+    _readySubscription?.close();
+    _readySubscription = null;
+
+    final thumbnailTimeout = ref.read(startupSplashThumbnailTimeoutProvider);
+    _thumbnailTimeoutTimer = Timer(thumbnailTimeout, beginDismiss);
+    _tracker.attachListener(_evaluateThumbnails);
+
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) => _onFirstPostFrameAfterDataReady());
+    binding.ensureVisualUpdate();
+  }
+
+  void _onFirstPostFrameAfterDataReady() {
+    if (!ref.mounted || state != StartupSplashPhase.active) return;
+    if (!_tracker.hasVisibleThumbnails) {
+      beginDismiss();
+      return;
+    }
+    final settleDelay = ref.read(startupSplashSwitchSettleProvider);
+    if (settleDelay <= Duration.zero) {
+      _switchSettled = true;
+      _evaluateThumbnails();
+      return;
+    }
+    _switchSettleTimer = Timer(settleDelay, () {
+      if (!ref.mounted || state != StartupSplashPhase.active) return;
+      _switchSettled = true;
+      _evaluateThumbnails();
+    });
+  }
+
+  void _evaluateThumbnails() {
+    if (!ref.mounted ||
+        state != StartupSplashPhase.active ||
+        !_dataReady ||
+        !_switchSettled) {
+      return;
+    }
+    if (_tracker.isThresholdMet) {
+      beginDismiss();
+    }
+  }
+
   void beginDismiss() {
-    if (state != StartupSplashPhase.active) return;
+    if (!ref.mounted || state != StartupSplashPhase.active) return;
     _cleanup();
     state = StartupSplashPhase.fadingOut;
   }
 
   void completeDismiss() {
-    if (state == StartupSplashPhase.dismissed) return;
+    if (!ref.mounted || state == StartupSplashPhase.dismissed) return;
     _cleanup();
     state = StartupSplashPhase.dismissed;
   }
@@ -142,8 +398,13 @@ class StartupSplashController extends Notifier<StartupSplashPhase> {
   void _cleanup() {
     _timeoutTimer?.cancel();
     _timeoutTimer = null;
+    _thumbnailTimeoutTimer?.cancel();
+    _thumbnailTimeoutTimer = null;
+    _switchSettleTimer?.cancel();
+    _switchSettleTimer = null;
     _readySubscription?.close();
     _readySubscription = null;
+    _tracker.stopTracking();
   }
 }
 

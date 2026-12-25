@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../app/startup_splash_overlay.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_innertube_parser.dart';
 import 'artwork_image_provider.dart';
@@ -100,6 +101,62 @@ class _YtmArtworkState extends State<YtmArtwork> {
   /// frameBuilder 内でのみ読み書きする描画用フラグのため setState は不要（再ビルドを起こさない）。
   bool _hasPaintedFrame = false;
 
+  StartupSplashThumbnailTracker? _splashTracker;
+  StartupSplashThumbnailHandle? _splashHandle;
+  String? _trackedSplashUrl;
+  bool _reportedSplashSettled = false;
+
+  void _syncSplashTracking(String? effectiveUrl) {
+    final tracker = StartupSplashThumbnailScope.maybeOf(context);
+    // Bundled local assets (`assets/`) paint almost immediately and are not
+    // network thumbnails; skip tracking them so they never hold the splash.
+    if (tracker == null ||
+        !tracker.isTracking ||
+        effectiveUrl == null ||
+        effectiveUrl.startsWith('assets/')) {
+      _unregisterSplashHandle();
+      return;
+    }
+    if (_splashTracker == tracker &&
+        _trackedSplashUrl == effectiveUrl &&
+        _splashHandle != null) {
+      return;
+    }
+    _unregisterSplashHandle();
+    _splashTracker = tracker;
+    _trackedSplashUrl = effectiveUrl;
+    _reportedSplashSettled = false;
+    _splashHandle = tracker.register(
+      url: effectiveUrl,
+      contextGetter: () => context,
+    );
+  }
+
+  void _unregisterSplashHandle() {
+    final handle = _splashHandle;
+    if (handle != null) {
+      _splashTracker?.unregister(handle);
+    }
+    _splashHandle = null;
+    _splashTracker = null;
+    _trackedSplashUrl = null;
+    _reportedSplashSettled = false;
+  }
+
+  void _reportSplashSettled() {
+    if (_reportedSplashSettled) return;
+    final handle = _splashHandle;
+    if (handle == null) return;
+    _reportedSplashSettled = true;
+    _splashTracker?.markSettled(handle);
+  }
+
+  @override
+  void dispose() {
+    _unregisterSplashHandle();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = widget.size;
@@ -112,6 +169,7 @@ class _YtmArtworkState extends State<YtmArtwork> {
     if (effective == null) {
       _hasPaintedFrame = false;
     }
+    _syncSplashTracking(effective);
 
     return ClipRRect(
       borderRadius: widget.borderRadius,
@@ -143,12 +201,14 @@ class _YtmArtworkState extends State<YtmArtwork> {
                       (context, child, frame, wasSynchronouslyLoaded) {
                         if (wasSynchronouslyLoaded) {
                           _hasPaintedFrame = true;
+                          _reportSplashSettled();
                           return child;
                         }
                         // gaplessPlayback で旧画像が残っている間は透明に戻さない
                         final visible = frame != null || _hasPaintedFrame;
                         if (frame != null) {
                           _hasPaintedFrame = true;
+                          _reportSplashSettled();
                         }
                         return AnimatedOpacity(
                           opacity: visible ? 1.0 : 0.0,
@@ -160,6 +220,7 @@ class _YtmArtworkState extends State<YtmArtwork> {
                   errorBuilder: (_, _, _) {
                     // 失敗後の次 URL は旧画像が無いのでフェードインから始める
                     _hasPaintedFrame = false;
+                    _reportSplashSettled();
                     return const SizedBox.shrink();
                   },
                 ),
