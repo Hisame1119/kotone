@@ -666,10 +666,13 @@ class SettingsGroup extends StatelessWidget {
       }
       rows.add(children[i]);
     }
+    // Stretch both columns so the card fills the available width and
+    // plain text rows start at the card inset instead of being centred
+    // (or shrinking the card) by the column defaults.
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (header != null)
             Padding(
@@ -692,7 +695,10 @@ class SettingsGroup extends StatelessWidget {
                   : BorderSide(color: surface.hairline(0.08), width: 0.8),
             ),
             clipBehavior: Clip.antiAlias,
-            child: Column(children: rows),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: rows,
+            ),
           ),
           if (footer != null)
             Padding(

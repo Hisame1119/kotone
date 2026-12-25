@@ -394,10 +394,12 @@ class _FeedbackFormPageState extends ConsumerState<FeedbackFormPage> {
                 ),
                 loading: () => Text(
                   '…',
+                  key: const Key('feedback_attach_loading_text'),
                   style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
                 ),
                 error: (_, _) => Text(
                   _attachText(l10n, const FeedbackEnvironment()),
+                  key: const Key('feedback_attach_error_text'),
                   style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
                 ),
               ),
