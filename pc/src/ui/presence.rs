@@ -50,6 +50,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
     }
     // `sync_discord` sends what changed.
     app.discord_prefs = prefs;
+    ios_relay_section(app, ui);
 }
 
 /// Everything under the Rich Presence switch's section, which shows only while it's on.
@@ -432,4 +433,123 @@ fn member_row(ui: &mut Ui, c: &Card, name: &str, avatar: Option<&str>, width: f3
 
 fn full_uv() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
+}
+
+/// Settings › Discord › iPhone / iPad (iOS): pair an iOS device over the E2EE relay
+/// so its playback shows on Discord while PC Kotone is idle.
+fn ios_relay_section(app: &mut App, ui: &mut Ui) {
+    use crate::ios_presence::Status as IosStatus;
+
+    let status = app.ios_presence.status().clone();
+    let is_paired = app.ios_presence.is_paired();
+    let note = if app.discord_enabled {
+        crate::tr!("discord-ios-note")
+    } else {
+        crate::tr!("discord-ios-note-disabled")
+    };
+
+    settings_section(ui, crate::tr!("discord-ios-section"), None, Some(note), |ui| {
+        let (status_label, status_desc) = match &status {
+            IosStatus::Unpaired => (
+                crate::tr!("discord-ios-status-unpaired").to_owned(),
+                crate::tr!("discord-ios-desc").to_owned(),
+            ),
+            IosStatus::PairingStarting => (
+                crate::tr!("discord-ios-status-starting").to_owned(),
+                crate::tr!("discord-ios-pairing-instructions").to_owned(),
+            ),
+            IosStatus::Pairing { expires_at, .. } => {
+                let secs = expires_at.saturating_duration_since(std::time::Instant::now()).as_secs();
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+                (
+                    crate::tr!("discord-ios-status-pairing", seconds = secs),
+                    crate::tr!("discord-ios-pairing-instructions").to_owned(),
+                )
+            }
+            IosStatus::Connecting => (
+                crate::tr!("discord-ios-status-connecting").to_owned(),
+                crate::tr!("discord-ios-desc").to_owned(),
+            ),
+            IosStatus::Connected => (
+                crate::tr!("discord-ios-status-connected").to_owned(),
+                crate::tr!("discord-ios-desc").to_owned(),
+            ),
+            IosStatus::Sharing { title, artist } => {
+                let song = if artist.is_empty() {
+                    title.clone()
+                } else {
+                    format!("{title} — {artist}")
+                };
+                (
+                    crate::tr!("discord-ios-status-sharing", song = song),
+                    crate::tr!("discord-ios-desc").to_owned(),
+                )
+            }
+            IosStatus::Error(msg) => (
+                msg.clone(),
+                crate::tr!("discord-ios-desc").to_owned(),
+            ),
+        };
+
+        setting_row(ui, &status_label, Some(&status_desc), |ui| {
+            match &status {
+                IosStatus::PairingStarting | IosStatus::Pairing { .. } => {
+                    if widgets::pill(ui, crate::tr!("discord-ios-cancel"), None, false).clicked() {
+                        app.ios_presence.cancel_pairing();
+                    }
+                }
+                _ if is_paired => {
+                    if widgets::pill(ui, crate::tr!("discord-ios-unpair"), None, false).clicked() {
+                        app.ios_presence.unpair(&app.backend);
+                    }
+                }
+                _ => {
+                    if widgets::pill(ui, crate::tr!("discord-ios-pair"), None, true).clicked() {
+                        app.ios_presence.start_pairing(&app.backend);
+                    }
+                }
+            }
+        });
+
+        if let IosStatus::Pairing { code, qr_url, .. } = &status {
+            divider(ui);
+            ui.add_space(12.0);
+            ui.horizontal_top(|ui| {
+                ui.add_space(16.0);
+                paint_qr_code(ui, qr_url, 132.0);
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(crate::tr!("discord-ios-code-label")).font(theme::semibold(12.5)).color(theme::text_dim()));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(code).font(theme::bold(24.0)).color(theme::text()));
+                    ui.add_space(8.0);
+                    if widgets::pill(ui, crate::tr!("discord-ios-copy-code"), None, false).clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                });
+            });
+            ui.add_space(12.0);
+        }
+    });
+}
+
+fn paint_qr_code(ui: &mut Ui, data: &str, size: f32) {
+    let Ok(qr) = qrcode::QrCode::new(data.as_bytes()) else {
+        return;
+    };
+    let width = qr.width();
+    let quiet = 2usize;
+    let total = width + quiet * 2;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    ui.painter().rect_filled(rect, 8.0, Color32::WHITE);
+    let cell = size / total as f32;
+    for y in 0..width {
+        for x in 0..width {
+            if qr[(x, y)] == qrcode::Color::Dark {
+                let min = pos2(rect.left() + (x + quiet) as f32 * cell, rect.top() + (y + quiet) as f32 * cell);
+                let r = Rect::from_min_size(min, Vec2::splat(cell.ceil()));
+                ui.painter().rect_filled(r, 0.0, Color32::BLACK);
+            }
+        }
+    }
 }

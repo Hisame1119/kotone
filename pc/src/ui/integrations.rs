@@ -68,7 +68,15 @@ impl App {
         } else {
             prefs
         };
-        let want = self.discord_presence().filter(|p| !p.paused || prefs.when_paused).map(|p| crate::discord::Card::new(&p, prefs));
+        let pc_presence = self.discord_presence();
+        let phone_presence = self.ios_presence.active_presence();
+        let want = crate::discord::resolve_effective_card(
+            self.discord_enabled,
+            pc_presence.as_ref(),
+            phone_presence,
+            prefs,
+            crate::unix_ms() as i64,
+        );
         let same = match (&want, &self.discord_sent) {
             (Some(a), Some(b)) => a.same(b),
             (a, b) => a.is_none() && b.is_none(),

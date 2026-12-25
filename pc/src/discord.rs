@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 
 /// Application ID from the Discord Developer Portal. Its name is what Discord shows
 /// as "Listening to <name>" in the profile card.
-const CLIENT_ID: &str = "1521756469433991299";
+pub const CLIENT_ID: &str = "1585672125065199778";
 
 /// That application's name, unless the listener gives another.
-pub const APP_NAME: &str = "Youtube Music";
+pub const APP_NAME: &str = "Kotone";
 
 /// ytm-rs's icon, from its website: the example song's artwork in Settings' preview.
 pub const ICON: &str = "https://grapedjuice.github.io/ytm-rs/icon-192.png";
@@ -243,6 +243,61 @@ pub struct Line {
     pub url: Option<String>,
 }
 
+/// Playback state received from the paired iOS Kotone app over the E2EE relay.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhonePresence {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub artwork_url: Option<String>,
+    /// Unix ms when the song (virtually) started in PC clock coordinates.
+    pub start_ms: i64,
+    /// Unix ms when the song ends in PC clock coordinates (`None` when duration is unknown).
+    pub end_ms: Option<i64>,
+    /// Unix ms when this shared state expires on PC.
+    pub expires_at_ms: i64,
+}
+
+/// Validates an external HTTPS artwork URL for Discord (max 256 chars, non-empty host,
+/// no ASCII whitespace or control characters).
+pub fn sanitize_https_artwork_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return None;
+    }
+    if trimmed.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace()) {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none_or(str::is_empty) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+/// Resolves which Discord Rich Presence card should be shown right now:
+/// 1. Disabled in PC settings -> `None` (blocks both PC and phone cards).
+/// 2. Active PC track (playing, or paused with `prefs.when_paused`) -> PC card.
+/// 3. Unexpired iOS track -> fixed phone card (inheriting custom `prefs.app_name` or `"Kotone"`).
+/// 4. Otherwise -> `None`.
+pub fn resolve_effective_card(
+    discord_enabled: bool,
+    pc: Option<&Presence>,
+    phone: Option<&PhonePresence>,
+    prefs: &Prefs,
+    now_ms: i64,
+) -> Option<Card> {
+    if !discord_enabled {
+        return None;
+    }
+    if let Some(p) = pc.filter(|p| !p.paused || prefs.when_paused) {
+        return Some(Card::new(p, prefs));
+    }
+    phone
+        .filter(|ph| now_ms < ph.expires_at_ms)
+        .and_then(|ph| Card::from_phone(ph, &prefs.app_name))
+}
+
 /// The card as Discord draws it, from a song and the listener's settings. Settings'
 /// preview draws the same thing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -315,6 +370,38 @@ impl Card {
             times: (prefs.progress && !p.paused).then_some((p.start_ms, p.end_ms)),
             buttons,
         }
+    }
+
+    /// Fixed card layout for iOS-shared playback: song title, artist, album (hover),
+    /// cover art, and progress, with no buttons/links/badges. Only the optional custom
+    /// app name from PC settings overrides the default "Kotone".
+    pub fn from_phone(p: &PhonePresence, custom_app_name: &str) -> Option<Self> {
+        let title = p.title.trim();
+        if title.is_empty() {
+            return None;
+        }
+        let name = Some(custom_app_name.trim()).filter(|n| !n.is_empty()).map(str::to_owned);
+        let art = p.artwork_url.as_deref().and_then(sanitize_https_artwork_url);
+        let artist = Some(p.artist.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| Line { text: s.to_owned(), url: None });
+        let album = art.as_ref().and_then(|_| {
+            p.album
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| Line { text: s.to_owned(), url: None })
+        });
+        Some(Self {
+            name,
+            status: Status::Line1,
+            lines: [Some(Line { text: title.to_owned(), url: None }), artist, album],
+            art,
+            art_url: None,
+            badge: None,
+            times: Some((p.start_ms, p.end_ms)),
+            buttons: Vec::new(),
+        })
     }
 
     pub fn name(&self) -> &str {
@@ -714,5 +801,97 @@ mod tests {
     fn prefs_saved_before_a_field_existed_still_load() {
         let p: Prefs = serde_json::from_str(r#"{"when_paused":true}"#).unwrap();
         assert_eq!(p, Prefs { when_paused: true, ..Prefs::default() });
+    }
+
+    fn phone_song(expires_at_ms: i64) -> PhonePresence {
+        PhonePresence {
+            title: "Night Dancer".into(),
+            artist: "imase".into(),
+            album: Some("BONSAI".into()),
+            artwork_url: Some("https://lh3.googleusercontent.com/cover=w544-h544".into()),
+            start_ms: 10_000,
+            end_ms: Some(220_000),
+            expires_at_ms,
+        }
+    }
+
+    #[test]
+    fn default_app_name_and_client_id_are_kotone() {
+        assert_eq!(APP_NAME, "Kotone");
+        assert_eq!(CLIENT_ID, "1585672125065199778");
+        assert_eq!(Card::new(&song(), &Prefs::default()).name(), "Kotone");
+    }
+
+    #[test]
+    fn priority_between_pc_and_phone_follows_discord_settings() {
+        let now = 50_000;
+        let pc_playing = song();
+        let pc_paused = Presence { paused: true, ..song() };
+        let phone = phone_song(140_000);
+        let default_prefs = Prefs::default();
+
+        // Discord disabled blocks both PC and phone.
+        assert!(resolve_effective_card(false, Some(&pc_playing), Some(&phone), &default_prefs, now).is_none());
+        assert!(resolve_effective_card(false, None, Some(&phone), &default_prefs, now).is_none());
+
+        // PC playing always beats phone.
+        let card = resolve_effective_card(true, Some(&pc_playing), Some(&phone), &default_prefs, now).unwrap();
+        assert_eq!(card.lines[0].as_ref().unwrap().text, "Believer");
+
+        // PC paused with when_paused=false falls back to phone.
+        let card = resolve_effective_card(true, Some(&pc_paused), Some(&phone), &default_prefs, now).unwrap();
+        assert_eq!(card.lines[0].as_ref().unwrap().text, "Night Dancer");
+        assert_eq!(card.lines[1].as_ref().unwrap().text, "imase");
+        assert_eq!(card.lines[2].as_ref().unwrap().text, "BONSAI");
+        assert!(card.buttons.is_empty());
+        assert!(card.badge.is_none());
+        assert_eq!(card.name(), "Kotone");
+
+        // PC paused with when_paused=true keeps PC card priority.
+        let keep_paused = Prefs { when_paused: true, ..Prefs::default() };
+        let card = resolve_effective_card(true, Some(&pc_paused), Some(&phone), &keep_paused, now).unwrap();
+        assert_eq!(card.lines[0].as_ref().unwrap().text, "Believer");
+
+        // PC stopped shows phone while unexpired, and clears at/after expiry.
+        assert!(resolve_effective_card(true, None, Some(&phone), &default_prefs, 139_999).is_some());
+        assert!(resolve_effective_card(true, None, Some(&phone), &default_prefs, 140_000).is_none());
+
+        // Custom app_name in PC settings applies to both PC and phone cards; PC hide_details/buttons do not alter phone card.
+        let custom = Prefs {
+            app_name: "My Kotone".into(),
+            hide_details: true,
+            show_buttons: true,
+            badge: BadgeShows::AppIcon,
+            ..Prefs::default()
+        };
+        let pc_card = resolve_effective_card(true, Some(&pc_playing), Some(&phone), &custom, now).unwrap();
+        assert_eq!(pc_card.name(), "My Kotone");
+        let phone_card = resolve_effective_card(true, None, Some(&phone), &custom, now).unwrap();
+        assert_eq!(phone_card.name(), "My Kotone");
+        assert_eq!(phone_card.lines[0].as_ref().unwrap().text, "Night Dancer");
+        assert!(phone_card.buttons.is_empty());
+        assert!(phone_card.badge.is_none());
+    }
+
+    #[test]
+    fn phone_card_sanitizes_artwork_and_handles_unknown_duration() {
+        let bad_urls = [
+            "http://example.com/a.jpg",
+            "file:///Users/a.jpg",
+            "https://example.com/a b.jpg",
+            &format!("https://example.com/{}", "a".repeat(250)),
+        ];
+        for url in bad_urls {
+            let ph = PhonePresence {
+                artwork_url: Some(url.to_owned()),
+                end_ms: None,
+                ..phone_song(100_000)
+            };
+            let card = Card::from_phone(&ph, "").unwrap();
+            assert!(card.art.is_none(), "expected rejected url: {url}");
+            // Without artwork, hover text (line 3 / album) is omitted.
+            assert!(card.lines[2].is_none());
+            assert_eq!(card.times, Some((10_000, None)));
+        }
     }
 }
