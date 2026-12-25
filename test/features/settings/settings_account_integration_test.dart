@@ -8,6 +8,7 @@ import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/discord_presence_provider.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
@@ -446,6 +447,100 @@ void main() {
     expect(800 - trailingRect.right, closeTo(_headerVisualInset, 0.5));
     expect(titleRect.center.dx, closeTo(400, 0.5));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    '連携ページで Android 利用可能時に Discord トグルが既定オフで永続化され、非利用可能時は非表示 (A1/A3)',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            discordPresenceAvailableProvider.overrideWithValue(false),
+          ],
+          child: const MaterialApp(
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: Locale('ja'),
+            home: Scaffold(body: ConnectionsSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings_discord_presence_switch')),
+        findsNothing,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [discordPresenceAvailableProvider.overrideWithValue(true)],
+          child: const MaterialApp(
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: Locale('ja'),
+            home: Scaffold(body: ConnectionsSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final toggleTile = find.byKey(
+        const Key('settings_discord_presence_switch'),
+      );
+      expect(toggleTile, findsOneWidget);
+      expect(
+        tester.getSize(toggleTile).height,
+        greaterThanOrEqualTo(kMinTapTarget),
+      );
+      expect(find.textContaining('Discord アプリがインストールされ'), findsOneWidget);
+
+      await tester.tap(toggleTile);
+      await tester.pumpAndSettle();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(DiscordPresenceSettingNotifier.prefKey), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('連携ページの Discord トグルが狭幅 360pt・RTL・文字倍率 1.3・横画面で崩れない (R1)', (
+    tester,
+  ) async {
+    for (final spec in <(Size, Locale, double)>[
+      (const Size(360, 640), const Locale('ja'), 1.3),
+      (const Size(360, 640), const Locale('ar'), 1.3),
+      (const Size(915, 412), const Locale('en'), 1.0),
+    ]) {
+      final (size, locale, scale) = spec;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [discordPresenceAvailableProvider.overrideWithValue(true)],
+          child: MaterialApp(
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: locale,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const Scaffold(body: ConnectionsSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings_discord_presence_switch')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
   });
 }
 

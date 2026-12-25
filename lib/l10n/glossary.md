@@ -55,11 +55,12 @@
 | エピソード / 番組 | episode / show | ポッドキャストの 1 回分と、そのまとまり。de は Folge / Sendung、ru・uk は выпуск・випуск / шоу |
 | 後で視聴するエピソード | Episodes for Later | YouTube Music の自動プレイリスト名。各言語の画面で引用符または大文字で名前と分かるようにする |
 | TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」は Apple の各言語の表記に合わせる |
+| Discord への再生中表示 | Discord Presence | Android で端末内の Discord アプリ経由により再生中の曲をプロフィールへ表示する機能。固有名詞 `Discord` は全ロケールで原文のまま |
 
 ## 訳さない固有名詞
 
 Kotone、YouTube Music、YouTube、Unison、Better Lyrics（BetterLyrics）、
-Offline Mix、Google、Premium、Recap、曲名・アーティスト名・プレイリスト名
+Offline Mix、Google、Discord、Premium、Recap、曲名・アーティスト名・プレイリスト名
 などの利用者コンテンツ、鍵 ID やバージョン番号などの識別子。
 これらは全ロケールで原文のまま置く。
 

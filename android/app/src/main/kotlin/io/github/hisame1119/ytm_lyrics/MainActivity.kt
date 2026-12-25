@@ -23,6 +23,24 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
+private val discordPresenceEngineListener =
+  object : FlutterEngine.EngineLifecycleListener {
+    override fun onPreEngineRestart() {
+      clearPresence()
+    }
+
+    override fun onEngineWillDestroy() {
+      clearPresence()
+    }
+
+    private fun clearPresence() {
+      try {
+        DiscordPresenceBridge.clearPresence()
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
 class MainActivity : AudioServiceActivity() {
   companion object {
     private const val DEFAULT_ALIAS = ".MainActivityDefault"
@@ -110,6 +128,12 @@ class MainActivity : AudioServiceActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     captureTvLoginIntent(intent)
     super.onCreate(savedInstanceState)
+    DiscordPresenceBridge.onActivityCreated(this)
+  }
+
+  override fun onDestroy() {
+    DiscordPresenceBridge.onActivityDestroyed(this)
+    super.onDestroy()
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -190,6 +214,56 @@ class MainActivity : AudioServiceActivity() {
       flutterEngine.dartExecutor.binaryMessenger,
       "ytm_lyrics_ios/device_power_events",
     ).setStreamHandler(devicePowerStreamHandler)
+
+    // Dart cannot clear the card once its engine is gone, so do it natively.
+    flutterEngine.addEngineLifecycleListener(discordPresenceEngineListener)
+    MethodChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/discord_presence",
+    ).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isSdkBundled" -> result.success(DiscordPresenceBridge.isSdkBundled())
+        "updatePresence" -> {
+          val appId = call.argument<String>("appId").orEmpty()
+          val name = call.argument<String>("name").orEmpty()
+          val details = call.argument<String>("details").orEmpty()
+          val state = call.argument<String>("state")
+          val largeText = call.argument<String>("largeText")
+          val largeImageUrl = call.argument<String>("largeImageUrl")
+          val startTimestampMs =
+            (call.argument<Number>("startTimestampMs")?.toLong()) ?: 0L
+          val endTimestampMs =
+            call.argument<Number>("endTimestampMs")?.toLong()
+          val statusDisplayType =
+            call.argument<String>("statusDisplayType") ?: "details"
+          val ok = try {
+            DiscordPresenceBridge.updatePresence(
+              appId = appId,
+              name = name,
+              details = details,
+              state = state,
+              largeText = largeText,
+              largeImageUrl = largeImageUrl,
+              startTimestampMs = startTimestampMs,
+              endTimestampMs = endTimestampMs,
+              statusDisplayType = statusDisplayType,
+            )
+          } catch (_: Throwable) {
+            false
+          }
+          result.success(ok)
+        }
+        "clearPresence" -> {
+          val cleared = try {
+            DiscordPresenceBridge.clearPresence()
+          } catch (_: Throwable) {
+            false
+          }
+          result.success(cleared)
+        }
+        else -> result.notImplemented()
+      }
+    }
 
     MethodChannel(
       flutterEngine.dartExecutor.binaryMessenger,

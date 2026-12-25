@@ -236,6 +236,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
                 ? _unloadedPositionMs
                 : _backend.currentPositionMs);
 
+  /// Canonical song-timeline position (adjusting paired music video offsets).
+  int get canonicalPlaybackPositionMs => _currentHistoryPositionMs();
+
   /// Canonical song-timeline position used for history watchtime reporting.
   int _currentHistoryPositionMs([int? rawPosMs]) {
     final raw = rawPosMs ?? currentPlaybackPositionMs;

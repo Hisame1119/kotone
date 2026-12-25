@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/app_message.dart';
+import '../../discord_presence/presentation/providers/discord_presence_provider.dart';
 import '../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../translation/domain/translation_models.dart';
 import '../presentation/providers/app_icon_provider.dart';
@@ -90,6 +91,7 @@ class SettingsBackupService {
     AppThemeModeNotifier.prefKey,
     AppAccentColorNotifier.prefKey,
     AppLocaleNotifier.prefKey,
+    DiscordPresenceSettingNotifier.prefKey,
   };
 
   static final Set<String> _validIconIds = {
@@ -202,6 +204,7 @@ class SettingsBackupService {
     settings[AppLocaleNotifier.prefKey] = AppLocaleOption.fromStorage(
       store.getString(AppLocaleNotifier.prefKey),
     ).storageKey;
+    putBool(DiscordPresenceSettingNotifier.prefKey, false);
 
     final payload = <String, Object?>{
       'app': appId,
@@ -326,6 +329,7 @@ class SettingsBackupService {
       case KeepScreenOnNotifier.prefKey:
       case AutoLowPowerSettingNotifier.prefKey:
       case HideExplicitNotifier.prefKey:
+      case DiscordPresenceSettingNotifier.prefKey:
         if (value is! bool) {
           throw SettingsBackupException(
             AppMessage(
@@ -650,6 +654,7 @@ class SettingsBackupService {
           ref.read(appThemeModeProvider.notifier).reloadFromPrefs(),
           ref.read(appAccentColorProvider.notifier).reloadFromPrefs(),
           ref.read(appLocaleProvider.notifier).reloadFromPrefs(),
+          ref.read(discordPresenceSettingProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             ref.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);
@@ -668,6 +673,9 @@ class SettingsBackupService {
           container.read(appThemeModeProvider.notifier).reloadFromPrefs(),
           container.read(appAccentColorProvider.notifier).reloadFromPrefs(),
           container.read(appLocaleProvider.notifier).reloadFromPrefs(),
+          container
+              .read(discordPresenceSettingProvider.notifier)
+              .reloadFromPrefs(),
           if (!skipIconReload)
             container.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/platform/tv_platform.dart';
+import '../features/discord_presence/presentation/widgets/discord_presence_host.dart';
 import '../features/settings/presentation/providers/app_locale_provider.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
@@ -83,9 +84,13 @@ class YtmLyricsApp extends ConsumerWidget {
           value: surface.systemUiOverlayStyle,
           child: OrientationPolicyHost(
             child: KeepScreenOnHost(
-              child: UpdateCheckHost(
-                child: TvLoginLinkHost(
-                  child: Stack(children: [?child, const FrameTimingOverlay()]),
+              child: DiscordPresenceHost(
+                child: UpdateCheckHost(
+                  child: TvLoginLinkHost(
+                    child: Stack(
+                      children: [?child, const FrameTimingOverlay()],
+                    ),
+                  ),
                 ),
               ),
             ),

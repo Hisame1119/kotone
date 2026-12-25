@@ -399,7 +399,64 @@ jobs:
           EOF
           chmod 600 android/key.properties
 
+      - name: Fetch Discord Social SDK AAR (if configured)
+        env:
+          DISCORD_SOCIAL_SDK_AAR_URL: ${{ secrets.DISCORD_SOCIAL_SDK_AAR_URL }}
+          DISCORD_SOCIAL_SDK_AAR_TOKEN: ${{ secrets.DISCORD_SOCIAL_SDK_AAR_TOKEN }}
+          DISCORD_SOCIAL_SDK_AAR_SHA256: ${{ secrets.DISCORD_SOCIAL_SDK_AAR_SHA256 }}
+        run: |
+          if [ -z "$DISCORD_SOCIAL_SDK_AAR_URL" ]; then
+            echo "DISCORD_SOCIAL_SDK_AAR_URL is not set; building Android APK with no-op Discord stub."
+            exit 0
+          fi
+          mkdir -p android/app/libs
+          aar_path="android/app/libs/discord_partner_sdk.aar"
+          if [ -n "$DISCORD_SOCIAL_SDK_AAR_TOKEN" ]; then
+            curl -fsSL -H "Authorization: Bearer ${DISCORD_SOCIAL_SDK_AAR_TOKEN}" -o "$aar_path" "$DISCORD_SOCIAL_SDK_AAR_URL"
+          else
+            curl -fsSL -o "$aar_path" "$DISCORD_SOCIAL_SDK_AAR_URL"
+          fi
+          if [ "$IS_RELEASE_TAG" = "true" ] && [ -z "$DISCORD_SOCIAL_SDK_AAR_SHA256" ]; then
+            echo "::error::DISCORD_SOCIAL_SDK_AAR_SHA256 is required for release tag builds."
+            exit 1
+          fi
+          if [ -n "$DISCORD_SOCIAL_SDK_AAR_SHA256" ]; then
+            expected="$(printf '%s' "$DISCORD_SOCIAL_SDK_AAR_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+            actual="$(sha256sum "$aar_path" | awk '{print tolower($1)}')"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::discord_partner_sdk.aar SHA-256 mismatch."
+              rm -f "$aar_path"
+              exit 1
+            fi
+          fi
+
+      - name: Require Discord Social SDK and valid App ID on release tag builds
+        if: env.IS_RELEASE_TAG == 'true'
+        env:
+          DISCORD_APP_ID: ${{ secrets.DISCORD_APP_ID }}
+          DISCORD_SOCIAL_SDK_AAR_SHA256: ${{ secrets.DISCORD_SOCIAL_SDK_AAR_SHA256 }}
+        run: |
+          if [ ! -s "android/app/libs/discord_partner_sdk.aar" ]; then
+            echo "::error::android/app/libs/discord_partner_sdk.aar is required for release tag builds."
+            exit 1
+          fi
+          if [ -z "$DISCORD_SOCIAL_SDK_AAR_SHA256" ]; then
+            echo "::error::DISCORD_SOCIAL_SDK_AAR_SHA256 is required for release tag builds."
+            exit 1
+          fi
+          effective_app_id="$DISCORD_APP_ID"
+          if [ -z "$effective_app_id" ]; then
+            effective_app_id="$(python3 -c "import re; from pathlib import Path; src = Path('lib/features/discord_presence/domain/discord_presence_models.dart').read_text(encoding='utf-8'); m = re.search(r\"KOTONE_DISCORD_APP_ID'[^)]*defaultValue:\\s*'([0-9]+)'\", src); print(m.group(1) if m else '')")"
+          fi
+          python3 -c "import re, sys; a = sys.argv[1].strip(); ok = bool(re.fullmatch(r'[1-9][0-9]*', a)) and int(a) <= (1 << 64) - 1; sys.exit(0 if ok else 1)" "$effective_app_id" || {
+            echo "::error::A valid unsigned 64-bit decimal Discord Application ID is required for release tag builds."
+            exit 1
+          }
+          echo "KOTONE_REQUIRE_DISCORD_SDK=true" >> "$GITHUB_ENV"
+
       - name: Build release Android APK
+        env:
+          DISCORD_APP_ID: ${{ secrets.DISCORD_APP_ID }}
         run: |
           define=""
           if [ "$IS_RELEASE_TAG" = "true" ]; then
@@ -410,6 +467,9 @@ jobs:
           fi
           if [ "$FEEDBACK_FORM_BUILD" = "true" ]; then
             define="$define --dart-define=KOTONE_FEEDBACK_FORM=true"
+          fi
+          if [ -n "$DISCORD_APP_ID" ]; then
+            define="$define --dart-define=KOTONE_DISCORD_APP_ID=${DISCORD_APP_ID}"
           fi
           flutter build apk --release --build-name="${DISPLAY_VERSION}" --build-number="${GITHUB_RUN_NUMBER}" $define
           mkdir -p dist

@@ -39,6 +39,19 @@ val resolvedKeystoreFile: File? =
         null
     }
 
+val discordSdkAar = file("libs/discord_partner_sdk.aar")
+val hasDiscordSdkAar = discordSdkAar.exists()
+val hasDiscordSdkSources = file("src/discordSdk/kotlin").exists()
+val requireDiscordSdk =
+    System.getenv("KOTONE_REQUIRE_DISCORD_SDK") == "true" ||
+        project.findProperty("requireDiscordSdk")?.toString() == "true"
+if (requireDiscordSdk && (!hasDiscordSdkAar || !hasDiscordSdkSources)) {
+    throw org.gradle.api.GradleException(
+        "KOTONE_REQUIRE_DISCORD_SDK is enabled, but android/app/libs/discord_partner_sdk.aar or src/discordSdk/kotlin is missing.",
+    )
+}
+val enableDiscordSdk = hasDiscordSdkAar && hasDiscordSdkSources
+
 android {
     namespace = "io.github.hisame1119.ytm_lyrics"
     // The Cast plugin needs 37.
@@ -48,6 +61,25 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        getByName("main") {
+            java.srcDir(
+                if (enableDiscordSdk) "src/discordSdk/kotlin" else "src/noDiscordSdk/kotlin",
+            )
+        }
+    }
+
+    if (enableDiscordSdk) {
+        buildFeatures {
+            prefab = true
+        }
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+            }
+        }
     }
 
     lint {
@@ -61,6 +93,16 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        if (enableDiscordSdk) {
+            externalNativeBuild {
+                cmake {
+                    // The SDK exposes a C ABI, so the C++ runtime stays private.
+                    arguments("-DANDROID_STL=c++_static")
+                    // Match the ABIs shipped by Flutter; the SDK also has x86.
+                    abiFilters("arm64-v8a", "armeabi-v7a", "x86_64")
+                }
+            }
+        }
     }
 
     signingConfigs {
@@ -94,4 +136,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    if (enableDiscordSdk) {
+        implementation(files(discordSdkAar))
+    }
 }
