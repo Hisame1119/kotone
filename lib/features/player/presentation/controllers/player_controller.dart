@@ -791,7 +791,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _playRequestedSub = _backend.playRequestedStream.listen((_) {
       if (!ref.mounted || _stationOwnsBackend) return;
       if (state.isUsingVideoBackend) {
-        if (!state.isPlaying) unawaited(togglePlayPause());
+        if (state.isPlaying) {
+          // The OS may have stopped the video without a state change. This
+          // does nothing when the video is really playing.
+          unawaited(_videoBackend.resumeAfterForeground());
+        } else {
+          unawaited(togglePlayPause());
+        }
         return;
       }
       final acquisition = _acquisition;

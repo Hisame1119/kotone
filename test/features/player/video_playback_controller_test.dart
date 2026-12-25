@@ -846,6 +846,19 @@ void main() {
       expect(videoBackend.isSilentlySuspendedByOs, isFalse);
     });
 
+    test('a remote play restarts a silently stopped video (A5, A6)', () async {
+      await startVideo();
+      videoBackend.simulatePosition(42000);
+      ctrl().setAppForeground(false);
+      videoBackend.simulateSilentOsSuspend();
+      final audioPlays = audioBackend.playCallCount;
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(videoBackend.isSilentlySuspendedByOs, isFalse);
+      expect(videoBackend.currentPositionMs, 42000);
+      expect(audioBackend.playCallCount, audioPlays);
+    });
+
     test('a seek in the background keeps the resume guard (A5)', () async {
       await startVideo();
       ctrl().setAppForeground(false);
