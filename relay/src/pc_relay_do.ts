@@ -455,16 +455,22 @@ export class PcRelayDO {
     const activePair = await this.state.storage.get<ActivePairRecord | null>(KEY_ACTIVE_PAIR);
     const tokenHash = await sha256Hex(token);
     const isHost = constantTimeEqual(tokenHash, hostHash);
-    const isPhone =
-      activePair !== null &&
-      activePair !== undefined &&
-      activePair.pair_id === pairId &&
-      constantTimeEqual(tokenHash, activePair.phone_token_hash);
 
-    if (!isHost && !isPhone) {
-      if (!activePair || activePair.pair_id !== pairId) {
+    // Only the currently active pair can be revoked; stale or unknown pair IDs
+    // must never disturb the current pair's presence or PC socket.
+    if (!activePair || activePair.pair_id !== pairId) {
+      if (isHost) {
         return jsonResponse({ error: "pair_revoked" }, 410);
       }
+      const revoked = (await this.state.storage.get<string[]>(KEY_REVOKED_PAIRS)) ?? [];
+      if (revoked.includes(pairId)) {
+        return jsonResponse({ error: "pair_revoked" }, 410);
+      }
+      return jsonResponse({ error: "unauthorized" }, 401);
+    }
+
+    const isPhone = constantTimeEqual(tokenHash, activePair.phone_token_hash);
+    if (!isHost && !isPhone) {
       return jsonResponse({ error: "unauthorized" }, 401);
     }
 
@@ -483,11 +489,9 @@ export class PcRelayDO {
       }
     });
 
-    if (this.latestPresence?.pair_id === pairId || isHost) {
-      this.latestPresence = null;
-      this.lastSeq = 0;
-      await this.state.storage.deleteAlarm();
-    }
+    this.latestPresence = null;
+    this.lastSeq = 0;
+    await this.state.storage.deleteAlarm();
 
     this.broadcastToPc({ t: "revoked", pair_id: pairId });
     for (const ws of Array.from(this.pcSockets)) {

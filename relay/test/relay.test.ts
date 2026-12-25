@@ -456,6 +456,13 @@ describe("Kotone Discord Presence Relay", () => {
     expect(oldPut.status).toBe(410);
 
     // New iOS device succeeds and seq counter reset cleanly
+    const pcWsRes = await h.call(`/v1/hosts/${first.hostId}/pc?pair_id=${PAIR_2}`, {
+      upgradeWs: true,
+      headers: { authorization: `Bearer ${first.hostSecret}` },
+    });
+    expect(pcWsRes.status).toBe(101);
+    const pcWs = h.wsFromResponse(pcWsRes);
+
     const newPut = await h.call(`/v1/hosts/${first.hostId}/pairs/${PAIR_2}/presence`, {
       method: "PUT",
       headers: {
@@ -465,6 +472,28 @@ describe("Kotone Discord Presence Relay", () => {
       body: JSON.stringify({ v: 1, seq: 1, nonce: PRESENCE_NONCE, ct: PRESENCE_CT }),
     });
     expect(newPut.status).toBe(200);
+    expect(await newPut.json()).toEqual({ ok: true, pc_connected: true });
+
+    // Stale host revoke for the replaced PAIR_1 returns 410 and keeps PAIR_2 socket & presence intact
+    const staleRevoke = await h.call(`/v1/hosts/${first.hostId}/pairs/${PAIR_1}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${first.hostSecret}` },
+    });
+    expect(staleRevoke.status).toBe(410);
+    expect(pcWs.readyState).toBe(1);
+    expect(pcWs.closeEvents).toHaveLength(0);
+
+    // Subsequent update for PAIR_2 still sees pc_connected: true
+    const followUp = await h.call(`/v1/hosts/${first.hostId}/pairs/${PAIR_2}/presence`, {
+      method: "PUT",
+      headers: {
+        authorization: `Bearer ${PHONE_TOKEN_2}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ v: 1, seq: 2, nonce: PRESENCE_NONCE, ct: PRESENCE_CT }),
+    });
+    expect(followUp.status).toBe(200);
+    expect(await followUp.json()).toEqual({ ok: true, pc_connected: true });
   });
 
   it("supports revocation from both iOS and PC, notifies connected PC WS with close 4410, and returns 410 thereafter", async () => {
