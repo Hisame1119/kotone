@@ -65,6 +65,9 @@ abstract class AudioBackend {
 
   /// [isLive] はライブ配信（長さなし・シーク不可）。ロック画面に長さと
   /// シーク操作を出さない。
+  /// [keepExternalPlayback] loads the source paused while external (video)
+  /// playback goes on: the OS media session keeps showing and controlling the
+  /// video until [clearExternalPlayback].
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -72,6 +75,7 @@ abstract class AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   });
 
   Future<void> play();

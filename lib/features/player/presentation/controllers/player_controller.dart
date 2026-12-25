@@ -6,7 +6,8 @@ import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -48,6 +49,7 @@ import '../../domain/recent_history_merge.dart';
 import '../../domain/stream_retry_policy.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
+import 'media_handoff.dart';
 
 /// Outcome of hiding a lyrics submission/document and switching to a replacement.
 class LyricsHideSwitchResult {
@@ -118,6 +120,15 @@ typedef _AttemptFailure = ({
   bool engine,
 });
 
+/// A song source found while the video keeps playing. [stream] is null for a
+/// downloaded file.
+typedef _PreparedAudio = ({
+  String url,
+  String? fallbackUrl,
+  YtmStreamInfo? stream,
+  ResolvedDuration duration,
+});
+
 /// Explicit reason preventing automatic foreground video resume (A5 guard).
 enum _BackgroundVideoResumeBlockReason {
   none,
@@ -138,6 +149,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   static const String _recentKey = 'ytm_recent_tracks_v1';
   static const String _recentPlayedAtKey = 'ytm_recent_played_at_v1';
   static const String _searchHistoryKey = 'ytm_search_history_v1';
+  static const String _preferVideoKey = 'player_prefer_video';
   static const String _volumeKey = 'ytm_player_volume_v1';
   static const int _maxRecentTracks = 30;
   static const int _maxSearchHistory = 20;
@@ -206,7 +218,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
   CancelToken? _activeCancelToken;
   CancelToken? _lyricsCancelToken;
   CancelToken? _pairingCancelToken;
-  CancelToken? _videoSwitchCancelToken;
+  MediaHandoff? _handoff;
+  Timer? _reducedQualityTimer;
+
+  /// Playback generation whose exchanged stream was told to play but has not
+  /// sounded yet. To the user it is still playing, so the button pauses it.
+  int _startingAfterHandoffGeneration = -1;
+
+  bool get _isStartingAfterHandoff =>
+      _startingAfterHandoffGeneration == _playbackGeneration &&
+      _awaitingInitialPlayback &&
+      state.status == PlayerPlaybackStatus.loading;
   Completer<YtmTrackPairing?>? _pairingCompleter;
   int _pairingGeneration = -1;
   int _mediaSwitchGeneration = 0;
@@ -418,12 +440,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _playActiveBackend() {
+    _handoff?.wantsPlay = true;
     if (!state.isUsingVideoBackend) return _backend.play();
     if (!_isAppForeground) _latchBackgroundVideoResume();
     return _videoBackend.play();
   }
 
   Future<void> _pauseActiveBackend() {
+    _handoff?.wantsPlay = false;
     if (_acquisition != null) return _pauseAcquisition();
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
   }
@@ -704,7 +728,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
     try {
       _lifecycleListener?.dispose();
-      _lifecycleListener = AppLifecycleListener(onResume: handleAppResumed);
+      // The player screen is not built while the player is collapsed, so the
+      // app state is followed here.
+      _lifecycleListener = AppLifecycleListener(
+        onResume: handleAppResumed,
+        onStateChange: (next) =>
+            setAppForeground(next == AppLifecycleState.resumed),
+      );
     } catch (_) {
       // WidgetsBinding が無い環境（一部の単体テスト）では復帰を監視しない。
       _lifecycleListener = null;
@@ -765,6 +795,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // OS のメディア操作による一時停止は、再生開始の空振りと
       // 状態だけでは区別できないため、開始確認を取り消す。
       _awaitingInitialPlayback = false;
+      _handoff?.wantsPlay = false;
       _playbackStartWatchdog?.cancel();
       _stopEndWatch();
       if (state.isUsingVideoBackend) {
@@ -798,7 +829,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           // The OS may have stopped the video without a state change. This
           // does nothing when the video is really playing.
           unawaited(_videoBackend.resumeAfterForeground());
-        } else {
+        } else if (!_isStartingAfterHandoff) {
           unawaited(togglePlayPause());
         }
         return;
@@ -859,9 +890,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       return;
     }
+    final handoff = _handoff;
+    if (handoff != null) {
+      if (isError && fromVideo && !handoff.toVideo) {
+        // The song is about to take over anyway.
+        handoff.activeFailed = true;
+        return;
+      }
+      if (backendState.status == PlayerPlaybackStatus.playing) {
+        handoff.wantsPlay = true;
+      } else if (backendState.status == PlayerPlaybackStatus.completed ||
+          (backendState.status == PlayerPlaybackStatus.paused &&
+              !_awaitingInitialPlayback)) {
+        handoff.wantsPlay = false;
+      }
+    }
     _trackStablePlayback(backendState.status);
     if (backendState.status == PlayerPlaybackStatus.playing || isError) {
       _awaitingInitialPlayback = false;
+      _startingAfterHandoffGeneration = -1;
     }
     if (backendState.status == PlayerPlaybackStatus.playing) {
       _startEndWatch();
@@ -1044,8 +1091,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken = null;
     _lyricsCancelToken?.cancel('station');
     _lyricsCancelToken = null;
-    _videoSwitchCancelToken?.cancel('station');
-    _videoSwitchCancelToken = null;
+    final wasLoadingVideo = _cancelHandoff();
     _playbackStartWatchdog?.cancel();
     _stopEndWatch();
     _awaitingInitialPlayback = false;
@@ -1057,6 +1103,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _flushHistorySegment(endMs: position);
     _mediaSwitchSuppressCount++;
     try {
+      if (wasLoadingVideo) {
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+      }
       if (wasUsingVideo) {
         try {
           await _videoBackend.pause();
@@ -1129,7 +1180,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (ref.mounted &&
           generation == _playbackGeneration &&
           !_casting &&
-          state.isVideoSurfaceVisible &&
           state.activeMediaMode == PlayerMediaMode.video &&
           state.currentPairing != null &&
           _videoFailedGeneration != generation) {
@@ -1277,7 +1327,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
-    _videoSwitchCancelToken?.cancel('superseded');
+    _cancelHandoff();
     _completePairingCompleter(null);
     _mediaSwitchGeneration++;
     _videoFailedGeneration = -1;
@@ -1375,7 +1425,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken?.cancel('disposed');
     _lyricsCancelToken?.cancel('disposed');
     _pairingCancelToken?.cancel('disposed');
-    _videoSwitchCancelToken?.cancel('disposed');
+    _cancelHandoff();
+    _reducedQualityTimer?.cancel();
     _completePairingCompleter(null);
     _clearExternalMediaSession();
     _backend.cancelPendingInterruptionResume();
@@ -1401,6 +1452,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final history =
           prefs.getStringList(_searchHistoryKey) ?? const <String>[];
       final savedVolume = prefs.getDouble(_volumeKey)?.clamp(0.0, 1.0);
+      final preferVideo = prefs.getBool(_preferVideoKey);
       final rawRecent = prefs.getString(_recentKey);
       final playedAt = _decodePlayedAt(prefs.getString(_recentPlayedAtKey));
       var recent = <YtmTrack>[];
@@ -1454,6 +1506,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         localRecentTracks: mergedRecent,
         recentTracks: _mergedRecent(mergedRecent),
         volume: resolvedVolume,
+        userPreferredVideoMode: state.userPreferredVideoMode ?? preferVideo,
       );
       _publishRecentPriority(mergedRecent);
       unawaited(_cleanRecentDurationsFromRecords());
@@ -1486,6 +1539,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_searchHistoryKey, state.searchHistory);
     } catch (_) {}
+  }
+
+  /// Keeps song or video for the next track, new playbacks and restarts.
+  void _rememberVideoPreference(bool video) {
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_preferVideoKey, video);
+      } catch (_) {}
+    }());
   }
 
   Future<void> _saveVolume(double volume) async {
@@ -1551,7 +1614,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
-    _videoSwitchCancelToken?.cancel('superseded');
+    _cancelHandoff();
     _completePairingCompleter(null);
     _mediaSwitchGeneration++;
     _videoFailedGeneration = -1;
@@ -1828,7 +1891,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final generation = ++_playbackGeneration;
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
-    _videoSwitchCancelToken?.cancel('superseded');
+    _cancelHandoff();
     _completePairingCompleter(null);
     _mediaSwitchGeneration++;
     _videoFailedGeneration = -1;
@@ -2044,6 +2107,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       await _pauseAcquisition();
+      return;
+    }
+    if (_isStartingAfterHandoff) {
+      _playbackStartWatchdog?.cancel();
+      // A pause before the first sound produces no state change to follow.
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.paused,
+        isLoadingStream: false,
+      );
+      _awaitingInitialPlayback = false;
+      _backend.cancelPendingInterruptionResume();
+      _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+      if (state.isUsingVideoBackend) {
+        unawaited(_syncExternalMediaSession(force: true));
+      }
+      await _pauseActiveBackend();
       return;
     }
     if (state.isPlaying) {
@@ -2559,7 +2638,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeCancelToken?.cancel('queue cleared');
     _lyricsCancelToken?.cancel('queue cleared');
     _pairingCancelToken?.cancel('queue cleared');
-    _videoSwitchCancelToken?.cancel('queue cleared');
+    _cancelHandoff();
     _completePairingCompleter(null);
     _lyricsLoadSeq++;
     _suppressBackendEvents = true;
@@ -3419,6 +3498,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final acquisition = _acquisition;
     if (acquisition == null) return;
     DeviceLog.write('player', 'stream acquisition paused');
+    _handoff?.wantsPlay = false;
     _leaveWithoutSource(acquisition);
     state = state.copyWith(
       status: PlayerPlaybackStatus.paused,
@@ -3432,6 +3512,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void _startWhenAcquired(_StreamAcquisition acquisition) {
     _lastPlayPressAt = monotonicNow();
     acquisition.autoPlay = true;
+    _handoff?.wantsPlay = true;
     _awaitingInitialPlayback = true;
     state = state.copyWith(
       status: PlayerPlaybackStatus.loading,
@@ -4110,7 +4191,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     if (nextMode == PlayerMediaMode.video &&
-        state.isVideoSurfaceVisible &&
         !state.isUsingVideoBackend &&
         !_casting &&
         _videoFailedGeneration != generation) {
@@ -4128,6 +4208,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> setMediaMode(PlayerMediaMode mode) async {
     if (!ref.mounted) return;
     final preferredVideo = mode == PlayerMediaMode.video;
+    _rememberVideoPreference(preferredVideo);
     final pairing = state.currentPairing;
     final nextMode = resolveActiveMediaMode(
       pairing,
@@ -4150,13 +4231,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
         userPreferredVideoMode: true,
         activeMediaMode: nextMode,
       );
-      if (pairing.isVideoOnly && state.isUsingVideoBackend) {
-        return;
+      final handoff = _handoff;
+      if (handoff != null) {
+        if (handoff.toVideo) return;
+        if (!handoff.committing) {
+          // The video never stopped playing.
+          _cancelHandoff();
+          return;
+        }
+        await handoff.done;
+        if (!ref.mounted || state.activeMediaMode != PlayerMediaMode.video) {
+          return;
+        }
       }
-      if (state.isVideoSurfaceVisible &&
-          !_casting &&
-          !_stationOwnsBackend &&
-          !state.isUsingVideoBackend) {
+      if (!state.isUsingVideoBackend && !_casting && !_stationOwnsBackend) {
         await _switchToVideoBackend(
           generation: _playbackGeneration,
           pairing: pairing,
@@ -4170,6 +4258,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
       userPreferredVideoMode: false,
       activeMediaMode: PlayerMediaMode.song,
     );
+    final handoff = _handoff;
+    if (handoff != null) {
+      if (!handoff.toVideo) return;
+      if (!handoff.committing) {
+        // The song never stopped playing.
+        _cancelHandoff();
+        return;
+      }
+      await handoff.done;
+      if (!ref.mounted || state.activeMediaMode != PlayerMediaMode.song) {
+        return;
+      }
+    }
     // Standalone video items keep the same stream running (gapless toggle).
     if (pairing.isVideoOnly || _stationOwnsBackend) {
       return;
@@ -4182,50 +4283,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  /// Notifies the controller whether a foreground UI video rendering surface
-  /// is visible (full sheet, collapsed mini-player, wide viewport).
+  /// Notifies the controller whether the full-size video is on screen.
   ///
-  /// When hidden by foreground UI (not app backgrounding), video decoding
-  /// stops and audio continues seamlessly on [AudioBackend] while keeping the
-  /// logical [PlayerQueueState.activeMediaMode]. When shown again, video
-  /// playback resynchronizes if the logical mode is [PlayerMediaMode.video].
-  /// App backgrounding is handled separately via [setAppForeground] without
-  /// switching backends.
+  /// Hiding it (mini-player, full sheet, wide layout) never changes the
+  /// stream: only the picture quality is lowered where that is possible
+  /// without a break. Showing it starts the video if the logical mode is
+  /// [PlayerMediaMode.video] and the song stream is still the one playing.
   Future<void> setVideoSurfaceVisible(bool visible) async {
     if (!ref.mounted) return;
-    if (_stationOwnsBackend) {
-      // While the station owns the shared video backend, record visibility for
-      // when song playback resumes without touching either backend.
-      if (state.isVideoSurfaceVisible != visible) {
-        state = state.copyWith(isVideoSurfaceVisible: visible);
-      }
-      return;
+    if (state.isVideoSurfaceVisible != visible) {
+      state = state.copyWith(isVideoSurfaceVisible: visible);
     }
-    if (!visible) {
-      // Cancel any in-flight video activation before deciding whether audio
-      // handoff is needed.
-      final pendingVideoToken = _videoSwitchCancelToken;
-      if (pendingVideoToken != null) {
-        _mediaSwitchGeneration++;
-        _videoSwitchCancelToken = null;
-        pendingVideoToken.cancel('surface_hidden');
-      } else if (state.isUsingVideoBackend) {
-        _mediaSwitchGeneration++;
-      }
-      if (!state.isVideoSurfaceVisible && !state.isUsingVideoBackend) {
-        return;
-      }
-      state = state.copyWith(isVideoSurfaceVisible: false);
-      if (state.isUsingVideoBackend) {
-        await _switchToAudioBackend(
-          generation: _playbackGeneration,
-          pairing: state.currentPairing,
-        );
-      }
-      return;
-    }
-
-    state = state.copyWith(isVideoSurfaceVisible: true);
+    _syncVideoQuality();
+    if (!visible || _stationOwnsBackend) return;
 
     final pairing = state.currentPairing;
     final logicalMode = resolveActiveMediaMode(
@@ -4236,6 +4306,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (pairing != null &&
         logicalMode == PlayerMediaMode.video &&
         !state.isUsingVideoBackend &&
+        _handoff == null &&
         !_casting &&
         state.currentTrack != null &&
         _videoFailedGeneration != _playbackGeneration) {
@@ -4250,6 +4321,159 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// How long the full-size video must be hidden before its quality drops, so
+  /// that opening and closing the player quickly changes nothing.
+  static const Duration _reducedQualityDelay = Duration(seconds: 2);
+
+  /// Applies the picture quality for the current visibility. The station sets
+  /// its own while it owns the video backend.
+  void _syncVideoQuality() {
+    _reducedQualityTimer?.cancel();
+    _reducedQualityTimer = null;
+    // A video still loading gets its quality when it takes over.
+    if (_stationOwnsBackend || !state.isUsingVideoBackend) return;
+    if (state.isVideoSurfaceVisible) {
+      unawaited(_videoBackend.setReducedQuality(false));
+      return;
+    }
+    _reducedQualityTimer = Timer(_reducedQualityDelay, () {
+      _reducedQualityTimer = null;
+      if (!ref.mounted || _stationOwnsBackend || state.isVideoSurfaceVisible) {
+        return;
+      }
+      unawaited(_videoBackend.setReducedQuality(true));
+    });
+  }
+
+  /// How far ahead of the current position the other stream is lined up. It
+  /// has to cover the seek.
+  @visibleForTesting
+  static Duration handoffLead = const Duration(milliseconds: 800);
+
+  static const Duration _handoffPoll = Duration(milliseconds: 16);
+  static const int _handoffStallMs = 1500;
+  static const int _handoffMaxLeadMs = 4000;
+
+  MediaHandoff _beginHandoff({required bool toVideo}) {
+    _cancelHandoff();
+    return _handoff = MediaHandoff(
+      toVideo: toVideo,
+      wantsPlay: state.isPlaying || _awaitingInitialPlayback,
+    );
+  }
+
+  /// Drops a running handoff. Returns true when the video had been loading, so
+  /// a caller about to hand the video backend to someone else can stop it.
+  bool _cancelHandoff() {
+    final handoff = _handoff;
+    if (handoff == null) return false;
+    _handoff = null;
+    handoff.cancel();
+    return handoff.toVideo;
+  }
+
+  void _closeHandoff(MediaHandoff handoff) {
+    if (identical(_handoff, handoff)) _handoff = null;
+    handoff.close();
+  }
+
+  bool _isCurrentHandoff(MediaHandoff handoff, int generation) =>
+      ref.mounted &&
+      identical(_handoff, handoff) &&
+      generation == _playbackGeneration &&
+      !handoff.cancelled;
+
+  /// Stops a video that was loaded for a handoff nobody wants any more.
+  Future<void> _releasePreparedVideo() async {
+    if (!ref.mounted ||
+        state.isUsingVideoBackend ||
+        _stationOwnsBackend ||
+        (_handoff?.toVideo ?? false)) {
+      return;
+    }
+    try {
+      await _videoBackend.stop();
+    } catch (_) {}
+  }
+
+  /// Lines the loaded, paused stream up with the playing one: seeks it a little
+  /// ahead and returns when the playing one gets there. Returns at once when
+  /// nothing is playing. False when the handoff ended meanwhile.
+  Future<bool> _alignHandoff(
+    MediaHandoff handoff, {
+    required int Function(int positionMs) toTarget,
+    required Future<void> Function(int positionMs) seekTarget,
+  }) async {
+    var leadMs = handoffLead.inMilliseconds;
+    var retried = false;
+
+    Future<bool> seekTo(int activePositionMs) async {
+      final target = toTarget(activePositionMs);
+      if (target != handoff.preparedPositionMs) {
+        final moved = await handoff.run(
+          () => seekTarget(target),
+          limit: MediaHandoff.loadTimeout,
+        );
+        if (!moved) return false;
+        handoff.preparedPositionMs = target;
+      }
+      return handoff.drain();
+    }
+
+    while (true) {
+      // Play, pause and seek all count up; any of them starts this over.
+      final serial = _userPlaybackActionSerial;
+      final playing = state.isPlaying && !handoff.activeFailed;
+      bool changed() =>
+          serial != _userPlaybackActionSerial ||
+          playing != (state.isPlaying && !handoff.activeFailed);
+
+      if (!playing) {
+        if (!await seekTo(currentPlaybackPositionMs)) return false;
+        if (changed()) continue;
+        return true;
+      }
+
+      final speed = ref.read(playbackSpeedProvider);
+      final meetAt =
+          currentPlaybackPositionMs +
+          (leadMs * (speed > 0 ? speed : 1.0)).round();
+      final startedAt = monotonicNow();
+      if (!await seekTo(meetAt)) return false;
+      if (changed()) continue;
+      final seekMs = (monotonicNow() - startedAt).inMilliseconds;
+
+      if (currentPlaybackPositionMs > meetAt) {
+        // The seek took longer than the lead.
+        if (!retried) {
+          retried = true;
+          leadMs = (seekMs * 1.5 + 200).round().clamp(
+            leadMs,
+            _handoffMaxLeadMs,
+          );
+          continue;
+        }
+        return seekTo(currentPlaybackPositionMs);
+      }
+
+      final deadline =
+          monotonicNow() + Duration(milliseconds: leadMs + _handoffStallMs);
+      var restart = false;
+      while (currentPlaybackPositionMs < meetAt) {
+        if (monotonicNow() >= deadline) {
+          // The playing stream is stuck; do not wait for it forever.
+          return seekTo(currentPlaybackPositionMs);
+        }
+        if (!await handoff.pause(_handoffPoll)) return false;
+        if (changed()) {
+          restart = true;
+          break;
+        }
+      }
+      if (!restart) return true;
+    }
+  }
+
   Future<void> _switchToVideoBackend({
     required int generation,
     required YtmTrackPairing pairing,
@@ -4259,170 +4483,152 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (!_videoBackend.isSupported ||
         videoApi == null ||
         _casting ||
-        _stationOwnsBackend ||
-        !state.isVideoSurfaceVisible) {
+        _stationOwnsBackend) {
       if (!autoStart && ref.mounted && generation == _playbackGeneration) {
-        _videoFailedGeneration = generation;
-        state = state.copyWith(
-          isUsingVideoBackend: false,
-          activeMediaMode: PlayerMediaMode.song,
-        );
+        _failVideoSwitch(generation);
       }
       return;
     }
 
-    // Offline downloaded songs stay on downloaded audio without waiting on network timeouts.
-    if (_isPlayingOfflineTrack) {
-      var online = false;
-      try {
-        online = await ref.read(onlineCheckerProvider)();
-      } catch (_) {
-        online = false;
+    final handoff = _beginHandoff(toVideo: true);
+    try {
+      // Offline downloaded songs stay on downloaded audio without waiting on network timeouts.
+      if (_isPlayingOfflineTrack) {
+        var online = false;
+        await handoff.run(() async {
+          online = await ref.read(onlineCheckerProvider)();
+        });
+        if (!_isCurrentHandoff(handoff, generation)) return;
+        if (!online) {
+          _failVideoSwitch(generation);
+          return;
+        }
       }
-      if (!ref.mounted || generation != _playbackGeneration) return;
-      if (!online) {
-        _videoFailedGeneration = generation;
-        state = state.copyWith(
-          isUsingVideoBackend: false,
-          activeMediaMode: PlayerMediaMode.song,
+
+      final videoId = pairing.playbackVideoIdFor(PlayerMediaMode.video);
+      YtmStreamInfo? stream;
+      await handoff.run(() async {
+        stream = await videoApi.resolveVideoStream(
+          videoId,
+          cancelToken: handoff.token,
         );
+      });
+      if (!_isCurrentHandoff(handoff, generation)) return;
+      final video = stream;
+      if (handoff.hasEnded || video == null || !video.hasVideo) {
+        _failVideoSwitch(generation);
         return;
       }
-    }
 
-    final switchGen = ++_mediaSwitchGeneration;
-    _videoSwitchCancelToken?.cancel('superseded');
-    final token = CancelToken();
-    _videoSwitchCancelToken = token;
+      final maxDurationMs = video.effectiveDurationMs > 0
+          ? video.effectiveDurationMs
+          : null;
+      int toTarget(int positionMs) =>
+          pairing.toVideoPositionMs(positionMs, maxDurationMs: maxDurationMs);
 
-    final videoId = pairing.playbackVideoIdFor(PlayerMediaMode.video);
-    YtmStreamInfo? stream;
-    try {
-      stream = await videoApi.resolveVideoStream(videoId, cancelToken: token);
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) return;
-      stream = null;
-    } catch (_) {
-      stream = null;
-    }
-
-    if (!ref.mounted ||
-        generation != _playbackGeneration ||
-        switchGen != _mediaSwitchGeneration ||
-        !state.isVideoSurfaceVisible ||
-        _casting ||
-        state.activeMediaMode != PlayerMediaMode.video) {
-      return;
-    }
-
-    if (stream == null || !stream.hasVideo) {
-      _videoFailedGeneration = generation;
-      state = state.copyWith(
-        isUsingVideoBackend: false,
-        activeMediaMode: PlayerMediaMode.song,
-      );
-      return;
-    }
-
-    final wasPlaying = state.isPlaying || _awaitingInitialPlayback;
-    final currentAudioPos = currentPlaybackPositionMs > 0
-        ? currentPlaybackPositionMs
-        : state.positionMs;
-    final targetVideoPos = pairing.toVideoPositionMs(
-      currentAudioPos,
-      maxDurationMs: stream.effectiveDurationMs > 0
-          ? stream.effectiveDurationMs
-          : null,
-    );
-
-    _flushHistorySegment(endMs: currentAudioPos);
-    var shouldStartVideoPlayback = false;
-    _mediaSwitchSuppressCount++;
-    try {
-      try {
+      handoff.watchErrors(_videoBackend.stateStream);
+      final loaded = await handoff.run(() async {
         await _videoBackend.setVolume(_effectiveVideoVolume);
         await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
+        if (handoff.hasEnded) return;
+        await _videoBackend.setReducedQuality(!state.isVideoSurfaceVisible);
+        final startMs = toTarget(_positionForHandoff);
+        handoff.preparedPositionMs = startMs;
         await _videoBackend.setVideoSource(
-          url: stream.url,
-          headers: stream.headers,
-          initialPositionMs: targetVideoPos,
-          fallbackUrl: stream.fallbackUrl,
-          isLive: stream.isLive,
+          url: video.url,
+          headers: video.headers,
+          initialPositionMs: startMs,
+          fallbackUrl: video.fallbackUrl,
+          isLive: video.isLive,
         );
-      } catch (_) {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-        if (ref.mounted && generation == _playbackGeneration) {
-          _videoFailedGeneration = generation;
-          state = state.copyWith(
-            isUsingVideoBackend: false,
-            activeMediaMode: PlayerMediaMode.song,
+      }, limit: MediaHandoff.loadTimeout);
+      final ready =
+          loaded &&
+          await _alignHandoff(
+            handoff,
+            toTarget: toTarget,
+            seekTarget: _videoBackend.seek,
           );
-        }
+      if (!ready) {
+        final failed = _isCurrentHandoff(handoff, generation);
+        _closeHandoff(handoff);
+        await _releasePreparedVideo();
+        if (failed) _failVideoSwitch(generation);
         return;
       }
+      await _commitToVideo(handoff, generation, pairing, video);
+    } finally {
+      _closeHandoff(handoff);
+    }
+  }
 
-      if (!ref.mounted ||
-          generation != _playbackGeneration ||
-          switchGen != _mediaSwitchGeneration ||
-          !state.isVideoSurfaceVisible ||
-          _casting ||
-          state.activeMediaMode != PlayerMediaMode.video) {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-        return;
-      }
+  /// Position to start loading the other stream from.
+  int get _positionForHandoff => currentPlaybackPositionMs > 0
+      ? currentPlaybackPositionMs
+      : state.positionMs;
 
-      final videoDurationMs = stream.effectiveDurationMs > 0
-          ? stream.effectiveDurationMs
-          : (pairing.videoTrack?.durationSeconds ?? 0) * 1000;
+  /// Keeps this track on its audio stream.
+  void _failVideoSwitch(int generation) {
+    if (!ref.mounted || generation != _playbackGeneration) return;
+    _videoFailedGeneration = generation;
+    state = state.copyWith(
+      isUsingVideoBackend: false,
+      activeMediaMode: PlayerMediaMode.song,
+    );
+  }
+
+  Future<void> _commitToVideo(
+    MediaHandoff handoff,
+    int generation,
+    YtmTrackPairing pairing,
+    YtmStreamInfo stream,
+  ) async {
+    handoff.committing = true;
+    handoff.stopWatching();
+    if (!_isCurrentHandoff(handoff, generation)) {
+      _closeHandoff(handoff);
+      return _releasePreparedVideo();
+    }
+    final videoPosMs = handoff.preparedPositionMs;
+    final videoDurationMs = stream.effectiveDurationMs > 0
+        ? stream.effectiveDurationMs
+        : (pairing.videoTrack?.durationSeconds ?? 0) * 1000;
+    _flushHistorySegment(endMs: _positionForHandoff);
+
+    _mediaSwitchSuppressCount++;
+    try {
       _activeVideoStreamInfo = stream;
-
       // Mirror video state to the OS media session BEFORE pausing just_audio
       // so the lock screen never flashes a transient paused state or stale
       // audio position during the handoff.
       await _syncExternalMediaSession(
         force: true,
         trackOverride: pairing.canonicalTrack,
-        statusOverride: wasPlaying
+        statusOverride: handoff.wantsPlay
             ? PlayerPlaybackStatus.loading
             : PlayerPlaybackStatus.paused,
-        positionMsOverride: targetVideoPos,
+        positionMsOverride: videoPosMs,
         durationMsOverride: videoDurationMs > 0
             ? videoDurationMs
             : state.durationMs,
       );
-      if (!ref.mounted ||
-          generation != _playbackGeneration ||
-          switchGen != _mediaSwitchGeneration) {
-        // The song changed meanwhile; do not pause the new one.
-        _clearExternalMediaSession();
+      if (_isCurrentHandoff(handoff, generation)) {
+        // Single-active-backend invariant: cancel any in-flight audio load and
+        // pause audio before activating video.
+        _activeCancelToken?.cancel('switched_to_video');
+        if (_acquisition != null || _needsStreamReacquire) {
+          _cancelAcquisition();
+          _suppressBackendEvents = false;
+        }
         try {
-          await _videoBackend.stop();
+          await _backend.pause();
         } catch (_) {}
-        return;
       }
-
-      // Single-active-backend invariant: cancel any in-flight audio load and
-      // pause audio before activating video.
-      _activeCancelToken?.cancel('switched_to_video');
-      if (_acquisition != null || _needsStreamReacquire) {
-        _cancelAcquisition();
-        _suppressBackendEvents = false;
-      }
-      try {
-        await _backend.pause();
-      } catch (_) {}
-      if (!ref.mounted ||
-          generation != _playbackGeneration ||
-          switchGen != _mediaSwitchGeneration) {
-        _clearExternalMediaSession();
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-        return;
+      if (!_isCurrentHandoff(handoff, generation)) {
+        // The song changed meanwhile; do not touch the new one.
+        if (ref.mounted && !_stationOwnsBackend) _clearExternalMediaSession();
+        _closeHandoff(handoff);
+        return await _releasePreparedVideo();
       }
 
       _isPlayingOfflineTrack = false;
@@ -4433,50 +4639,265 @@ class PlayerController extends Notifier<PlayerQueueState> {
           entryDurationSeconds: pairing.videoTrack?.durationSeconds,
         );
       }
-      ref.read(playerPositionNotifierProvider).setImmediate(targetVideoPos);
-      _lastStatePositionSyncMs = targetVideoPos;
+      ref.read(playerPositionNotifierProvider).setImmediate(videoPosMs);
+      _lastStatePositionSyncMs = videoPosMs;
       state = state.copyWith(
         isUsingVideoBackend: true,
         activeMediaMode: PlayerMediaMode.video,
-        positionMs: targetVideoPos,
+        positionMs: videoPosMs,
         durationMs: videoDurationMs > 0 ? videoDurationMs : state.durationMs,
         isLoadingStream: false,
-        status: wasPlaying
+        status: handoff.wantsPlay
             ? PlayerPlaybackStatus.loading
             : PlayerPlaybackStatus.paused,
         clearErrorMessage: true,
       );
-      shouldStartVideoPlayback = wasPlaying;
+      if (state.userPreferredVideoMode == null) {
+        // A video-only item was the last thing played: go on with videos.
+        state = state.copyWith(userPreferredVideoMode: true);
+        _rememberVideoPreference(true);
+      }
     } finally {
       _mediaSwitchSuppressCount--;
     }
 
-    if (shouldStartVideoPlayback &&
-        ref.mounted &&
-        generation == _playbackGeneration &&
-        switchGen == _mediaSwitchGeneration) {
-      _awaitingInitialPlayback = true;
-      if (!_isAppForeground) {
-        _latchBackgroundVideoResume();
-      }
-      await _videoBackend.play();
+    _syncVideoQuality();
+    final startsPlaying = handoff.wantsPlay;
+    _closeHandoff(handoff);
+    if (!startsPlaying) {
+      _awaitingInitialPlayback = false;
+      return;
     }
+    _awaitingInitialPlayback = true;
+    _startingAfterHandoffGeneration = generation;
+    if (!_isAppForeground) _latchBackgroundVideoResume();
+    await _videoBackend.play();
   }
 
+  /// Goes back to the song while the video keeps playing until the song is
+  /// ready. If that fails, the video stops and the normal acquisition with its
+  /// retries takes over.
   Future<void> _switchToAudioBackend({
     required int generation,
     required YtmTrackPairing? pairing,
   }) async {
     if (!state.isUsingVideoBackend || _stationOwnsBackend) return;
+    final track = pairing?.canonicalTrack ?? state.currentTrack;
+    if (track == null || _activeOverrideUrl != null) {
+      return _stopVideoAndStartAudio(generation: generation, pairing: pairing);
+    }
+
+    int toTarget(int positionMs) =>
+        (pairing != null && pairing.kind == YtmTrackMediaKind.paired)
+        ? pairing.toSongPositionMs(positionMs)
+        : positionMs;
+
+    final handoff = _beginHandoff(toVideo: false);
+    try {
+      _PreparedAudio? prepared;
+      await handoff.run(() async {
+        prepared = await _resolveAudioForHandoff(handoff, generation, track);
+      });
+      if (!_isCurrentHandoff(handoff, generation)) return;
+      final audio = prepared;
+      var ready = !handoff.hasEnded && audio != null;
+      if (ready) {
+        handoff.watchErrors(_backend.stateStream);
+        ready = await handoff.run(() async {
+          await _backend.setVolume(state.volume);
+          if (handoff.hasEnded) return;
+          final startMs = toTarget(_positionForHandoff);
+          handoff.preparedPositionMs = startMs;
+          await _backend.setAudioSource(
+            url: audio.url,
+            track: applyResolvedDuration(track, audio.duration),
+            headers: audio.stream?.headers ?? const {},
+            initialPositionMs: startMs,
+            fallbackUrl: audio.fallbackUrl,
+            keepExternalPlayback: true,
+          );
+        }, limit: MediaHandoff.loadTimeout);
+      }
+      ready =
+          ready &&
+          await _alignHandoff(
+            handoff,
+            toTarget: toTarget,
+            seekTarget: _backend.seek,
+          );
+      if (!_isCurrentHandoff(handoff, generation)) return;
+      if (!ready) {
+        final wantsPlay = handoff.wantsPlay;
+        _closeHandoff(handoff);
+        DeviceLog.write('player', 'song not ready behind the video');
+        return await _stopVideoAndStartAudio(
+          generation: generation,
+          pairing: pairing,
+          autoPlay: wantsPlay,
+        );
+      }
+      await _commitToAudio(handoff, generation, track, audio!);
+    } finally {
+      _closeHandoff(handoff);
+    }
+  }
+
+  /// One attempt to find the song: the downloaded file, or else a stream. It is
+  /// not registered as the running acquisition, whose controls would then act
+  /// on the song instead of the video that is still playing.
+  Future<_PreparedAudio?> _resolveAudioForHandoff(
+    MediaHandoff handoff,
+    int generation,
+    YtmTrack track,
+  ) async {
+    DownloadedTrackRecord? record;
+    try {
+      record = await _offlineStore.getRecord(track.videoId);
+    } catch (_) {
+      record = null;
+    }
+    String? offlineUrl;
+    try {
+      offlineUrl = await _offlineStore.resolvePlaybackUrl(track.videoId);
+    } catch (_) {
+      offlineUrl = null;
+    }
+    if (handoff.hasEnded) return null;
+    if (offlineUrl != null && offlineUrl.isNotEmpty) {
+      return (
+        url: offlineUrl,
+        fallbackUrl: null,
+        stream: null,
+        duration: resolveDuration(
+          recordDurationMs: record?.durationMs,
+          recordDurationSeconds: record?.track.durationSeconds,
+          entryDurationSeconds: track.durationSeconds,
+          allowEntryFallback: record == null,
+        ),
+      );
+    }
+    final request = _StreamAcquisition(
+      generation: generation,
+      track: track,
+      positionMs: 0,
+      autoPlay: false,
+      anonymousOnly: false,
+      resuming: false,
+    );
+    unawaited(handoff.token.whenCancel.then((_) => request.cancel()));
+    final stream = (await _resolvePlaybackStream(request))?.stream;
+    if (stream == null || handoff.hasEnded) return null;
+    final selected = _selectPlaybackUrls(
+      stream,
+      explicitFallback: _activeFallbackUrl,
+    );
+    return (
+      url: selected.url,
+      fallbackUrl: selected.fallbackUrl,
+      stream: stream,
+      duration: resolveDuration(
+        streamDurationMs: stream.effectiveDurationMs,
+        recordDurationMs: record?.durationMs,
+        recordDurationSeconds: record?.track.durationSeconds,
+        entryDurationSeconds: track.durationSeconds,
+        allowEntryFallback: record == null,
+      ),
+    );
+  }
+
+  Future<void> _commitToAudio(
+    MediaHandoff handoff,
+    int generation,
+    YtmTrack track,
+    _PreparedAudio audio,
+  ) async {
+    handoff.committing = true;
+    handoff.stopWatching();
+    if (!_isCurrentHandoff(handoff, generation)) return;
+    final songPosMs = handoff.preparedPositionMs;
+    _backend.cancelPendingInterruptionResume();
+    _blockBackgroundVideoResume(
+      _BackgroundVideoResumeBlockReason.trackOrModeChanged,
+    );
+    _flushHistorySegment(endMs: _currentHistoryPositionMs());
+    _stopEndWatch();
+
+    _mediaSwitchSuppressCount++;
+    try {
+      try {
+        await _videoBackend.pause();
+      } catch (_) {}
+      if (!_isCurrentHandoff(handoff, generation)) return;
+      // A video recovery still running must not come back.
+      _activeCancelToken?.cancel('switch_to_audio');
+      _activeCancelToken = CancelToken();
+      _videoRecovery = null;
+      _clearExternalMediaSession();
+      _audioTrack = track;
+      _activeStreamInfo = audio.stream;
+      _isPlayingOfflineTrack = audio.stream == null;
+      _needsStreamReacquire = false;
+      _suppressBackendEvents = false;
+      ref.read(playerPositionNotifierProvider).setImmediate(songPosMs);
+      _lastStatePositionSyncMs = songPosMs;
+      state = state.copyWith(
+        isUsingVideoBackend: false,
+        positionMs: songPosMs,
+        status: handoff.wantsPlay
+            ? PlayerPlaybackStatus.loading
+            : PlayerPlaybackStatus.paused,
+        isLoadingStream: handoff.wantsPlay,
+        clearErrorMessage: true,
+      );
+      _applyConfirmedDuration(track, audio.duration, keepDisplayWhenNone: true);
+    } finally {
+      _mediaSwitchSuppressCount--;
+    }
+
+    final startsPlaying = handoff.wantsPlay;
+    _closeHandoff(handoff);
+    if (startsPlaying) {
+      _awaitingInitialPlayback = true;
+      _startingAfterHandoffGeneration = generation;
+      _playbackStartRetries = 0;
+      _schedulePlaybackStartCheck(generation);
+      try {
+        await _backend.play();
+      } catch (_) {
+        if (ref.mounted &&
+            generation == _playbackGeneration &&
+            _canReacquireAfterEngineError) {
+          unawaited(
+            _reacquireStream(
+              anonymousOnly: true,
+              engineError: const AppMessage(
+                AppMessageKind.audioLoadOrPlaybackFailed,
+              ),
+            ),
+          );
+        }
+      }
+    } else {
+      _awaitingInitialPlayback = false;
+    }
+    await _releasePreparedVideo();
+  }
+
+  /// Stops the video first and then acquires the song like a new playback.
+  Future<void> _stopVideoAndStartAudio({
+    required int generation,
+    required YtmTrackPairing? pairing,
+    bool? autoPlay,
+  }) async {
+    if (!state.isUsingVideoBackend || _stationOwnsBackend) return;
     final switchGen = ++_mediaSwitchGeneration;
-    _videoSwitchCancelToken?.cancel('switch_to_audio');
-    _videoSwitchCancelToken = null;
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(
       _BackgroundVideoResumeBlockReason.trackOrModeChanged,
     );
 
-    final wasPlaying = state.isPlaying || _awaitingInitialPlayback;
+    final wasPlaying =
+        autoPlay ?? (state.isPlaying || _awaitingInitialPlayback);
     final currentVideoPos = _videoBackend.currentPositionMs > 0
         ? _videoBackend.currentPositionMs
         : state.positionMs;
@@ -4699,6 +5120,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// audio of the song, which then persists like any other acquisition.
   Future<void> _recoverVideoStream() async {
     if (!ref.mounted) return;
+    final handoff = _handoff;
+    if (handoff != null && !handoff.toVideo) {
+      // The song is about to take over; no new video is needed.
+      handoff
+        ..activeFailed = true
+        ..wantsPlay = true;
+      return;
+    }
     final track = state.currentTrack;
     if (track == null || !track.isPlayable || _recoveringStream) {
       return;

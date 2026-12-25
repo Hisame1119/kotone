@@ -504,8 +504,13 @@ void main() {
         startPositionMs: 40000,
       );
       await _pumpMicrotasks();
-      expect(audioBackend.currentPositionMs, 40000);
-      audioBackend.simulatePosition(52000);
+      // An episode is a video even while the player is collapsed (#207).
+      expect(
+        container.read(playerControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+      expect(videoBackend.currentPositionMs, 40000);
+      videoBackend.simulatePosition(52000);
       await _pumpMicrotasks();
       await ctrl.togglePlayPause();
       await _pumpMicrotasks();
@@ -604,37 +609,24 @@ void main() {
     expect(api.likedApiCalls, ['${songTrack.videoId}:true']);
   });
 
-  test('surface hide/show hands off to audio and resumes video, including video selected while hidden (A7)', () async {
-    final ctrl = container.read(playerControllerProvider.notifier);
-    // Surface starts hidden (default false).
-    await ctrl.playTrack(songTrack, queue: const [songTrack]);
-    await _pumpMicrotasks();
+  test(
+    'video selected while hidden starts without waiting for the surface (A3)',
+    () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      // Surface starts hidden (default false).
+      await ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks();
+      audioBackend.simulatePosition(15000);
 
-    // Request video mode while surface is hidden: stays on audio, preserves logical mode.
-    await ctrl.setMediaMode(PlayerMediaMode.video);
-    await _pumpMicrotasks();
-    var state = container.read(playerControllerProvider);
-    expect(state.activeMediaMode, PlayerMediaMode.video);
-    expect(state.isUsingVideoBackend, isFalse);
-
-    // Showing surface automatically starts video backend.
-    audioBackend.simulatePosition(15000);
-    await ctrl.setVideoSurfaceVisible(true);
-    await _pumpMicrotasks();
-    state = container.read(playerControllerProvider);
-    expect(state.isUsingVideoBackend, isTrue);
-    expect(videoBackend.currentPositionMs, 25000);
-
-    // Hiding surface stops video and continues on audio at canonical song position.
-    videoBackend.simulatePosition(40000);
-    await ctrl.setVideoSurfaceVisible(false);
-    await _pumpMicrotasks();
-    state = container.read(playerControllerProvider);
-    expect(state.isUsingVideoBackend, isFalse);
-    expect(state.activeMediaMode, PlayerMediaMode.video);
-    expect(videoBackend.status, PlayerPlaybackStatus.idle);
-    expect(audioBackend.currentPositionMs, 30000);
-  });
+      await ctrl.setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      final state = container.read(playerControllerProvider);
+      expect(state.activeMediaMode, PlayerMediaMode.video);
+      expect(state.isUsingVideoBackend, isTrue);
+      expect(videoBackend.currentPositionMs, 25000);
+      expect(audioBackend.status, PlayerPlaybackStatus.paused);
+    },
+  );
 
   test('video resolution failure latches for current track without retry loop, next track still uses preference (A7)', () async {
     api.failVideoResolution = true;
@@ -759,6 +751,478 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  group('seamless surface and mode changes (#207)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
+    PlayerController ctrl() =>
+        container.read(playerControllerProvider.notifier);
+
+    Future<void> startVideo() async {
+      await ctrl().setVideoSurfaceVisible(true);
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+    }
+
+    test('hiding and showing the surface keeps the same stream (A1)', () async {
+      await startVideo();
+      videoBackend.simulatePosition(42000);
+      final loads = videoBackend.setSourceCallCount;
+      final stops = videoBackend.stopCallCount;
+      final audioPlays = audioBackend.playCallCount;
+
+      await ctrl().setVideoSurfaceVisible(false);
+      await _pumpMicrotasks();
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+      await ctrl().setVideoSurfaceVisible(true);
+      await _pumpMicrotasks();
+
+      expect(videoBackend.setSourceCallCount, loads);
+      expect(videoBackend.stopCallCount, stops);
+      expect(audioBackend.playCallCount, audioPlays);
+      expect(videoBackend.currentPositionMs, 42000);
+    });
+
+    test('a paused video stays paused when hidden and shown (A2)', () async {
+      await startVideo();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      final plays = videoBackend.playCallCount;
+      final audioPlays = audioBackend.playCallCount;
+      await ctrl().setVideoSurfaceVisible(false);
+      await ctrl().setVideoSurfaceVisible(true);
+      await _pumpMicrotasks();
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(videoBackend.playCallCount, plays);
+      expect(audioBackend.playCallCount, audioPlays);
+    });
+
+    test('song to video starts where the song has got to (A4)', () async {
+      await ctrl().setVideoSurfaceVisible(true);
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      audioBackend.simulatePosition(15000);
+      videoBackend.loadGate = Completer<void>();
+
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      await _pumpMicrotasks();
+      audioBackend.simulatePosition(18000);
+      videoBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(videoBackend.currentPositionMs, 28000);
+      expect(audioBackend.status, PlayerPlaybackStatus.paused);
+    });
+
+    /// Advances whichever mock is playing in real time and records whether both
+    /// ever play together.
+    bool Function() runClock() {
+      var both = false;
+      final timer = Timer.periodic(const Duration(milliseconds: 10), (_) {
+        final audio = audioBackend.status == PlayerPlaybackStatus.playing;
+        final video = videoBackend.status == PlayerPlaybackStatus.playing;
+        if (audio && video) both = true;
+        if (audio) {
+          audioBackend.simulatePosition(audioBackend.currentPositionMs + 10);
+        }
+        if (video) {
+          videoBackend.simulatePosition(videoBackend.currentPositionMs + 10);
+        }
+      });
+      final subs = [
+        for (final stream in [
+          audioBackend.stateStream,
+          videoBackend.stateStream,
+        ])
+          stream.listen((_) {
+            if (audioBackend.status == PlayerPlaybackStatus.playing &&
+                videoBackend.status == PlayerPlaybackStatus.playing) {
+              both = true;
+            }
+          }),
+      ];
+      addTearDown(() {
+        timer.cancel();
+        for (final sub in subs) {
+          unawaited(sub.cancel());
+        }
+      });
+      return () => both;
+    }
+
+    void useLead(int ms) {
+      PlayerController.handoffLead = Duration(milliseconds: ms);
+      addTearDown(() => PlayerController.handoffLead = Duration.zero);
+    }
+
+    Future<void> ms(int value) =>
+        Future<void>.delayed(Duration(milliseconds: value));
+
+    test(
+      'both directions line up while the old stream plays (A4, A5)',
+      () async {
+        useLead(80);
+        await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+        await _pumpMicrotasks();
+        audioBackend.simulatePosition(15000);
+        final bothPlayed = runClock();
+
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+        await ms(400);
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(read().isPlaying, isTrue);
+        expect(
+          videoBackend.currentPositionMs -
+              audioBackend.currentPositionMs -
+              10000,
+          greaterThan(0),
+        );
+        // The song stopped where the video took over, not where loading began.
+        expect(audioBackend.currentPositionMs, greaterThanOrEqualTo(15080));
+
+        audioBackend.loadGate = Completer<void>();
+        final before = videoBackend.currentPositionMs;
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+        await ms(150);
+        // Still loading: the video goes on and the button has already changed.
+        expect(read().activeMediaMode, PlayerMediaMode.song);
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(videoBackend.currentPositionMs, greaterThan(before));
+        audioBackend.loadGate!.complete();
+        await ms(400);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(read().isPlaying, isTrue);
+        expect(videoBackend.status, PlayerPlaybackStatus.idle);
+        expect(bothPlayed(), isFalse);
+      },
+    );
+
+    test('the button changes at once in both directions (A6)', () async {
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      videoBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      expect(read().activeMediaMode, PlayerMediaMode.video);
+      videoBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      expect(read().activeMediaMode, PlayerMediaMode.song);
+      audioBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+    });
+
+    test('a pause while loading stays paused after the change (A7)', () async {
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      videoBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      await _pumpMicrotasks();
+      await ctrl().togglePlayPause();
+      videoBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(videoBackend.playCallCount, 0);
+
+      // The other way round, with a remote pause.
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      final audioPlays = audioBackend.playCallCount;
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await _pumpMicrotasks();
+      audioBackend.simulatePauseRequest();
+      await _pumpMicrotasks();
+      audioBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(audioBackend.playCallCount, audioPlays);
+    });
+
+    for (final toVideo in [true, false]) {
+      test('a pause before ${toVideo ? 'the video' : 'the song'} sounds is '
+          'not taken for play (A7)', () async {
+        if (toVideo) {
+          await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+          await _pumpMicrotasks();
+          videoBackend.playStartFailuresRemaining = 1;
+        } else {
+          await startVideo();
+          audioBackend.playStartFailuresRemaining = 1;
+        }
+        await ctrl().setMediaMode(
+          toVideo ? PlayerMediaMode.video : PlayerMediaMode.song,
+        );
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, toVideo);
+        expect(read().status, PlayerPlaybackStatus.loading);
+        final videoPlays = videoBackend.playCallCount;
+        final audioPlays = audioBackend.playCallCount;
+
+        // A remote play asks for what is already on its way.
+        if (toVideo) {
+          audioBackend.simulateRemotePlayRequest();
+          await _pumpMicrotasks();
+          expect(read().status, PlayerPlaybackStatus.loading);
+          expect(videoBackend.playCallCount, videoPlays);
+        }
+
+        await ctrl().togglePlayPause();
+        await _pumpMicrotasks();
+        expect(read().status, PlayerPlaybackStatus.paused);
+        expect(videoBackend.playCallCount, videoPlays);
+        expect(audioBackend.playCallCount, audioPlays);
+
+        await ctrl().togglePlayPause();
+        await _pumpMicrotasks();
+        expect(read().isPlaying, isTrue);
+      });
+    }
+
+    test('a seek while loading moves the meeting point (A7)', () async {
+      await startVideo();
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await _pumpMicrotasks();
+      await ctrl().seekToMs(90000);
+      expect(videoBackend.currentPositionMs, 90000);
+      audioBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(audioBackend.currentPositionMs, 80000);
+    });
+
+    test('pressing the other button again keeps the old stream (A7)', () async {
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      videoBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      await _pumpMicrotasks();
+      await ctrl().setMediaMode(PlayerMediaMode.song);
+      videoBackend.loadGate!.complete();
+      videoBackend.loadGate = null;
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().isPlaying, isTrue);
+      expect(videoBackend.playCallCount, 0);
+
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isTrue);
+      final stops = videoBackend.stopCallCount;
+      final audioPlays = audioBackend.playCallCount;
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await _pumpMicrotasks();
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      audioBackend.loadGate!.complete();
+      await _pumpMicrotasks(20);
+      expect(read().activeMediaMode, PlayerMediaMode.video);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+      expect(videoBackend.stopCallCount, stops);
+      expect(audioBackend.playCallCount, audioPlays);
+    });
+
+    test('a skip while loading only plays the next track (A3, A7)', () async {
+      await startVideo();
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await _pumpMicrotasks();
+      unawaited(ctrl().skipToNext());
+      await _pumpMicrotasks();
+      audioBackend.loadGate!.complete();
+      audioBackend.loadGate = null;
+      await _pumpMicrotasks(30);
+      expect(read().currentTrack?.videoId, songTwo.videoId);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().isPlaying, isTrue);
+      expect(audioBackend.lastLoadedUrl, contains(songTwo.videoId));
+      expect(videoBackend.status, PlayerPlaybackStatus.idle);
+    });
+
+    test('the end of the video while the song loads goes on (A7)', () async {
+      await startVideo();
+      audioBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await _pumpMicrotasks();
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks();
+      audioBackend.loadGate!.complete();
+      audioBackend.loadGate = null;
+      await _pumpMicrotasks(30);
+      expect(read().currentTrack?.videoId, songTwo.videoId);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test(
+      'the lock screen stays with the video until the change (A8)',
+      () async {
+        await startVideo();
+        audioBackend.loadGate = Completer<void>();
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+        await _pumpMicrotasks();
+        audioBackend.loadGate!.complete();
+        // Loading over the running video must not take the media session.
+        expect(audioBackend.externalPlaybackActive, isTrue);
+        audioBackend.simulateRemoteSeekRequest(50000);
+        await _pumpMicrotasks(20);
+        expect(audioBackend.lastKeepExternalPlayback, isTrue);
+        expect(audioBackend.externalPlaybackActive, isFalse);
+        expect(audioBackend.currentPositionMs, 40000);
+      },
+    );
+
+    test(
+      'a stream that stands still is not waited for forever (A12)',
+      () async {
+        useLead(40);
+        await startVideo();
+        videoBackend.simulatePosition(60000);
+        await _pumpMicrotasks();
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+        await ms(300);
+        expect(read().isUsingVideoBackend, isTrue);
+        await ms(1700);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(read().isPlaying, isTrue);
+        expect(audioBackend.currentPositionMs, 50000);
+      },
+    );
+
+    test('a late error of the prepared song falls back (A13, A15)', () async {
+      useLead(200);
+      await startVideo();
+      final loads = audioBackend.setSourceCallCount;
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+      await ms(60);
+      expect(read().isUsingVideoBackend, isTrue);
+      audioBackend.simulateError(
+        const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+      );
+      await ms(100);
+      // The failure ended the preparation; the normal acquisition loaded again.
+      expect(audioBackend.setSourceCallCount, loads + 2);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('late events of the old stream change nothing (A13)', () async {
+      await startVideo();
+      await ctrl().setMediaMode(PlayerMediaMode.song);
+      await _pumpMicrotasks(20);
+      videoBackend
+        ..simulateCompleted()
+        ..simulateError(
+          const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+        );
+      await _pumpMicrotasks(20);
+      expect(read().currentTrack?.videoId, songTrack.videoId);
+      expect(read().isPlaying, isTrue);
+      expect(read().errorMessage, isNull);
+    });
+
+    test('a failed video load keeps the song playing (A7)', () async {
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      final pauses = audioBackend.pauseCallCount;
+      videoBackend.failNextLoad = true;
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().activeMediaMode, PlayerMediaMode.song);
+      expect(read().isPlaying, isTrue);
+      expect(audioBackend.pauseCallCount, pauses);
+      // The choice itself is kept for the next track.
+      expect(read().userPreferredVideoMode, isTrue);
+    });
+
+    for (final toVideo in [true, false]) {
+      test('a station or cast takes over while loading '
+          '${toVideo ? 'the video' : 'the song'} (A14)', () async {
+        if (toVideo) {
+          await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+          await _pumpMicrotasks();
+        } else {
+          await startVideo();
+        }
+        final videoGate = videoBackend.loadGate = Completer<void>();
+        final audioGate = audioBackend.loadGate = Completer<void>();
+        unawaited(
+          ctrl().setMediaMode(
+            toVideo ? PlayerMediaMode.video : PlayerMediaMode.song,
+          ),
+        );
+        await _pumpMicrotasks();
+        final videoPlays = videoBackend.playCallCount;
+        final audioPlays = audioBackend.playCallCount;
+        await ctrl().suspendForStation();
+        videoGate.complete();
+        audioGate.complete();
+        await _pumpMicrotasks(20);
+        expect(read().status, PlayerPlaybackStatus.paused);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(videoBackend.playCallCount, videoPlays);
+        expect(audioBackend.playCallCount, audioPlays);
+        expect(audioBackend.externalPlaybackActive, isFalse);
+      });
+    }
+
+    test(
+      'quality drops only while the full-size video is hidden (A10)',
+      () async {
+        await startVideo();
+        expect(videoBackend.reducedQuality, isFalse);
+        await ctrl().setVideoSurfaceVisible(false);
+        expect(videoBackend.reducedQuality, isFalse);
+        await ms(2100);
+        expect(videoBackend.reducedQuality, isTrue);
+        await ctrl().setVideoSurfaceVisible(true);
+        expect(videoBackend.reducedQuality, isFalse);
+      },
+    );
+
+    test(
+      'the last mode is kept for new playbacks and restarts (A11)',
+      () async {
+        await startVideo();
+        await ctrl().playTrack(songTwo, queue: const [songTwo]);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isTrue);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool('player_prefer_video'), isTrue);
+
+        container.invalidate(playerControllerProvider);
+        read();
+        await _pumpMicrotasks(20);
+        expect(read().userPreferredVideoMode, isTrue);
+        await ctrl().playTrack(songTrack, queue: const [songTrack]);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isTrue);
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await _pumpMicrotasks(20);
+        expect(prefs.getBool('player_prefer_video'), isFalse);
+      },
+    );
+
+    test('a video-only track hands its mode to the next track (A11)', () async {
+      await ctrl().playTrack(ugcTrack, queue: const [ugcTrack, songTwo]);
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isTrue);
+      await ctrl().skipToNext();
+      await _pumpMicrotasks(20);
+      expect(read().currentTrack?.videoId, songTwo.videoId);
+      expect(read().isUsingVideoBackend, isTrue);
+    });
   });
 
   group('background video playback (#193)', () {

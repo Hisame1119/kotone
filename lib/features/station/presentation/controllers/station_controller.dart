@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/app_message.dart';
@@ -47,6 +49,9 @@ class StationController extends Notifier<StationState> {
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
   StreamSubscription<void>? _playRequestedSub;
+  StreamSubscription<void>? _pauseRequestedSub;
+  StreamSubscription<bool>? _duckingSub;
+  AppLifecycleListener? _lifecycleListener;
   Timer? _settleTimer;
   CancelToken? _liveStreamCancelToken;
 
@@ -69,6 +74,12 @@ class StationController extends Notifier<StationState> {
   Future<void>? _visibilityPump;
   bool _desiredVideoVisible = false;
   bool? _lastDeliveredVideoVisible;
+
+  bool _isAppForeground = true;
+
+  /// The video was meant to play when the app left the foreground.
+  bool _resumeOnReturn = false;
+  bool _ducked = false;
 
   @override
   StationState build() {
@@ -101,7 +112,21 @@ class StationController extends Notifier<StationState> {
       _skipNextSub?.cancel();
       _skipPrevSub?.cancel();
       _playRequestedSub?.cancel();
+      _pauseRequestedSub?.cancel();
+      _duckingSub?.cancel();
+      _lifecycleListener?.dispose();
     });
+    listenSelf(_syncMediaSession);
+    try {
+      _lifecycleListener?.dispose();
+      _lifecycleListener = AppLifecycleListener(
+        onStateChange: (next) =>
+            setAppForeground(next == AppLifecycleState.resumed),
+      );
+    } catch (_) {
+      // Some unit tests run without a widgets binding.
+      _lifecycleListener = null;
+    }
     return StationState(
       items: _mergeItems(null, ref.read(stationCatalogProvider)),
       isVideoSurfaceVisible: _desiredVideoVisible,
@@ -116,6 +141,8 @@ class StationController extends Notifier<StationState> {
     _skipNextSub?.cancel();
     _skipPrevSub?.cancel();
     _playRequestedSub?.cancel();
+    _pauseRequestedSub?.cancel();
+    _duckingSub?.cancel();
     _stateSub = _backend.stateStream.listen(
       (s) => _onBackendState(s, fromVideo: false),
     );
@@ -129,9 +156,24 @@ class StationController extends Notifier<StationState> {
       if (_owns && state.isActive) unawaited(skip(-1));
     });
     _playRequestedSub = _backend.playRequestedStream.listen((_) {
-      if (_owns && state.isActive && !state.isPlaying) {
+      if (!_owns || !state.isActive) return;
+      if (!state.isPlaying) {
         unawaited(togglePlayPause());
+      } else if (state.isUsingVideoBackend) {
+        // The OS may have stopped the video without a state change.
+        unawaited(_videoBackend.resumeAfterForeground());
       }
+    });
+    // The audio backend pauses and ducks itself; the video needs to be told.
+    _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
+      if (!_owns || !state.isActive || !state.isUsingVideoBackend) return;
+      _resumeOnReturn = false;
+      unawaited(_videoBackend.pause());
+    });
+    _duckingSub = _backend.audioDuckingStream.listen((ducked) {
+      if (!_owns || !state.isUsingVideoBackend) return;
+      _ducked = ducked;
+      unawaited(_videoBackend.setVolume(_videoVolume));
     });
   }
 
@@ -250,17 +292,9 @@ class StationController extends Notifier<StationState> {
     final track = state.loadedTrack;
     if (track == null) return;
 
-    if (!visible) {
-      if (!state.isUsingVideoBackend) {
-        // Cancel any in-flight video resolve if still loading.
-        if (state.status == StationPlaybackStatus.loading) {
-          _liveStreamCancelToken?.cancel('surface_hidden');
-        }
-        return;
-      }
-      await _switchActiveStationToAudio(track);
-      return;
-    }
+    // Leaving the page keeps the stream: changing it would interrupt playback.
+    // A station that is still starting looks for its video by itself.
+    if (!visible || state.status == StationPlaybackStatus.loading) return;
 
     if (state.isUsingVideoBackend ||
         !_videoBackend.isSupported ||
@@ -309,7 +343,6 @@ class StationController extends Notifier<StationState> {
         gen != _generation ||
         visGen != _visibilityGeneration ||
         !_owns ||
-        !_desiredVideoVisible ||
         state.loadedVideoId != track.videoId) {
       return;
     }
@@ -321,9 +354,8 @@ class StationController extends Notifier<StationState> {
     _backendSwitchSuppressCount++;
     try {
       try {
-        await _videoBackend.setVolume(
-          ref.read(playerControllerProvider).volume,
-        );
+        await _videoBackend.setVolume(_videoVolume);
+        await _videoBackend.setReducedQuality(false);
         await _videoBackend.setSpeed(1.0);
         await _videoBackend.setVideoSource(
           url: stream.url,
@@ -346,7 +378,6 @@ class StationController extends Notifier<StationState> {
           gen != _generation ||
           visGen != _visibilityGeneration ||
           !_owns ||
-          !_desiredVideoVisible ||
           state.loadedVideoId != track.videoId) {
         try {
           await _videoBackend.stop();
@@ -392,107 +423,87 @@ class StationController extends Notifier<StationState> {
     }
   }
 
-  Future<void> _switchActiveStationToAudio(YtmTrack track) async {
-    final gen = _generation;
-    final visGen = ++_visibilityGeneration;
-    final wasPlaying =
-        state.isPlaying || state.status == StationPlaybackStatus.loading;
-
-    _backendSwitchSuppressCount++;
-    try {
-      try {
-        await _videoBackend.pause();
-      } catch (_) {}
-      try {
-        await _videoBackend.stop();
-      } catch (_) {}
-      if (!ref.mounted ||
-          gen != _generation ||
-          visGen != _visibilityGeneration ||
-          !_owns) {
-        return;
+  /// Shows the running live video on the lock screen and sends its controls to
+  /// this controller. Audio does both by itself.
+  void _syncMediaSession(StationState? previous, StationState next) {
+    if (!next.isUsingVideoBackend) {
+      if (previous?.isUsingVideoBackend ?? false) {
+        _ducked = false;
+        _backend.clearExternalPlayback();
       }
-      state = state.copyWith(
-        isUsingVideoBackend: false,
-        status: wasPlaying
-            ? StationPlaybackStatus.loading
-            : StationPlaybackStatus.paused,
-        clearError: true,
-      );
-    } finally {
-      _backendSwitchSuppressCount--;
+      return;
     }
-
-    if (!wasPlaying) return;
-
-    final audioApi = ref.read(ytmLiveStreamApiProvider);
-    final token = CancelToken();
-    _liveStreamCancelToken?.cancel('switch_to_audio');
-    _liveStreamCancelToken = token;
-
-    YtmStreamInfo? stream;
-    try {
-      stream = await audioApi?.resolveLiveAudioStream(
-        track.videoId,
-        cancelToken: token,
-      );
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) return;
-      DeviceLog.write(
-        'station',
-        'audio handoff resolve failed kind=${e.runtimeType}',
-      );
-      stream = null;
-    } catch (e) {
-      DeviceLog.write(
-        'station',
-        'audio handoff resolve failed kind=${e.runtimeType}',
-      );
-      stream = null;
-    }
-
-    if (!ref.mounted ||
-        gen != _generation ||
-        visGen != _visibilityGeneration ||
+    final track = next.loadedTrack;
+    if (track == null ||
         !_owns ||
-        state.isUsingVideoBackend ||
-        state.loadedVideoId != track.videoId) {
+        (previous != null &&
+            previous.isUsingVideoBackend &&
+            previous.status == next.status &&
+            previous.loadedVideoId == next.loadedVideoId)) {
       return;
     }
-    if (stream == null) {
-      state = state.copyWith(
-        status: StationPlaybackStatus.error,
-        errorMessage: const AppMessage(AppMessageKind.streamUnavailable),
-      );
-      return;
-    }
+    final status = switch (next.status) {
+      StationPlaybackStatus.playing => PlayerPlaybackStatus.playing,
+      StationPlaybackStatus.paused => PlayerPlaybackStatus.paused,
+      StationPlaybackStatus.loading => PlayerPlaybackStatus.loading,
+      StationPlaybackStatus.error => PlayerPlaybackStatus.error,
+      StationPlaybackStatus.idle => PlayerPlaybackStatus.idle,
+    };
+    unawaited(
+      _backend
+          .syncExternalPlayback(
+            track: track.copyWith(clearDurationSeconds: true),
+            status: status,
+            positionMs: 0,
+            durationMs: 0,
+            speed: 1.0,
+            isLive: true,
+          )
+          .catchError((Object _) {
+            DeviceLog.write('station', 'external sync failed');
+          }),
+    );
+  }
 
-    try {
-      await _backend.setVolume(ref.read(playerControllerProvider).volume);
-      await _backend.setAudioSource(
-        url: stream.url,
-        track: track.copyWith(clearDurationSeconds: true),
-        headers: stream.headers,
-        isLive: true,
-      );
-      if (!ref.mounted ||
-          gen != _generation ||
-          visGen != _visibilityGeneration ||
-          !_owns ||
-          state.isUsingVideoBackend) {
-        return;
-      }
-      await _backend.play();
-    } catch (e) {
-      if (!ref.mounted || gen != _generation || !_owns) return;
-      DeviceLog.write('station', 'audio handoff failed kind=${e.runtimeType}');
-      state = state.copyWith(
-        status: StationPlaybackStatus.error,
-        errorMessage: const AppMessage(
-          AppMessageKind.audioLoadOrPlaybackFailed,
-        ),
-      );
+  double get _videoVolume {
+    final volume = ref.read(playerControllerProvider).volume;
+    return _ducked ? volume * 0.35 : volume;
+  }
+
+  /// Follows the app state, to go on with a video the OS stopped in the
+  /// background. Pauses made by the user or by the system are left alone.
+  void setAppForeground(bool foreground) {
+    if (!ref.mounted || _isAppForeground == foreground) return;
+    _isAppForeground = foreground;
+    if (!foreground) {
+      _resumeOnReturn =
+          _owns &&
+          state.isUsingVideoBackend &&
+          (state.isPlaying || state.status == StationPlaybackStatus.loading);
+      return;
     }
+    final resume = _resumeOnReturn;
+    _resumeOnReturn = false;
+    if (!resume || !_owns || !state.isUsingVideoBackend) return;
+    if (state.status == StationPlaybackStatus.paused) {
+      // On Android another app took the sound over.
+      if (!_videoBackend.handlesAudioFocus) unawaited(_videoBackend.play());
+    } else if (state.status != StationPlaybackStatus.error) {
+      unawaited(_videoBackend.resumeAfterForeground());
+    }
+  }
+
+  Future<void> _playLoaded() {
+    _backend.cancelPendingInterruptionResume();
+    if (!state.isUsingVideoBackend) return _backend.play();
+    if (!_isAppForeground) _resumeOnReturn = true;
+    return _videoBackend.play();
+  }
+
+  Future<void> _pauseLoaded() {
+    _backend.cancelPendingInterruptionResume();
+    _resumeOnReturn = false;
+    return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
   }
 
   /// Prepends [temporary] before [catalog] without duplicates.
@@ -538,11 +549,7 @@ class StationController extends Notifier<StationState> {
     );
     if (state.loadedVideoId == track.videoId && _owns) {
       if (!state.isPlaying) {
-        if (state.isUsingVideoBackend) {
-          await _videoBackend.play();
-        } else {
-          await _backend.play();
-        }
+        await _playLoaded();
       }
       return;
     }
@@ -569,20 +576,12 @@ class StationController extends Notifier<StationState> {
     if (current == null) return;
     if (state.loadedVideoId == current.videoId && _owns) {
       if (state.isPlaying) {
-        if (state.isUsingVideoBackend) {
-          await _videoBackend.pause();
-        } else {
-          await _backend.pause();
-        }
+        await _pauseLoaded();
       } else if (state.status == StationPlaybackStatus.error) {
         _recoveryAttempts = 0;
         await _playIndex(state.index);
       } else {
-        if (state.isUsingVideoBackend) {
-          await _videoBackend.play();
-        } else {
-          await _backend.play();
-        }
+        await _playLoaded();
       }
       return;
     }
@@ -594,11 +593,7 @@ class StationController extends Notifier<StationState> {
   Future<void> toggleLoadedPlayPause() async {
     if (!state.isActive || !_owns) return;
     if (state.isPlaying) {
-      if (state.isUsingVideoBackend) {
-        await _videoBackend.pause();
-      } else {
-        await _backend.pause();
-      }
+      await _pauseLoaded();
     } else if (state.status == StationPlaybackStatus.error) {
       _recoveryAttempts = 0;
       final loadedIndex = state.items.indexWhere(
@@ -606,11 +601,7 @@ class StationController extends Notifier<StationState> {
       );
       if (loadedIndex >= 0) await _playIndex(loadedIndex);
     } else {
-      if (state.isUsingVideoBackend) {
-        await _videoBackend.play();
-      } else {
-        await _backend.play();
-      }
+      await _playLoaded();
     }
   }
 
@@ -747,11 +738,10 @@ class StationController extends Notifier<StationState> {
       clearError: true,
     );
 
-    // Prefer live video stream on foreground mobile portrait when supported,
+    // Prefer the live video stream when supported, on screen or not,
     // falling back seamlessly to audio-only HLS without surfacing an error.
     final videoApi = ref.read(ytmVideoStreamApiProvider);
-    final wantVideo =
-        _desiredVideoVisible && _videoBackend.isSupported && videoApi != null;
+    final wantVideo = _videoBackend.isSupported && videoApi != null;
     if (wantVideo) {
       final startedVideo = await _tryStartLiveVideo(
         track: track,
@@ -866,20 +856,14 @@ class StationController extends Notifier<StationState> {
         );
         stream = null;
       }
-      if (!ref.mounted ||
-          generation != _generation ||
-          !_owns ||
-          !_desiredVideoVisible) {
+      if (!ref.mounted || generation != _generation || !_owns) {
         return false;
       }
       if (stream != null && stream.hasVideo && stream.isLive) break;
       stream = null;
       if (attempt < resolveAttempts) {
         await Future<void>.delayed(resolveRetryDelay);
-        if (!ref.mounted ||
-            generation != _generation ||
-            !_owns ||
-            !_desiredVideoVisible) {
+        if (!ref.mounted || generation != _generation || !_owns) {
           return false;
         }
       }
@@ -890,9 +874,8 @@ class StationController extends Notifier<StationState> {
     _backendSwitchSuppressCount++;
     try {
       try {
-        await _videoBackend.setVolume(
-          ref.read(playerControllerProvider).volume,
-        );
+        await _videoBackend.setVolume(_videoVolume);
+        await _videoBackend.setReducedQuality(false);
         await _videoBackend.setSpeed(1.0);
         await _videoBackend.setVideoSource(
           url: stream.url,
@@ -911,10 +894,7 @@ class StationController extends Notifier<StationState> {
         return false;
       }
 
-      if (!ref.mounted ||
-          generation != _generation ||
-          !_owns ||
-          !_desiredVideoVisible) {
+      if (!ref.mounted || generation != _generation || !_owns) {
         try {
           await _videoBackend.stop();
         } catch (_) {}
@@ -927,6 +907,7 @@ class StationController extends Notifier<StationState> {
     }
 
     try {
+      if (!_isAppForeground) _resumeOnReturn = true;
       await _videoBackend.play();
       return true;
     } catch (e) {

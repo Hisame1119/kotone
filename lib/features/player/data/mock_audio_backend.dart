@@ -53,6 +53,11 @@ class MockAudioBackend implements AudioBackend {
   /// テスト用: play() が呼ばれた回数。
   int playCallCount = 0;
   int pauseCallCount = 0;
+  int setSourceCallCount = 0;
+  bool lastKeepExternalPlayback = false;
+
+  /// Holds [setAudioSource] until completed (simulates a slow load).
+  Completer<void>? loadGate;
 
   /// テスト用: この回数だけ play() が再生を開始せずに空振りする。
   int playStartFailuresRemaining = 0;
@@ -164,8 +169,15 @@ class MockAudioBackend implements AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
     if (_disposed) return;
+    setSourceCallCount++;
+    final gate = loadGate;
+    if (gate != null) await gate.future;
+    if (_disposed) return;
+    lastKeepExternalPlayback = keepExternalPlayback;
+    if (!keepExternalPlayback) _externalPlaybackActive = false;
     _lastLoadedUrl = url;
     _lastFallbackUrl = fallbackUrl;
     _lastHeaders = headers;

@@ -59,6 +59,11 @@ abstract class VideoPlaybackBackend {
   /// over the sound, so the app must not take it back on return.
   bool get handlesAudioFocus;
 
+  /// Prefers a lower resolution while nobody looks at the full-size video.
+  /// Kept across [setVideoSource]. Ignored where changing the quality would
+  /// interrupt playback (Android) or only one quality exists.
+  Future<void> setReducedQuality(bool reduced);
+
   Future<void> play();
 
   /// Idempotently resumes video playback when returning to the foreground

@@ -304,7 +304,12 @@ class NativeAudioBackend implements AudioBackend {
       if (_suppressingErrorsForFallback) return;
       final fallbackUrl = _fallbackUrl;
       final fallbackTrack = _fallbackTrack;
-      if (!_fallbackAttempted && fallbackUrl != null && fallbackTrack != null) {
+      // The fallback starts playing by itself, so a source that is only being
+      // prepared behind the video reports its error instead.
+      if (!_fallbackAttempted &&
+          fallbackUrl != null &&
+          fallbackTrack != null &&
+          !handler.externalPlaybackActive) {
         _fallbackAttempted = true;
         unawaited(
           _attemptRuntimeFallback(
@@ -455,10 +460,11 @@ class NativeAudioBackend implements AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
-    _externalSyncGeneration++;
+    if (!keepExternalPlayback) _externalSyncGeneration++;
     // 完了発行済みフラグはここでは戻さない。音源が実際に差し替わり
     // 処理状態が completed を離れた時点で戻す（差し替え前の pause で
     // 前曲の完了が再発行されても二重に流さないため）。
@@ -502,6 +508,7 @@ class NativeAudioBackend implements AudioBackend {
           headers: headers,
           initialPositionMs: initialPositionMs,
           isLive: isLive,
+          keepExternalPlayback: keepExternalPlayback,
         ),
       );
       if (_disposed || generation != _loadGeneration) return;
@@ -647,7 +654,7 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     final handler = _handler;
     if (handler != null) {
-      await handler.seek(
+      await handler.seekFromBackend(
         Duration(milliseconds: positionMs < 0 ? 0 : positionMs),
       );
     }
@@ -773,7 +780,16 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   bool _externalPlaying = false;
   final _interruption = AudioInterruptionTracker();
   String? _lastExternalMediaKey;
+
+  /// Media item of a source prepared behind the video, shown once the video
+  /// gives up the media session.
+  MediaItem? _deferredMediaItem;
+
+  bool get externalPlaybackActive => _externalPlaybackActive;
   double _userVolume = 0.85;
+
+  /// Bumped by play and pause, so a late play never overrides a newer pause.
+  int _playIntent = 0;
 
   /// ExoPlayer requests and handles audio focus for video by itself. Its
   /// request makes `audio_session` report a focus loss, which must not be
@@ -869,6 +885,9 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     _externalPlaybackActive = false;
     _externalPlaying = false;
     _lastExternalMediaKey = null;
+    final deferred = _deferredMediaItem;
+    _deferredMediaItem = null;
+    if (deferred != null) mediaItem.add(deferred);
   }
 
   void cancelPendingInterruptionResume() => _interruption.cancelResume();
@@ -932,24 +951,27 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     required Map<String, String> headers,
     required int initialPositionMs,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
-    clearExternalPlayback();
+    _deferredMediaItem = null;
+    if (!keepExternalPlayback) clearExternalPlayback();
     _isLive = isLive;
     _expectedDurationMs = isLive ? 0 : (track.durationSeconds ?? 0) * 1000;
-    mediaItem.add(
-      MediaItem(
-        id: track.videoId.isEmpty ? url : track.videoId,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: !isLive && track.durationSeconds != null
-            ? Duration(seconds: track.durationSeconds!)
-            : null,
-        artUri: track.artworkUrl != null
-            ? Uri.tryParse(track.artworkUrl!)
-            : null,
-      ),
+    final item = MediaItem(
+      id: track.videoId.isEmpty ? url : track.videoId,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      duration: !isLive && track.durationSeconds != null
+          ? Duration(seconds: track.durationSeconds!)
+          : null,
+      artUri: track.artworkUrl != null ? Uri.tryParse(track.artworkUrl!) : null,
     );
+    if (_externalPlaybackActive) {
+      _deferredMediaItem = item;
+    } else {
+      mediaItem.add(item);
+    }
 
     // 曲終了（ProcessingState.completed）後も just_audio の player.playing は
     // true のまま残る。playing == true のまま setAudioSource を呼ぶと iOS の
@@ -989,11 +1011,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
   Future<void> playFromBackend() async {
+    final intent = ++_playIntent;
     _interruption.cancelResume();
     try {
       final session = await AudioSession.instance;
       await session.setActive(true);
     } catch (_) {}
+    // A pause meanwhile wins.
+    if (intent != _playIntent) return;
     // just_audio の player.play() は再生終了・一時停止まで Future が完了しないため、
     // 呼び出し元（playTrack / skipToNext / togglePlayPause）を曲中ブロックしない。
     unawaited(
@@ -1015,12 +1040,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       _pauseRequestedController.add(null);
     }
     if (!_externalPlaybackActive) {
+      _playIntent++;
       await player.pause();
     }
   }
 
   /// バックエンド内部からの一時停止。OS のメディア操作ではないため通知しない。
   Future<void> pauseFromBackend() {
+    _playIntent++;
     _interruption.cancelResume();
     return player.pause();
   }
@@ -1033,6 +1060,11 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       }
       return;
     }
+    await seekFromBackend(position);
+  }
+
+  /// Seek from inside the app. Never forwarded to the external (video) owner.
+  Future<void> seekFromBackend(Duration position) async {
     await player.seek(position);
     // 実機 A/B で 50% / 90% シークの着地点誤差を記録できるよう、
     // 着地後の位置を目標との差と合わせて 1 行残す。

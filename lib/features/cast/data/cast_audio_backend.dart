@@ -272,6 +272,7 @@ class CastAudioBackend implements AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
     final source = isLive
         ? null

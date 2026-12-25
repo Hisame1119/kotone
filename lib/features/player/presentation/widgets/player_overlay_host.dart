@@ -20,6 +20,7 @@ import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../screens/full_screen_player_screen.dart';
 import 'mini_player.dart';
+import 'video_surface_view.dart';
 import '../../../station/presentation/controllers/station_controller.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 import '../providers/playback_owner_provider.dart';
@@ -192,6 +193,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         ? tabNavCollapsed
         : (showsSubNav && _subNavCollapsed);
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final videoThumbnail = ref.watch(videoThumbnailEnabledProvider);
     final surface = context.kotoneTheme;
 
     if (currentTrack == null && _expandController.value > 0) {
@@ -305,6 +307,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ((dismiss - 0.88) / 0.10).clamp(0.0, 1.0),
                     )!;
             }
+            // The wide layout shows the cover in the full player, too.
+            final showsFlyingVideo = videoThumbnail && !layoutClass.isWide;
             final sheetSlideY = sourceRect != null
                 ? (1.0 - curved) *
                       (viewportSize.height -
@@ -513,7 +517,15 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   if (currentTrack != null && progress > 0.0 && progress < 1.0)
                     Positioned.fromRect(
                       key: const ValueKey('overlay_flying_artwork'),
-                      rect: flyingRect,
+                      rect: showsFlyingVideo
+                          ? Rect.fromCenter(
+                              center: flyingRect.center,
+                              width: flyingRect.width,
+                              height:
+                                  flyingRect.width *
+                                  lerpDouble(1.0, 9.0 / 16.0, curved)!,
+                            )
+                          : flyingRect,
                       child: IgnorePointer(
                         child: Opacity(
                           opacity: flyingOpacity,
@@ -528,11 +540,18 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                                 ),
                               ],
                             ),
-                            child: YtmArtwork(
-                              artworkUrl: effectiveArtworkUrl,
-                              size: flyingRect.width,
-                              networkSize: 544,
+                            child: VideoThumbnail(
+                              key: const Key('flying_video'),
+                              active: showsFlyingVideo,
                               borderRadius: BorderRadius.circular(flyingRadius),
+                              fallback: YtmArtwork(
+                                artworkUrl: effectiveArtworkUrl,
+                                size: flyingRect.width,
+                                networkSize: 544,
+                                borderRadius: BorderRadius.circular(
+                                  flyingRadius,
+                                ),
+                              ),
                             ),
                           ),
                         ),

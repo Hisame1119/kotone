@@ -194,6 +194,7 @@ class _Engine extends MockAudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {
     loads++;
     if (failLoads > 0) {
@@ -746,6 +747,7 @@ void main() {
       await t.player.setVideoSurfaceVisible(true);
       await t.play(const [_a]);
       unawaited(t.player.setMediaMode(PlayerMediaMode.video));
+      await t.wait();
       await t.wait();
       expect(t.state.isUsingVideoBackend, isTrue);
     }

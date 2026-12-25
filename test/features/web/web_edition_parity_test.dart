@@ -128,6 +128,7 @@ class _IdleAudioBackend implements AudioBackend {
     int initialPositionMs = 0,
     String? fallbackUrl,
     bool isLive = false,
+    bool keepExternalPlayback = false,
   }) async {}
   @override
   Stream<int> get seekRequestedStream => const Stream.empty();

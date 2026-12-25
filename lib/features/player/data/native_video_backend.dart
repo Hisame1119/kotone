@@ -10,6 +10,28 @@ import '../../../core/app_message.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../domain/player_models.dart';
 import 'video_backend.dart';
+import 'video_position_clock.dart';
+
+/// The sharpest variant that is at most [maxHeight] high and has a bitrate to
+/// limit the stream to, or null when there is none.
+@visibleForTesting
+VideoTrack? pickReducedVideoTrack(
+  List<VideoTrack> tracks, {
+  required int maxHeight,
+}) {
+  VideoTrack? best;
+  for (final track in tracks) {
+    final height = track.height ?? 0;
+    final bitrate = track.bitrate ?? 0;
+    if (height <= 0 || height > maxHeight || bitrate <= 0) continue;
+    if (best == null ||
+        height > best.height! ||
+        (height == best.height && bitrate > best.bitrate!)) {
+      best = track;
+    }
+  }
+  return best;
+}
 
 /// Mobile (iOS / Android) [VideoPlaybackBackend] backed by `video_player`.
 class NativeVideoBackend implements VideoPlaybackBackend {
@@ -33,6 +55,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   int _playbackIntent = 0;
   int _positionMs = 0;
   int _durationMs = 0;
+  final _clock = VideoPositionClock();
+  bool _reducedQuality = false;
+  int _qualityRequest = 0;
   double _volume = 0.85;
   double _speed = 1.0;
   bool _isLive = false;
@@ -56,12 +81,12 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   @override
   ValueListenable<VideoSurfaceState> get surfaceListenable => _surfaceNotifier;
 
+  /// The plugin refreshes its position every 100 ms only. Lyrics and stream
+  /// handoffs need a finer one, so the time in between is filled in.
   @override
   int get currentPositionMs {
     final c = _controller;
-    if (c != null && c.value.isInitialized) {
-      return c.value.position.inMilliseconds;
-    }
+    if (c != null && c.value.isInitialized) return _clock.positionMs;
     return _positionMs;
   }
 
@@ -134,6 +159,8 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     final value = ready.value;
     _durationMs = isLive ? 0 : value.duration.inMilliseconds;
     _positionMs = value.position.inMilliseconds;
+    _updateClock(value);
+    if (_reducedQuality) unawaited(_applyQuality());
     final ratio = _safeAspectRatio(value);
     _setSurface(VideoSurfaceState(isReady: true, aspectRatio: ratio));
     _emitState(PlayerPlaybackStatus.paused, _durationMs);
@@ -230,6 +257,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     final nextPositionMs = value.position.inMilliseconds;
     _durationMs = nextDurationMs;
     _positionMs = nextPositionMs;
+    _updateClock(value);
 
     final ratio = _safeAspectRatio(value);
     if (!_surfaceNotifier.value.isReady ||
@@ -238,7 +266,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     }
 
     if (!_positionController.isClosed) {
-      _positionController.add(nextPositionMs);
+      _positionController.add(_clock.positionMs);
     }
 
     final isCompleted =
@@ -272,12 +300,61 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     }
   }
 
+  void _updateClock(VideoPlayerValue value) {
+    _clock.update(
+      positionMs: value.position.inMilliseconds,
+      advancing: value.isPlaying && !value.isBuffering && !value.hasError,
+      speed: _isLive ? 1.0 : value.playbackSpeed,
+      durationMs: _isLive ? 0 : value.duration.inMilliseconds,
+    );
+  }
+
   double _safeAspectRatio(VideoPlayerValue value) {
     final ratio = value.aspectRatio;
     if (ratio.isFinite && ratio > 0.1 && ratio < 10.0) {
       return ratio;
     }
     return 16 / 9;
+  }
+
+  /// Highest picture that still counts as reduced. The lowest variants may
+  /// come with a lower audio quality, so they are not chosen.
+  static const int _reducedMaxHeight = 360;
+
+  @override
+  Future<void> setReducedQuality(bool reduced) async {
+    if (_reducedQuality == reduced) return;
+    _reducedQuality = reduced;
+    await _applyQuality();
+  }
+
+  /// iOS only: there it moves a bitrate limit of the running stream. The
+  /// Android plugin turns the video track off and seeks to change resolution,
+  /// which interrupts playback.
+  Future<void> _applyQuality() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    final c = _controller;
+    if (_disposed || c == null || !c.value.isInitialized) return;
+    final request = ++_qualityRequest;
+    try {
+      if (!c.isVideoTrackSupportAvailable()) return;
+      VideoTrack? choice;
+      if (_reducedQuality) {
+        choice = pickReducedVideoTrack(
+          await c.getVideoTracks(),
+          maxHeight: _reducedMaxHeight,
+        );
+        if (choice == null) return;
+      }
+      if (_disposed ||
+          request != _qualityRequest ||
+          !identical(_controller, c)) {
+        return;
+      }
+      await c.selectVideoTrack(choice);
+    } catch (e) {
+      DeviceLog.write('video-backend', 'quality failed kind=${e.runtimeType}');
+    }
   }
 
   @override
@@ -363,6 +440,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     _completedEmitted = false;
     _positionMs = safe;
     await c.seekTo(Duration(milliseconds: safe));
+    if (identical(_controller, c)) _updateClock(c.value);
     if (!_positionController.isClosed) {
       _positionController.add(safe);
     }

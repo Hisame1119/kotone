@@ -20,12 +20,16 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/player_overlay_host.dart';
 import 'package:ytm_lyrics_ios/features/player/data/video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/video_surface_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/fullscreen_video_screen.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
@@ -397,6 +401,8 @@ Future<_Harness> _pumpPlayer(
   EdgeInsets viewPadding = EdgeInsets.zero,
   bool castOffered = false,
   bool wrapOrientationHost = false,
+  bool overlayHost = false,
+  bool lowPower = false,
   double overlayProgress = 1.0,
 }) async {
   _setViewport(tester, size);
@@ -421,6 +427,7 @@ Future<_Harness> _pumpPlayer(
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(providers: const []),
       ),
+      if (lowPower) effectiveLowPowerProvider.overrideWithValue(true),
       if (castOffered) castOfferedProvider.overrideWithValue(true),
     ],
   );
@@ -438,7 +445,9 @@ Future<_Harness> _pumpPlayer(
       textScaler: TextScaler.linear(textScale),
     ),
     child: Scaffold(
-      body: FullScreenPlayerScreen(overlayProgress: overlayProgress),
+      body: overlayHost
+          ? const PlayerOverlayHost(location: '/home', child: SizedBox.expand())
+          : FullScreenPlayerScreen(overlayProgress: overlayProgress),
     ),
   );
   if (wrapOrientationHost) {
@@ -869,7 +878,10 @@ void main() {
         isTrue,
       );
 
-      // Open lyrics half, then fling up to full (v >= 0.95) -> video stops, audio continues, logical mode stays video.
+      final sheetLoads = harness.video.setSourceCallCount;
+      final sheetStops = harness.video.stopCallCount;
+
+      // Open lyrics half, then fling up to full (v >= 0.95) -> the same video stream keeps playing (#207).
       await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
       await _pumpFrames(tester, count: 18);
       await tester.fling(
@@ -884,14 +896,14 @@ void main() {
       );
       expect(
         container.read(playerControllerProvider).isUsingVideoBackend,
-        isFalse,
+        isTrue,
       );
       expect(
         container.read(playerControllerProvider).activeMediaMode,
         PlayerMediaMode.video,
       );
 
-      // Close sheet back to peek -> video resumes.
+      // Close sheet back to peek -> still the same stream.
       await tester.fling(
         find.byKey(const Key('drawer_tab_lyrics_btn')),
         const Offset(0, 320),
@@ -906,6 +918,9 @@ void main() {
         container.read(playerControllerProvider).isUsingVideoBackend,
         isTrue,
       );
+
+      expect(harness.video.setSourceCallCount, sheetLoads);
+      expect(harness.video.stopCallCount, sheetStops);
 
       // Background app -> the same video stream keeps playing (#193).
       final loads = harness.video.setSourceCallCount;
@@ -994,7 +1009,7 @@ void main() {
   );
 
   testWidgets(
-    'background round trip keeps audio under the full sheet and video in fullscreen (#193)',
+    'background round trip keeps the video in fullscreen and under the full sheet (#193, #207)',
     (tester) async {
       final harness = await _pumpPlayer(
         tester,
@@ -1037,9 +1052,10 @@ void main() {
         1000,
       );
       await _pumpFrames(tester, count: 24);
-      expect(usingVideo(), isFalse);
+      expect(usingVideo(), isTrue);
       await roundTrip();
-      expect(usingVideo(), isFalse);
+      expect(usingVideo(), isTrue);
+      expect(harness.video.setSourceCallCount, loads);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1081,6 +1097,94 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'the mini-player shows the running video, in one place at a time (#207 A1, A9)',
+    (tester) async {
+      final harness = await _pumpPlayer(
+        tester,
+        size: const Size(390, 844),
+        queue: const [videoOnly],
+        videoOnlyIds: const {'vid_only_1'},
+        overlayHost: true,
+      );
+      final container = harness.container;
+      final surface = find.byKey(const Key('mock_video_surface'));
+      Finder within(Key key) =>
+          find.descendant(of: find.byKey(key), matching: surface);
+      expect(
+        container.read(playerControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+      expect(within(const Key('mini_player_video')), findsOneWidget);
+
+      final loads = harness.video.setSourceCallCount;
+      final stops = harness.video.stopCallCount;
+      final overlay = container.read(playerOverlayControllerProvider);
+      var flying = false;
+      Future<void> settle() async {
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(surface.evaluate().length, 1);
+          flying |= within(const Key('flying_video')).evaluate().isNotEmpty;
+        }
+      }
+
+      overlay.expand();
+      await settle();
+      expect(within(const Key('player_video_surface')), findsOneWidget);
+      overlay.collapse();
+      await settle();
+      expect(within(const Key('mini_player_video')), findsOneWidget);
+      expect(flying, isTrue);
+
+      expect(harness.video.setSourceCallCount, loads);
+      expect(harness.video.stopCallCount, stops);
+      expect(harness.audio.status, isNot(PlayerPlaybackStatus.playing));
+
+      // Collapsed, the player screen does not exist, yet the app state is
+      // still followed and a stop by the OS is undone on return.
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      harness.video.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpFrames(tester, count: 2);
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await _pumpFrames(tester, count: 4);
+      expect(harness.video.status, PlayerPlaybackStatus.playing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 3));
+    },
+  );
+
+  testWidgets('low-power mode keeps the cover in the mini-player (#207 A9)', (
+    tester,
+  ) async {
+    final harness = await _pumpPlayer(
+      tester,
+      size: const Size(390, 844),
+      queue: const [videoOnly],
+      videoOnlyIds: const {'vid_only_1'},
+      overlayHost: true,
+      lowPower: true,
+    );
+    expect(
+      harness.container.read(playerControllerProvider).isUsingVideoBackend,
+      isTrue,
+    );
+    expect(find.byKey(const Key('mock_video_surface')), findsNothing);
+  });
 
   test('A5 unit: VideoSurfaceLeaseNotifier auto-retries transient failure and recovers via retrySync after max retries', () async {
     // Transient 1-time failure auto-retries and converges without extra input.

@@ -38,6 +38,13 @@ class MockVideoBackend implements VideoPlaybackBackend {
   int stopCallCount = 0;
   int defaultDurationMs = 200000;
   bool failNextLoad = false;
+  bool reducedQuality = false;
+
+  /// This many play() calls start nothing yet (the first frame is pending).
+  int playStartFailuresRemaining = 0;
+
+  /// Holds [setVideoSource] until completed (simulates a slow load).
+  Completer<void>? loadGate;
 
   @override
   bool handlesAudioFocus = false;
@@ -80,6 +87,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
   }) async {
     if (_disposed) return;
     setSourceCallCount++;
+    final gate = loadGate;
+    if (gate != null) await gate.future;
+    if (_disposed) return;
     if (failNextLoad) {
       failNextLoad = false;
       _surfaceNotifier.value = const VideoSurfaceState(hasError: true);
@@ -113,9 +123,18 @@ class MockVideoBackend implements VideoPlaybackBackend {
   }
 
   @override
+  Future<void> setReducedQuality(bool reduced) async {
+    reducedQuality = reduced;
+  }
+
+  @override
   Future<void> play() async {
     if (_disposed) return;
     playCallCount++;
+    if (playStartFailuresRemaining > 0) {
+      playStartFailuresRemaining--;
+      return;
+    }
     _silentlySuspendedByOs = false;
     _status = PlayerPlaybackStatus.playing;
     _emitState();

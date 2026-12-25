@@ -13,6 +13,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
@@ -576,7 +577,7 @@ void main() {
   );
 
   group('A3: Station live video playback, fallback, and bidirectional async handoff', () {
-    test('plays live video when visible, falls back to audio when unavailable, and hands off video <-> audio on visibility change', () async {
+    test('plays live video when visible, falls back to audio when unavailable, and keeps the video while off screen (#207)', () async {
       final api = _FakeStationLiveApi();
       final audio = MockAudioBackend();
       final video = MockVideoBackend();
@@ -614,21 +615,51 @@ void main() {
       expect(video.lastIsLive, isTrue);
       expect(audio.playCallCount, 0);
 
-      // Hide station surface (e.g. navigate to /home or background) -> stops video, hands off to live audio.
+      // Hiding and showing the station page keeps the same stream.
+      final loads = video.setSourceCallCount;
+      final stops = video.stopCallCount;
       station.setVideoSurfaceVisible(false);
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      st = container.read(stationControllerProvider);
-      expect(st.isUsingVideoBackend, isFalse);
-      expect(st.isPlaying, isTrue);
-      expect(video.stopCallCount, greaterThanOrEqualTo(1));
-      expect(audio.lastIsLive, isTrue);
-
-      // Return to /station -> resumes live video.
-      station.setVideoSurfaceVisible(true);
       await Future<void>.delayed(const Duration(milliseconds: 40));
       st = container.read(stationControllerProvider);
       expect(st.isUsingVideoBackend, isTrue);
       expect(st.isPlaying, isTrue);
+      station.setVideoSurfaceVisible(true);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(video.setSourceCallCount, loads);
+      expect(video.stopCallCount, stops);
+      expect(audio.playCallCount, 0);
+
+      // The lock screen shows the station and controls the video.
+      expect(audio.externalPlaybackActive, isTrue);
+      expect(audio.lastExternalSync?.track.videoId, _station1.videoId);
+      expect(audio.lastExternalSync?.isLive, isTrue);
+      audio.simulatePauseRequest();
+      await Future<void>.delayed(Duration.zero);
+      expect(video.status, PlayerPlaybackStatus.paused);
+      expect(audio.lastExternalSync?.status, PlayerPlaybackStatus.paused);
+      // A pause made in the background is not undone on return.
+      station.setAppForeground(false);
+      station.setAppForeground(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.status, PlayerPlaybackStatus.paused);
+      audio.simulateRemotePlayRequest();
+      await Future<void>.delayed(Duration.zero);
+      expect(video.status, PlayerPlaybackStatus.playing);
+      expect(audio.playCallCount, 0);
+      audio.simulateAudioDucking(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volume, closeTo(0.85 * 0.35, 0.001));
+      audio.simulateAudioDucking(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.volume, closeTo(0.85, 0.001));
+
+      // A stop by the OS in the background is.
+      station.setAppForeground(false);
+      video.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await Future<void>.delayed(Duration.zero);
+      station.setAppForeground(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(video.status, PlayerPlaybackStatus.playing);
 
       // When live video stream is unavailable, automatically falls back to live audio without error.
       api.returnLiveVideo = false;
@@ -639,6 +670,7 @@ void main() {
       expect(st.isUsingVideoBackend, isFalse);
       expect(st.isPlaying, isTrue);
       expect(st.errorMessage, isNull);
+      expect(audio.externalPlaybackActive, isFalse);
     });
 
     test('serializes bidirectional song <-> station handoff for both video and audio fallback, coalescing concurrent takeForSong()', () async {
@@ -1095,7 +1127,7 @@ void main() {
     );
 
     testWidgets(
-      'A3 & A7: AppShell isPageVisible false stops video & chat and hands off to audio; layout holds at 360x500 tight-height, 360x640 RTL textScale 1.3, and 915x412 landscape',
+      'A3 & A7: AppShell isPageVisible false stops chat and keeps the video playing (#207); layout holds at 360x500 tight-height, 360x640 RTL textScale 1.3, and 915x412 landscape',
       (tester) async {
         // 1. Tight-height 360x500 with SafeArea(top: 44, bottom: 20): strict 16:9 AND usable sheet height >= 200pt.
         await _pumpStationScreen(
@@ -1143,7 +1175,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
 
-        // 4. AppShell keep-alive visibility toggle: isPageVisible true -> false stops video & chat and continues audio.
+        // 4. AppShell keep-alive visibility toggle: isPageVisible true -> false stops chat and keeps the same video stream.
         final toggleApi = _FakeStationLiveApi();
         final toggleAudio = MockAudioBackend();
         final toggleVideo = MockVideoBackend();
@@ -1195,12 +1227,14 @@ void main() {
         );
 
         // Simulate AppShell switching from /station to /home without disposing StationScreen.
+        final loads = toggleVideo.setSourceCallCount;
         await tester.pumpWidget(buildApp(visible: false));
         await _pumpFrames(tester, count: 20);
         expect(
           toggleContainer.read(stationControllerProvider).isUsingVideoBackend,
-          isFalse,
+          isTrue,
         );
+        expect(toggleVideo.setSourceCallCount, loads);
         expect(
           toggleContainer.read(stationControllerProvider).isPlaying,
           isTrue,
