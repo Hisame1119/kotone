@@ -67,6 +67,9 @@ class YtmLyricsApp extends ConsumerWidget {
     }
 
     final router = ref.watch(appRouterProvider);
+    final splashThumbnailTracker = ref.watch(
+      startupSplashThumbnailTrackerProvider,
+    );
     return MaterialApp.router(
       title: 'Kotone',
       debugShowCheckedModeBanner: false,
@@ -92,7 +95,11 @@ class YtmLyricsApp extends ConsumerWidget {
                     child: IosDiscordPairLinkHost(
                       child: Stack(
                         children: [
-                          ?child,
+                          if (child != null)
+                            StartupSplashThumbnailScope(
+                              tracker: splashThumbnailTracker,
+                              child: child,
+                            ),
                           const StartupSplashOverlay(),
                           const FrameTimingOverlay(),
                         ],
