@@ -11,33 +11,36 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Style {
+    Ytm,
+    YtmIos,
+    YtmFlat,
     Current,
     A,
     K3,
-    Ytm,
-    YtmFlat,
 }
 
 impl Style {
-    pub const ALL: [Self; 5] = [Self::Current, Self::A, Self::K3, Self::Ytm, Self::YtmFlat];
+    pub const ALL: [Self; 6] = [Self::Ytm, Self::YtmIos, Self::YtmFlat, Self::Current, Self::A, Self::K3];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Ytm => crate::tr!("settings-app-icon-style-ytm"),
+            Self::YtmIos => crate::tr!("settings-app-icon-style-ytm-ios"),
+            Self::YtmFlat => crate::tr!("settings-app-icon-style-ytm-flat"),
             Self::Current => crate::tr!("settings-app-icon-style-current"),
             Self::A => crate::tr!("settings-app-icon-style-a"),
             Self::K3 => crate::tr!("settings-app-icon-style-k3"),
-            Self::Ytm => crate::tr!("settings-app-icon-style-ytm"),
-            Self::YtmFlat => crate::tr!("settings-app-icon-style-ytm-flat"),
         }
     }
 
     pub fn desc(self) -> &'static str {
         match self {
+            Self::Ytm => crate::tr!("settings-app-icon-style-ytm-desc"),
+            Self::YtmIos => crate::tr!("settings-app-icon-style-ytm-ios-desc"),
+            Self::YtmFlat => crate::tr!("settings-app-icon-style-ytm-flat-desc"),
             Self::Current => crate::tr!("settings-app-icon-style-current-desc"),
             Self::A => crate::tr!("settings-app-icon-style-a-desc"),
             Self::K3 => crate::tr!("settings-app-icon-style-k3-desc"),
-            Self::Ytm => crate::tr!("settings-app-icon-style-ytm-desc"),
-            Self::YtmFlat => crate::tr!("settings-app-icon-style-ytm-flat-desc"),
         }
     }
 }
@@ -71,53 +74,91 @@ macro_rules! variant {
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    // Current (note line)
-    Variant { id: CLASSIC, style: Style::Current, color: || crate::tr!("settings-app-icon-color-rose"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    // Candy (default: Sunset)
+    Variant { id: CLASSIC, style: Style::Ytm, color: || crate::tr!("settings-app-icon-color-sunset"), ico: include_bytes!("../assets/icon/kotone.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    variant!("kotone_ytm_rose", Style::Ytm, || crate::tr!("settings-app-icon-color-rose")),
+    variant!("kotone_ytm_sakura", Style::Ytm, || crate::tr!("settings-app-icon-color-sakura")),
+    variant!("kotone_ytm_amber", Style::Ytm, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_ytm_lime", Style::Ytm, || crate::tr!("settings-app-icon-color-lime")),
+    variant!("kotone_ytm_emerald", Style::Ytm, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_ytm_mint", Style::Ytm, || crate::tr!("settings-app-icon-color-mint")),
+    variant!("kotone_ytm_ocean", Style::Ytm, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_ytm_indigo", Style::Ytm, || crate::tr!("settings-app-icon-color-indigo")),
+    variant!("kotone_ytm_violet", Style::Ytm, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_ytm_magenta", Style::Ytm, || crate::tr!("settings-app-icon-color-magenta")),
+    variant!("kotone_ytm_mono", Style::Ytm, || crate::tr!("settings-app-icon-color-mono")),
+    // Music (iOS Style)
+    variant!("kotone_ytm_ios_sunset", Style::YtmIos, || crate::tr!("settings-app-icon-color-sunset")),
+    variant!("kotone_ytm_ios_rose", Style::YtmIos, || crate::tr!("settings-app-icon-color-rose")),
+    variant!("kotone_ytm_ios_sakura", Style::YtmIos, || crate::tr!("settings-app-icon-color-sakura")),
+    variant!("kotone_ytm_ios_amber", Style::YtmIos, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_ytm_ios_lime", Style::YtmIos, || crate::tr!("settings-app-icon-color-lime")),
+    variant!("kotone_ytm_ios_emerald", Style::YtmIos, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_ytm_ios_mint", Style::YtmIos, || crate::tr!("settings-app-icon-color-mint")),
+    variant!("kotone_ytm_ios_ocean", Style::YtmIos, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_ytm_ios_indigo", Style::YtmIos, || crate::tr!("settings-app-icon-color-indigo")),
+    variant!("kotone_ytm_ios_violet", Style::YtmIos, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_ytm_ios_magenta", Style::YtmIos, || crate::tr!("settings-app-icon-color-magenta")),
+    variant!("kotone_ytm_ios_mono", Style::YtmIos, || crate::tr!("settings-app-icon-color-mono")),
+    // Music (Android Style)
+    variant!("kotone_ytm_flat_sunset", Style::YtmFlat, || crate::tr!("settings-app-icon-color-sunset")),
+    variant!("kotone_ytm_flat_rose", Style::YtmFlat, || crate::tr!("settings-app-icon-color-rose")),
+    variant!("kotone_ytm_flat_sakura", Style::YtmFlat, || crate::tr!("settings-app-icon-color-sakura")),
+    variant!("kotone_ytm_flat_amber", Style::YtmFlat, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_ytm_flat_lime", Style::YtmFlat, || crate::tr!("settings-app-icon-color-lime")),
+    variant!("kotone_ytm_flat_emerald", Style::YtmFlat, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_ytm_flat_mint", Style::YtmFlat, || crate::tr!("settings-app-icon-color-mint")),
+    variant!("kotone_ytm_flat_ocean", Style::YtmFlat, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_ytm_flat_indigo", Style::YtmFlat, || crate::tr!("settings-app-icon-color-indigo")),
+    variant!("kotone_ytm_flat_violet", Style::YtmFlat, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_ytm_flat_magenta", Style::YtmFlat, || crate::tr!("settings-app-icon-color-magenta")),
+    variant!("kotone_ytm_flat_mono", Style::YtmFlat, || crate::tr!("settings-app-icon-color-mono")),
+    // Classic (note line)
     variant!("kotone_current_sunset", Style::Current, || crate::tr!("settings-app-icon-color-sunset")),
+    Variant { id: "kotone_current_rose", style: Style::Current, color: || crate::tr!("settings-app-icon-color-rose"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/kotone_current_rose.png") },
+    variant!("kotone_current_sakura", Style::Current, || crate::tr!("settings-app-icon-color-sakura")),
     variant!("kotone_current_amber", Style::Current, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_current_lime", Style::Current, || crate::tr!("settings-app-icon-color-lime")),
     variant!("kotone_current_emerald", Style::Current, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_current_mint", Style::Current, || crate::tr!("settings-app-icon-color-mint")),
     variant!("kotone_current_ocean", Style::Current, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_current_indigo", Style::Current, || crate::tr!("settings-app-icon-color-indigo")),
     variant!("kotone_current_violet", Style::Current, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_current_magenta", Style::Current, || crate::tr!("settings-app-icon-color-magenta")),
     variant!("kotone_current_mono", Style::Current, || crate::tr!("settings-app-icon-color-mono")),
     // Style A (glass & lyrics)
-    variant!("kotone_a_rose", Style::A, || crate::tr!("settings-app-icon-color-rose")),
     variant!("kotone_a_sunset", Style::A, || crate::tr!("settings-app-icon-color-sunset")),
+    variant!("kotone_a_rose", Style::A, || crate::tr!("settings-app-icon-color-rose")),
+    variant!("kotone_a_sakura", Style::A, || crate::tr!("settings-app-icon-color-sakura")),
     variant!("kotone_a_amber", Style::A, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_a_lime", Style::A, || crate::tr!("settings-app-icon-color-lime")),
     variant!("kotone_a_emerald", Style::A, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_a_mint", Style::A, || crate::tr!("settings-app-icon-color-mint")),
     variant!("kotone_a_ocean", Style::A, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_a_indigo", Style::A, || crate::tr!("settings-app-icon-color-indigo")),
     variant!("kotone_a_violet", Style::A, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_a_magenta", Style::A, || crate::tr!("settings-app-icon-color-magenta")),
     variant!("kotone_a_mono", Style::A, || crate::tr!("settings-app-icon-color-mono")),
     // Style K-3 (ambient K)
-    variant!("kotone_k3_rose", Style::K3, || crate::tr!("settings-app-icon-color-rose")),
     variant!("kotone_k3_sunset", Style::K3, || crate::tr!("settings-app-icon-color-sunset")),
+    variant!("kotone_k3_rose", Style::K3, || crate::tr!("settings-app-icon-color-rose")),
+    variant!("kotone_k3_sakura", Style::K3, || crate::tr!("settings-app-icon-color-sakura")),
     variant!("kotone_k3_amber", Style::K3, || crate::tr!("settings-app-icon-color-amber")),
+    variant!("kotone_k3_lime", Style::K3, || crate::tr!("settings-app-icon-color-lime")),
     variant!("kotone_k3_emerald", Style::K3, || crate::tr!("settings-app-icon-color-emerald")),
+    variant!("kotone_k3_mint", Style::K3, || crate::tr!("settings-app-icon-color-mint")),
     variant!("kotone_k3_ocean", Style::K3, || crate::tr!("settings-app-icon-color-ocean")),
+    variant!("kotone_k3_indigo", Style::K3, || crate::tr!("settings-app-icon-color-indigo")),
     variant!("kotone_k3_violet", Style::K3, || crate::tr!("settings-app-icon-color-violet")),
+    variant!("kotone_k3_magenta", Style::K3, || crate::tr!("settings-app-icon-color-magenta")),
     variant!("kotone_k3_mono", Style::K3, || crate::tr!("settings-app-icon-color-mono")),
-    // Style YTM (iOS-like gloss)
-    variant!("kotone_ytm_rose", Style::Ytm, || crate::tr!("settings-app-icon-color-rose")),
-    variant!("kotone_ytm_sunset", Style::Ytm, || crate::tr!("settings-app-icon-color-sunset")),
-    variant!("kotone_ytm_amber", Style::Ytm, || crate::tr!("settings-app-icon-color-amber")),
-    variant!("kotone_ytm_emerald", Style::Ytm, || crate::tr!("settings-app-icon-color-emerald")),
-    variant!("kotone_ytm_ocean", Style::Ytm, || crate::tr!("settings-app-icon-color-ocean")),
-    variant!("kotone_ytm_violet", Style::Ytm, || crate::tr!("settings-app-icon-color-violet")),
-    variant!("kotone_ytm_mono", Style::Ytm, || crate::tr!("settings-app-icon-color-mono")),
-    // Style YTM Flat (Android-like flat)
-    variant!("kotone_ytm_flat_rose", Style::YtmFlat, || crate::tr!("settings-app-icon-color-rose")),
-    variant!("kotone_ytm_flat_sunset", Style::YtmFlat, || crate::tr!("settings-app-icon-color-sunset")),
-    variant!("kotone_ytm_flat_amber", Style::YtmFlat, || crate::tr!("settings-app-icon-color-amber")),
-    variant!("kotone_ytm_flat_emerald", Style::YtmFlat, || crate::tr!("settings-app-icon-color-emerald")),
-    variant!("kotone_ytm_flat_ocean", Style::YtmFlat, || crate::tr!("settings-app-icon-color-ocean")),
-    variant!("kotone_ytm_flat_violet", Style::YtmFlat, || crate::tr!("settings-app-icon-color-violet")),
-    variant!("kotone_ytm_flat_mono", Style::YtmFlat, || crate::tr!("settings-app-icon-color-mono")),
 ];
 
 /// Where the website serves the icons' badges (`site/badge`).
 const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
-    if id == "kotone_current_rose" {
+    if id == "kotone_ytm_sunset" {
         return &ALL[0];
     }
     ALL.iter().find(|v| v.id == id).unwrap_or(&ALL[0])
@@ -930,8 +971,11 @@ mod tests {
         assert_eq!(w(16), 16);
         assert_eq!(w(50), 64);
         assert_eq!(w(300), 256);
+        assert_eq!(ALL.len(), 72);
         assert_eq!(get("nonsense").id, CLASSIC);
-        assert_eq!(get("kotone_current_rose").id, CLASSIC);
+        assert_eq!(get("kotone_ytm_sunset").id, CLASSIC);
+        assert_eq!(get("kotone_current_rose").id, "kotone_current_rose");
+        assert_eq!(get("kotone_ytm_ios_rose").style, Style::YtmIos);
     }
 
     #[test]
@@ -971,7 +1015,7 @@ mod tests {
     /// patches, they followed such pixels.
     #[test]
     fn the_red_icons_have_no_zero_green_or_blue() {
-        for v in [CLASSIC, "kotone_ytm_rose", "kotone_a_rose"].map(get) {
+        for v in [CLASSIC, "kotone_ytm_rose", "kotone_ytm_ios_rose", "kotone_ytm_flat_rose", "kotone_a_rose", "kotone_current_rose"].map(get) {
             for (w, _) in ico_entries(v.ico) {
                 let img = v.pixels(w).unwrap();
                 assert_eq!(img.width(), w, "{}", v.id);
