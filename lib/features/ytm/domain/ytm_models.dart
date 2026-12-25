@@ -1,5 +1,6 @@
 import '../../lyrics/domain/lyrics_models.dart';
 import 'ytm_episode_models.dart';
+import 'ytm_metadata_utils.dart';
 
 /// YouTube Music の検索対象フィルタ。
 enum YtmSearchFilter {
@@ -256,6 +257,7 @@ class YtmTrack {
     this.musicVideoType,
     this.artists = const [],
     this.albumBrowseId,
+    bool albumVerified = false,
     this.itemCount,
     this.setVideoId,
     this.isPinned = false,
@@ -265,7 +267,8 @@ class YtmTrack {
     this.liveKind = YtmLiveKind.none,
     this.episodeBrowseId,
     this.isPodcastShow = false,
-  });
+    this.likeCount,
+  }) : albumVerified = album != null && albumVerified;
 
   factory YtmTrack.fromJson(Map<String, dynamic> json) {
     final rawArtists = json['artists'];
@@ -278,24 +281,38 @@ class YtmTrack {
       // 旧データのミックス項目は videoId を持たないため、ID から補う。
       videoId = ytmMixSeedVideoId(browseId) ?? '';
     }
+    final itemType = YtmItemType.tryParse(json['itemType']);
+    final resolvedAlbumBrowseId = albumId is String && albumId.isNotEmpty
+        ? albumId
+        : null;
+    final subtitle = json['subtitle'] as String?;
+    final rawAlbumVerified = json['albumVerified'] == true;
+    final sanitizedAlbum = ytmSanitizePersistedAlbum(
+      json['album'] as String?,
+      albumBrowseId: resolvedAlbumBrowseId,
+      albumVerified: rawAlbumVerified,
+      isVideo: itemType == YtmItemType.video,
+      subtitle: subtitle,
+    );
     return YtmTrack(
-      itemType: YtmItemType.tryParse(json['itemType']),
+      itemType: itemType,
       musicVideoType: YtmMusicVideoType.tryParse(json['musicVideoType']),
       artists: [
         if (rawArtists is List)
           for (final raw in rawArtists) ?YtmArtistRef.tryFromJson(raw),
       ],
-      albumBrowseId: albumId is String && albumId.isNotEmpty ? albumId : null,
+      albumBrowseId: resolvedAlbumBrowseId,
+      albumVerified: sanitizedAlbum != null && rawAlbumVerified,
       itemCount: count is String && count.isNotEmpty ? count : null,
       videoId: videoId,
       title: (json['title'] as String? ?? '').trim(),
       artist: (json['artist'] as String? ?? '').trim(),
-      album: json['album'] as String?,
+      album: sanitizedAlbum,
       durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
       artworkUrl: json['artworkUrl'] as String?,
       browseId: browseId,
       playlistId: json['playlistId'] as String?,
-      subtitle: json['subtitle'] as String?,
+      subtitle: subtitle,
       isExplicit: json['isExplicit'] == true,
       liveKind: YtmLiveKind.fromJson(json['liveKind']),
       episodeBrowseId: episodeId is String && episodeId.isNotEmpty
@@ -325,8 +342,17 @@ class YtmTrack {
   /// 曲が収録されているアルバム（シングル）の browseId。
   final String? albumBrowseId;
 
+  /// Whether [album] came from an explicit album link (`MUSIC_PAGE_TYPE_ALBUM`)
+  /// or an album screen header (persisted only when true; always false when
+  /// [album] is null).
+  final bool albumVerified;
+
   /// コレクションの曲数の表示文字列（公式が返す時だけ）。
   final String? itemCount;
+
+  /// Transient like count parsed from a live subtitle (fallback only; never
+  /// persisted in JSON).
+  final int? likeCount;
 
   /// プレイリスト内の行 ID（並べ替え・削除用）。一時的な値なので保存しない。
   final String? setVideoId;
@@ -460,6 +486,7 @@ class YtmTrack {
       if (musicVideoType != null) 'musicVideoType': musicVideoType!.name,
       if (artists.isNotEmpty) 'artists': [for (final a in artists) a.toJson()],
       if (albumBrowseId != null) 'albumBrowseId': albumBrowseId,
+      if (albumVerified && album != null) 'albumVerified': true,
       if (itemCount != null) 'itemCount': itemCount,
       if (isExplicit) 'isExplicit': true,
       if (liveKind != YtmLiveKind.none) 'liveKind': liveKind.name,
@@ -473,6 +500,7 @@ class YtmTrack {
     String? title,
     String? artist,
     String? album,
+    bool clearAlbum = false,
     int? durationSeconds,
     bool clearDurationSeconds = false,
     String? artworkUrl,
@@ -483,6 +511,7 @@ class YtmTrack {
     YtmMusicVideoType? musicVideoType,
     List<YtmArtistRef>? artists,
     String? albumBrowseId,
+    bool? albumVerified,
     String? itemCount,
     String? setVideoId,
     bool? isPinned,
@@ -492,7 +521,13 @@ class YtmTrack {
     YtmLiveKind? liveKind,
     String? episodeBrowseId,
     bool? isPodcastShow,
+    int? likeCount,
+    bool clearLikeCount = false,
   }) {
+    final nextAlbum = clearAlbum ? null : (album ?? this.album);
+    final nextAlbumVerified = (clearAlbum || nextAlbum == null)
+        ? false
+        : (albumVerified ?? this.albumVerified);
     return YtmTrack(
       episodeBrowseId: episodeBrowseId ?? this.episodeBrowseId,
       isPodcastShow: isPodcastShow ?? this.isPodcastShow,
@@ -501,16 +536,18 @@ class YtmTrack {
       musicVideoType: musicVideoType ?? this.musicVideoType,
       artists: artists ?? this.artists,
       albumBrowseId: albumBrowseId ?? this.albumBrowseId,
+      albumVerified: nextAlbumVerified,
       itemCount: itemCount ?? this.itemCount,
       setVideoId: setVideoId ?? this.setVideoId,
       isPinned: isPinned ?? this.isPinned,
       pinFeedbackToken: pinFeedbackToken ?? this.pinFeedbackToken,
       unpinFeedbackToken: unpinFeedbackToken ?? this.unpinFeedbackToken,
       isExplicit: isExplicit ?? this.isExplicit,
+      likeCount: clearLikeCount ? null : (likeCount ?? this.likeCount),
       videoId: videoId ?? this.videoId,
       title: title ?? this.title,
       artist: artist ?? this.artist,
-      album: album ?? this.album,
+      album: nextAlbum,
       durationSeconds: clearDurationSeconds
           ? null
           : (durationSeconds ?? this.durationSeconds),
@@ -538,6 +575,7 @@ class YtmTrack {
           _itemType == other._itemType &&
           musicVideoType == other.musicVideoType &&
           albumBrowseId == other.albumBrowseId &&
+          albumVerified == other.albumVerified &&
           itemCount == other.itemCount &&
           isExplicit == other.isExplicit &&
           liveKind == other.liveKind &&
@@ -559,6 +597,7 @@ class YtmTrack {
     _itemType,
     musicVideoType,
     albumBrowseId,
+    albumVerified,
     itemCount,
     isExplicit,
     liveKind,
@@ -819,6 +858,7 @@ class YtmWatchNextResult {
     this.panelPrimaryVideoIds = const {},
     this.wrappedPrimaryVideoIds = const {},
     this.panelHasCounterpartSupport = false,
+    this.likeCount,
   });
 
   final List<YtmTrack> queue;
@@ -829,6 +869,10 @@ class YtmWatchNextResult {
   final Set<String> panelPrimaryVideoIds;
   final Set<String> wrappedPrimaryVideoIds;
   final bool panelHasCounterpartSupport;
+
+  /// Exact numeric like count extracted from `likeCountEntity` when present in
+  /// the watch-next overlay response.
+  final int? likeCount;
 }
 
 /// `player` エンドポイントから解決された直接再生可能ストリーム。

@@ -1,4 +1,5 @@
 import '../domain/ytm_episode_models.dart';
+import '../domain/ytm_metadata_utils.dart';
 import '../domain/ytm_models.dart';
 import 'ytm_playlist_api.dart';
 import 'ytm_podcast_parser.dart';
@@ -596,17 +597,80 @@ class YtmInnerTubeParser {
   }) {
     final isAlbum = YtmItemType.fromBrowseId(browseId) == YtmItemType.album;
     if (!isAlbum) return tracks;
+    final headerTitle = header.title?.trim();
+    final hasHeaderTitle = headerTitle != null && headerTitle.isNotEmpty;
     return [
       for (final t in tracks)
         if (t.isCollection)
           t
         else
-          t.copyWith(
-            albumBrowseId: t.albumBrowseId ?? browseId,
-            album: t.album ?? header.title,
-            artists: t.artists.isEmpty ? header.artists : null,
-          ),
+          () {
+            if (hasHeaderTitle) {
+              return t.copyWith(
+                albumBrowseId: t.albumBrowseId ?? browseId,
+                album: headerTitle,
+                albumVerified: true,
+                artists: t.artists.isEmpty ? header.artists : null,
+              );
+            }
+            final sanitizedAlbum = ytmSanitizePersistedAlbum(
+              t.album,
+              albumBrowseId: t.albumBrowseId,
+              albumVerified: t.albumVerified,
+              isVideo: t.itemType == YtmItemType.video,
+              subtitle: t.subtitle,
+            );
+            return t.copyWith(
+              albumBrowseId: t.albumBrowseId ?? browseId,
+              album: sanitizedAlbum,
+              clearAlbum: sanitizedAlbum == null,
+              albumVerified: sanitizedAlbum != null && t.albumVerified,
+              artists: t.artists.isEmpty ? header.artists : null,
+            );
+          }(),
     ];
+  }
+
+  static YtmTrack _applyBrowseHeaderContext(
+    YtmTrack parsed, {
+    required bool isAlbumBrowse,
+    required String? headerAlbumTitle,
+    required String? headerArtist,
+    required String? headerArtwork,
+  }) {
+    if (parsed.isCollection) return parsed;
+    final trimmedHeaderAlbum = headerAlbumTitle?.trim();
+    final hasHeaderAlbum =
+        trimmedHeaderAlbum != null && trimmedHeaderAlbum.isNotEmpty;
+    final sanitizedAlbum = ytmSanitizePersistedAlbum(
+      parsed.album,
+      albumBrowseId: parsed.albumBrowseId,
+      albumVerified: parsed.albumVerified,
+      isVideo: parsed.itemType == YtmItemType.video,
+      subtitle: parsed.subtitle,
+    );
+    final String? resolvedAlbum;
+    final bool resolvedVerified;
+    if (isAlbumBrowse && hasHeaderAlbum && !parsed.isEpisode) {
+      // On an album detail page, the header title is always canonical.
+      resolvedAlbum = trimmedHeaderAlbum;
+      resolvedVerified = true;
+    } else if (sanitizedAlbum != null) {
+      resolvedAlbum = sanitizedAlbum;
+      resolvedVerified = parsed.albumVerified;
+    } else {
+      resolvedAlbum = null;
+      resolvedVerified = false;
+    }
+    return parsed.copyWith(
+      artist: parsed.artist.isEmpty && (headerArtist?.isNotEmpty ?? false)
+          ? headerArtist
+          : parsed.artist,
+      album: resolvedAlbum,
+      clearAlbum: resolvedAlbum == null,
+      albumVerified: resolvedVerified,
+      artworkUrl: parsed.artworkUrl ?? headerArtwork,
+    );
   }
 
   /// アルバム・プレイリスト詳細 browse レスポンスから楽曲一覧を抽出する。
@@ -691,15 +755,12 @@ class YtmInnerTubeParser {
           final parsed = _parseResponsiveListItem(listItem);
           if (parsed != null) {
             tracks.add(
-              parsed.copyWith(
-                artist:
-                    parsed.artist.isEmpty && (headerArtist?.isNotEmpty ?? false)
-                    ? headerArtist
-                    : parsed.artist,
-                album:
-                    parsed.album ??
-                    (parsed.isEpisode ? null : headerAlbumTitle),
-                artworkUrl: parsed.artworkUrl ?? headerArtwork,
+              _applyBrowseHeaderContext(
+                parsed,
+                isAlbumBrowse: !hasPlaylistShelf,
+                headerAlbumTitle: headerAlbumTitle,
+                headerArtist: headerArtist,
+                headerArtwork: headerArtwork,
               ),
             );
           }
@@ -709,7 +770,15 @@ class YtmInnerTubeParser {
         if (twoRow != null) {
           final parsed = _parseTwoRowItem(twoRow);
           if (parsed != null) {
-            tracks.add(parsed);
+            tracks.add(
+              _applyBrowseHeaderContext(
+                parsed,
+                isAlbumBrowse: !hasPlaylistShelf,
+                headerAlbumTitle: headerAlbumTitle,
+                headerArtist: headerArtist,
+                headerArtwork: headerArtwork,
+              ),
+            );
           }
           continue;
         }
@@ -880,8 +949,11 @@ class YtmInnerTubeParser {
         _asMap(nav?['watchEndpoint']) ??
         (episodeVideoId != null ? {'videoId': episodeVideoId} : null);
     final subtitleRuns = _extractRunsList(card['subtitle']);
-    final meta = _parseMetadataTokens(subtitleRuns);
     final refs = _collectRunRefs([card['subtitle']]);
+    final meta = _parseMetadataTokens(
+      subtitleRuns,
+      linkedAlbumTitle: refs.albumTitle,
+    );
     final artwork = extractBestThumbnailUrl(card['thumbnail']);
     final browseId = _asString(browse?['browseId']);
     if (browseId != null && browseId.isNotEmpty) {
@@ -916,8 +988,10 @@ class YtmInnerTubeParser {
       musicVideoType: _musicVideoTypeOfWatch(watch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      albumVerified: refs.albumTitle != null && meta.album != null,
       isExplicit: _hasExplicitBadge(card),
       liveKind: liveKindOf(card),
+      likeCount: meta.likeCount,
     );
   }
 
@@ -1009,7 +1083,58 @@ class YtmInnerTubeParser {
       panelPrimaryVideoIds: panelPrimaryVideoIds,
       wrappedPrimaryVideoIds: wrappedPrimaryVideoIds,
       panelHasCounterpartSupport: panelHasCounterpartSupport,
+      likeCount: _extractWatchNextLikeCount(json),
     );
+  }
+
+  /// Extracts an exact numeric like count from `WEB_REMIX` watch-next overlays
+  /// (`segmentedLikeDislikeButtonViewModel.likeCountEntity`) when served.
+  static int? _extractWatchNextLikeCount(Map<String, dynamic> json) {
+    final overlays = _asMap(json['playerOverlays']);
+    if (overlays == null) return null;
+    final segmented = _findRendererRecursive(
+      overlays,
+      'segmentedLikeDislikeButtonViewModel',
+    );
+    if (segmented == null) return null;
+    final entity = _asMap(segmented['likeCountEntity']);
+    if (entity == null) return null;
+    final likeStatus = _asString(
+      _asMap(
+        _asMap(
+          _asMap(segmented['likeButtonViewModel'])?['likeButtonViewModel'],
+        )?['likeStatusEntity'],
+      )?['likeStatus'],
+    );
+    final raw = likeStatus == 'LIKED' || likeStatus == 'LIKE'
+        ? (entity['likeCountIfLikedNumber'] ??
+              entity['likeCountIfIndifferentNumber'])
+        : (entity['likeCountIfIndifferentNumber'] ??
+              entity['likeCountIfLikedNumber']);
+    return _parseNonNegativeInt(raw);
+  }
+
+  /// Extracts the exact numeric like count from a `www.youtube.com` `WEB`
+  /// `player` response (`microformat.playerMicroformatRenderer.likeCount`).
+  static int? parseWebPlayerLikeCount(Map<String, dynamic> json) {
+    final mf = _asMap(
+      _asMap(json['microformat'])?['playerMicroformatRenderer'],
+    );
+    if (mf == null) return null;
+    return _parseNonNegativeInt(mf['likeCount']);
+  }
+
+  static int? _parseNonNegativeInt(Object? raw) {
+    if (raw is int) return raw >= 0 ? raw : null;
+    if (raw is num) {
+      final value = raw.toInt();
+      return value >= 0 ? value : null;
+    }
+    if (raw is String) {
+      final parsed = int.tryParse(raw.trim());
+      return (parsed != null && parsed >= 0) ? parsed : null;
+    }
+    return null;
   }
 
   /// Extracts a matching ATV <-> OMV counterpart and its segment offset.
@@ -1885,13 +2010,6 @@ class YtmInnerTubeParser {
         ),
     ];
 
-    final parsedMeta = _parseMetadataTokens(
-      subtitleRuns,
-      extraSegments: fixedRuns,
-    );
-    final artworkUrl = extractBestThumbnailUrl(
-      item['thumbnail'] ?? item['thumbnailRenderer'],
-    );
     // プレイリストの行ではアルバムが 3 列目にあるため、2 列目以降を全て見る。
     final refs = _collectRunRefs([
       for (var i = 1; i < flexColumns.length; i++)
@@ -1899,6 +2017,14 @@ class YtmInnerTubeParser {
           _asMap(flexColumns[i])?['musicResponsiveListItemFlexColumnRenderer'],
         )?['text'],
     ]);
+    final parsedMeta = _parseMetadataTokens(
+      subtitleRuns,
+      extraSegments: fixedRuns,
+      linkedAlbumTitle: refs.albumTitle,
+    );
+    final artworkUrl = extractBestThumbnailUrl(
+      item['thumbnail'] ?? item['thumbnailRenderer'],
+    );
     final setVideoId = _asString(
       _asMap(item['playlistItemData'])?['playlistSetVideoId'],
     );
@@ -1927,6 +2053,7 @@ class YtmInnerTubeParser {
           : _musicVideoTypeOfWatch(col0Watch ?? overlayWatch ?? navWatch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      albumVerified: refs.albumTitle != null && parsedMeta.album != null,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
       setVideoId: setVideoId,
       isPinned: pinMeta.isPinned,
@@ -1934,6 +2061,7 @@ class YtmInnerTubeParser {
       unpinFeedbackToken: pinMeta.unpinToken,
       isExplicit: _hasExplicitBadge(item),
       liveKind: liveKindOf(item),
+      likeCount: parsedMeta.likeCount,
     );
   }
 
@@ -1993,11 +2121,14 @@ class YtmInnerTubeParser {
     }
 
     final subtitleRuns = _extractRunsList(item['subtitle']);
-    final parsedMeta = _parseMetadataTokens(subtitleRuns);
+    final refs = _collectRunRefs([item['subtitle']]);
+    final parsedMeta = _parseMetadataTokens(
+      subtitleRuns,
+      linkedAlbumTitle: refs.albumTitle,
+    );
     final artworkUrl = extractBestThumbnailUrl(
       item['thumbnailRenderer'] ?? item['thumbnail'],
     );
-    final refs = _collectRunRefs([item['subtitle']]);
     final pinMeta = _extractPinMeta(item['menu']);
     final isEpisode = !isCollectionItem && episodeVideoId != null;
 
@@ -2025,12 +2156,14 @@ class YtmInnerTubeParser {
           : _musicVideoTypeOfWatch(navWatch ?? overlayWatch),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      albumVerified: refs.albumTitle != null && parsedMeta.album != null,
       itemCount: isCollectionItem ? _itemCountOf(subtitleRuns) : null,
       isPinned: pinMeta.isPinned,
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
       isExplicit: _hasExplicitBadge(item),
       liveKind: liveKindOf(item),
+      likeCount: parsedMeta.likeCount,
     );
   }
 
@@ -2142,10 +2275,15 @@ class YtmInnerTubeParser {
     final title = _extractText(panel['title'])?.trim() ?? '';
     if (videoId.isEmpty || title.isEmpty) return null;
 
-    final bylineRuns = _extractRunsList(panel['longBylineText']).isNotEmpty
-        ? _extractRunsList(panel['longBylineText'])
-        : _extractRunsList(panel['shortBylineText']);
-    final parsedMeta = _parseMetadataTokens(bylineRuns);
+    final bylineSource = _extractRunsList(panel['longBylineText']).isNotEmpty
+        ? panel['longBylineText']
+        : panel['shortBylineText'];
+    final bylineRuns = _extractRunsList(bylineSource);
+    final refs = _collectRunRefs([bylineSource]);
+    final parsedMeta = _parseMetadataTokens(
+      bylineRuns,
+      linkedAlbumTitle: refs.albumTitle,
+    );
     final duration =
         parseDurationSeconds(_extractText(panel['lengthText'])) ??
         parsedMeta.durationSeconds;
@@ -2155,12 +2293,6 @@ class YtmInnerTubeParser {
         _asMap(panel['navigationEndpoint'])?['watchEndpoint'],
       )?['playlistId'],
     );
-
-    final refs = _collectRunRefs([
-      _extractRunsList(panel['longBylineText']).isNotEmpty
-          ? panel['longBylineText']
-          : panel['shortBylineText'],
-    ]);
 
     return YtmTrack(
       videoId: videoId,
@@ -2179,8 +2311,10 @@ class YtmInnerTubeParser {
       ),
       artists: refs.artists,
       albumBrowseId: refs.albumBrowseId,
+      albumVerified: refs.albumTitle != null && parsedMeta.album != null,
       isExplicit: _hasExplicitBadge(panel),
       liveKind: liveKindOf(panel),
+      likeCount: parsedMeta.likeCount,
     );
   }
 
@@ -2303,11 +2437,15 @@ class YtmInnerTubeParser {
   }
 
   /// テキストの run からアーティスト（複数）とアルバムへのリンクを集める。
-  static ({List<YtmArtistRef> artists, String? albumBrowseId}) _collectRunRefs(
-    List<dynamic> textObjs,
-  ) {
+  static ({
+    List<YtmArtistRef> artists,
+    String? albumBrowseId,
+    String? albumTitle,
+  })
+  _collectRunRefs(List<dynamic> textObjs) {
     final artists = <YtmArtistRef>[];
     String? albumBrowseId;
+    String? albumTitle;
     for (final textObj in textObjs) {
       for (final rawRun in _asList(_asMap(textObj)?['runs'])) {
         final run = _asMap(rawRun);
@@ -2323,13 +2461,20 @@ class YtmInnerTubeParser {
               artists.add(YtmArtistRef(name: text, browseId: id));
             }
           case YtmItemType.album:
-            albumBrowseId ??= id;
+            if (albumBrowseId == null) {
+              albumBrowseId = id;
+              albumTitle = text;
+            }
           default:
             break;
         }
       }
     }
-    return (artists: artists, albumBrowseId: albumBrowseId);
+    return (
+      artists: artists,
+      albumBrowseId: albumBrowseId,
+      albumTitle: albumTitle,
+    );
   }
 
   static final RegExp _itemCountPattern = RegExp(
@@ -2350,28 +2495,18 @@ class YtmInnerTubeParser {
   static _ParsedMetadata _parseMetadataTokens(
     List<String> rawRuns, {
     List<String> extraSegments = const [],
+    String? linkedAlbumTitle,
   }) {
     final segments = <String>[
       if (rawRuns.isNotEmpty) rawRuns.join(''),
       ...extraSegments,
     ];
-    final cleanTokens = <String>[];
-    for (final segment in segments) {
-      final parts = segment.split(RegExp(r'\s*[•·・|]\s*'));
-      for (final p in parts) {
-        final trimmed = p.trim().replaceAll(
-          RegExp(r'^[\s、,・･•·|]+|[\s、,・･•·|]+$'),
-          '',
-        );
-        if (trimmed.isEmpty ||
-            RegExp(r'^[\s、,&・･•·|/\-]+$').hasMatch(trimmed)) {
-          continue;
-        }
-        cleanTokens.add(trimmed);
-      }
-    }
+    final cleanTokens = <String>[
+      for (final segment in segments) ...ytmSplitSubtitleTokens(segment),
+    ];
 
     int? durationSeconds;
+    int? likeCount;
     final filtered = <String>[];
     for (final token in cleanTokens) {
       final dur = parseDurationSeconds(token);
@@ -2382,31 +2517,29 @@ class YtmInnerTubeParser {
       if (_mediaTypeTokens.contains(token.toLowerCase())) {
         continue;
       }
-      if (_looksLikeViewCountOrYear(token)) {
+      if (ytmLooksLikeLikeCountToken(token)) {
+        likeCount ??= ytmParseLikeCountToken(token);
+        continue;
+      }
+      if (ytmLooksLikeViewCountToken(token) ||
+          ytmLooksLikeJapaneseYearToken(token) ||
+          ytmLooksLikeBareYearToken(token)) {
         continue;
       }
       filtered.add(token);
     }
 
     final artist = filtered.isNotEmpty ? filtered.first : '';
-    final album = filtered.length >= 2 ? filtered[1] : null;
+    final trimmedLinkedAlbum = linkedAlbumTitle?.trim();
+    final album = (trimmedLinkedAlbum != null && trimmedLinkedAlbum.isNotEmpty)
+        ? trimmedLinkedAlbum
+        : (filtered.length >= 2 ? filtered[1] : null);
     return _ParsedMetadata(
       artist: artist,
       album: album,
       durationSeconds: durationSeconds,
+      likeCount: likeCount,
     );
-  }
-
-  static bool _looksLikeViewCountOrYear(String token) {
-    final lower = token.toLowerCase();
-    if (lower.contains('再生') ||
-        lower.contains('視聴') ||
-        lower.contains('view') ||
-        lower.contains('plays') ||
-        lower.contains('subscribers')) {
-      return true;
-    }
-    return false;
   }
 
   static String? _extractArtistFromSubtitle(List<String> runs) {
@@ -2537,9 +2670,11 @@ class _ParsedMetadata {
     required this.artist,
     this.album,
     this.durationSeconds,
+    this.likeCount,
   });
 
   final String artist;
   final String? album;
   final int? durationSeconds;
+  final int? likeCount;
 }

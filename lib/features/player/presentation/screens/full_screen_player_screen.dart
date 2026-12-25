@@ -51,6 +51,7 @@ import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/sheet/account_sheet.dart';
 import '../../../settings/presentation/sheet/sheet_route.dart';
 import '../../../settings/presentation/widgets/playback_speed_sheet.dart';
+import '../../domain/like_count_format.dart';
 import '../../domain/player_models.dart';
 import '../controllers/player_controller.dart';
 import '../providers/player_overlay_provider.dart';
@@ -279,6 +280,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   static const double _drawerHalf = 0.5;
   static const double _drawerFull = 1.0;
   static const double _queuePeekBarHeight = 48.0;
+
+  /// Fixed total height of the main-player like slot (`44pt` heart tap target
+  /// plus permanently reserved count space directly underneath).
+  static const double _mainPlayerLikeHeight = 54.0;
+  static const double _mainPlayerLikeCountHeight = 15.0;
 
   /// キューシートのページ番号（左から歌詞・キュー・おすすめ）。
   static const int _pageLyrics = PlayerArtworkLayout.drawerLyricsPage;
@@ -4167,7 +4173,76 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
             ),
-          _buildLikeButton(playerState, controller, track),
+          _buildMainPlayerLikeButton(playerState, controller, track),
+        ],
+      ),
+    );
+  }
+
+  /// Main-player title-row like button with permanently reserved count space
+  /// underneath. Kept separate from [_buildLikeButton] so [QueueMiniBar] and
+  /// [MiniPlayer] never display a like count.
+  Widget _buildMainPlayerLikeButton(
+    PlayerQueueState playerState,
+    dynamic controller,
+    YtmTrack track,
+  ) {
+    final count = playerState.currentTrackLikeCount;
+    final formatted = formatCompactLikeCount(count);
+    return SizedBox(
+      key: const Key('player_like_slot'),
+      width: kMinTapTarget,
+      height: _mainPlayerLikeHeight,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: kMinTapTarget,
+            child: _buildLikeButton(
+              playerState,
+              controller,
+              track,
+              buttonKey: const Key('player_like_btn'),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: _mainPlayerLikeCountHeight,
+            child: IgnorePointer(
+              child: formatted == null
+                  ? const SizedBox.shrink()
+                  : Semantics(
+                      key: const Key('player_like_count_semantics'),
+                      label: context.l10n.playerLikeCount(count!),
+                      excludeSemantics: true,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatted,
+                            key: const Key('player_like_count'),
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              height: 1.15,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              color: Colors.white.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+          ),
         ],
       ),
     );

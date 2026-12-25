@@ -51,6 +51,8 @@ import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
 import 'media_handoff.dart';
 
+enum _LikeCountSource { none, subtitle, exact }
+
 /// Outcome of hiding a lyrics submission/document and switching to a replacement.
 class LyricsHideSwitchResult {
   const LyricsHideSwitchResult({
@@ -638,6 +640,35 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// キューの残りがこの曲数以下になったら自動再生の曲を取る。
   static const int _autoplayPrefetchRemaining = 2;
   static const int _maxAutoplayTracks = 25;
+
+  _LikeCountSource _currentLikeCountSource = _LikeCountSource.none;
+  int _currentLikeDelta = 0;
+  bool _likeCountFetchCompletedNull = false;
+  bool _likeCountFetchFailed = false;
+  int? _watchNextSubtitleLikeCount;
+
+  void _resetLikeCountState() {
+    _currentLikeCountSource = _LikeCountSource.none;
+    _currentLikeDelta = 0;
+    _likeCountFetchCompletedNull = false;
+    _likeCountFetchFailed = false;
+    _watchNextSubtitleLikeCount = null;
+  }
+
+  bool _isCurrentLikeCountLoad(int generation, CancelToken cancelToken) =>
+      ref.mounted &&
+      generation == _playbackGeneration &&
+      identical(cancelToken, _activeCancelToken) &&
+      !cancelToken.isCancelled;
+
+  void _applyLikeCount(int baseCount, {required _LikeCountSource source}) {
+    if (baseCount < 0) return;
+    _currentLikeCountSource = source;
+    final adjusted = max(0, baseCount + _currentLikeDelta);
+    if (state.currentTrackLikeCount != adjusted) {
+      state = state.copyWith(currentTrackLikeCount: adjusted);
+    }
+  }
 
   /// テスト用の現在時刻。
   @visibleForTesting
@@ -1799,6 +1830,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _pairingCompleter = null;
     }
 
+    _resetLikeCountState();
     state = state.copyWith(
       queue: nextQueue,
       currentIndex: nextIndex >= 0 ? nextIndex : 0,
@@ -1809,6 +1841,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       durationMs: _confirmedDuration.durationMs,
       clearErrorMessage: true,
       clearLyricsOutcome: true,
+      clearCurrentTrackLikeCount: true,
       isLoadingLyrics: true,
       relatedShelves: const [],
       isLoadingRelated:
@@ -1853,6 +1886,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
         track: startTrack,
         cancelToken: _resetLyricsCancelToken(),
       ),
+      if (overrideStreamUrl == null && track.isPlayable)
+        _loadTrackLikeCount(
+          generation: generation,
+          track: startTrack,
+          cancelToken: cancelToken,
+        ),
       if (shouldFetchWatchNext)
         _loadWatchNextAndRelated(
           generation: generation,
@@ -1936,6 +1975,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final localRecent = _prependRecentTrack(track);
     final initialOutcome = _resolveOutcomeTranslations(localOutcome);
 
+    _resetLikeCountState();
     state = state.copyWith(
       queue: [track],
       currentIndex: 0,
@@ -1944,6 +1984,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       positionMs: 0,
       durationMs: lyricsDoc.totalDurationMs,
       clearErrorMessage: true,
+      clearCurrentTrackLikeCount: true,
       lyricsOutcome: initialOutcome,
       isLoadingLyrics: false,
       relatedShelves: const [],
@@ -2650,6 +2691,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _unshuffledQueue = null;
     _autoplayGeneration++;
     _autoplayToken?.cancel('queue cleared');
+    _resetLikeCountState();
     state = state.copyWith(
       queue: const [],
       currentIndex: -1,
@@ -2667,6 +2709,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       isResolvingPairing: false,
       isUsingVideoBackend: false,
       activeMediaMode: PlayerMediaMode.song,
+      clearCurrentTrackLikeCount: true,
       // 履歴は残すが、閉じた直後に再開候補としてミニプレイヤーを
       // 復活させない。次に曲を再生したら通常の候補表示に戻る。
       resumeCandidateDismissed: true,
@@ -2711,7 +2754,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
         nextLikes.remove(current.videoId);
       }
     }
-    state = state.copyWith(likedVideoIds: nextLikes);
+    int? nextLikeCount;
+    if (state.currentTrack?.videoId == track.videoId) {
+      final delta = nowLiked ? 1 : -1;
+      _currentLikeDelta += delta;
+      final currentCount = state.currentTrackLikeCount;
+      if (currentCount != null) {
+        nextLikeCount = max(0, currentCount + delta);
+      }
+    }
+    state = state.copyWith(
+      likedVideoIds: nextLikes,
+      currentTrackLikeCount: nextLikeCount,
+    );
     await _saveLikes();
 
     if (ref.mounted && ref.read(authControllerProvider).isSignedIn) {
@@ -4017,6 +4072,55 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  Future<void> _loadTrackLikeCount({
+    required int generation,
+    required YtmTrack track,
+    required CancelToken cancelToken,
+  }) async {
+    if (!_isCurrentLikeCountLoad(generation, cancelToken)) return;
+    final rawApi = _api;
+    if (rawApi is! YtmTrackLikeCountApi) {
+      _likeCountFetchCompletedNull = true;
+      final fallback = _watchNextSubtitleLikeCount ?? track.likeCount;
+      if (fallback != null &&
+          fallback >= 0 &&
+          _currentLikeCountSource == _LikeCountSource.none) {
+        _applyLikeCount(fallback, source: _LikeCountSource.subtitle);
+      }
+      return;
+    }
+    final likeApi = rawApi as YtmTrackLikeCountApi;
+    try {
+      final count = await likeApi.fetchTrackLikeCount(
+        track.videoId,
+        cancelToken: cancelToken,
+      );
+      if (!_isCurrentLikeCountLoad(generation, cancelToken)) return;
+      if (count != null && count >= 0) {
+        _applyLikeCount(count, source: _LikeCountSource.exact);
+      } else {
+        _likeCountFetchCompletedNull = true;
+        if (_currentLikeCountSource == _LikeCountSource.none) {
+          final fallback = _watchNextSubtitleLikeCount ?? track.likeCount;
+          if (fallback != null && fallback >= 0) {
+            _applyLikeCount(fallback, source: _LikeCountSource.subtitle);
+          }
+        }
+      }
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel ||
+          !_isCurrentLikeCountLoad(generation, cancelToken)) {
+        return;
+      }
+      _likeCountFetchFailed = true;
+      DeviceLog.write('like-count', 'failed kind=${e.type.name}');
+    } catch (e) {
+      if (!_isCurrentLikeCountLoad(generation, cancelToken)) return;
+      _likeCountFetchFailed = true;
+      DeviceLog.write('like-count', 'failed kind=${e.runtimeType}');
+    }
+  }
+
   Future<void> _loadWatchNextAndRelated({
     required int generation,
     required YtmTrack track,
@@ -4038,6 +4142,30 @@ class PlayerController extends Notifier<PlayerQueueState> {
           watchNext: watchNext,
         ),
       );
+      if (_isCurrentLikeCountLoad(generation, cancelToken)) {
+        final entityLikeCount = watchNext.likeCount;
+        if (entityLikeCount != null &&
+            entityLikeCount >= 0 &&
+            _currentLikeCountSource != _LikeCountSource.exact) {
+          _applyLikeCount(entityLikeCount, source: _LikeCountSource.exact);
+        } else {
+          final sourceLikeCount = watchNext.queue
+              .where((t) => t.videoId == track.videoId)
+              .firstOrNull
+              ?.likeCount;
+          if (sourceLikeCount != null && sourceLikeCount >= 0) {
+            _watchNextSubtitleLikeCount = sourceLikeCount;
+            if (_likeCountFetchCompletedNull &&
+                !_likeCountFetchFailed &&
+                _currentLikeCountSource == _LikeCountSource.none) {
+              _applyLikeCount(
+                sourceLikeCount,
+                source: _LikeCountSource.subtitle,
+              );
+            }
+          }
+        }
+      }
 
       if (!preserveExplicitQueue && watchNext.queue.isNotEmpty) {
         final activeTrack = state.currentTrack;
@@ -5455,6 +5583,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           : null,
       album: (current.album?.isEmpty ?? true) && source.albumBrowseId != null
           ? source.album
+          : null,
+      albumVerified:
+          (current.album?.isEmpty ?? true) &&
+              source.albumBrowseId != null &&
+              source.album != null
+          ? source.albumVerified
           : null,
     );
     if (enriched == current) return;

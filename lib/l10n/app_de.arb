@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "Download der Update-Datei fehlgeschlagen.",
   "msgTvUpdateVerificationFailed": "Prüfung der Update-Datei fehlgeschlagen. Installation abgebrochen.",
   "msgTvUpdateInstallFailed": "Installationsprogramm konnte nicht gestartet werden.",
-  "tvLoginSenderDescriptionManual": "Scanne den QR-Code auf dem TV im selben WLAN oder gib die TV-Adresse und den 6-stelligen Code vom TV-Bildschirm ein."
+  "tvLoginSenderDescriptionManual": "Scanne den QR-Code auf dem TV im selben WLAN oder gib die TV-Adresse und den 6-stelligen Code vom TV-Bildschirm ein.",
+  "playerLikeCount": "{count, plural, one{{count} „Gefällt mir“} other{{count} „Gefällt mir“}}"
 }

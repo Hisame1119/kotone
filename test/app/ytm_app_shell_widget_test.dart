@@ -53,6 +53,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dar
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/ytm_collection_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
+import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
@@ -6209,6 +6210,266 @@ void main() {
       },
     );
   });
+
+  group('Main-player like count under heart (#155)', () {
+    void setViewport(WidgetTester tester, Size size, {double textScale = 1.0}) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = textScale;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+    }
+
+    Future<void> openPlayerFor(WidgetTester tester, YtmTrack track) async {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Navigator).first),
+      );
+      unawaited(
+        container
+            .read(playerControllerProvider.notifier)
+            .playTrack(track, queue: [track]),
+      );
+      await _pumpFrames(tester, count: 12);
+      container.read(playerOverlayControllerProvider).expand(showLyrics: false);
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+    }
+
+    testWidgets(
+      'displays compact count under main-player heart with semantics, updates ±1 on toggle, and hides on queue mini bar & mini player',
+      (tester) async {
+        setViewport(tester, const Size(390, 844));
+        final client = _LikeCountWidgetYtmClient(
+          counts: {'wt_like_1': 999, 'wt_like_0': 0},
+        );
+        const trackWithCount = YtmTrack(
+          videoId: 'wt_like_1',
+          title: 'Starlight',
+          artist: 'Solo Artist',
+          album: 'Real Album',
+          durationSeconds: 180,
+        );
+        await tester.pumpWidget(
+          _buildTestApp(MockAudioBackend(), ytmClient: client),
+        );
+        await _pumpFrames(tester);
+        await openPlayerFor(tester, trackWithCount);
+
+        // Count appears under main-player heart, formatted as plain "999".
+        expect(find.byKey(const Key('player_like_count')), findsOneWidget);
+        expect(find.text('999'), findsOneWidget);
+
+        // Tap target stays >= 44pt.
+        final heartRect = tester.getRect(
+          find.byKey(const Key('player_like_btn')),
+        );
+        expect(heartRect.width, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+        expect(heartRect.height, greaterThanOrEqualTo(kMinTapTarget - 0.5));
+
+        // Semantics announces as like count, not bare number or artist line.
+        final sem = tester.widget<Semantics>(
+          find.byKey(const Key('player_like_count_semantics')),
+        );
+        expect(sem.properties.label, 'いいね 999 件');
+        expect(sem.excludeSemantics, isTrue);
+        final artistLine = tester.widget<RichText>(
+          find.descendant(
+            of: find.byKey(const Key('player_artist_album_line')),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(artistLine.text.toPlainText(), 'Solo Artist • Real Album');
+
+        // Tapping heart increments 999 -> 1000 ("1K") immediately.
+        await tester.tap(find.byKey(const Key('player_like_btn')));
+        await _pumpFrames(tester, count: 6);
+        expect(find.text('1K'), findsOneWidget);
+        expect(
+          tester
+              .widget<Semantics>(
+                find.byKey(const Key('player_like_count_semantics')),
+              )
+              .properties
+              .label,
+          'いいね 1000 件',
+        );
+
+        // Open queue sheet fully -> QueueMiniBar heart shows NO count.
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 16);
+        final queueMiniBar = find.byKey(const Key('queue_full_mini_bar'));
+        if (queueMiniBar.evaluate().isNotEmpty) {
+          expect(
+            find.descendant(
+              of: queueMiniBar,
+              matching: find.byKey(const Key('player_like_count')),
+            ),
+            findsNothing,
+          );
+        }
+
+        // Collapse full-screen player -> MiniPlayer shows NO count.
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(Navigator).first),
+        );
+        container.read(playerOverlayControllerProvider).collapse();
+        await _pumpFrames(tester, count: 16);
+        expect(find.byType(MiniPlayer), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(MiniPlayer),
+            matching: find.byKey(const Key('player_like_count')),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reserves identical space under heart (same slot height and wide title centering) with and without count',
+      (tester) async {
+        setViewport(tester, const Size(1024, 768));
+        final client = _LikeCountWidgetYtmClient(
+          counts: {'wt_has_count': 5142600, 'wt_no_count': 0},
+        );
+        await tester.pumpWidget(
+          _buildTestApp(MockAudioBackend(), ytmClient: client),
+        );
+        await _pumpFrames(tester);
+
+        const withCount = YtmTrack(
+          videoId: 'wt_has_count',
+          title: 'Same Title',
+          artist: 'Same Artist',
+        );
+        const withoutCount = YtmTrack(
+          videoId: 'wt_no_count',
+          title: 'Same Title',
+          artist: 'Same Artist',
+        );
+
+        await openPlayerFor(tester, withCount);
+        expect(find.byKey(const Key('player_like_count')), findsOneWidget);
+        expect(find.text('5.1M'), findsOneWidget);
+        final slotWith = tester.getRect(
+          find.byKey(const Key('player_like_slot')),
+        );
+        final titleWith = tester.getRect(
+          find.byKey(const Key('player_track_title')),
+        );
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(Navigator).first),
+        );
+        unawaited(
+          container
+              .read(playerControllerProvider.notifier)
+              .playTrack(withoutCount, queue: [withoutCount]),
+        );
+        await _pumpFrames(tester, count: 16);
+        expect(find.byKey(const Key('player_like_count')), findsNothing);
+        final slotWithout = tester.getRect(
+          find.byKey(const Key('player_like_slot')),
+        );
+        final titleWithout = tester.getRect(
+          find.byKey(const Key('player_track_title')),
+        );
+
+        expect(slotWith.height, closeTo(slotWithout.height, 0.5));
+        expect(slotWith.width, closeTo(slotWithout.width, 0.5));
+        expect(titleWith.center.dx, closeTo(titleWithout.center.dx, 0.5));
+        expect(titleWith.top, closeTo(titleWithout.top, 0.5));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'no overflow with large like count (999.9M) in landscape 915x412',
+      (tester) async {
+        setViewport(tester, const Size(915, 412));
+        final client = _LikeCountWidgetYtmClient(counts: {'wt_big': 999949999});
+        await tester.pumpWidget(
+          _buildTestApp(MockAudioBackend(), ytmClient: client),
+        );
+        await _pumpFrames(tester);
+        await openPlayerFor(
+          tester,
+          const YtmTrack(
+            videoId: 'wt_big',
+            title: 'Very Long Song Title For Overflow Check',
+            artist: 'Artist Name',
+          ),
+        );
+        expect(find.text('999.9M'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final locale in const [Locale('ja'), Locale('ar')]) {
+      testWidgets(
+        'no overflow with 999.9M count in narrow 360pt + textScale 1.3 (${locale.languageCode})',
+        (tester) async {
+          setViewport(tester, const Size(360, 740));
+          final client = _LikeCountWidgetYtmClient(
+            counts: {'wt_big': 999949999},
+          );
+          final backend = MockAudioBackend();
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ytmInnerTubeClientProvider.overrideWithValue(client),
+                audioBackendProvider.overrideWithValue(backend),
+                offlineMediaStoreProvider.overrideWithValue(
+                  InMemoryOfflineMediaStore(),
+                ),
+                lyricsRepositoryProvider.overrideWithValue(
+                  LyricsRepository(providers: const []),
+                ),
+              ],
+              child: MaterialApp(
+                locale: locale,
+                localizationsDelegates: kAppLocalizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: const TextScaler.linear(1.3)),
+                  child: child!,
+                ),
+                home: const Scaffold(
+                  body: FullScreenPlayerScreen(overlayProgress: 1.0),
+                ),
+              ),
+            ),
+          );
+          await _pumpFrames(tester);
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(FullScreenPlayerScreen)),
+          );
+          const track = YtmTrack(
+            videoId: 'wt_big',
+            title: 'Very Long Song Title For Narrow Scale Check',
+            artist: 'Artist Name',
+          );
+          unawaited(
+            container
+                .read(playerControllerProvider.notifier)
+                .playTrack(track, queue: [track]),
+          );
+          await _pumpFrames(tester, count: 16);
+          expect(find.text('999.9M'), findsOneWidget);
+          expect(
+            find.byKey(const Key('player_like_count_semantics')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
 }
 
 class _DelayedAuthCredentialStore implements AuthCredentialStore {
@@ -6707,4 +6968,17 @@ class _StationYtmClient extends _WidgetTestYtmClient
     isHls: true,
     isLive: true,
   );
+}
+
+class _LikeCountWidgetYtmClient extends _WidgetTestYtmClient
+    implements YtmTrackLikeCountApi {
+  _LikeCountWidgetYtmClient({required this.counts});
+
+  final Map<String, int?> counts;
+
+  @override
+  Future<int?> fetchTrackLikeCount(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => counts[videoId];
 }

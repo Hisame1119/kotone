@@ -33,6 +33,7 @@
   - 断片は `buildTrackArtistAlbumSegments` で 1 か所から作り、表示 `TrackArtistAlbumLine` と当たり判定 `TrackArtistAlbumHitLayer` で共有する。
   - 当たり判定はタイトル列に `Stack`＋`Positioned.fill` で重ね、描画と同じスタイル・`textScaler`・`textAlign`・文字方向・幅の `TextPainter` で各名前の範囲を求め、高さ 44 の箱を行の下端にそろえて置く。
   - 表示側の `Text.rich` は読み上げ除外・`TapGestureRecognizer` なし。名前が 1 つも無い行だけ表示側が読み上げを持つ。
+- メインプレイヤーのタイトル行にある高評価（ハート）ボタンは `_buildMainPlayerLikeButton`（`full_screen_player_screen.dart`）に分離し、タップ領域 `44×44` の下部に件数用の領域を常時確保（全体 `44×54`、件数の有無で行の高さ・中央揃えを変えない、表示は `formatCompactLikeCount` の `K`/`M`/`B`/`T` 固定・0 は非表示、読み上げは `playerLikeCount`）。`QueueMiniBar`（`_buildLikeButton`）および `MiniPlayer` には件数を出さない。
 - スクロールでタブバーを折りたたむのは仕様（`lib/app/nav_bar_scroll_tracker.dart` の `NavBarScrollTracker`）。折りたたみ中は元のタブ位置にミニプレイヤーが広がる。
 - リスト末尾の余白は `PlayerArtworkLayout.floatingBottomInset(isMainTabRoute:, hasTrack:)`＋`MediaQuery.paddingOf(context).bottom`（`player_overlay_provider.dart`）。スクロール途中に行がミニプレイヤー・タブの下へ潜るのは仕様。
 
@@ -102,6 +103,7 @@
 - SharedPreferences への書き込みは `_persistChain` に投入順で積む。単曲の印（standalone）→ 待機キューの順に投入する。読み込み完了前の要求は dirty フラグで保留し、読み込み後に同じ順で書く。
 - 保存時の尺はストリーム尺、無ければ既存記録の確定尺。入口（一覧・履歴・スマート候補）の秒数を記録へ正本化しない。
 - 診断ログ `DeviceLog.write`（`lib/core/diagnostics/device_log.dart`）に曲名・videoId・URL・Cookie を出さない（経路名・状態・件数・時間だけ）。
+- `YtmTrack` の `album` にはアルバム・シングル名のみを入れ、いいね数・視聴回数・年号を混入させない（`YtmInnerTubeParser` で `MUSIC_PAGE_TYPE_ALBUM` リンク由来テキストを優先し、非アルバム語を除外）。既存永続化データは `YtmTrack.fromJson` のロード時に `ytmSanitizePersistedAlbum` でサニタイズし、`albumVerified` と副題・リンク情報で純粋な数字アルバム名を保護する。曲のいいね数（`YtmTrack.likeCount` / `PlayerQueueState.currentTrackLikeCount`）は永続化しない（オフライン再生で古い件数を出さない）。
 
 ---
 

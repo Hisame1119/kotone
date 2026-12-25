@@ -3332,6 +3332,325 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
     });
   });
+
+  group('PlayerController like count (#155)', () {
+    test('prefers exact numeric route over subtitle fallback and updates ±1 on toggle', () async {
+      final api = _LikeCountFakeYtmApiClient(
+        countsByVideoId: {'track_a': 1000, 'track_b': 0},
+      );
+      final mockBackend = MockAudioBackend();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(playerControllerProvider.notifier);
+      // Track also has a coarse subtitle likeCount (12000), but exact 1000 wins.
+      await controller.playTrack(
+        const YtmTrack(
+          videoId: 'track_a',
+          title: 'Track A',
+          artist: 'Artist A',
+          album: 'Album A',
+          likeCount: 12000,
+        ),
+        queue: const [
+          YtmTrack(
+            videoId: 'track_a',
+            title: 'Track A',
+            artist: 'Artist A',
+            album: 'Album A',
+            likeCount: 12000,
+          ),
+          YtmTrack(videoId: 'track_b', title: 'Track B', artist: 'Artist B'),
+        ],
+      );
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        1000,
+      );
+
+      // Toggle like on current track -> +1 immediately; unlike -> -1 immediately.
+      final trackA = container.read(playerControllerProvider).currentTrack!;
+      await controller.toggleLike(trackA);
+      expect(container.read(playerControllerProvider).isCurrentLiked, isTrue);
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        1001,
+      );
+
+      // Toggling a different track in the queue does not affect currentTrackLikeCount.
+      await controller.toggleLike(api.trackB);
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        1001,
+      );
+
+      await controller.toggleLike(trackA);
+      expect(container.read(playerControllerProvider).isCurrentLiked, isFalse);
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        1000,
+      );
+
+      // Zero count: unliking an already-liked 0-count track clamps at 0;
+      // liking an unliked 0-count track moves 0 -> 1, unliking moves 1 -> 0.
+      await controller.playTrack(api.trackB, queue: [api.trackB]);
+      await _flushMicrotasks();
+      expect(container.read(playerControllerProvider).currentTrackLikeCount, 0);
+      // trackB was liked while trackA was playing -> first toggle unlikes (clamped at 0).
+      await controller.toggleLike(api.trackB);
+      expect(container.read(playerControllerProvider).isCurrentLiked, isFalse);
+      expect(container.read(playerControllerProvider).currentTrackLikeCount, 0);
+      // Second toggle likes -> 0 -> 1, third toggle unlikes -> 1 -> 0.
+      await controller.toggleLike(api.trackB);
+      expect(container.read(playerControllerProvider).isCurrentLiked, isTrue);
+      expect(container.read(playerControllerProvider).currentTrackLikeCount, 1);
+      await controller.toggleLike(api.trackB);
+      expect(container.read(playerControllerProvider).isCurrentLiked, isFalse);
+      expect(container.read(playerControllerProvider).currentTrackLikeCount, 0);
+    });
+
+    test(
+      'falls back to live subtitle likeCount when numeric route returns null',
+      () async {
+        final api = _LikeCountFakeYtmApiClient(
+          countsByVideoId: {'track_a': null},
+        );
+        final mockBackend = MockAudioBackend();
+        final container = ProviderContainer(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(api),
+            audioBackendProvider.overrideWithValue(mockBackend),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: const []),
+            ),
+            offlineMediaStoreProvider.overrideWithValue(
+              InMemoryOfflineMediaStore(),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final controller = container.read(playerControllerProvider.notifier);
+        await controller.playTrack(
+          const YtmTrack(
+            videoId: 'track_a',
+            title: 'With Both',
+            artist: 'Artist A',
+            album: 'Real Album',
+            likeCount: 21000,
+          ),
+          queue: const [
+            YtmTrack(
+              videoId: 'track_a',
+              title: 'With Both',
+              artist: 'Artist A',
+              album: 'Real Album',
+              likeCount: 21000,
+            ),
+          ],
+        );
+        await _flushMicrotasks();
+        expect(
+          container.read(playerControllerProvider).currentTrack?.album,
+          'Real Album',
+        );
+        expect(
+          container.read(playerControllerProvider).currentTrackLikeCount,
+          21000,
+        );
+      },
+    );
+
+    test('rapid skip clears old count immediately, ignores stale response, and cancel does not pollute next track', () async {
+      final completerA = Completer<int?>();
+      final completerB = Completer<int?>();
+      final api = _LikeCountFakeYtmApiClient(
+        completersByVideoId: {'track_a': completerA, 'track_b': completerB},
+      );
+      final mockBackend = MockAudioBackend();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(playerControllerProvider.notifier);
+      // Start track A (fetch stays pending)
+      final playA = controller.playTrack(
+        api.trackA,
+        queue: [api.trackA, api.trackB],
+      );
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        isNull,
+      );
+
+      // Skip to track B before A finishes
+      final playB = controller.playTrack(
+        const YtmTrack(
+          videoId: 'track_b',
+          title: 'Track B',
+          artist: 'Artist B',
+          likeCount: 500,
+        ),
+        queue: const [
+          YtmTrack(
+            videoId: 'track_b',
+            title: 'Track B',
+            artist: 'Artist B',
+            likeCount: 500,
+          ),
+        ],
+      );
+      await _flushMicrotasks();
+
+      // Track A completes late with a cancel error AND/OR value — must not affect track B.
+      completerA.completeError(
+        DioException(
+          requestOptions: RequestOptions(path: 'player'),
+          type: DioExceptionType.cancel,
+        ),
+      );
+      await playA;
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        isNull,
+      );
+
+      // Track B resolves to null -> falls back cleanly to B's subtitle count (500)
+      // proving A's cancel did NOT set _likeCountFetchFailed on B.
+      completerB.complete(null);
+      await playB;
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        500,
+      );
+
+      // Toggling before fetch completes applies delta once the exact count arrives.
+      final completerC = Completer<int?>();
+      api.completersByVideoId['track_c'] = completerC;
+      const trackC = YtmTrack(
+        videoId: 'track_c',
+        title: 'C',
+        artist: 'Artist C',
+      );
+      final playC = controller.playTrack(trackC, queue: [trackC]);
+      await _flushMicrotasks();
+      // Previous track's count (500) was immediately cleared on switch.
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        isNull,
+      );
+      await controller.toggleLike(trackC);
+      completerC.complete(100);
+      await playC;
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrackLikeCount,
+        101,
+      );
+    });
+
+    test(
+      'fetch failure and offline playback show no stale count and no error UI',
+      () async {
+        final api = _LikeCountFakeYtmApiClient(throwOnFetch: true);
+        final mockBackend = MockAudioBackend();
+        final offlineStore = InMemoryOfflineMediaStore();
+        // Simulate track persisted before update with contaminated album; fromJson
+        // sanitizes album and does not persist likeCount.
+        final restored = YtmTrack.fromJson({
+          'videoId': 'dl_1',
+          'title': 'Offline Track',
+          'artist': 'Artist Off',
+          'album': '高評価 33万 件',
+        });
+        await offlineStore.saveTrack(
+          record: DownloadedTrackRecord(
+            track: restored,
+            mimeType: 'audio/mp4',
+            audioSizeBytes: 4,
+            durationMs: 180000,
+            downloadedAt: DateTime.utc(2026),
+          ),
+          audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+        );
+
+        final container = ProviderContainer(
+          overrides: [
+            ytmInnerTubeClientProvider.overrideWithValue(api),
+            audioBackendProvider.overrideWithValue(mockBackend),
+            lyricsRepositoryProvider.overrideWithValue(
+              LyricsRepository(providers: const []),
+            ),
+            offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        final controller = container.read(playerControllerProvider.notifier);
+        await controller.playTrack(restored, queue: [restored]);
+        await _flushMicrotasks();
+
+        final st = container.read(playerControllerProvider);
+        expect(st.currentTrack?.album, isNull);
+        expect(st.currentTrackLikeCount, isNull);
+        expect(st.errorMessage, isNull);
+      },
+    );
+  });
+}
+
+class _LikeCountFakeYtmApiClient extends _FakeYtmApiClient
+    implements YtmTrackLikeCountApi {
+  _LikeCountFakeYtmApiClient({
+    this.countsByVideoId = const {},
+    Map<String, Completer<int?>>? completersByVideoId,
+    this.throwOnFetch = false,
+  }) : completersByVideoId = completersByVideoId ?? {};
+
+  final Map<String, int?> countsByVideoId;
+  final Map<String, Completer<int?>> completersByVideoId;
+  final bool throwOnFetch;
+
+  @override
+  Future<int?> fetchTrackLikeCount(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (throwOnFetch) {
+      throw DioException(
+        requestOptions: RequestOptions(path: 'player'),
+        type: DioExceptionType.connectionError,
+      );
+    }
+    final completer = completersByVideoId[videoId];
+    if (completer != null) return completer.future;
+    return countsByVideoId[videoId];
+  }
 }
 
 class _SpyLyricsTranslationService extends LyricsTranslationService {

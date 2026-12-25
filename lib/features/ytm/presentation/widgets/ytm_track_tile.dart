@@ -14,6 +14,7 @@ import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/ytm_episode_models.dart';
+import '../../domain/ytm_metadata_utils.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
@@ -595,7 +596,7 @@ String ytmTrackSubtitle(YtmTrack track) {
   if (count != null && !parts.contains(count)) {
     final base = parts.isNotEmpty
         ? parts.join(' • ')
-        : (track.subtitle?.trim() ?? '');
+        : ytmStripLikeCountFromSubtitle(track.subtitle ?? '');
     if (!base.contains(count)) {
       return base.isEmpty ? count : '$base • $count';
     }
@@ -604,5 +605,5 @@ String ytmTrackSubtitle(YtmTrack track) {
   if (parts.isNotEmpty) {
     return parts.join(' • ');
   }
-  return track.subtitle?.trim() ?? '';
+  return ytmStripLikeCountFromSubtitle(track.subtitle ?? '');
 }

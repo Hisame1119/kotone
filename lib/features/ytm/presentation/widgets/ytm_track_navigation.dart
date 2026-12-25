@@ -47,6 +47,9 @@ Future<YtmTrack> resolveTrackRefs(
       artists: hasArtist ? null : source.artists,
       albumBrowseId: track.albumBrowseId ?? source.albumBrowseId,
       album: track.album ?? source.album,
+      albumVerified: track.album == null && source.album != null
+          ? source.albumVerified
+          : null,
     );
   } catch (e) {
     DeviceLog.write('navigate', 'resolve failed kind=${e.runtimeType}');

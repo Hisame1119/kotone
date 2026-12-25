@@ -872,5 +872,6 @@
   "msgTvUpdateDownloadFailed": "Failed to download the update file.",
   "msgTvUpdateVerificationFailed": "Update verification failed. Installation was aborted.",
   "msgTvUpdateInstallFailed": "Could not launch the package installer.",
-  "tvLoginSenderDescriptionManual": "Scan the QR code on your TV on the same Wi-Fi, or enter the TV address and 6-digit code shown on the TV screen."
+  "tvLoginSenderDescriptionManual": "Scan the QR code on your TV on the same Wi-Fi, or enter the TV address and 6-digit code shown on the TV screen.",
+  "playerLikeCount": "{count, plural, one{{count} like} other{{count} likes}}"
 }
