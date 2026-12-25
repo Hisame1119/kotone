@@ -38,7 +38,10 @@ class VideoSurfaceLeaseState {
   final Set<String> leases;
   final bool appResumed;
 
-  bool get isVisible => appResumed && leases.isNotEmpty;
+  /// Foreground UI surface visibility driven exclusively by active UI leases
+  /// (full sheet, collapsed overlay, and wide layout drop leases; app
+  /// backgrounding does not).
+  bool get isVisible => leases.isNotEmpty;
 
   VideoSurfaceLeaseState copyWith({Set<String>? leases, bool? appResumed}) {
     return VideoSurfaceLeaseState(
@@ -92,17 +95,14 @@ class VideoSurfaceLeaseNotifier extends Notifier<VideoSurfaceLeaseState> {
     _scheduleDeliver();
   }
 
-  /// Updates whether the application is currently in the foreground.
+  /// Updates whether the application is currently in the foreground and
+  /// notifies [PlayerController.setAppForeground] without altering UI surface
+  /// leases or switching backends.
   void setAppResumed(bool resumed) {
     if (!ref.mounted) return;
-    if (state.appResumed == resumed) {
-      if (_lastDeliveredVisible != state.isVisible) {
-        _scheduleDeliver();
-      }
-      return;
-    }
+    if (state.appResumed == resumed) return;
     state = state.copyWith(appResumed: resumed);
-    _scheduleDeliver();
+    ref.read(playerControllerProvider.notifier).setAppForeground(resumed);
   }
 
   /// Retries delivering the latest visibility state if a previous delivery
@@ -116,6 +116,9 @@ class VideoSurfaceLeaseNotifier extends Notifier<VideoSurfaceLeaseState> {
 
   void _scheduleDeliver() {
     if (!ref.mounted || _syncPump != null) return;
+    // With nothing to deliver the pump would finish synchronously, and the
+    // assignment below would then block every later delivery.
+    if (_lastDeliveredVisible == state.isVisible) return;
     _syncPump = _runDeliverPump();
   }
 

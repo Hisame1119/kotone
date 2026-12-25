@@ -130,6 +130,31 @@ class _IdleAudioBackend implements AudioBackend {
     bool isLive = false,
   }) async {}
   @override
+  Stream<int> get seekRequestedStream => const Stream.empty();
+
+  @override
+  Stream<bool> get audioDuckingStream => const Stream.empty();
+
+  @override
+  bool get isAudioInterruptionActive => false;
+
+  @override
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) async {}
+
+  @override
+  void clearExternalPlayback() {}
+
+  @override
+  void cancelPendingInterruptionResume() {}
+
+  @override
   void setRemotePlayHandledExternally(bool value) {}
   @override
   Future<void> setSpeed(double speed) async {}

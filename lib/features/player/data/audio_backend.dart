@@ -25,10 +25,41 @@ abstract class AudioBackend {
   /// 外部処理中は、バックエンドは自分では再生を始めずにここへ流す。
   Stream<void> get playRequestedStream;
 
+  /// Remote seek position requests (ms) while external (video) playback owns
+  /// the OS media session.
+  Stream<int> get seekRequestedStream;
+
+  /// Audio-session ducking state (`true` = duck volume, `false` = restore)
+  /// while external (video) playback is active.
+  Stream<bool> get audioDuckingStream;
+
+  /// Whether a system audio interruption (e.g. phone call / Siri) is currently
+  /// active when [pauseRequestedStream] fires.
+  bool get isAudioInterruptionActive;
+
   /// OS からの再生要求を、バックエンドで再生せずに [playRequestedStream] へ
   /// 流すかどうか。ステーション再生中と、ステーション後の曲の音源読み直し
   /// 待ちの間だけ true にする。アプリ内からの [play] には影響しない。
   void setRemotePlayHandledExternally(bool value);
+
+  /// Mirrors external (video) playback state and metadata into the OS media
+  /// session (lock screen / Control Center / Android foreground notification)
+  /// while this backend stays paused.
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  });
+
+  /// Returns OS media session ownership back to this [AudioBackend].
+  void clearExternalPlayback();
+
+  /// Cancels any pending automatic resume scheduled for the end of an active
+  /// audio interruption (e.g. after an explicit user pause or track change).
+  void cancelPendingInterruptionResume();
 
   int get currentPositionMs;
 

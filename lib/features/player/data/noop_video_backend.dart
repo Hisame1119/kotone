@@ -46,7 +46,13 @@ class NoopVideoBackend implements VideoPlaybackBackend {
   }
 
   @override
+  bool get handlesAudioFocus => false;
+
+  @override
   Future<void> play() async {}
+
+  @override
+  Future<void> resumeAfterForeground() async {}
 
   @override
   Future<void> pause() async {}

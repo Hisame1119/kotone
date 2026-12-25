@@ -77,10 +77,50 @@ class RoutingAudioBackend implements AudioBackend {
     (b) => b.playRequestedStream,
   );
 
+  @override
+  late final Stream<int> seekRequestedStream = _merge(
+    (b) => b.seekRequestedStream,
+  );
+
+  @override
+  late final Stream<bool> audioDuckingStream = _merge(
+    (b) => b.audioDuckingStream,
+  );
+
+  @override
+  bool get isAudioInterruptionActive => _active.isAudioInterruptionActive;
+
   /// Always goes to the phone, which is the only side the OS controls.
   @override
   void setRemotePlayHandledExternally(bool value) =>
       phone.setRemotePlayHandledExternally(value);
+
+  @override
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) async {
+    if (_useTv) return;
+    await phone.syncExternalPlayback(
+      track: track,
+      status: status,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      speed: speed,
+      isLive: isLive,
+    );
+  }
+
+  @override
+  void clearExternalPlayback() => phone.clearExternalPlayback();
+
+  @override
+  void cancelPendingInterruptionResume() =>
+      phone.cancelPendingInterruptionResume();
 
   @override
   int get currentPositionMs => _active.currentPositionMs;

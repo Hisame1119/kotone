@@ -5,6 +5,7 @@ import 'dart:async';
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
+import 'audio_interruption_tracker.dart';
 
 /// テストおよび非音声対応環境向けのインメモリ [AudioBackend]。
 class MockAudioBackend implements AudioBackend {
@@ -15,6 +16,8 @@ class MockAudioBackend implements AudioBackend {
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
   final _playRequestedController = StreamController<void>.broadcast();
+  final _seekRequestedController = StreamController<int>.broadcast();
+  final _audioDuckingController = StreamController<bool>.broadcast();
 
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _positionMs = 0;
@@ -27,9 +30,29 @@ class MockAudioBackend implements AudioBackend {
   bool _disposed = false;
   bool _remotePlayHandledExternally = false;
   bool _lastIsLive = false;
+  bool _externalPlaybackActive = false;
+  final _interruption = AudioInterruptionTracker();
+
+  /// Test snapshot of the latest external (video) media session sync.
+  ({
+    YtmTrack track,
+    PlayerPlaybackStatus status,
+    int positionMs,
+    int durationMs,
+    double speed,
+    bool isLive,
+  })?
+  lastExternalSync;
+
+  int externalSyncCallCount = 0;
+  int clearExternalPlaybackCallCount = 0;
+  int cancelInterruptionResumeCallCount = 0;
+  bool throwOnExternalSync = false;
+  final List<PlayerPlaybackStatus> externalSyncedStatuses = [];
 
   /// テスト用: play() が呼ばれた回数。
   int playCallCount = 0;
+  int pauseCallCount = 0;
 
   /// テスト用: この回数だけ play() が再生を開始せずに空振りする。
   int playStartFailuresRemaining = 0;
@@ -43,6 +66,7 @@ class MockAudioBackend implements AudioBackend {
   double get volume => _volume;
   double get speed => _speed;
   PlayerPlaybackStatus get status => _status;
+  bool get externalPlaybackActive => _externalPlaybackActive;
 
   /// テスト用: 直近の音源がライブとして読み込まれたか。
   bool get lastIsLive => _lastIsLive;
@@ -72,8 +96,61 @@ class MockAudioBackend implements AudioBackend {
   Stream<void> get playRequestedStream => _playRequestedController.stream;
 
   @override
+  Stream<int> get seekRequestedStream => _seekRequestedController.stream;
+
+  @override
+  Stream<bool> get audioDuckingStream => _audioDuckingController.stream;
+
+  @override
+  bool get isAudioInterruptionActive => _interruption.isActive;
+
+  @override
   void setRemotePlayHandledExternally(bool value) {
     _remotePlayHandledExternally = value;
+  }
+
+  @override
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) async {
+    if (_disposed) return;
+    if (throwOnExternalSync) {
+      throw StateError('simulated external sync failure');
+    }
+    externalSyncCallCount++;
+    _externalPlaybackActive = true;
+    lastExternalSync = (
+      track: track,
+      status: status,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      speed: speed,
+      isLive: isLive,
+    );
+    externalSyncedStatuses.add(status);
+    if (status != PlayerPlaybackStatus.loading) {
+      _interruption.updateExternal(
+        playing: status == PlayerPlaybackStatus.playing,
+      );
+    }
+  }
+
+  @override
+  void clearExternalPlayback() {
+    clearExternalPlaybackCallCount++;
+    if (_externalPlaybackActive) _interruption.reset();
+    _externalPlaybackActive = false;
+  }
+
+  @override
+  void cancelPendingInterruptionResume() {
+    cancelInterruptionResumeCallCount++;
+    _interruption.cancelResume();
   }
 
   @override
@@ -119,6 +196,8 @@ class MockAudioBackend implements AudioBackend {
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    pauseCallCount++;
+    _interruption.cancelResume();
     _status = PlayerPlaybackStatus.paused;
     _emitState();
   }
@@ -176,9 +255,48 @@ class MockAudioBackend implements AudioBackend {
   /// テスト用: OS のメディア操作からの一時停止要求をシミュレートする。
   void simulatePauseRequest() {
     if (_disposed) return;
+    _interruption.end(mayResume: false);
+    _interruption.cancelResume();
     _pauseRequestedController.add(null);
-    _status = PlayerPlaybackStatus.paused;
-    _emitState();
+    if (!_externalPlaybackActive) {
+      _status = PlayerPlaybackStatus.paused;
+      _emitState();
+    }
+  }
+
+  /// Simulates OS audio interruption pause begin (e.g. phone call / Siri).
+  void simulateInterruptionPauseBegin() {
+    if (_disposed) return;
+    _interruption.begin(
+      wasPlaying: _externalPlaybackActive
+          ? _interruption.wasExternalPlaying
+          : _status == PlayerPlaybackStatus.playing,
+    );
+    _pauseRequestedController.add(null);
+    if (!_externalPlaybackActive) {
+      _status = PlayerPlaybackStatus.paused;
+      _emitState();
+    }
+  }
+
+  /// Simulates OS audio interruption pause end.
+  void simulateInterruptionPauseEnd() {
+    if (_disposed) return;
+    if (_interruption.end(mayResume: true)) {
+      simulateRemotePlayRequest();
+    }
+  }
+
+  /// Simulates a remote seek request from the OS lock screen / Control Center.
+  void simulateRemoteSeekRequest(int positionMs) {
+    if (_disposed) return;
+    _seekRequestedController.add(positionMs);
+  }
+
+  /// Simulates OS audio ducking start/end while external playback is active.
+  void simulateAudioDucking(bool ducked) {
+    if (_disposed) return;
+    _audioDuckingController.add(ducked);
   }
 
   /// テスト用: OS のメディア操作からの再生要求をシミュレートする。
@@ -254,5 +372,7 @@ class MockAudioBackend implements AudioBackend {
     await _skipPrevController.close();
     await _pauseRequestedController.close();
     await _playRequestedController.close();
+    await _seekRequestedController.close();
+    await _audioDuckingController.close();
   }
 }

@@ -907,18 +907,20 @@ void main() {
         isTrue,
       );
 
-      // Background app -> video stops, audio continues; foreground -> video resumes.
+      // Background app -> the same video stream keeps playing (#193).
+      final loads = harness.video.setSourceCallCount;
+      final stops = harness.video.stopCallCount;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await _pumpFrames(tester, count: 12);
       expect(
         container.read(playerControllerProvider).isVideoSurfaceVisible,
-        isFalse,
+        isTrue,
       );
       expect(
         container.read(playerControllerProvider).isUsingVideoBackend,
-        isFalse,
+        isTrue,
       );
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -933,6 +935,9 @@ void main() {
         container.read(playerControllerProvider).isUsingVideoBackend,
         isTrue,
       );
+
+      expect(harness.video.setSourceCallCount, loads);
+      expect(harness.video.stopCallCount, stops);
 
       // Rapid enter -> exit -> pause -> resume race converges to latest visibility.
       final lease = container.read(videoSurfaceLeaseProvider.notifier);
@@ -955,11 +960,11 @@ void main() {
       // backend event suppression must NOT remain stuck true.
       harness.video.throwOnStop = true;
       harness.api.audioResolveDelay = const Duration(milliseconds: 60);
-      lease.setAppResumed(false);
+      lease.release(kMainPlayerVideoLease);
       await tester.pump(const Duration(milliseconds: 20));
       harness.video.throwOnStop = false;
       harness.api.audioResolveDelay = Duration.zero;
-      lease.setAppResumed(true);
+      lease.acquire(kMainPlayerVideoLease);
       await _pumpFrames(tester, count: 20);
       expect(
         container.read(playerControllerProvider).isVideoSurfaceVisible,
@@ -984,6 +989,57 @@ void main() {
             .contains(kMainPlayerVideoLease),
         isFalse,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'background round trip keeps audio under the full sheet and video in fullscreen (#193)',
+    (tester) async {
+      final harness = await _pumpPlayer(
+        tester,
+        size: const Size(390, 844),
+        queue: const [videoOnly],
+        videoOnlyIds: const {'vid_only_1'},
+      );
+      final container = harness.container;
+      bool usingVideo() =>
+          container.read(playerControllerProvider).isUsingVideoBackend;
+      Future<void> roundTrip() async {
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+          await _pumpFrames(tester, count: 4);
+        }
+      }
+
+      await tester.tap(find.byKey(const Key('player_video_expand_btn')));
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullscreenVideoScreen), findsOneWidget);
+      final loads = harness.video.setSourceCallCount;
+      await roundTrip();
+      expect(usingVideo(), isTrue);
+      expect(harness.video.setSourceCallCount, loads);
+      await tester.tap(find.byKey(const Key('fullscreen_video_exit_btn')));
+      await _pumpFrames(tester, count: 20);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 18);
+      await tester.fling(
+        find.byKey(const Key('drawer_tab_lyrics_btn')),
+        const Offset(0, -320),
+        1000,
+      );
+      await _pumpFrames(tester, count: 24);
+      expect(usingVideo(), isFalse);
+      await roundTrip();
+      expect(usingVideo(), isFalse);
       expect(tester.takeException(), isNull);
     },
   );

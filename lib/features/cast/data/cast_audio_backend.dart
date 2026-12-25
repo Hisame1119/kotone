@@ -88,7 +88,32 @@ class CastAudioBackend implements AudioBackend {
   Stream<void> get playRequestedStream => const Stream.empty();
 
   @override
+  Stream<int> get seekRequestedStream => const Stream.empty();
+
+  @override
+  Stream<bool> get audioDuckingStream => const Stream.empty();
+
+  @override
+  bool get isAudioInterruptionActive => false;
+
+  @override
   void setRemotePlayHandledExternally(bool value) {}
+
+  @override
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) async {}
+
+  @override
+  void clearExternalPlayback() {}
+
+  @override
+  void cancelPendingInterruptionResume() {}
 
   @override
   int get currentPositionMs {
