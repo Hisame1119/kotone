@@ -494,6 +494,30 @@ describe("Kotone Discord Presence Relay", () => {
     });
     expect(followUp.status).toBe(200);
     expect(await followUp.json()).toEqual({ ok: true, pc_connected: true });
+
+    // Simulate a race where PAIR_2 is replaced right before transaction() runs inside revoke
+    const pcEntry = h.pcNs.instances.get(first.hostId)!;
+    const origTxn = pcEntry.storage.transaction.bind(pcEntry.storage);
+    let intercepted = false;
+    pcEntry.storage.transaction = async (fn) => {
+      if (!intercepted) {
+        intercepted = true;
+        const replacementHash = await sha256Hex(b64u(32, 0x44));
+        await pcEntry.storage.put("active_pair", {
+          pair_id: "44444444-4444-4444-8444-444444444444",
+          phone_token_hash: replacementHash,
+          created_at: h.now(),
+        });
+      }
+      return origTxn(fn);
+    };
+    const racedRevoke = await h.call(`/v1/hosts/${first.hostId}/pairs/${PAIR_2}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${PHONE_TOKEN_2}` },
+    });
+    expect(racedRevoke.status).toBe(410);
+    expect(pcWs.readyState).toBe(1);
+    expect(pcWs.closeEvents).toHaveLength(0);
   });
 
   it("supports revocation from both iOS and PC, notifies connected PC WS with close 4410, and returns 410 thereafter", async () => {

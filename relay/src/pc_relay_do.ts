@@ -44,7 +44,7 @@ export class PcRelayDO {
   private readonly env: Env;
   private latestPresence: InMemoryPresenceEnvelope | null = null;
   private lastSeq = 0;
-  private readonly pcSockets = new Set<WebSocket>();
+  private readonly pcSockets = new Map<WebSocket, string>();
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -120,7 +120,7 @@ export class PcRelayDO {
     if (ageMs >= PRESENCE_TTL_MS || ageMs < 0) {
       const pairId = this.latestPresence.pair_id;
       this.latestPresence = null;
-      this.broadcastToPc({ t: "clear", pair_id: pairId });
+      this.broadcastToPc({ t: "clear", pair_id: pairId }, pairId);
     } else {
       await this.state.storage.setAlarm(this.latestPresence.received_at + PRESENCE_TTL_MS);
     }
@@ -294,7 +294,7 @@ export class PcRelayDO {
 
     // Notify any connected PC socket about replacement so it switches cleanly.
     this.broadcastToPc({ t: "replaced", pair_id: pairId, prev_pair_id: previousPairId });
-    for (const ws of Array.from(this.pcSockets)) {
+    for (const ws of Array.from(this.pcSockets.keys())) {
       try {
         ws.close(1000, "pair_replaced");
       } catch {
@@ -329,7 +329,7 @@ export class PcRelayDO {
     server.accept();
 
     // Single active PC WebSocket per host.
-    for (const prev of Array.from(this.pcSockets)) {
+    for (const prev of Array.from(this.pcSockets.keys())) {
       try {
         prev.close(1000, "superseded");
       } catch {
@@ -337,7 +337,7 @@ export class PcRelayDO {
       }
     }
     this.pcSockets.clear();
-    this.pcSockets.add(server);
+    this.pcSockets.set(server, activePair.pair_id);
 
     server.addEventListener("message", (event) => {
       if (event.data === "ping") {
@@ -416,27 +416,33 @@ export class PcRelayDO {
     // Schedule memory-eviction alarm; ciphertext itself is never persisted.
     await this.state.storage.setAlarm(now + PRESENCE_TTL_MS);
 
-    this.broadcastToPc({
-      t: "presence",
-      pair_id: pairId,
-      v: 1,
-      seq,
-      nonce,
-      ct,
-      age_ms: 0,
-      remaining_ttl_ms: PRESENCE_TTL_MS,
-    });
+    this.broadcastToPc(
+      {
+        t: "presence",
+        pair_id: pairId,
+        v: 1,
+        seq,
+        nonce,
+        ct,
+        age_ms: 0,
+        remaining_ttl_ms: PRESENCE_TTL_MS,
+      },
+      pairId,
+    );
 
-    return jsonResponse({ ok: true, pc_connected: this.pcSockets.size > 0 });
+    const pcConnected = Array.from(this.pcSockets.values()).some((id) => id === pairId);
+    return jsonResponse({ ok: true, pc_connected: pcConnected });
   }
 
   private async handlePresenceDelete(req: Request, pairId: string): Promise<Response> {
     const authResult = await this.authenticatePhoneForActivePair(req, pairId);
     if (!authResult.ok) return authResult.response;
 
-    this.latestPresence = null;
-    await this.state.storage.deleteAlarm();
-    this.broadcastToPc({ t: "clear", pair_id: pairId });
+    if (this.latestPresence?.pair_id === pairId) {
+      this.latestPresence = null;
+      await this.state.storage.deleteAlarm();
+    }
+    this.broadcastToPc({ t: "clear", pair_id: pairId }, pairId);
 
     return jsonResponse({ ok: true });
   }
@@ -474,8 +480,13 @@ export class PcRelayDO {
       return jsonResponse({ error: "unauthorized" }, 401);
     }
 
+    let revokedActive = false;
     await this.state.storage.transaction(async (txn) => {
       const current = await txn.get<ActivePairRecord | null>(KEY_ACTIVE_PAIR);
+      if (!current || current.pair_id !== pairId) {
+        return;
+      }
+      revokedActive = true;
       const revoked = (await txn.get<string[]>(KEY_REVOKED_PAIRS)) ?? [];
       if (!revoked.includes(pairId)) {
         revoked.push(pairId);
@@ -484,24 +495,29 @@ export class PcRelayDO {
         }
         await txn.put(KEY_REVOKED_PAIRS, revoked);
       }
-      if (current && current.pair_id === pairId) {
-        await txn.put(KEY_ACTIVE_PAIR, null);
-      }
+      await txn.put(KEY_ACTIVE_PAIR, null);
     });
 
-    this.latestPresence = null;
-    this.lastSeq = 0;
-    await this.state.storage.deleteAlarm();
+    if (!revokedActive) {
+      return jsonResponse({ error: "pair_revoked" }, 410);
+    }
 
-    this.broadcastToPc({ t: "revoked", pair_id: pairId });
-    for (const ws of Array.from(this.pcSockets)) {
+    if (this.latestPresence?.pair_id === pairId) {
+      this.latestPresence = null;
+      this.lastSeq = 0;
+      await this.state.storage.deleteAlarm();
+    }
+
+    for (const [ws, socketPairId] of Array.from(this.pcSockets.entries())) {
+      if (socketPairId !== pairId) continue;
+      this.safeSend(ws, { t: "revoked", pair_id: pairId });
       try {
         ws.close(4410, "revoked");
       } catch {
         // Ignore.
       }
+      this.pcSockets.delete(ws);
     }
-    this.pcSockets.clear();
 
     return jsonResponse({ ok: true, revoked: true });
   }
@@ -533,8 +549,9 @@ export class PcRelayDO {
     return { ok: true, pair: activePair };
   }
 
-  private broadcastToPc(payload: Record<string, unknown>): void {
-    for (const ws of Array.from(this.pcSockets)) {
+  private broadcastToPc(payload: Record<string, unknown>, onlyPairId?: string): void {
+    for (const [ws, socketPairId] of Array.from(this.pcSockets.entries())) {
+      if (onlyPairId !== undefined && socketPairId !== onlyPairId) continue;
       this.safeSend(ws, payload);
     }
   }
