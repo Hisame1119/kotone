@@ -306,116 +306,196 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
   }
 }
 
+/// One sheet row, mirroring YouTube live chat: normal messages are compact
+/// single-flow inline rows; paid/membership items are colored cards.
 class _LiveChatMessageRow extends StatelessWidget {
   const _LiveChatMessageRow({required this.message});
 
   final StationLiveChatMessage message;
 
+  static TextStyle _style(double size, Color color, [FontWeight? weight]) =>
+      TextStyle(fontSize: size, height: 1.35, fontWeight: weight, color: color);
+
   @override
-  Widget build(BuildContext context) {
-    final surface = context.kotoneTheme;
-    final isOwner = message.badges.contains(StationLiveChatAuthorBadge.owner);
-    final isMod = message.badges.contains(StationLiveChatAuthorBadge.moderator);
-    final authorColor = isOwner
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: message.isHighlighted ? _card() : _inline(),
+  );
+
+  Widget _inline() {
+    final badges = message.badges;
+    final authorColor = badges.contains(StationLiveChatAuthorBadge.owner)
         ? const Color(0xFFFFD54F)
-        : isMod
+        : badges.contains(StationLiveChatAuthorBadge.moderator)
         ? const Color(0xFF64B5F6)
         : Colors.white.withValues(alpha: 0.72);
-    final avatarProvider = resolveArtworkImageProvider(
-      message.authorPhotoUrl,
-      targetSize: 64,
-    );
-    final initial = message.authorName.isEmpty
-        ? '?'
-        : message.authorName.characters.first.toUpperCase();
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: message.isHighlighted
-          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 8)
-          : EdgeInsets.zero,
-      decoration: message.isHighlighted
-          ? BoxDecoration(
-              color: surface.accent.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: surface.accent.withValues(alpha: 0.30)),
-            )
-          : null,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipOval(
-            child: SizedBox(
-              width: 26,
-              height: 26,
-              child: avatarProvider != null
-                  ? Image(
-                      image: avatarProvider,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          _InitialAvatar(initial: initial),
-                    )
-                  : _InitialAvatar(initial: initial),
+    final badge = _badgeIcon(badges);
+    return _avatarRow(
+      Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: message.authorName,
+              style: _style(12.5, authorColor, FontWeight.w500),
             ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Wrap(
-                  spacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      message.authorName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: authorColor,
-                      ),
-                    ),
-                    if (isOwner)
-                      const Icon(
-                        Icons.star_rounded,
-                        size: 13,
-                        color: Color(0xFFFFD54F),
-                      )
-                    else if (isMod)
-                      const Icon(
-                        Icons.shield_rounded,
-                        size: 13,
-                        color: Color(0xFF64B5F6),
-                      )
-                    else if (message.badges.contains(
-                      StationLiveChatAuthorBadge.verified,
-                    ))
-                      Icon(
-                        Icons.verified_rounded,
-                        size: 13,
-                        color: Colors.white.withValues(alpha: 0.72),
-                      ),
-                  ],
+            if (badge != null)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 3),
+                  child: badge,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  message.text,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    height: 1.32,
-                    color: Colors.white,
+              ),
+            TextSpan(
+              text: '  ${message.text}',
+              style: _style(13.5, Colors.white),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _avatarRow(Widget child) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _chatAvatar(message),
+      const SizedBox(width: 8),
+      Expanded(child: child),
+    ],
+  );
+
+  // Fallback color pairs (teal paid / green membership, header darker).
+  static const _paidHeader = (Color(0xFF00BFA5), Color(0xFF000000));
+  static const _paidBody = (Color(0xFFA7FFEB), Color(0xFF000000));
+  static const _memberHeader = (Color(0xFF0F9D58), Color(0xFFFFFFFF));
+  static const _memberBody = (Color(0xFFB9F6CA), Color(0xFF000000));
+
+  /// Adopts a color pair only when both halves are present.
+  (Color, Color) _band(int? bg, int? fg, (Color, Color) fallback) =>
+      bg == null || fg == null ? fallback : (Color(bg), Color(fg));
+
+  Widget _card() {
+    final isPaid = message.kind == StationLiveChatMessageKind.paid;
+    final (headerBg, headerText) = _band(
+      message.headerBackgroundColorValue,
+      message.headerTextColorValue,
+      isPaid ? _paidHeader : _memberHeader,
+    );
+    final (bodyBg, bodyText) = _band(
+      message.bodyBackgroundColorValue,
+      message.bodyTextColorValue,
+      isPaid ? _paidBody : _memberBody,
+    );
+    final headerLine = isPaid
+        ? message.purchaseAmountText
+        : message.headerSubtext;
+    final showBody =
+        message.text.isNotEmpty && message.text != message.headerSubtext;
+    const bandPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    return ClipRRect(
+      key: Key(
+        isPaid
+            ? 'station_live_chat_paid_card'
+            : 'station_live_chat_member_card',
+      ),
+      borderRadius: BorderRadius.circular(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ColoredBox(
+            color: headerBg,
+            child: Padding(
+              padding: bandPadding,
+              child: _avatarRow(
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: message.authorName,
+                        style: _style(
+                          12.5,
+                          headerText.withValues(alpha: 0.85),
+                          FontWeight.w500,
+                        ),
+                      ),
+                      if (headerLine != null && headerLine.isNotEmpty)
+                        TextSpan(
+                          text: '\n$headerLine',
+                          style: _style(14, headerText, FontWeight.w700),
+                        ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
           ),
+          if (showBody)
+            ColoredBox(
+              color: bodyBg,
+              child: Padding(
+                padding: bandPadding,
+                child: Text(message.text, style: _style(13.5, bodyText)),
+              ),
+            ),
         ],
       ),
     );
   }
+}
+
+Widget _chatAvatar(StationLiveChatMessage message) {
+  final provider = resolveArtworkImageProvider(
+    message.authorPhotoUrl,
+    targetSize: 64,
+  );
+  final initial = message.authorName.isEmpty
+      ? '?'
+      : message.authorName.characters.first.toUpperCase();
+  return ClipOval(
+    child: SizedBox(
+      width: 24,
+      height: 24,
+      child: provider != null
+          ? Image(
+              image: provider,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _InitialAvatar(initial: initial),
+            )
+          : _InitialAvatar(initial: initial),
+    ),
+  );
+}
+
+/// Inline role badge icon (owner/moderator first), or null if none.
+Widget? _badgeIcon(List<StationLiveChatAuthorBadge> badges) {
+  for (final badge in StationLiveChatAuthorBadge.values) {
+    if (!badges.contains(badge)) continue;
+    return switch (badge) {
+      StationLiveChatAuthorBadge.owner => const Icon(
+        Icons.star_rounded,
+        size: 13,
+        color: Color(0xFFFFD54F),
+      ),
+      StationLiveChatAuthorBadge.moderator => const Icon(
+        Icons.shield_rounded,
+        size: 13,
+        color: Color(0xFF64B5F6),
+      ),
+      StationLiveChatAuthorBadge.verified => Icon(
+        Icons.verified_rounded,
+        size: 13,
+        color: Colors.white.withValues(alpha: 0.72),
+      ),
+      StationLiveChatAuthorBadge.member => const Icon(
+        Icons.card_membership_rounded,
+        size: 13,
+        color: Color(0xFF69F0AE),
+      ),
+    };
+  }
+  return null;
 }
 
 /// Compact top-faded live chat overlay shown over the lower portion of the
@@ -601,7 +681,8 @@ class _LiveChatOverlayRow extends StatelessWidget {
                       ),
                     ),
                   TextSpan(
-                    text: '  ${message.text}',
+                    text:
+                        '  ${message.text.isNotEmpty ? message.text : (message.purchaseAmountText ?? message.headerSubtext ?? '')}',
                     style: const TextStyle(
                       fontSize: 13,
                       height: 1.32,
