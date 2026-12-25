@@ -599,6 +599,8 @@ pub struct App {
     /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
     /// there's none.
     artist_pics: HashMap<String, Option<crate::discord::Badge>>,
+    /// Paired iOS Kotone playback relay for showing iPhone/iPad tracks on Discord.
+    ios_presence: crate::ios_presence::Session,
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
@@ -1505,7 +1507,9 @@ impl App {
         // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
         let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
             .then_some(Duration::from_secs(5));
-        [sleep, buffering, jam, mpris].into_iter().flatten().min()
+        // Paired iOS playback expires after its remaining relay TTL even while hidden in the tray.
+        let ios = self.ios_presence.next_expiry_wait();
+        [sleep, buffering, jam, mpris, ios].into_iter().flatten().min()
     }
 
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
@@ -1597,6 +1601,7 @@ impl App {
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let unison = crate::unison::UnisonClient::new(backend.data_dir().to_path_buf(), backend.runtime_handle());
+        let ios_presence = crate::ios_presence::Session::new(&backend);
         let mut app = Self {
             backend,
             unison,
@@ -1610,6 +1615,7 @@ impl App {
             discord_sent: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             artist_pics: HashMap::new(),
+            ios_presence,
             remote: crate::remote::Remote::new(),
             remote_enabled,
             resume_at: None,
@@ -3051,6 +3057,7 @@ impl eframe::App for App {
         self.sync_remote(ctx);
         self.sync_speaker_search(ctx);
         self.sync_tempo();
+        self.ios_presence.tick(&self.backend);
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_server_queue(refocused, now);

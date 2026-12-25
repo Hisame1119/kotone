@@ -112,11 +112,25 @@ ship with the lyrics themselves need no sending.
   updates are downloaded from GitHub.
 - **Discord**, through the Discord app on your PC: showing what you are
   playing is **on by default** and can be turned off in settings
-  (**Settings › Connections › Discord**). By default it shows the song
-  title, artist, and album, the cover art, and a progress bar (with the
-  song's start and end times), plus a button linking to the song on
+  (**Settings › Discord**). By default it displays as **Kotone** and shows
+  the song title, artist, and album, the cover art, and a progress bar (with
+  the song's start and end times), plus a button linking to the song on
   YouTube Music, to people who can see your Discord status. What is shown
   can be reduced there, including hiding the details entirely.
+- **iOS Presence Relay** (`presence.kotone.hisameria.com`, run on
+  Cloudflare, **off until you pair an iOS device**): only when you explicitly
+  pair your iPhone/iPad in **Settings › Discord** does Kotone for PC connect
+  to the relay to receive playback updates (song title, artist, album, cover
+  art URL, and progress) from your paired iOS device and forward them to the
+  local Discord app on your PC when PC playback is idle. Playback payloads
+  are **end-to-end encrypted** (`ChaCha20-Poly1305`) between your iOS device
+  and your PC, so the relay cannot read track metadata. The relay keeps the
+  latest encrypted payload in memory only for at most **90 seconds** (never
+  written to persistent storage) and stores only the host/pair identifiers,
+  authentication token SHA-256 hashes, and pairing rate-limit counters until
+  you unpair. Your PC host secret and pairing key are stored locally in your
+  OS credential vault (`ios_discord_host` / `ios_discord_pair`). Unpairing
+  from either device immediately revokes the pair on the relay.
 - **AirPlay and Chromecast speakers on your local network** (**off by
   default**): only when **Settings › Playback › Find speakers on your
   network** is on does the app look for them (mDNS). The speaker you pick
