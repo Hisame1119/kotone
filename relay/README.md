@@ -33,4 +33,4 @@ npm run dev      # local wrangler dev (default http://127.0.0.1:8787)
 npm run deploy   # deploy to Cloudflare Workers (owner account)
 ```
 
-For production, bind the custom domain (e.g. `presence.kotone.hisameria.com`) in Cloudflare Workers Routes and optionally configure a Cloudflare WAF Rate Limiting rule on `/v1/pair/*` as defense-in-depth alongside the Worker and Durable Object rate limits.
+`wrangler.toml` binds the custom domain `presence.kotone.hisameria.com` (`custom_domain = true`). After deploying, verify `GET https://presence.kotone.hisameria.com/v1/health` returns `200 {"ok":true}`, and optionally configure a Cloudflare WAF Rate Limiting rule on `/v1/pair/*` as defense-in-depth alongside the Worker and Durable Object rate limits.
