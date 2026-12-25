@@ -684,7 +684,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
         let text_r = if logo.logo_text.is_empty() {
-            paint_kotone_wordmark(ui)
+            paint_kotone_wordmark(ui, app.accent_color())
         } else {
             logo_name(ui, &logo, app.accent_color())
         };
@@ -1082,19 +1082,22 @@ fn paint_kotone_icon(ui: &Ui, rect: Rect, icon_id: &'static str) {
     }
 }
 
-fn paint_kotone_wordmark(ui: &mut Ui) -> Rect {
-    const WORDMARK_PNG: &[u8] = include_bytes!("../../assets/branding/wordmark.png");
-    // Wordmark PNG is white + coral accent; on light themes render text in theme::text() for legibility.
-    let dark_bg = theme::text().r() > 160;
-    if dark_bg
-        && let Some(tex) = load_brand_texture(ui, "kotone-brand-wordmark", WORDMARK_PNG)
+/// The "kot♪ne" wordmark: the letters in the theme's text colour, the note in `accent`.
+/// Two white images on one canvas, drawn over each other.
+fn paint_kotone_wordmark(ui: &mut Ui, accent: Color32) -> Rect {
+    const LETTERS_PNG: &[u8] = include_bytes!("../../assets/branding/wordmark_letters.png");
+    const NOTE_PNG: &[u8] = include_bytes!("../../assets/branding/wordmark_note.png");
+    if let Some(letters) = load_brand_texture(ui, "kotone-brand-wordmark-letters", LETTERS_PNG)
+        && let Some(note) = load_brand_texture(ui, "kotone-brand-wordmark-note", NOTE_PNG)
     {
-        let size = tex.size_vec2();
+        let size = letters.size_vec2();
         let h = 21.0;
         let w = (size.x / size.y.max(1.0)) * h;
         let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-        let tint = Color32::from_white_alpha((255.0 * ui.opacity()).round() as u8);
-        ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        for (tex, color) in [(letters, theme::text()), (note, accent)] {
+            ui.painter().image(tex.id(), rect, uv, color.gamma_multiply(ui.opacity()));
+        }
         return rect;
     }
     ui.label(egui::RichText::new("Kotone").font(theme::bold(21.0)).color(theme::text())).rect
@@ -2288,7 +2291,7 @@ fn compact_top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         paint_kotone_icon(ui, icon_r, app.app_icon);
         let wm_rect = Rect::from_min_size(pos2(icon_r.right() + 8.0, bar_r.top()), vec2(96.0, row_h));
         let mut wui = ui.new_child(egui::UiBuilder::new().max_rect(wm_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let text_r = paint_kotone_wordmark(&mut wui);
+        let text_r = paint_kotone_wordmark(&mut wui, app.accent_color());
         let brand_r = icon_r.union(text_r);
         let bresp = named(ui.interact(brand_r, ui.scope_id().with("cmp-brand-home"), Sense::click()), crate::tr!("settings-home"))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
