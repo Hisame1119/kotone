@@ -12,6 +12,8 @@ The page a Google Cast device opens when Kotone casts to it. Plain HTML, CSS and
 
 Upload `index.html`, `receiver.css`, `protocol.js`, `session.js`, `view.js` and `receiver.js` together.
 
+TVs may keep the scripts and the stylesheet for hours. Raise the number in every `?v=` whenever one of them changes, and upload `index.html` last.
+
 ## Messages
 
 Everything goes through the channel `urn:x-cast:kotone.player` as JSON with `v: 1`. The phone owns the play order; the TV only walks through the list it was given, so it keeps playing while the phone is locked.

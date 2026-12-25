@@ -8,6 +8,34 @@ import '../../../../core/app_message.dart';
 import 'local_audio_player.dart';
 import 'ogg_opus_sanitizer.dart';
 
+@JS('Hls')
+external JSAny? get _globalHls;
+
+@JS('Hls')
+extension type _HlsJs._(JSObject _) implements JSObject {
+  external factory _HlsJs(JSObject? config);
+  external static bool isSupported();
+  // ignore: non_constant_identifier_names
+  external static _HlsEventsJs get Events;
+  external void loadSource(String url);
+  external void attachMedia(web.HTMLMediaElement media);
+  external void on(String event, JSFunction listener);
+  external void destroy();
+}
+
+@JS()
+extension type _HlsEventsJs._(JSObject _) implements JSObject {
+  // ignore: non_constant_identifier_names
+  external String get MANIFEST_PARSED;
+  // ignore: non_constant_identifier_names
+  external String get ERROR;
+}
+
+@JS()
+extension type _HlsErrorDataJs._(JSObject _) implements JSObject {
+  external bool? get fatal;
+}
+
 class _WebLocalAudioPlayer implements LocalAudioPlayer {
   static const String _silentUnlockWav =
       'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
@@ -133,6 +161,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   double _volume = 0.85;
   int _loadGeneration = 0;
   String? _ownedBlobUrl;
+  _HlsJs? _hls;
   AppMessage? _lastErrorMessage;
   Completer<void>? _pendingLoadCompleter;
   Timer? _pendingLoadTimer;
@@ -280,6 +309,86 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     }
   }
 
+  void _destroyHls() {
+    final prev = _hls;
+    if (prev != null) {
+      _hls = null;
+      try {
+        prev.destroy();
+      } catch (_) {}
+    }
+  }
+
+  bool _isHlsJsSupported() {
+    try {
+      if (_globalHls == null) return false;
+      return _HlsJs.isSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _loadHlsJsSource(String src, int generation) async {
+    _destroyHls();
+    final loadCompleter = Completer<void>();
+    _pendingLoadCompleter = loadCompleter;
+    _pendingLoadTimer = Timer(const Duration(seconds: 8), () {
+      if (generation == _loadGeneration) {
+        _completePendingLoad();
+      }
+    });
+
+    try {
+      final config = <String, Object?>{'enableWorker': false}.jsify();
+      final hls = _HlsJs(
+        config != null && config.isA<JSObject>() ? config as JSObject : null,
+      );
+      _hls = hls;
+      _isLoaded = true;
+      _audio.volume = _volume;
+      _audio.muted = _volume <= 0.0;
+
+      hls.on(
+        _HlsJs.Events.MANIFEST_PARSED,
+        ((JSAny? _, JSAny? _) {
+          if (_disposed || generation != _loadGeneration) return;
+          _syncDurationFromAudio();
+          _completePendingLoad();
+        }).toJS,
+      );
+
+      hls.on(
+        _HlsJs.Events.ERROR,
+        ((JSAny? _, _HlsErrorDataJs? data) {
+          if (_disposed || generation != _loadGeneration) return;
+          if (data?.fatal != true) return;
+          _destroyHls();
+          const msg = AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+          _lastErrorMessage = msg;
+          _isLoaded = false;
+          _completePendingLoad();
+          if (!_suppressErrorCallback) {
+            onError?.call(msg);
+          }
+        }).toJS,
+      );
+
+      hls.attachMedia(_audio);
+      hls.loadSource(src);
+      await loadCompleter.future;
+    } catch (_) {
+      _destroyHls();
+      if (_disposed || generation != _loadGeneration) return;
+      const msg = AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+      _lastErrorMessage = msg;
+      _isLoaded = false;
+      _completePendingLoad();
+      if (!_suppressErrorCallback) {
+        onError?.call(msg);
+      }
+    }
+  }
+
   Future<void> _loadDirectSource(String src, int generation) async {
     final loadCompleter = Completer<void>();
     _pendingLoadCompleter = loadCompleter;
@@ -309,6 +418,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _audioUnlocked = true;
     _removeUnlockListeners();
     _completePendingLoad();
+    _destroyHls();
     _audio.pause();
     _audio.removeAttribute('src');
     _revokeOwnedBlobUrl();
@@ -336,6 +446,14 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
         await _loadDirectSource(trimmedFallback, generation);
         return;
       }
+      if (_isHlsJsSupported()) {
+        await _loadHlsJsSource(trimmed, generation);
+        return;
+      }
+      const msg = AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+      _lastErrorMessage = msg;
+      onError?.call(msg);
+      return;
     }
 
     if (isHlsUrl && canPlayNativeHls) {
@@ -568,6 +686,7 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
     _isSeeking = false;
     _removeUnlockListeners();
     _completePendingLoad();
+    _destroyHls();
     _isLoaded = false;
     _audio.pause();
     _audio.removeEventListener('loadedmetadata', _onLoadedMetadataJs);

@@ -18,6 +18,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../widgets/downloaded_mark.dart';
 import '../widgets/library_collection_menu.dart';
@@ -717,7 +718,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  if (playable.isNotEmpty &&
+                                  if (!isWebRuntime &&
+                                      playable.isNotEmpty &&
                                       widget.args.downloadedGroupKind !=
                                           DownloadedCollectionGroupKind
                                               .recentlyPlayed &&

@@ -1,5 +1,5 @@
 // Turns messages from the phone and player events into playback. The player, view and clock are passed in for tests.
-import { LyricsStore, Playlist, VERSION, parseItem } from './protocol.js';
+import { LyricsStore, Playlist, VERSION, parseItem } from './protocol.js?v=2';
 
 /**
  * Player events carry the `id` of the load they belong to, so that late ones from a replaced song are ignored.
@@ -127,9 +127,9 @@ export class Session {
     this.#setStatus('playing');
   }
 
-  /** Also called when the TV remote pauses. */
-  onPaused(id) {
-    if (!this.#isCurrent(id)) return;
+  /** Also called when the TV remote pauses. A media element also pauses by itself when it reaches the end (`atEnd`). */
+  onPaused(id, atEnd = false) {
+    if (atEnd || !this.#isCurrent(id)) return;
     if (this.status === 'loading' || this.status === 'ended' || this.status === 'idle') return;
     this.#wantPlay = false;
     this.#setStatus('paused');

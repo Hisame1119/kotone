@@ -246,6 +246,7 @@
 
 ## 現行の保留・一時切替
 
+- Web 版の扱い（#161）: リンク限定提供（公開案内・配布サイト／README／アプリからのリンクなし、`noindex, nofollow`）。ダウンロード入口・オフライン再生・再生履歴・Premium 高音質（保存値が `high` でも強制的に標準音質）・共有・WebView ログイン・アプリアイコン切替・画面常時オン・自動省電力・更新確認は対象外（`lib/core/platform/web_runtime.dart` の `isWebRuntime` で制御）。同一オリジンプロキシは `tool/serve_web.mjs`（サーバー側セッション無効＋訪問者ごとのブラウザ内完結 Cookie 認証、`/api/ytm-proxy` 3xx 遮断、`/api/stream-proxy`・`/api/hls-proxy` 毎ホップ許可リスト検証）で保守する。
 - `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
 - `KOTONE_FEEDBACK_FORM`（`lib/features/feedback/domain/feedback_models.dart`）: アプリ内フィードバックフォームの機能フラグ。既定は無効で、設定「フィードバック」にフォーム入口と検証用トークン入力欄を出さない。検証用ビルドだけ `--dart-define=KOTONE_FEEDBACK_FORM=true` で有効化する。配布へ有効化する変更では検証用トークン入力欄の撤去を同じ変更で行う。
 - `KOTONE_TV_CAST`（`lib/features/cast/domain/cast_models.dart`）: TV へのキャストの機能フラグ。`true` / `false` で両 OS をまとめて切り替え、未指定なら OS ごとの既定に従う（現在は両方無効）。検証用ビルドは `ios-build.yml` の手動実行で `tv_cast` を選ぶ。

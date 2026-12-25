@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform/web_runtime.dart';
 import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/lyrics/presentation/screens/lyrics_playground_screen.dart';
@@ -136,6 +137,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: LibraryHistoryScreen.routePath,
+            redirect: (_, _) => isWebRuntime ? '/library' : null,
             pageBuilder: (context, state) => CupertinoPage<void>(
               key: state.pageKey,
               child: const LibraryHistoryScreen(),
