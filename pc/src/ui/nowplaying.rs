@@ -3766,7 +3766,13 @@ fn compact_integrated_body(
         // tracks, a vertical drag drags the sheet, a click closes it.
         // The row sits below the header, so it need not dodge the window
         // buttons like `top_right_end` does; its right edge matches the
-        // tab row's close chevron instead (#178).
+        // tab row's close chevron instead (#178). In the classic title
+        // bar form the container's top edge (46pt) overlaps the 56pt
+        // window-button band by 10pt, but no interact rect is registered
+        // in that strip: the button rects are centred on the thumb
+        // (cy 74pt) and start at 57pt, below the band, and the window
+        // buttons themselves are drawn last on the foreground layer
+        // (`titlebar::window_buttons`), so they keep their input.
         let full_hdr_a = ((full_t - 0.45) / 0.55).clamp(0.0, 1.0) * content_fade;
         if full_hdr_a > 0.02 {
             let mini_r = Rect::from_min_max(
@@ -7331,6 +7337,21 @@ mod tests {
         let (opt, votes, play) = super::compact_mini_player_rects(1000.0, 32.0, false);
         assert!(votes.is_none() && opt.right() <= play.left());
         assert_eq!(play.right(), 1000.0);
+    }
+
+    /// In the classic title bar form the mini player's container top
+    /// (46pt) overlaps the 56pt window-button band, but the buttons
+    /// themselves must not: they are centred on the 40pt thumb whose
+    /// top is the header bottom (48pt) + 6pt, so cy is 74pt and the
+    /// tallest button (34pt) starts at 57pt, below the band (#178).
+    #[test]
+    fn compact_mini_player_buttons_stay_below_classic_titlebar() {
+        let (opt, votes, play) = super::compact_mini_player_rects(1000.0, 74.0, true);
+        let (up, down) = votes.unwrap();
+        for r in [up, down, opt, play] {
+            assert!(r.top() >= super::super::titlebar::HEIGHT, "{r:?}");
+        }
+        assert_eq!(play.top(), 57.0);
     }
 
     /// Explicit lyrics ON/OFF syncs both displays; OFF leaves another

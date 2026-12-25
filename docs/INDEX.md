@@ -1,4 +1,4 @@
-﻿# ドキュメント索引 (INDEX)
+# ドキュメント索引 (INDEX)
 
 最新 12 件と仕様書（`COMMON_SPEC.md` と `SPEC.md` は常に残し、12 件に数えない）。古い行は [INDEX-archive.md](INDEX-archive.md)。
 
