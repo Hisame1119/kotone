@@ -16,6 +16,7 @@ import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_live_chat_models.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
@@ -1246,5 +1247,68 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test('station live video resets preferredMaxHeight to auto (applyNow: false) and ignores main-player quality changes (#210)', () async {
+      SharedPreferences.setMockInitialValues({
+        VideoQualityNotifier.prefKey: VideoQuality.low.name,
+      });
+      final stApi = _FakeStationLiveApi();
+      final stAudio = MockAudioBackend();
+      final stVideo = MockVideoBackend();
+      final stContainer = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(stApi),
+          audioBackendProvider.overrideWithValue(stAudio),
+          videoBackendProvider.overrideWithValue(stVideo),
+          offlineMediaStoreProvider.overrideWithValue(
+            InMemoryOfflineMediaStore(),
+          ),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: const []),
+          ),
+          stationCatalogProvider.overrideWith((ref) => const [_station1]),
+        ],
+      );
+      addTearDown(() async {
+        stContainer.dispose();
+        await stAudio.dispose();
+        await stVideo.dispose();
+      });
+
+      await stContainer.read(videoQualityProvider.notifier).whenLoaded;
+      expect(stContainer.read(videoQualityProvider), VideoQuality.low);
+
+      // Pre-seed backend with main player's 360p cap.
+      await stVideo.setPreferredMaxHeight(360);
+      expect(stVideo.preferredMaxHeight, 360);
+
+      // Initialize PlayerController so its videoQualityProvider listener is active.
+      stContainer.read(playerControllerProvider);
+      final station = stContainer.read(stationControllerProvider.notifier);
+      station.setVideoSurfaceVisible(true);
+      await station.openAndPlay(_station1);
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(
+        stContainer.read(stationControllerProvider).isUsingVideoBackend,
+        isTrue,
+      );
+      expect(stVideo.preferredMaxHeight, isNull);
+      expect(stVideo.lastPreferredApplyNow, isFalse);
+
+      // Changing main-player video quality while station owns backend must not affect station.
+      final callsBefore = stVideo.setPreferredMaxHeightCallCount;
+      await stContainer
+          .read(videoQualityProvider.notifier)
+          .setQuality(VideoQuality.high);
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(stVideo.preferredMaxHeight, isNull);
+      expect(stVideo.setPreferredMaxHeightCallCount, callsBefore);
+    });
   });
 }

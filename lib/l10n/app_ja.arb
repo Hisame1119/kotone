@@ -96,6 +96,34 @@
   "settingsAudioQualityNormal": "通常",
   "settingsAudioQualityFooterWeb": "Web 版は通常音質で再生します。高音質はアプリ版（Premium アカウント）で利用できます。",
   "settingsAudioQualityFooterNative": "高音質は Premium アカウントで約256kbps になります。取得できない場合は自動で通常音質に切り替わります。",
+  "settingsVideoQualitySection": "動画の画質",
+  "@settingsVideoQualitySection": {
+    "description": "動画の画質設定の項目名・メニュー項目名・選択シート見出し（名詞）"
+  },
+  "settingsVideoQualityAuto": "自動",
+  "@settingsVideoQualityAuto": {
+    "description": "動画の画質の選択肢（自動）"
+  },
+  "settingsVideoQualityLow": "低画質（360p）",
+  "@settingsVideoQualityLow": {
+    "description": "動画の画質の選択肢（低画質・上限360p）"
+  },
+  "settingsVideoQualityLowSubtitle": "データ通信量を抑えます",
+  "@settingsVideoQualityLowSubtitle": {
+    "description": "動画の画質の選択肢「低画質（360p）」の補足説明"
+  },
+  "settingsVideoQualityStandard": "標準（720p）",
+  "@settingsVideoQualityStandard": {
+    "description": "動画の画質の選択肢（標準・上限720p）"
+  },
+  "settingsVideoQualityHigh": "高画質（1080p）",
+  "@settingsVideoQualityHigh": {
+    "description": "動画の画質の選択肢（高画質・上限1080p）"
+  },
+  "settingsVideoQualityFooter": "メインプレイヤーの動画再生に適用されます。iOS では上限の目安として働き、単一画質の動画では変更できません。",
+  "@settingsVideoQualityFooter": {
+    "description": "動画の画質設定の注記（設定画面および選択ページ下部の説明文）"
+  },
   "settingsHistorySection": "再生履歴",
   "settingsHistoryTitle": "再生履歴に記録",
   "settingsHistoryFooter": "ログイン中にアプリで再生した曲を、YouTube Music の再生履歴（Recap の集計対象）に記録します。ダウンロード済みの曲のオフライン再生は記録しません。",

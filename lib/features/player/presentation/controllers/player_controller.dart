@@ -21,6 +21,7 @@ import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
+import '../../../settings/presentation/providers/video_quality_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -693,6 +694,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (ref.mounted && state.isUsingVideoBackend) {
         unawaited(_syncExternalMediaSession(force: true));
       }
+    });
+    ref.listen(videoQualityProvider, (_, next) {
+      if (!ref.mounted || _stationOwnsBackend) return;
+      unawaited(_videoBackend.setPreferredMaxHeight(next.maxHeight));
     });
     ref.onDispose(_disposeResources);
     unawaited(_loadPersistedData());
@@ -4656,9 +4661,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
       handoff.watchErrors(_videoBackend.stateStream);
       final loaded = await handoff.run(() async {
+        final qualityNotifier = ref.read(videoQualityProvider.notifier);
+        if (!qualityNotifier.isLoaded) {
+          await qualityNotifier.whenLoaded;
+        }
+        if (handoff.hasEnded) return;
         await _videoBackend.setVolume(_effectiveVideoVolume);
         await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
         if (handoff.hasEnded) return;
+        await _videoBackend.setPreferredMaxHeight(
+          ref.read(videoQualityProvider).maxHeight,
+          applyNow: false,
+        );
         await _videoBackend.setReducedQuality(!state.isVideoSurfaceVisible);
         final startMs = toTarget(_positionForHandoff);
         handoff.preparedPositionMs = startMs;
@@ -5298,6 +5312,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _suppressBackendEvents = true;
         await _videoBackend.setVolume(_effectiveVideoVolume);
         await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
+        await _videoBackend.setPreferredMaxHeight(
+          ref.read(videoQualityProvider).maxHeight,
+          applyNow: false,
+        );
+        await _videoBackend.setReducedQuality(!state.isVideoSurfaceVisible);
         await _videoBackend.setVideoSource(
           url: refreshed.url,
           headers: refreshed.headers,

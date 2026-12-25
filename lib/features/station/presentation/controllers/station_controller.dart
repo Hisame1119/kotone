@@ -355,6 +355,7 @@ class StationController extends Notifier<StationState> {
     try {
       try {
         await _videoBackend.setVolume(_videoVolume);
+        await _videoBackend.setPreferredMaxHeight(null, applyNow: false);
         await _videoBackend.setReducedQuality(false);
         await _videoBackend.setSpeed(1.0);
         await _videoBackend.setVideoSource(
@@ -875,6 +876,7 @@ class StationController extends Notifier<StationState> {
     try {
       try {
         await _videoBackend.setVolume(_videoVolume);
+        await _videoBackend.setPreferredMaxHeight(null, applyNow: false);
         await _videoBackend.setReducedQuality(false);
         await _videoBackend.setSpeed(1.0);
         await _videoBackend.setVideoSource(

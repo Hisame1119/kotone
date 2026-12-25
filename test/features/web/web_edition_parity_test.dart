@@ -25,6 +25,7 @@ import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/audio_quality_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/privacy_page.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
@@ -292,6 +293,23 @@ void main() {
           expect(notifier.isEffectivelyHighQuality, isFalse);
         },
       );
+
+      test('saved video_quality_v1=low stays auto on web', () async {
+        SharedPreferences.setMockInitialValues({
+          VideoQualityNotifier.prefKey: VideoQuality.low.name,
+        });
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        expect(container.read(videoQualityProvider), VideoQuality.auto);
+        final notifier = container.read(videoQualityProvider.notifier);
+        await notifier.whenLoaded;
+        expect(container.read(videoQualityProvider), VideoQuality.auto);
+
+        await notifier.setQuality(VideoQuality.high);
+        expect(container.read(videoQualityProvider), VideoQuality.auto);
+      });
     },
   );
 
@@ -429,6 +447,10 @@ void main() {
         );
         expect(
           find.byKey(const Key('settings_audio_quality_tile')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('settings_video_quality_tile')),
           findsNothing,
         );
         expect(

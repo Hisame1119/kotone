@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
@@ -95,5 +96,125 @@ void main() {
         isNull,
       );
     });
+  });
+
+  group('resolveEffectiveVideoMaxHeight and pickVideoTrackForMaxHeight', () {
+    VideoTrack track(int? height, int? bitrate) => VideoTrack(
+      id: '$height-$bitrate',
+      isSelected: false,
+      height: height,
+      bitrate: bitrate,
+    );
+
+    test('iOS combines preferred cap with reduced quality cap', () {
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: null,
+          reducedQuality: false,
+          platform: TargetPlatform.iOS,
+        ),
+        isNull,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: null,
+          reducedQuality: true,
+          platform: TargetPlatform.iOS,
+        ),
+        360,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: 720,
+          reducedQuality: true,
+          platform: TargetPlatform.iOS,
+        ),
+        360,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: 720,
+          reducedQuality: false,
+          platform: TargetPlatform.iOS,
+        ),
+        720,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: 240,
+          reducedQuality: true,
+          platform: TargetPlatform.iOS,
+        ),
+        240,
+      );
+    });
+
+    test('Android ignores reduced quality and honors preferred cap', () {
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: null,
+          reducedQuality: true,
+          platform: TargetPlatform.android,
+        ),
+        isNull,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: 720,
+          reducedQuality: true,
+          platform: TargetPlatform.android,
+        ),
+        720,
+      );
+      expect(
+        resolveEffectiveVideoMaxHeight(
+          preferredMaxHeight: 1080,
+          reducedQuality: false,
+          platform: TargetPlatform.windows,
+        ),
+        isNull,
+      );
+    });
+
+    test(
+      'pickVideoTrackForMaxHeight handles null bitrate and lowest fallback',
+      () {
+        final tracks = [
+          track(480, null),
+          track(720, 2000000),
+          track(1080, 4500000),
+        ];
+        // Android allows null bitrate and falls back to 480p when cap is 360p.
+        expect(
+          pickVideoTrackForMaxHeight(
+            tracks,
+            maxHeight: 360,
+            requireBitrate: false,
+            fallbackToLowest: true,
+          )?.height,
+          480,
+        );
+        // iOS requires bitrate, so falls back to 720p (lowest with bitrate).
+        expect(
+          pickVideoTrackForMaxHeight(
+            tracks,
+            maxHeight: 360,
+            requireBitrate: true,
+            fallbackToLowest: true,
+          )?.height,
+          720,
+        );
+        // Without fallbackToLowest, returns null when nothing is <= cap.
+        expect(
+          pickVideoTrackForMaxHeight(
+            tracks,
+            maxHeight: 360,
+            requireBitrate: true,
+            fallbackToLowest: false,
+          ),
+          isNull,
+        );
+      },
+    );
   });
 }

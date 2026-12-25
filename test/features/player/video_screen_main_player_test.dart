@@ -30,6 +30,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/providers/video_surf
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/fullscreen_video_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
@@ -1254,4 +1255,91 @@ void main() {
     expect(persistentController.callCount, 3);
     expect(persistentController.lastAppliedVisible, isTrue);
   });
+
+  testWidgets(
+    'A4 (#210): player more menu shows video quality in video mode, updates provider/backend, hides in song mode, and keeps video frame clean',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const track = YtmTrack(
+        videoId: 'song_quality_1',
+        title: 'Quality Track',
+        artist: 'Artist Q',
+        durationSeconds: 180,
+        itemType: YtmItemType.song,
+        musicVideoType: YtmMusicVideoType.atv,
+      );
+      final h = await _pumpPlayer(
+        tester,
+        size: const Size(390, 844),
+        queue: const [track],
+      );
+
+      // In song mode, the video quality menu item is hidden.
+      expect(
+        h.container.read(playerControllerProvider).activeMediaMode,
+        PlayerMediaMode.song,
+      );
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+      expect(find.byKey(const Key('player_more_video_quality')), findsNothing);
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 12);
+
+      // Switch to video mode without blocking the fake-async clock on handoff polling.
+      unawaited(
+        h.container
+            .read(playerControllerProvider.notifier)
+            .setMediaMode(PlayerMediaMode.video),
+      );
+      await _pumpFrames(tester, count: 40);
+      expect(
+        h.container.read(playerControllerProvider).activeMediaMode,
+        PlayerMediaMode.video,
+      );
+
+      // 16:9 video frame keeps only the expand button (no video quality overlay).
+      expect(find.byKey(const Key('player_video_expand_btn')), findsOneWidget);
+      expect(find.byKey(const Key('player_more_video_quality')), findsNothing);
+
+      // Open more menu in video mode -> Video quality row is shown with "Auto".
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 12);
+      final qualityItem = find.byKey(const Key('player_more_video_quality'));
+      expect(qualityItem, findsOneWidget);
+      expect(find.text('Auto'), findsOneWidget);
+
+      // Tap Video quality -> opens unified option sheet with 4 choices.
+      await tester.tap(qualityItem);
+      await _pumpFrames(tester, count: 12);
+      expect(find.byKey(const Key('video_quality_sheet')), findsOneWidget);
+      expect(
+        find.byKey(const Key('video_quality_option_auto')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('video_quality_option_low')), findsOneWidget);
+      expect(
+        find.byKey(const Key('video_quality_option_standard')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('video_quality_option_high')),
+        findsOneWidget,
+      );
+
+      // Select Low (360p) -> updates provider and notifies video backend.
+      await tester.tap(find.byKey(const Key('video_quality_option_low')));
+      await _pumpFrames(tester, count: 12);
+      expect(h.container.read(videoQualityProvider), VideoQuality.low);
+      expect(h.video.preferredMaxHeight, 360);
+
+      // Re-opening more menu reflects the updated label.
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(find.text('Low (360p)'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
