@@ -157,6 +157,27 @@ extension AppMessageL10n on AppLocalizations {
       AppMessageKind.appIconChangeFailed => settingsAppIconChangeFailed,
       AppMessageKind.appIconChangeFailedDetail =>
         settingsAppIconChangeFailedDetail(message.detail ?? ''),
+      AppMessageKind.tvLoginInvalidAddress => msgTvLoginInvalidAddress,
+      AppMessageKind.tvLoginInvalidPin => msgTvLoginInvalidPin,
+      AppMessageKind.tvLoginWrongPin => msgTvLoginWrongPin,
+      AppMessageKind.tvLoginTooManyAttempts => msgTvLoginTooManyAttempts,
+      AppMessageKind.tvLoginSessionExpired => msgTvLoginSessionExpired,
+      AppMessageKind.tvLoginVerificationFailed => msgTvLoginVerificationFailed,
+      AppMessageKind.tvLoginNetworkFailed => msgTvLoginNetworkFailed,
+      AppMessageKind.tvLoginNotSignedIn => msgTvLoginNotSignedIn,
+      AppMessageKind.tvLoginInvalidCredentials => msgTvLoginInvalidCredentials,
+      AppMessageKind.tvLoginServerStartFailed => msgTvLoginServerStartFailed,
+      AppMessageKind.tvUpdateMetadataUnavailable =>
+        msgTvUpdateMetadataUnavailable,
+      AppMessageKind.tvUpdateNoNewerVersion => msgTvUpdateNoNewerVersion,
+      AppMessageKind.tvUpdatePermissionRequired =>
+        msgTvUpdatePermissionRequired,
+      AppMessageKind.tvUpdateStorageUnavailable =>
+        msgTvUpdateStorageUnavailable,
+      AppMessageKind.tvUpdateDownloadFailed => msgTvUpdateDownloadFailed,
+      AppMessageKind.tvUpdateVerificationFailed =>
+        msgTvUpdateVerificationFailed,
+      AppMessageKind.tvUpdateInstallFailed => msgTvUpdateInstallFailed,
     };
   }
 }

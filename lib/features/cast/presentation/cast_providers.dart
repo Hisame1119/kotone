@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/platform/tv_platform.dart';
 import '../../ytm/domain/ytm_models.dart';
 import '../data/cast_audio_backend.dart';
 import '../data/cast_link.dart';
 import '../domain/cast_models.dart';
 
-/// Overridden in tests.
-final tvCastEnabledProvider = Provider<bool>((ref) => tvCastEnabled);
+/// Overridden in tests. Disabled in TV mode so the TV app never initializes
+/// Cast sender controls.
+final tvCastEnabledProvider = Provider<bool>(
+  (ref) => tvCastEnabled && !ref.watch(isTvModeProvider),
+);
 
 final castLinkProvider = Provider<CastLink>((ref) {
   final link = createCastLink();

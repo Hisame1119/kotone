@@ -3075,5 +3075,325 @@
   "podcastFilterDownloaded": "ダウンロード済み",
   "@podcastFilterDownloaded": {
     "description": "絞り込みチップ。端末に保存したエピソード"
+  },
+  "tvNavNowPlaying": "再生中",
+  "@tvNavNowPlaying": {
+    "description": "TVサイドレールの再生中タブ名（名詞句）"
+  },
+  "tvAccountSignedOut": "未ログイン",
+  "@tvAccountSignedOut": {
+    "description": "TV設定・サイドレールで未ログイン状態を示す短いラベル"
+  },
+  "tvStationsSubtitle": "{count} 件のステーション",
+  "@tvStationsSubtitle": {
+    "description": "TVステーション一覧の件数サブタイトル",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "8"
+      }
+    }
+  },
+  "tvStationsEmpty": "ステーションが見つかりませんでした。",
+  "@tvStationsEmpty": {
+    "description": "TVステーション一覧が空のときの案内文"
+  },
+  "tvHomeEmpty": "表示できるホーム項目がありません。",
+  "@tvHomeEmpty": {
+    "description": "TVホーム画面に棚が無いときの案内文"
+  },
+  "tvHomeLoadFailed": "読み込みに失敗しました。",
+  "@tvHomeLoadFailed": {
+    "description": "TVホーム・コレクションの読み込み失敗文言"
+  },
+  "tvStationPrevious": "前のステーション",
+  "@tvStationPrevious": {
+    "description": "TVステーション再生画面の前のステーションボタン（縦スワイプ代替）"
+  },
+  "tvStationNext": "次のステーション",
+  "@tvStationNext": {
+    "description": "TVステーション再生画面の次のステーションボタン（縦スワイプ代替）"
+  },
+  "tvBackToStations": "ステーション一覧",
+  "@tvBackToStations": {
+    "description": "TVステーション再生画面から一覧へ戻るボタン"
+  },
+  "tvSeekBack10s": "10秒戻る",
+  "@tvSeekBack10s": {
+    "description": "TV再生画面の10秒戻すボタンの読み上げラベル"
+  },
+  "tvSeekForward10s": "10秒進む",
+  "@tvSeekForward10s": {
+    "description": "TV再生画面の10秒送るボタンの読み上げラベル"
+  },
+  "tvLyricsFullscreen": "歌詞を全画面",
+  "@tvLyricsFullscreen": {
+    "description": "TV再生画面で歌詞を全画面表示にするボタン"
+  },
+  "tvLyricsAttributionFrom": "{provider} より提供",
+  "@tvLyricsAttributionFrom": {
+    "description": "TV歌詞画面の常時帰属バーの提供元表記（Unison Community License 遵守）",
+    "placeholders": {
+      "provider": {
+        "type": "String",
+        "example": "Unison"
+      }
+    }
+  },
+  "tvLyricsAttributionSyncedBy": "同期: {submitter}",
+  "@tvLyricsAttributionSyncedBy": {
+    "description": "TV歌詞画面の常時帰属バーの投稿者表記",
+    "placeholders": {
+      "submitter": {
+        "type": "String",
+        "example": "alice"
+      }
+    }
+  },
+  "tvSettingsLyricsSize": "歌詞の文字サイズ",
+  "@tvSettingsLyricsSize": {
+    "description": "TV設定の歌詞文字サイズ項目"
+  },
+  "tvSettingsGlobalOffset": "全体オフセット",
+  "@tvSettingsGlobalOffset": {
+    "description": "TV設定の全体オフセット項目"
+  },
+  "tvSettingsCheckUpdate": "アップデートを確認",
+  "@tvSettingsCheckUpdate": {
+    "description": "TV設定のアップデート確認項目"
+  },
+  "tvStateOn": "オン",
+  "@tvStateOn": {
+    "description": "TV設定のオン状態表示"
+  },
+  "tvStateOff": "オフ",
+  "@tvStateOff": {
+    "description": "TV設定のオフ状態表示"
+  },
+  "tvExitDialogTitle": "Kotone を終了しますか？",
+  "@tvExitDialogTitle": {
+    "description": "TVアプリ終了確認ダイアログのタイトル"
+  },
+  "tvExitDialogMessage": "テレビアプリを終了してホーム画面に戻ります。",
+  "@tvExitDialogMessage": {
+    "description": "TVアプリ終了確認ダイアログの本文"
+  },
+  "tvExitConfirm": "終了する",
+  "@tvExitConfirm": {
+    "description": "TVアプリ終了確認ダイアログの終了ボタン"
+  },
+  "tvLoginTitle": "スマホでログイン",
+  "@tvLoginTitle": {
+    "description": "TV側のスマホ連携ログイン画面タイトル"
+  },
+  "tvLoginInstructions": "同じ Wi-Fi に接続したスマホ版 Kotone で QR コードを読み取るか、アカウント設定の「テレビにログイン」から下の 6 桁コードを入力してください。",
+  "@tvLoginInstructions": {
+    "description": "TV側ペアリング画面の手順説明（同一Wi-Fi・QRまたは確認コード）"
+  },
+  "tvLoginScanQrHint": "スマホのカメラで読み取り",
+  "@tvLoginScanQrHint": {
+    "description": "TV側QRコード下の案内文"
+  },
+  "tvLoginCodeLabel": "6 桁の確認コード",
+  "@tvLoginCodeLabel": {
+    "description": "6桁確認コードのラベル"
+  },
+  "tvLoginExpiresIn": "有効期限まで {time}",
+  "@tvLoginExpiresIn": {
+    "description": "確認コードの残り有効時間",
+    "placeholders": {
+      "time": {
+        "type": "String",
+        "example": "4:59"
+      }
+    }
+  },
+  "tvLoginManualAddressLabel": "手動入力用アドレス: {address}",
+  "@tvLoginManualAddressLabel": {
+    "description": "TVペアリング画面で手動入力用に表示するローカル接続先案内",
+    "placeholders": {
+      "address": {
+        "type": "String",
+        "example": "192.168.1.10:45762"
+      }
+    }
+  },
+  "tvLoginRegenerateCode": "コードを再生成",
+  "@tvLoginRegenerateCode": {
+    "description": "確認コードを再生成するボタン"
+  },
+  "tvLoginAccountEntryTitle": "テレビにログイン",
+  "@tvLoginAccountEntryTitle": {
+    "description": "スマホ側アカウント画面のTVログイン入口タイトル"
+  },
+  "tvLoginAccountEntrySubtitle": "同じ Wi-Fi 上の Google TV へ認証を引き継ぐ",
+  "@tvLoginAccountEntrySubtitle": {
+    "description": "スマホ側アカウント画面のTVログイン入口サブタイトル"
+  },
+  "tvLoginSenderTitle": "テレビにログイン",
+  "@tvLoginSenderTitle": {
+    "description": "スマホ側TVログイン送信シートのタイトル"
+  },
+  "tvLoginSenderDescription": "同じ Wi-Fi に接続したテレビを選択し、テレビ画面に表示されている 6 桁の確認コードを入力してください。",
+  "@tvLoginSenderDescription": {
+    "description": "スマホ側TVログイン送信シートの説明文"
+  },
+  "tvLoginSenderNearbySection": "見つかったテレビ",
+  "@tvLoginSenderNearbySection": {
+    "description": "スマホ側TVログイン送信シートの同一Wi-Fi内のTV一覧見出し"
+  },
+  "tvLoginSenderAddressLabel": "テレビのアドレス（IP:ポート）",
+  "@tvLoginSenderAddressLabel": {
+    "description": "スマホ側TVログイン送信シートのTV接続先入力欄ラベル"
+  },
+  "tvLoginSenderSendButton": "テレビにログイン",
+  "@tvLoginSenderSendButton": {
+    "description": "スマホ側TVログイン送信シートの送信ボタン"
+  },
+  "tvLoginSenderSuccess": "テレビへのログインが完了しました。",
+  "@tvLoginSenderSuccess": {
+    "description": "スマホ側TVログイン送信完了メッセージ"
+  },
+  "tvUpdateDialogTitle": "アプリのアップデート",
+  "@tvUpdateDialogTitle": {
+    "description": "TVアプリ内アップデートダイアログのタイトル"
+  },
+  "tvUpdateReadyDescription": "検証済みの更新パッケージをダウンロードし、このテレビ上で直接インストールします。",
+  "@tvUpdateReadyDescription": {
+    "description": "TVアプリ内アップデート開始前の案内文"
+  },
+  "tvUpdateChecking": "確認中…",
+  "@tvUpdateChecking": {
+    "description": "TVアップデート確認中ラベル"
+  },
+  "tvUpdateDownloading": "ダウンロード中… {percent}%",
+  "@tvUpdateDownloading": {
+    "description": "TVアップデートAPKダウンロード進捗ラベル",
+    "placeholders": {
+      "percent": {
+        "type": "int",
+        "example": "42"
+      }
+    }
+  },
+  "tvUpdateVerifying": "ファイルの整合性を検証中…",
+  "@tvUpdateVerifying": {
+    "description": "TVアップデートAPK署名・整合性検証中ラベル"
+  },
+  "tvUpdateInstallerLaunched": "インストーラを起動しました。画面の案内に従って更新を完了してください。",
+  "@tvUpdateInstallerLaunched": {
+    "description": "TVアップデートでAndroidインストーラ起動完了時の案内"
+  },
+  "tvUpdatePermissionGuide": "このテレビでアプリを更新するには、「不明なアプリのインストール」を許可してください。設定を開いて許可した後、「再確認」を押してください。",
+  "@tvUpdatePermissionGuide": {
+    "description": "TVアップデートで不明なアプリのインストール許可を案内する文言"
+  },
+  "tvUpdateMetadataUnavailableGuide": "このリリースは自動検証に対応していないため、配布ページから更新してください。設定の「アップデート受け取り方」を「早め」にすると開発ビルドをテレビ上で直接更新できます。",
+  "@tvUpdateMetadataUnavailableGuide": {
+    "description": "TVアップデートで検証用メタデータが無いときの公式配布ページ案内"
+  },
+  "tvUpdateUpToDate": "最新バージョンを利用しています。",
+  "@tvUpdateUpToDate": {
+    "description": "最新バージョン利用中の通知"
+  },
+  "tvUpdateCancelled": "アップデートを中止しました。",
+  "@tvUpdateCancelled": {
+    "description": "TVアップデートをキャンセルした旨の通知"
+  },
+  "tvUpdateInstallNow": "今すぐアップデート",
+  "@tvUpdateInstallNow": {
+    "description": "TVアップデートを今すぐ開始するボタン"
+  },
+  "tvUpdateOpenSettings": "許可設定を開く",
+  "@tvUpdateOpenSettings": {
+    "description": "TVアップデート権限設定画面を開くボタン"
+  },
+  "tvUpdateRecheckPermission": "再確認",
+  "@tvUpdateRecheckPermission": {
+    "description": "TVアップデート権限を再確認するボタン"
+  },
+  "tvUpdateOpenDownloadPage": "配布ページを開く",
+  "@tvUpdateOpenDownloadPage": {
+    "description": "公式配布ページを開くボタン"
+  },
+  "privacyTvLoginTitle": "テレビ連携ログイン",
+  "@privacyTvLoginTitle": {
+    "description": "プライバシー説明の章見出し（TV連携ログイン）"
+  },
+  "privacyTvLoginBody": "テレビで文字入力せずにログインする機能では、同じ Wi-Fi 内のスマホとテレビの間だけでパスワード認証鍵交換（SPAKE2）と暗号化通信を行い、外部サーバーは経由しません。6 桁の確認コードと暗号鍵はセッション終了時に破棄されます。",
+  "@privacyTvLoginBody": {
+    "description": "プライバシー説明の本文（同一Wi-Fi内SPAKE2暗号化転送・外部サーバー非経由）"
+  },
+  "msgTvLoginInvalidAddress": "テレビのローカルアドレスを正しく入力してください。",
+  "@msgTvLoginInvalidAddress": {
+    "description": "AppMessage: TV接続先アドレス形式不正"
+  },
+  "msgTvLoginInvalidPin": "6 桁の数字コードを入力してください。",
+  "@msgTvLoginInvalidPin": {
+    "description": "AppMessage: 6桁確認コード形式不正"
+  },
+  "msgTvLoginWrongPin": "確認コードが一致しません。テレビ画面のコードを確認してください。",
+  "@msgTvLoginWrongPin": {
+    "description": "AppMessage: 確認コード不一致"
+  },
+  "msgTvLoginTooManyAttempts": "試行回数の上限に達しました。テレビ側でコードを再生成してください。",
+  "@msgTvLoginTooManyAttempts": {
+    "description": "AppMessage: 確認コード失敗回数上限超過"
+  },
+  "msgTvLoginSessionExpired": "確認コードの有効期限が切れました。コードを再生成してください。",
+  "@msgTvLoginSessionExpired": {
+    "description": "AppMessage: TVペアリング有効期限切れ"
+  },
+  "msgTvLoginVerificationFailed": "テレビとの安全な確認に失敗しました。コードを再生成してやり直してください。",
+  "@msgTvLoginVerificationFailed": {
+    "description": "AppMessage: TVとの暗号相互認証に失敗"
+  },
+  "msgTvLoginNetworkFailed": "テレビに接続できませんでした。同じ Wi-Fi に接続しているか確認してください。",
+  "@msgTvLoginNetworkFailed": {
+    "description": "AppMessage: TVとのローカル通信に失敗"
+  },
+  "msgTvLoginNotSignedIn": "先にスマホ版 Kotone で YouTube Music にログインしてください。",
+  "@msgTvLoginNotSignedIn": {
+    "description": "AppMessage: スマホ側が未ログインでTVへ送れない"
+  },
+  "msgTvLoginInvalidCredentials": "認証情報の検証に失敗しました。スマホ側でログインし直してください。",
+  "@msgTvLoginInvalidCredentials": {
+    "description": "AppMessage: 送信された認証情報が無効"
+  },
+  "msgTvLoginServerStartFailed": "テレビでのログイン待機を開始できませんでした。",
+  "@msgTvLoginServerStartFailed": {
+    "description": "AppMessage: TV側ペアリング待機を開始できない"
+  },
+  "msgTvUpdateMetadataUnavailable": "このバージョンはテレビ上での自動更新に対応していません。",
+  "@msgTvUpdateMetadataUnavailable": {
+    "description": "AppMessage: TV自己更新用メタデータなし"
+  },
+  "msgTvUpdateNoNewerVersion": "より新しいバージョンはありません。",
+  "@msgTvUpdateNoNewerVersion": {
+    "description": "AppMessage: より新しいバージョンは無い"
+  },
+  "msgTvUpdatePermissionRequired": "アプリのインストール許可が必要です。",
+  "@msgTvUpdatePermissionRequired": {
+    "description": "AppMessage: 不明なアプリのインストール許可が必要"
+  },
+  "msgTvUpdateStorageUnavailable": "更新ファイルの保存先を用意できませんでした。",
+  "@msgTvUpdateStorageUnavailable": {
+    "description": "AppMessage: 更新ファイル保存領域が使えない"
+  },
+  "msgTvUpdateDownloadFailed": "更新ファイルのダウンロードに失敗しました。",
+  "@msgTvUpdateDownloadFailed": {
+    "description": "AppMessage: 更新ファイルのダウンロード失敗"
+  },
+  "msgTvUpdateVerificationFailed": "更新ファイルの検証に失敗したため中止しました。",
+  "@msgTvUpdateVerificationFailed": {
+    "description": "AppMessage: 更新ファイルの整合性検証失敗"
+  },
+  "msgTvUpdateInstallFailed": "インストーラを起動できませんでした。",
+  "@msgTvUpdateInstallFailed": {
+    "description": "AppMessage: インストーラを起動できない"
+  },
+  "tvLoginSenderDescriptionManual": "同じ Wi-Fi に接続したテレビの QR コードを読み取るか、テレビ画面に表示されているアドレスと 6 桁の確認コードを入力してください。",
+  "@tvLoginSenderDescriptionManual": {
+    "description": "スマホ側TVログイン送信シートの説明文（自動探索非対応のiOS等向け・QRまたはアドレス手入力案内）"
   }
 }
