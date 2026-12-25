@@ -8,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 /// 複製した先頭が元の位置に来たら継ぎ目なく 0 へ戻る」の繰り返し。
 /// 末尾での停止は無く、先頭が右から再び入ってくる。収まる場合は静止表示し、
 /// 低電力モード（[lowPowerMode]）と OS のアニメーション無効設定では
-/// スクロールせず省略表示にする。読み上げ用には全文を一度だけ出す。
+/// スクロールせず省略表示にする。一時停止中（[paused]）と、不透明な画面に
+/// 覆われている間（`TickerMode` 無効）は先頭で止め、再開は先頭停止から
+/// やり直す。読み上げ用には全文を一度だけ出す。
 class AutoScrollText extends StatefulWidget {
   const AutoScrollText({
     super.key,
@@ -16,6 +18,7 @@ class AutoScrollText extends StatefulWidget {
     this.style,
     this.textAlign = TextAlign.start,
     this.lowPowerMode = false,
+    this.paused = false,
   });
 
   /// 先頭で止まる時間。
@@ -33,6 +36,9 @@ class AutoScrollText extends StatefulWidget {
 
   /// 省電力時はスクロールせず省略表示にする。
   final bool lowPowerMode;
+
+  /// 一時停止中はロールを止めて先頭で静止する（省略表示にはしない）。
+  final bool paused;
 
   @override
   State<AutoScrollText> createState() => _AutoScrollTextState();
@@ -57,6 +63,13 @@ class _AutoScrollTextState extends State<AutoScrollText>
   /// 前面でない間は止める（発熱対策）。
   bool _appResumed = true;
 
+  /// 画面が見えているか。不透明な画面に覆われると `TickerMode` が無効に
+  /// なるため、その間は止める（発熱対策）。
+  bool _tickerEnabled = true;
+
+  /// タイマーを動かしてよいか。
+  bool get _canScroll => _appResumed && _tickerEnabled && !widget.paused;
+
   @override
   void initState() {
     super.initState();
@@ -67,31 +80,49 @@ class _AutoScrollTextState extends State<AutoScrollText>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled == _tickerEnabled) return;
+    _tickerEnabled = enabled;
+    _syncScrollState();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final resumed = state == AppLifecycleState.resumed;
     if (resumed == _appResumed) return;
     _appResumed = resumed;
-    if (!resumed) {
-      _stopAll();
-    } else if (_configuredDistance > 0) {
-      _offsetNotifier.value = 0;
+    _syncScrollState();
+  }
+
+  /// 実行可否の変化を反映する。止まるときは先頭へ戻し、再開は先頭停止
+  /// からやり直す。距離が未設定なら build の configure 経由で始まる。
+  void _syncScrollState() {
+    _stopAll();
+    _offsetNotifier.value = 0;
+    if (_canScroll && _configuredDistance > 0) {
       _scheduleStartPause();
     }
   }
 
   void _scheduleStartPause() {
-    _pauseTimer?.cancel();
-    if (!_appResumed || _configuredDistance <= 0) return;
+    // 開始経路が複数あるため、既存タイマーを両方止めて冪等にする。
+    _stopAll();
+    if (!_canScroll || _configuredDistance <= 0) return;
     _pauseTimer = Timer(AutoScrollText.startPause, () {
       _pauseTimer = null;
-      if (!mounted || _configuredDistance <= 0) return;
+      if (!mounted || !_canScroll || _configuredDistance <= 0) return;
       _scrollTimer = Timer.periodic(_scrollInterval, (_) => _advance());
     });
   }
 
   void _advance() {
     final distance = _configuredDistance;
-    if (distance <= 0) return;
+    if (distance <= 0 || !_canScroll) {
+      _stopAll();
+      return;
+    }
     final step =
         AutoScrollText.scrollSpeed * _scrollInterval.inMilliseconds / 1000;
     final next = _offsetNotifier.value + step;
@@ -125,6 +156,9 @@ class _AutoScrollTextState extends State<AutoScrollText>
       _stopAll();
       _offsetNotifier.value = 0;
     }
+    if (oldWidget.paused != widget.paused) {
+      _syncScrollState();
+    }
   }
 
   @override
@@ -139,7 +173,7 @@ class _AutoScrollTextState extends State<AutoScrollText>
   bool _isConfiguredFor(double distance) =>
       (distance - _configuredDistance).abs() < 0.5 &&
       (distance <= 0 ||
-          !_appResumed ||
+          !_canScroll ||
           _pauseTimer != null ||
           _scrollTimer != null);
 

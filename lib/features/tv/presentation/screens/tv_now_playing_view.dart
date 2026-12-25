@@ -306,6 +306,7 @@ class _TvNowPlayingViewState extends ConsumerState<TvNowPlayingView>
                 text: track?.title ?? l10n.stationTitle,
                 textAlign: TextAlign.center,
                 lowPowerMode: lowPower,
+                paused: stationState.status == StationPlaybackStatus.paused,
                 style: TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w800,
@@ -494,6 +495,7 @@ class _TvNowPlayingViewState extends ConsumerState<TvNowPlayingView>
           AutoScrollText(
             text: track.title,
             lowPowerMode: lowPower,
+            paused: playerState.status == PlayerPlaybackStatus.paused,
             style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,

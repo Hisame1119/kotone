@@ -153,4 +153,123 @@ void main() {
     expect(find.bySemanticsLabel(_longText), findsOneWidget);
     handle.dispose();
   });
+
+  testWidgets('一時停止中は止まり、再開は先頭停止から始まる', (tester) async {
+    await tester.pumpWidget(
+      _app(const AutoScrollText(text: _longText, style: _style)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), lessThan(-30));
+
+    // 一時停止すると先頭へ戻って止まり、フレームが予約されなくなる。
+    await tester.pumpWidget(
+      _app(const AutoScrollText(text: _longText, style: _style, paused: true)),
+    );
+    await tester.pump();
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    // 再開しても先頭停止 1.2 秒の満了時点ではまだ進まず、その後流れる。
+    await tester.pumpWidget(
+      _app(const AutoScrollText(text: _longText, style: _style)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    await tester.pump(const Duration(milliseconds: 1033));
+    // 速度が倍になっていない（約 40px/秒）。
+    expect(_offsetX(tester), closeTo(-40, 3));
+  });
+
+  testWidgets('TickerMode 無効の間は止まり、有効に戻ると先頭から再開する', (tester) async {
+    Widget app(bool enabled) => _app(
+      TickerMode(
+        enabled: enabled,
+        child: const AutoScrollText(text: _longText, style: _style),
+      ),
+    );
+    await tester.pumpWidget(app(true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), lessThan(-30));
+
+    await tester.pumpWidget(app(false));
+    await tester.pump();
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.pumpWidget(app(true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(_offsetX(tester), closeTo(0, 0.5));
+    await tester.pump(const Duration(milliseconds: 1033));
+    expect(_offsetX(tester), closeTo(-40, 3));
+  });
+
+  testWidgets('不透明な画面に覆われている間は止まり、戻ると再開する', (tester) async {
+    await tester.pumpWidget(
+      _app(const AutoScrollText(text: _longText, style: _style)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), lessThan(-30));
+
+    final navigator = Navigator.of(tester.element(find.byType(AutoScrollText)));
+    navigator.push(
+      MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('cover')),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    double coveredOffsetX() {
+      final transform = tester.widget<Transform>(
+        find.descendant(
+          of: find.byType(AutoScrollText, skipOffstage: false),
+          matching: find.byType(Transform, skipOffstage: false),
+        ),
+      );
+      return transform.transform.getTranslation().x;
+    }
+
+    expect(coveredOffsetX(), closeTo(0, 0.5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 3));
+    expect(coveredOffsetX(), closeTo(0, 0.5));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    navigator.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), lessThan(-30));
+    expect(_offsetX(tester), greaterThan(-60));
+  });
+
+  testWidgets('一時停止と低電力モードを同時に解除しても再開する', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        const AutoScrollText(
+          text: _longText,
+          style: _style,
+          lowPowerMode: true,
+          paused: true,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpWidget(
+      _app(const AutoScrollText(text: _longText, style: _style)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 2200));
+    expect(_offsetX(tester), closeTo(-40, 3));
+  });
 }
