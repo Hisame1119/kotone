@@ -4038,6 +4038,143 @@ void main() {
         expect(state().standaloneTrackIds, contains('smart_fail'));
       });
 
+      group('retry wake-up timing', () {
+        const microsecond = Duration(microseconds: 1);
+
+        void useClock(DateTime Function() clock) {
+          final prev = downloadRetryClock;
+          downloadRetryClock = clock;
+          addTearDown(() => downloadRetryClock = prev);
+        }
+
+        void useRetryDelay(Duration delay) =>
+            useShortDeadlines(retryDelays: [delay, delay, delay]);
+
+        ({
+          DownloadController dl,
+          DownloadsState Function() state,
+          _FakeDownloadYtmClient api,
+          _GatedFetcher fetcher,
+        })
+        setUpFailing(List<String> ids) {
+          final api = _FakeDownloadYtmClient()..nullResolveIds.addAll(ids);
+          final fetcher = _GatedFetcher()..cancelAware = true;
+          final container = _lyricsQueueContainer(
+            store: InMemoryOfflineMediaStore(),
+            lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+            fetcher: fetcher.call,
+            api: api,
+          );
+          addTearDown(container.dispose);
+          return (
+            dl: container.read(downloadControllerProvider.notifier),
+            state: () => container.read(downloadControllerProvider),
+            api: api,
+            fetcher: fetcher,
+          );
+        }
+
+        int calls(_FakeDownloadYtmClient api, String id) =>
+            api.resolveOrder.where((e) => e == id).length;
+
+        test('B8: a retry that becomes due while the queue is being pumped '
+            'still starts', () async {
+          useRetryDelay(const Duration(milliseconds: 20));
+          final base = DateTime.now();
+          useClock(() => base);
+          final t = setUpFailing(['smart_gap']);
+          await t.dl.downloadTracks([
+            tr('smart_gap'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => t.state().activeTasks['smart_gap']?.isRetryWaiting ?? false,
+            label: 'retry waiting',
+          );
+
+          // The next wake-up reads the clock just before the retry time;
+          // every later reading is just after it.
+          final retryAt = t.state().activeTasks['smart_gap']!.retryAt!;
+          var reads = 0;
+          downloadRetryClock = () => reads++ == 0
+              ? retryAt.subtract(microsecond)
+              : retryAt.add(microsecond);
+
+          await _waitFor(
+            () => calls(t.api, 'smart_gap') >= 2,
+            label: 'due retry started',
+          );
+        });
+
+        test('B8: cancelling another track does not drop a wake-up that is '
+            'already due', () async {
+          useRetryDelay(const Duration(milliseconds: 300));
+          final base = DateTime.now();
+          useClock(() => base);
+          final t = setUpFailing(['smart_due', 'smart_other']);
+          await t.dl.downloadTracks([
+            tr('smart_due'),
+            tr('smart_other'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => [
+              'smart_due',
+              'smart_other',
+            ].every((id) => t.state().activeTasks[id]?.isRetryWaiting ?? false),
+            label: 'both retry waiting',
+          );
+
+          // The retry time has passed but its timer has not fired yet.
+          downloadRetryClock = () => base.add(const Duration(seconds: 1));
+          t.dl.cancelDownload('smart_other');
+
+          await _waitFor(
+            () => calls(t.api, 'smart_due') >= 2,
+            label: 'due retry started after cancel',
+          );
+          expect(calls(t.api, 'smart_other'), 1);
+        });
+
+        test('B8: a due retry does not spin while the slot is busy and starts '
+            'when it frees up', () async {
+          useRetryDelay(const Duration(milliseconds: 50));
+          final base = DateTime.now();
+          var now = base;
+          var reads = 0;
+          useClock(() {
+            reads++;
+            return now;
+          });
+          final t = setUpFailing(['smart_wait']);
+          await t.dl.downloadTracks([
+            tr('smart_wait'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => t.state().activeTasks['smart_wait']?.isRetryWaiting ?? false,
+            label: 'retry waiting',
+          );
+          final gate = t.fetcher.gateNext('manual_busy');
+          await t.dl.downloadTracks([tr('manual_busy')]);
+          await _waitFor(
+            () => t.fetcher.started.contains('manual_busy'),
+            label: 'slot busy',
+          );
+
+          now = base.add(const Duration(seconds: 1));
+          // Let the pending timer fire once and settle.
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          final settled = reads;
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          expect(reads, settled, reason: 'no repeated wake-ups while busy');
+          expect(calls(t.api, 'smart_wait'), 1);
+
+          gate.complete();
+          await _waitFor(
+            () => calls(t.api, 'smart_wait') >= 2,
+            label: 'due retry started after the slot freed up',
+          );
+        });
+      });
+
       test('手動失敗は自動再試行しない', () async {
         useShortDeadlines(
           retryDelays: const [
