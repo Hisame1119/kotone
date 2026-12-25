@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -983,6 +984,19 @@ void main() {
         );
 
         // Single-tapping the video pauses and keeps the indicator visible.
+        final semanticsHandle = tester.ensureSemantics();
+        try {
+          final stageSemantics = tester.getSemantics(
+            find.byKey(const Key('station_video_tap_area')),
+          );
+          expect(stageSemantics.label, 'Pause');
+          expect(
+            stageSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+        } finally {
+          semanticsHandle.dispose();
+        }
         await tester.tapAt(const Offset(195, 360));
         await _pumpFrames(tester, count: 8);
         expect(
@@ -1077,7 +1091,21 @@ void main() {
           isTrue,
         );
 
-        // Tapping the expanded 16:9 video toggles pause/play.
+        // Tapping the expanded 16:9 video toggles pause/play (and exposes
+        // button semantics for screen readers).
+        final expandedSemanticsHandle = tester.ensureSemantics();
+        try {
+          final expandedSemantics = tester.getSemantics(
+            find.byKey(const Key('station_expanded_video_tap_area')),
+          );
+          expect(expandedSemantics.label, 'Pause');
+          expect(
+            expandedSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+        } finally {
+          expandedSemanticsHandle.dispose();
+        }
         await tester.tap(
           find.byKey(const Key('station_expanded_video_tap_area')),
         );

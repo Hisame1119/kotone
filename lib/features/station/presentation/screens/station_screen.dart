@@ -694,9 +694,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
                         fallback: _StationArtwork(url: current.artworkUrl),
                       ),
                       Positioned.fill(
-                        child: GestureDetector(
-                          key: const Key('station_expanded_video_tap_area'),
-                          behavior: HitTestBehavior.translucent,
+                        child: _StageTapTarget(
+                          tapKey: const Key('station_expanded_video_tap_area'),
+                          isPlaying: isPlaying,
+                          isLoading: isLoading,
                           onTap: _handleStageTap,
                         ),
                       ),
@@ -772,6 +773,45 @@ class _StationScreenState extends ConsumerState<StationScreen>
   }
 }
 
+/// Full-area stage tap target with TalkBack/VoiceOver button semantics for
+/// play/pause toggling.
+class _StageTapTarget extends StatelessWidget {
+  const _StageTapTarget({
+    required this.tapKey,
+    required this.isPlaying,
+    required this.isLoading,
+    required this.onTap,
+  });
+
+  final Key? tapKey;
+  final bool isPlaying;
+  final bool isLoading;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final gesture = GestureDetector(
+      key: tapKey,
+      behavior: HitTestBehavior.translucent,
+      onTap: onTap,
+    );
+    if (onTap == null) return gesture;
+    return Semantics(
+      container: true,
+      button: true,
+      label: isLoading
+          ? l10n.menuLoading
+          : isPlaying
+          ? l10n.commonPause
+          : l10n.commonPlay,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: gesture,
+    );
+  }
+}
+
 /// Transient centered translucent play/pause indicator modeled after
 /// YouTube's `immersive_live_player`.
 class _CenterPlaybackIndicator extends StatelessWidget {
@@ -787,21 +827,14 @@ class _CenterPlaybackIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     return ColoredBox(
       color: dimBackdrop
           ? Colors.black.withValues(alpha: 0.36)
           : Colors.black.withValues(alpha: 0.14),
       child: Center(
-        child: Semantics(
-          key: const Key('station_center_playback_indicator'),
-          label: isLoading
-              ? l10n.menuLoading
-              : isPlaying
-              ? l10n.commonPause
-              : l10n.commonPlay,
-          excludeSemantics: true,
+        child: ExcludeSemantics(
           child: Container(
+            key: const Key('station_center_playback_indicator'),
             width: 64,
             height: 64,
             decoration: BoxDecoration(
@@ -935,9 +968,10 @@ class _VerticalLiveStationPage extends StatelessWidget {
         // indicator while keeping vertical/horizontal paging untouched.
         if (overlayOpacity > 0.05)
           Positioned.fill(
-            child: GestureDetector(
-              key: isCurrent ? const Key('station_video_tap_area') : null,
-              behavior: HitTestBehavior.translucent,
+            child: _StageTapTarget(
+              tapKey: isCurrent ? const Key('station_video_tap_area') : null,
+              isPlaying: isPlaying,
+              isLoading: isLoading,
               onTap: isCurrent ? onTapStage : null,
             ),
           ),
@@ -1238,11 +1272,12 @@ class _WideStationPage extends ConsumerWidget {
                         children: [
                           _StationArtwork(url: track.artworkUrl),
                           Positioned.fill(
-                            child: GestureDetector(
-                              key: isCurrent
+                            child: _StageTapTarget(
+                              tapKey: isCurrent
                                   ? const Key('station_video_tap_area')
                                   : null,
-                              behavior: HitTestBehavior.translucent,
+                              isPlaying: isPlaying,
+                              isLoading: isLoading,
                               onTap: isCurrent ? onTapStage : null,
                             ),
                           ),
