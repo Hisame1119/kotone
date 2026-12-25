@@ -2979,9 +2979,9 @@
   "@settingsDiscordPresenceTitle": {
     "description": "Settings > Connections (Android): toggle label (noun/verb phrase) to show the currently playing song on Discord"
   },
-  "settingsDiscordPresenceFooter": "再生中の曲名・アーティスト・アルバム・ジャケット・再生位置を Discord のプロフィールに表示します。端末に Discord アプリがインストールされ、サインインしている必要があります。Discord アカウントの連携は不要です。",
+  "settingsDiscordPresenceFooter": "再生中の曲名・アーティスト・アルバム・ジャケット・再生位置を Discord のプロフィールに表示します。端末に Discord アプリがインストールされ、サインインしている必要があります。Discord アカウントの連携は不要です。表示されないときは、再生を一時停止し、Discord を完全に終了して開き直してから、再生を再開してください。",
   "@settingsDiscordPresenceFooter": {
-    "description": "Settings > Connections (Android): footer explaining that the Discord app must be installed and signed in, and no Discord account linking is required"
+    "description": "Settings > Connections (Android): footer explaining that the Discord app must be installed and signed in, no Discord account linking is required, and how to recover when the card does not appear (pause, fully close Discord, reopen it, resume)"
   },
   "privacyDiscordTitle": "Discord への再生中表示",
   "@privacyDiscordTitle": {

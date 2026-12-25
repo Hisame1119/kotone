@@ -771,7 +771,7 @@
   "stationLiveChatUnavailable": "La chat dal vivo non è disponibile per questo streaming",
   "stationLiveChatEmpty": "Nessun messaggio per ora",
   "settingsDiscordPresenceTitle": "Mostra in riproduzione su Discord",
-  "settingsDiscordPresenceFooter": "Mostra titolo, artista, album, copertina e avanzamento sul tuo profilo Discord. Richiede l’app Discord installata e connessa su questo dispositivo. Non è necessario collegare il tuo account Discord.",
+  "settingsDiscordPresenceFooter": "Mostra titolo, artista, album, copertina e avanzamento sul tuo profilo Discord. Richiede l’app Discord installata e connessa su questo dispositivo. Non è necessario collegare il tuo account Discord. Se non compare, metti in pausa la riproduzione, chiudi completamente Discord, riaprilo e riprendi la riproduzione.",
   "privacyDiscordTitle": "Presenza su Discord",
   "privacyDiscordBody": "Solo quando è attivata in Impostazioni > Connessioni: titolo del brano, artista, album, URL della copertina e avanzamento della riproduzione vengono condivisi con Discord tramite l’app Discord su questo dispositivo. La funzione è disattivata per impostazione predefinita e non invia nulla finché resta spenta. Non viene effettuato alcun collegamento dell’account Discord.",
   "privacyLinkDiscord": "Informativa sulla privacy di Discord",

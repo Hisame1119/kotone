@@ -771,7 +771,7 @@
   "stationLiveChatUnavailable": "Der Livechat ist für diesen Stream nicht verfügbar",
   "stationLiveChatEmpty": "Noch keine Nachrichten",
   "settingsDiscordPresenceTitle": "Wiedergabe auf Discord anzeigen",
-  "settingsDiscordPresenceFooter": "Zeigt Titel, Künstler, Album, Cover und Fortschritt des aktuellen Titels in deinem Discord-Profil an. Die Discord-App muss auf diesem Gerät installiert und angemeldet sein. Eine Verknüpfung deines Discord-Kontos ist nicht erforderlich.",
+  "settingsDiscordPresenceFooter": "Zeigt Titel, Künstler, Album, Cover und Fortschritt des aktuellen Titels in deinem Discord-Profil an. Die Discord-App muss auf diesem Gerät installiert und angemeldet sein. Eine Verknüpfung deines Discord-Kontos ist nicht erforderlich. Falls nichts angezeigt wird, pausiere die Wiedergabe, schließe Discord vollständig, öffne es erneut und setze die Wiedergabe fort.",
   "privacyDiscordTitle": "Discord-Aktivität",
   "privacyDiscordBody": "Nur wenn unter Einstellungen > Verbindungen aktiviert: Songtitel, Künstler, Album, Cover-URL und Wiedergabefortschritt werden über die Discord-App auf diesem Gerät mit Discord geteilt. Diese Funktion ist standardmäßig deaktiviert und sendet im ausgeschalteten Zustand nichts. Eine Kontoverknüpfung mit Discord findet nicht statt.",
   "privacyLinkDiscord": "Discord-Datenschutzrichtlinie",
