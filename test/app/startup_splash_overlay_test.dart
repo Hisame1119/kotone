@@ -841,10 +841,19 @@ void main() {
         expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
 
         // Account library now resolves empty, triggering refetch (call #2).
+        // Pump past the 240ms fade duration to prove splash stayed active (did not begin dismissing).
+        final container = ProviderScope.containerOf(
+          tester.element(find.byKey(const Key('startup_splash_overlay'))),
+        );
         libraryCompleter.complete(const []);
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
         expect(client.fetchLibraryPageCalls, 2);
+        expect(
+          container.read(startupSplashControllerProvider),
+          StartupSplashPhase.active,
+        );
         expect(find.byKey(const Key('startup_splash_overlay')), findsOneWidget);
 
         // Refetch completes -> now splash dismisses cleanly.
