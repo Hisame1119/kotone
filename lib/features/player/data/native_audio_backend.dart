@@ -72,6 +72,16 @@ String describeNativeAudioSourceForLog(
   return 'kind=${isLocalFile ? 'local' : 'http'} precise=$precise';
 }
 
+/// Whether the engine's reported length of [url] tells how much of the stream
+/// was loaded (see [audibleEndMs]): progressive HTTP on iOS only.
+@visibleForTesting
+bool reportsLoadedFragments(String url, {TargetPlatform? platform}) {
+  final uri = Uri.parse(url);
+  return (platform ?? defaultTargetPlatform) == TargetPlatform.iOS &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      !_isManifestUri(uri);
+}
+
 /// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
 ///
 /// Direct HTTP(S) MP4/AAC ストリームとダウンロード済みローカルファイルは、
@@ -183,6 +193,11 @@ class NativeAudioBackend implements AudioBackend {
 
   int _expectedDurationMs = 0;
   int _durationMs = 0;
+
+  /// See [AudioBackendState.rawDurationMs]. Stays 0 until a source that can be
+  /// judged has finished loading.
+  int _rawDurationMs = 0;
+  bool _tracksRawDuration = false;
   int _positionMs = 0;
   double _playbackSpeed = 1.0;
   int _loadGeneration = 0;
@@ -252,7 +267,11 @@ class NativeAudioBackend implements AudioBackend {
       };
       if (!_stateController.isClosed) {
         _stateController.add(
-          AudioBackendState(status: status, durationMs: _durationMs),
+          AudioBackendState(
+            status: status,
+            durationMs: _durationMs,
+            rawDurationMs: _rawDurationMs,
+          ),
         );
       }
       if (processing == ProcessingState.completed) {
@@ -279,6 +298,7 @@ class NativeAudioBackend implements AudioBackend {
         expectedMs: _expectedDurationMs,
         reportedMs: dur.inMilliseconds,
       );
+      if (_tracksRawDuration) _rawDurationMs = dur.inMilliseconds;
       final processing = handler.player.processingState;
       // 再生終了・停止中に曲の長さが通知し直されても、状態を「読み込み中」に
       // 書き換えない（終了後の自動再生の判定を狂わせないため）。
@@ -294,7 +314,11 @@ class NativeAudioBackend implements AudioBackend {
       };
       if (!_stateController.isClosed) {
         _stateController.add(
-          AudioBackendState(status: status, durationMs: _durationMs),
+          AudioBackendState(
+            status: status,
+            durationMs: _durationMs,
+            rawDurationMs: _rawDurationMs,
+          ),
         );
       }
     });
@@ -376,6 +400,16 @@ class NativeAudioBackend implements AudioBackend {
         _audioDuckingController.add(ducked);
       }
     });
+  }
+
+  void _resetRawDuration() {
+    _tracksRawDuration = false;
+    _rawDurationMs = 0;
+  }
+
+  void _trackRawDuration(String loadedUrl, int? reportedMs) {
+    _tracksRawDuration = reportsLoadedFragments(loadedUrl);
+    _rawDurationMs = _tracksRawDuration ? reportedMs ?? 0 : 0;
   }
 
   @override
@@ -480,6 +514,7 @@ class NativeAudioBackend implements AudioBackend {
 
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
+    _resetRawDuration();
     _positionMs = initialPositionMs;
     if (!_stateController.isClosed) {
       _stateController.add(
@@ -519,6 +554,7 @@ class NativeAudioBackend implements AudioBackend {
         expectedMs: _expectedDurationMs,
         reportedMs: reportedDurMs ?? 0,
       );
+      if (!isLive) _trackRawDuration(loadedUrl, reportedDurMs);
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
@@ -534,6 +570,7 @@ class NativeAudioBackend implements AudioBackend {
                 ? PlayerPlaybackStatus.playing
                 : PlayerPlaybackStatus.paused,
             durationMs: _durationMs,
+            rawDurationMs: _rawDurationMs,
           ),
         );
       }
@@ -565,6 +602,7 @@ class NativeAudioBackend implements AudioBackend {
   }) async {
     if (_disposed || generation != _loadGeneration) return;
     final resumeMs = _positionMs;
+    _resetRawDuration();
     try {
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -590,6 +628,7 @@ class NativeAudioBackend implements AudioBackend {
         expectedMs: _expectedDurationMs,
         reportedMs: reportedDurMs ?? 0,
       );
+      _trackRawDuration(fallbackUrl, reportedDurMs);
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
@@ -605,6 +644,7 @@ class NativeAudioBackend implements AudioBackend {
                 ? PlayerPlaybackStatus.playing
                 : PlayerPlaybackStatus.paused,
             durationMs: _durationMs,
+            rawDurationMs: _rawDurationMs,
           ),
         );
       }
@@ -694,6 +734,7 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackHeaders = const {};
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
+    _resetRawDuration();
     final handler = _handler;
     if (handler != null) {
       await handler.stop();
