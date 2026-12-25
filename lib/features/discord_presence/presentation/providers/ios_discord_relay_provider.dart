@@ -362,16 +362,35 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
     final e2eeKey = IosDiscordCrypto.base64UrlNoPadDecode(creds.e2eeKeyBase64);
     if (e2eeKey == null || e2eeKey.length != 32) return false;
 
+    const maxSafeSeq = 9007199254740991;
     final nextSeq = nowEpochMs > creds.lastSeq
         ? nowEpochMs
         : (creds.lastSeq + 1);
+    if (nextSeq <= 0 || nextSeq > maxSafeSeq) {
+      state = state.copyWith(
+        status: IosDiscordShareStatus.error,
+        pcConnected: false,
+      );
+      return false;
+    }
+
+    // Fail closed: durably persist `last_seq` BEFORE encrypting or transmitting
+    // so an app restart can never reuse a deterministic nonce under `e2ee_key`.
     final updatedCreds = creds.copyWith(lastSeq: nextSeq);
-    _credentials = updatedCreds;
     final store = ref.read(iosDiscordCredentialStoreProvider);
     try {
       await store.save(updatedCreds);
-    } catch (_) {}
+    } catch (_) {
+      if (ref.mounted && runEpoch == _epoch) {
+        state = state.copyWith(
+          status: IosDiscordShareStatus.error,
+          pcConnected: false,
+        );
+      }
+      return false;
+    }
     if (!ref.mounted || runEpoch != _epoch) return false;
+    _credentials = updatedCreds;
 
     final payload = IosDiscordPresencePayload.fromActivity(
       activity,

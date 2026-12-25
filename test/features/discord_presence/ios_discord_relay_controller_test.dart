@@ -214,6 +214,31 @@ IosDiscordPairingCredentials _sampleCreds() => IosDiscordPairingCredentials(
   ),
 );
 
+class _FailingSaveCredentialStore implements IosDiscordCredentialStore {
+  _FailingSaveCredentialStore(this._credentials);
+
+  IosDiscordPairingCredentials? _credentials;
+  bool failSave = false;
+  int saveAttempts = 0;
+
+  @override
+  Future<IosDiscordPairingCredentials?> load() async => _credentials;
+
+  @override
+  Future<void> save(IosDiscordPairingCredentials credentials) async {
+    saveAttempts++;
+    if (failSave) {
+      throw StateError('keychain write failed');
+    }
+    _credentials = credentials;
+  }
+
+  @override
+  Future<void> clear() async {
+    _credentials = null;
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -360,6 +385,84 @@ void main() {
       expect(relay.revokeCalls, 1);
     },
   );
+
+  test('fails closed without sending when last_seq persistence fails, preventing nonce reuse across restarts', () async {
+    final initial = _sampleCreds().copyWith(lastSeq: 1_766_700_000_010);
+    final store = _FailingSaveCredentialStore(initial)..failSave = true;
+    final relay = _FakeRelayClient();
+
+    final container1 = ProviderContainer(
+      overrides: [
+        iosDiscordAvailableProvider.overrideWithValue(true),
+        iosDiscordCredentialStoreProvider.overrideWithValue(store),
+        iosDiscordRelayClientProvider.overrideWithValue(relay),
+      ],
+    );
+    addTearDown(container1.dispose);
+
+    await container1.read(iosDiscordSettingProvider.notifier).setEnabled(true);
+    final ctrl1 = container1.read(iosDiscordRelayControllerProvider.notifier);
+    await ctrl1.ensureLoaded();
+
+    final activity = const IosDiscordPresencePayload(
+      active: true,
+      title: 'Track One',
+      artist: 'Artist',
+      positionMs: 1_000,
+      durationMs: 180_000,
+    ).letToActivity(nowEpochMs: 1_766_700_000_005);
+
+    // Save fails -> must NOT encrypt/publish and must surface error state.
+    final failedOk = await ctrl1.publishActivity(
+      activity,
+      nowEpochMs: 1_766_700_000_005,
+    );
+    expect(failedOk, isFalse);
+    expect(store.saveAttempts, 1);
+    expect(relay.published, isEmpty);
+    expect(
+      container1.read(iosDiscordRelayControllerProvider).status,
+      IosDiscordShareStatus.error,
+    );
+    expect((await store.load())!.lastSeq, 1_766_700_000_010);
+
+    // Once Keychain writes succeed, seq persists and a fresh container
+    // (simulating app restart with an older wall clock) strictly advances seq.
+    store.failSave = false;
+    final ok1 = await ctrl1.publishActivity(
+      activity,
+      nowEpochMs: 1_766_700_000_005,
+    );
+    expect(ok1, isTrue);
+    expect(relay.published, hasLength(1));
+    expect(relay.published.single.seq, 1_766_700_000_011);
+    expect((await store.load())!.lastSeq, 1_766_700_000_011);
+
+    final container2 = ProviderContainer(
+      overrides: [
+        iosDiscordAvailableProvider.overrideWithValue(true),
+        iosDiscordCredentialStoreProvider.overrideWithValue(store),
+        iosDiscordRelayClientProvider.overrideWithValue(relay),
+      ],
+    );
+    addTearDown(container2.dispose);
+
+    await container2.read(iosDiscordSettingProvider.notifier).setEnabled(true);
+    final ctrl2 = container2.read(iosDiscordRelayControllerProvider.notifier);
+    await ctrl2.ensureLoaded();
+
+    final ok2 = await ctrl2.publishActivity(
+      activity,
+      nowEpochMs: 1_766_700_000_005,
+    );
+    expect(ok2, isTrue);
+    expect(relay.published, hasLength(2));
+    expect(relay.published.last.seq, 1_766_700_000_012);
+    expect(
+      relay.published.last.nonce,
+      isNot(equals(relay.published.first.nonce)),
+    );
+  });
 
   testWidgets(
     'publishes encrypted presence, sends heartbeat, handles unknown duration, seek, pause/station/off clear, and offline/error status without throwing (A5/A7)',
