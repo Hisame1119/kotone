@@ -2200,6 +2200,9 @@ class DownloadController extends Notifier<DownloadsState> {
       _clearedDuringLoad = true;
       _deletedDuringLoad.clear();
       _cancelledDuringLoad.clear();
+      // Empty the queue first: cancelDownload pumps, and must not start another
+      // due retry that this loop is about to cancel.
+      _pendingQueue.clear();
       for (final id in state.activeTasks.keys.toList(growable: false)) {
         cancelDownload(id);
       }
@@ -2209,7 +2212,6 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       _lyricsQueue.clear();
       _heldLyrics.clear();
-      _pendingQueue.clear();
       _deferredCollectionImageIds.clear();
       _retryWakeTimer?.cancel();
       _retryWakeTimer = null;

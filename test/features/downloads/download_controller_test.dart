@@ -4134,6 +4134,34 @@ void main() {
           expect(calls(t.api, 'smart_other'), 1);
         });
 
+        test(
+          'B8: clearing everything does not start another due retry',
+          () async {
+            useRetryDelay(const Duration(milliseconds: 300));
+            final base = DateTime.now();
+            useClock(() => base);
+            final t = setUpFailing(['smart_a', 'smart_b', 'smart_c']);
+            await t.dl.downloadTracks([
+              tr('smart_a'),
+              tr('smart_b'),
+              tr('smart_c'),
+            ], priority: DownloadPriority.smart);
+            await _waitFor(
+              () => ['smart_a', 'smart_b', 'smart_c'].every(
+                (id) => t.state().activeTasks[id]?.isRetryWaiting ?? false,
+              ),
+              label: 'all retry waiting',
+            );
+
+            downloadRetryClock = () => base.add(const Duration(seconds: 1));
+            final before = t.api.resolveOrder.length;
+            await t.dl.clearAllDownloads();
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            expect(t.api.resolveOrder.length, before);
+            expect(t.state().activeTasks, isEmpty);
+          },
+        );
+
         test('B8: a due retry does not spin while the slot is busy and starts '
             'when it frees up', () async {
           useRetryDelay(const Duration(milliseconds: 50));
