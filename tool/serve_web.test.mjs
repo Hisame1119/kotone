@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import {
   ALLOWED_INNERTUBE_ENDPOINTS,
+  GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES,
+  clampUpstreamStreamRange,
   createWebServer,
   parseAllowedHttpsStreamUrl,
   parseAllowedLoopbackOrigin,
@@ -299,4 +301,72 @@ test('parseAllowedHttpsStreamUrl rejects non-HTTPS, credentials, and unknown hos
   assert.equal(parseAllowedHttpsStreamUrl('https://user:pass@rr1.googlevideo.com/a').forbidden, true);
   assert.equal(parseAllowedHttpsStreamUrl('https://evilgooglevideo.com/a').forbidden, true);
   assert.equal(parseAllowedHttpsStreamUrl('https://rr1.googlevideo.com/a').forbidden, false);
+});
+
+test('clampUpstreamStreamRange bounds open and oversized googlevideo /videoplayback ranges', () => {
+  const gvUrl = new URL(
+    'https://rr1---sn-test.googlevideo.com/videoplayback?clen=5505474&itag=140',
+  );
+  assert.equal(
+    clampUpstreamStreamRange('bytes=0-', gvUrl),
+    `bytes=0-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+  );
+  // Clamps to clen - 1 near end of stream.
+  assert.equal(
+    clampUpstreamStreamRange('bytes=5000000-', gvUrl),
+    'bytes=5000000-5505473',
+  );
+  // Clamps oversized closed ranges (e.g. >1 MiB full-file requests).
+  assert.equal(
+    clampUpstreamStreamRange('bytes=0-5505473', gvUrl),
+    `bytes=0-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+  );
+  // Preserves small probes (e.g. iOS Safari bytes=0-1).
+  assert.equal(clampUpstreamStreamRange('bytes=0-1', gvUrl), 'bytes=0-1');
+  // Preserves suffix ranges and out-of-bounds starts for upstream handling.
+  assert.equal(clampUpstreamStreamRange('bytes=-512', gvUrl), 'bytes=-512');
+  assert.equal(
+    clampUpstreamStreamRange('bytes=9999999-', gvUrl),
+    `bytes=9999999-${9999999 + GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+  );
+  // Does not clamp HLS segment routes or non-googlevideo media hosts.
+  assert.equal(
+    clampUpstreamStreamRange('bytes=0-', gvUrl, { isSegmentRoute: true }),
+    'bytes=0-',
+  );
+  assert.equal(
+    clampUpstreamStreamRange(
+      'bytes=0-',
+      new URL('https://i.ytimg.com/vi/abc/hqdefault.jpg'),
+    ),
+    'bytes=0-',
+  );
+});
+
+test('/api/stream-proxy clamps open-ended Range on googlevideo /videoplayback requests', async () => {
+  const seenRanges = [];
+  const mockFetch = async (url, init) => {
+    seenRanges.push(init.headers.Range);
+    return new Response('AUDIO', {
+      status: 206,
+      headers: {
+        'content-type': 'audio/mp4',
+        'accept-ranges': 'bytes',
+        'content-range': 'bytes 0-1048575/5505474',
+        'content-length': '5',
+      },
+    });
+  };
+
+  await withServer({ fetchImpl: mockFetch }, async (baseUrl) => {
+    const target =
+      'https://rr4---sn-test.googlevideo.com/videoplayback?clen=5505474&itag=140';
+    const res = await fetch(
+      `${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`,
+      { headers: { Range: 'bytes=0-' } },
+    );
+    assert.equal(res.status, 206);
+    assert.deepEqual(seenRanges, ['bytes=0-1048575']);
+    assert.equal(await res.text(), 'AUDIO');
+  });
 });
