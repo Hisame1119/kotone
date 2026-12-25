@@ -117,7 +117,7 @@ ship with the lyrics themselves need no sending.
   the song's start and end times), plus a button linking to the song on
   YouTube Music, to people who can see your Discord status. What is shown
   can be reduced there, including hiding the details entirely.
-- **iOS Presence Relay** (`presence.kotone.hisameria.com`, run on
+- **iOS Presence Relay** (`kotone-presence.hisameria.com`, run on
   Cloudflare, **off until you pair an iOS device**): only when you explicitly
   pair your iPhone/iPad in **Settings › Discord** does Kotone for PC connect
   to the relay to receive playback updates (song title, artist, album, cover

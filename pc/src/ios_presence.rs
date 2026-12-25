@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HeaderValue};
 use crate::discord::PhonePresence;
 
 /// Default production relay URL. `YTM_PRESENCE_RELAY` overrides it for local dev or self-hosting.
-pub const DEFAULT_RELAY: &str = "https://presence.kotone.hisameria.com";
+pub const DEFAULT_RELAY: &str = "https://kotone-presence.hisameria.com";
 
 /// Unambiguous 32-character pairing alphabet (matches `relay/` and mobile).
 pub const PAIRING_ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -1361,10 +1361,10 @@ mod tests {
 
     #[test]
     fn relay_url_validation_allows_https_and_loopback_http_only() {
-        assert!(is_allowed_relay_url("https://presence.kotone.hisameria.com"));
+        assert!(is_allowed_relay_url("https://kotone-presence.hisameria.com"));
         assert!(is_allowed_relay_url("http://127.0.0.1:8787"));
         assert!(is_allowed_relay_url("http://localhost:8787"));
-        assert!(!is_allowed_relay_url("http://presence.kotone.hisameria.com"));
+        assert!(!is_allowed_relay_url("http://kotone-presence.hisameria.com"));
         assert!(!is_allowed_relay_url("ftp://example.com"));
         assert!(!is_allowed_relay_url("not-a-url"));
     }
