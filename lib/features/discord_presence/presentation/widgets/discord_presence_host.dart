@@ -120,14 +120,15 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
   void _startIosLoad() {
     if (_iosLoadStarted) return;
     _iosLoadStarted = true;
+    final alreadyLoaded = ref.read(iosDiscordRelayControllerProvider).loaded;
+    if (alreadyLoaded) {
+      _reconcileIos(force: true);
+      return;
+    }
+    // `listenManual` on `loaded`/`paired` triggers `_reconcileIos(force: true)`
+    // once `ensureLoaded()` completes.
     unawaited(
-      ref.read(iosDiscordRelayControllerProvider.notifier).ensureLoaded().then((
-        _,
-      ) {
-        if (!_disposed && mounted) {
-          _reconcileIos(force: true);
-        }
-      }),
+      ref.read(iosDiscordRelayControllerProvider.notifier).ensureLoaded(),
     );
   }
 

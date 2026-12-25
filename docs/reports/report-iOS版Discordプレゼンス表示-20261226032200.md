@@ -42,17 +42,17 @@
 
 | # | 受け入れ条件 | 手段 | 結果 | 証跡 |
 | :--- | :--- | :--- | :--- | :--- |
-| A1 | iOS 共有トグル（既定オフ・永続化・バックアップ対応・オフ／未ペア時無通信） | 単体／ウィジェットテスト（`ios_discord_relay_controller_test.dart`, `settings_account_integration_test.dart`, `settings_backup_service_test.dart`） | PASS | `docs/verifications/verify-20261226033014.md` |
-| A2 | 双方向明示ペアリング（ディープリンク非自動送信）・同一 PC 再ペアリング原子的置換・双方失効・未ペア／失効拒否・共通暗号ベクター | Vitest（`relay/test/relay.test.ts` 7 件）、Cargo test（`pc/src/ios_presence.rs`）、Dart テスト（`ios_discord_crypto_test.dart`, `ios_discord_relay_controller_test.dart`, `ios_discord_pair_sheet_test.dart`） | PASS | PR #222・PR #226・`docs/verifications/verify-20261226033014.md` |
+| A1 | iOS 共有トグル（既定オフ・永続化・バックアップ対応・オフ／未ペア時無通信） | 単体／ウィジェットテスト（`ios_discord_relay_controller_test.dart`, `settings_account_integration_test.dart`, `settings_backup_service_test.dart`） | PASS | `docs/verifications/verify-20261226033906.md` |
+| A2 | 双方向明示ペアリング（ディープリンク非自動送信）・同一 PC 再ペアリング原子的置換・双方失効・未ペア／失効拒否・共通暗号ベクター | Vitest（`relay/test/relay.test.ts` 7 件）、Cargo test（`pc/src/ios_presence.rs`）、Dart テスト（`ios_discord_crypto_test.dart`, `ios_discord_relay_controller_test.dart`, `ios_discord_pair_sheet_test.dart`） | PASS | PR #222・PR #226・`docs/verifications/verify-20261226033906.md` |
 | A3 | 共有オン・ペア済み・PC 稼働（非再生）・iPhone 再生中（別回線含む）で Discord プロフィールに `"Listening to Kotone"` 等を表示 | 実機手動確認（iPhone＋PC Kotone＋デプロイ済みリレー＋別アカウント／別端末） | **未検証** | 実機確認残件（下記 §4） |
 | A4 | PC 再生優先・一時停止維持設定・PC 側 Discord オフ時の非表示 | Rust 単体テスト（`pc/src/discord.rs` `resolve_effective_card` 全組み合わせ）＋実機手動確認 | 自動 PASS / 実機 **未検証** | PR #226（`cargo test --locked` 1,581 件 PASS）／実機確認残件 |
-| A5 | iPhone 一時停止／再開／シーク／曲変更／尺不明曲／ステーション除外・有界クリア（90 秒／曲終端+15 秒）・PC 終了／再起動時の非復活 | Vitest・Cargo test・Dart テスト（`ios_discord_relay_controller_test.dart`）＋実機手動確認（長時間バックグラウンド再生・機内モード・強制終了含む） | 自動 PASS / 実機 **未検証** | PR #222・PR #226・`docs/verifications/verify-20261226033014.md`／実機確認残件 |
+| A5 | iPhone 一時停止／再開／シーク／曲変更／尺不明曲／ステーション除外・有界クリア（90 秒／曲終端+15 秒）・PC 終了／再起動時の非復活 | Vitest・Cargo test・Dart テスト（`ios_discord_relay_controller_test.dart`）＋実機手動確認（長時間バックグラウンド再生・機内モード・強制終了含む） | 自動 PASS / 実機 **未検証** | PR #222・PR #226・`docs/verifications/verify-20261226033906.md`／実機確認残件 |
 | A6 | PC 既定表示名 `"Kotone"`・カスタム表示名の PC／iPhone 双方適用 | Rust 単体テスト（`pc/src/discord.rs`）＋PC 実機目視確認 | 自動 PASS / 実機 **未検証** | PR #226／実機確認残件 |
-| A7 | 共有失敗（PC オフライン・リレー不通・失効）が再生を中断せず設定画面に状態表示 | Dart テスト（`ios_discord_relay_controller_test.dart`, `settings_account_integration_test.dart`） | PASS | `docs/verifications/verify-20261226033014.md` |
-| A8 | アプリ内プライバシー説明（18 ロケール）・`README.md`・`README.ja.md`・`pc/PRIVACY.md` の記載 | `privacy_settings_widget_test.dart`・`test/l10n/` 一式（`arb_consistency_test.dart`, `hardcoded_japanese_test.dart`, `locale_final_acceptance_test.dart`, `rtl_layout_test.dart`） | PASS | `docs/verifications/verify-20261226033014.md` |
-| A9 | 既存・新規テスト全通過 | PR 1: `npm test` (7/7)・`typecheck`、PR 2: `cargo test --locked` (1,581 passed)、PR 3: `ai-verify.ps1`（format・analyze・`flutter test` 全件） | PASS | PR #222・PR #226・`docs/verifications/verify-20261226033014.md` |
-| R1 | 狭幅 360pt・RTL（ar）・文字倍率 1.3・横画面（915×412）・タップ領域 44pt 以上 | `ios_discord_pair_sheet_test.dart`, `settings_account_integration_test.dart`, `test/l10n/` レイアウト一式 | PASS | `docs/verifications/verify-20261226033014.md` |
-| R2 | Android 直接 Discord Presence（#176）・動画・ステーション・TV キャスト非回帰 | `discord_presence_host_test.dart` および `flutter test` 全件 | PASS | `docs/verifications/verify-20261226033014.md` |
+| A7 | 共有失敗（PC オフライン・リレー不通・失効）が再生を中断せず設定画面に状態表示 | Dart テスト（`ios_discord_relay_controller_test.dart`, `settings_account_integration_test.dart`） | PASS | `docs/verifications/verify-20261226033906.md` |
+| A8 | アプリ内プライバシー説明（18 ロケール）・`README.md`・`README.ja.md`・`pc/PRIVACY.md` の記載 | `privacy_settings_widget_test.dart`・`test/l10n/` 一式（`arb_consistency_test.dart`, `hardcoded_japanese_test.dart`, `locale_final_acceptance_test.dart`, `rtl_layout_test.dart`） | PASS | `docs/verifications/verify-20261226033906.md` |
+| A9 | 既存・新規テスト全通過 | PR 1: `npm test` (7/7)・`typecheck`、PR 2: `cargo test --locked` (1,581 passed)、PR 3: `ai-verify.ps1`（format・analyze・`flutter test` 全件） | PASS | PR #222・PR #226・`docs/verifications/verify-20261226033906.md` |
+| R1 | 狭幅 360pt・RTL（ar）・文字倍率 1.3・横画面（915×412）・タップ領域 44pt 以上 | `ios_discord_pair_sheet_test.dart`, `settings_account_integration_test.dart`, `test/l10n/` レイアウト一式 | PASS | `docs/verifications/verify-20261226033906.md` |
+| R2 | Android 直接 Discord Presence（#176）・動画・ステーション・TV キャスト非回帰 | `discord_presence_host_test.dart` および `flutter test` 全件 | PASS | `docs/verifications/verify-20261226033906.md` |
 
 ---
 

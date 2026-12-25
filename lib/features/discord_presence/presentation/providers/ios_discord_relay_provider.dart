@@ -132,19 +132,36 @@ class IosDiscordRelayState {
 class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
   IosDiscordPairingCredentials? _credentials;
   Future<void> _serial = Future<void>.value();
+  Future<void> _storeSerial = Future<void>.value();
+  Future<void>? _loadFuture;
   bool _hasPublishedSinceClear = false;
   int _epoch = 0;
 
+  Future<T> _runStoreOp<T>(Future<T> Function() op) {
+    final completer = Completer<T>();
+    _storeSerial = _storeSerial.then((_) async {
+      try {
+        final result = await op();
+        if (!completer.isCompleted) completer.complete(result);
+      } catch (e, st) {
+        if (!completer.isCompleted) completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   @override
   IosDiscordRelayState build() {
-    unawaited(_loadCredentials());
+    _loadFuture = _loadCredentials();
+    unawaited(_loadFuture);
     return const IosDiscordRelayState();
   }
 
   Future<void> _loadCredentials() async {
+    final loadEpoch = _epoch;
     final store = ref.read(iosDiscordCredentialStoreProvider);
-    final loaded = await store.load();
-    if (!ref.mounted) return;
+    final loaded = await _runStoreOp(() => store.load());
+    if (!ref.mounted || loadEpoch != _epoch) return;
     _credentials = loaded;
     final enabled = ref.read(iosDiscordSettingProvider);
     state = IosDiscordRelayState(
@@ -161,7 +178,7 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
   /// Ensures initial credentials load has settled (useful in tests & host boot).
   Future<void> ensureLoaded() async {
     if (state.loaded) return;
-    await _loadCredentials();
+    await (_loadFuture ??= _loadCredentials());
   }
 
   Future<AppMessage?> pairWithCode(
@@ -233,45 +250,52 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
       return const AppMessage(AppMessageKind.discordPairFailed);
     }
 
+    // Exchange already committed the new pair on the relay, so bump `_epoch`
+    // immediately to cancel any in-flight publish for the superseded pair.
+    final pairEpoch = ++_epoch;
     final store = ref.read(iosDiscordCredentialStoreProvider);
     try {
-      await store.save(creds);
+      await _runStoreOp(() async {
+        if (!ref.mounted || pairEpoch != _epoch) return;
+        await store.save(creds);
+        if (!ref.mounted || pairEpoch != _epoch) return;
+        _credentials = creds;
+        _hasPublishedSinceClear = false;
+        final enabled = ref.read(iosDiscordSettingProvider);
+        state = IosDiscordRelayState(
+          loaded: true,
+          paired: true,
+          status: enabled
+              ? IosDiscordShareStatus.idle
+              : IosDiscordShareStatus.disabled,
+        );
+      });
     } catch (_) {
       return const AppMessage(AppMessageKind.discordPairFailed);
     }
-    if (!ref.mounted) return null;
-
-    _epoch++;
-    _credentials = creds;
-    _hasPublishedSinceClear = false;
-    final enabled = ref.read(iosDiscordSettingProvider);
-    state = IosDiscordRelayState(
-      loaded: true,
-      paired: true,
-      status: enabled
-          ? IosDiscordShareStatus.idle
-          : IosDiscordShareStatus.disabled,
-    );
     return null;
   }
 
   /// Unpairs locally immediately and revokes on the relay best-effort.
   Future<void> unpair() async {
-    _epoch++;
+    final clearEpoch = ++_epoch;
     final prev = _credentials;
     _credentials = null;
     _hasPublishedSinceClear = false;
-
-    final store = ref.read(iosDiscordCredentialStoreProvider);
-    try {
-      await store.clear();
-    } catch (_) {}
-    if (!ref.mounted) return;
     state = const IosDiscordRelayState(
       loaded: true,
       paired: false,
       status: IosDiscordShareStatus.unpaired,
     );
+
+    final store = ref.read(iosDiscordCredentialStoreProvider);
+    try {
+      await _runStoreOp(() async {
+        if (clearEpoch != _epoch) return;
+        await store.clear();
+      });
+    } catch (_) {}
+    if (!ref.mounted) return;
 
     if (prev != null) {
       final baseUrl = ref.read(iosDiscordRelayUrlProvider);
@@ -374,23 +398,29 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
       return false;
     }
 
-    // Fail closed: durably persist `last_seq` BEFORE encrypting or transmitting
-    // so an app restart can never reuse a deterministic nonce under `e2ee_key`.
+    // Fail closed: durably persist `last_seq` BEFORE encrypting or transmitting,
+    // serialized on `_storeSerial` with `unpair()` / `pairWithCode()` so an
+    // older publish can never resurrect cleared or replaced credentials.
     final updatedCreds = creds.copyWith(lastSeq: nextSeq);
     final store = ref.read(iosDiscordCredentialStoreProvider);
-    try {
-      await store.save(updatedCreds);
-    } catch (_) {
-      if (ref.mounted && runEpoch == _epoch) {
-        state = state.copyWith(
-          status: IosDiscordShareStatus.error,
-          pcConnected: false,
-        );
+    final saved = await _runStoreOp<bool>(() async {
+      if (!ref.mounted || runEpoch != _epoch) return false;
+      try {
+        await store.save(updatedCreds);
+      } catch (_) {
+        if (ref.mounted && runEpoch == _epoch) {
+          state = state.copyWith(
+            status: IosDiscordShareStatus.error,
+            pcConnected: false,
+          );
+        }
+        return false;
       }
-      return false;
-    }
-    if (!ref.mounted || runEpoch != _epoch) return false;
-    _credentials = updatedCreds;
+      if (!ref.mounted || runEpoch != _epoch) return false;
+      _credentials = updatedCreds;
+      return true;
+    });
+    if (!saved || !ref.mounted || runEpoch != _epoch) return false;
 
     final payload = IosDiscordPresencePayload.fromActivity(
       activity,
@@ -436,7 +466,7 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
         );
         return true;
       case IosRelayOutcome.revoked:
-        await _handleRemoteRevoked();
+        await _handleRemoteRevoked(runEpoch);
         return false;
       case IosRelayOutcome.networkError:
       case IosRelayOutcome.rateLimited:
@@ -479,7 +509,7 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
     if (!ref.mounted || runEpoch != _epoch) return true;
 
     if (outcome == IosRelayOutcome.revoked) {
-      await _handleRemoteRevoked();
+      await _handleRemoteRevoked(runEpoch);
       return true;
     }
     if (outcome == IosRelayOutcome.ok) {
@@ -500,21 +530,24 @@ class IosDiscordRelayController extends Notifier<IosDiscordRelayState> {
     return false;
   }
 
-  Future<void> _handleRemoteRevoked() async {
-    _epoch++;
+  Future<void> _handleRemoteRevoked(int runEpoch) async {
+    if (!ref.mounted || runEpoch != _epoch) return;
+    final revokedEpoch = ++_epoch;
     _credentials = null;
     _hasPublishedSinceClear = false;
-    final store = ref.read(iosDiscordCredentialStoreProvider);
-    try {
-      await store.clear();
-    } catch (_) {}
-    if (!ref.mounted) return;
     state = const IosDiscordRelayState(
       loaded: true,
       paired: false,
       status: IosDiscordShareStatus.revoked,
       pcConnected: false,
     );
+    final store = ref.read(iosDiscordCredentialStoreProvider);
+    try {
+      await _runStoreOp(() async {
+        if (revokedEpoch != _epoch) return;
+        await store.clear();
+      });
+    } catch (_) {}
   }
 
   AppMessage _pairErrorFor(IosRelayOutcome outcome) {

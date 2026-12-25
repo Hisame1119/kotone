@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -220,6 +221,9 @@ class _FailingSaveCredentialStore implements IosDiscordCredentialStore {
   IosDiscordPairingCredentials? _credentials;
   bool failSave = false;
   int saveAttempts = 0;
+  Completer<void>? saveGate;
+  Completer<void>? saveEntered;
+  final List<String> ops = <String>[];
 
   @override
   Future<IosDiscordPairingCredentials?> load() async => _credentials;
@@ -227,6 +231,13 @@ class _FailingSaveCredentialStore implements IosDiscordCredentialStore {
   @override
   Future<void> save(IosDiscordPairingCredentials credentials) async {
     saveAttempts++;
+    ops.add('save:${credentials.pairId}:${credentials.lastSeq}');
+    if (saveEntered != null && !saveEntered!.isCompleted) {
+      saveEntered!.complete();
+    }
+    if (saveGate != null) {
+      await saveGate!.future;
+    }
     if (failSave) {
       throw StateError('keychain write failed');
     }
@@ -235,6 +246,7 @@ class _FailingSaveCredentialStore implements IosDiscordCredentialStore {
 
   @override
   Future<void> clear() async {
+    ops.add('clear');
     _credentials = null;
   }
 }
@@ -462,6 +474,136 @@ void main() {
       relay.published.last.nonce,
       isNot(equals(relay.published.first.nonce)),
     );
+  });
+
+  test('serializes credential store operations so unpair and re-pair cannot be overwritten by an in-flight publish save', () async {
+    final oldCreds = _sampleCreds().copyWith(lastSeq: 100);
+    final store = _FailingSaveCredentialStore(oldCreds);
+    final relay = _FakeRelayClient();
+
+    final container = ProviderContainer(
+      overrides: [
+        iosDiscordAvailableProvider.overrideWithValue(true),
+        iosDiscordCredentialStoreProvider.overrideWithValue(store),
+        iosDiscordRelayClientProvider.overrideWithValue(relay),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(iosDiscordSettingProvider.notifier).setEnabled(true);
+    final ctrl = container.read(iosDiscordRelayControllerProvider.notifier);
+    await ctrl.ensureLoaded();
+
+    final activity = const IosDiscordPresencePayload(
+      active: true,
+      title: 'Track One',
+      artist: 'Artist',
+      positionMs: 1_000,
+      durationMs: 180_000,
+    ).letToActivity(nowEpochMs: 1_766_700_000_000);
+
+    // Pause publish inside store.save() and invoke unpair() concurrently.
+    final gate1 = Completer<void>();
+    final entered1 = Completer<void>();
+    store.saveGate = gate1;
+    store.saveEntered = entered1;
+
+    final pubFuture1 = ctrl.publishActivity(
+      activity,
+      nowEpochMs: 1_766_700_000_000,
+    );
+    await entered1.future;
+
+    final unpairFuture = ctrl.unpair();
+    expect(container.read(iosDiscordRelayControllerProvider).paired, isFalse);
+
+    store.saveGate = null;
+    gate1.complete();
+
+    expect(await pubFuture1, isFalse);
+    await unpairFuture;
+    expect(relay.published, isEmpty);
+    expect(await store.load(), isNull);
+    expect(store.ops.last, 'clear');
+
+    // Re-pair race: start publish on an existing pair, pause its save, then
+    // pair with a fresh PC credential set and ensure new creds win on disk.
+    final stalePairCreds = const IosDiscordPairingCredentials(
+      pcHostId: '33333333-3333-4333-8333-333333333333',
+      pairId: '44444444-4444-4444-8444-444444444444',
+      phoneToken: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      e2eeKeyBase64: 'VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU',
+      lastSeq: 50,
+    );
+    final store2 = _FailingSaveCredentialStore(stalePairCreds);
+    final relay2 = _FakeRelayClient();
+    final salt = Uint8List.fromList(List<int>.filled(16, 0x11));
+    final bBytes = Uint8List.fromList(List<int>.filled(32, 0x22));
+    final aBytes = Uint8List.fromList(List<int>.filled(32, 0x33));
+    final wrapNonce = Uint8List.fromList(List<int>.filled(12, 0x44));
+    relay2.nextChallenge = IosPairChallengeResult(
+      outcome: IosRelayOutcome.ok,
+      salt: salt,
+      bPubPad: _computeServerB(
+        sessionCode: 'AB23',
+        pin: 'CD45',
+        salt: salt,
+        bBytes: bBytes,
+      ),
+    );
+    relay2.nextExchange = IosPairExchangeResult(
+      outcome: IosRelayOutcome.ok,
+      m2: _fromHex(
+        '12a00270267145896af0d2614a52f3218c69c9d9fa4cd034ebfc74f51cf5f8db',
+      ),
+      wrapNonce: wrapNonce,
+      wrapCt: _fromHex(
+        '733062b84362bf3bf955b136831dfac1d13f7edd3c27ee565f799a6b23e5fda7'
+        '6592ad7c487a786a17dbc24e30561dbd8b5f532d788006a7c05b7991ccd0b5cd'
+        '6f03b81d28dcaaaefd2a26c66de3540ac4e1e210fc44d620d6441b671d8ab785'
+        'c9c9685cd09bf70ca1b4f0957f598cfa9fd6f0aa9ce7c4bd0007d9c6dd948d6d'
+        '2b68bba8ec327a3c922a81bf6a8b45200f19888d08f960bf78c027db9ae6760e'
+        '744be6eb40a65cdcb729321d0b435e8436d3',
+      ),
+    );
+
+    final container2 = ProviderContainer(
+      overrides: [
+        iosDiscordAvailableProvider.overrideWithValue(true),
+        iosDiscordCredentialStoreProvider.overrideWithValue(store2),
+        iosDiscordRelayClientProvider.overrideWithValue(relay2),
+      ],
+    );
+    addTearDown(container2.dispose);
+    await container2.read(iosDiscordSettingProvider.notifier).setEnabled(true);
+    final ctrl2 = container2.read(iosDiscordRelayControllerProvider.notifier);
+    await ctrl2.ensureLoaded();
+
+    final gate2 = Completer<void>();
+    final entered2 = Completer<void>();
+    store2.saveGate = gate2;
+    store2.saveEntered = entered2;
+
+    final stalePub = ctrl2.publishActivity(
+      activity,
+      nowEpochMs: 1_766_700_000_000,
+    );
+    await entered2.future;
+
+    final repairFuture = ctrl2.pairWithCode('AB23-CD45', srpAOverride: aBytes);
+    // Let pairWithCode reach the store queue behind gate2.
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    store2.saveGate = null;
+    gate2.complete();
+
+    expect(await repairFuture, isNull);
+    expect(await stalePub, isFalse);
+    expect(relay2.published, isEmpty);
+    final finalCreds = await store2.load();
+    expect(finalCreds, isNotNull);
+    expect(finalCreds!.pairId, '22222222-2222-4222-8222-222222222222');
+    expect(finalCreds.lastSeq, 0);
   });
 
   testWidgets(
