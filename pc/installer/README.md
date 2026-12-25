@@ -66,7 +66,14 @@ images (`assets/`) from the shared icon master in `tool/icon_variants/`:
 uv run --no-project --with pillow --with resvg-py python pc/installer/generate_assets.py
 ```
 
-`pc/assets/icon/icon.ico` is one of the icons the user can choose in the app, not the app's own.
+To regenerate all 72 app icon variants, Discord badges, and default branding icon at once:
+
+```bash
+uv run --no-project --with pillow --with resvg-py python pc/scripts/generate_app_icons.py
+```
+
+`pc/assets/icon/icon.ico` is kept for the legacy Classic (Note Line) Rose option in
+`pc/src/appicon.rs` and is not the app's default icon.
 
 ## Checks
 
