@@ -17,6 +17,7 @@ import 'app_theme.dart';
 import 'frame_timing_overlay.dart';
 import 'orientation_policy_host.dart';
 import 'router.dart';
+import 'startup_splash_overlay.dart';
 
 export 'app_theme.dart'
     show
@@ -90,7 +91,11 @@ class YtmLyricsApp extends ConsumerWidget {
                   child: TvLoginLinkHost(
                     child: IosDiscordPairLinkHost(
                       child: Stack(
-                        children: [?child, const FrameTimingOverlay()],
+                        children: [
+                          ?child,
+                          const StartupSplashOverlay(),
+                          const FrameTimingOverlay(),
+                        ],
                       ),
                     ),
                   ),
