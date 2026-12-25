@@ -33,10 +33,15 @@ class MockVideoBackend implements VideoPlaybackBackend {
 
   int setSourceCallCount = 0;
   int playCallCount = 0;
+  int resumeAfterForegroundCallCount = 0;
   int pauseCallCount = 0;
   int stopCallCount = 0;
   int defaultDurationMs = 200000;
   bool failNextLoad = false;
+
+  @override
+  bool handlesAudioFocus = false;
+  bool _silentlySuspendedByOs = false;
 
   String? get lastLoadedUrl => _lastLoadedUrl;
   String? get lastFallbackUrl => _lastFallbackUrl;
@@ -45,6 +50,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
   double get volume => _volume;
   double get speed => _speed;
   PlayerPlaybackStatus get status => _status;
+  bool get isSilentlySuspendedByOs => _silentlySuspendedByOs;
 
   @override
   bool get isSupported => supported;
@@ -110,8 +116,21 @@ class MockVideoBackend implements VideoPlaybackBackend {
   Future<void> play() async {
     if (_disposed) return;
     playCallCount++;
+    _silentlySuspendedByOs = false;
     _status = PlayerPlaybackStatus.playing;
     _emitState();
+  }
+
+  @override
+  Future<void> resumeAfterForeground() async {
+    if (_disposed) return;
+    resumeAfterForegroundCallCount++;
+    _silentlySuspendedByOs = false;
+    if (_status != PlayerPlaybackStatus.completed &&
+        _status != PlayerPlaybackStatus.error &&
+        _status != PlayerPlaybackStatus.idle) {
+      _status = PlayerPlaybackStatus.playing;
+    }
   }
 
   @override
@@ -178,6 +197,13 @@ class MockVideoBackend implements VideoPlaybackBackend {
     if (_disposed) return;
     _status = status;
     _emitState();
+  }
+
+  /// Simulates OS suspending the video pipeline while backgrounded without
+  /// emitting a `paused` state event.
+  void simulateSilentOsSuspend() {
+    if (_disposed) return;
+    _silentlySuspendedByOs = true;
   }
 
   void simulateError(AppMessage message) {

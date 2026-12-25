@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/general_settings_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 
@@ -681,6 +682,53 @@ void main() {
       await t.wait(CastController.connectTimeout);
       expect(owner(t), PlaybackOwner.station);
       expect(t.container.read(stationControllerProvider).isPlaying, isTrue);
+    });
+  });
+
+  group('external (video) media session (#193)', () {
+    castTest('is ignored while the TV plays and works again afterwards', (
+      t,
+    ) async {
+      final routing = t.container.read(audioBackendProvider);
+      Future<void> sync() => routing.syncExternalPlayback(
+        track: a,
+        status: PlayerPlaybackStatus.playing,
+        positionMs: 0,
+        durationMs: 180000,
+        speed: 1,
+      );
+      final seeks = <int>[];
+      final ducks = <bool>[];
+      final subs = [
+        routing.seekRequestedStream.listen(seeks.add),
+        routing.audioDuckingStream.listen(ducks.add),
+      ];
+
+      await t.playAndConnect([a]);
+      await sync();
+      t.phone.simulateRemoteSeekRequest(1000);
+      t.phone.simulateAudioDucking(true);
+      await t.wait();
+      expect(t.phone.externalSyncCallCount, 0);
+      expect(seeks, isEmpty);
+      expect(ducks, isEmpty);
+
+      unawaited(t.cast.disconnect());
+      await t.wait();
+      await sync();
+      expect(t.phone.externalPlaybackActive, isTrue);
+      t.phone.simulateRemoteSeekRequest(2000);
+      t.phone.simulateAudioDucking(true);
+      await t.wait();
+      expect(seeks, [2000]);
+      expect(ducks, [true]);
+
+      routing.clearExternalPlayback();
+      routing.clearExternalPlayback();
+      expect(t.phone.externalPlaybackActive, isFalse);
+      for (final sub in subs) {
+        unawaited(sub.cancel());
+      }
     });
   });
 }

@@ -422,9 +422,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _leaseNotifier.setAppResumed(_appResumed);
     final isFullscreen = ref.read(videoFullscreenActiveProvider);
     final hasTrack = ref.read(playerControllerProvider).currentTrack != null;
-    // Track structural visibility here; foreground/background gating is handled
-    // synchronously via _leaseNotifier.setAppResumed so resuming from background
-    // restores video immediately even when no new Flutter frame is scheduled.
+    // Track foreground UI surface visibility via leases (full sheet, collapsed
+    // overlay, wide layout, and fullscreen handoff). App backgrounding is
+    // forwarded separately via _leaseNotifier.setAppResumed without releasing
+    // leases so video playback continues uninterrupted in the background.
     final desired =
         hasTrack &&
         !_isWideViewport &&

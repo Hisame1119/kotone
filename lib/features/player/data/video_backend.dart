@@ -54,7 +54,17 @@ abstract class VideoPlaybackBackend {
     bool isLive = false,
   });
 
+  /// Whether the player pauses, ducks and resumes for other apps by itself
+  /// (Android). A pause it makes in the background then means another app took
+  /// over the sound, so the app must not take it back on return.
+  bool get handlesAudioFocus;
+
   Future<void> play();
+
+  /// Idempotently resumes video playback when returning to the foreground
+  /// without seeking or reloading (covers OS silent suspension while
+  /// backgrounded).
+  Future<void> resumeAfterForeground();
 
   Future<void> pause();
 
