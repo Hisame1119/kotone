@@ -1,7 +1,7 @@
 // Connects the Cast SDK to the session. Nothing that identifies a song may be logged.
-import { NAMESPACE } from './protocol.js';
-import { Session } from './session.js';
-import { View } from './view.js';
+import { NAMESPACE } from './protocol.js?v=2';
+import { Session } from './session.js?v=2';
+import { View } from './view.js?v=2';
 
 const media = document.getElementById('media');
 const view = new View();
@@ -62,7 +62,7 @@ session.hasSender = () => context.getSenders().length > 0;
 const { EventType } = events;
 const loadId = () => manager.getMediaInformation()?.contentId;
 manager.addEventListener(EventType.PLAYING, () => session.onPlaying(loadId()));
-manager.addEventListener(EventType.PAUSE, () => session.onPaused(loadId()));
+manager.addEventListener(EventType.PAUSE, (e) => session.onPaused(loadId(), e.ended === true || media.ended));
 manager.addEventListener(EventType.BUFFERING, () => session.onBuffering());
 manager.addEventListener(EventType.ERROR, () => session.onError(loadId()));
 // The media information may already be gone when a song ends, so remember which one was playing.

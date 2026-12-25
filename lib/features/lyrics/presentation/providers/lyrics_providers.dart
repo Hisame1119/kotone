@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../app/dio_provider.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../translation/data/lyrics_translation_service.dart';
 import '../../../translation/domain/translation_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
@@ -47,7 +48,7 @@ const List<LyricsProviderType> kDefaultLyricsProviderOrder = [
   LyricsProviderType.ytmOfficial,
 ];
 
-/// Web 版では使わないプロバイダ（Web 版は解体予定のため、プロキシや CORS の対応をしない）。
+/// Native-only lyrics providers (proxy/CORS support is not implemented for web).
 const Set<LyricsProviderType> kNativeOnlyLyricsProviders = {
   LyricsProviderType.amll,
   LyricsProviderType.buaaa,
@@ -58,7 +59,7 @@ const Set<LyricsProviderType> kNativeOnlyLyricsProviders = {
 @visibleForTesting
 bool? debugLyricsProvidersWebOverride;
 
-bool get _isWebRuntime => debugLyricsProvidersWebOverride ?? kIsWeb;
+bool get _isWebRuntime => debugLyricsProvidersWebOverride ?? isWebRuntime;
 
 /// この実行環境で使える歌詞プロバイダ。
 Set<LyricsProviderType> supportedLyricsProviders() {

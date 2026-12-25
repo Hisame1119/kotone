@@ -24,6 +24,7 @@ final webServerAuthClientProvider = Provider<WebServerAuthClient>((ref) {
 class AuthController extends Notifier<YtmAuthState> {
   late AuthCredentialStore _store;
   late WebServerAuthClient _webAuth;
+  bool _serverAuthAvailable = false;
   Completer<YtmAuthState> _initialLoadCompleter = Completer<YtmAuthState>();
   int _feedRevision = 0;
 
@@ -58,6 +59,7 @@ class AuthController extends Notifier<YtmAuthState> {
     try {
       final serverStatus = await _webAuth.fetchSession();
       if (!ref.mounted) return;
+      _serverAuthAvailable = serverStatus.available;
       if (serverStatus.available && serverStatus.signedIn) {
         final serverCreds = _credsFromServerStatus(serverStatus);
         state = YtmAuthState(
@@ -96,7 +98,9 @@ class AuthController extends Notifier<YtmAuthState> {
   /// PC サーバ側の最新認証状態を取得し、サインイン状態の変化があれば同期する。
   Future<WebServerAuthStatus> refreshServerSession() async {
     final status = await _webAuth.fetchSession();
-    if (!ref.mounted || !status.available) {
+    if (!ref.mounted) return status;
+    _serverAuthAvailable = status.available;
+    if (!status.available) {
       return status;
     }
 
@@ -202,7 +206,7 @@ class AuthController extends Notifier<YtmAuthState> {
           );
 
     await _store.save(finalCreds);
-    if (_webAuth.isEnabled) {
+    if (_webAuth.isEnabled && _serverAuthAvailable) {
       unawaited(_webAuth.saveCookieToServer(finalCreds.rawCookie));
     }
     if (!ref.mounted) return false;
@@ -216,8 +220,11 @@ class AuthController extends Notifier<YtmAuthState> {
 
   Future<void> signOut() async {
     final prevScope = state.feedCacheScope;
+    final wasServerManaged = state.credentials?.isServerManaged == true;
     await _store.clear();
-    await _webAuth.clearServerSession();
+    if (wasServerManaged) {
+      await _webAuth.clearServerSession();
+    }
     await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
     if (!ref.mounted) return;
     state = YtmAuthState(

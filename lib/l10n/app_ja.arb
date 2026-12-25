@@ -2673,6 +2673,10 @@
   "@privacyYtmBody": {
     "description": "プライバシー説明の本文（YouTube MusicとGoogleへの送信、認証情報、再生履歴）"
   },
+  "privacyYtmBodyWeb": "Web 版では、検索・再生・いいね・プレイリスト操作、および音源・ジャケット画像・ライブ配信（HLS）の取得が、同じ配信元のプロキシ経由で Google / YouTube へ送られます。ログインする場合は認証用の Cookie をブラウザ内の保存領域にだけ保持し、サーバーには保存しません。リクエスト時にのみプロキシ経由で Google / YouTube へ転送され、ログアウトでブラウザから削除されます。\n\nWeb 版では YouTube Music への再生履歴・再生位置の送信は行いません。",
+  "@privacyYtmBodyWeb": {
+    "description": "プライバシー説明: Web 版での YouTube Music と Google への通信・同一オリジンプロキシ経由・ブラウザ保存 Cookie の説明"
+  },
   "privacyLyricsTitle": "歌詞の取得",
   "@privacyLyricsTitle": {
     "description": "プライバシー説明の章見出し（歌詞取得）"
@@ -2680,6 +2684,10 @@
   "privacyLyricsBody": "歌詞は、Unison、AMLL、BuaaaBot、LyricsPlus、LRCHub、LRCLIB、NetEase、KuGou、LiriQo、YouTube Music 公式の最大10系統を既定の順に巡回して取得します。各提供元には、曲名・アーティスト・アルバム・長さ・videoId のうち必要なものが送られます（LRCHub には曲名・アーティスト・videoId、AMLL は NetEase 検索（music.163.com）と GitHub / jsDelivr のファイル取得を使います）。 既定では、10系統すべてがオンになっています。\n\n提供元は設定で個別にオフにできますが、例外があります。AMLL がオンの間は、NetEase をオフにしていても、AMLL の曲特定のために music.163.com へ曲名・アーティストが送られます（止めるには NetEase と AMLL の両方をオフにしてください）。また、提供元を手動で選んで取得した場合は、オフにしている提供元にも問い合わせます。",
   "@privacyLyricsBody": {
     "description": "プライバシー説明の本文（歌詞提供元への曲情報送信と個別オフ）"
+  },
+  "privacyLyricsBodyWeb": "Web 版の歌詞は、Unison、LyricsPlus、LRCHub、LRCLIB、NetEase、KuGou、YouTube Music 公式の最大7系統を既定の順に巡回して取得します。各提供元には、曲名・アーティスト・アルバム・長さ・videoId のうち必要なものが送られます。このうち LRCHub、NetEase、KuGou および YouTube Music 公式への問い合わせは、同じ配信元のプロキシを経由します。\n\n提供元は設定で個別にオフにできます。ただし、提供元を手動で選んで取得した場合は、オフにしている提供元にも問い合わせます。",
+  "@privacyLyricsBodyWeb": {
+    "description": "プライバシー説明: Web 版での歌詞取得（7系統と同一オリジンプロキシ経由）の説明"
   },
   "privacyUnisonTitle": "Unison の鍵 ID と投票など",
   "@privacyUnisonTitle": {
@@ -2720,6 +2728,10 @@
   "privacyStorageBody": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、ダウンロードした音声と歌詞（期限なし。削除すると消えます）、検索履歴、最近再生した曲、設定が端末内に保存されます。\n\n翻訳キャッシュは最大60件で期限はなく、新しいものが増えると古いものから削除されます。設定のキャッシュ消去で、歌詞キャッシュと一緒に削除できます。検索履歴は最大20件で期限はなく、検索画面で個別にも全件でも削除できます。端末内の最近再生した曲は最大30曲で期限はなく、新しく再生した曲が増えると古い曲が押し出されます。アプリ内に削除手段はありません。設定に期限はなく、変更するまで保持されます。設定をすべて一度に削除するボタンはアプリ内にありません。\n\n診断ログはメモリ内に最大60行保持し、iOS ではシステムログ（NSLog）にも流れます。識別情報を書かない設計です。コピーは利用者の操作でのみ行われ、フィードバック送信時は識別情報の除去処理を行います。",
   "@privacyStorageBody": {
     "description": "プライバシー説明の本文（キャッシュ・ダウンロード・履歴・診断ログの保持）"
+  },
+  "privacyStorageBodyWeb": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、検索履歴、最近再生した曲、設定、およびログイン時の認証用 Cookie がブラウザ内に保存されます。Web 版ではダウンロード・オフライン音声の保存は行いません。\n\n翻訳キャッシュは最大60件で期限はなく、キャッシュ消去で歌詞キャッシュと一緒に削除できます。検索履歴は最大20件で、検索画面から個別にも全件でも削除できます。ブラウザ内の最近再生した曲は最大30曲で、新しく再生すると古い曲から押し出されます。設定は変更またはブラウザのデータ消去まで保持されます。\n\n診断ログはメモリ内に最大60行保持し、識別情報を書かない設計です。",
+  "@privacyStorageBodyWeb": {
+    "description": "プライバシー説明: Web 版でブラウザ内に保存されるデータの説明"
   },
   "privacyAnalyticsTitle": "解析・広告について",
   "@privacyAnalyticsTitle": {

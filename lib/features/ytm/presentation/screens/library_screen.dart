@@ -16,6 +16,7 @@ import '../../../../app/ui_motion.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -191,6 +192,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _onFilterTapped(_LibraryFilter tapped) {
+    if (isWebRuntime && tapped == _LibraryFilter.downloads) return;
     final next = _filter == tapped ? null : tapped;
     setState(() {
       _filter = next;
@@ -316,7 +318,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ? const <YtmLibrarySortOption>[]
         : (_remotePage?.sortOptions ?? const <YtmLibrarySortOption>[]);
 
-    final isDownloadsOnly = _filter == _LibraryFilter.downloads;
+    final isDownloadsOnly =
+        !isWebRuntime && _filter == _LibraryFilter.downloads;
     final sortedDownloads = _applySortAndPins(
       downloadedTracks,
       pinnedKeys,
@@ -349,12 +352,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               onPressed: _onCreatePlaylistPressed,
               icon: const Icon(Icons.add_rounded),
             ),
-          IconButton(
-            key: const Key('library_history_btn'),
-            tooltip: l10n.libraryHistoryTooltip,
-            onPressed: _openHistoryScreen,
-            icon: const Icon(Icons.history_rounded),
-          ),
+          if (!isWebRuntime)
+            IconButton(
+              key: const Key('library_history_btn'),
+              tooltip: l10n.libraryHistoryTooltip,
+              onPressed: _openHistoryScreen,
+              icon: const Icon(Icons.history_rounded),
+            ),
           const AccountSettingsButton(),
         ],
       ),
@@ -461,71 +465,72 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            for (final f in _LibraryFilter.values) ...[
-              MinTapTarget(
-                onTap: () => _onFilterTapped(f),
-                semanticLabel: _libraryFilterLabel(context.l10n, f),
-                selected: _filter == f,
-                child: TactileScaleTap(
-                  pressedScale: 0.94,
-                  child: AnimatedContainer(
-                    duration: AppMotion.fast,
-                    curve: AppMotion.standard,
-                    decoration: BoxDecoration(
-                      color: _filter == f
-                          ? selectedBg
-                          : surface.fill(isLiquid ? 0.14 : 0.10),
-                      gradient: (_filter != f && isLiquid && surface.isDark)
-                          ? LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.white.withValues(alpha: 0.22),
-                                Colors.white.withValues(alpha: 0.08),
-                              ],
-                            )
-                          : null,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
+            for (final f in _LibraryFilter.values)
+              if (!isWebRuntime || f != _LibraryFilter.downloads) ...[
+                MinTapTarget(
+                  onTap: () => _onFilterTapped(f),
+                  semanticLabel: _libraryFilterLabel(context.l10n, f),
+                  selected: _filter == f,
+                  child: TactileScaleTap(
+                    pressedScale: 0.94,
+                    child: AnimatedContainer(
+                      duration: AppMotion.fast,
+                      curve: AppMotion.standard,
+                      decoration: BoxDecoration(
                         color: _filter == f
                             ? selectedBg
-                            : surface.hairline(isLiquid ? 0.28 : 0.14),
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        key: Key('library_filter_${f.keyName}'),
+                            : surface.fill(isLiquid ? 0.14 : 0.10),
+                        gradient: (_filter != f && isLiquid && surface.isDark)
+                            ? LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.22),
+                                  Colors.white.withValues(alpha: 0.08),
+                                ],
+                              )
+                            : null,
                         borderRadius: BorderRadius.circular(999),
-                        onTap: () => _onFilterTapped(f),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 7,
-                          ),
-                          child: AnimatedDefaultTextStyle(
-                            duration: AppMotion.fast,
-                            curve: AppMotion.standard,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: _filter == f
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color: _filter == f
-                                  ? selectedFg
-                                  : surface.fg(0.90),
+                        border: Border.all(
+                          color: _filter == f
+                              ? selectedBg
+                              : surface.hairline(isLiquid ? 0.28 : 0.14),
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          key: Key('library_filter_${f.keyName}'),
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => _onFilterTapped(f),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
                             ),
-                            child: Text(_libraryFilterLabel(context.l10n, f)),
+                            child: AnimatedDefaultTextStyle(
+                              duration: AppMotion.fast,
+                              curve: AppMotion.standard,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: _filter == f
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: _filter == f
+                                    ? selectedFg
+                                    : surface.fg(0.90),
+                              ),
+                              child: Text(_libraryFilterLabel(context.l10n, f)),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-            ],
+                const SizedBox(width: 8),
+              ],
           ],
         ),
       ),

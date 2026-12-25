@@ -2,7 +2,7 @@
 
 - 作成日: 2026-12-05
 - ステータス: 現行仕様（v0.2.0）
-- 対象プラットフォーム: iOS 16.0+（IPA / Flutter）、Android（APK / Flutter）、Windows PC（[`pc/`](../pc/)、Rust + egui/rodio/wry、`grapedjuice/ytm-rs` ベースの独立 GPL-3.0 バイナリ）。Web 版の公開は廃止。
+- 対象プラットフォーム: iOS 16.0+（IPA / Flutter）、Android（APK / Flutter）、Windows PC（[`pc/`](../pc/)、Rust + egui/rodio/wry、`grapedjuice/ytm-rs` ベースの独立 GPL-3.0 バイナリ）、Web 版（リンク限定・公開配布や外部リンクなし。ダウンロード・再生履歴・Premium 高音質・共有は対象外、サーバー側セッション無効＋訪問者ごとのブラウザ内完結 Cookie 認証）。
 
 ---
 
@@ -243,7 +243,7 @@ kotone/
 - **AMLL TTML Database**（CC0 1.0）: NetEase の曲検索（NetEase の歌詞取得と共有し、同じ曲は 5 分間覚える）で曲 ID を割り出し、`ncm-lyrics/<ID>.lys`、無ければ `.ttml` を raw.githubusercontent.com → jsDelivr の順に取る。404 は未収録としてミラーを切り替えない。一時障害はミラーごとに休止する。帰属表示は「AMLL TTML Database」と GitHub リポジトリへのリンク。
 - **BuaaaBot**（`buaaa.buachi.work/api/v2/lyrics/get`、LyricsPlus 互換 JSON）: `id=<videoId>` で引き、当たれば曲名・歌手の照合はしない（説明ページによると登録済み動画との直接照合で、カバー曲の時刻も解決される）。ただし空の応答と、歌詞の終わりが曲の長さ +3 秒を超えるものは捨てる。404 なら曲名・歌手・長さで引き、曲名（一致か付属物だけの違い）・長さ（曲の長さ +3 秒以内で 3/4 以上を覆う）・歌手（一致。文字の種類が違えば曲名完全一致かつ歌詞が曲の終わり 15 秒前以降まで続くこと）を照合する。歌詞 API 向けの利用規約は無く、公開の説明ページの範囲で使う。
 - **LiriQo**（`api.liriqo-alfarrizi.my.id/v1/lyrics`。旧 workers.dev は停止）: `v=<videoId>`（無ければ title / artist）と duration で引き、syllable > word > line > plain の順に最も細かいトラックを使う。曲名がかすりもしないもの、歌詞が曲の長さの 3/4 に届かないものは別の曲として捨てる。利用規約に従い `User-Agent: Kotone/<バージョン>` と `X-Client-ID: kotone` だけを送り（2027-01-07 から必須）、帰属表示に取得元（`provider`）を残す。応答が遅いので受信タイムアウトは 15 秒。
-- 上の 3 つはネイティブ版のみ（Web 版は解体予定のため、一覧にも出さない）。
+- 上の 3 つはネイティブ版のみ（プロキシ・CORS 未対応のため Web 版の一覧には出さない）。
 - 一時障害の扱い: 429 / 403 は 10 分（`Retry-After` 優先、上限 30 分）、5xx・接続失敗・タイムアウト・壊れた応答は 3 分、プロバイダ（AMLL はミラー）ごとに休止し、休止中は通信せずに次のプロバイダへ進む。404 では休止しない。一時障害があって最終的に歌詞なしになった結果は永続キャッシュに保存せず、メモリに 3 分だけ置く。取得中に曲送りでキャンセルされた結果は保存しない。
 - プロバイダ構成の版（永続キャッシュに保存）: プロバイダを追加したら上げる（現在 2）。版の古いキャッシュのうち単語同期でないものは取り直し、単語同期のものはそのまま使う。
 

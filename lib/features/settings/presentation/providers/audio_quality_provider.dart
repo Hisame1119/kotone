@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/platform/web_runtime.dart';
+
 /// 再生・ダウンロードの音質設定。
 enum AudioQuality {
   /// Premium 高音質（認証済み WEB_REMIX 経路）。初期値。
@@ -36,7 +38,8 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
   Future<void> get whenLoaded => _loadedCompleter.future;
 
   /// Premium 経路を使ってよい実効的な高音質状態か。
-  bool get isEffectivelyHighQuality => _loaded && state == AudioQuality.high;
+  bool get isEffectivelyHighQuality =>
+      !isWebRuntime && _loaded && state == AudioQuality.high;
 
   void _markLoaded() {
     if (_loaded) return;
@@ -48,11 +51,20 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
 
   @override
   AudioQuality build() {
+    if (isWebRuntime) {
+      _markLoaded();
+      return AudioQuality.normal;
+    }
     unawaited(_loadPrefs());
     return AudioQuality.high;
   }
 
   Future<void> _loadPrefs({bool forceOverwrite = false}) async {
+    if (isWebRuntime) {
+      state = AudioQuality.normal;
+      _markLoaded();
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!ref.mounted) return;
@@ -75,6 +87,11 @@ class AudioQualityNotifier extends Notifier<AudioQuality> {
   Future<void> reloadFromPrefs() => _loadPrefs(forceOverwrite: true);
 
   Future<void> setQuality(AudioQuality quality) async {
+    if (isWebRuntime) {
+      _markLoaded();
+      state = AudioQuality.normal;
+      return;
+    }
     _userChanged = true;
     // ユーザー切替は読み込み完了を待たずに実効値として扱う。
     _markLoaded();

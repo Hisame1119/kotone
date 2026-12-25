@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../cast/domain/cast_models.dart';
 import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
@@ -29,17 +30,27 @@ class PrivacySettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final discordAvailable = ref.watch(discordPresenceAvailableProvider);
+    final web = isWebRuntime;
     final sections = <(String, String)>[
-      (l10n.privacyYtmTitle, l10n.privacyYtmBody),
-      (l10n.privacyLyricsTitle, l10n.privacyLyricsBody),
+      (
+        l10n.privacyYtmTitle,
+        web ? l10n.privacyYtmBodyWeb : l10n.privacyYtmBody,
+      ),
+      (
+        l10n.privacyLyricsTitle,
+        web ? l10n.privacyLyricsBodyWeb : l10n.privacyLyricsBody,
+      ),
       (l10n.privacyUnisonTitle, l10n.privacyUnisonBody),
       (l10n.privacyTranslationTitle, l10n.privacyTranslationBody),
-      (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
-      (l10n.privacyTvLoginTitle, l10n.privacyTvLoginBody),
+      if (!web) (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
+      if (!web) (l10n.privacyTvLoginTitle, l10n.privacyTvLoginBody),
       if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
       if (discordAvailable) (l10n.privacyDiscordTitle, l10n.privacyDiscordBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),
-      (l10n.privacyStorageTitle, l10n.privacyStorageBody),
+      (
+        l10n.privacyStorageTitle,
+        web ? l10n.privacyStorageBodyWeb : l10n.privacyStorageBody,
+      ),
       (l10n.privacyAnalyticsTitle, l10n.privacyAnalyticsBody),
     ];
     final links = <(String, String, String)>[
