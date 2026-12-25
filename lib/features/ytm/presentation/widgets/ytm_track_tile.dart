@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +7,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -380,7 +379,7 @@ Future<void> showYtmTrackMenu(
           icon: Icons.playlist_add_rounded,
           label: l10n.menuAddToPlaylist,
         ),
-      if (!kIsWeb)
+      if (!isWebRuntime)
         YtmMenuSheetAction(
           key: const Key('track_menu_share'),
           value: _TrackMenuAction.share,
@@ -404,7 +403,7 @@ Future<void> showYtmTrackMenu(
           icon: Icons.queue_music_rounded,
           label: l10n.menuAddToQueue,
         ),
-      if (!live)
+      if (!isWebRuntime && !live)
         YtmMenuSheetAction(
           key: const Key('track_menu_download'),
           value: _TrackMenuAction.toggleDownload,

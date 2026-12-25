@@ -14,6 +14,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -2901,7 +2902,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               onTap: () =>
                   unawaited(showAddToPlaylistSheet(context, ref, target)),
             ),
-          if (!kIsWeb)
+          if (!isWebRuntime)
             PlayerMoreSheetItem(
               key: const Key('player_menu_share'),
               icon: Icons.share_rounded,
@@ -3083,34 +3084,35 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
             ),
           ),
-          PlayerMoreSheetItem(
-            key: const Key('lyrics_more_download'),
-            icon: isDownloaded
-                ? Icons.download_done_rounded
-                : Icons.download_rounded,
-            label: isDownloaded
-                ? l10n.menuRemoveDownload
-                : isDownloading
-                ? l10n.menuCancelDownload
-                : l10n.menuDownload,
-            trailingText: isDownloading
-                ? downloadQueueStatusLabel(
-                    l10n,
-                    DownloadQueueEntry(
-                      task: downloadTask,
-                      waitingPosition: waitingPosition,
-                    ),
-                  )
-                : null,
-            selected: isDownloaded,
-            enabled: target.isPlayable,
-            closeOnTap: false,
-            onTap: () => _toggleDownload(
-              target,
-              isDownloaded: isDownloaded,
-              isDownloading: isDownloading,
+          if (!isWebRuntime)
+            PlayerMoreSheetItem(
+              key: const Key('lyrics_more_download'),
+              icon: isDownloaded
+                  ? Icons.download_done_rounded
+                  : Icons.download_rounded,
+              label: isDownloaded
+                  ? l10n.menuRemoveDownload
+                  : isDownloading
+                  ? l10n.menuCancelDownload
+                  : l10n.menuDownload,
+              trailingText: isDownloading
+                  ? downloadQueueStatusLabel(
+                      l10n,
+                      DownloadQueueEntry(
+                        task: downloadTask,
+                        waitingPosition: waitingPosition,
+                      ),
+                    )
+                  : null,
+              selected: isDownloaded,
+              enabled: target.isPlayable,
+              closeOnTap: false,
+              onTap: () => _toggleDownload(
+                target,
+                isDownloaded: isDownloaded,
+                isDownloading: isDownloading,
+              ),
             ),
-          ),
           PlayerMoreSheetItem(
             key: const Key('player_menu_go_album'),
             icon: Icons.album_rounded,
@@ -4079,7 +4081,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
     // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
     final rightButtonsWidth =
-        (track.isPlayable ? kMinTapTarget : 0.0) +
+        (!isWebRuntime && track.isPlayable ? kMinTapTarget : 0.0) +
         (showPlaylistButton ? kMinTapTarget : 0.0) +
         kMinTapTarget;
 
@@ -4142,11 +4144,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ],
             ),
           ),
-          _buildPlayerDownloadButton(
-            context,
-            track,
-            buttonKey: const Key('player_download_btn'),
-          ),
+          if (!isWebRuntime)
+            _buildPlayerDownloadButton(
+              context,
+              track,
+              buttonKey: const Key('player_download_btn'),
+            ),
           if (showPlaylistButton)
             SizedBox(
               width: kMinTapTarget,

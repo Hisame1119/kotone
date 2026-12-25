@@ -16,6 +16,7 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/app_message.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
 import '../../../../l10n/locale_format.dart';
@@ -347,16 +348,26 @@ class _AccountActions extends ConsumerWidget {
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton.icon(
-                onPressed: () => context.push('/auth/login'),
-                icon: const Icon(Icons.login_rounded, size: 18),
-                label: Text(context.l10n.accountSignInGoogle),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => unawaited(_showCookieSheet(context, ref)),
-                icon: const Icon(Icons.key_rounded, size: 18),
-                label: Text(context.l10n.accountPasteCookie),
-              ),
+              if (!isWebRuntime)
+                FilledButton.icon(
+                  onPressed: () => context.push('/auth/login'),
+                  icon: const Icon(Icons.login_rounded, size: 18),
+                  label: Text(context.l10n.accountSignInGoogle),
+                ),
+              if (isWebRuntime)
+                FilledButton.icon(
+                  key: const Key('account_paste_cookie_btn'),
+                  onPressed: () => unawaited(_showCookieSheet(context, ref)),
+                  icon: const Icon(Icons.key_rounded, size: 18),
+                  label: Text(context.l10n.accountPasteCookie),
+                )
+              else
+                OutlinedButton.icon(
+                  key: const Key('account_paste_cookie_btn'),
+                  onPressed: () => unawaited(_showCookieSheet(context, ref)),
+                  icon: const Icon(Icons.key_rounded, size: 18),
+                  label: Text(context.l10n.accountPasteCookie),
+                ),
             ],
           ),
         ],
@@ -521,16 +532,17 @@ class SettingsTopPage extends ConsumerWidget {
               title: l10n.settingsCatDisplay,
               page: (_) => const DisplaySettingsPage(),
             ),
-            category(
-              keyName: 'settings_category_downloads',
-              icon: Icons.download_for_offline_outlined,
-              title: l10n.accountDownloads,
-              trailingText: l10n.accountDownloadsSummary(
-                downloads.count,
-                downloads.formattedTotalSize(l10n.localeName),
+            if (!isWebRuntime)
+              category(
+                keyName: 'settings_category_downloads',
+                icon: Icons.download_for_offline_outlined,
+                title: l10n.accountDownloads,
+                trailingText: l10n.accountDownloadsSummary(
+                  downloads.count,
+                  downloads.formattedTotalSize(l10n.localeName),
+                ),
+                page: (_) => const DownloadsSettingsPage(),
               ),
-              page: (_) => const DownloadsSettingsPage(),
-            ),
             category(
               keyName: 'settings_category_connections',
               icon: Icons.link_rounded,
@@ -1220,7 +1232,7 @@ class AudioSettingsPage extends ConsumerWidget {
               showChevron: true,
               onTap: () => unawaited(showPlaybackSpeedSheet(context)),
             ),
-            if (!kIsWeb)
+            if (!isWebRuntime)
               SettingsSwitchTile(
                 key: const Key('settings_keep_screen_on_switch'),
                 title: l10n.settingsKeepScreenOnTitle,
@@ -1232,36 +1244,34 @@ class AudioSettingsPage extends ConsumerWidget {
               ),
           ],
         ),
-        SettingsGroup(
-          footer: kIsWeb
-              ? l10n.settingsAudioQualityFooterWeb
-              : l10n.settingsAudioQualityFooterNative,
-          children: [
-            SettingsSelectionTile<AudioQuality>(
-              tileKeyName: 'settings_audio_quality_tile',
-              titleBuilder: (context) =>
-                  context.l10n.settingsAudioQualitySection,
-              optionsBuilder: (context) => [
-                SettingsSelectionOption(
-                  value: AudioQuality.high,
-                  label: context.l10n.settingsAudioQualityHigh,
-                  keyName: 'settings_audio_quality_high',
-                ),
-                SettingsSelectionOption(
-                  value: AudioQuality.normal,
-                  label: context.l10n.settingsAudioQualityNormal,
-                  keyName: 'settings_audio_quality_normal',
-                ),
-              ],
-              selectedValue: audioQuality,
-              enabled: !kIsWeb,
-              onSelected: (quality) =>
-                  ref.read(audioQualityProvider.notifier).setQuality(quality),
-            ),
-          ],
-        ),
-        // Web 版は Cookie を直接送れないため記録しない（設定も出さない）。
-        if (!kIsWeb)
+        if (!isWebRuntime)
+          SettingsGroup(
+            footer: l10n.settingsAudioQualityFooterNative,
+            children: [
+              SettingsSelectionTile<AudioQuality>(
+                tileKeyName: 'settings_audio_quality_tile',
+                titleBuilder: (context) =>
+                    context.l10n.settingsAudioQualitySection,
+                optionsBuilder: (context) => [
+                  SettingsSelectionOption(
+                    value: AudioQuality.high,
+                    label: context.l10n.settingsAudioQualityHigh,
+                    keyName: 'settings_audio_quality_high',
+                  ),
+                  SettingsSelectionOption(
+                    value: AudioQuality.normal,
+                    label: context.l10n.settingsAudioQualityNormal,
+                    keyName: 'settings_audio_quality_normal',
+                  ),
+                ],
+                selectedValue: audioQuality,
+                onSelected: (quality) =>
+                    ref.read(audioQualityProvider.notifier).setQuality(quality),
+              ),
+            ],
+          ),
+        // Web 版は再生履歴機能を提供しない（設定も出さない）。
+        if (!isWebRuntime)
           SettingsGroup(
             header: l10n.settingsHistorySection,
             footer: l10n.settingsHistoryFooter,
@@ -1389,7 +1399,7 @@ class DisplaySettingsPage extends ConsumerWidget {
                 ],
               ),
             ),
-            if (!kIsWeb)
+            if (!isWebRuntime)
               SettingsTile(
                 key: const Key('settings_app_icon_tile'),
                 title: l10n.settingsAppIconTitle,
@@ -1417,33 +1427,34 @@ class DisplaySettingsPage extends ConsumerWidget {
               value: settings.lowPowerMode,
               onChanged: (_) => notifier.toggleLowPowerMode(),
             ),
-            Consumer(
-              builder: (context, ref, _) {
-                final autoEnabled = ref.watch(autoLowPowerSettingProvider);
-                final autoActive = ref.watch(thermalAutoLowPowerProvider);
-                final powerState = ref.watch(devicePowerStateProvider);
-                // 充電・発熱のどちらか一方でも検知できなければ
-                // 自動省電力は働かない（API 28 以下・バッテリー不明等）。
-                final unsupported =
-                    powerState.charging == null ||
-                    powerState.thermalLevel == ThermalLevel.unknown;
-                return SettingsSwitchTile(
-                  key: const Key('settings_auto_low_power_switch'),
-                  title: l10n.settingsAutoLowPowerTitle,
-                  subtitle: autoActive
-                      ? l10n.settingsAutoLowPowerActiveSubtitle
-                      : unsupported
-                      ? l10n.settingsAutoLowPowerUnsupportedSubtitle
-                      : l10n.settingsAutoLowPowerSubtitle,
-                  value: autoEnabled,
-                  onChanged: (value) => unawaited(
-                    ref
-                        .read(autoLowPowerSettingProvider.notifier)
-                        .setEnabled(value),
-                  ),
-                );
-              },
-            ),
+            if (!isWebRuntime)
+              Consumer(
+                builder: (context, ref, _) {
+                  final autoEnabled = ref.watch(autoLowPowerSettingProvider);
+                  final autoActive = ref.watch(thermalAutoLowPowerProvider);
+                  final powerState = ref.watch(devicePowerStateProvider);
+                  // 充電・発熱のどちらか一方でも検知できなければ
+                  // 自動省電力は働かない（API 28 以下・バッテリー不明等）。
+                  final unsupported =
+                      powerState.charging == null ||
+                      powerState.thermalLevel == ThermalLevel.unknown;
+                  return SettingsSwitchTile(
+                    key: const Key('settings_auto_low_power_switch'),
+                    title: l10n.settingsAutoLowPowerTitle,
+                    subtitle: autoActive
+                        ? l10n.settingsAutoLowPowerActiveSubtitle
+                        : unsupported
+                        ? l10n.settingsAutoLowPowerUnsupportedSubtitle
+                        : l10n.settingsAutoLowPowerSubtitle,
+                    value: autoEnabled,
+                    onChanged: (value) => unawaited(
+                      ref
+                          .read(autoLowPowerSettingProvider.notifier)
+                          .setEnabled(value),
+                    ),
+                  );
+                },
+              ),
             SettingsSwitchTile(
               key: const Key('settings_landscape_layout_switch'),
               title: l10n.settingsLandscapeTitle,
@@ -2242,7 +2253,7 @@ Future<void> _exportSettingsBackup(BuildContext context) async {
             onPressed: () => Navigator.of(sheetContext).pop(false),
             child: Text(sheetContext.l10n.commonClose),
           ),
-          if (!kIsWeb)
+          if (!isWebRuntime)
             OutlinedButton.icon(
               key: const Key('settings_backup_share_btn'),
               onPressed: () async {
@@ -2649,7 +2660,7 @@ class AboutSettingsPage extends StatelessWidget {
             ),
           ],
         ),
-        if (!kIsWeb) const _UpdateChannelSettings(),
+        if (!isWebRuntime) const _UpdateChannelSettings(),
         if (showFeedbackInternalSettings) const _FeedbackInternalSettings(),
         SettingsGroup(
           children: [

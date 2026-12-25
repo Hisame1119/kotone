@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/router.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../settings/presentation/providers/app_locale_provider.dart';
 import '../../../tv/presentation/widgets/tv_update_dialog.dart';
@@ -46,7 +47,7 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
     super.initState();
     // Web は再デプロイで常に最新。開発ビルド（flutter run 等）はビルド番号が
     // 1 のままで毎回「新しい版」と判定されるため、リリースビルドのみ確認する。
-    if (kIsWeb || !_checkEnabled || _checked) return;
+    if (isWebRuntime || !_checkEnabled || _checked) return;
     _checked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _check());
   }

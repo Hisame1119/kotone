@@ -1535,6 +1535,25 @@ class YtmInnerTubeClient
         );
         return null;
       }
+      if (_isWeb) {
+        final hlsSource = (stream.isHls ? stream.url : stream.hlsUrl)?.trim();
+        if (hlsSource == null || hlsSource.isEmpty) return null;
+        final proxied = YtmInnerTubeClient.resolveHlsPlaybackUrl(
+          hlsSource,
+          isWeb: true,
+        );
+        return YtmStreamInfo(
+          videoId: stream.videoId,
+          url: proxied,
+          mimeType: 'application/x-mpegURL',
+          bitrate: stream.bitrate,
+          hlsUrl: proxied,
+          expiresAt: YtmInnerTubeParser.parseStreamExpiry(hlsSource),
+          isHls: true,
+          isLive: true,
+          headers: const {},
+        );
+      }
       // iOS は匿名経路が既に音声だけの HLS を返す。
       if (stream.isHls) return stream;
       // ライブの adaptiveFormats は分割配信で単独では再生できないため、
