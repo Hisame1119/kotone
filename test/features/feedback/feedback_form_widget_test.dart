@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,6 +38,7 @@ Widget _harness(
   Widget? child,
   String? osVersion,
   BuildChannel installedChannel = BuildChannel.unknown,
+  Future<FeedbackEnvironment> Function()? environmentLoader,
 }) {
   return ProviderScope(
     overrides: [
@@ -47,12 +49,16 @@ Widget _harness(
         (ref) async => installedChannel,
       ),
       feedbackEnvironmentProvider.overrideWith(
-        (ref) async => FeedbackEnvironment(
-          appVersion: '0.2.2',
-          buildNumber: 215,
-          platform: 'ios',
-          osVersion: osVersion ?? 'Version 26.2',
-        ),
+        (ref) =>
+            environmentLoader?.call() ??
+            Future.value(
+              FeedbackEnvironment(
+                appVersion: '0.2.2',
+                buildNumber: 215,
+                platform: 'ios',
+                osVersion: osVersion ?? 'Version 26.2',
+              ),
+            ),
       ),
     ],
     child: MaterialApp(
@@ -75,6 +81,20 @@ Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
     scrollable: find.byType(Scrollable).first,
   );
   await tester.pumpAndSettle();
+}
+
+/// 描画された字形の矩形（全体座標）。全幅化した Text の箱ではなく字形で測る。
+Rect _glyphRect(WidgetTester tester, Finder finder) {
+  final paragraph = tester.renderObject<RenderParagraph>(finder);
+  final text = tester.widget<Text>(finder).data!;
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(baseOffset: 0, extentOffset: text.length),
+  );
+  var rect = boxes.first.toRect();
+  for (final box in boxes.skip(1)) {
+    rect = rect.expandToInclude(box.toRect());
+  }
+  return rect.shift(paragraph.localToGlobal(Offset.zero));
 }
 
 void main() {
@@ -402,5 +422,105 @@ void main() {
     );
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getKeys().join(','), isNot(contains('token-value')));
+  });
+
+  testWidgets('自動添付情報の行は下の行の左余白16にそろう', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 短い環境情報で測る（長い文言だと行が全幅化し、中央寄せでも左端が一致する）。
+    await tester.pumpWidget(
+      _harness(
+        _FakePoster(201),
+        environmentLoader: () async => const FeedbackEnvironment(
+          appVersion: '1',
+          buildNumber: 1,
+          platform: 'ios',
+          osVersion: '1',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final attach = find.byKey(const Key('feedback_attach_text'));
+    await _scrollTo(tester, attach);
+    final switchRow = tester.getRect(
+      find.byKey(const Key('feedback_diagnostics_switch')),
+    );
+    expect(tester.getRect(attach).left, closeTo(switchRow.left + 16, 0.01));
+    expect(_glyphRect(tester, attach).left, closeTo(switchRow.left + 16, 1.0));
+  });
+
+  testWidgets('自動添付情報の読み込み中も左余白16にそろう', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    // 読み込み中: 未完了の Future で固定し、pump のみで測る。
+    final gate = Completer<FeedbackEnvironment>();
+    await tester.pumpWidget(
+      _harness(_FakePoster(201), environmentLoader: () => gate.future),
+    );
+    await tester.pump();
+    final loading = find.byKey(const Key('feedback_attach_loading_text'));
+    await tester.scrollUntilVisible(
+      loading,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    final switchRow = tester.getRect(
+      find.byKey(const Key('feedback_diagnostics_switch')),
+    );
+    expect(tester.getRect(loading).left, closeTo(switchRow.left + 16, 0.01));
+    gate.complete(const FeedbackEnvironment());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('自動添付情報のエラー時も左余白16にそろう', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // エラー時: 表示文字列は空のため、行の箱の左端で測る。
+    await tester.pumpWidget(
+      _harness(
+        _FakePoster(201),
+        environmentLoader: () async => throw StateError('unavailable'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final error = find.byKey(const Key('feedback_attach_error_text'));
+    await _scrollTo(tester, error);
+    final switchRow = tester.getRect(
+      find.byKey(const Key('feedback_diagnostics_switch')),
+    );
+    expect(tester.getRect(error).left, closeTo(switchRow.left + 16, 0.01));
+  });
+
+  testWidgets('診断オフ時の内容確認テキストはカード左端+16から始まる', (tester) async {
+    // 横長で測る（狭い幅では長い文言が行を全幅化し、中央寄せでも左端が一致する）。
+    tester.view.physicalSize = const Size(915, 412);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_harness(_FakePoster(201)));
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const Key('feedback_diagnostics_switch'));
+    await _scrollTo(tester, toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final tile = find.byKey(const Key('feedback_diagnostics_view_tile'));
+    await _scrollTo(tester, tile);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    final text = find.byKey(const Key('feedback_diagnostics_disabled_text'));
+    expect(text, findsOneWidget);
+    final card = tester.getRect(
+      find.ancestor(of: text, matching: find.byType(SettingsGroup)),
+    );
+    expect(tester.getRect(text).left, closeTo(card.left + 16, 0.01));
+    expect(_glyphRect(tester, text).left, closeTo(card.left + 16, 1.0));
+    final cardMaterial = tester.getRect(
+      find.ancestor(of: text, matching: find.byType(Material)).first,
+    );
+    expect(cardMaterial.width, closeTo(card.width, 0.01));
   });
 }

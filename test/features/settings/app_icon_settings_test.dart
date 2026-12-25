@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 class _FakeAppIconService implements AppIconService {
@@ -582,6 +583,34 @@ void main() {
         'kotone_current_rose',
         null,
       ]);
+    });
+
+    testWidgets('先頭の選択肢はカード左端+12から並ぶ', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fake = _FakeAppIconService();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appIconServiceProvider.overrideWithValue(fake)],
+          child: MaterialApp(
+            theme: buildYtmDarkTheme(accent: AppAccentColorOption.sunset),
+            home: const Scaffold(body: AppIconSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final first = find.byKey(const Key('app_icon_option_kotone_ytm_sunset'));
+      expect(first, findsOneWidget);
+      final card = tester.getRect(
+        find.ancestor(of: first, matching: find.byType(SettingsGroup)),
+      );
+      expect(tester.getRect(first).left, closeTo(card.left + 12, 0.01));
+      final cardMaterial = tester.getRect(
+        find.ancestor(of: first, matching: find.byType(Material)).first,
+      );
+      expect(cardMaterial.width, closeTo(card.width, 0.01));
     });
 
     testWidgets('360pt 1.3x・RTL (ar)・横画面 (915x412) でオーバーフローしない', (
