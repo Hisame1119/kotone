@@ -948,6 +948,46 @@ void main() {
       expect(audioBackend.playCallCount, audioPlays);
     });
 
+    for (final toVideo in [true, false]) {
+      test('a pause before ${toVideo ? 'the video' : 'the song'} sounds is '
+          'not taken for play (A7)', () async {
+        if (toVideo) {
+          await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+          await _pumpMicrotasks();
+          videoBackend.playStartFailuresRemaining = 1;
+        } else {
+          await startVideo();
+          audioBackend.playStartFailuresRemaining = 1;
+        }
+        await ctrl().setMediaMode(
+          toVideo ? PlayerMediaMode.video : PlayerMediaMode.song,
+        );
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, toVideo);
+        expect(read().status, PlayerPlaybackStatus.loading);
+        final videoPlays = videoBackend.playCallCount;
+        final audioPlays = audioBackend.playCallCount;
+
+        // A remote play asks for what is already on its way.
+        if (toVideo) {
+          audioBackend.simulateRemotePlayRequest();
+          await _pumpMicrotasks();
+          expect(read().status, PlayerPlaybackStatus.loading);
+          expect(videoBackend.playCallCount, videoPlays);
+        }
+
+        await ctrl().togglePlayPause();
+        await _pumpMicrotasks();
+        expect(read().status, PlayerPlaybackStatus.paused);
+        expect(videoBackend.playCallCount, videoPlays);
+        expect(audioBackend.playCallCount, audioPlays);
+
+        await ctrl().togglePlayPause();
+        await _pumpMicrotasks();
+        expect(read().isPlaying, isTrue);
+      });
+    }
+
     test('a seek while loading moves the meeting point (A7)', () async {
       await startVideo();
       audioBackend.loadGate = Completer<void>();

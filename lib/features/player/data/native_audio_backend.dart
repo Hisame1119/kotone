@@ -788,6 +788,9 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   bool get externalPlaybackActive => _externalPlaybackActive;
   double _userVolume = 0.85;
 
+  /// Bumped by play and pause, so a late play never overrides a newer pause.
+  int _playIntent = 0;
+
   /// ExoPlayer requests and handles audio focus for video by itself. Its
   /// request makes `audio_session` report a focus loss, which must not be
   /// mistaken for an interruption of the video that caused it.
@@ -1008,11 +1011,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
   Future<void> playFromBackend() async {
+    final intent = ++_playIntent;
     _interruption.cancelResume();
     try {
       final session = await AudioSession.instance;
       await session.setActive(true);
     } catch (_) {}
+    // A pause meanwhile wins.
+    if (intent != _playIntent) return;
     // just_audio の player.play() は再生終了・一時停止まで Future が完了しないため、
     // 呼び出し元（playTrack / skipToNext / togglePlayPause）を曲中ブロックしない。
     unawaited(
@@ -1034,12 +1040,14 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       _pauseRequestedController.add(null);
     }
     if (!_externalPlaybackActive) {
+      _playIntent++;
       await player.pause();
     }
   }
 
   /// バックエンド内部からの一時停止。OS のメディア操作ではないため通知しない。
   Future<void> pauseFromBackend() {
+    _playIntent++;
     _interruption.cancelResume();
     return player.pause();
   }

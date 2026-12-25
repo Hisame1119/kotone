@@ -40,6 +40,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
   bool failNextLoad = false;
   bool reducedQuality = false;
 
+  /// This many play() calls start nothing yet (the first frame is pending).
+  int playStartFailuresRemaining = 0;
+
   /// Holds [setVideoSource] until completed (simulates a slow load).
   Completer<void>? loadGate;
 
@@ -128,6 +131,10 @@ class MockVideoBackend implements VideoPlaybackBackend {
   Future<void> play() async {
     if (_disposed) return;
     playCallCount++;
+    if (playStartFailuresRemaining > 0) {
+      playStartFailuresRemaining--;
+      return;
+    }
     _silentlySuspendedByOs = false;
     _status = PlayerPlaybackStatus.playing;
     _emitState();

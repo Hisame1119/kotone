@@ -220,6 +220,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   CancelToken? _pairingCancelToken;
   MediaHandoff? _handoff;
   Timer? _reducedQualityTimer;
+
+  /// Playback generation whose exchanged stream was told to play but has not
+  /// sounded yet. To the user it is still playing, so the button pauses it.
+  int _startingAfterHandoffGeneration = -1;
+
+  bool get _isStartingAfterHandoff =>
+      _startingAfterHandoffGeneration == _playbackGeneration &&
+      _awaitingInitialPlayback &&
+      state.status == PlayerPlaybackStatus.loading;
   Completer<YtmTrackPairing?>? _pairingCompleter;
   int _pairingGeneration = -1;
   int _mediaSwitchGeneration = 0;
@@ -820,7 +829,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           // The OS may have stopped the video without a state change. This
           // does nothing when the video is really playing.
           unawaited(_videoBackend.resumeAfterForeground());
-        } else {
+        } else if (!_isStartingAfterHandoff) {
           unawaited(togglePlayPause());
         }
         return;
@@ -899,6 +908,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _trackStablePlayback(backendState.status);
     if (backendState.status == PlayerPlaybackStatus.playing || isError) {
       _awaitingInitialPlayback = false;
+      _startingAfterHandoffGeneration = -1;
     }
     if (backendState.status == PlayerPlaybackStatus.playing) {
       _startEndWatch();
@@ -2097,6 +2107,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       await _pauseAcquisition();
+      return;
+    }
+    if (_isStartingAfterHandoff) {
+      _playbackStartWatchdog?.cancel();
+      // A pause before the first sound produces no state change to follow.
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.paused,
+        isLoadingStream: false,
+      );
+      _awaitingInitialPlayback = false;
+      _backend.cancelPendingInterruptionResume();
+      _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+      if (state.isUsingVideoBackend) {
+        unawaited(_syncExternalMediaSession(force: true));
+      }
+      await _pauseActiveBackend();
       return;
     }
     if (state.isPlaying) {
@@ -4643,6 +4669,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     _awaitingInitialPlayback = true;
+    _startingAfterHandoffGeneration = generation;
     if (!_isAppForeground) _latchBackgroundVideoResume();
     await _videoBackend.play();
   }
@@ -4831,6 +4858,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _closeHandoff(handoff);
     if (startsPlaying) {
       _awaitingInitialPlayback = true;
+      _startingAfterHandoffGeneration = generation;
       _playbackStartRetries = 0;
       _schedulePlaybackStartCheck(generation);
       try {
