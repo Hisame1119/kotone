@@ -13,8 +13,8 @@ Outputs:
   pc/installer/assets/wizard-banner-*.png  328x628 (164:314), light and dark
   pc/installer/assets/wizard-small.png   128 px, transparent
 
-pc/assets/icon/icon.ico and icon.png are the app's own "classic" icon choice
-(pc/src/appicon.rs) and are not touched.
+pc/assets/icon/icon.ico is kept untouched for the legacy Classic (Note Line) Rose
+option (pc/src/appicon.rs) and verified distinct from kotone.ico.
 """
 
 import io
@@ -49,6 +49,19 @@ def master() -> Image.Image:
     return image.crop(tuple(2 * v for v in DISC))
 
 
+_CLAMP_GB_LUT = (
+    list(range(256))
+    + [1, *range(1, 256)]
+    + [1, *range(1, 256)]
+    + list(range(256))
+)
+
+
+def clamp_gb_min_1(image: Image.Image) -> Image.Image:
+    """Keep G >= 1 and B >= 1 on every pixel (including transparent corners) to avoid Windows taskbar black patches."""
+    return image.convert("RGBA").point(_CLAMP_GB_LUT)
+
+
 def png_bytes(image: Image.Image) -> bytes:
     out = io.BytesIO()
     image.save(out, format="PNG", optimize=True)
@@ -77,7 +90,7 @@ def bitmap_bytes(image: Image.Image) -> bytes:
 def write_ico(icon: Image.Image, path: pathlib.Path) -> None:
     entries = []
     for size in BITMAP_SIZES + PNG_SIZES:
-        scaled = icon.resize((size, size), Image.Resampling.LANCZOS)
+        scaled = clamp_gb_min_1(icon.resize((size, size), Image.Resampling.LANCZOS))
         entries.append((size, bitmap_bytes(scaled) if size in BITMAP_SIZES else png_bytes(scaled)))
     offset = 6 + 16 * len(entries)
     head = struct.pack("<HHH", 0, 1, len(entries))
@@ -141,7 +154,7 @@ def main() -> None:
     WIZARD_DIR.mkdir(parents=True, exist_ok=True)
     icon = master()
     write_ico(icon, ICON_DIR / "kotone.ico")
-    (ICON_DIR / "kotone.png").write_bytes(png_bytes(icon.resize((256, 256), Image.Resampling.LANCZOS)))
+    (ICON_DIR / "kotone.png").write_bytes(png_bytes(clamp_gb_min_1(icon.resize((256, 256), Image.Resampling.LANCZOS))))
     (WIZARD_DIR / "wizard-small.png").write_bytes(png_bytes(icon.resize((128, 128), Image.Resampling.LANCZOS)))
     light = banner(icon, top="#FFF7F2", bottom="#FCE1C8", accent="#FF5E1A", letters="#3A1A10", line="#3A1A10")
     dark = banner(icon, top="#26110D", bottom="#141418", accent="#FF6B35", letters="#FFFFFF", line="#FFFFFF")

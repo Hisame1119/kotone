@@ -2,9 +2,9 @@
   "id": "kotone",
   "name": "Kotone",
   "creators": ["Kotone", "chengggit"],
-  "blurb": "Kotone's default look based on Dynamic Background: animated album-art backdrop with frosted glass, rose-coral accents, blurred inactive lyrics, and glowing sung words.",
+  "blurb": "Kotone's default look based on Dynamic Background: animated album-art backdrop with frosted glass, sunset-orange accents, blurred inactive lyrics, and glowing sung words.",
   "source": "kotone",
-  "accent": "#ff4f79",
+  "accent": "#ff6b35",
   "background": {
     "mode": "kawarp",
     "solid": "#07070b",

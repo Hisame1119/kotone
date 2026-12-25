@@ -6613,11 +6613,11 @@ fn network(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// The icon picker: grouped by Kotone's 5 icon design styles, 7 color tiles across.
+/// The icon picker: grouped by Kotone's 6 icon design styles, up to 6 color tiles across.
 fn app_icons(app: &mut App, ui: &mut Ui) {
     let gap = 10.0;
     let avail = ui.available_width();
-    let cols = if avail + gap >= 7.0 * (74.0 + gap) { 7.0 } else if avail + gap >= 4.0 * (74.0 + gap) { 4.0 } else { 2.0 };
+    let cols = if avail + gap >= 6.0 * (74.0 + gap) { 6.0 } else if avail + gap >= 4.0 * (74.0 + gap) { 4.0 } else { 2.0 };
     let w = ((avail + gap) / cols - gap).floor();
     let mut picked = None;
     for (idx, style) in crate::appicon::Style::ALL.iter().enumerate() {

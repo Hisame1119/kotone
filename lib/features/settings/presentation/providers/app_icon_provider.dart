@@ -93,17 +93,46 @@ class AppIconVariant {
   bool get isDefault =>
       style == AppIconStyle.ytm && color == AppIconColor.sunset;
 
+  /// ディスク系アイコン（Candy / 純粋 iOS 風 / Android 風）かどうか。
+  bool get isDiscStyle =>
+      style == AppIconStyle.ytm ||
+      style == AppIconStyle.ytmIos ||
+      style == AppIconStyle.ytmFlat;
+
   /// ネイティブ API へ渡すアイコン名（既定アイコンは `null`）。
   String? get nativeIconName => isDefault ? null : id;
 
-  /// 設定画面のプレビュー表示に使うアセットパス（背景つき）。
+  /// 設定画面のプレビュー表示に使う背景透過（型抜き）アセットパス。
   String get previewAssetPath =>
       'assets/icons/previews/${style.assetKey}_${color.name}.png';
 
-  /// アプリ内表示（ホーム・設定・About のバッジ）に使う、背景を
-  /// 透過にしたアセットパス。ランチャー用アイコンとは別物。
+  /// アプリ内表示（ホーム・設定・About のバッジ）に使う完全透過（型抜き）アセットパス。
   String get inAppAssetPath =>
       'assets/icons/in_app/${style.assetKey}_${color.name}.png';
+
+  /// 外側透過・内側白塗り版のアセットパス（暗背景上の mono や白シンボル必須場面向け）。
+  String get inAppWhiteAssetPath =>
+      'assets/icons/in_app_white/${style.assetKey}_${color.name}.png';
+
+  /// 表示テーマと用途に応じて型抜き版または内側白塗り版のアプリ内アセットパスを返す。
+  String resolveInAppAssetPath({
+    required bool isDark,
+    bool preferWhiteInner = false,
+  }) {
+    if (preferWhiteInner ||
+        (isDark && isDiscStyle && color == AppIconColor.mono)) {
+      return inAppWhiteAssetPath;
+    }
+    return inAppAssetPath;
+  }
+
+  /// 設定プレビュー表示用のアセットパスを返す（ダークテーマ時のディスク系 mono のみ白内抜き）。
+  String resolvePreviewAssetPath({required bool isDark}) {
+    if (isDark && isDiscStyle && color == AppIconColor.mono) {
+      return inAppWhiteAssetPath;
+    }
+    return previewAssetPath;
+  }
 
   /// ネイティブ名または保存 ID から対応するバリエーションを復元する。
   static AppIconVariant fromNativeName(String? name) {

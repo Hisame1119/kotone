@@ -106,7 +106,21 @@ YTM_PALETTES: dict[str, tuple[str, str, str, str, str, str]] = {
 DARK_BG = "#141418"
 YTM_MONO_DARK_TOP = "#262630"
 YTM_MONO_DARK_BOT = "#4C4C5C"
+YTM_IOS_MONO_DARK_TOP = "#5A5A6B"
+YTM_IOS_MONO_DARK_BOT = "#32323D"
 YTM_FLAT_MONO_DARK = "#3A3A46"
+
+# iOS YT Music camouflage geometry on 1024x1024 canvas (measured from official iOS 26 Light/Dark/Clear/Tinted):
+# - Disc outer radius: 392 (diameter 784/1024 = 76.56%, Apple HIG circular keyline)
+# - Cutout ring: center r=232 (59.2% of outer radius), stroke=28 (inner r=218, outer r=246)
+# - Cutout play triangle: equilateral (h/w = 228/198 = 1.152), centroid x=506, y=512
+YTM_IOS_R_OUTER = 392
+YTM_IOS_RING_CENTER = 232
+YTM_IOS_RING_STROKE = 28
+YTM_IOS_RING_OUTER = YTM_IOS_RING_CENTER + YTM_IOS_RING_STROKE // 2  # 246
+YTM_IOS_RING_INNER = YTM_IOS_RING_CENTER - YTM_IOS_RING_STROKE // 2  # 218
+YTM_IOS_TRI_POINTS = "440,626 638,512 440,398"
+YTM_IOS_DARK_DEPTH_FACTOR = 0.67
 
 
 def hex_to_srgb(h: str, alpha: float = 1.0) -> str:
@@ -115,6 +129,14 @@ def hex_to_srgb(h: str, alpha: float = 1.0) -> str:
     g = int(h[2:4], 16) / 255.0
     b = int(h[4:6], 16) / 255.0
     return f"srgb:{r:.5f},{g:.5f},{b:.5f},{alpha:.5f}"
+
+
+def scale_hex_rgb(h: str, factor: float) -> str:
+    h = h.lstrip("#")
+    r = min(255, max(0, round(int(h[0:2], 16) * factor)))
+    g = min(255, max(0, round(int(h[2:4], 16) * factor)))
+    b = min(255, max(0, round(int(h[4:6], 16) * factor)))
+    return f"#{r:02X}{g:02X}{b:02X}"
 
 
 def ambient_defs(uid: str, color_key: str, *, dark_base: bool = False) -> tuple[str, str]:
@@ -352,9 +374,9 @@ def _ytm_disc_svg_inner(
         f'<stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/>'
         f"</radialGradient>"
         f'<linearGradient id="{uid}rbody" x1="0.2" y1="0" x2="0.8" y2="1">'
-        f'<stop offset="0" stop-color="{fg}" stop-opacity=".92"/>'
-        f'<stop offset="0.5" stop-color="{fg}" stop-opacity=".72"/>'
-        f'<stop offset="1" stop-color="{fg}" stop-opacity=".88"/>'
+        f'<stop offset="0" stop-color="{fg}" stop-opacity="1"/>'
+        f'<stop offset="0.5" stop-color="{fg}" stop-opacity=".97"/>'
+        f'<stop offset="1" stop-color="{fg}" stop-opacity="1"/>'
         f"</linearGradient>"
         f'<linearGradient id="{uid}rhi" x1="0.15" y1="0" x2="0.85" y2="1">'
         f'<stop offset="0" stop-color="#FFFFFF" stop-opacity=".98"/>'
@@ -368,8 +390,8 @@ def _ytm_disc_svg_inner(
         f'<stop offset="1" stop-color="#FFFFFF" stop-opacity=".85"/>'
         f"</linearGradient>"
         f'<linearGradient id="{uid}tri" x1="0.2" y1="0" x2="0.8" y2="1">'
-        f'<stop offset="0" stop-color="{tri_fill}" stop-opacity=".98"/>'
-        f'<stop offset="1" stop-color="{tri_fill}" stop-opacity=".84"/>'
+        f'<stop offset="0" stop-color="{tri_fill}" stop-opacity="1"/>'
+        f'<stop offset="1" stop-color="{tri_fill}" stop-opacity=".97"/>'
         f"</linearGradient>"
         f'<filter id="{uid}sh" x="-25%" y="-25%" width="150%" height="150%">'
         f'<feDropShadow dx="0" dy="2.6" stdDeviation="3.4" flood-color="#000000" flood-opacity=".28"/>'
@@ -429,6 +451,63 @@ def svg_ytm_dark(color_key: str, uid: str = "yd", *, transparent_bg: bool = Fals
     return f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">{inner}</svg>'
 
 
+def svg_ytm_dark_mono_white_inner(uid: str = "ydmw") -> str:
+    """Dark mono Candy disc with white inner ring/triangle for high contrast on dark surfaces."""
+    inner = _ytm_disc_svg_inner(
+        uid,
+        None,
+        YTM_MONO_DARK_TOP,
+        YTM_MONO_DARK_BOT,
+        "#525262",
+        "#FFFFFF",
+        tri_fill="#FFFFFF",
+        tri_stroke="rgba(255,255,255,.72)",
+        include_glow=False,
+    )
+    return f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">{inner}</svg>'
+
+
+def svg_ytm_cutout(color_key: str, uid: str = "yc") -> str:
+    """Candy glossy disc with true transparent (alpha=0) cutout inner ring and play triangle."""
+    _, _, c_top, c_bot, _, _ = YTM_PALETTES[color_key]
+    return (
+        '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+        "<defs>"
+        f'<linearGradient id="{uid}dg" x1="0.35" y1="0" x2="0.65" y2="1">'
+        f'<stop offset="0" stop-color="{c_top}"/><stop offset="1" stop-color="{c_bot}"/>'
+        "</linearGradient>"
+        f'<linearGradient id="{uid}orim" x1="0.15" y1="0" x2="0.85" y2="1">'
+        '<stop offset="0" stop-color="#FFFFFF" stop-opacity=".95"/>'
+        '<stop offset="0.28" stop-color="#FFFFFF" stop-opacity=".28"/>'
+        '<stop offset="0.72" stop-color="#000000" stop-opacity=".20"/>'
+        '<stop offset="1" stop-color="#FFFFFF" stop-opacity=".52"/>'
+        "</linearGradient>"
+        f'<radialGradient id="{uid}oshade" cx="50%" cy="50%" r="50%">'
+        '<stop offset="0.86" stop-color="#000000" stop-opacity="0"/>'
+        '<stop offset="0.96" stop-color="#000000" stop-opacity=".16"/>'
+        '<stop offset="1" stop-color="#000000" stop-opacity=".32"/>'
+        "</radialGradient>"
+        f'<radialGradient id="{uid}sheen" cx="34%" cy="20%" r="62%">'
+        '<stop offset="0" stop-color="#FFFFFF" stop-opacity=".24"/>'
+        '<stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0"/>'
+        "</radialGradient>"
+        f'<mask id="{uid}cm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">'
+        '<rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF"/>'
+        '<circle cx="512" cy="512" r="202.5" fill="none" stroke="#000000" stroke-width="29"/>'
+        '<polygon fill="#000000" points="439,617 621,512 439,407"/>'
+        "</mask>"
+        "</defs>"
+        f'<g mask="url(#{uid}cm)">'
+        '<g transform="translate(111.6 111.6) scale(4.55)">'
+        f'<circle cx="88" cy="88" r="88" fill="url(#{uid}dg)"/>'
+        f'<circle cx="88" cy="88" r="88" fill="url(#{uid}sheen)"/>'
+        f'<circle cx="88" cy="88" r="88" fill="url(#{uid}oshade)"/>'
+        f'<circle cx="88" cy="88" r="85.2" fill="none" stroke="url(#{uid}orim)" stroke-width="4.4"/>'
+        '<circle cx="88" cy="88" r="87.3" fill="none" stroke="rgba(0,0,0,.16)" stroke-width="1.3"/>'
+        "</g></g></svg>"
+    )
+
+
 def svg_ytm_tinted(color_key: str, uid: str = "yt") -> str:
     """Candy Clear/Tinted: bright glossy white disc + cutout black ring & play triangle.
 
@@ -473,55 +552,85 @@ def svg_ytm_tinted(color_key: str, uid: str = "yt") -> str:
     )
 
 
-# --- Style `ytm_ios` (New Pure iOS Style — clean Apple grid proportions, no duplicate 3D bevels) ---
+# --- Style `ytm_ios` (iOS 26 YT Music camouflage — official proportions + native Liquid Glass lighting) ---
 
 
 def svg_ytm_ios(color_key: str, uid: str = "yi", *, transparent_bg: bool = False) -> str:
-    """Pure iOS style aligned to Apple's 1024 icon keyline circle (r=390, 76.2%)."""
-    bg, _, c_top, c_bot, glow, fg = YTM_PALETTES[color_key]
+    """iOS YT Music camouflage disc: solid color without baked gradient or outer glow."""
+    bg, _, _, _, solid, fg = YTM_PALETTES[color_key]
     bg_rect = "" if transparent_bg else f'<rect width="1024" height="1024" fill="{bg}"/>'
-    glow_el = (
-        ""
-        if transparent_bg
-        else f'<circle cx="512" cy="520" r="430" fill="url(#{uid}gl)"/>'
-    )
     return (
         f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
-        f"<defs>"
-        f'<radialGradient id="{uid}gl" cx="50%" cy="50%" r="50%">'
-        f'<stop offset="0.80" stop-color="{glow}" stop-opacity=".18"/>'
-        f'<stop offset="1" stop-color="{glow}" stop-opacity="0"/>'
-        f"</radialGradient>"
-        f'<linearGradient id="{uid}dg" x1="0.35" y1="0" x2="0.65" y2="1">'
-        f'<stop offset="0" stop-color="{c_top}"/><stop offset="1" stop-color="{c_bot}"/>'
-        f"</linearGradient>"
-        f"</defs>"
         f"{bg_rect}"
-        f"{glow_el}"
-        f'<circle cx="512" cy="512" r="390" fill="url(#{uid}dg)"/>'
-        f'<circle cx="512" cy="512" r="214" fill="none" stroke="{fg}" stroke-width="24"/>'
-        f'<polygon fill="{fg}" points="450,612 628,512 450,412"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_R_OUTER}" fill="{solid}"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_RING_CENTER}" fill="none" stroke="{fg}" stroke-width="{YTM_IOS_RING_STROKE}"/>'
+        f'<polygon fill="{fg}" points="{YTM_IOS_TRI_POINTS}"/>'
         f"</svg>"
     )
 
 
 def svg_ytm_ios_dark(color_key: str, uid: str = "yid", *, transparent_bg: bool = False) -> str:
-    _, dark_bg, c_top, c_bot, _, _ = YTM_PALETTES[color_key]
-    dt = c_top if color_key != "mono" else YTM_MONO_DARK_TOP
-    db = c_bot if color_key != "mono" else YTM_MONO_DARK_BOT
-    bg_rect = "" if transparent_bg else f'<rect width="1024" height="1024" fill="{dark_bg}"/>'
+    _, dark_bg, _, _, solid, _ = YTM_PALETTES[color_key]
+    if color_key == "mono":
+        dt, db = YTM_IOS_MONO_DARK_TOP, YTM_IOS_MONO_DARK_BOT
+    else:
+        dt, db = solid, scale_hex_rgb(solid, YTM_IOS_DARK_DEPTH_FACTOR)
+    bg_defs = (
+        ""
+        if transparent_bg
+        else (
+            f'<linearGradient id="{uid}bg" x1="0.5" y1="0" x2="0.5" y2="1">'
+            '<stop offset="0" stop-color="#313131"/><stop offset="1" stop-color="#141414"/>'
+            "</linearGradient>"
+        )
+    )
+    bg_rect = "" if transparent_bg else f'<rect width="1024" height="1024" fill="url(#{uid}bg)"/>'
     return (
         f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
         f"<defs>"
-        f'<linearGradient id="{uid}dg" x1="0.35" y1="0" x2="0.65" y2="1">'
+        f"{bg_defs}"
+        f'<linearGradient id="{uid}dg" x1="0.5" y1="0" x2="0.5" y2="1">'
         f'<stop offset="0" stop-color="{dt}"/><stop offset="1" stop-color="{db}"/>'
         f"</linearGradient>"
         f"</defs>"
         f"{bg_rect}"
-        f'<circle cx="512" cy="512" r="390" fill="url(#{uid}dg)"/>'
-        f'<circle cx="512" cy="512" r="214" fill="none" stroke="{dark_bg}" stroke-width="24"/>'
-        f'<polygon fill="{dark_bg}" points="450,612 628,512 450,412"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_R_OUTER}" fill="url(#{uid}dg)"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_RING_CENTER}" fill="none" stroke="{dark_bg}" stroke-width="{YTM_IOS_RING_STROKE}"/>'
+        f'<polygon fill="{dark_bg}" points="{YTM_IOS_TRI_POINTS}"/>'
         f"</svg>"
+    )
+
+
+def svg_ytm_ios_dark_mono_white_inner(uid: str = "yidmw") -> str:
+    return (
+        f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+        f"<defs>"
+        f'<linearGradient id="{uid}dg" x1="0.5" y1="0" x2="0.5" y2="1">'
+        f'<stop offset="0" stop-color="{YTM_IOS_MONO_DARK_TOP}"/><stop offset="1" stop-color="{YTM_IOS_MONO_DARK_BOT}"/>'
+        f"</linearGradient>"
+        f"</defs>"
+        f'<circle cx="512" cy="512" r="{YTM_IOS_R_OUTER}" fill="url(#{uid}dg)"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_RING_CENTER}" fill="none" stroke="#FFFFFF" stroke-width="{YTM_IOS_RING_STROKE}"/>'
+        f'<polygon fill="#FFFFFF" points="{YTM_IOS_TRI_POINTS}"/>'
+        f"</svg>"
+    )
+
+
+def svg_ytm_ios_cutout(color_key: str, uid: str = "yic") -> str:
+    """iOS YT Music camouflage disc (r=392, ring r=232 stroke=28) with solid fill and true evenodd cutout."""
+    _, _, _, _, solid, _ = YTM_PALETTES[color_key]
+    p0, p1, p2 = YTM_IOS_TRI_POINTS.split()
+    return (
+        '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+        f'<path fill="{solid}" fill-rule="evenodd" '
+        f'd="M512,{512 - YTM_IOS_R_OUTER} A{YTM_IOS_R_OUTER},{YTM_IOS_R_OUTER} 0 1,0 512,{512 + YTM_IOS_R_OUTER} '
+        f"A{YTM_IOS_R_OUTER},{YTM_IOS_R_OUTER} 0 1,0 512,{512 - YTM_IOS_R_OUTER} Z "
+        f"M512,{512 - YTM_IOS_RING_OUTER} A{YTM_IOS_RING_OUTER},{YTM_IOS_RING_OUTER} 0 1,1 512,{512 + YTM_IOS_RING_OUTER} "
+        f"A{YTM_IOS_RING_OUTER},{YTM_IOS_RING_OUTER} 0 1,1 512,{512 - YTM_IOS_RING_OUTER} Z "
+        f"M512,{512 - YTM_IOS_RING_INNER} A{YTM_IOS_RING_INNER},{YTM_IOS_RING_INNER} 0 1,0 512,{512 + YTM_IOS_RING_INNER} "
+        f"A{YTM_IOS_RING_INNER},{YTM_IOS_RING_INNER} 0 1,0 512,{512 - YTM_IOS_RING_INNER} Z "
+        f'M{p0} L{p1} L{p2} Z"/>'
+        "</svg>"
     )
 
 
@@ -529,14 +638,14 @@ def svg_ytm_ios_tinted(color_key: str, uid: str = "yit") -> str:
     return (
         '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
         '<rect width="1024" height="1024" fill="#000000"/>'
-        '<circle cx="512" cy="512" r="390" fill="#FFFFFF"/>'
-        '<circle cx="512" cy="512" r="214" fill="none" stroke="#000000" stroke-width="24"/>'
-        '<polygon fill="#000000" points="450,612 628,512 450,412"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_R_OUTER}" fill="#FFFFFF"/>'
+        f'<circle cx="512" cy="512" r="{YTM_IOS_RING_CENTER}" fill="none" stroke="#000000" stroke-width="{YTM_IOS_RING_STROKE}"/>'
+        f'<polygon fill="#000000" points="{YTM_IOS_TRI_POINTS}"/>'
         "</svg>"
     )
 
 
-# --- Style `ytm_flat` (Android Style — Apple grid r=390 on iOS, Material 52dp on Android) ---
+# --- Style `ytm_flat` (Android YT Music camouflage — Material 52dp on Android) ---
 
 
 def svg_ytm_flat(color_key: str, uid: str = "yf", *, transparent_bg: bool = False) -> str:
@@ -546,7 +655,7 @@ def svg_ytm_flat(color_key: str, uid: str = "yf", *, transparent_bg: bool = Fals
         f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
         f"{bg_rect}"
         f'<circle cx="512" cy="512" r="390" fill="{solid}"/>'
-        f'<circle cx="512" cy="512" r="212" fill="none" stroke="{fg}" stroke-width="26"/>'
+        f'<circle cx="512" cy="512" r="228" fill="none" stroke="{fg}" stroke-width="32"/>'
         f'<polygon fill="{fg}" points="446,614 628,512 446,410"/>'
         f"</svg>"
     )
@@ -560,9 +669,33 @@ def svg_ytm_flat_dark(color_key: str, uid: str = "yfd", *, transparent_bg: bool 
         f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
         f"{bg_rect}"
         f'<circle cx="512" cy="512" r="390" fill="{disc}"/>'
-        f'<circle cx="512" cy="512" r="212" fill="none" stroke="{dark_bg}" stroke-width="26"/>'
+        f'<circle cx="512" cy="512" r="228" fill="none" stroke="{dark_bg}" stroke-width="32"/>'
         f'<polygon fill="{dark_bg}" points="446,614 628,512 446,410"/>'
         f"</svg>"
+    )
+
+
+def svg_ytm_flat_dark_mono_white_inner(uid: str = "yfdmw") -> str:
+    return (
+        f'<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+        f'<circle cx="512" cy="512" r="390" fill="{YTM_FLAT_MONO_DARK}"/>'
+        f'<circle cx="512" cy="512" r="228" fill="none" stroke="#FFFFFF" stroke-width="32"/>'
+        f'<polygon fill="#FFFFFF" points="446,614 628,512 446,410"/>'
+        f"</svg>"
+    )
+
+
+def svg_ytm_flat_cutout(color_key: str, uid: str = "yfc") -> str:
+    """Android YT Music camouflage disc (r=390, ring r=228 stroke=32) with true evenodd cutout."""
+    _, _, _, _, solid, _ = YTM_PALETTES[color_key]
+    return (
+        '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
+        f'<path fill="{solid}" fill-rule="evenodd" '
+        'd="M512,122 A390,390 0 1,0 512,902 A390,390 0 1,0 512,122 Z '
+        "M512,268 A244,244 0 1,1 512,756 A244,244 0 1,1 512,268 Z "
+        "M512,300 A212,212 0 1,0 512,724 A212,212 0 1,0 512,300 Z "
+        'M446,614 L628,512 L446,410 Z"/>'
+        "</svg>"
     )
 
 
@@ -571,7 +704,7 @@ def svg_ytm_flat_tinted(color_key: str, uid: str = "yft") -> str:
         '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
         '<rect width="1024" height="1024" fill="#000000"/>'
         '<circle cx="512" cy="512" r="390" fill="#FFFFFF"/>'
-        '<circle cx="512" cy="512" r="212" fill="none" stroke="#000000" stroke-width="26"/>'
+        '<circle cx="512" cy="512" r="228" fill="none" stroke="#000000" stroke-width="32"/>'
         '<polygon fill="#000000" points="446,614 628,512 446,410"/>'
         "</svg>"
     )
@@ -746,60 +879,123 @@ def build_liquid_glass_current(color_key: str) -> tuple[dict, dict[str, str]]:
 
 def build_liquid_glass_disc(color_key: str, *, style_key: str) -> tuple[dict, dict[str, str]]:
     """Separated transparent SVG layers for iOS 26 Icon Composer (.icon) bundles."""
-    light_bg, dark_bg, c_top, c_bot, solid, fg = YTM_PALETTES[color_key]
-    if style_key == "ytm_flat":
-        disc_fill = f'fill="{solid}"'
-        disc_defs = ""
-        r_outer, r_in_hi, r_in_lo = 390, 225, 199
-        tri_pts = "446,614 628,512 446,410"
-        specular_disc = False
-    elif style_key == "ytm_ios":
-        disc_defs = (
-            '<defs><linearGradient id="dg" x1="0.35" y1="0" x2="0.65" y2="1">'
-            f'<stop offset="0" stop-color="{c_top}"/><stop offset="1" stop-color="{c_bot}"/>'
-            "</linearGradient></defs>"
-        )
-        disc_fill = 'fill="url(#dg)"'
-        r_outer, r_in_hi, r_in_lo = 390, 226, 202
-        tri_pts = "450,612 628,512 450,412"
-        specular_disc = True
-    else:  # ytm (Candy)
-        disc_defs = (
-            '<defs><linearGradient id="dg" x1="0.35" y1="0" x2="0.65" y2="1">'
-            f'<stop offset="0" stop-color="{c_top}"/><stop offset="1" stop-color="{c_bot}"/>'
-            "</linearGradient></defs>"
-        )
-        disc_fill = 'fill="url(#dg)"'
-        r_outer, r_in_hi, r_in_lo = 400, 217, 188
-        tri_pts = "439,617 621,512 439,407"
-        specular_disc = True
+    light_bg, dark_bg, _, _, solid, _ = YTM_PALETTES[color_key]
+    if style_key == "ytm_ios":
+        disc_cutout_svg = svg_ytm_ios_cutout(color_key, uid="lg_")
+        if color_key == "mono":
+            dark_top = hex_to_srgb(YTM_IOS_MONO_DARK_TOP)
+            dark_bot = hex_to_srgb(YTM_IOS_MONO_DARK_BOT)
+        else:
+            dark_top = hex_to_srgb(solid)
+            dark_bot = hex_to_srgb(scale_hex_rgb(solid, YTM_IOS_DARK_DEPTH_FACTOR))
+        manifest = {
+            "fill-specializations": [
+                {"value": "system-light"},
+                {"appearance": "dark", "value": "system-dark"},
+            ],
+            "groups": [
+                {
+                    "name": "Disc Cutout",
+                    "blur-material": 0.15,
+                    "lighting": "individual",
+                    "layers": [
+                        {
+                            "name": "disc",
+                            "image-name": "disc.svg",
+                            "glass": True,
+                            "fill-specializations": [
+                                {"value": {"solid": hex_to_srgb(solid)}},
+                                {
+                                    "appearance": "dark",
+                                    "value": {"linear-gradient": [dark_top, dark_bot]},
+                                },
+                                {
+                                    "appearance": "tinted",
+                                    "value": {"solid": "extended-gray:1.00000,1.00000"},
+                                },
+                            ],
+                        }
+                    ],
+                    "shadow-specializations": [
+                        {"value": {"kind": "layer-color", "opacity": 0.55}},
+                        {
+                            "appearance": "dark",
+                            "value": {"kind": "neutral", "opacity": 0.65},
+                        },
+                        {
+                            "appearance": "tinted",
+                            "value": {"kind": "neutral", "opacity": 0.35},
+                        },
+                    ],
+                    "specular": True,
+                    "translucency-specializations": [
+                        {"value": {"enabled": True, "value": 0.5}},
+                        {
+                            "appearance": "dark",
+                            "value": {"enabled": True, "value": 0.4},
+                        },
+                        {
+                            "appearance": "tinted",
+                            "value": {"enabled": True, "value": 0.35},
+                        },
+                    ],
+                },
+            ],
+            "supported-platforms": {"circles": ["watchOS"], "squares": "shared"},
+        }
+        return manifest, {"disc.svg": disc_cutout_svg}
 
-    # Cutout disc SVG: disc with ring & triangle punched out via evenodd for clean native Clear/Tinted
-    disc_cutout_svg = (
-        '<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">'
-        f"{disc_defs}"
-        f'<path {disc_fill} fill-rule="evenodd" '
-        f'd="M512,{512 - r_outer} A{r_outer},{r_outer} 0 1,0 512,{512 + r_outer} '
-        f"A{r_outer},{r_outer} 0 1,0 512,{512 - r_outer} Z "
-        f"M512,{512 - r_in_hi} A{r_in_hi},{r_in_hi} 0 1,1 512,{512 + r_in_hi} "
-        f"A{r_in_hi},{r_in_hi} 0 1,1 512,{512 - r_in_hi} Z "
-        f"M512,{512 - r_in_lo} A{r_in_lo},{r_in_lo} 0 1,0 512,{512 + r_in_lo} "
-        f"A{r_in_lo},{r_in_lo} 0 1,0 512,{512 - r_in_lo} Z "
-        f'M{tri_pts.split()[0]} L{tri_pts.split()[1]} L{tri_pts.split()[2]} Z"/>'
-        "</svg>"
-    )
+    if style_key == "ytm_flat":
+        disc_cutout_svg = svg_ytm_flat_cutout(color_key, uid="lg_")
+        manifest = {
+            "fill-specializations": [
+                {"value": {"solid": hex_to_srgb(light_bg)}},
+                {"appearance": "dark", "value": {"solid": hex_to_srgb(dark_bg)}},
+            ],
+            "groups": [
+                {
+                    "name": "Disc Cutout",
+                    "layers": [{"name": "disc", "image-name": "disc.svg"}],
+                    "shadow": {"kind": "layer-color", "opacity": 0.35},
+                    "specular": False,
+                    "translucency": {"enabled": False, "value": 0.45},
+                },
+            ],
+            "supported-platforms": {"circles": ["watchOS"], "squares": "shared"},
+        }
+        return manifest, {"disc.svg": disc_cutout_svg}
+
+    # ytm (Candy) — glossy Candy sheen/bevel + true cutout mask on system light/dark
+    disc_cutout_svg = svg_ytm_cutout(color_key, uid="lg_")
     manifest = {
         "fill-specializations": [
-            {"value": {"solid": hex_to_srgb(light_bg)}},
-            {"appearance": "dark", "value": {"solid": hex_to_srgb(dark_bg)}},
+            {"value": "system-light"},
+            {"appearance": "dark", "value": "system-dark"},
         ],
         "groups": [
             {
                 "name": "Disc Cutout",
-                "layers": [{"name": "disc", "image-name": "disc.svg"}],
-                "shadow": {"kind": "layer-color", "opacity": 0.35},
-                "specular": specular_disc,
-                "translucency": {"enabled": specular_disc, "value": 0.45},
+                "lighting": "individual",
+                "layers": [
+                    {
+                        "name": "disc",
+                        "image-name": "disc.svg",
+                        "glass": True,
+                    }
+                ],
+                "shadow-specializations": [
+                    {"value": {"kind": "layer-color", "opacity": 0.4}},
+                    {
+                        "appearance": "dark",
+                        "value": {"kind": "neutral", "opacity": 0.55},
+                    },
+                    {
+                        "appearance": "tinted",
+                        "value": {"kind": "neutral", "opacity": 0.35},
+                    },
+                ],
+                "specular": True,
+                "translucency": {"enabled": True, "value": 0.45},
             },
         ],
         "supported-platforms": {"circles": ["watchOS"], "squares": "shared"},
