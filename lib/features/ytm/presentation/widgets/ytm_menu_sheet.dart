@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import 'ytm_artwork.dart';
@@ -25,7 +26,11 @@ class YtmMenuSheetFrame extends StatelessWidget {
     this.artworkShape = BoxShape.rectangle,
     this.headerActions = const [],
     this.topChildren = const [],
-  });
+    this.titleOnlyHeader = false,
+  }) : assert(
+         !titleOnlyHeader || (subtitle == null && artworkUrl == null),
+         'titleOnlyHeader sheets must not pass subtitle or artworkUrl',
+       );
 
   /// 見出しの右に並べる小さなボタン（いいね・閉じるなど）。
   final List<Widget> headerActions;
@@ -40,6 +45,12 @@ class YtmMenuSheetFrame extends StatelessWidget {
 
   /// アーティストは丸い画像にする。
   final BoxShape artworkShape;
+
+  /// True for sheets that are not about a track or artist (for example the
+  /// lyrics provider and sleep timer selections): the header is a
+  /// start-aligned bold title above a divider, with no artwork box or
+  /// subtitle. [fallbackIcon] and [artworkShape] are ignored in that case.
+  final bool titleOnlyHeader;
   final List<Widget> children;
 
   @override
@@ -73,54 +84,62 @@ class YtmMenuSheetFrame extends StatelessWidget {
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                  child: Row(
-                    children: [
-                      YtmArtwork(
-                        artworkUrl: artworkUrl,
-                        size: 50,
-                        borderRadius: artworkShape == BoxShape.circle
-                            ? BorderRadius.circular(25)
-                            : BorderRadius.circular(10),
-                        fallbackIcon: fallbackIcon,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: surface.foreground,
-                              ),
-                            ),
-                            if (subtitleText.isNotEmpty) ...[
-                              const SizedBox(height: 2),
+                if (titleOnlyHeader)
+                  LiquidGlassSheetTitleHeader(
+                    title: title,
+                    padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 4, 0),
+                    trailing: headerActions,
+                  )
+                else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                    child: Row(
+                      children: [
+                        YtmArtwork(
+                          artworkUrl: artworkUrl,
+                          size: 50,
+                          borderRadius: artworkShape == BoxShape.circle
+                              ? BorderRadius.circular(25)
+                              : BorderRadius.circular(10),
+                          fallbackIcon: fallbackIcon,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                               Text(
-                                subtitleText,
+                                title,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: surface.fg(0.66),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: surface.foreground,
                                 ),
                               ),
+                              if (subtitleText.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitleText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: surface.fg(0.66),
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                      ...headerActions,
-                    ],
+                        ...headerActions,
+                      ],
+                    ),
                   ),
-                ),
-                Divider(height: 1, color: surface.hairline(0.12)),
+                  Divider(height: 1, color: surface.hairline(0.12)),
+                ],
                 Flexible(
                   child: SingleChildScrollView(
                     child: Column(
@@ -224,6 +243,7 @@ Future<T?> showYtmMenuSheet<T>(
   String? artworkUrl,
   IconData fallbackIcon = Icons.music_note_rounded,
   BoxShape artworkShape = BoxShape.rectangle,
+  bool titleOnlyHeader = false,
   List<YtmMenuSheetAction<T>> headerActions = const [],
   YtmMenuSheetActionsBuilder<T>? headerActionsBuilder,
   List<YtmMenuSheetAction<T>> quickActions = const [],
@@ -256,17 +276,34 @@ Future<T?> showYtmMenuSheet<T>(
           artworkUrl: artworkUrl,
           fallbackIcon: fallbackIcon,
           artworkShape: artworkShape,
+          titleOnlyHeader: titleOnlyHeader,
           headerActions: [
             for (final action in resolvedHeader)
               IconButton(
                 key: action.key,
                 tooltip: action.label,
+                constraints: titleOnlyHeader ? kMinTapTargetConstraints : null,
+                padding: titleOnlyHeader ? EdgeInsets.zero : null,
+                style: titleOnlyHeader
+                    ? IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                      )
+                    : null,
                 icon: ytmMenuActionIcon(action, color: action.iconColor),
                 onPressed: action.enabled ? () => handleTap(action) : null,
               ),
             IconButton(
               key: closeButtonKey,
               tooltip: context.l10n.commonClose,
+              constraints: titleOnlyHeader ? kMinTapTargetConstraints : null,
+              padding: titleOnlyHeader ? EdgeInsets.zero : null,
+              style: titleOnlyHeader
+                  ? IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                    )
+                  : null,
               icon: const Icon(Icons.close_rounded),
               onPressed: () => Navigator.of(context).pop(),
             ),

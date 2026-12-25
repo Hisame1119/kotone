@@ -423,6 +423,60 @@ Future<T?> showLiquidGlassSheet<T>({
   );
 }
 
+/// Title-only sheet header shared by the single-choice sheet and menu
+/// sheets that have no artwork: a start-aligned bold title above a divider.
+///
+/// [trailing] holds optional header buttons (for example a close button) at
+/// the end side; when empty, no gap is added. The divider is part of this
+/// widget, so callers must not add their own below it.
+class LiquidGlassSheetTitleHeader extends StatelessWidget {
+  const LiquidGlassSheetTitleHeader({
+    super.key,
+    required this.title,
+    this.trailing = const [],
+    this.padding = const EdgeInsetsDirectional.fromSTEB(20, 4, 20, 12),
+  });
+
+  final String title;
+  final List<Widget> trailing;
+  final EdgeInsetsDirectional padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: padding,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: surface.foreground,
+                  ),
+                ),
+              ),
+              if (trailing.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                ...trailing,
+              ],
+            ],
+          ),
+        ),
+        Divider(height: 1, color: surface.hairline(0.12)),
+      ],
+    );
+  }
+}
+
 /// A selectable option row for [showLiquidGlassOptionSheet].
 class LiquidGlassOptionItem<T> {
   const LiquidGlassOptionItem({
@@ -499,23 +553,7 @@ class _LiquidGlassOptionSheetBodyState<T>
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(20, 4, 20, 12),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                widget.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: surface.foreground,
-                ),
-              ),
-            ),
-          ),
-          Divider(height: 1, color: surface.hairline(0.12)),
+          LiquidGlassSheetTitleHeader(title: widget.title),
           Flexible(
             child: SingleChildScrollView(
               controller: widget.scrollController,
