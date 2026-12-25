@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "Проверка файла не пройдена. Установка отменена.",
   "msgTvUpdateInstallFailed": "Не удалось запустить установщик.",
   "tvLoginSenderDescriptionManual": "Отсканируйте QR-код на ТВ в той же сети Wi-Fi или введите адрес ТВ и 6-значный код с экрана телевизора.",
-  "playerLikeCount": "{count, plural, one{{count} отметка «Нравится»} few{{count} отметки «Нравится»} many{{count} отметок «Нравится»} other{{count} отметки «Нравится»}}"
+  "playerLikeCount": "{count, plural, one{{count} отметка «Нравится»} few{{count} отметки «Нравится»} many{{count} отметок «Нравится»} other{{count} отметки «Нравится»}}",
+  "stationLayoutStandard": "Переключить на вид 16:9 и чат",
+  "stationLayoutVertical": "Переключить на вертикальный эфир"
 }

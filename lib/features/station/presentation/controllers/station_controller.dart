@@ -571,6 +571,22 @@ class StationController extends Notifier<StationState> {
     });
   }
 
+  /// Arms auto-play for the station tab and starts the focused station when
+  /// it is not already owned and loaded. Leaves an explicitly paused station
+  /// untouched when returning to the same item.
+  Future<void> ensurePlayingCurrent() async {
+    if (!ref.mounted) return;
+    final current = state.current;
+    if (!state.autoPlayArmed) {
+      state = state.copyWith(autoPlayArmed: true);
+    }
+    if (current == null) return;
+    if (state.loadedVideoId == current.videoId && _owns) {
+      return;
+    }
+    await _playIndex(state.index, chosenByUser: true);
+  }
+
   /// Toggles play/pause for the focused station.
   Future<void> togglePlayPause() async {
     final current = state.current;

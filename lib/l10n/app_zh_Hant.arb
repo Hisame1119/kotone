@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "更新檔核驗失敗，已中止安裝。",
   "msgTvUpdateInstallFailed": "無法啟動安裝程式。",
   "tvLoginSenderDescriptionManual": "請掃描同一 Wi-Fi 下電視畫面上的 QR 碼，或輸入電視畫面上顯示的位址與 6 位數驗證碼。",
-  "playerLikeCount": "{count, plural, other{{count}次喜歡}}"
+  "playerLikeCount": "{count, plural, other{{count}次喜歡}}",
+  "stationLayoutStandard": "切換至 16:9 與聊天室版面",
+  "stationLayoutVertical": "切換至直式直播版面"
 }

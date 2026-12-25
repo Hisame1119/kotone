@@ -3464,5 +3464,13 @@
       }
     },
     "description": "メインプレイヤーの高評価ボタン下に表示するいいね件数の読み上げラベル（名詞句）。{count}はいいね件数"
+  },
+  "stationLayoutStandard": "16:9 とチャット表示に切り替え",
+  "@stationLayoutStandard": {
+    "description": "Station top bar button tooltip/semantics (verb phrase): switches from full-bleed vertical live view to 16:9 video with half-height live chat sheet"
+  },
+  "stationLayoutVertical": "縦型ライブ表示に切り替え",
+  "@stationLayoutVertical": {
+    "description": "Station top bar button tooltip/semantics (verb phrase): switches from 16:9 video with live chat sheet back to full-bleed vertical live view"
   }
 }

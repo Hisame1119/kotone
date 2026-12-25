@@ -880,5 +880,7 @@
   "msgTvUpdateVerificationFailed": "अपडेट सत्यापन विफल रहा। इंस्टॉलेशन रद्द किया गया।",
   "msgTvUpdateInstallFailed": "पैकेज इंस्टॉलर खोला नहीं जा सका।",
   "tvLoginSenderDescriptionManual": "एक ही Wi-Fi पर टीवी स्क्रीन का QR कोड स्कैन करें, या टीवी पर दिख रहा पता और 6 अंकों का कोड दर्ज करें।",
-  "playerLikeCount": "{count, plural, one{{count} पसंद} other{{count} पसंद}}"
+  "playerLikeCount": "{count, plural, one{{count} पसंद} other{{count} पसंद}}",
+  "stationLayoutStandard": "16:9 और चैट लेआउट पर स्विच करें",
+  "stationLayoutVertical": "वर्टिकल लाइव लेआउट पर स्विच करें"
 }
