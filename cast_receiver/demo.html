@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Kotone receiver demo</title>
-<link rel="stylesheet" href="receiver.css">
+<link rel="stylesheet" href="receiver.css?v=2">
 </head>
 <!-- Local layout check with made-up lines. Not uploaded. ?sync=word|line|none&t=ms&paused -->
 <body data-view="idle">
@@ -13,8 +13,8 @@
 <footer id="credit"></footer>
 <div id="paused"></div>
 <script type="module">
-import { parseLyrics } from './protocol.js';
-import { View } from './view.js';
+import { parseLyrics } from './protocol.js?v=2';
+import { View } from './view.js?v=2';
 const q = new URLSearchParams(location.search);
 const samples = ['これは表示を確かめるための見本です', 'The current line grows and fills word by word',
   'とても長い行が画面の端まで届いたときに、文字が切れずにきれいに折り返されるかどうかを確かめるための文章です',
