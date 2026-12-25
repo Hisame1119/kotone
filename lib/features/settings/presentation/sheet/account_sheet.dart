@@ -2595,19 +2595,23 @@ class _UnisonImportSheetState extends State<_UnisonImportSheet> {
 /// 問題報告の外部ページ（GitHub Issues）。
 const String feedbackReportUrl = 'https://github.com/Hisame1119/kotone/issues';
 
-class FeedbackSettingsPage extends StatelessWidget {
-  const FeedbackSettingsPage({
-    super.key,
-    this.formEnabled = feedbackFormEnabled,
-  });
+class FeedbackSettingsPage extends ConsumerWidget {
+  const FeedbackSettingsPage({super.key, this.formEnabled});
 
-  /// アプリ内フォームの入口を出すか。既定は機能フラグ（既定無効）に
-  /// 従い、無効時は現行どおり外部ページへの導線だけを出す。
-  final bool formEnabled;
+  /// アプリ内フォームの入口を出すか。未指定時は、ビルド時フラグが
+  /// 有効な検証用ビルドか、インストール済みビルドが早期版
+  /// （dev / nightly）のときに表示する。同一バイナリが stable へ
+  /// 昇格した後は素性が stable になるため入口は自動で消え、
+  /// 判定できない場合も出さない（外部ページへの導線だけを出す）。
+  final bool? formEnabled;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final installedChannel = ref.watch(installedBuildChannelProvider).value;
+    final formEnabled =
+        this.formEnabled ??
+        (feedbackFormEnabled || installedChannel == BuildChannel.early);
     final externalIcon = Icon(
       Icons.open_in_new_rounded,
       size: 18,
