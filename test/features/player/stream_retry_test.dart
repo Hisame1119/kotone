@@ -326,6 +326,82 @@ void main() {
     });
   });
 
+  group('start position (#159)', () {
+    Future<void> resume(_Bench t, [int ms = 90000]) async {
+      unawaited(t.player.playTrack(_a, queue: [_a], startPositionMs: ms));
+      await t.wait();
+    }
+
+    _retryTest('starts there and shows it while loading', (t) async {
+      t.api.gate = Completer<void>();
+      await resume(t);
+      expect(t.state.status, PlayerPlaybackStatus.loading);
+      expect(t.state.positionMs, 90000);
+      expect(t.player.currentPlaybackPositionMs, 90000);
+      t.api.gate!.complete();
+      await t.wait();
+      expect(t.state.isPlaying, isTrue);
+      expect(t.engine.currentPositionMs, 90000);
+      expect(t.state.queue, [_a]);
+    });
+
+    _retryTest('a position at or past the end starts over', (t) async {
+      await resume(t, 180000);
+      expect(t.engine.currentPositionMs, 0);
+      await resume(t, -5);
+      expect(t.engine.currentPositionMs, 0);
+    });
+
+    _retryTest('survives a failed first attempt', (t) async {
+      t.api.fails = (_, n) => n == 1;
+      await resume(t);
+      expect(t.engine.loads, 0);
+      await t.wait(s * 2);
+      expect(t.api.count('a'), 2);
+      expect(t.engine.currentPositionMs, 90000);
+    });
+
+    _retryTest('a seek while retrying wins', (t) async {
+      t.api.fails = (_, n) => n == 1;
+      await resume(t);
+      unawaited(t.player.seekToMs(30000));
+      await t.wait(s * 2);
+      expect(t.engine.currentPositionMs, 30000);
+    });
+
+    _retryTest('an engine failure resumes from where it was', (t) async {
+      await resume(t);
+      t.fail();
+      await t.wait(s * 3);
+      expect(t.engine.loads, 2);
+      expect(t.engine.currentPositionMs, 90000);
+    });
+
+    _retryTest('a downloaded track starts there too', (t) async {
+      await t.store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: _a,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 3,
+          durationMs: 180000,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+      );
+      await resume(t);
+      expect(t.api.calls, isEmpty);
+      expect(t.engine.currentPositionMs, 90000);
+    });
+
+    _retryTest('the next play starts from the beginning', (t) async {
+      await resume(t);
+      unawaited(t.player.playTrack(_b, queue: [_b]));
+      await t.wait();
+      expect(t.engine.currentPositionMs, 0);
+      expect(t.state.positionMs, 0);
+    });
+  });
+
   group('track start', () {
     _retryTest('empty results are retried until a stream arrives', (t) async {
       t.api.fails = (_, n) => n <= 3;

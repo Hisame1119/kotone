@@ -12,6 +12,7 @@ import '../../domain/ytm_models.dart';
 import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_episode_row.dart';
 import 'ytm_track_tile.dart';
 
 /// 棚レイアウトの表示スタイル。
@@ -27,6 +28,7 @@ class YtmShelfSection extends ConsumerWidget {
     this.onTrackPlayed,
     this.titleOverride,
     this.singleTrackQueue = false,
+    this.playEpisodesDirectly = false,
   });
 
   final YtmShelf shelf;
@@ -41,6 +43,10 @@ class YtmShelfSection extends ConsumerWidget {
   /// 既定の false は棚の再生可能曲全体をキューにする。ホームの棚と、
   /// アーティスト画面の「動画」「トップソング」棚（#115）が true。
   final bool singleTrackQueue;
+
+  /// Plays episode-treated items on tap instead of opening their detail page.
+  /// Only the artist page's "Videos" shelf does this (#159).
+  final bool playEpisodesDirectly;
 
   /// [item] を選んだときに渡すキュー。
   ///
@@ -106,7 +112,9 @@ class YtmShelfSection extends ConsumerWidget {
             ],
           ),
         ),
-        if (layout == YtmShelfLayout.list)
+        if (shelf.isEpisodeShelf)
+          YtmEpisodeShelfList(episodes: shelf.episodes)
+        else if (layout == YtmShelfLayout.list)
           Column(
             children: [
               for (var i = 0; i < shelf.items.length; i++)
@@ -121,6 +129,7 @@ class YtmShelfSection extends ConsumerWidget {
                       inSongMixShelf: inSongMixShelf,
                     ),
                     openPlayerOnPlay: openPlayerOnPlay,
+                    playEpisodesDirectly: playEpisodesDirectly,
                     onTap: (shelf.items[i].isPlayable && onTrackPlayed != null)
                         ? () {
                             unawaited(
@@ -163,6 +172,7 @@ class YtmShelfSection extends ConsumerWidget {
                       inSongMixShelf: inSongMixShelf,
                     ),
                     openPlayerOnPlay: openPlayerOnPlay,
+                    playEpisodesDirectly: playEpisodesDirectly,
                     onTrackPlayed: onTrackPlayed,
                   ),
                 );
@@ -183,7 +193,11 @@ class YtmShelfCard extends ConsumerStatefulWidget {
     required this.openPlayerOnPlay,
     this.onTrackPlayed,
     this.titleOverride,
+    this.playEpisodesDirectly = false,
   });
+
+  /// See [YtmShelfSection.playEpisodesDirectly].
+  final bool playEpisodesDirectly;
 
   final YtmTrack item;
 
@@ -247,8 +261,13 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                   artworkUrl: item.artworkUrl,
                   subtitle: sub,
                   itemType: item.itemType,
+                  isPodcastShow: item.isPodcastShow,
                 ),
               );
+              return;
+            }
+            if (item.isEpisode && !widget.playEpisodesDirectly) {
+              unawaited(showYtmEpisode(context, item));
               return;
             }
             if (item.isPlayable) {

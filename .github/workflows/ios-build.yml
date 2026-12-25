@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Windows is nightly only for now, so it keeps its own display version
+  # instead of following the mobile version. Update it by hand.
+  WINDOWS_VERSION: '0.2.1'
+
 jobs:
   analyze-and-test:
     name: Analyze & Test
@@ -541,7 +546,6 @@ jobs:
 
   build-windows-desktop:
     name: Build Windows PC (Rust / GPL-3.0)
-    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     needs: analyze-and-test
     permissions:
@@ -549,7 +553,8 @@ jobs:
 
     env:
       IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Pull requests never read the secret.
+      HAS_ARTIFACT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository
@@ -579,9 +584,7 @@ jobs:
             Write-Error "タグ $($env:GITHUB_REF_NAME) が pubspec の表示バージョン v$version と一致しません。"
             exit 1
           }
-          # Windows is nightly only for now, so it keeps its own display version
-          # instead of following the mobile version. Update it by hand.
-          $windowsVersion = '0.2.1'
+          $windowsVersion = $env:WINDOWS_VERSION
           "DISPLAY_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "YTM_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Windows display version: $windowsVersion (mobile $version, build $env:GITHUB_RUN_NUMBER)"
@@ -605,20 +608,9 @@ jobs:
           Compress-Archive -Path stage_win/* -DestinationPath dist/kotone-windows-x64.zip -Force
           Remove-Item -Recurse -Force stage_win
 
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
-            $iscc = Get-Item "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          }
-          if ($iscc) {
-            & $iscc.Source "/DAppVersion=$env:DISPLAY_VERSION" "pc/installer/kotone.iss"
-            $builtSetup = "pc/installer/Output/kotone-setup-$env:DISPLAY_VERSION.exe"
-            if (Test-Path $builtSetup) {
-              Copy-Item $builtSetup dist/kotone-windows-x64-setup.exe
-              Copy-Item $builtSetup "dist/kotone-setup-$env:DISPLAY_VERSION.exe"
-            }
-          } else {
-            Write-Warning "Inno Setup (ISCC) が見つからないため、インストーラ作成をスキップしました。"
-          }
+          $builtSetup = ./pc/installer/build_installer.ps1 -Version $env:DISPLAY_VERSION
+          Copy-Item $builtSetup dist/kotone-windows-x64-setup.exe
+          Copy-Item $builtSetup "dist/kotone-setup-$env:DISPLAY_VERSION.exe"
 
           $zipHash = (Get-FileHash dist/kotone-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           $zipSize = (Get-Item dist/kotone-windows-x64.zip).Length
@@ -650,7 +642,7 @@ jobs:
           $meta | ConvertTo-Json -Depth 5 | Set-Content -Path dist/metadata-windows.json -Encoding utf8
 
       - name: Encrypt non-release Windows artifacts
-        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        if: github.event_name != 'pull_request' && env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         shell: bash
         env:
           ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
@@ -664,7 +656,7 @@ jobs:
           done
 
       - name: Skip plaintext artifact for non-release build
-        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE != 'true'
+        if: github.event_name != 'pull_request' && env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE != 'true'
         shell: pwsh
         run: |
           Write-Warning "ARTIFACT_PASSPHRASE が未設定のため、タグ以外のビルドの artifact は公開しません。"
@@ -682,7 +674,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload encrypted Windows artifact (non-release)
-        if: env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        if: github.event_name != 'pull_request' && env.IS_RELEASE_TAG != 'true' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: kotone-windows-x64-encrypted
@@ -699,17 +691,86 @@ jobs:
             dist/kotone-windows-x64-setup.exe
             dist/metadata-windows.json
 
+  # Builds the ARM64 app and installer to check that they build. Nothing is uploaded or released.
+  build-windows-arm64-desktop:
+    name: Build Windows PC ARM64 (Rust / GPL-3.0)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: windows-11-arm
+    needs: analyze-and-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pc
+
+      - name: Build Windows ARM64 release executable (pc)
+        env:
+          YTM_VERSION: ${{ env.WINDOWS_VERSION }}
+        run: cargo build --release --target aarch64-pc-windows-msvc --manifest-path pc/Cargo.toml
+
+      - name: Build and check the ARM64 installer
+        shell: pwsh
+        run: ./pc/installer/build_installer.ps1 -Version $env:WINDOWS_VERSION -Arm64
+
+  # Checks the Linux packaging and the installer's files without building the app.
+  check-pc-packaging:
+    name: Check PC packaging
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Check shell script syntax
+        run: |
+          for f in rpm deb appimage install; do sh -n "pc/linux/$f.sh"; done
+          bash -n pc/linux/arch.sh
+
+      - name: Check installer files, Linux packaging and install.sh
+        run: python3 pc/installer/verify_installer.py
+
+      - name: Set up Nix
+        uses: cachix/install-nix-action@v31
+
+      - name: Check the Nix package and flake
+        run: |
+          set -euo pipefail
+          nix-instantiate --parse pc/flake.nix pc/linux/package.nix > /dev/null
+          nix flake metadata path:./pc
+          expect() {
+            value="$(nix eval --raw "path:./pc#$1")"
+            echo "$1 = $value"
+            case "$value" in $2) ;; *) echo "::error::$1 is not $2"; exit 1 ;; esac
+          }
+          expect packages.x86_64-linux.kotone.pname kotone
+          expect packages.x86_64-linux.default.meta.mainProgram kotone
+          expect apps.x86_64-linux.default.program '*/bin/kotone'
+
   # Linux x64 portable。dev 配布（暗号化 artifact）専用で、タグでは動かさない。
   # GitHub Release 添付・タグ時の平文 artifact は別承認まで作らない（#84）。
   # 目印ファイル（portable.txt / install.txt など）を入れないので、配置先で自己更新しない。
   build-linux-desktop:
     name: Build Linux PC (Rust / GPL-3.0)
-    if: github.event_name != 'pull_request' && !startsWith(github.ref, 'refs/tags/')
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-22.04
     needs: analyze-and-test
 
     env:
-      HAS_ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
+      # Pull requests never read the secret.
+      HAS_ARTIFACT_PASSPHRASE: ${{ github.event_name != 'pull_request' && secrets.ARTIFACT_PASSPHRASE != '' }}
 
     steps:
       - name: Checkout repository
@@ -753,13 +814,20 @@ jobs:
           mkdir -p dist "$stage"
           install -m755 pc/target/release/kotone "$stage/kotone"
           install -m644 pc/LICENSE pc/NOTICE pc/linux/LICENSE-openssl.txt pc/README.md "$stage/"
-          install -m644 pc/assets/icon/icon.png "$stage/kotone.png"
-          sed -e 's/^Name=.*/Name=Kotone/' -e 's/^Exec=.*/Exec=kotone %u/' -e 's/^Icon=.*/Icon=kotone/' \
-            pc/linux/ytm-rs.desktop > "$stage/kotone.desktop"
+          install -m644 pc/assets/icon/kotone.png pc/linux/kotone.desktop "$stage/"
           for marker in portable.txt install.txt deb.txt pacman.txt rpm.txt appimage.txt; do
             if [ -e "$stage/$marker" ]; then echo "::error::自己更新の目印 $marker が入っています。"; exit 1; fi
           done
           tar -C "$RUNNER_TEMP" -czf dist/kotone-linux-x64.tar.gz kotone-linux-x64
+          # Look at the packed files, not the staged ones.
+          tar -tzf dist/kotone-linux-x64.tar.gz | sort | tee "$RUNNER_TEMP/files.txt"
+          for f in kotone kotone.png kotone.desktop LICENSE NOTICE LICENSE-openssl.txt README.md; do
+            grep -qx "kotone-linux-x64/$f" "$RUNNER_TEMP/files.txt" || { echo "::error::$f is missing from the tarball."; exit 1; }
+          done
+          tar -xzOf dist/kotone-linux-x64.tar.gz kotone-linux-x64/kotone.desktop > "$RUNNER_TEMP/packed.desktop"
+          for line in 'Name=Kotone' 'Exec=kotone %u' 'Icon=kotone' 'StartupWMClass=kotone' 'MimeType=x-scheme-handler/kotone;'; do
+            grep -qxF "$line" "$RUNNER_TEMP/packed.desktop" || { echo "::error::kotone.desktop lacks $line"; exit 1; }
+          done
           size=$(stat -c %s dist/kotone-linux-x64.tar.gz)
           sha=$(sha256sum dist/kotone-linux-x64.tar.gz | cut -d' ' -f1)
           jq -n --arg v "$DISPLAY_VERSION" --argjson b "$GITHUB_RUN_NUMBER" --argjson size "$size" --arg sha "$sha" \
@@ -770,7 +838,7 @@ jobs:
           cat dist/metadata-linux.json
 
       - name: Encrypt Linux artifacts
-        if: env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        if: github.event_name != 'pull_request' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         env:
           ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
         run: |
@@ -781,13 +849,13 @@ jobs:
           done
 
       - name: Skip plaintext artifact
-        if: env.HAS_ARTIFACT_PASSPHRASE != 'true'
+        if: github.event_name != 'pull_request' && env.HAS_ARTIFACT_PASSPHRASE != 'true'
         run: |
           echo "::warning::ARTIFACT_PASSPHRASE が未設定のため、Linux の artifact は公開しません。"
           rm -rf dist
 
       - name: Upload encrypted Linux artifact
-        if: env.HAS_ARTIFACT_PASSPHRASE == 'true'
+        if: github.event_name != 'pull_request' && env.HAS_ARTIFACT_PASSPHRASE == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: kotone-linux-x64-encrypted

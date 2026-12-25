@@ -414,6 +414,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 items: playable.take(9).toList(growable: false),
               ),
               showHeader: true,
+              isQuickAccess: false,
               pinnedKeys: pinnedKeys,
             ),
           ),
@@ -617,7 +618,11 @@ class _HomeSpeedDialSection extends StatefulWidget {
     required this.shelf,
     this.showHeader = false,
     this.pinnedKeys = const {},
+    this.isQuickAccess = true,
   });
+
+  /// Quick access plays episodes on tap; mood tiles open their detail page.
+  final bool isQuickAccess;
 
   final YtmShelf shelf;
   final bool showHeader;
@@ -768,6 +773,7 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
                                 }
                                 return _SpeedDialTile(
                                   item: track,
+                                  playEpisodesDirectly: widget.isQuickAccess,
                                   isPinned: widget.pinnedKeys.contains(
                                     quickAccessTrackKey(track),
                                   ),
@@ -811,7 +817,13 @@ class _HomeSpeedDialSectionState extends State<_HomeSpeedDialSection> {
 }
 
 class _SpeedDialTile extends ConsumerStatefulWidget {
-  const _SpeedDialTile({required this.item, this.isPinned = false});
+  const _SpeedDialTile({
+    required this.item,
+    this.isPinned = false,
+    required this.playEpisodesDirectly,
+  });
+
+  final bool playEpisodesDirectly;
 
   final YtmTrack item;
   final bool isPinned;
@@ -868,8 +880,13 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                       browseId: item.browseId!,
                       artworkUrl: item.artworkUrl,
                       subtitle: item.artist,
+                      isPodcastShow: item.isPodcastShow,
                     ),
                   );
+                  return;
+                }
+                if (item.isEpisode && !widget.playEpisodesDirectly) {
+                  unawaited(showYtmEpisode(context, item));
                   return;
                 }
                 if (item.isPlayable) {

@@ -116,7 +116,16 @@
 - 1 曲選んだら単曲再生にする入口（段階D）: ホームのクイックアクセスのタイル、ホームの棚（最近再生した曲・おすすめのミュージックビデオ・その他すべて。`YtmShelfSection(singleTrackQueue: true)`）、ムード表示の先頭タイルと残りの行、ライブラリの再生履歴、ダウンロードページの最近再生リスト（`downloadedGroupKind == recentlyPlayed` のコレクション画面）。アーティスト画面は「動画」「トップソング」棚だけ単曲再生にする（#115。判定は `ytmIsArtistSingleTrackShelf`: 曲一覧棚、または棚タイトル「動画」「Videos」「トップソング」「人気曲」「Top songs」。InnerTube は `hl: ja` 固定で棚タイトルは日本語で返り、項目種別ではポッドキャストのエピソード棚と区別できないためタイトルで判定する。アルバム・シングル・プレイリスト・ポッドキャスト等の棚と、棚タイトル横の「＞」から開くプレイリストは従来どおり全体がキュー）。`YtmShelfSection` の既定（`singleTrackQueue: false`）は棚全体がキューで、検索の探索棚・プレイヤーの関連棚とアーティスト画面の対象外棚はこの既定を使う。新しい入口を足す時は、どちらの形か決めてテストで固定する。
 - ホームのミックス（#81）: 段階Dの例外として、ミックス項目（自動生成ミックスへの参照を曲として扱うもの、`YtmTrack.isMixReference`）と「曲のミックス」棚（全項目が自分のミックス `RDAMVM<videoId>` を再生先に持つ棚、`ytmIsSongMixShelf`。見出しの文言では判定しない）の曲は `queue` を渡さず（null）、watch-next でそのミックスの曲群をキューにする（判定は `ytmShouldQueueMix`）。クイックアクセスはミックス項目だけが対象。ホームの他の項目がまとめてキューに入ることはない。アーティスト画面の単曲再生棚（#115）でも同じ例外が効く。
 - 曲とコレクションの判定（`YtmTrack.isCollection` / `isPlayable` / `opensCollectionPage`）: browseId を持つ項目はコレクション（タップで画面遷移）、それ以外で videoId を持つ項目は曲（タップで再生）。例外として、自動生成のミックス（`VL` を除いて `RD` で始まり `RDCLAK` 以外。例 `RDAMVM<videoId>`）は browse で中身が取れないため、起点の曲（再生ボタンの videoId、無ければ `RDAMVM` の後ろ 11 文字）が分かればコレクションとして扱わず曲として再生する（#80）。アルバム・プレイリストのカード（ホームのクイックアクセスと棚、アーティスト画面の棚）はタイトル横に遷移アイコン（`chevron_right_rounded`）を出し、曲・ミックス・アーティストには出さない（#79）。
-- ポッドキャスト参照の判定（#97、解析時に `YtmInnerTubeParser` で行う）: アーティストページの「動画」棚などで、エピソードページ（pageType `MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE`、browseId `MPED<videoId>`）への browse 参照で返る項目は browse で曲が取れないため、browseId を持たせず曲として再生する（videoId は再生ボタンの watchEndpoint、無ければ `MPED` の後ろ 11 文字。`ytmPodcastEpisodeVideoId`）。番組（pageType `MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE`、browseId `MPSP<playlistId>`）は番組ページの browse がエピソード形式で曲として解析できないため、プレイリスト `VL<playlistId>`（itemType プレイリスト）に置き換えて開く（`ytmPodcastShowPlaylistBrowseId`）。pageType が別の値の項目は browseId の接頭辞が同じでも触らない。
+- エピソードと番組（#97・#159、解析は `YtmInnerTubeParser` と `YtmPodcastParser`）:
+  - エピソードページ（pageType `MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE`、browseId `MPED<videoId>`）への参照を持つ項目は、**再生可能な曲のまま**（`browseId` は null）、参照を `YtmTrack.episodeBrowseId` に持つ。判定は `YtmTrack.isEpisode`（参照があるか、`musicVideoType` が `podcastEpisode`）。どちらも無い旧データは通常の曲として扱う。pageType が別の値の項目は browseId の接頭辞が同じでも触らない。
+  - エピソードのタップは**詳細ページ**（`/episode`、`showYtmEpisode`）を開く。直接再生のままなのは、ホームのクイックアクセス、アーティスト画面の「動画」棚（`ytmIsArtistVideoShelf`）、プレイヤー内のキュー・自動再生の行、「曲を追加」シートだけ（`playEpisodesDirectly: true`）。曲の一覧を足す時は `YtmTrackTile`／`YtmShelfCard` を使い、独自にタップ処理を書く場合は `isEpisode` を先に見る。
+  - 番組（pageType `MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE`、browseId `MPSP<playlistId>`）は `browseId` を `VL<playlistId>` のまま持ち（ピン・ダウンロードの識別子）、`isPodcastShow` を付ける。開く時は `showYtmBrowseSheet(isPodcastShow: true)` で番組画面（`/podcast`）へ行き、そこで `ytmPodcastShowBrowseId` により `MPSP…` に戻して取得する。ダウンロード済みとして開く経路は従来の `/browse`。
+  - `musicMultiRowListItemRenderer` だけの棚は `YtmShelf.episodes` を持つエピソード棚になり、3 行 1 列（`YtmEpisodeShelfList`）で出す。`items` と `episodes` は同じ順・同じ曲で、棚を作り直す時は必ず `YtmShelf.withItems` を使う。保存データで両者が合わなければ `episodes` を捨てる。
+  - 詳細ページ・番組の行・エピソード棚の再生は `toggleEpisodePlayback`（選んだ 1 話だけの明示キュー。現在の曲なら一時停止／再開）。番組の全話再生は、並べ替え・絞り込みを適用した一覧を最後まで読んでからキューにする。
+  - 再開位置: YouTube Music は視聴済みの割合（整数）しか返さないため、1〜99% は総尺 × 割合、0%・100%・尺不明は先頭から（`YtmEpisodeProgress.resumePositionMs`）。`playTrack(startPositionMs:)` は渡した曲自身の位置で、尺以上なら 0 にする。履歴の視聴区間には渡さない（実際の再生位置から作られる）。
+  - 並べ替え・絞り込みは応答のチップのトークンを使う。絞り込みのトークンは、それを返した応答の並び順を引き継ぐため、絞り込みなしの応答のチップ（`_controls`）から取る。「ダウンロード済み」だけは端末側で絞る。
+  - 「後で視聴するエピソード」はプレイリスト `SE` の編集。変更は `SavedEpisodesNotifier.setSaved` だけを通す（取得から送信までを 1 件ずつ・同じアカウントの間だけ行う）。変更後の状態は `savedEpisodesProvider` を先に見る。再生済みの回を保存する時は、公式と同じく先に未再生へ戻す。
+  - エピソードは新しくクイックアクセスに固定できない（メニューに出さず、`togglePin` でも拒否）。旧版で固定済みのものは残し、解除だけできる。
 - ステーション・配信中ライブ（#93）: 一覧の LIVE バッジから `YtmTrack.liveKind`（`station` / `live`、`isLiveStream`）を判定する（`YtmInnerTubeParser.liveKindOf`、ラベル「ステーション」は `hl: ja` 固定前提）。画面から選んだライブ配信は `playTrack` の先頭で `stationOpenRequestProvider` へ渡し、曲の状態・キューに触れない（`routeLiveToStation`、既定 true）。キュー内の遷移（次へ・前へ・キュー選択・自動再生・完了時）は `routeLiveToStation: false` で、ライブは現行どおり長さ 0 秒で次へ進む。明示キュー・`playQueue`・次に再生／キューに追加・ダウンロード（`downloadTrack` / `downloadTracks`）からライブ配信を除く。曲メニューでもキュー・プレイリスト・ダウンロード・ミックスを出さない。
   - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 7 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
   - OS の再生要求は、ステーション所有中と曲の読み直し待ちの間だけ `setRemotePlayHandledExternally(true)` で `playRequestedStream` へ流し、所有者が再生する。アプリ内の再生は `playFromBackend()` で外部処理の判定を通らない。ライブは `setAudioSource(isLive: true)` で長さとシーク操作を出さない。
@@ -132,7 +141,7 @@
   - 取得中のシークは開始位置だけを動かし、再生エンジンには触れない。位置は `currentPlaybackPositionMs` を使う（音源が無い間、エンジンの位置は前の曲のものになるため）。
   - 再生エンジンの失敗から始まった取得は匿名経路だけを使う。TV の再生失敗の回復は 1 曲 1 回、動画は 1 回取り直した後に音声へ切り替える（その音声取得は上の規則で粘る）。
 - 動画モード基盤（#137）:
-  - `YtmTrack.musicVideoType` に生の `YtmMusicVideoType`（`atv` / `omv` / `ugc` / `officialSourceMusic` / `podcastEpisode` / `unknown`）を保持する（既存の `MPED` 解析経路 #97 は変えず、#159 のエピソード分離と整合させる）。
+  - `YtmTrack.musicVideoType` に生の `YtmMusicVideoType`（`atv` / `omv` / `ugc` / `officialSourceMusic` / `podcastEpisode` / `unknown`）を保持する（エピソードの扱いは上の #159。エピソードは動画のみの項目で、曲とのペアを持たない）。
   - ペアリング（`YtmPairingApi` / `YtmTrackPairing`）: Premium 時は `watchNext`（`enablePersistentPlaylistPanel: true`）の `counterpart` と `segmentMap` を使い、非 Premium・ゲスト・対象曲不在時は認証ヘッダ・ログイン `visitorData` を一切送らない専用サインアウト検索（`_postWebRemixSignedOut`）で公式 `OMV` のみ厳格照合する。ペア有り曲は常に `ATV` を正本（`PlayerQueueState.canonicalCurrentTrack`）としていいね・歌詞・履歴・ダウンロードに使い、動画再生時は歌詞へ `activeVideoLyricsOffsetMs = -videoOffsetMs` を加え、履歴 watchtime は正本曲座標へ変換して報告する。
   - 単一アクティブバックエンド不変条件: `AudioBackend` と `VideoPlaybackBackend`（`video_player` を隔離、非モバイルは `NoopVideoBackend`）を同時再生しない。動画ストリーム解決（`YtmVideoStreamApi`）は HLS マニフェストの映像 rendition 実在を検証し、音声専用 HLS は VOD のみ muxed `video/mp4` へフォールバックする。`setVideoSurfaceVisible(false)`・ステーション移行・TV キャスト時は動画デコードを止めて正本位置で `AudioBackend` へ引き継ぎ、論理モード `activeMediaMode` は保持する。動画のオフラインダウンロードは対象外（オフライン時はダウンロード済み音声へフォールバック）。
   - 歌詞シート半展開と右上アクション行（#138、モバイル縦画面）: 下部歌詞ボタンは曲モードで全展開・動画モードで半展開し、半展開キュー／おすすめからの歌詞タブタップ・横スワイプは半展開を維持する（再タップで閉じる）。全展開歌詞からの下スワイプは速いフリック（`> 240`）や半展開ライン通過（`< 0.46`）で閉じ、半展開付近での低速離脱のみ半展開に着地する。`LyricsView` は `extraBottomInset` で可視高さ基準の余白・下端フェード（stops 単調性保証）・スクロール基準（可視高さ 35%）・同期復帰ボタン・Unison クレジット到達性を補正する。半展開時は曲・動画共通でセーフエリア直下のヘッダー帯（高さ 52pt、動画モードでは 16:9 領域の上側）の端に `[ダウンロード] [いいね] [プレイリスト追加] […]` を 44pt 以上で配置し、`canonicalCurrentTrack` を対象とする（peek タイトル行の #155 いいね数とは分離）。
@@ -186,6 +195,9 @@
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
 | タブバーの折りたたみ | `NavBarScrollTracker` |
 | 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| エピソードの詳細・番組を開く | `showYtmEpisode`／`showYtmBrowseSheet(isPodcastShow:)`（`ytm_browse_sheet.dart`） |
+| エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
+| 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |
 | 再生中の…メニュー | `showPlayerMoreSheet`（`player_more_sheet.dart`） |
 | まとまりのメニュー | `showLibraryCollectionMenu`／`showYtmItemMenu`（`library_collection_menu.dart`） |
 | アーティスト・アルバムへ移動 | `goToTrackArtist`／`goToTrackAlbum`（`ytm_track_navigation.dart`） |
@@ -212,6 +224,8 @@
 | ボタン列の高さを 44 にした分 | 前後の間隔を同じ量だけ詰めて見た目の間隔を保つ（現行: 横長 `titleGap`／`actionGap` 通常 6・コンパクト 0、縦画面 8／4） |
 | 設定ヘッダーのボタン寸法 | `SheetHeaderBar._edgeInset`、`settings_account_integration_test.dart` で位置を比べる `expect` の値 |
 | 文字リンクの上に当たり判定を重ねる | テストは `tapOnText` で文字を押せなくなる。当たり判定（`Semantics(link)`）を押す形にする（例: `_tapArtistAlbumLink`） |
+| 新しい下位画面（`ShellRoute` 内のルート） | `player_overlay_host.dart` の `showsSubRouteNav`（折りたたみ式の下部タブバーを出す画面の一覧） |
+| `YtmTrack`／`YtmShelf` の項目 | `fromJson`・`toJson`・`copyWith`・`==`・`hashCode`、棚は `withItems`、旧データの読み込みテスト |
 | 新しい文言 | 18 ロケールの ARB、`glossary.md`（定訳）、必要なら `arb_consistency_test.dart` の許可リスト |
 | 新しいロケール | ARB、`AppLocaleOption`、`Info.plist` の `CFBundleLocalizations`、`glossary.md` の言語節、狭幅・RTL の一式テスト |
 | 新しい同梱アセット | `pubspec.yaml` の `assets:`、参照定数（`download_models.dart` 等） |

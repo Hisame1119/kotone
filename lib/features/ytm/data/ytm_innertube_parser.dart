@@ -1,5 +1,7 @@
+import '../domain/ytm_episode_models.dart';
 import '../domain/ytm_models.dart';
 import 'ytm_playlist_api.dart';
+import 'ytm_podcast_parser.dart';
 
 /// YouTube Music InnerTube API レスポンスを純粋関数で構造化するパーサー。
 class YtmInnerTubeParser {
@@ -44,6 +46,18 @@ class YtmInnerTubeParser {
           )?['navigationEndpoint'],
         );
         final browseEndpoint = _asMap(moreEndpoint?['browseEndpoint']);
+        final episodes = _parseEpisodeItems(carousel['contents']);
+        if (episodes != null) {
+          shelves.add(
+            YtmShelf.ofEpisodes(
+              title: title.isEmpty ? 'おすすめ' : title,
+              episodes: episodes,
+              browseId: _asString(browseEndpoint?['browseId']),
+              browseParams: _asString(browseEndpoint?['params']),
+            ),
+          );
+          continue;
+        }
         final items = _parseShelfItems(carousel['contents']);
         if (items.isNotEmpty) {
           shelves.add(
@@ -266,7 +280,13 @@ class YtmInnerTubeParser {
   }
 
   /// アーティスト画面（`browse` の `UC...`）の見出しと棚を取り出す。
-  static YtmArtistPage parseArtistPage(Map<String, dynamic> json) {
+  ///
+  /// Episode rows carry no artist, so they get the page's own, linked to
+  /// [browseId] when given.
+  static YtmArtistPage parseArtistPage(
+    Map<String, dynamic> json, {
+    String? browseId,
+  }) {
     final headerMap = _asMap(json['header']);
     final header =
         _asMap(headerMap?['musicImmersiveHeaderRenderer']) ??
@@ -315,8 +335,9 @@ class YtmInnerTubeParser {
       }
     }
 
+    final name = _extractText(header?['title'])?.trim() ?? '';
     return YtmArtistPage(
-      name: _extractText(header?['title'])?.trim() ?? '',
+      name: name,
       artworkUrl:
           extractBestThumbnailUrl(header?['thumbnail']) ??
           extractBestThumbnailUrl(header?['foregroundThumbnail']),
@@ -327,7 +348,23 @@ class YtmInnerTubeParser {
       subscription: subscription,
       shuffle: target(header?['playButton']),
       radio: target(header?['startRadioButton']),
-      shelves: parseBrowseShelves(json),
+      shelves: [
+        for (final shelf in parseBrowseShelves(json))
+          if (shelf.isEpisodeShelf && name.isNotEmpty)
+            YtmShelf.ofEpisodes(
+              title: shelf.title,
+              browseId: shelf.browseId,
+              browseParams: shelf.browseParams,
+              episodes: [
+                for (final e in shelf.episodes)
+                  YtmPodcastParser.withFallbackArtist(e, name, [
+                    YtmArtistRef(name: name, browseId: browseId),
+                  ]),
+              ],
+            )
+          else
+            shelf,
+      ],
     );
   }
 
@@ -628,7 +665,17 @@ class YtmInnerTubeParser {
       // アーティスト画面の「もっと見る」はカードのグリッドで返る。
       final grid = _asMap(map['gridRenderer']);
       if (grid != null) {
-        tracks.addAll(_parseShelfItems(grid['items']));
+        // "More" pages of an artist: episode rows carry no artist name.
+        final owner =
+            _extractText(
+              _asMap(_asMap(json['header'])?['musicHeaderRenderer'])?['title'],
+            )?.trim() ??
+            '';
+        for (final t in _parseShelfItems(grid['items'])) {
+          tracks.add(
+            t.isEpisode && t.artist.isEmpty ? t.copyWith(artist: owner) : t,
+          );
+        }
         continue;
       }
       final shelf =
@@ -649,7 +696,9 @@ class YtmInnerTubeParser {
                     parsed.artist.isEmpty && (headerArtist?.isNotEmpty ?? false)
                     ? headerArtist
                     : parsed.artist,
-                album: parsed.album ?? headerAlbumTitle,
+                album:
+                    parsed.album ??
+                    (parsed.isEpisode ? null : headerAlbumTitle),
                 artworkUrl: parsed.artworkUrl ?? headerArtwork,
               ),
             );
@@ -662,7 +711,10 @@ class YtmInnerTubeParser {
           if (parsed != null) {
             tracks.add(parsed);
           }
+          continue;
         }
+        final episode = YtmPodcastParser.parseEpisodeItem(itemMap);
+        if (episode != null) tracks.add(episode.track);
       }
     }
 
@@ -746,7 +798,11 @@ class YtmInnerTubeParser {
       final listItem = _asMap(
         _asMap(rawItem)?['musicResponsiveListItemRenderer'],
       );
-      if (listItem == null) continue;
+      if (listItem == null) {
+        final episode = YtmPodcastParser.parseEpisodeItem(rawItem);
+        if (episode != null) tracks.add(episode.track);
+        continue;
+      }
       final parsed = _parseResponsiveListItem(listItem);
       if (parsed != null) tracks.add(parsed);
     }
@@ -832,6 +888,7 @@ class YtmInnerTubeParser {
       final type = _itemTypeOfBrowse(browse);
       return YtmTrack(
         videoId: '',
+        isPodcastShow: _isPodcastShow(rawBrowse),
         title: title,
         artist: type == YtmItemType.artist ? '' : meta.artist,
         artworkUrl: artwork,
@@ -845,9 +902,12 @@ class YtmInnerTubeParser {
     if (videoId.isEmpty) return null;
     return YtmTrack(
       videoId: videoId,
+      episodeBrowseId: episodeVideoId == null ? null : 'MPED$episodeVideoId',
       title: title,
-      artist: meta.artist,
-      album: meta.album,
+      artist: episodeVideoId == null
+          ? meta.artist
+          : _episodeArtist(meta, refs.artists),
+      album: episodeVideoId == null ? meta.album : null,
       durationSeconds: meta.durationSeconds,
       artworkUrl: artwork,
       playlistId: _asString(watch?['playlistId']),
@@ -1412,10 +1472,20 @@ class YtmInnerTubeParser {
     return DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: true);
   }
 
+  static final RegExp _spelledDuration = RegExp(
+    r'^(?:(\d+)\s*時間)?\s*(?:(\d+)\s*分)?\s*(?:(\d+)\s*秒)?$',
+  );
+
   /// `"3:54"` や `"1:02:03"` の再生時間表記を秒数に変換する。
+  /// Also reads the spelled-out form used for episodes (`4 分 44 秒`).
   static int? parseDurationSeconds(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
+    final spelled = _spelledDuration.firstMatch(trimmed);
+    if (trimmed.isNotEmpty && spelled != null) {
+      int part(int i) => int.tryParse(spelled.group(i) ?? '') ?? 0;
+      return part(1) * 3600 + part(2) * 60 + part(3);
+    }
     final match = RegExp(r'^(\d+:)?(\d{1,2}):(\d{2})$').firstMatch(trimmed);
     if (match == null) return null;
 
@@ -1698,10 +1768,36 @@ class YtmInnerTubeParser {
         if (parsed != null) {
           items.add(parsed);
         }
+        continue;
       }
+
+      final episode = YtmPodcastParser.parseEpisodeItem(map);
+      if (episode != null) items.add(episode.track);
     }
     return items;
   }
+
+  /// Parses a shelf made only of episode rows, or null for any other shelf.
+  static List<YtmEpisode>? _parseEpisodeItems(Object? rawItems) {
+    final raw = _asList(rawItems);
+    if (raw.isEmpty ||
+        !raw.every(
+          (r) => _asMap(r)?['musicMultiRowListItemRenderer'] != null,
+        )) {
+      return null;
+    }
+    final seen = <String>{};
+    final episodes = [
+      for (final r in raw)
+        if (YtmPodcastParser.parseEpisodeItem(r) case final episode?)
+          if (seen.add(episode.track.videoId)) episode,
+    ];
+    return episodes.isEmpty ? null : episodes;
+  }
+
+  /// Artist references among the runs of [texts].
+  static List<YtmArtistRef> artistRefsOf(List<Object?> texts) =>
+      _collectRunRefs(texts).artists;
 
   static YtmTrack? _parseResponsiveListItem(Map<String, dynamic> item) {
     final flexColumns = _asList(item['flexColumns']);
@@ -1724,7 +1820,10 @@ class YtmInnerTubeParser {
         ((playlistItemVideoId == null && col0Watch == null && navWatch == null)
             ? _extractBrowseEndpoint(col0Text)
             : null);
-    final episodeVideoId = _podcastEpisodeVideoIdOf(rawBrowseEndpoint);
+    // Playlist and search rows link the episode page only from the title.
+    final episodeVideoId =
+        _podcastEpisodeVideoIdOf(rawBrowseEndpoint) ??
+        _podcastEpisodeVideoIdOf(_extractBrowseEndpoint(col0Text));
     final browseEndpoint = episodeVideoId != null
         ? null
         : _openableBrowseEndpoint(rawBrowseEndpoint);
@@ -1804,12 +1903,17 @@ class YtmInnerTubeParser {
       _asMap(item['playlistItemData'])?['playlistSetVideoId'],
     );
     final pinMeta = _extractPinMeta(item['menu']);
+    final isEpisode = !isCollectionItem && episodeVideoId != null;
 
     return YtmTrack(
       videoId: videoId,
+      episodeBrowseId: isEpisode ? 'MPED$episodeVideoId' : null,
+      isPodcastShow: isCollectionItem && _isPodcastShow(rawBrowseEndpoint),
       title: title,
-      artist: parsedMeta.artist,
-      album: parsedMeta.album,
+      artist: isEpisode
+          ? _episodeArtist(parsedMeta, refs.artists)
+          : parsedMeta.artist,
+      album: isEpisode ? null : parsedMeta.album,
       durationSeconds: parsedMeta.durationSeconds,
       artworkUrl: artworkUrl,
       browseId: browseId,
@@ -1895,12 +1999,17 @@ class YtmInnerTubeParser {
     );
     final refs = _collectRunRefs([item['subtitle']]);
     final pinMeta = _extractPinMeta(item['menu']);
+    final isEpisode = !isCollectionItem && episodeVideoId != null;
 
     return YtmTrack(
       videoId: videoId,
+      episodeBrowseId: isEpisode ? 'MPED$episodeVideoId' : null,
+      isPodcastShow: isCollectionItem && _isPodcastShow(rawBrowseEndpoint),
       title: title,
-      artist: parsedMeta.artist,
-      album: parsedMeta.album,
+      artist: isEpisode
+          ? _episodeArtist(parsedMeta, refs.artists)
+          : parsedMeta.artist,
+      album: isEpisode ? null : parsedMeta.album,
       durationSeconds: parsedMeta.durationSeconds,
       artworkUrl: artworkUrl,
       browseId: browseId,
@@ -2128,6 +2237,31 @@ class YtmInnerTubeParser {
         },
       },
     };
+  }
+
+  /// Whether a browse reference is a podcast show.
+  static bool _isPodcastShow(Map<String, dynamic>? browseEndpoint) {
+    final pageType = _pageTypeOf(browseEndpoint);
+    return (pageType == null ||
+            pageType == 'MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE') &&
+        ytmPodcastShowPlaylistBrowseId(
+              _asString(browseEndpoint?['browseId']),
+            ) !=
+            null;
+  }
+
+  static final RegExp _dateToken = RegExp(
+    r'^(\d{4}[/年])?\d{1,2}[/月]\d{1,2}日?$|^\d+ ?(秒|分|時間|日|週間|か月|年)前$',
+  );
+
+  /// Artist of an episode. Its subtitle starts with a date or a length rather
+  /// than a name, so links win over text.
+  static String _episodeArtist(
+    _ParsedMetadata meta,
+    List<YtmArtistRef> artists,
+  ) {
+    if (artists.isNotEmpty) return artists.map((a) => a.name).join('、');
+    return _dateToken.hasMatch(meta.artist) ? (meta.album ?? '') : meta.artist;
   }
 
   static String? _pageTypeOf(Map<String, dynamic>? browseEndpoint) {

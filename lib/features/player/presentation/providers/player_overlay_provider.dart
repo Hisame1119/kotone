@@ -563,6 +563,25 @@ class SearchTabFocusTrigger extends Notifier<int> {
 final searchTabFocusTriggerProvider =
     NotifierProvider<SearchTabFocusTrigger, int>(SearchTabFocusTrigger.new);
 
+/// A query the search tab should run once, set by other screens.
+class SearchRequestNotifier extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void request(String query) => state = query;
+
+  /// Returns the pending query and clears it.
+  String? take() {
+    final query = state;
+    if (query != null) state = null;
+    return query;
+  }
+}
+
+final searchRequestProvider = NotifierProvider<SearchRequestNotifier, String?>(
+  SearchRequestNotifier.new,
+);
+
 /// 下スクロール時に下部ナビバーを左の円形ボタンへ折りたたむ状態。
 class AppNavBarCollapseNotifier extends Notifier<bool> {
   @override

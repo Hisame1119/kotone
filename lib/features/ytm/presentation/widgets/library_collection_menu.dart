@@ -19,6 +19,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import 'mix_icon.dart';
+import 'ytm_browse_sheet.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_tile.dart';
@@ -57,6 +58,7 @@ class LibraryCollectionTarget {
     this.artistSubscriptionEnabled = true,
     this.onToggleArtistSubscription,
     this.onPlaylistChanged,
+    this.onLibraryChanged,
   });
 
   /// ライブラリの一覧の項目から作る。
@@ -140,6 +142,9 @@ class LibraryCollectionTarget {
   /// 編集・削除が完了したときの通知（ページ側の再読み込み・戻る用）。
   final void Function({required bool deleted})? onPlaylistChanged;
 
+  /// Called after the item was saved to or removed from the library.
+  final void Function({required bool saved})? onLibraryChanged;
+
   LibraryCollectionTarget copyWith({
     bool? isOwnPlaylist,
     YtmCollectionHeader? header,
@@ -165,6 +170,7 @@ class LibraryCollectionTarget {
       artistSubscriptionEnabled: artistSubscriptionEnabled,
       onToggleArtistSubscription: onToggleArtistSubscription,
       onPlaylistChanged: onPlaylistChanged,
+      onLibraryChanged: onLibraryChanged,
     );
   }
 
@@ -412,7 +418,11 @@ _buildItems(
           _CollectionMenuAction.artistMix,
           Icons.radio_rounded,
           l10n.menuStartMix,
-          iconWidget: const MixIcon(),
+          // The mix drawing reaches its box edges while the neighbouring
+          // standard icons (size 26 in the tile) keep inner padding, so
+          // size 21 matches their visual width (#166). If the tile icon
+          // size changes, adjust this with it.
+          iconWidget: const MixIcon(size: 21),
         ),
         if (!kIsWeb && hasBrowseId)
           _item(
@@ -666,6 +676,19 @@ Future<void> _runAction(
   switch (action) {
     case _CollectionMenuAction.open:
       if (!context.mounted) return;
+      if (target.pinItem.isPodcastShow && !target.fromDownloads) {
+        unawaited(
+          showYtmBrowseSheet(
+            context,
+            title: target.title,
+            browseId: target.browseId,
+            artworkUrl: target.artworkUrl,
+            subtitle: target.subtitle,
+            isPodcastShow: true,
+          ),
+        );
+        return;
+      }
       unawaited(
         context.push(
           '/browse',
@@ -770,13 +793,15 @@ Future<void> _runAction(
       notify(l10n.menuDownloadDeletedTitle(target.title));
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
-      await setYtmCollectionInLibrary(
+      final saved = action == _CollectionMenuAction.saveToLibrary;
+      final changed = await setYtmCollectionInLibrary(
         container,
         notify,
         target,
-        saved: action == _CollectionMenuAction.saveToLibrary,
+        saved: saved,
         l10n: l10n,
       );
+      if (changed) target.onLibraryChanged?.call(saved: saved);
     case _CollectionMenuAction.pin:
     case _CollectionMenuAction.unpin:
       final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
@@ -867,7 +892,8 @@ Future<bool> _confirmDeleteDownload(
 }
 
 /// ライブラリに保存・削除する。アルバムは見出しの `audioPlaylistId` を使う。
-Future<void> setYtmCollectionInLibrary(
+/// Returns whether it worked.
+Future<bool> setYtmCollectionInLibrary(
   ProviderContainer container,
   YtmLibraryNotify notify,
   LibraryCollectionTarget target, {
@@ -875,7 +901,7 @@ Future<void> setYtmCollectionInLibrary(
   required AppLocalizations l10n,
 }) async {
   final api = container.read(ytmPlaylistApiProvider);
-  if (api == null) return;
+  if (api == null) return false;
   try {
     String? playlistId;
     if (target.kind == LibraryCollectionKind.album) {
@@ -897,9 +923,11 @@ Future<void> setYtmCollectionInLibrary(
           ? l10n.menuSavedToLibraryTitle(target.title)
           : l10n.menuRemovedFromLibraryTitle(target.title),
     );
+    return true;
   } catch (e) {
     DeviceLog.write('library', 'library save failed kind=${e.runtimeType}');
     notify(l10n.menuLibraryChangeFailed);
+    return false;
   }
 }
 

@@ -123,6 +123,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.initState();
     _searchFocusNode.addListener(_onSearchFocusChanged);
     _scheduleConsumePendingFocus();
+    _scheduleConsumeRequest();
+  }
+
+  /// Runs a search requested by another screen, such as a hashtag tap.
+  void _scheduleConsumeRequest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final query = ref.read(searchRequestProvider.notifier).take();
+      if (query == null) return;
+      _queryController.text = query;
+      setState(() => _filter = YtmSearchFilter.all);
+      unawaited(_executeSearch(query));
+    });
   }
 
   void _scheduleConsumePendingFocus() {
@@ -226,6 +239,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String?>(searchRequestProvider, (_, next) {
+      if (next != null) _scheduleConsumeRequest();
+    });
     ref.listen<int>(searchTabFocusTriggerProvider, (prev, next) {
       if (prev != next) {
         _scheduleConsumePendingFocus();

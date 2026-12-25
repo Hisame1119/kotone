@@ -32,7 +32,7 @@ let
   inherit (stdenv.hostPlatform) isx86_64;
 in
 rustPlatform.buildRustPackage {
-  pname = "ytm-rs";
+  pname = "kotone";
   inherit version;
   src = ./..;
   cargoLock.lockFile = ../Cargo.lock;
@@ -52,7 +52,7 @@ rustPlatform.buildRustPackage {
     glib-networking
     gsettings-desktop-schemas
     # WebKitGTK plays sound through GStreamer; wrapGAppsHook3 puts these plugins on its
-    # path. Without the good ones, sign-in freezes at Google's captcha (#625).
+    # path. Without the good ones, sign-in freezes at Google's captcha (upstream #625).
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
     gtk3
@@ -93,16 +93,17 @@ rustPlatform.buildRustPackage {
   env.OPENSSL_NO_VENDOR = "1";
 
   postInstall = ''
-    install -Dm644 linux/ytm-rs.desktop $out/share/applications/ytm-rs.desktop
-    install -Dm644 assets/icon/icon.png $out/share/icons/hicolor/256x256/apps/ytm-rs.png
-    install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
+    install -Dm644 linux/kotone.desktop $out/share/applications/kotone.desktop
+    install -Dm644 assets/icon/kotone.png $out/share/icons/hicolor/256x256/apps/kotone.png
+    install -Dm644 LICENSE $out/share/licenses/kotone/LICENSE
+    install -Dm644 NOTICE $out/share/licenses/kotone/NOTICE
   '';
 
   meta = {
     description = "Native YouTube Music client";
-    homepage = "https://github.com/grapedjuice/ytm-rs";
+    homepage = "https://github.com/Hisame1119/kotone";
     license = lib.licenses.gpl3Only;
-    mainProgram = "ytm-rs";
+    mainProgram = "kotone";
     platforms = lib.platforms.linux;
   };
 }

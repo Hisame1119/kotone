@@ -1210,8 +1210,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   /// 指定された楽曲（またはキュー全体）の再生を開始する。
+  ///
+  /// [startPositionMs] is a position in [track] itself, used to resume an
+  /// episode. It is ignored when it is not before the known end.
   Future<void> playTrack(
     YtmTrack track, {
+    int startPositionMs = 0,
     List<YtmTrack>? queue,
     String? overrideStreamUrl,
     String? fallbackStreamUrl,
@@ -1219,6 +1223,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool routeLiveToStation = true,
   }) => _playTrack(
     track,
+    startPositionMs: startPositionMs,
     queue: queue,
     overrideStreamUrl: overrideStreamUrl,
     fallbackStreamUrl: fallbackStreamUrl,
@@ -1234,6 +1239,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// lookup completes.
   Future<void> _playTrack(
     YtmTrack track, {
+    int startPositionMs = 0,
     List<YtmTrack>? queue,
     String? overrideStreamUrl,
     String? fallbackStreamUrl,
@@ -1319,8 +1325,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _rawLyricsOutcome = null;
     _activeOverrideUrl = overrideStreamUrl;
     _activeFallbackUrl = fallbackStreamUrl;
-    _lastStatePositionSyncMs = 0;
-    ref.read(playerPositionNotifierProvider).setImmediate(0);
+    final startMs =
+        startPositionMs <= 0 ||
+            (_expectedDurationMs > 0 && startPositionMs >= _expectedDurationMs)
+        ? 0
+        : startPositionMs;
+    _lastStatePositionSyncMs = startMs;
+    ref.read(playerPositionNotifierProvider).setImmediate(startMs);
     final wasPlaying = state.isPlaying;
 
     // Recompute promoted autoplay tracks against the latest queue so concurrent
@@ -1438,7 +1449,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       autoplayTracks: updatedAutoplayTracks,
       status: PlayerPlaybackStatus.loading,
       isLoadingStream: true,
-      positionMs: 0,
+      positionMs: startMs,
       durationMs: _confirmedDuration.durationMs,
       clearErrorMessage: true,
       clearLyricsOutcome: true,
@@ -1478,6 +1489,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         cancelToken: cancelToken,
         knownRecord: knownRecord,
         recordChecked: recordChecked,
+        initialPositionMs: startMs,
       ),
       _loadLyricsForTrack(
         generation: generation,

@@ -14,6 +14,7 @@ const Map<String, String> _excludedFiles = {
       '開発用画面',
   // YTM 応答のパース用ラベル（サーバー文言との照合）。
   'lib/features/ytm/data/ytm_innertube_parser.dart': 'パース用ラベル',
+  'lib/features/ytm/data/ytm_podcast_parser.dart': 'パース用ラベル',
   // サンプル歌詞データ。
   'lib/features/lyrics/data/sample/sample_lyrics_data.dart': 'サンプル歌詞',
 };
