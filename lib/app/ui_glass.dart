@@ -35,6 +35,7 @@ class FrostedGlassSurface extends StatelessWidget {
     this.borderColor,
     this.lowPowerMode = false,
     this.enableBlur = true,
+    this.solidWhenNoBlur,
     this.boxShadow,
     this.padding,
   });
@@ -46,6 +47,13 @@ class FrostedGlassSurface extends StatelessWidget {
   final Color? borderColor;
   final bool lowPowerMode;
   final bool enableBlur;
+
+  /// Controls tint opacity boosting when blur is inactive (low-power / Android /
+  /// `enableBlur: false`):
+  /// - `null` (default): legacy behavior (boosts alpha in `[0.50, 0.90)` to `0.90`).
+  /// - `true`: boosts translucent tints to readable opacity (`0.90` dark / `0.94` light).
+  /// - `false`: keeps [tintColor] opacity as passed.
+  final bool? solidWhenNoBlur;
   final List<BoxShadow>? boxShadow;
   final EdgeInsetsGeometry? padding;
 
@@ -63,10 +71,19 @@ class FrostedGlassSurface extends StatelessWidget {
     final surface = context.kotoneTheme;
     final Color effectiveTint;
     if (tintColor != null) {
-      effectiveTint =
-          (!effectiveEnableBlur && tintColor!.a >= 0.50 && tintColor!.a < 0.90)
-          ? tintColor!.withValues(alpha: 0.90)
-          : tintColor!;
+      if (!effectiveEnableBlur && solidWhenNoBlur == true) {
+        final solidAlpha = surface.isDark ? 0.90 : 0.94;
+        effectiveTint = tintColor!.a < solidAlpha
+            ? tintColor!.withValues(alpha: solidAlpha)
+            : tintColor!;
+      } else if (!effectiveEnableBlur &&
+          solidWhenNoBlur == null &&
+          tintColor!.a >= 0.50 &&
+          tintColor!.a < 0.90) {
+        effectiveTint = tintColor!.withValues(alpha: 0.90);
+      } else {
+        effectiveTint = tintColor!;
+      }
     } else {
       final alpha = surface.isDark
           ? (effectiveEnableBlur ? 0.72 : 0.92)
@@ -166,7 +183,26 @@ class FrostedGlassSurface extends StatelessWidget {
     final sheenScale = tintColor == null
         ? 1.0
         : (tintColor!.a / 0.25).clamp(0.0, 1.0);
-    final sheenColor = surface.isDark ? Colors.white : Colors.white;
+    final sheenColor = Colors.white;
+    final sheenAlphas = surface.isDark
+        ? const [0.22, 0.04, 0.12]
+        : const [0.45, 0.12, 0.28];
+    final BoxBorder? surfaceBorder =
+        borderColor != null && borderColor!.a > 0.005
+        ? Border.all(color: borderColor!, width: 0.8)
+        : null;
+
+    final List<Color>? gradientColors = sheenScale > 0.005
+        ? [
+            for (final alpha in sheenAlphas)
+              tintColor == null
+                  ? sheenColor.withValues(alpha: alpha * sheenScale)
+                  : Color.alphaBlend(
+                      sheenColor.withValues(alpha: alpha * sheenScale),
+                      baseTint,
+                    ),
+          ]
+        : null;
 
     final liquidSurface = CustomPaint(
       foregroundPainter: _LiquidGlassRimPainter(
@@ -176,24 +212,15 @@ class FrostedGlassSurface extends StatelessWidget {
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: baseTint,
+          color: gradientColors == null ? baseTint : null,
           borderRadius: borderRadius,
-          gradient: sheenScale > 0.005
+          border: surfaceBorder,
+          gradient: gradientColors != null
               ? LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   stops: const [0.0, 0.42, 1.0],
-                  colors: [
-                    sheenColor.withValues(
-                      alpha: (surface.isDark ? 0.22 : 0.45) * sheenScale,
-                    ),
-                    sheenColor.withValues(
-                      alpha: (surface.isDark ? 0.04 : 0.12) * sheenScale,
-                    ),
-                    sheenColor.withValues(
-                      alpha: (surface.isDark ? 0.12 : 0.28) * sheenScale,
-                    ),
-                  ],
+                  colors: gradientColors,
                 )
               : null,
         ),

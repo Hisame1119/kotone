@@ -1,11 +1,16 @@
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_message.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
+import '../features/settings/presentation/providers/thermal_power_provider.dart';
 import '../l10n/app_l10n.dart';
 import '../l10n/app_message_l10n.dart';
 import 'app_theme.dart';
+import 'tap_target.dart';
+import 'ui_glass.dart';
+import 'ui_motion.dart';
 
 /// Visual severity for unified transient messages and inline banners.
 enum AppMessageSeverity {
@@ -106,16 +111,232 @@ void closeAppMessageController(
   } catch (_) {}
 }
 
-/// Snapshot of [ScaffoldMessengerState], [KotoneSurfaceTheme], and floating
-/// inset margin captured before an `await` so transient messages can still be
-/// displayed safely after a sheet or screen closes.
+/// Visual surface variant for [AppGlassMessageSurface].
+enum AppGlassMessageVariant {
+  /// Floating message window (transient notifications, player error overlay):
+  /// blurred translucent glass, 16pt corner radius, default elevation shadow,
+  /// and readable opacity fallback when blur is unavailable.
+  floating,
+
+  /// Embedded banner inside lists or forms:
+  /// no blur, no drop shadow, 14pt corner radius, higher opacity tint.
+  inline,
+}
+
+ProviderContainer? _tryProviderContainer(BuildContext context) {
+  try {
+    return ProviderScope.containerOf(context, listen: false);
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _readLowPowerMode(BuildContext context) {
+  final container = _tryProviderContainer(context);
+  if (container == null) return false;
+  try {
+    return container.read(effectiveLowPowerProvider);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Shared translucent glass container for transient notifications, inline
+/// message banners, and the main player error overlay.
+class AppGlassMessageSurface extends StatelessWidget {
+  /// Blur sigma applied to floating glass message windows (within
+  /// [FrostedGlassSurface.maxBlurSigma]).
+  static const double floatingBlurSigma = 16.0;
+
+  /// Base and severity tint alphas tuned in one place for real-device tuning.
+  static const double floatingDarkBaseAlpha = 0.34;
+  static const double floatingLightBaseAlpha = 0.55;
+  static const double inlineDarkBaseAlpha = 0.66;
+  static const double inlineLightBaseAlpha = 0.77;
+  static const double darkSeverityTintAlpha = 0.18;
+  static const double lightSeverityTintAlpha = 0.14;
+
+  const AppGlassMessageSurface({
+    super.key,
+    required this.severity,
+    required this.child,
+    this.variant = AppGlassMessageVariant.floating,
+    this.surface,
+    this.lowPowerMode,
+    this.borderRadius,
+    this.padding,
+  });
+
+  final AppMessageSeverity severity;
+  final Widget child;
+  final AppGlassMessageVariant variant;
+  final KotoneSurfaceTheme? surface;
+  final bool? lowPowerMode;
+  final BorderRadius? borderRadius;
+  final EdgeInsetsGeometry? padding;
+
+  static Color resolveTintColor(
+    KotoneSurfaceTheme surface,
+    AppMessageSeverity severity,
+    AppGlassMessageVariant variant,
+  ) {
+    final baseAlpha = switch (variant) {
+      AppGlassMessageVariant.floating =>
+        surface.isDark ? floatingDarkBaseAlpha : floatingLightBaseAlpha,
+      AppGlassMessageVariant.inline =>
+        surface.isDark ? inlineDarkBaseAlpha : inlineLightBaseAlpha,
+    };
+    final severityAlpha = surface.isDark
+        ? darkSeverityTintAlpha
+        : lightSeverityTintAlpha;
+    return Color.alphaBlend(
+      severity.colorOf(surface).withValues(alpha: severityAlpha),
+      surface.glassTintBase.withValues(alpha: baseAlpha),
+    );
+  }
+
+  static Color resolveBorderColor(
+    KotoneSurfaceTheme surface,
+    AppMessageSeverity severity,
+  ) {
+    final severityColor = severity.colorOf(surface);
+    return Color.alphaBlend(
+      severityColor.withValues(alpha: surface.isDark ? 0.35 : 0.28),
+      surface.messageSurfaceBorder,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (lowPowerMode != null) {
+      return _buildWithLowPower(context, lowPowerMode!);
+    }
+    if (_tryProviderContainer(context) != null) {
+      return Consumer(
+        builder: (context, ref, _) =>
+            _buildWithLowPower(context, ref.watch(effectiveLowPowerProvider)),
+      );
+    }
+    return _buildWithLowPower(context, false);
+  }
+
+  Widget _buildWithLowPower(BuildContext context, bool effectiveLowPower) {
+    final resolvedSurface = surface ?? context.kotoneTheme;
+    final isInline = variant == AppGlassMessageVariant.inline;
+    final effectiveRadius =
+        borderRadius ?? BorderRadius.circular(isInline ? 14 : 16);
+    final tintColor = resolveTintColor(resolvedSurface, severity, variant);
+    final borderColor = resolveBorderColor(resolvedSurface, severity);
+
+    final glass = FrostedGlassSurface(
+      borderRadius: effectiveRadius,
+      blurSigma: floatingBlurSigma,
+      tintColor: tintColor,
+      borderColor: borderColor,
+      lowPowerMode: effectiveLowPower,
+      enableBlur: !isInline,
+      solidWhenNoBlur: !isInline,
+      boxShadow: isInline ? const [] : null,
+      padding: padding,
+      child: child,
+    );
+
+    if (surface == null) return glass;
+    final baseTheme = Theme.of(context);
+    final extensions =
+        baseTheme.extensions.values
+            .where((ext) => ext is! KotoneSurfaceTheme)
+            .toList(growable: true)
+          ..add(resolvedSurface);
+    return Theme(
+      data: baseTheme.copyWith(extensions: extensions),
+      child: glass,
+    );
+  }
+}
+
+class _SlidingGlassMessage extends StatefulWidget {
+  const _SlidingGlassMessage({
+    super.key,
+    required this.bottomInset,
+    required this.child,
+  });
+
+  final double bottomInset;
+  final Widget child;
+
+  @override
+  State<_SlidingGlassMessage> createState() => _SlidingGlassMessageState();
+}
+
+class _SlidingGlassMessageState extends State<_SlidingGlassMessage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final CurvedAnimation _curved;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: AppMotion.medium);
+    _curved = CurvedAnimation(parent: _controller, curve: AppMotion.standard);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1.0;
+      _started = true;
+    } else if (!_started) {
+      _started = true;
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final extraTravel = widget.bottomInset + safeBottom + 8.0;
+    return AnimatedBuilder(
+      animation: _curved,
+      builder: (context, child) {
+        final remaining = 1.0 - _curved.value;
+        if (remaining <= 0.0) return child!;
+        return Transform.translate(
+          offset: Offset(0, remaining * extraTravel),
+          child: FractionalTranslation(
+            translation: Offset(0, remaining),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Snapshot of [ScaffoldMessengerState], [KotoneSurfaceTheme], low-power state,
+/// and floating inset margin captured before an `await` so transient messages
+/// can still be displayed safely after a sheet or screen closes.
 ///
 /// If the underlying [ScaffoldMessengerState] is null or unmounted when [show]
 /// is called, it safely no-ops and returns `null`.
 class AppMessagePresenter {
+  static int _nextMessageId = 0;
+
   const AppMessagePresenter._({
     required this.messenger,
     required this.surface,
+    required this.lowPowerMode,
+    required this.textDirection,
     this.margin,
   });
 
@@ -126,6 +347,8 @@ class AppMessagePresenter {
     return AppMessagePresenter._(
       messenger: ScaffoldMessenger.maybeOf(context),
       surface: context.kotoneTheme,
+      lowPowerMode: _readLowPowerMode(context),
+      textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
       margin: margin ?? AppMessageInsets.readMarginOf(context),
     );
   }
@@ -138,26 +361,38 @@ class AppMessagePresenter {
     ScaffoldMessengerState? messenger, {
     KotoneSurfaceTheme? surface,
     EdgeInsetsGeometry? margin,
+    bool? lowPowerMode,
   }) {
+    final hasMountedMessenger = messenger != null && messenger.mounted;
     final resolvedSurface =
         surface ??
-        ((messenger != null && messenger.mounted)
+        (hasMountedMessenger
             ? messenger.context.kotoneTheme
             : KotoneSurfaceTheme.dark(AppAccentColorOption.defaultOption));
     final resolvedMargin =
         margin ??
-        ((messenger != null && messenger.mounted)
+        (hasMountedMessenger
             ? AppMessageInsets.readMarginOf(messenger.context)
             : null);
+    final resolvedLowPower =
+        lowPowerMode ??
+        (hasMountedMessenger ? _readLowPowerMode(messenger.context) : false);
+    final resolvedDirection = hasMountedMessenger
+        ? (Directionality.maybeOf(messenger.context) ?? TextDirection.ltr)
+        : TextDirection.ltr;
     return AppMessagePresenter._(
       messenger: messenger,
       surface: resolvedSurface,
+      lowPowerMode: resolvedLowPower,
+      textDirection: resolvedDirection,
       margin: resolvedMargin,
     );
   }
 
   final ScaffoldMessengerState? messenger;
   final KotoneSurfaceTheme surface;
+  final bool lowPowerMode;
+  final TextDirection textDirection;
   final EdgeInsetsGeometry? margin;
 
   /// Hides the currently visible SnackBar if the messenger is still mounted.
@@ -194,50 +429,89 @@ class AppMessagePresenter {
             : severity.defaultDuration);
 
     final severityColor = severity.colorOf(surface);
-    final borderColor = Color.alphaBlend(
-      severityColor.withValues(alpha: surface.isDark ? 0.35 : 0.28),
-      surface.messageSurfaceBorder,
-    );
     final resolvedMargin = margin ?? this.margin ?? kDefaultAppMessageMargin;
+    final bottomInset = resolvedMargin.resolve(textDirection).bottom;
+    final messageId = _nextMessageId++;
+    var actionFired = false;
+
+    final glassWindow = AppGlassMessageSurface(
+      severity: severity,
+      variant: AppGlassMessageVariant.floating,
+      surface: surface,
+      lowPowerMode: lowPowerMode,
+      padding: EdgeInsetsDirectional.fromSTEB(
+        14,
+        hasAction ? 6 : 12,
+        hasAction ? 6 : 14,
+        hasAction ? 6 : 12,
+      ),
+      child: Row(
+        children: [
+          Icon(iconOverride ?? severity.icon, size: 18, color: severityColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: surface.foreground,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (hasAction) ...[
+            const SizedBox(width: 4),
+            TextButton(
+              style: TextButton.styleFrom(
+                foregroundColor: surface.accent,
+                minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                tapTargetSize: MaterialTapTargetSize.padded,
+              ),
+              onPressed: () {
+                if (actionFired) return;
+                actionFired = true;
+                onAction();
+                if (target.mounted) {
+                  target.hideCurrentSnackBar(
+                    reason: SnackBarClosedReason.action,
+                  );
+                }
+              },
+              child: Text(
+                actionLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
 
     return target.showSnackBar(
       SnackBar(
         key: snackBarKey,
         behavior: SnackBarBehavior.floating,
         margin: resolvedMargin,
+        padding: EdgeInsets.zero,
         duration: resolvedDuration,
         dismissDirection: DismissDirection.horizontal,
-        backgroundColor: surface.messageSurfaceBg,
-        elevation: 8,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: borderColor, width: 0.9),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        shape: const RoundedRectangleBorder(),
+        clipBehavior: Clip.none,
+        content: _SlidingGlassMessage(
+          key: ValueKey<int>(messageId),
+          bottomInset: bottomInset,
+          child: glassWindow,
         ),
-        content: Row(
-          children: [
-            Icon(iconOverride ?? severity.icon, size: 18, color: severityColor),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: surface.foreground,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-        action: hasAction
-            ? SnackBarAction(
-                label: actionLabel,
-                textColor: surface.accent,
-                onPressed: onAction,
-              )
-            : null,
       ),
     );
   }
@@ -435,12 +709,15 @@ class AppErrorState extends StatelessWidget {
 }
 
 /// Unified glass-styled inline message banner for list rows, forms, and the
-/// main player error slot.
+/// main player error overlay.
 class AppInlineMessageBanner extends StatelessWidget {
   const AppInlineMessageBanner({
     super.key,
     required this.message,
     this.severity = AppMessageSeverity.error,
+    this.variant = AppGlassMessageVariant.inline,
+    this.surface,
+    this.lowPowerMode,
     this.iconOverride,
     this.maxLines = 2,
     this.trailing,
@@ -451,6 +728,9 @@ class AppInlineMessageBanner extends StatelessWidget {
 
   final String message;
   final AppMessageSeverity severity;
+  final AppGlassMessageVariant variant;
+  final KotoneSurfaceTheme? surface;
+  final bool? lowPowerMode;
   final IconData? iconOverride;
   final int? maxLines;
   final Widget? trailing;
@@ -460,20 +740,15 @@ class AppInlineMessageBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final surface = context.kotoneTheme;
-    final severityColor = severity.colorOf(surface);
-    final borderColor = Color.alphaBlend(
-      severityColor.withValues(alpha: surface.isDark ? 0.35 : 0.28),
-      surface.messageSurfaceBorder,
-    );
+    final resolvedSurface = surface ?? context.kotoneTheme;
+    final severityColor = severity.colorOf(resolvedSurface);
 
-    final banner = Container(
+    final banner = AppGlassMessageSurface(
+      severity: severity,
+      variant: variant,
+      surface: surface,
+      lowPowerMode: lowPowerMode,
       padding: padding,
-      decoration: BoxDecoration(
-        color: surface.messageSurfaceBg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor, width: 0.9),
-      ),
       child: Row(
         children: [
           Icon(iconOverride ?? severity.icon, size: 18, color: severityColor),
@@ -487,7 +762,7 @@ class AppInlineMessageBanner extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,
-                color: surface.foreground,
+                color: resolvedSurface.foreground,
                 fontWeight: FontWeight.w500,
               ),
             ),

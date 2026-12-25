@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_c
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
@@ -1009,6 +1011,540 @@ void main() {
         await tester.tap(retryFinder);
         await tester.pump();
         expect(fakeController.retryCount, 1);
+      },
+    );
+  });
+
+  group('Glass message unification & slide-up (A4, A5, A7)', () {
+    BoxDecoration surfaceDecorationOf(WidgetTester tester, Finder root) {
+      final clipRRect = find.descendant(
+        of: root,
+        matching: find.byType(ClipRRect),
+      );
+      final decorated = find.descendant(
+        of: clipRRect,
+        matching: find.byType(DecoratedBox),
+      );
+      expect(decorated, findsWidgets);
+      return tester.widget<DecoratedBox>(decorated.first).decoration
+          as BoxDecoration;
+    }
+
+    List<Color> surfaceColorsOf(BoxDecoration decoration) {
+      if (decoration.gradient case final LinearGradient gradient) {
+        return gradient.colors;
+      }
+      if (decoration.color case final Color color) {
+        return [color];
+      }
+      return const [];
+    }
+
+    double averageLuminance(List<Color> colors) {
+      return colors.map((c) => c.computeLuminance()).reduce((a, b) => a + b) /
+          colors.length;
+    }
+
+    testWidgets(
+      'Liquid Glass blends tintColor into gradient stops without altering tintColor == null callers',
+      (tester) async {
+        AppGlass.debugOverrideLiquidGlass = true;
+        final darkTheme = buildYtmDarkTheme();
+        final lightTheme = buildYtmLightTheme();
+
+        // 1. Existing callers (tintColor == null) keep white sheen stops.
+        await tester.pumpWidget(
+          _buildTestApp(
+            theme: darkTheme,
+            child: const Scaffold(
+              body: FrostedGlassSurface(
+                key: Key('legacy_liquid'),
+                borderRadius: BorderRadius.all(Radius.circular(20)),
+                child: SizedBox(width: 120, height: 60),
+              ),
+            ),
+          ),
+        );
+        final legacyDeco = surfaceDecorationOf(
+          tester,
+          find.byKey(const Key('legacy_liquid')),
+        );
+        final legacyColors = surfaceColorsOf(legacyDeco);
+        expect(legacyColors.length, 3);
+        for (final color in legacyColors) {
+          expect(color.r, closeTo(1.0, 0.01));
+          expect(color.g, closeTo(1.0, 0.01));
+          expect(color.b, closeTo(1.0, 0.01));
+          expect(color.a, lessThan(0.30));
+        }
+
+        // 2. Tinted Liquid Glass error message surface keeps red hue and translucency in dark and light.
+        Future<List<Color>> pumpErrorSurface(ThemeData theme) async {
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: theme,
+              child: const Scaffold(
+                body: AppGlassMessageSurface(
+                  key: Key('tinted_liquid'),
+                  severity: AppMessageSeverity.error,
+                  child: Text('Error'),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final root = find.byKey(const Key('tinted_liquid'));
+          final filterFinder = find.descendant(
+            of: root,
+            matching: find.byType(BackdropFilter),
+          );
+          expect(filterFinder, findsOneWidget);
+          expect(
+            tester.widget<BackdropFilter>(filterFinder).filter.toString(),
+            contains('ImageFilter.blur(16.0, 16.0'),
+          );
+          final deco = surfaceDecorationOf(tester, root);
+          expect(deco.border, isNotNull);
+          return surfaceColorsOf(deco);
+        }
+
+        final darkColors = await pumpErrorSurface(darkTheme);
+        final lightColors = await pumpErrorSurface(lightTheme);
+
+        for (final color in [...darkColors, ...lightColors]) {
+          expect(color.a, lessThan(1.0));
+          expect(color.r, greaterThan(color.g));
+          expect(color.r, greaterThan(color.b));
+        }
+        expect(
+          averageLuminance(lightColors),
+          greaterThan(averageLuminance(darkColors)),
+        );
+      },
+    );
+
+    testWidgets(
+      'floating glass matches platform & low-power rules (non-Android blur, Android/low-power solid translucent)',
+      (tester) async {
+        // Non-Android / non-Liquid Glass (desktop/web path): BackdropFilter present.
+        AppGlass.debugOverrideLiquidGlass = false;
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            theme: buildYtmDarkTheme(),
+            child: const Scaffold(
+              body: AppGlassMessageSurface(
+                key: Key('desktop_error'),
+                severity: AppMessageSeverity.error,
+                child: Text('Desktop error'),
+              ),
+            ),
+          ),
+        );
+        final desktopRoot = find.byKey(const Key('desktop_error'));
+        expect(
+          find.descendant(
+            of: desktopRoot,
+            matching: find.byType(BackdropFilter),
+          ),
+          findsOneWidget,
+        );
+        final desktopColors = surfaceColorsOf(
+          surfaceDecorationOf(tester, desktopRoot),
+        );
+        expect(desktopColors, isNotEmpty);
+        for (final color in desktopColors) {
+          expect(color.a, lessThan(1.0));
+          expect(color.r, greaterThan(color.g));
+          expect(color.r, greaterThan(color.b));
+        }
+
+        // Android native path: no BackdropFilter, readable translucent surface (0.90 dark / 0.94 light).
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        Future<List<Color>> pumpAndroid(ThemeData theme) async {
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: theme,
+              child: const Scaffold(
+                body: AppGlassMessageSurface(
+                  key: Key('android_error'),
+                  severity: AppMessageSeverity.error,
+                  child: Text('Android error'),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final root = find.byKey(const Key('android_error'));
+          expect(
+            find.descendant(of: root, matching: find.byType(BackdropFilter)),
+            findsNothing,
+          );
+          return surfaceColorsOf(surfaceDecorationOf(tester, root));
+        }
+
+        final androidDark = await pumpAndroid(buildYtmDarkTheme());
+        final androidLight = await pumpAndroid(buildYtmLightTheme());
+        expect(androidDark.first.a, closeTo(0.90, 0.02));
+        expect(androidLight.first.a, closeTo(0.94, 0.02));
+        for (final color in [...androidDark, ...androidLight]) {
+          expect(color.a, lessThan(1.0));
+          expect(color.r, greaterThan(color.g));
+          expect(color.r, greaterThan(color.b));
+        }
+        expect(
+          averageLuminance(androidLight),
+          greaterThan(averageLuminance(androidDark)),
+        );
+
+        // Low-power mode via ProviderScope disables blur even on iOS Liquid Glass.
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        AppGlass.debugOverrideLiquidGlass = true;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [effectiveLowPowerProvider.overrideWith((ref) => true)],
+            child: _buildTestApp(
+              theme: buildYtmDarkTheme(),
+              child: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showAppMessage(
+                      context,
+                      'Low power error',
+                      severity: AppMessageSeverity.error,
+                      snackBarKey: const Key('sb_low_power'),
+                    ),
+                    child: const Text('Show LP'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Show LP'));
+        await tester.pumpAndSettle();
+        final lpRoot = find.byKey(const Key('sb_low_power'));
+        expect(
+          find.descendant(of: lpRoot, matching: find.byType(BackdropFilter)),
+          findsNothing,
+        );
+        final lpColors = surfaceColorsOf(surfaceDecorationOf(tester, lpRoot));
+        expect(lpColors.first.a, closeTo(0.90, 0.02));
+        expect(lpColors.first.a, lessThan(1.0));
+      },
+    );
+
+    testWidgets(
+      'dark source inside light app renders dark glass notification (no theme drift)',
+      (tester) async {
+        AppGlass.debugOverrideLiquidGlass = false;
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+        final lightTheme = buildYtmLightTheme();
+        final darkTheme = buildYtmDarkTheme();
+        final darkSurface = darkTheme.extension<KotoneSurfaceTheme>()!;
+
+        await tester.pumpWidget(
+          _buildTestApp(
+            theme: lightTheme,
+            child: Scaffold(
+              body: Theme(
+                data: darkTheme,
+                child: Builder(
+                  builder: (darkContext) => TextButton(
+                    onPressed: () => showAppMessage(
+                      darkContext,
+                      'Dark player notice',
+                      severity: AppMessageSeverity.error,
+                      snackBarKey: const Key('sb_dark_in_light'),
+                    ),
+                    child: const Text('Trigger dark'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Trigger dark'));
+        await tester.pumpAndSettle();
+
+        final sbFinder = find.byKey(const Key('sb_dark_in_light'));
+        final deco = surfaceDecorationOf(tester, sbFinder);
+        final colors = surfaceColorsOf(deco);
+        expect(
+          colors.first,
+          AppGlassMessageSurface.resolveTintColor(
+            darkSurface,
+            AppMessageSeverity.error,
+            AppGlassMessageVariant.floating,
+          ),
+        );
+        expect(
+          (deco.border! as Border).top.color,
+          AppGlassMessageSurface.resolveBorderColor(
+            darkSurface,
+            AppMessageSeverity.error,
+          ),
+        );
+        final text = tester.widget<Text>(
+          find.descendant(
+            of: sbFinder,
+            matching: find.text('Dark player notice'),
+          ),
+        );
+        expect(text.style?.color, darkSurface.foreground);
+      },
+    );
+
+    testWidgets(
+      'inline banner uses radius 14, no shadow, no blur, and works without ProviderScope',
+      (tester) async {
+        for (final liquid in [false, true]) {
+          AppGlass.debugOverrideLiquidGlass = liquid;
+          await tester.pumpWidget(
+            _buildTestApp(
+              theme: buildYtmDarkTheme(),
+              child: const Scaffold(
+                body: AppInlineMessageBanner(
+                  key: Key('inline_check'),
+                  severity: AppMessageSeverity.error,
+                  message: 'Inline glass banner',
+                ),
+              ),
+            ),
+          );
+          final root = find.byKey(const Key('inline_check'));
+          expect(
+            find.descendant(of: root, matching: find.byType(BackdropFilter)),
+            findsNothing,
+          );
+          final outerGlass = find.descendant(
+            of: root,
+            matching: find.byType(FrostedGlassSurface),
+          );
+          final glassWidget = tester.widget<FrostedGlassSurface>(outerGlass);
+          expect(glassWidget.borderRadius, BorderRadius.circular(14));
+          expect(glassWidget.boxShadow, isEmpty);
+          expect(glassWidget.enableBlur, isFalse);
+          final colors = surfaceColorsOf(surfaceDecorationOf(tester, root));
+          for (final color in colors) {
+            expect(color.a, lessThan(1.0));
+            expect(color.r, greaterThan(color.g));
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'notification slides up from below the bottom screen edge across inset routes and restarts on replacement',
+      (tester) async {
+        const viewport = Size(390, 800);
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final insetCases = <(String, EdgeInsets)>[
+          ('default/lyrics 16', kDefaultAppMessageMargin),
+          ('sub-route 88', appSubRouteMessageMargin(hasTrack: true)),
+          (
+            'main-tab 176',
+            appMainTabMessageMargin(hasTrack: true, navCollapsed: false),
+          ),
+        ];
+
+        for (final (label, margin) in insetCases) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(
+            _buildTestApp(
+              child: Scaffold(
+                body: AppMessageInsets(
+                  margin: margin,
+                  child: Builder(
+                    builder: (context) => Column(
+                      children: [
+                        TextButton(
+                          key: Key('show_$label'),
+                          onPressed: () => showAppMessage(
+                            context,
+                            'Slide $label',
+                            snackBarKey: Key('sb_$label'),
+                          ),
+                          child: Text('Show $label'),
+                        ),
+                        TextButton(
+                          key: Key('replace_$label'),
+                          onPressed: () => showAppMessage(
+                            context,
+                            'Replaced $label',
+                            severity: AppMessageSeverity.success,
+                            snackBarKey: Key('sb_rep_$label'),
+                          ),
+                          child: Text('Replace $label'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          await tester.tap(find.byKey(Key('show_$label')));
+          await tester.pump();
+
+          final sbFinder = find.byKey(Key('sb_$label'));
+          expect(sbFinder, findsOneWidget);
+          expect(tester.widget<SnackBar>(sbFinder).clipBehavior, Clip.none);
+          final glassFinder = find.descendant(
+            of: sbFinder,
+            matching: find.byType(AppGlassMessageSurface),
+          );
+          final startRect = tester.getRect(glassFinder);
+          expect(
+            startRect.top,
+            greaterThanOrEqualTo(viewport.height),
+            reason: '$label must start below the bottom edge of the screen',
+          );
+
+          await tester.pumpAndSettle();
+          final restingRect = tester.getRect(glassFinder);
+          expect(
+            restingRect.bottom,
+            closeTo(viewport.height - margin.bottom, 1.5),
+            reason: '$label must settle at its configured bottom inset',
+          );
+          expect(tester.takeException(), isNull);
+
+          // Replacing with a second notification must restart from below the screen edge.
+          await tester.tap(find.byKey(Key('replace_$label')));
+          await tester.pump();
+          final repGlass = find.descendant(
+            of: find.byKey(Key('sb_rep_$label')),
+            matching: find.byType(AppGlassMessageSurface),
+          );
+          for (var i = 0; i < 20 && repGlass.evaluate().isEmpty; i++) {
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          expect(repGlass, findsOneWidget);
+          final replacedInitialRect = tester.getRect(repGlass);
+          expect(
+            replacedInitialRect.top,
+            greaterThanOrEqualTo(viewport.height),
+            reason:
+                '$label replacement must slide up from below the bottom screen edge',
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets(
+      'embedded glass action button meets >= 44pt tap target, dismisses on tap, and supports swipe + reduced motion',
+      (tester) async {
+        var actionCount = 0;
+        await tester.pumpWidget(
+          _buildTestApp(
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => Column(
+                  children: [
+                    TextButton(
+                      onPressed: () => showAppMessage(
+                        context,
+                        'Lyrics hidden',
+                        actionLabel: 'Undo',
+                        onAction: () => actionCount++,
+                        snackBarKey: const Key('sb_glass_action'),
+                      ),
+                      child: const Text('WithAction'),
+                    ),
+                    TextButton(
+                      onPressed: () => showAppMessage(
+                        context,
+                        'Swipeable notice',
+                        duration: const Duration(seconds: 10),
+                        snackBarKey: const Key('sb_swipe'),
+                      ),
+                      child: const Text('Swipeable'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('WithAction'));
+        await tester.pumpAndSettle();
+
+        final sbFinder = find.byKey(const Key('sb_glass_action'));
+        final actionBtn = find.descendant(
+          of: sbFinder,
+          matching: find.byType(TextButton),
+        );
+        expect(actionBtn, findsOneWidget);
+        final actionRect = tester.getRect(actionBtn);
+        expect(actionRect.width, greaterThanOrEqualTo(44.0));
+        expect(actionRect.height, greaterThanOrEqualTo(44.0));
+
+        await tester.tap(actionBtn);
+        await tester.pumpAndSettle();
+        expect(actionCount, 1);
+        expect(sbFinder, findsNothing);
+
+        // Horizontal swipe still dismisses the glass notification.
+        await tester.tap(find.text('Swipeable'));
+        await tester.pumpAndSettle();
+        final swipeFinder = find.byKey(const Key('sb_swipe'));
+        expect(swipeFinder, findsOneWidget);
+        await tester.drag(swipeFinder, const Offset(500, 0));
+        await tester.pumpAndSettle();
+        expect(swipeFinder, findsNothing);
+
+        // Reduced motion skips slide-up offset and renders immediately at resting position.
+        const viewport = Size(390, 800);
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(size: viewport, disableAnimations: true),
+            child: MaterialApp(
+              localizationsDelegates: kAppLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildYtmDarkTheme(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showAppMessage(
+                      context,
+                      'No motion',
+                      snackBarKey: const Key('sb_reduced'),
+                    ),
+                    child: const Text('Reduced'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Reduced'));
+        await tester.pump();
+        final reducedGlass = find.descendant(
+          of: find.byKey(const Key('sb_reduced')),
+          matching: find.byType(AppGlassMessageSurface),
+        );
+        expect(
+          tester.getRect(reducedGlass).bottom,
+          closeTo(viewport.height - kDefaultAppMessageMargin.bottom, 1.5),
+        );
       },
     );
   });
