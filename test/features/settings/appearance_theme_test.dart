@@ -16,6 +16,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/widgets/kotone_wordmark.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
@@ -262,6 +263,39 @@ void main() {
     }
   });
 
+  testWidgets('wordmark の音符が全 12 色・ライト / ダークのアクセント色に追従する', (tester) async {
+    for (final accent in AppAccentColorOption.values) {
+      for (final brightness in Brightness.values) {
+        final isDark = brightness == Brightness.dark;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: isDark
+                ? buildYtmDarkTheme(accent: accent)
+                : buildYtmLightTheme(accent: accent),
+            home: const Center(child: KotoneWordmark(height: 24)),
+          ),
+        );
+        // Let the theme transition finish first.
+        await tester.pumpAndSettle();
+
+        final images = tester.widgetList<Image>(find.byType(Image)).toList();
+        final reason = '${accent.name} / ${brightness.name}';
+        expect(
+          images.last.color,
+          accent.resolveFor(brightness),
+          reason: reason,
+        );
+        expect(
+          images.first.color!.computeLuminance(),
+          isDark ? greaterThan(0.8) : lessThan(0.05),
+          reason: reason,
+        );
+        final sizes = find.byType(Image).evaluate().map((e) => e.size).toSet();
+        expect(sizes, hasLength(1), reason: 'letters and note must overlap');
+      }
+    }
+  });
+
   testWidgets('ライトモードのホーム画面で wordmark がダークティントされ、主要画面とミニプレイヤーが白文字同化しない', (
     tester,
   ) async {
@@ -286,13 +320,22 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // wordmark はライトモードで暗色ティントされる
-    final wordmark = tester.widget<Image>(
-      find.byKey(const Key('home_brand_wordmark')),
+    // The letters are dark in light mode; the note uses the selected accent.
+    final wordmark = tester
+        .widgetList<Image>(
+          find.descendant(
+            of: find.byKey(const Key('home_brand_wordmark')),
+            matching: find.byType(Image),
+          ),
+        )
+        .toList();
+    expect(wordmark, hasLength(2));
+    expect(wordmark.first.color!.computeLuminance(), lessThan(0.05));
+    expect(wordmark.last.color, AppAccentColorOption.ocean.lightAccent);
+    expect(
+      wordmark.map((image) => image.colorBlendMode),
+      everyElement(BlendMode.srcIn),
     );
-    expect(wordmark.color, isNotNull);
-    expect(wordmark.color!.computeLuminance(), lessThan(0.05));
-    expect(wordmark.colorBlendMode, BlendMode.srcIn);
 
     // 棚見出しテキストは白ではなく暗色前景色
     final shelfTitle = tester.widget<Text>(find.text('テスト棚'));

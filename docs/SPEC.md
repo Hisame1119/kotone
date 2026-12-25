@@ -184,7 +184,7 @@ kotone/
 ### 5.5 外観テーマ・アクセントカラー（0.2.1 Phase 2）
 - **テーマモード切替（`appThemeModeProvider` / `appearance_theme_mode_v1`）**: 「システム / ライト / ダーク」の 3 択（既定 `dark`）を設定「外観」から即時切替・永続化する。ステータスバー／ナビバーの `SystemUiOverlayStyle` はライト時に暗色アイコン、ダーク時に明色アイコンへ自動切替する。
 - **アクセントカラー 12 色（`appAccentColorProvider` / `appearance_accent_color_v1`）**: アプリアイコンの 12 色パレット（`sunset` 既定 `#FF5E1A` / `rose` / `sakura` / `amber` / `lime` / `emerald` / `mint` / `ocean` / `indigo` / `violet` / `magenta` / `mono`）に対応し、ライト・ダーク全 4 面で WCAG 2.1 AA（>= 4.5:1）を満たすアクセント色と `onAccent` 色を適用する。
-- **テーマトークンと暗色固定領域（`KotoneSurfaceTheme`）**: 基盤・ガラス面・ナビバー・ミニプレイヤー・設定シート・ホーム（ライト時は `wordmark.png` を暗色ティント）・検索・ライブラリ・コレクション・アーティスト・ログイン画面を `KotoneSurfaceTheme` へ移行し、白文字同化を防止する。全画面プレイヤー（`FullScreenPlayerScreen`）および歌詞プレイグラウンド（`_PlaygroundRouteScreen`）は視認性維持のためライトモード時でも暗色 `Theme` と明色ステータスバーアイコンを固定維持する。
+- **テーマトークンと暗色固定領域（`KotoneSurfaceTheme`）**: 基盤・ガラス面・ナビバー・ミニプレイヤー・設定シート・ホーム（`KotoneWordmark` は文字を前景色・音符を選択中のアクセント色で描く）・検索・ライブラリ・コレクション・アーティスト・ログイン画面を `KotoneSurfaceTheme` へ移行し、白文字同化を防止する。全画面プレイヤー（`FullScreenPlayerScreen`）および歌詞プレイグラウンド（`_PlaygroundRouteScreen`）は視認性維持のためライトモード時でも暗色 `Theme` と明色ステータスバーアイコンを固定維持する。
 
 ### 5.6 日英多言語化（i18n）（0.2.1 Phase 3）
 - **ロケール管理（`appLocaleProvider` / `general_app_locale_v1`）**: 設定「一般 › 表示言語」から「システム / 日本語 / English」（既定 `system`）を再起動なしで即時切替・永続化し、設定バックアップの許可キー（計 25 キー）へ含める。

@@ -17,6 +17,7 @@ import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/widgets/app_icon_badge.dart';
+import '../../../settings/presentation/widgets/kotone_wordmark.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -172,8 +173,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
 
-    final surface = context.kotoneTheme;
-
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -187,14 +186,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               semanticLabel: 'Kotone',
             ),
             const SizedBox(width: 10),
-            Flexible(
-              child: Image(
-                key: const Key('home_brand_wordmark'),
-                image: const AssetImage('assets/branding/wordmark.png'),
+            const Flexible(
+              child: KotoneWordmark(
+                key: Key('home_brand_wordmark'),
                 height: 24,
-                color: surface.isLight ? surface.foreground : null,
-                colorBlendMode: surface.isLight ? BlendMode.srcIn : null,
-                semanticLabel: 'Kotone',
               ),
             ),
           ],

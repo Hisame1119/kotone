@@ -90,7 +90,8 @@ flutter:
   assets:
     - assets/branding/app_icon.png
     - assets/branding/app_icon_white.png
-    - assets/branding/wordmark.png
+    - assets/branding/wordmark_letters.png
+    - assets/branding/wordmark_note.png
     - assets/icons/previews/
     - assets/icons/in_app/
     - assets/icons/in_app_white/
