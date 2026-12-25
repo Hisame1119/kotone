@@ -321,29 +321,39 @@ void main() {
     });
   }
 
-  test('end-of-track watch runs only while playing', () async {
-    final audio = _CountingAudioBackend();
-    final video = MockVideoBackend();
-    final container = _container(audio, video);
-    addTearDown(() async {
-      container.dispose();
-      await audio.dispose();
-      await video.dispose();
-    });
-    final controller = container.read(playerControllerProvider.notifier);
-    controller.endWatchInterval = const Duration(milliseconds: 20);
-    await controller.playTrack(_track, queue: [_track]);
-    Future<int> reads() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      audio.positionReads = 0;
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      return audio.positionReads;
-    }
+  test(
+    'end-of-track watch runs only while playing, also in the background',
+    () async {
+      final audio = _CountingAudioBackend();
+      final video = MockVideoBackend();
+      final container = _container(audio, video);
+      addTearDown(() async {
+        container.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+      final controller = container.read(playerControllerProvider.notifier);
+      controller.endWatchInterval = const Duration(milliseconds: 20);
+      await controller.playTrack(_track, queue: [_track]);
+      Future<int> reads() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        audio.positionReads = 0;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        return audio.positionReads;
+      }
 
-    expect(await reads(), greaterThan(0));
-    await controller.togglePlayPause();
-    expect(await reads(), 0);
-    await controller.togglePlayPause();
-    expect(await reads(), greaterThan(0));
-  });
+      expect(await reads(), greaterThan(0));
+      await controller.togglePlayPause();
+      expect(await reads(), 0);
+      await controller.togglePlayPause();
+      expect(await reads(), greaterThan(0));
+
+      // It must keep running in the background to move on to the next track.
+      controller.setAppForeground(false);
+      final inBackground = await reads();
+      expect(inBackground, greaterThan(0));
+      await controller.togglePlayPause();
+      expect(await reads(), 0);
+    },
+  );
 }
