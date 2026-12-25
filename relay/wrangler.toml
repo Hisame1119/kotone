@@ -1,0 +1,13 @@
+name = "kotone-discord-presence-relay"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+
+[durable_objects]
+bindings = [
+  { name = "PAIRING_SESSIONS", class_name = "PairingSessionDO" },
+  { name = "PC_RELAYS", class_name = "PcRelayDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PairingSessionDO", "PcRelayDO"]
