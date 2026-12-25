@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../../app/app_messages.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -424,7 +424,7 @@ _buildItems(
           // size changes, adjust this with it.
           iconWidget: const MixIcon(size: 21),
         ),
-        if (!kIsWeb && hasBrowseId)
+        if (!isWebRuntime && hasBrowseId)
           _item(
             _CollectionMenuAction.share,
             Icons.share_rounded,
@@ -494,7 +494,7 @@ _buildItems(
       [
         shuffle,
         addToQueue,
-        if (!kIsWeb)
+        if (!isWebRuntime)
           _item(
             _CollectionMenuAction.deleteDownload,
             Icons.delete_outline_rounded,
@@ -509,7 +509,7 @@ _buildItems(
   final hasApi = ref.read(ytmPlaylistApiProvider) != null;
   final isOwn = target.isOwnPlaylist == true;
   final inLibrary = _isInAccountLibrary(ref, target);
-  final downloadItem = !kIsWeb
+  final downloadItem = !isWebRuntime
       ? (_showsDeleteDownload(dl, target)
             ? _item(
                 _CollectionMenuAction.deleteDownload,
@@ -541,7 +541,7 @@ _buildItems(
                 Icons.library_add_rounded,
                 l10n.menuSave,
               ),
-      if (!kIsWeb && hasBrowseId)
+      if (!isWebRuntime && hasBrowseId)
         _item(
           _CollectionMenuAction.share,
           Icons.share_rounded,

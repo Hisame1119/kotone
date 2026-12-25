@@ -58,6 +58,12 @@ jobs:
       - name: Run unit and widget tests
         run: flutter test
 
+      - name: Run web proxy server tests
+        run: node --test tool/hls_proxy.test.mjs tool/lyrics_proxy.test.mjs tool/serve_web.test.mjs
+
+      - name: Build Flutter Web (regression check)
+        run: flutter build web --release
+
       - name: Run Cast receiver tests
         run: node --test cast_receiver/test/*.test.mjs
 

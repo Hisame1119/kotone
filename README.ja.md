@@ -70,7 +70,7 @@
 - [入れ方ガイドのよくある質問](https://kotone.hisameria.com/guide/faq)
 - [不具合の報告・要望（GitHub Issues）](https://github.com/Hisame1119/kotone/issues)
 
-以前公開していた Web 版は、0.2.0 で公開を終了しました。
+Web 版は一般公開・配布リンクの対象外です。URL を知る利用者向けのリンク限定版として保守しており、ダウンロード／オフライン再生・再生履歴・Premium 高音質・共有は対象外（ログインはサーバー側セッション無効・ブラウザ内完結の Cookie 認証）です。
 
 ## プライバシー
 

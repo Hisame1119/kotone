@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/dio_provider.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_feed_cache_store.dart';
@@ -41,7 +42,9 @@ final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
     credentialsProvider: () => ref.read(authControllerProvider).credentials,
     // 音質設定の保存値読み込みが済むまでは高音質として扱わない
     // （保存値 normal でも初期値 high の間に Premium 経路が走る競合対策）。
+    // Web 版では常に標準音質とする。
     highQualityAudioProvider: () =>
+        !isWebRuntime &&
         ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality,
   );
   // ログイン確認後と高音質への切替時に、Premium 経路を先行初期化する。
