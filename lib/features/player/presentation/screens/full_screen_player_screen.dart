@@ -4213,6 +4213,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       text: track.title,
                       textAlign: centered ? TextAlign.center : TextAlign.start,
                       lowPowerMode: lowPowerMode,
+                      paused: playerState.status == PlayerPlaybackStatus.paused,
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(
                             fontSize: 22,

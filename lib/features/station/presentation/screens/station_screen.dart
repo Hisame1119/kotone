@@ -1052,6 +1052,7 @@ class _VerticalLiveStationPage extends StatelessWidget {
                       key: Key('station_title_${track.videoId}'),
                       text: track.title,
                       lowPowerMode: lowPowerMode || !isCurrent,
+                      paused: isPaused,
                       style: const TextStyle(
                         fontSize: 17,
                         height: 1.22,
@@ -1317,6 +1318,7 @@ class _WideStationPage extends ConsumerWidget {
                               key: Key('station_title_${track.videoId}'),
                               text: track.title,
                               lowPowerMode: lowPowerMode || !isCurrent,
+                              paused: isPaused,
                               style: const TextStyle(
                                 fontSize: 19,
                                 height: 1.22,
