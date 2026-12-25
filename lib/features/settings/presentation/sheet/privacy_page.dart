@@ -35,6 +35,7 @@ class PrivacySettingsPage extends ConsumerWidget {
       (l10n.privacyUnisonTitle, l10n.privacyUnisonBody),
       (l10n.privacyTranslationTitle, l10n.privacyTranslationBody),
       (l10n.privacyUpdateTitle, l10n.privacyUpdateBody),
+      (l10n.privacyTvLoginTitle, l10n.privacyTvLoginBody),
       if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
       if (discordAvailable) (l10n.privacyDiscordTitle, l10n.privacyDiscordBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),

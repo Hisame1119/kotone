@@ -165,6 +165,85 @@ import WebKit
         }
       }
     }
+
+    let tvPlatformChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/tv_platform",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    tvPlatformChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "isTv":
+        result(false)
+      case "getDeviceName":
+        result(UIDevice.current.model)
+      case "takeInitialTvLoginLink":
+        result(TvLoginLinkBridge.shared.takePendingLink())
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    let tvLoginLinksChannel = FlutterEventChannel(
+      name: "ytm_lyrics_ios/tv_login_links",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    tvLoginLinksChannel.setStreamHandler(TvLoginLinkBridge.shared)
+  }
+}
+
+/// Bridges `kotone://app/tv-login` deep links from SceneDelegate to Flutter.
+final class TvLoginLinkBridge: NSObject, FlutterStreamHandler {
+  static let shared = TvLoginLinkBridge()
+
+  private var pendingLink: String?
+  private var eventSink: FlutterEventSink?
+
+  private override init() {
+    super.init()
+  }
+
+  static func isTvLoginUrl(_ url: URL) -> Bool {
+    return url.scheme?.lowercased() == "kotone"
+      && url.host?.lowercased() == "app"
+      && url.path == "/tv-login"
+  }
+
+  func handle(_ url: URL) -> Bool {
+    guard TvLoginLinkBridge.isTvLoginUrl(url) else { return false }
+    let link = url.absoluteString
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if let sink = self.eventSink {
+        sink(link)
+      } else {
+        self.pendingLink = link
+      }
+    }
+    return true
+  }
+
+  func takePendingLink() -> String? {
+    let link = pendingLink
+    pendingLink = nil
+    return link
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    eventSink = events
+    if let link = pendingLink {
+      pendingLink = nil
+      DispatchQueue.main.async {
+        events(link)
+      }
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    return nil
   }
 }
 

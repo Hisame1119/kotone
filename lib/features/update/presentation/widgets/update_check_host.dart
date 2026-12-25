@@ -5,8 +5,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/router.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../settings/presentation/providers/app_locale_provider.dart';
+import '../../../tv/presentation/widgets/tv_update_dialog.dart';
 import '../../data/update_checker.dart';
 import '../../domain/update_models.dart';
 import '../providers/update_providers.dart';
@@ -174,10 +176,18 @@ class _UpdateCheckHostState extends ConsumerState<UpdateCheckHost> {
         } catch (_) {}
       }
       if (download == true) {
-        await launchUrl(
-          Uri.parse(downloadPageUrlFor(latest.channel)),
-          mode: LaunchMode.externalApplication,
-        );
+        if (ref.read(isTvModeProvider) && context.mounted) {
+          await showTvUpdateDialog(
+            context,
+            latest: latest,
+            currentBuildNumber: currentBuild,
+          );
+        } else {
+          await launchUrl(
+            Uri.parse(downloadPageUrlFor(latest.channel)),
+            mode: LaunchMode.externalApplication,
+          );
+        }
       }
     } catch (_) {
       // 確認の失敗で起動体験を壊さない。

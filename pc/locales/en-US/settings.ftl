@@ -384,16 +384,23 @@ settings-app-icon-style-a = Glass & Lyrics
 settings-app-icon-style-a-desc = Translucent lyric capsules.
 settings-app-icon-style-k3 = Ambient K
 settings-app-icon-style-k3-desc = Kotone's initial K in ambient glow.
-settings-app-icon-style-ytm = Music (iOS Style)
-settings-app-icon-style-ytm-desc = Glossy finish with ring and play mark.
+settings-app-icon-style-ytm = Candy
+settings-app-icon-style-ytm-desc = Glossy depth with a ring and play mark.
+settings-app-icon-style-ytm-ios = Music (iOS Style)
+settings-app-icon-style-ytm-ios-desc = Clean disc with a crisp ring and play mark.
 settings-app-icon-style-ytm-flat = Music (Android Style)
 settings-app-icon-style-ytm-flat-desc = Flat white frame with ring and play mark.
 settings-app-icon-color-rose = Rose
 settings-app-icon-color-sunset = Sunset
+settings-app-icon-color-sakura = Sakura
 settings-app-icon-color-amber = Amber
+settings-app-icon-color-lime = Lime
 settings-app-icon-color-emerald = Emerald
+settings-app-icon-color-mint = Mint
 settings-app-icon-color-ocean = Ocean
+settings-app-icon-color-indigo = Indigo
 settings-app-icon-color-violet = Violet
+settings-app-icon-color-magenta = Magenta
 settings-app-icon-color-mono = Mono
 
 ## Connections

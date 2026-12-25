@@ -1,12 +1,31 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ytm_lyrics_ios/app/ui_glass.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/player_more_sheet.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dart';
+import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
 
-Widget _app({required List<PlayerMoreSheetItem> items}) {
+Widget _app({
+  required List<PlayerMoreSheetItem> items,
+  String title = 'Midnight Velocity',
+  String? subtitle = 'TestWave',
+  String? artworkUrl,
+  bool titleOnlyHeader = false,
+  Locale locale = const Locale('ja'),
+  double textScale = 1.0,
+}) {
   return ProviderScope(
     child: MaterialApp(
+      locale: locale,
+      localizationsDelegates: kAppLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Scaffold(
         body: Builder(
           builder: (context) => Center(
@@ -14,8 +33,10 @@ Widget _app({required List<PlayerMoreSheetItem> items}) {
               key: const Key('open_more'),
               onPressed: () => showPlayerMoreSheet(
                 context,
-                title: 'Midnight Velocity',
-                subtitle: 'TestWave',
+                title: title,
+                subtitle: subtitle,
+                artworkUrl: artworkUrl,
+                titleOnlyHeader: titleOnlyHeader,
                 itemsBuilder: (sheetContext, sheetRef) => items,
               ),
               child: const Text('open'),
@@ -227,5 +248,204 @@ void main() {
     final sourceLabel = tester.widget<Text>(find.text('歌詞ソース'));
     final enabledLabel = tester.widget<Text>(find.text('対訳を表示'));
     expect(sourceLabel.style!.color!.a, lessThan(enabledLabel.style!.color!.a));
+  });
+
+  testWidgets('タイトルのみの見出しは音符枠なし・左寄せ太字・区切り線1本・×44', (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      _app(
+        title: '歌詞提供元の選択',
+        subtitle: null,
+        titleOnlyHeader: true,
+        items: [
+          PlayerMoreSheetItem(
+            key: const Key('item_auto'),
+            icon: Icons.auto_awesome_rounded,
+            label: '自動',
+            selected: true,
+            trailingText: 'オフ',
+            closeOnTap: false,
+            onTap: () => tapped = true,
+          ),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_more')));
+    await _pumpFrames(tester);
+
+    expect(find.byType(YtmArtwork), findsNothing);
+    expect(find.byType(Divider), findsOneWidget);
+    final titleText = tester.widget<Text>(find.text('歌詞提供元の選択'));
+    expect(titleText.style!.fontSize, 16);
+    expect(titleText.style!.fontWeight, FontWeight.w700);
+    expect(titleText.maxLines, 2);
+    // タイトル左端は行アイコンの左端と一致する。
+    final titleRect = tester.getRect(find.text('歌詞提供元の選択'));
+    final iconRect = tester.getRect(find.byIcon(Icons.auto_awesome_rounded));
+    expect(titleRect.left, closeTo(iconRect.left, 0.5));
+    final closeRect = tester.getRect(
+      find.byKey(const Key('player_more_sheet_close')),
+    );
+    expect(closeRect.width, closeTo(44, 0.5));
+    expect(closeRect.height, closeTo(44, 0.5));
+    expect(closeRect.center.dy, closeTo(titleRect.center.dy, 0.5));
+    // 行は不変: チェックと「オフ」表示、押しても閉じない。
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.text('オフ'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('item_auto')));
+    await _pumpFrames(tester);
+    expect(tapped, isTrue);
+    expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+    // × で閉じる。
+    await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+    await _pumpFrames(tester);
+    expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+  });
+
+  testWidgets('アートワーク形は現行どおり枠・副題・×・区切り線1本', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        artworkUrl: 'https://example.com/art.jpg',
+        items: const [
+          PlayerMoreSheetItem(
+            key: Key('item_a'),
+            icon: Icons.tune_rounded,
+            label: '設定',
+          ),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_more')));
+    await _pumpFrames(tester);
+    expect(find.byType(YtmArtwork), findsOneWidget);
+    expect(find.text('TestWave'), findsOneWidget);
+    expect(find.byKey(const Key('player_more_sheet_close')), findsOneWidget);
+    expect(find.byType(Divider), findsOneWidget);
+  });
+
+  testWidgets('選択シート形は開始側20・太字・区切り線1本・×なし', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: kAppLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                key: const Key('open_option'),
+                onPressed: () => showLiquidGlassOptionSheet<String>(
+                  context: context,
+                  title: '並び替え',
+                  options: const [
+                    LiquidGlassOptionItem(
+                      value: 'a',
+                      label: '最近追加した順',
+                      selected: true,
+                    ),
+                    LiquidGlassOptionItem(value: 'b', label: '名前順'),
+                  ],
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_option')));
+    await _pumpFrames(tester);
+    final titleText = tester.widget<Text>(find.text('並び替え'));
+    expect(titleText.style!.fontSize, 16);
+    expect(titleText.style!.fontWeight, FontWeight.w700);
+    expect(find.byType(Divider), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    // シート左端からタイトルまで 20pt（浮遊シートの外余白を含む場合は差で見る）。
+    final sheetRect = tester.getRect(find.byType(LiquidGlassSheetTitleHeader));
+    final titleRect = tester.getRect(find.text('並び替え'));
+    expect(titleRect.left - sheetRect.left, closeTo(20, 0.5));
+  });
+
+  for (final (locale, scale) in [
+    (const Locale('ar'), 1.3),
+    (const Locale('ja'), 1.3),
+    (const Locale('ar'), 1.0),
+  ]) {
+    testWidgets('タイトルのみ見出しは幅360・${locale.languageCode}・文字拡大$scale・長タイトルで崩れない', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      const longTitle = 'とても長いタイトルのシート見出しで二行まで折り返して省略されることを確認する';
+      await tester.pumpWidget(
+        _app(
+          title: longTitle,
+          subtitle: null,
+          titleOnlyHeader: true,
+          locale: locale,
+          textScale: scale,
+          items: const [
+            PlayerMoreSheetItem(
+              key: Key('item_a'),
+              icon: Icons.tune_rounded,
+              label: '項目',
+            ),
+          ],
+        ),
+      );
+      await tester.tap(find.byKey(const Key('open_more')));
+      await _pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(Divider), findsOneWidget);
+      final titleText = tester.widget<Text>(find.text(longTitle));
+      expect(titleText.maxLines, 2);
+      expect(titleText.overflow, TextOverflow.ellipsis);
+      final titleRect = tester.getRect(find.text(longTitle));
+      expect(titleRect.height, lessThanOrEqualTo(62 * scale));
+      final closeRect = tester.getRect(
+        find.byKey(const Key('player_more_sheet_close')),
+      );
+      expect(titleRect.overlaps(closeRect), isFalse);
+      if (locale.languageCode == 'ar') {
+        expect(titleRect.right, greaterThan(closeRect.right));
+        expect(titleRect.left - closeRect.right, greaterThanOrEqualTo(8));
+      } else {
+        expect(closeRect.left - titleRect.right, greaterThanOrEqualTo(8));
+      }
+    });
+  }
+
+  testWidgets('タイトルのみシートは下スワイプと外タップでも閉じる', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        title: 'スリープタイマー',
+        subtitle: null,
+        titleOnlyHeader: true,
+        items: const [
+          PlayerMoreSheetItem(
+            key: Key('item_5'),
+            icon: Icons.timer_outlined,
+            label: '5分',
+          ),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_more')));
+    await _pumpFrames(tester);
+    expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+    await tester.drag(
+      find.byKey(const Key('player_more_sheet')),
+      const Offset(0, 400),
+    );
+    await _pumpFrames(tester, count: 12);
+    expect(find.byKey(const Key('player_more_sheet')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('open_more')));
+    await _pumpFrames(tester);
+    expect(find.byKey(const Key('player_more_sheet')), findsOneWidget);
+    await tester.tapAt(const Offset(20, 20));
+    await _pumpFrames(tester, count: 12);
+    expect(find.byKey(const Key('player_more_sheet')), findsNothing);
   });
 }

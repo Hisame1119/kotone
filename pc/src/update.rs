@@ -9,7 +9,7 @@
 //! tarball and renames the new binary over itself as it closes. On macOS, the copy
 //! installed from the disk image downloads the new one and puts the app from it in
 //! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` beside the
-//! binary, in /usr/lib/ytm-rs) can't replace itself: it only says a new version is out
+//! binary, in /usr/lib/kotone) can't replace itself: it only says a new version is out
 //! ([`State::Available`]), and the new .deb installs over it. The Arch package (a
 //! `pacman.txt` there instead) and the .rpm (an `rpm.txt`) do the same with the new
 //! package. The AppImage (an
@@ -258,7 +258,7 @@ pub fn package_step() -> &'static str {
 
 /// On Linux, another copy installed the other way (one from install.sh beside the
 /// .deb's, the Arch package's or the .rpm's, or the other way round), which would otherwise be left
-/// behind: the menu and the `ytm-rs` command open the install.sh one. What it's from,
+/// behind: the menu and the `kotone` command open the install.sh one. What it's from,
 /// and the command that removes it.
 pub fn other_copy() -> Option<(&'static str, &'static str)> {
     // An AppImage is a file of its own, beside whatever else is installed.
@@ -266,16 +266,34 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
         return None;
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
-    if packaged() {
-        home.join(".local/lib/ytm-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall"))
-    } else if !installed() {
+    other_copy_at(packaged(), installed(), &home, Path::new("/usr/lib"))
+}
+
+fn other_copy_at(packaged: bool, installed: bool, home: &Path, usr_lib: &Path) -> Option<(&'static str, &'static str)> {
+    if packaged {
+        if home.join(".local/lib/kotone/install.txt").exists() {
+            Some(("install.sh", "~/.local/lib/kotone/install.sh --uninstall"))
+        } else if home.join(".local/lib/ytm-rs/install.txt").exists() {
+            Some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall"))
+        } else {
+            None
+        }
+    } else if !installed {
         None
-    } else if Path::new("/usr/lib/ytm-rs/deb.txt").exists() {
+    } else if usr_lib.join("kotone/deb.txt").exists() {
+        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove kotone"))
+    } else if usr_lib.join("kotone/pacman.txt").exists() {
+        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R kotone"))
+    } else if usr_lib.join("kotone/rpm.txt").exists() {
+        Some((crate::tr!("settings-another-copy-rpm"), "sudo rpm -e kotone"))
+    } else if usr_lib.join("ytm-rs/deb.txt").exists() {
         Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove ytm-rs"))
-    } else if Path::new("/usr/lib/ytm-rs/pacman.txt").exists() {
+    } else if usr_lib.join("ytm-rs/pacman.txt").exists() {
         Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
+    } else if usr_lib.join("ytm-rs/rpm.txt").exists() {
+        Some((crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
     } else {
-        Path::new("/usr/lib/ytm-rs/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
+        None
     }
 }
 
@@ -286,18 +304,35 @@ pub fn deb_version(version: &str) -> String {
     version.replacen(NIGHTLY, "+nightly.", 1)
 }
 
+/// The .deb's file, as linux/deb.sh names it.
+fn deb_package(version: &str, arch: &str) -> String {
+    let arch = if arch == "x86_64" { "amd64" } else if arch == "aarch64" { "arm64" } else { arch };
+    format!("kotone_{}_{arch}.deb", deb_version(version))
+}
+
 /// The Arch package's file, as linux/arch.sh names it: a nightly
 /// (`0.4.1-nightly.20261126`) as `0.4.1.nightly.20261126`, the name copies before 0.4.1
 /// look for. Inside, its pkgver is `0.4.1nightly.20261126`, which pacman puts before 0.4.1.
 fn pacman_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
+    format!("kotone-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
 }
 
 /// The .rpm's file, as linux/rpm.sh names it: a nightly (`0.4.1-nightly.20261126`) as
 /// `0.4.1.nightly.20261126`, as the Arch package's. Inside, its version is
 /// `0.4.1~nightly.20261126`, which rpm puts before 0.4.1.
 fn rpm_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1.{arch}.rpm", version.replace('-', "."))
+    format!("kotone-{}-1.{arch}.rpm", version.replace('-', "."))
+}
+
+/// The AppImage's file, as linux/appimage.sh names it.
+fn appimage_package(version: &str, arch: &str) -> String {
+    format!("kotone-{version}-linux-{arch}.AppImage")
+}
+
+/// The Linux tarball's file, as linux/install.sh and portable builds expect it.
+fn linux_tarball(version: &str, arch: &str, portable: bool) -> String {
+    let kind = if portable { "portable-" } else { "" };
+    format!("kotone-{kind}{version}-linux-{arch}.tar.gz")
 }
 
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
@@ -316,15 +351,13 @@ fn asset_name(version: &str) -> String {
         return rpm_package(version, arch);
     }
     if cfg!(target_os = "linux") && appimage() {
-        return format!("ytm-rs-{version}-linux-{arch}.AppImage");
+        return appimage_package(version, arch);
     }
     if cfg!(target_os = "linux") && deb() {
-        let arch = if arch == "x86_64" { "amd64" } else if arch == "aarch64" { "arm64" } else { arch };
-        return format!("ytm-rs_{}_{arch}.deb", deb_version(version));
+        return deb_package(version, arch);
     }
     if cfg!(target_os = "linux") {
-        let kind = if portable { "portable-" } else { "" };
-        return format!("ytm-rs-{kind}{version}-linux-{arch}.tar.gz");
+        return linux_tarball(version, arch, portable);
     }
     // ARM64 Windows builds have their own assets; x64 keeps the original names.
     let (suffix, setup) = if cfg!(target_os = "macos") {
@@ -785,7 +818,7 @@ impl Updater {
                 }
             }
         }
-        let unpacked = self.dir.join(format!("ytm-rs-{version}"));
+        let unpacked = self.dir.join(format!("kotone-{version}"));
         let ready = if cfg!(target_os = "macos") && !portable {
             open_dmg(&path, &unpacked)?
         } else if appimage_file().is_some() {
@@ -991,6 +1024,17 @@ fn open_dmg(dmg: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(exe)
 }
 
+/// Find the unpacked binary on Unix: inside a top-level folder (`kotone`, or on macOS
+/// the app bundle), or directly in `dir`.
+#[cfg_attr(windows, allow(dead_code))]
+fn find_unpacked_unix_exe(dir: &Path) -> std::io::Result<PathBuf> {
+    Ok(std::fs::read_dir(dir)?
+        .flatten()
+        .flat_map(|e| [e.path().join("kotone"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| dir.join("kotone")))
+}
+
 /// The new binary from a downloaded update (the portable zip, or on Linux the
 /// tarball), unpacked into `dir` with tar (on Windows, its own; macOS's reads zips).
 fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
@@ -1015,12 +1059,8 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     let exe = dir.join("kotone.exe");
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
-    let exe = std::fs::read_dir(dir)?
-        .flatten()
-        .flat_map(|e| [e.path().join("ytm-rs"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| dir.join("ytm-rs"));
-    anyhow::ensure!(status.success() && exe.exists(), "couldn't unpack {}", zip.display());
+    let exe = find_unpacked_unix_exe(dir)?;
+    anyhow::ensure!(status.success() && exe.is_file(), "couldn't unpack {}", zip.display());
     Ok(exe)
 }
 
@@ -1103,9 +1143,13 @@ fn client() -> anyhow::Result<reqwest::Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
+    use super::{
+        appimage_package, asset_sha256, deb_package, deb_version, file_sha256, find_unpacked_unix_exe, in_flatpak, launch_nightly, linux_tarball, newer,
+        other_copy_at, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted,
+    };
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
+    use std::path::PathBuf;
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
@@ -1166,22 +1210,145 @@ name=io.github.grapedjuice.ytm-rs
         assert_eq!(deb_version("0.4.1-nightly.20261126.2"), "0.4.1+nightly.20261126.2");
     }
 
+    /// The names linux/deb.sh gives the .deb, which the deb copy looks for.
+    #[test]
+    fn deb_packages() {
+        assert_eq!(deb_package("0.4.1", "x86_64"), "kotone_0.4.1_amd64.deb");
+        assert_eq!(deb_package("0.4.1", "aarch64"), "kotone_0.4.1_arm64.deb");
+        assert_eq!(deb_package("0.4.1-nightly.20261126", "x86_64"), "kotone_0.4.1+nightly.20261126_amd64.deb");
+        assert_eq!(deb_package("0.4.1-nightly.20261126.2", "aarch64"), "kotone_0.4.1+nightly.20261126.2_arm64.deb");
+        assert_eq!(deb_package("0.4.1", "riscv64"), "kotone_0.4.1_riscv64.deb");
+    }
+
     /// The names linux/arch.sh gives its package, which the Arch copy looks for, as do
     /// copies before 0.4.1 (the pkgver in it, `0.4.1nightly.*`, is arch.sh's).
     #[test]
     fn pacman_packages() {
-        assert_eq!(pacman_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("0.4.1", "x86_64"), "kotone-0.4.1-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("0.4.1-nightly.20261126", "x86_64"), "kotone-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("0.4.1-nightly.20261126.2", "x86_64"), "kotone-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
     }
 
     /// The names linux/rpm.sh gives the .rpm, which the rpm copy looks for (the version
     /// in it, `0.4.1~nightly.*`, is rpm.sh's).
     #[test]
     fn rpm_packages() {
-        assert_eq!(rpm_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1", "x86_64"), "kotone-0.4.1-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1-nightly.20261126", "x86_64"), "kotone-0.4.1.nightly.20261126-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1-nightly.20261126.2", "x86_64"), "kotone-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1", "aarch64"), "kotone-0.4.1-1.aarch64.rpm");
+    }
+
+    /// The names linux/appimage.sh gives the AppImage.
+    #[test]
+    fn appimage_packages() {
+        assert_eq!(appimage_package("0.4.1", "x86_64"), "kotone-0.4.1-linux-x86_64.AppImage");
+        assert_eq!(appimage_package("0.4.1-nightly.20261126", "aarch64"), "kotone-0.4.1-nightly.20261126-linux-aarch64.AppImage");
+    }
+
+    /// The names linux/install.sh and portable Linux builds look for.
+    #[test]
+    fn linux_tarballs() {
+        assert_eq!(linux_tarball("0.4.1", "x86_64", false), "kotone-0.4.1-linux-x86_64.tar.gz");
+        assert_eq!(linux_tarball("0.4.1-nightly.20261126", "aarch64", false), "kotone-0.4.1-nightly.20261126-linux-aarch64.tar.gz");
+        assert_eq!(linux_tarball("0.4.1", "x86_64", true), "kotone-portable-0.4.1-linux-x86_64.tar.gz");
+        assert_eq!(linux_tarball("0.4.1-nightly.20261126", "aarch64", true), "kotone-portable-0.4.1-nightly.20261126-linux-aarch64.tar.gz");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kotone-update-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn touch(path: &std::path::Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"marker").unwrap();
+    }
+
+    #[test]
+    fn other_copy_detects_kotone_and_legacy_ytm_rs_copies() {
+        let dir = scratch("other-copy");
+        let (home, usr_lib) = (dir.join("home"), dir.join("usr_lib"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&usr_lib).unwrap();
+
+        // Nothing installed elsewhere.
+        assert_eq!(other_copy_at(true, false, &home, &usr_lib), None);
+        assert_eq!(other_copy_at(false, true, &home, &usr_lib), None);
+        assert_eq!(other_copy_at(false, false, &home, &usr_lib), None);
+
+        // Packaged copy sees legacy ytm-rs install.sh, and prefers kotone install.sh if both exist.
+        touch(&home.join(".local/lib/ytm-rs/install.txt"));
+        assert_eq!(other_copy_at(true, false, &home, &usr_lib), Some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall")));
+        touch(&home.join(".local/lib/kotone/install.txt"));
+        assert_eq!(other_copy_at(true, false, &home, &usr_lib), Some(("install.sh", "~/.local/lib/kotone/install.sh --uninstall")));
+
+        // Dev/portable copy (neither packaged nor installed) reports nothing even when markers exist.
+        touch(&usr_lib.join("kotone/deb.txt"));
+        assert_eq!(other_copy_at(false, false, &home, &usr_lib), None);
+        std::fs::remove_file(usr_lib.join("kotone/deb.txt")).unwrap();
+
+        // install.sh copy sees each legacy ytm-rs system package with its removal command.
+        let cases = [
+            ("ytm-rs/deb.txt", crate::tr!("settings-another-copy-deb"), "sudo apt remove ytm-rs"),
+            ("ytm-rs/pacman.txt", crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"),
+            ("ytm-rs/rpm.txt", crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"),
+            ("kotone/deb.txt", crate::tr!("settings-another-copy-deb"), "sudo apt remove kotone"),
+            ("kotone/pacman.txt", crate::tr!("settings-another-copy-arch"), "sudo pacman -R kotone"),
+            ("kotone/rpm.txt", crate::tr!("settings-another-copy-rpm"), "sudo rpm -e kotone"),
+        ];
+        for (marker, want_kind, want_cmd) in cases {
+            let p = usr_lib.join(marker);
+            touch(&p);
+            assert_eq!(other_copy_at(false, true, &home, &usr_lib), Some((want_kind, want_cmd)), "{marker}");
+            std::fs::remove_file(&p).unwrap();
+        }
+
+        // If both kotone and legacy ytm-rs system packages exist, kotone takes precedence.
+        touch(&usr_lib.join("ytm-rs/deb.txt"));
+        touch(&usr_lib.join("kotone/rpm.txt"));
+        assert_eq!(other_copy_at(false, true, &home, &usr_lib), Some((crate::tr!("settings-another-copy-rpm"), "sudo rpm -e kotone")));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn find_unpacked_unix_exe_finds_kotone_and_macos_bundle() {
+        let dir = scratch("unpacked-exe");
+
+        // Empty directory: fallback path is not a file.
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let found = find_unpacked_unix_exe(&empty).unwrap();
+        assert_eq!(found, empty.join("kotone"));
+        assert!(!found.is_file());
+
+        // Top-level directory containing `kotone` (Linux release tarball layout).
+        let nested = dir.join("nested");
+        let bin = nested.join("kotone-0.4.1-linux-x86_64/kotone");
+        touch(&bin);
+        assert_eq!(find_unpacked_unix_exe(&nested).unwrap(), bin);
+
+        // Flat archive with `kotone` directly in `dir`.
+        let flat = dir.join("flat");
+        let flat_bin = flat.join("kotone");
+        touch(&flat_bin);
+        assert_eq!(find_unpacked_unix_exe(&flat).unwrap(), flat_bin);
+
+        // Directory named `kotone` without a binary inside must not be treated as a file.
+        let dir_only = dir.join("dir-only");
+        std::fs::create_dir_all(dir_only.join("kotone")).unwrap();
+        assert!(!find_unpacked_unix_exe(&dir_only).unwrap().is_file());
+
+        // macOS portable bundle layout remains supported.
+        let mac = dir.join("mac");
+        let mac_bin = mac.join("kotone-portable-0.4.1-macos-aarch64/ytm-rs.app/Contents/MacOS/ytm-rs");
+        touch(&mac_bin);
+        assert_eq!(find_unpacked_unix_exe(&mac).unwrap(), mac_bin);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

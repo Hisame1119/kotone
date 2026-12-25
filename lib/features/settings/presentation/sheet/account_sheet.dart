@@ -20,8 +20,10 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
 import '../../../../l10n/locale_format.dart';
 import '../../../auth/domain/auth_models.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
+import '../../../tv/presentation/screens/tv_login_sender_sheet.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
 import '../../../feedback/presentation/feedback_form_page.dart';
@@ -143,12 +145,35 @@ class AccountPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final authState = ref.watch(authControllerProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
+    final showTvLoginEntry =
+        !kIsWeb &&
+        !isTvMode &&
+        authState.isSignedIn &&
+        authState.credentials != null &&
+        !authState.credentials!.isServerManaged;
 
     // ログアウトは設定トップ最下部のみに置く（ここには重複させない）。
     return SheetPage(
       pageKey: const Key('account_sheet_page'),
       title: l10n.accountTitle,
-      children: const [_AccountCard(showActions: true)],
+      children: [
+        const _AccountCard(showActions: true),
+        if (showTvLoginEntry)
+          SettingsGroup(
+            children: [
+              SettingsTile(
+                key: const Key('account_sign_in_tv_tile'),
+                leadingIcon: Icons.tv_rounded,
+                title: l10n.tvLoginAccountEntryTitle,
+                subtitle: l10n.tvLoginAccountEntrySubtitle,
+                showChevron: true,
+                onTap: () => unawaited(showTvLoginSenderSheet(context)),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -1591,7 +1616,7 @@ class _AppIconOptionTile extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(13),
                       child: Image.asset(
-                        variant.previewAssetPath,
+                        variant.resolvePreviewAssetPath(isDark: surface.isDark),
                         width: 56,
                         height: 56,
                         fit: BoxFit.cover,

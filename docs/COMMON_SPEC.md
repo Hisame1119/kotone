@@ -189,7 +189,7 @@
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
 | 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない |
-| ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート） |
+| ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
@@ -206,7 +206,8 @@
 | 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
 | 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
 | ステーション（ライブ配信） | `stationControllerProvider`（再生・縦スワイプ・閉じる）、`stationCatalogProvider`（一覧）。開くのは `playTrack` 経由（`stationOpenRequestProvider`）。ミニプレイヤーの表示判定は `miniPlayerVisibleProvider` |
-| TV へのキャスト | 接続・切断は `castControllerProvider`、一覧は `showCastSheet`、ボタンは `CastButton`、出すかどうかは `castOfferedProvider` |
+| TV へのキャスト | 接続・切断は `castControllerProvider`、一覧は `showCastSheet`、ボタンは `CastButton`、出すかどうかは `castOfferedProvider`（TV モードでは抑止） |
+| Google TV / Android TV 専用 UI・基盤 | `isTvModeProvider`・`TvPlatformService`（`lib/core/platform/tv_platform.dart`）、D-pad フォーカス部品 `TvFocusable`／`TvActionButton`（`kMinTapTarget` 44×44pt 準拠）、Unison 常時帰属バー `TvUnisonAttributionBar`、SPAKE2 ペアリング `TvLoginCrypto`／`TvLoginServer`／`TvLoginClient`（`DeviceLog` へ秘密・PIN・IP を出さない）、TV 自己更新 `validateAndroidApkForSelfUpdate`／`TvApkUpdater`（`buildNumber` 増加＋`file`/`size`/`sha256` 必須検証・`getUpdateCacheDir` 単一正本） |
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |
@@ -233,7 +234,7 @@
 | ダウンロードの永続化形式 | 旧形式の読み込み（`_loadSavedRecords` 周辺）、復元テスト |
 | 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
 | 新しい設定キーをバックアップ対象にする | `SettingsBackupService.allowedKeys` と値の検証 |
-| Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。両ソースセットの `DiscordPresenceBridge` は同じシグネチャに保つ。SDK のマニフェストが持ち込むマイク・Bluetooth 権限、OAuth 画面、マイク用サービスは `AndroidManifest.xml` の `tools:node="remove"` で必ず外す（SDK 更新時は APK の権限一覧を確認）。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な Application ID。既定値はコード内、`KOTONE_DISCORD_APP_ID` で上書き可）を設定 UI・プライバシー画面・送信制御で共用 |
+| Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。両ソースセットの `DiscordPresenceBridge` は同じシグネチャに保つ。SDK のマニフェストが持ち込むマイク・Bluetooth 権限、OAuth 画面、マイク用サービスは `AndroidManifest.xml` の `tools:node="remove"` で必ず外す（SDK 更新時は APK の権限一覧を確認）。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な Application ID。既定値はコード内、`KOTONE_DISCORD_APP_ID` で上書き可）を設定 UI・プライバシー画面・送信制御で共用。`DiscordPresenceHost` は再生の変化を `listenManual` で受ける（`build` の `ref.watch` は裏で画面が描かれない間に届かない） |
 | ストアの API | IO（`offline_media_store_io.dart`）・Web（`offline_media_store_web.dart`）・インメモリの 3 系統 |
 
 ### 必須検証
@@ -249,3 +250,4 @@
 - `KOTONE_FEEDBACK_FORM`（`lib/features/feedback/domain/feedback_models.dart`）: アプリ内フィードバックフォームの機能フラグ。既定は無効で、設定「フィードバック」にフォーム入口と検証用トークン入力欄を出さない。検証用ビルドだけ `--dart-define=KOTONE_FEEDBACK_FORM=true` で有効化する。配布へ有効化する変更では検証用トークン入力欄の撤去を同じ変更で行う。
 - `KOTONE_TV_CAST`（`lib/features/cast/domain/cast_models.dart`）: TV へのキャストの機能フラグ。`true` / `false` で両 OS をまとめて切り替え、未指定なら OS ごとの既定に従う（現在は両方無効）。検証用ビルドは `ios-build.yml` の手動実行で `tv_cast` を選ぶ。
 - `KOTONE_BUILD_CHANNEL`（`update_models.dart`）: タグビルドだけ `stable` を埋め込む。main・手動ビルドは不明扱い。
+- `KOTONE_FORCE_TV_MODE`（`lib/core/platform/tv_platform.dart`）: 開発・検証用に非 TV 端末でも Google TV 専用シェルを起動する切替。既定は `false`（通常ビルドではネイティブ TV 判定に従う）。

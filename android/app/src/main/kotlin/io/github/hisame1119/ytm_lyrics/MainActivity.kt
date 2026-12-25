@@ -1,21 +1,27 @@
 package io.github.hisame1119.ytm_lyrics
 
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.CookieManager
+import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 private val discordPresenceEngineListener =
   object : FlutterEngine.EngineLifecycleListener {
@@ -116,7 +122,11 @@ class MainActivity : AudioServiceActivity() {
     )
   }
 
+  private var pendingTvLoginLink: String? = null
+  private var tvLoginLinkSink: EventChannel.EventSink? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    captureTvLoginIntent(intent)
     super.onCreate(savedInstanceState)
     DiscordPresenceBridge.onActivityCreated(this)
   }
@@ -124,6 +134,12 @@ class MainActivity : AudioServiceActivity() {
   override fun onDestroy() {
     DiscordPresenceBridge.onActivityDestroyed(this)
     super.onDestroy()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    captureTvLoginIntent(intent)
+    super.onNewIntent(intent)
+    setIntent(intent)
   }
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -163,7 +179,7 @@ class MainActivity : AudioServiceActivity() {
       "ytm_lyrics_ios/app_icon",
     ).setMethodCallHandler { call, result ->
       when (call.method) {
-        "isSupported" -> result.success(true)
+        "isSupported" -> result.success(!isTvDevice())
         "getCurrentIcon" -> result.success(getCurrentIconName())
         "setIcon" -> {
           val rawName = call.argument<String>("iconName")
@@ -248,6 +264,158 @@ class MainActivity : AudioServiceActivity() {
         else -> result.notImplemented()
       }
     }
+
+    MethodChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/tv_platform",
+    ).setMethodCallHandler { call, result ->
+      when (call.method) {
+        "isTv" -> result.success(isTvDevice())
+        "getDeviceName" -> result.success(resolveSafeDeviceName())
+        "takeInitialTvLoginLink" -> {
+          val link = pendingTvLoginLink
+          pendingTvLoginLink = null
+          result.success(link)
+        }
+        "getUpdateCacheDir" -> {
+          try {
+            result.success(getUpdateCacheDir().canonicalPath)
+          } catch (e: Exception) {
+            result.error("UPDATE_DIR_FAILED", e.message, null)
+          }
+        }
+        "canRequestPackageInstalls" -> {
+          val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            packageManager.canRequestPackageInstalls()
+          } else {
+            true
+          }
+          result.success(allowed)
+        }
+        "openUnknownAppSourcesSettings" -> {
+          result.success(openUnknownAppSourcesSettings())
+        }
+        "installApk" -> {
+          val path = call.argument<String>("path")
+          if (path.isNullOrBlank()) {
+            result.error("INVALID_PATH", "APK path is required", null)
+          } else {
+            try {
+              installApkFromUpdatesDir(path)
+              result.success(true)
+            } catch (e: IllegalArgumentException) {
+              result.error("INVALID_PATH", e.message, null)
+            } catch (e: Exception) {
+              result.error("INSTALL_FAILED", e.message, null)
+            }
+          }
+        }
+        else -> result.notImplemented()
+      }
+    }
+
+    EventChannel(
+      flutterEngine.dartExecutor.binaryMessenger,
+      "ytm_lyrics_ios/tv_login_links",
+    ).setStreamHandler(object : EventChannel.StreamHandler {
+      override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        tvLoginLinkSink = events
+        val pending = pendingTvLoginLink
+        if (pending != null && events != null) {
+          pendingTvLoginLink = null
+          runOnUiThread { events.success(pending) }
+        }
+      }
+
+      override fun onCancel(arguments: Any?) {
+        tvLoginLinkSink = null
+      }
+    })
+  }
+
+  private fun isTvDevice(): Boolean {
+    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    return isTvMode || hasLeanback
+  }
+
+  private fun resolveSafeDeviceName(): String {
+    val model = Build.MODEL?.trim().orEmpty()
+    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+    val raw = when {
+      model.isNotEmpty() && manufacturer.isNotEmpty() &&
+        !model.startsWith(manufacturer, ignoreCase = true) -> "$manufacturer $model"
+      model.isNotEmpty() -> model
+      else -> "Google TV"
+    }
+    val cleaned = raw.replace(Regex("[\\r\\n\\t]+"), " ").trim()
+    return if (cleaned.length > 48) cleaned.substring(0, 48) else cleaned
+  }
+
+  private fun captureTvLoginIntent(intent: Intent?) {
+    val uri = intent?.data ?: return
+    val isTvLoginUri = uri.scheme == "kotone" &&
+      uri.host == "app" &&
+      uri.path == "/tv-login"
+    if (!isTvLoginUri) return
+    // Strip the URI so FlutterActivity does not treat it as a navigation route.
+    intent.data = null
+    if (isTvDevice()) return
+    val link = uri.toString()
+    val sink = tvLoginLinkSink
+    if (sink != null) {
+      runOnUiThread { sink.success(link) }
+    } else {
+      pendingTvLoginLink = link
+    }
+  }
+
+  private fun getUpdateCacheDir(): File {
+    val dir = File(cacheDir, "tv_updates")
+    if (!dir.exists()) {
+      dir.mkdirs()
+    }
+    return dir
+  }
+
+  private fun openUnknownAppSourcesSettings(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+    return try {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:$packageName"),
+      ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun installApkFromUpdatesDir(rawPath: String) {
+    val updatesDir = getUpdateCacheDir().canonicalFile
+    val apkFile = File(rawPath).canonicalFile
+    val expectedPrefix = updatesDir.path + File.separator
+    if (!apkFile.path.startsWith(expectedPrefix) ||
+      !apkFile.isFile ||
+      !apkFile.name.endsWith(".apk")
+    ) {
+      throw IllegalArgumentException("APK path must be inside tv_updates cache directory")
+    }
+    val uri = FileProvider.getUriForFile(
+      this,
+      "$packageName.tv_update_fileprovider",
+      apkFile,
+    )
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(uri, "application/vnd.android.package-archive")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    startActivity(installIntent)
   }
 
   private var powerEventSink: EventChannel.EventSink? = null

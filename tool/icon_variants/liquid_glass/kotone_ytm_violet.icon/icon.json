@@ -1,30 +1,46 @@
 {
   "fill-specializations": [
     {
-      "value": {
-        "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
-      }
+      "value": "system-light"
     },
     {
       "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.07843,0.07843,0.09412,1.00000"
-      }
+      "value": "system-dark"
     }
   ],
   "groups": [
     {
       "name": "Disc Cutout",
+      "lighting": "individual",
       "layers": [
         {
           "name": "disc",
-          "image-name": "disc.svg"
+          "image-name": "disc.svg",
+          "glass": true
         }
       ],
-      "shadow": {
-        "kind": "layer-color",
-        "opacity": 0.35
-      },
+      "shadow-specializations": [
+        {
+          "value": {
+            "kind": "layer-color",
+            "opacity": 0.4
+          }
+        },
+        {
+          "appearance": "dark",
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.55
+          }
+        },
+        {
+          "appearance": "tinted",
+          "value": {
+            "kind": "neutral",
+            "opacity": 0.35
+          }
+        }
+      ],
       "specular": true,
       "translucency": {
         "enabled": true,

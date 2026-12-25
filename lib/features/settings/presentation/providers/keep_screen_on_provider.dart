@@ -7,7 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/platform/tv_platform.dart';
+import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../station/presentation/controllers/station_controller.dart';
 
 /// 再生中の画面常時オン（スリープ抑止）のネイティブブリッジ。
 abstract class KeepScreenOnService {
@@ -114,9 +117,14 @@ class _KeepScreenOnHostState extends ConsumerState<KeepScreenOnHost>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _lifecycleState = state;
     if (!mounted) return;
+    final isTvMode = ref.read(isTvModeProvider);
+    final isPlaying =
+        isTvMode && ref.read(playbackOwnerProvider) == PlaybackOwner.station
+        ? ref.read(stationControllerProvider).isPlaying
+        : ref.read(playerControllerProvider).isPlaying;
     _sync(
-      keepScreenOn: ref.read(keepScreenOnProvider),
-      isPlaying: ref.read(playerControllerProvider).isPlaying,
+      keepScreenOn: isTvMode || ref.read(keepScreenOnProvider),
+      isPlaying: isPlaying,
     );
   }
 
@@ -149,10 +157,12 @@ class _KeepScreenOnHostState extends ConsumerState<KeepScreenOnHost>
   @override
   Widget build(BuildContext context) {
     _service = ref.watch(keepScreenOnServiceProvider);
-    final keepScreenOn = ref.watch(keepScreenOnProvider);
-    final isPlaying = ref.watch(
-      playerControllerProvider.select((s) => s.isPlaying),
-    );
+    final isTvMode = ref.watch(isTvModeProvider);
+    final keepScreenOn = isTvMode || ref.watch(keepScreenOnProvider);
+    final isPlaying =
+        isTvMode && ref.watch(playbackOwnerProvider) == PlaybackOwner.station
+        ? ref.watch(stationControllerProvider.select((s) => s.isPlaying))
+        : ref.watch(playerControllerProvider.select((s) => s.isPlaying));
     _sync(keepScreenOn: keepScreenOn, isPlaying: isPlaying);
     return widget.child;
   }
