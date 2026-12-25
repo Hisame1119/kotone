@@ -498,6 +498,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
   int _lastStatePositionSyncMs = -1000;
   int _expectedDurationMs = 0;
 
+  /// Last [AudioBackendState.rawDurationMs] of the audio backend.
+  int _rawAudioDurationMs = 0;
+
+  /// Recovery starts this long before the media ends, so that nothing is
+  /// skipped between two position updates.
+  static const int _audibleEndMarginMs = 500;
+
   /// 現在の曲の確定尺と出所（終了見張りの許容・閾値は出所で決める）。
   ResolvedDuration _confirmedDuration = const ResolvedDuration.none();
 
@@ -903,6 +910,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }) {
     final isError = backendState.status == PlayerPlaybackStatus.error;
     final acquisition = _acquisition;
+    if (!fromVideo) _rawAudioDurationMs = backendState.rawDurationMs;
     if (!fromVideo && isError && (acquisition?.loading ?? false)) {
       acquisition!.engineError =
           backendState.errorMessage ??
@@ -1035,6 +1043,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         fromVideo != state.isUsingVideoBackend) {
       return;
     }
+    if (!fromVideo && _recoverFromMissingMedia(posMs)) return;
     // Report watchtime segments in canonical song coordinates.
     final historyPos = _currentHistoryPositionMs(posMs);
     final segmentStart = _historySegmentStartMs;
@@ -1058,6 +1067,39 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (fromVideo && state.isUsingVideoBackend) {
       unawaited(_syncExternalMediaSession(positionMsOverride: posMs));
     }
+  }
+
+  /// Acquires the stream again when playback reaches the part of the timeline
+  /// that never loaded, where the engine would go on in silence (#221).
+  /// Returns whether it did.
+  bool _recoverFromMissingMedia(int posMs) {
+    if (state.status != PlayerPlaybackStatus.playing ||
+        _confirmedDuration.source != DurationSource.stream ||
+        _casting ||
+        !_canReacquireAfterEngineError) {
+      return false;
+    }
+    final endMs = audibleEndMs(
+      declaredMs: _confirmedDuration.durationMs,
+      rawMs: _rawAudioDurationMs,
+    );
+    if (endMs == null || posMs < endMs - _audibleEndMarginMs) return false;
+    DeviceLog.write(
+      'player',
+      'stream media missing pos=$posMs audibleEndMs=$endMs '
+          'rawMs=$_rawAudioDurationMs '
+          'confirmedMs=${_confirmedDuration.durationMs}',
+    );
+    // The old source keeps running until the new one is loaded: in the
+    // background, iOS may suspend the app once its audio stops.
+    unawaited(
+      _reacquireStream(
+        anonymousOnly: false,
+        engineError: const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+        positionMs: posMs,
+      ),
+    );
+    return true;
   }
 
   void _handleBackendCompleted({required bool fromVideo}) {
@@ -3586,6 +3628,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   ///
   /// [engineError] is set when playback failed by itself. The first such
   /// failure is retried at once, later ones of the same incident are spaced.
+  /// [anonymousOnly] stays false if the stream itself was fine but did not load
+  /// completely.
   Future<void> _reacquireStream({
     required bool anonymousOnly,
     AppMessage? engineError,
@@ -3632,7 +3676,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           ? (
               kind: YtmStreamFailure.transient,
               message: engineError,
-              engine: true,
+              engine: anonymousOnly,
             )
           : null,
     );
@@ -3695,6 +3739,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
           isLoadingStream: false,
           errorMessage: failure.message,
         );
+        // A partly loaded source may still be running in silence.
+        unawaited(_backend.pause());
         return;
       }
       if (failure.engine) _streamRecoveryAttempts += 1;

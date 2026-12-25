@@ -186,6 +186,20 @@ class _Engine extends MockAudioBackend {
   int failLoads = 0;
   final List<int> seeks = [];
 
+  /// Length reported for the n-th load (0 = not reported).
+  int Function(int load) rawFor = (_) => 0;
+  int rawMs = 0;
+
+  @override
+  Stream<AudioBackendState> get stateStream => super.stateStream.map(
+    (s) => AudioBackendState(
+      status: s.status,
+      durationMs: s.durationMs,
+      rawDurationMs: rawMs,
+      errorMessage: s.errorMessage,
+    ),
+  );
+
   @override
   Future<void> setAudioSource({
     required String url,
@@ -197,6 +211,7 @@ class _Engine extends MockAudioBackend {
     bool keepExternalPlayback = false,
   }) async {
     loads++;
+    rawMs = rawFor(loads);
     if (failLoads > 0) {
       failLoads--;
       simulateError(const AppMessage.server('load failed'));
@@ -256,6 +271,17 @@ class _Bench {
   Future<void> wait([Duration time = const Duration(milliseconds: 100)]) async {
     const step = Duration(milliseconds: 50);
     for (var t = Duration.zero; t < time; t += step) {
+      await tester.pump(step);
+    }
+  }
+
+  /// Like [wait], but the engine plays on whether or not it has any sound.
+  Future<void> run(Duration time) async {
+    const step = Duration(milliseconds: 50);
+    for (var t = Duration.zero; t < time; t += step) {
+      if (engine.status == PlayerPlaybackStatus.playing) {
+        engine.simulatePosition(engine.currentPositionMs + step.inMilliseconds);
+      }
       await tester.pump(step);
     }
   }
@@ -780,5 +806,127 @@ void main() {
       expect(t.api.calls.length, calls);
       expect(t.state.isPlaying, isTrue);
     }, api: _VideoApi.new);
+  });
+
+  group('partly loaded stream (#221)', () {
+    // 180 s declared, seven fragments loaded: sound until 69845 ms.
+    const partial = 180000 + 69845;
+    const complete = 180000 * 2 - 46;
+
+    Future<void> startAt(_Bench t, int ms) async {
+      unawaited(t.player.playTrack(_a, queue: [_a, _b], startPositionMs: ms));
+      await t.wait();
+    }
+
+    _retryTest('is acquired again where the sound ends', (t) async {
+      t.engine.rawFor = (n) => n == 1 ? partial : complete;
+      await startAt(t, 60000);
+      await t.run(s * 9);
+      expect(t.engine.loads, 1);
+      await t.run(s * 2);
+      expect(t.engine.loads, 2);
+      expect(t.state.isPlaying, isTrue);
+      expect(t.state.positionMs, inInclusiveRange(69345, 71500));
+      await t.run(s * 20);
+      expect(t.engine.loads, 2);
+      expect(t.state.positionMs, greaterThan(85000));
+      expect(t.api.calls.map((c) => c.premium), everyElement(isTrue));
+      expect(t.sawError, isFalse);
+    });
+
+    _retryTest('seeking back and replaying gets past the spot', (t) async {
+      t.engine.rawFor = (n) => n == 1 ? partial : complete;
+      await startAt(t, 60000);
+      await t.player.seekToMs(55000);
+      await t.run(s * 14);
+      expect(t.engine.loads, 1);
+      await t.run(s * 10);
+      expect(t.engine.loads, 2);
+      expect(t.state.positionMs, greaterThan(75000));
+      expect(t.state.isPlaying, isTrue);
+    });
+
+    _retryTest('a seek beyond the sound resumes at its target', (t) async {
+      t.engine.rawFor = (n) => n == 1 ? partial : complete;
+      await startAt(t, 10000);
+      await t.player.seekToMs(120000);
+      await t.run(s);
+      expect(t.engine.loads, 2);
+      expect(t.state.isPlaying, isTrue);
+      expect(t.state.positionMs, inInclusiveRange(120000, 121000));
+    });
+
+    _retryTest('gives up with an error instead of playing silence', (t) async {
+      t.engine.rawFor = (_) => partial;
+      await startAt(t, 69000);
+      await t.run(s * 20);
+      expect(t.sawError, isFalse);
+      expect(t.engine.loads, greaterThan(3));
+      await t.run(s * 20);
+      expect(t.state.status, PlayerPlaybackStatus.error);
+      expect(t.engine.status, PlayerPlaybackStatus.paused);
+      expect(t.api.calls.map((c) => c.premium), everyElement(isTrue));
+      final loads = t.engine.loads;
+      final position = t.state.positionMs;
+      t.engine.simulatePosition(100000);
+      await t.run(s * 5);
+      expect(t.engine.loads, loads);
+      expect(t.state.positionMs, position);
+
+      // The next play tries again.
+      t.engine.rawFor = (_) => complete;
+      unawaited(t.player.togglePlayPause());
+      await t.run(s * 5);
+      expect(t.state.isPlaying, isTrue);
+      expect(t.state.positionMs, greaterThan(position));
+    });
+
+    _retryTest('changing the track while recovering plays the new one', (
+      t,
+    ) async {
+      t.engine.rawFor = (_) => partial;
+      await startAt(t, 69000);
+      await t.run(s * 2);
+      t.engine.rawFor = (_) => complete;
+      unawaited(t.player.skipToNext());
+      await t.wait();
+      final loads = t.engine.loads;
+      await t.run(s * 40);
+      expect(t.state.currentTrack?.videoId, 'b');
+      expect(t.state.isPlaying, isTrue);
+      expect(t.engine.loads, loads);
+      expect(t.sawError, isFalse);
+    });
+
+    _retryTest('nothing happens while paused', (t) async {
+      t.engine.rawFor = (_) => partial;
+      await startAt(t, 10000);
+      await t.player.togglePlayPause();
+      await t.player.seekToMs(120000);
+      await t.wait(s * 5);
+      expect(t.engine.loads, 1);
+      expect(t.state.status, PlayerPlaybackStatus.paused);
+    });
+
+    _retryTest('complete, unknown and growing sources are left alone', (
+      t,
+    ) async {
+      for (final raw in [complete, 180000, 0]) {
+        t.engine.rawFor = (_) => raw;
+        await startAt(t, 60000);
+        final loads = t.engine.loads;
+        await t.run(s * 20);
+        expect(t.engine.loads, loads, reason: '$raw');
+      }
+      t.engine.rawFor = (_) => partial;
+      await startAt(t, 60000);
+      final loads = t.engine.loads;
+      // The remaining fragments arrive during playback.
+      t.engine.rawMs = complete;
+      await t.engine.play();
+      await t.run(s * 20);
+      expect(t.engine.loads, loads);
+      expect(t.state.positionMs, greaterThan(75000));
+    });
   });
 }

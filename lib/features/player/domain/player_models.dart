@@ -37,16 +37,38 @@ int reconcileDurationMs({required int expectedMs, required int reportedMs}) {
   return expectedMs;
 }
 
+/// Where the media of a partly loaded stream ends (ms), or null if the source
+/// looks complete or cannot be judged (#221).
+///
+/// YouTube's fragmented MP4 declares the full length and also carries a length
+/// per fragment. iOS reports the sum, so a complete source reports about twice
+/// [declaredMs]. If loading broke off, the sum covers only the fragments that
+/// arrived, and iOS plays the rest of the timeline as silence.
+int? audibleEndMs({required int declaredMs, required int rawMs}) {
+  const toleranceMs = 2000;
+  if (declaredMs <= 0 ||
+      rawMs <= declaredMs + toleranceMs ||
+      rawMs >= declaredMs * 2 - toleranceMs) {
+    return null;
+  }
+  return rawMs - declaredMs;
+}
+
 /// オーディオバックエンドが通知するスナップショット状態。
 class AudioBackendState {
   const AudioBackendState({
     required this.status,
     required this.durationMs,
+    this.rawDurationMs = 0,
     this.errorMessage,
   });
 
   final PlayerPlaybackStatus status;
   final int durationMs;
+
+  /// Length as reported by the engine, for sources that [audibleEndMs] can
+  /// judge. 0 for all others.
+  final int rawDurationMs;
   final AppMessage? errorMessage;
 }
 

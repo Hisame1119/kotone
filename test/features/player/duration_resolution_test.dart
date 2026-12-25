@@ -139,4 +139,21 @@ void main() {
     expect(reconcileDurationMs(expectedMs: 150000, reportedMs: 450000), 150000);
     expect(reconcileDurationMs(expectedMs: 150000, reportedMs: 300000), 150000);
   });
+
+  test('audibleEndMs finds where a partly loaded stream ends', () {
+    int? end(int raw, [int declared = 205999]) =>
+        audibleEndMs(declaredMs: declared, rawMs: raw);
+    // Values from the report in #221.
+    expect(end(275844), 69845);
+    // Complete: once, twice (less the encoder delay) or three times the length.
+    for (final raw in [0, 205999, 206000, 411998, 411952, 617997]) {
+      expect(end(raw), isNull, reason: '$raw');
+    }
+    expect(end(275844, 0), isNull);
+    // Limits: 2 s from either end.
+    expect(end(102000, 100000), isNull);
+    expect(end(102001, 100000), 2001);
+    expect(end(197999, 100000), 97999);
+    expect(end(198000, 100000), isNull);
+  });
 }

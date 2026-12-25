@@ -257,4 +257,16 @@ void main() {
       expect(attempts, ['file:///tmp/demo.m4a']);
     });
   });
+
+  test('only progressive HTTP on iOS reports loaded fragments', () {
+    bool reports(String url, [TargetPlatform platform = TargetPlatform.iOS]) =>
+        reportsLoadedFragments(url, platform: platform);
+    expect(reports('https://example.com/videoplayback?id=x'), isTrue);
+    expect(reports('https://example.com/index.m3u8'), isFalse);
+    expect(reports('file:///tmp/a.m4a'), isFalse);
+    expect(
+      reports('https://example.com/videoplayback', TargetPlatform.android),
+      isFalse,
+    );
+  });
 }
