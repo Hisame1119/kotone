@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/platform/tv_platform.dart';
 import '../features/discord_presence/presentation/widgets/discord_presence_host.dart';
+import '../features/discord_presence/presentation/widgets/ios_discord_pair_link_host.dart';
 import '../features/settings/presentation/providers/app_locale_provider.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
@@ -87,8 +88,10 @@ class YtmLyricsApp extends ConsumerWidget {
               child: DiscordPresenceHost(
                 child: UpdateCheckHost(
                   child: TvLoginLinkHost(
-                    child: Stack(
-                      children: [?child, const FrameTimingOverlay()],
+                    child: IosDiscordPairLinkHost(
+                      child: Stack(
+                        children: [?child, const FrameTimingOverlay()],
+                      ),
                     ),
                   ),
                 ),

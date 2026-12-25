@@ -178,6 +178,10 @@ extension AppMessageL10n on AppLocalizations {
       AppMessageKind.tvUpdateVerificationFailed =>
         msgTvUpdateVerificationFailed,
       AppMessageKind.tvUpdateInstallFailed => msgTvUpdateInstallFailed,
+      AppMessageKind.discordPairInvalidCode => msgDiscordPairInvalidCode,
+      AppMessageKind.discordPairFailed => msgDiscordPairFailed,
+      AppMessageKind.discordPairRateLimited => msgDiscordPairRateLimited,
+      AppMessageKind.discordPairNetworkFailed => msgDiscordPairNetworkFailed,
     };
   }
 }

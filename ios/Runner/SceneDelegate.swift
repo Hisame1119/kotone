@@ -8,7 +8,9 @@ class SceneDelegate: FlutterSceneDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     for context in connectionOptions.urlContexts {
-      _ = TvLoginLinkBridge.shared.handle(context.url)
+      if !TvLoginLinkBridge.shared.handle(context.url) {
+        _ = DiscordPairLinkBridge.shared.handle(context.url)
+      }
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
   }
@@ -19,7 +21,9 @@ class SceneDelegate: FlutterSceneDelegate {
   ) {
     var unhandled = Set<UIOpenURLContext>()
     for context in URLContexts {
-      if !TvLoginLinkBridge.shared.handle(context.url) {
+      if !TvLoginLinkBridge.shared.handle(context.url)
+        && !DiscordPairLinkBridge.shared.handle(context.url)
+      {
         unhandled.insert(context)
       }
     }

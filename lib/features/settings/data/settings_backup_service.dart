@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/app_message.dart';
 import '../../discord_presence/presentation/providers/discord_presence_provider.dart';
+import '../../discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import '../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../translation/domain/translation_models.dart';
 import '../presentation/providers/app_icon_provider.dart';
@@ -94,6 +95,7 @@ class SettingsBackupService {
     AppAccentColorNotifier.prefKey,
     AppLocaleNotifier.prefKey,
     DiscordPresenceSettingNotifier.prefKey,
+    IosDiscordSettingNotifier.prefKey,
   };
 
   static final Set<String> _validIconIds = {
@@ -210,6 +212,7 @@ class SettingsBackupService {
       store.getString(AppLocaleNotifier.prefKey),
     ).storageKey;
     putBool(DiscordPresenceSettingNotifier.prefKey, false);
+    putBool(IosDiscordSettingNotifier.prefKey, false);
 
     final payload = <String, Object?>{
       'app': appId,
@@ -335,6 +338,7 @@ class SettingsBackupService {
       case AutoLowPowerSettingNotifier.prefKey:
       case HideExplicitNotifier.prefKey:
       case DiscordPresenceSettingNotifier.prefKey:
+      case IosDiscordSettingNotifier.prefKey:
         if (value is! bool) {
           throw SettingsBackupException(
             AppMessage(
@@ -672,6 +676,7 @@ class SettingsBackupService {
           ref.read(appAccentColorProvider.notifier).reloadFromPrefs(),
           ref.read(appLocaleProvider.notifier).reloadFromPrefs(),
           ref.read(discordPresenceSettingProvider.notifier).reloadFromPrefs(),
+          ref.read(iosDiscordSettingProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             ref.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);
@@ -694,6 +699,7 @@ class SettingsBackupService {
           container
               .read(discordPresenceSettingProvider.notifier)
               .reloadFromPrefs(),
+          container.read(iosDiscordSettingProvider.notifier).reloadFromPrefs(),
           if (!skipIconReload)
             container.read(appIconProvider.notifier).reloadFromPrefs(),
         ]);

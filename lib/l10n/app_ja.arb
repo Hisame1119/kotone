@@ -3472,5 +3472,97 @@
   "stationLayoutVertical": "縦型ライブ表示に切り替え",
   "@stationLayoutVertical": {
     "description": "Station top bar button tooltip/semantics (verb phrase): switches from 16:9 video with live chat sheet back to full-bleed vertical live view"
+  },
+  "msgDiscordPairInvalidCode": "8文字のペアリングコードを確認してください",
+  "@msgDiscordPairInvalidCode": {
+    "description": "Error message shown in iOS Discord pairing sheet when the 8-character pairing code format is invalid"
+  },
+  "msgDiscordPairFailed": "ペアリングに失敗しました。コードを確認してやり直してください",
+  "@msgDiscordPairFailed": {
+    "description": "Error message shown in iOS Discord pairing sheet when pairing fails (wrong code, expired, or key verification failed)"
+  },
+  "msgDiscordPairRateLimited": "試行回数が多すぎます。しばらく待ってからやり直してください",
+  "@msgDiscordPairRateLimited": {
+    "description": "Error message shown in iOS Discord pairing sheet when too many pairing attempts hit the rate limit"
+  },
+  "msgDiscordPairNetworkFailed": "リレーサーバーに接続できませんでした。通信状況を確認してください",
+  "@msgDiscordPairNetworkFailed": {
+    "description": "Error message shown when the iOS app cannot reach the Discord presence relay server"
+  },
+  "settingsIosDiscordPresenceFooter": "PC 版 Kotone を経由して、再生中の曲名・アーティスト・アルバム・ジャケット・再生位置を Discord のプロフィールに表示します。PC で Kotone と Discord が起動している必要があります。データは端末間で暗号化してリレーします。Discord アカウントの連携は不要です。",
+  "@settingsIosDiscordPresenceFooter": {
+    "description": "Settings > Connections (iOS): footer explaining that playback info is end-to-end encrypted through the relay to PC Kotone and displayed on Discord, requiring PC Kotone and Discord to be running, with no Discord account linking"
+  },
+  "settingsIosDiscordPairTitle": "PC 版 Kotone とペアリング",
+  "@settingsIosDiscordPairTitle": {
+    "description": "Settings > Connections (iOS) tile and pairing sheet title (verb phrase): start pairing with PC Kotone"
+  },
+  "settingsIosDiscordPairedTitle": "PC 版 Kotone（ペアリング済み）",
+  "@settingsIosDiscordPairedTitle": {
+    "description": "Settings > Connections (iOS) tile title (noun phrase) when already paired with PC Kotone"
+  },
+  "settingsIosDiscordUnpairAction": "ペアリング解除",
+  "@settingsIosDiscordUnpairAction": {
+    "description": "Destructive confirm button label (verb/noun phrase) to unpair from PC Kotone"
+  },
+  "settingsIosDiscordUnpairConfirmTitle": "ペアリングを解除",
+  "@settingsIosDiscordUnpairConfirmTitle": {
+    "description": "Confirmation dialog title (verb phrase) when unpairing from PC Kotone"
+  },
+  "settingsIosDiscordUnpairConfirmMessage": "PC 版 Kotone とのペアリングを解除します。再生中の曲は Discord に表示されなくなり、再開するには新しいコードで再ペアリングが必要です。",
+  "@settingsIosDiscordUnpairConfirmMessage": {
+    "description": "Confirmation dialog message explaining that unpairing stops Discord updates and requires a new code to pair again"
+  },
+  "settingsIosDiscordUnpairedMessage": "PC 版 Kotone とのペアリングを解除しました",
+  "@settingsIosDiscordUnpairedMessage": {
+    "description": "Transient message shown after unpairing from PC Kotone"
+  },
+  "settingsIosDiscordStatusUnpaired": "未ペアリング · タップしてコードを入力",
+  "@settingsIosDiscordStatusUnpaired": {
+    "description": "Settings > Connections (iOS) status subtitle when not paired with a PC"
+  },
+  "settingsIosDiscordStatusDisabled": "オフ · タップして解除",
+  "@settingsIosDiscordStatusDisabled": {
+    "description": "Settings > Connections (iOS) status subtitle when paired but sharing toggle is off"
+  },
+  "settingsIosDiscordStatusIdle": "待機中 · タップして解除",
+  "@settingsIosDiscordStatusIdle": {
+    "description": "Settings > Connections (iOS) status subtitle when paired and enabled but not currently playing a song"
+  },
+  "settingsIosDiscordStatusSharing": "共有中 · PC 接続済み",
+  "@settingsIosDiscordStatusSharing": {
+    "description": "Settings > Connections (iOS) status subtitle when actively sharing now-playing info to connected PC Kotone"
+  },
+  "settingsIosDiscordStatusPcOffline": "PC オフライン · PC 版 Kotone を起動してください",
+  "@settingsIosDiscordStatusPcOffline": {
+    "description": "Settings > Connections (iOS) status subtitle when the relay accepted updates but PC Kotone is offline"
+  },
+  "settingsIosDiscordStatusError": "リレー接続エラー",
+  "@settingsIosDiscordStatusError": {
+    "description": "Settings > Connections (iOS) status subtitle when relay communication failed"
+  },
+  "settingsIosDiscordStatusRevoked": "PC 側で解除されました · タップして再ペアリング",
+  "@settingsIosDiscordStatusRevoked": {
+    "description": "Settings > Connections (iOS) status subtitle when the pairing was revoked on PC or replaced by another device"
+  },
+  "iosDiscordPairSheetDescription": "PC 版 Kotone の設定にある「Discord」からペアリングコードを表示し、8文字のコードを入力してください。",
+  "@iosDiscordPairSheetDescription": {
+    "description": "Pairing sheet description instructing the user to open Discord settings in PC Kotone and enter the 8-character pairing code"
+  },
+  "iosDiscordPairCodeLabel": "ペアリングコード",
+  "@iosDiscordPairCodeLabel": {
+    "description": "Text field label (noun) for the 8-character pairing code in the iOS Discord pairing sheet"
+  },
+  "iosDiscordPairSubmitButton": "ペアリング",
+  "@iosDiscordPairSubmitButton": {
+    "description": "Primary submit button label (verb) in the iOS Discord pairing sheet"
+  },
+  "iosDiscordPairSuccess": "PC 版 Kotone とペアリングしました",
+  "@iosDiscordPairSuccess": {
+    "description": "Transient success message shown after pairing with PC Kotone succeeds"
+  },
+  "privacyDiscordIosBody": "設定の「連携」で PC 版 Kotone とペアリングしてオンにした場合のみ、再生中の曲名・アーティスト・アルバム・ジャケット画像の URL・再生位置を端末間で暗号化し、リレーサーバー経由で PC 版 Kotone へ送信して Discord に表示します。リレーサーバーは暗号文をメモリ上に最大90秒間だけ保持し、曲の内容は復号できません。既定はオフで、オフまたは未ペアリングの間は何も送信しません。Discord アカウントの連携は行いません。",
+  "@privacyDiscordIosBody": {
+    "description": "Privacy page (iOS): explains that when paired with PC Kotone and enabled, song metadata and progress are end-to-end encrypted through the relay (in-memory up to 90 seconds, unreadable by relay) and shown on Discord, default off, no Discord account linking"
   }
 }

@@ -23,7 +23,10 @@ import '../../../../l10n/locale_format.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../../core/platform/tv_platform.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../discord_presence/domain/ios_discord_relay_models.dart';
 import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
+import '../../../discord_presence/presentation/providers/ios_discord_relay_provider.dart';
+import '../../../discord_presence/presentation/widgets/ios_discord_pair_sheet.dart';
 import '../../../tv/presentation/screens/tv_login_sender_sheet.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
@@ -2114,6 +2117,11 @@ class ConnectionsSettingsPage extends ConsumerWidget {
     final unisonState = ref.watch(unisonCommunityProvider);
     final discordAvailable = ref.watch(discordPresenceAvailableProvider);
     final discordEnabled = ref.watch(discordPresenceSettingProvider);
+    final iosDiscordAvailable = ref.watch(iosDiscordAvailableProvider);
+    final iosDiscordEnabled = ref.watch(iosDiscordSettingProvider);
+    final iosRelayState = iosDiscordAvailable
+        ? ref.watch(iosDiscordRelayControllerProvider)
+        : const IosDiscordRelayState();
     final l10n = context.l10n;
     return SheetPage(
       pageKey: const Key('settings_connections_page'),
@@ -2132,6 +2140,39 @@ class ConnectionsSettingsPage extends ConsumerWidget {
                   ref
                       .read(discordPresenceSettingProvider.notifier)
                       .setEnabled(value),
+                ),
+              ),
+            ],
+          ),
+        if (iosDiscordAvailable)
+          SettingsGroup(
+            header: 'Discord',
+            footer: l10n.settingsIosDiscordPresenceFooter,
+            children: [
+              SettingsSwitchTile(
+                key: const Key('settings_ios_discord_presence_switch'),
+                title: l10n.settingsDiscordPresenceTitle,
+                value: iosDiscordEnabled,
+                onChanged: (value) => unawaited(
+                  ref
+                      .read(iosDiscordSettingProvider.notifier)
+                      .setEnabled(value),
+                ),
+              ),
+              SettingsTile(
+                key: const Key('settings_ios_discord_pair_tile'),
+                leadingIcon: iosRelayState.paired
+                    ? Icons.desktop_windows_rounded
+                    : Icons.qr_code_rounded,
+                title: iosRelayState.paired
+                    ? l10n.settingsIosDiscordPairedTitle
+                    : l10n.settingsIosDiscordPairTitle,
+                subtitle: _iosDiscordStatusLabel(l10n, iosRelayState.status),
+                showChevron: !iosRelayState.paired,
+                onTap: () => unawaited(
+                  iosRelayState.paired
+                      ? _confirmIosDiscordUnpair(context, ref)
+                      : _openIosDiscordPairSheet(context),
                 ),
               ),
             ],
@@ -2300,6 +2341,55 @@ class ConnectionsSettingsPage extends ConsumerWidget {
         severity: AppMessageSeverity.error,
       );
     }
+  }
+
+  String _iosDiscordStatusLabel(
+    AppLocalizations l10n,
+    IosDiscordShareStatus status,
+  ) {
+    return switch (status) {
+      IosDiscordShareStatus.unpaired => l10n.settingsIosDiscordStatusUnpaired,
+      IosDiscordShareStatus.disabled => l10n.settingsIosDiscordStatusDisabled,
+      IosDiscordShareStatus.idle => l10n.settingsIosDiscordStatusIdle,
+      IosDiscordShareStatus.sharing => l10n.settingsIosDiscordStatusSharing,
+      IosDiscordShareStatus.pcOffline => l10n.settingsIosDiscordStatusPcOffline,
+      IosDiscordShareStatus.error => l10n.settingsIosDiscordStatusError,
+      IosDiscordShareStatus.revoked => l10n.settingsIosDiscordStatusRevoked,
+    };
+  }
+
+  Future<void> _openIosDiscordPairSheet(BuildContext context) async {
+    final presenter = AppMessagePresenter.of(context);
+    final l10n = context.l10n;
+    final paired = await showIosDiscordPairSheet(context);
+    if (paired == true) {
+      presenter.show(
+        l10n.iosDiscordPairSuccess,
+        severity: AppMessageSeverity.success,
+      );
+    }
+  }
+
+  Future<void> _confirmIosDiscordUnpair(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final presenter = AppMessagePresenter.of(context);
+    final l10n = context.l10n;
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: l10n.settingsIosDiscordUnpairConfirmTitle,
+      message: l10n.settingsIosDiscordUnpairConfirmMessage,
+      confirmLabel: l10n.settingsIosDiscordUnpairAction,
+      destructive: true,
+      confirmButtonKey: const Key('ios_discord_unpair_confirm_btn'),
+    );
+    if (!confirmed) return;
+    await ref.read(iosDiscordRelayControllerProvider.notifier).unpair();
+    presenter.show(
+      l10n.settingsIosDiscordUnpairedMessage,
+      severity: AppMessageSeverity.info,
+    );
   }
 }
 
