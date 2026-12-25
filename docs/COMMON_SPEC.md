@@ -219,7 +219,7 @@
 | 尺 | `resolveDuration`／`applyResolvedDuration`／`applyRecordDurations` |
 | ダウンロード | `downloadControllerProvider` の公開メソッド（`downloadTrack`、`downloadTracks`、`saveCollection`、`cancelDownload`、`deleteDownload` 等）。ストアを画面から直接書かない |
 | オンライン判定 | `onlineCheckerProvider` |
-| 一時通知・確認ダイアログ・エラー表示 | `lib/app/app_messages.dart`（`showAppMessage`、`AppMessagePresenter`、`AppMessageInsets`、`AppGlassMessageSurface`、`AppGlassMessageVariant`、`closeAppMessageController`、`localizeUserError`、`showAppConfirmDialog`、`AppErrorState`、`AppInlineMessageBanner`）。画面から直接 `showSnackBar` を呼ばず、一時通知とインラインバナーは `AppGlassMessageSurface` による半透明ガラス窓に統一（通知は下端外からのスライドアップ出現・アクション内蔵 44pt 以上・表示元テーマと省電力状態を捕捉）。確認ダイアログと全画面エラー（`AppErrorState`）は対象外で現行維持し、画面層・コントローラ／サービス層とも生例外 `'$e'` を表示しない |
+| 一時通知・確認ダイアログ・エラー表示 | `lib/app/app_messages.dart`（`showAppMessage`、`AppMessagePresenter`、`AppMessageInsets`、`AppGlassMessageSurface`、`AppGlassMessageVariant`、`closeAppMessageController`、`localizeUserError`、`showAppConfirmDialog`、`AppErrorState`、`AppInlineMessageBanner`）。画面から直接 `showSnackBar` を呼ばず、一時通知・インラインバナー・メインプレイヤーのエラー上部オーバーレイを `AppGlassMessageSurface` による半透明ガラス窓に統一（通知は下端外からのスライドアップ出現・アクション内蔵 44pt 以上・表示元テーマと省電力状態を捕捉）。メインプレイヤーのエラーはレイアウト外の上部オーバーレイ（上部バー 52pt 直下、歌詞全展開時はミニバー 72pt 直下へ追従、約 5 秒の表示時間で自動消去、上スワイプ消去・長押し診断コピー・更新アイコンなし、消去後はツリーから除去）で表示する。確認ダイアログと全画面エラー（`AppErrorState`）は対象外で現行維持し、画面層・コントローラ／サービス層とも生例外 `'$e'` を表示しない |
 | エラー | `AppMessage`／`AppMessageException` |
 | 診断ログ | `DeviceLog.write` |
 

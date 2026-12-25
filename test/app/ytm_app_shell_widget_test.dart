@@ -4961,19 +4961,13 @@ void main() {
       expect(phone.needsScroll, isFalse);
       expect(phone.totalHeight, lessThanOrEqualTo(412));
 
-      // エラーバナー・Web音量バー分だけアートワークが小さくなる
-      final withError = PlayerArtworkLayout.wideMetrics(
-        viewportSize: const Size(915, 412),
-        safePadding: EdgeInsets.zero,
-        hasErrorBanner: true,
-      );
-      expect(withError.artSize, lessThan(phone.artSize));
-      expect(withError.totalHeight, lessThanOrEqualTo(412));
+      // Web音量バー分だけアートワークが小さくなる（エラーは上部オーバーレイで寸法不変）
       final withVolume = PlayerArtworkLayout.wideMetrics(
         viewportSize: const Size(915, 412),
         safePadding: EdgeInsets.zero,
         showWebVolumeBar: true,
       );
+      expect(withVolume.artSize, lessThan(phone.artSize));
       expect(withVolume.totalHeight, lessThanOrEqualTo(412));
 
       // 800x340 は下限96dpでも収まらずスクロールになる境界

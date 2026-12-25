@@ -159,9 +159,6 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     });
     final overlay = ref.watch(playerOverlayControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
-    final hasErrorBanner = ref.watch(
-      playerControllerProvider.select((s) => s.errorMessage != null),
-    );
     final currentTrack = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
@@ -248,7 +245,6 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   viewportSize: viewportSize,
                   safePadding: safePadding,
                   layoutClass: layoutClass,
-                  hasErrorBanner: hasErrorBanner,
                   showWebVolumeBar: FullScreenPlayerScreen.showWebVolumeBar,
                   hinge: AppLayout.verticalHinge(
                     MediaQuery.displayFeaturesOf(context),
