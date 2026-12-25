@@ -87,15 +87,22 @@ class VideoThumbnail extends ConsumerWidget {
     required this.active,
     required this.borderRadius,
     required this.fallback,
+    this.enabled,
   });
 
   final bool active;
   final BorderRadius borderRadius;
   final Widget fallback;
 
+  /// Optional override for [videoThumbnailEnabledProvider], used by owners
+  /// outside `playerControllerProvider` (such as `StationMiniPlayer`).
+  final bool? enabled;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!active || !ref.watch(videoThumbnailEnabledProvider)) return fallback;
+    if (!active) return fallback;
+    final bool isEnabled = enabled ?? ref.watch(videoThumbnailEnabledProvider);
+    if (!isEnabled) return fallback;
     return ClipRRect(
       borderRadius: borderRadius,
       child: VideoSurfaceView(fit: BoxFit.cover, fallback: fallback),

@@ -35,6 +35,17 @@ class PlayerOverlayHost extends ConsumerStatefulWidget {
     required this.child,
   });
 
+  /// Whether the active shell route is `/station`.
+  ///
+  /// Defaults to `true` when [PlayerOverlayHost] is not an ancestor (e.g.
+  /// standalone `StationScreen` widget tests).
+  static bool isOnStationPageOf(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<_StationRouteActiveScope>()
+            ?.onStationPage ??
+        true;
+  }
+
   final String location;
 
   /// 今の画面に渡された引数（`GoRouterState.extra`）。同じ種類の画面へ移ったとき
@@ -356,7 +367,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                               }
                               return false;
                             },
-                            child: child!,
+                            child: _StationRouteActiveScope(
+                              onStationPage: onStationPage,
+                              child: child!,
+                            ),
                           ),
                         ),
                       ),
@@ -631,4 +645,17 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
             ),
     );
   }
+}
+
+class _StationRouteActiveScope extends InheritedWidget {
+  const _StationRouteActiveScope({
+    required this.onStationPage,
+    required super.child,
+  });
+
+  final bool onStationPage;
+
+  @override
+  bool updateShouldNotify(_StationRouteActiveScope oldWidget) =>
+      onStationPage != oldWidget.onStationPage;
 }

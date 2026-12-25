@@ -13,9 +13,11 @@ import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
+import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/widgets/auto_scroll_text.dart';
 import '../../../player/presentation/widgets/player_more_sheet.dart';
+import '../../../player/presentation/widgets/player_overlay_host.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -210,8 +212,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   void _syncVisibilityNow() {
     if (!mounted) return;
-    final effectiveVisible =
-        widget.isPageVisible && _appResumed && !_isWideViewport;
+    final isRouteVisible =
+        widget.isPageVisible && PlayerOverlayHost.isOnStationPageOf(context);
+    final effectiveVisible = isRouteVisible && _appResumed && !_isWideViewport;
     if (_lastReportedVideoVisible == effectiveVisible) return;
     _lastReportedVideoVisible = effectiveVisible;
     _stationNotifier.setVideoSurfaceVisible(effectiveVisible);
@@ -391,6 +394,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final state = ref.watch(stationControllerProvider);
     final settings = ref.watch(lyricsSettingsProvider);
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final isRouteVisible =
+        widget.isPageVisible && PlayerOverlayHost.isOnStationPageOf(context);
     final current = state.current;
     final l10n = context.l10n;
 
@@ -470,6 +475,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       state: state,
                       geom: geom,
                       lowPowerMode: lowPowerMode,
+                      isRouteVisible: isRouteVisible,
                     ),
                   _buildTopBar(context, state, current, safePadding, isWide),
                 ],
@@ -591,11 +597,15 @@ class _StationScreenState extends ConsumerState<StationScreen>
     required StationState state,
     required _StationLiveGeometry geom,
     required bool lowPowerMode,
+    required bool isRouteVisible,
   }) {
     final current = state.current;
     final chatState = ref.watch(stationLiveChatControllerProvider);
+    final ownsPlayback =
+        ref.watch(playbackOwnerProvider) == PlaybackOwner.station;
     final isVideoReadyForCurrent =
         current != null &&
+        ownsPlayback &&
         state.isUsingVideoBackend &&
         state.loadedVideoId == current.videoId;
     final loadedCurrent =
@@ -654,7 +664,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       isCurrent &&
                       isVideoReadyForCurrent &&
                       !isExpandedTransition &&
-                      widget.isPageVisible,
+                      isRouteVisible,
                   showCenterIndicator:
                       isCurrent && !isExpandedTransition && showCenterIndicator,
                   chatMessages: isCurrent && isTrackChat
@@ -689,7 +699,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                     children: [
                       VideoSurfaceView(
                         key: const Key('station_expanded_video_surface'),
-                        active: isVideoReadyForCurrent && widget.isPageVisible,
+                        active: isVideoReadyForCurrent && isRouteVisible,
                         fit: t > 0.5 ? BoxFit.contain : BoxFit.cover,
                         fallback: _StationArtwork(url: current.artworkUrl),
                       ),
