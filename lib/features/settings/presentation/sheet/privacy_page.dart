@@ -9,6 +9,7 @@ import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../cast/domain/cast_models.dart';
 import '../../../discord_presence/presentation/providers/discord_presence_provider.dart';
+import '../../../discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import 'sheet_route.dart';
 
 /// 外部規約・プライバシー文書へのリンク先。
@@ -30,6 +31,7 @@ class PrivacySettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final discordAvailable = ref.watch(discordPresenceAvailableProvider);
+    final iosDiscordAvailable = ref.watch(iosDiscordAvailableProvider);
     final web = isWebRuntime;
     final sections = <(String, String)>[
       (
@@ -46,6 +48,8 @@ class PrivacySettingsPage extends ConsumerWidget {
       if (!web) (l10n.privacyTvLoginTitle, l10n.privacyTvLoginBody),
       if (tvCastEnabled) (l10n.privacyCastTitle, l10n.privacyCastBody),
       if (discordAvailable) (l10n.privacyDiscordTitle, l10n.privacyDiscordBody),
+      if (iosDiscordAvailable)
+        (l10n.privacyDiscordTitle, l10n.privacyDiscordIosBody),
       (l10n.privacyFeedbackTitle, l10n.privacyFeedbackBody),
       (
         l10n.privacyStorageTitle,
@@ -74,7 +78,7 @@ class PrivacySettingsPage extends ConsumerWidget {
         l10n.privacyLinkUnison,
         privacyUnisonUrl,
       ),
-      if (discordAvailable)
+      if (discordAvailable || iosDiscordAvailable)
         (
           'settings_privacy_link_discord',
           l10n.privacyLinkDiscord,

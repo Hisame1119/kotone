@@ -8,7 +8,10 @@ import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/data/ios_discord_credential_store.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/domain/ios_discord_relay_models.dart';
 import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/discord_presence_provider.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/appearance_provider.dart';
@@ -537,6 +540,119 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('settings_discord_presence_switch')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    '連携ページで iOS 利用可能時に Discord トグルとペアリング／解除導線が表示され、既定オフで永続化される (A1/A2/A7)',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final store = InMemoryIosDiscordCredentialStore(
+        const IosDiscordPairingCredentials(
+          pcHostId: '11111111-1111-4111-8111-111111111111',
+          pairId: '22222222-2222-4222-8222-222222222222',
+          phoneToken: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          e2eeKeyBase64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            discordPresenceAvailableProvider.overrideWithValue(false),
+            iosDiscordAvailableProvider.overrideWithValue(true),
+            iosDiscordCredentialStoreProvider.overrideWithValue(store),
+          ],
+          child: const MaterialApp(
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: Locale('ja'),
+            home: Scaffold(body: ConnectionsSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final toggleTile = find.byKey(
+        const Key('settings_ios_discord_presence_switch'),
+      );
+      final pairTile = find.byKey(const Key('settings_ios_discord_pair_tile'));
+      expect(toggleTile, findsOneWidget);
+      expect(pairTile, findsOneWidget);
+      expect(
+        tester.getSize(toggleTile).height,
+        greaterThanOrEqualTo(kMinTapTarget),
+      );
+      expect(
+        tester.getSize(pairTile).height,
+        greaterThanOrEqualTo(kMinTapTarget),
+      );
+      expect(find.textContaining('PC 版 Kotone を経由して'), findsOneWidget);
+
+      await tester.tap(toggleTile);
+      await tester.pumpAndSettle();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(IosDiscordSettingNotifier.prefKey), isTrue);
+
+      // Tapping paired tile opens destructive confirmation dialog before unpairing.
+      await tester.tap(pairTile);
+      await tester.pumpAndSettle();
+      final confirmBtn = find.byKey(
+        const Key('ios_discord_unpair_confirm_btn'),
+      );
+      expect(confirmBtn, findsOneWidget);
+      await tester.tap(confirmBtn);
+      await tester.pumpAndSettle();
+      expect(await store.load(), isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('連携ページの iOS Discord セクションが狭幅 360pt・RTL・文字倍率 1.3・横画面で崩れない (R1)', (
+    tester,
+  ) async {
+    for (final spec in <(Size, Locale, double)>[
+      (const Size(360, 640), const Locale('ja'), 1.3),
+      (const Size(360, 640), const Locale('ar'), 1.3),
+      (const Size(915, 412), const Locale('en'), 1.0),
+    ]) {
+      final (size, locale, scale) = spec;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            discordPresenceAvailableProvider.overrideWithValue(false),
+            iosDiscordAvailableProvider.overrideWithValue(true),
+            iosDiscordCredentialStoreProvider.overrideWithValue(
+              InMemoryIosDiscordCredentialStore(),
+            ),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: kAppLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: locale,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const Scaffold(body: ConnectionsSettingsPage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings_ios_discord_presence_switch')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('settings_ios_discord_pair_tile')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

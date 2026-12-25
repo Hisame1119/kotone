@@ -196,6 +196,24 @@ import WebKit
     )
     tvLoginLinksChannel.setStreamHandler(TvLoginLinkBridge.shared)
 
+    let discordPairLinkChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/discord_pair_link",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    discordPairLinkChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "takeInitialDiscordPairLink":
+        result(DiscordPairLinkBridge.shared.takePendingLink())
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    let discordPairLinksChannel = FlutterEventChannel(
+      name: "ytm_lyrics_ios/discord_pair_links",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    discordPairLinksChannel.setStreamHandler(DiscordPairLinkBridge.shared)
+
     let videoBackgroundChannel = FlutterMethodChannel(
       name: "ytm_lyrics_ios/video_background",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
@@ -281,6 +299,63 @@ final class TvLoginLinkBridge: NSObject, FlutterStreamHandler {
 
   func handle(_ url: URL) -> Bool {
     guard TvLoginLinkBridge.isTvLoginUrl(url) else { return false }
+    let link = url.absoluteString
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if let sink = self.eventSink {
+        sink(link)
+      } else {
+        self.pendingLink = link
+      }
+    }
+    return true
+  }
+
+  func takePendingLink() -> String? {
+    let link = pendingLink
+    pendingLink = nil
+    return link
+  }
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    eventSink = events
+    if let link = pendingLink {
+      pendingLink = nil
+      DispatchQueue.main.async {
+        events(link)
+      }
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    return nil
+  }
+}
+
+/// Bridges `kotone://app/discord-pair` deep links from SceneDelegate to Flutter.
+final class DiscordPairLinkBridge: NSObject, FlutterStreamHandler {
+  static let shared = DiscordPairLinkBridge()
+
+  private var pendingLink: String?
+  private var eventSink: FlutterEventSink?
+
+  private override init() {
+    super.init()
+  }
+
+  static func isDiscordPairUrl(_ url: URL) -> Bool {
+    return url.scheme?.lowercased() == "kotone"
+      && url.host?.lowercased() == "app"
+      && url.path == "/discord-pair"
+  }
+
+  func handle(_ url: URL) -> Bool {
+    guard DiscordPairLinkBridge.isDiscordPairUrl(url) else { return false }
     let link = url.absoluteString
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }

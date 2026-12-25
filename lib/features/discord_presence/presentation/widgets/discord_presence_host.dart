@@ -7,15 +7,19 @@ import '../../../player/domain/player_models.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../domain/discord_presence_models.dart';
+import '../../domain/ios_discord_relay_models.dart';
 import '../providers/discord_presence_provider.dart';
+import '../providers/ios_discord_relay_provider.dart';
 
-/// Root host that synchronizes playback state to Android Discord Rich Presence.
+/// Root host that synchronizes playback state to Discord Rich Presence:
+/// - Android: local Discord Social SDK bridge.
+/// - iOS: end-to-end encrypted PC Kotone relay.
 ///
 /// Guarantees:
-/// - Zero native calls while unavailable, or while off and not dirty (A1).
-/// - Serialized bridge calls so older updates never overtake a later clear (A4).
-/// - Write-ahead dirty persistence before `updatePresence`, cleared only after
-///   `clearPresence` confirms success, plus `resumed`/launch reconciliation (A5).
+/// - Zero native or network calls while unavailable, off, or unpaired (A1).
+/// - Serialized bridge/relay calls so older updates never overtake a clear (A4).
+/// - Write-ahead dirty persistence on Android and bounded 30s heartbeat /
+///   immediate clear on pause/stop/station/toggle-off on iOS (A5).
 /// - Explicit `ValueNotifier` listener on [playerPositionNotifierProvider] for
 ///   seek jumps (`>= 2000ms`), coalesced with a debounce timer.
 class DiscordPresenceHost extends ConsumerStatefulWidget {
@@ -23,11 +27,13 @@ class DiscordPresenceHost extends ConsumerStatefulWidget {
     super.key,
     required this.child,
     this.debounceDuration = const Duration(milliseconds: 400),
+    this.iosHeartbeatInterval = IosDiscordRelayConfig.heartbeatInterval,
     this.nowEpochMs,
   });
 
   final Widget child;
   final Duration debounceDuration;
+  final Duration iosHeartbeatInterval;
   final int Function()? nowEpochMs;
 
   @override
@@ -43,6 +49,12 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
   DiscordPresenceActivity? _lastPublished;
   bool _dirty = false;
   bool _dirtyLoaded = false;
+
+  Timer? _iosDebounceTimer;
+  Timer? _iosHeartbeatTimer;
+  DiscordPresenceActivity? _iosLastPublished;
+  bool _iosLoadStarted = false;
+
   bool _disposed = false;
 
   int _nowMs() =>
@@ -56,6 +68,9 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
     _positionNotifier.addListener(_onPositionTick);
     _listenToPlayback();
     unawaited(_loadInitialDirty());
+    if (ref.read(iosDiscordAvailableProvider)) {
+      _startIosLoad();
+    }
   }
 
   /// Listens directly instead of watching in [build]: no frames are drawn while
@@ -63,7 +78,25 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
   void _listenToPlayback() {
     ref.listenManual(discordPresenceAvailableProvider, (_, _) => _reconcile());
     ref.listenManual(discordPresenceSettingProvider, (_, _) => _reconcile());
-    ref.listenManual(playbackOwnerProvider, (_, _) => _reconcile());
+    ref.listenManual(iosDiscordAvailableProvider, (_, _) => _reconcileIos());
+    ref.listenManual(iosDiscordSettingProvider, (_, next) {
+      if (ref.read(iosDiscordAvailableProvider)) {
+        ref
+            .read(iosDiscordRelayControllerProvider.notifier)
+            .updateDisabledStatusIfUnpublished(next);
+      }
+      _reconcileIos(force: true);
+    });
+    ref.listenManual(
+      iosDiscordRelayControllerProvider.select(
+        (s) => (loaded: s.loaded, paired: s.paired),
+      ),
+      (_, _) => _reconcileIos(force: true),
+    );
+    ref.listenManual(playbackOwnerProvider, (_, _) {
+      _reconcile();
+      _reconcileIos();
+    });
     ref.listenManual(
       playerControllerProvider.select(
         (s) => (
@@ -77,7 +110,25 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
           isUsingVideoBackend: s.isUsingVideoBackend,
         ),
       ),
-      (_, _) => _reconcile(),
+      (_, _) {
+        _reconcile();
+        _reconcileIos();
+      },
+    );
+  }
+
+  void _startIosLoad() {
+    if (_iosLoadStarted) return;
+    _iosLoadStarted = true;
+    final alreadyLoaded = ref.read(iosDiscordRelayControllerProvider).loaded;
+    if (alreadyLoaded) {
+      _reconcileIos(force: true);
+      return;
+    }
+    // `listenManual` on `loaded`/`paired` triggers `_reconcileIos(force: true)`
+    // once `ensureLoaded()` completes.
+    unawaited(
+      ref.read(iosDiscordRelayControllerProvider.notifier).ensureLoaded(),
     );
   }
 
@@ -95,26 +146,47 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
     if (_disposed || !mounted) return;
     if (state == AppLifecycleState.resumed) {
       _reconcile(force: true);
+      _reconcileIos(force: true);
     }
   }
 
   void _onPositionTick() {
-    if (_disposed || !mounted || !_dirtyLoaded) return;
-    final last = _lastPublished;
-    if (last == null) return;
-    if (!ref.read(discordPresenceAvailableProvider)) return;
-    if (!ref.read(discordPresenceSettingProvider)) return;
-    if (ref.read(playbackOwnerProvider) != PlaybackOwner.song) return;
-    final playerState = ref.read(playerControllerProvider);
-    if (playerState.status != PlayerPlaybackStatus.playing) return;
+    if (_disposed || !mounted) return;
+    if (_dirtyLoaded) {
+      final last = _lastPublished;
+      if (last != null &&
+          ref.read(discordPresenceAvailableProvider) &&
+          ref.read(discordPresenceSettingProvider) &&
+          ref.read(playbackOwnerProvider) == PlaybackOwner.song &&
+          ref.read(playerControllerProvider).status ==
+              PlayerPlaybackStatus.playing) {
+        final canonicalPos = ref
+            .read(playerControllerProvider.notifier)
+            .canonicalPlaybackPositionMs;
+        final projectedPos = _nowMs() - last.startTimestampMs;
+        if ((canonicalPos - projectedPos).abs() >=
+            DiscordPresenceActivity.timestampDriftToleranceMs) {
+          _schedulePublish();
+        }
+      }
+    }
 
-    final canonicalPos = ref
-        .read(playerControllerProvider.notifier)
-        .canonicalPlaybackPositionMs;
-    final projectedPos = _nowMs() - last.startTimestampMs;
-    if ((canonicalPos - projectedPos).abs() >=
-        DiscordPresenceActivity.timestampDriftToleranceMs) {
-      _schedulePublish();
+    final iosLast = _iosLastPublished;
+    if (iosLast != null &&
+        ref.read(iosDiscordAvailableProvider) &&
+        ref.read(iosDiscordSettingProvider) &&
+        ref.read(iosDiscordRelayControllerProvider).paired &&
+        ref.read(playbackOwnerProvider) == PlaybackOwner.song &&
+        ref.read(playerControllerProvider).status ==
+            PlayerPlaybackStatus.playing) {
+      final canonicalPos = ref
+          .read(playerControllerProvider.notifier)
+          .canonicalPlaybackPositionMs;
+      final projectedPos = _nowMs() - iosLast.startTimestampMs;
+      if ((canonicalPos - projectedPos).abs() >=
+          DiscordPresenceActivity.timestampDriftToleranceMs) {
+        _scheduleIosPublish();
+      }
     }
   }
 
@@ -235,11 +307,135 @@ class _DiscordPresenceHostState extends ConsumerState<DiscordPresenceHost>
     }
   }
 
+  DiscordPresenceActivity? _computeIosDesired() {
+    final available = ref.read(iosDiscordAvailableProvider);
+    final enabled = ref.read(iosDiscordSettingProvider);
+    final relayState = ref.read(iosDiscordRelayControllerProvider);
+    if (!available || !enabled || !relayState.loaded || !relayState.paired) {
+      return null;
+    }
+    final owner = ref.read(playbackOwnerProvider);
+    final playerState = ref.read(playerControllerProvider);
+    final canonicalPos = ref
+        .read(playerControllerProvider.notifier)
+        .canonicalPlaybackPositionMs;
+    return DiscordPresenceMapper.fromPlayback(
+      available: available,
+      enabled: enabled,
+      playbackOwner: owner,
+      playerState: playerState,
+      canonicalPositionMs: canonicalPos,
+      nowEpochMs: _nowMs(),
+    );
+  }
+
+  void _cancelIosTimers() {
+    _iosDebounceTimer?.cancel();
+    _iosDebounceTimer = null;
+    _iosHeartbeatTimer?.cancel();
+    _iosHeartbeatTimer = null;
+  }
+
+  void _ensureIosHeartbeatRunning() {
+    if (_iosHeartbeatTimer != null) return;
+    _iosHeartbeatTimer = Timer.periodic(widget.iosHeartbeatInterval, (_) {
+      if (_disposed || !mounted) {
+        _cancelIosTimers();
+        return;
+      }
+      if (_computeIosDesired() == null) {
+        _cancelIosTimers();
+        return;
+      }
+      unawaited(_performIosPublish());
+    });
+  }
+
+  void _reconcileIos({bool force = false}) {
+    if (_disposed || !mounted) return;
+    final available = ref.read(iosDiscordAvailableProvider);
+    if (!available) {
+      _cancelIosTimers();
+      _iosLastPublished = null;
+      return;
+    }
+    final relayState = ref.read(iosDiscordRelayControllerProvider);
+    if (!relayState.loaded) {
+      _startIosLoad();
+      return;
+    }
+    if (!relayState.paired) {
+      _cancelIosTimers();
+      _iosLastPublished = null;
+      return;
+    }
+
+    final desired = _computeIosDesired();
+    if (desired == null) {
+      _cancelIosTimers();
+      final hadPublished = _iosLastPublished != null;
+      _iosLastPublished = null;
+      if (hadPublished) {
+        unawaited(
+          ref.read(iosDiscordRelayControllerProvider.notifier).clearActivity(),
+        );
+      }
+      return;
+    }
+
+    _ensureIosHeartbeatRunning();
+    if (!force &&
+        _iosLastPublished != null &&
+        _iosLastPublished!.sameAs(desired)) {
+      return;
+    }
+
+    if (force || widget.debounceDuration == Duration.zero) {
+      _iosDebounceTimer?.cancel();
+      _iosDebounceTimer = null;
+      unawaited(_performIosPublish());
+    } else {
+      _scheduleIosPublish();
+    }
+  }
+
+  void _scheduleIosPublish() {
+    _iosDebounceTimer?.cancel();
+    if (widget.debounceDuration == Duration.zero) {
+      unawaited(_performIosPublish());
+      return;
+    }
+    _iosDebounceTimer = Timer(widget.debounceDuration, () {
+      _iosDebounceTimer = null;
+      if (_disposed || !mounted) return;
+      unawaited(_performIosPublish());
+    });
+  }
+
+  Future<void> _performIosPublish() async {
+    if (_disposed || !mounted) return;
+    final nowMs = _nowMs();
+    final desired = _computeIosDesired();
+    if (desired == null) return;
+    final ok = await ref
+        .read(iosDiscordRelayControllerProvider.notifier)
+        .publishActivity(desired, nowEpochMs: nowMs);
+    if (_disposed || !mounted) return;
+    if (ok) {
+      _iosLastPublished = desired;
+      // Playback or the setting may have changed while the publish was in flight.
+      _reconcileIos();
+    } else {
+      _iosLastPublished = null;
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
     _debounceTimer?.cancel();
     _debounceTimer = null;
+    _cancelIosTimers();
     _positionNotifier.removeListener(_onPositionTick);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/discord_presence_provider.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/data/settings_backup_service.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_icon_provider.dart';
@@ -69,6 +70,7 @@ void main() {
       'update_last_seen_build': 132,
       'unison_private_key_secret': 'SUPER_SECRET',
       'auth_cookie_header': 'SAPISID=SECRET',
+      'ios_discord_pair_credentials_v1': '{"phone_token":"SECRET_PHONE_TOKEN"}',
     });
 
     final raw = await SettingsBackupService.exportToJson();
@@ -80,6 +82,8 @@ void main() {
     expect(settings.keys.toSet(), equals(SettingsBackupService.allowedKeys));
     expect(raw.contains('SUPER_SECRET'), isFalse);
     expect(raw.contains('SAPISID'), isFalse);
+    expect(raw.contains('SECRET_PHONE_TOKEN'), isFalse);
+    expect(settings.containsKey('ios_discord_pair_credentials_v1'), isFalse);
     expect(settings.containsKey('update_channel_v1'), isFalse);
     expect(settings.containsKey('ytm_player_volume_v1'), isFalse);
     expect(settings[AutoplayNotifier.prefKey], isFalse);
@@ -92,9 +96,10 @@ void main() {
     expect(settings[AppThemeModeNotifier.prefKey], 'light');
     expect(settings[AppAccentColorNotifier.prefKey], 'ocean');
     expect(settings[AppLocaleNotifier.prefKey], 'en');
-    expect(SettingsBackupService.allowedKeys.length, 29);
+    expect(SettingsBackupService.allowedKeys.length, 30);
     expect(settings[AutoLowPowerSettingNotifier.prefKey], isTrue);
     expect(settings[DiscordPresenceSettingNotifier.prefKey], isFalse);
+    expect(settings[IosDiscordSettingNotifier.prefKey], isFalse);
     expect(settings[LyricsSettingsNotifier.textEffectsKey], isFalse);
   });
 
@@ -132,6 +137,7 @@ void main() {
           AppAccentColorNotifier.prefKey: 'violet',
           AppLocaleNotifier.prefKey: 'en',
           DiscordPresenceSettingNotifier.prefKey: true,
+          IosDiscordSettingNotifier.prefKey: true,
           'future_unknown_key_v99': 'ignored',
         },
       });
@@ -142,7 +148,7 @@ void main() {
         parsed,
         container: container,
       );
-      expect(result.appliedCount, 20);
+      expect(result.appliedCount, 21);
       expect(result.ignoredUnknownCount, 1);
       expect(result.warningMessage, isNull);
 
@@ -160,6 +166,7 @@ void main() {
       );
       expect(container.read(appLocaleProvider), AppLocaleOption.en);
       expect(container.read(discordPresenceSettingProvider), isTrue);
+      expect(container.read(iosDiscordSettingProvider), isTrue);
       expect(
         container.read(appIconProvider).currentVariant.id,
         'kotone_ytm_emerald',

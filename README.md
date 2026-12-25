@@ -78,7 +78,7 @@ Kotone contains no ads or analytics trackers. However, it communicates with exte
 
 - Track titles and artist names are sent to lyrics providers when searching for lyrics, and lyric lines are sent to translation/romanization services when filling in translations or romanization.
 - Songs played while signed in are recorded in your YouTube watch history. Mobile provides a setting to disable this; the PC edition does not currently have a toggle.
-- On PC, Discord Rich Presence (showing the currently playing track on Discord) is enabled by default and can be turned off in Settings. On Android, Discord Presence is off by default and can be enabled in Settings > Connections when using a build with Discord integration.
+- On PC, Discord Rich Presence (showing the currently playing track on Discord) is enabled by default and can be turned off in Settings. On Android, Discord Presence is off by default and can be enabled in Settings > Connections when using a build with Discord integration. On iOS, Discord Presence via PC Kotone is off by default and requires explicit pairing in Settings > Connections; playback metadata is end-to-end encrypted and relayed in memory for up to 90 seconds (never stored persistently or readable by the relay), with no Discord account linking.
 
 For details, see the [Privacy Policy](https://kotone.hisameria.com/privacy) and the [PC Privacy Notice](pc/PRIVACY.md).
 

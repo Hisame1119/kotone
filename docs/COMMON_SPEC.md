@@ -90,8 +90,8 @@
 | 非表示にした歌詞 | `HiddenLyricsStore`（キー `hidden_lyrics_v1`、SharedPreferences） | 端末内のみ（設定バックアップ対象外）。Unison は `videoId`＋`unisonLyricsId`、非 Unison は正規化 `videoId`＋プロバイダ＋`syncLevel`・原文行の SHA-256 ハッシュで判定。全公開 API は内部直列チェーンで初回ロード完了を待ってから応答する。自動選択・キャッシュ復元・オフライン埋め込み歌詞から除外し、キャッシュ削除では消さない |
 | ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
-| 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`） | SharedPreferences やログへ出さない |
-| 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ（動画画質設定 `video_quality_v1`・Android Discord Presence 設定 `discord_presence_enabled_v1` を含む。stale 記録 `discord_presence_dirty_v1` は端末内のみで対象外）。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
+| 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`）・`IosDiscordCredentialStore`（キー `ios_discord_pair_credentials_v1`、Keychain `first_unlock`） | SharedPreferences やログ・設定バックアップへ出さない |
+| 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ（動画画質設定 `video_quality_v1`・Android Discord Presence 設定 `discord_presence_enabled_v1`・iOS Discord Presence 設定 `ios_discord_presence_enabled_v1` を含む。stale 記録 `discord_presence_dirty_v1` と iOS ペアリング資格情報は端末内のみで対象外）。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
 | YouTube Music 再生履歴 | サーバー（`fetchPlaybackHistory`） | 公式履歴は書き換えない。表示上の尺だけ記録で補正する |
 
 ### 2.2 永続化順序・原子的更新・汚染防止
@@ -244,6 +244,7 @@
 | 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
 | 新しい設定キーをバックアップ対象にする | `SettingsBackupService.allowedKeys` と値の検証 |
 | Android Discord Presence SDK（`discord_partner_sdk.aar`） | `.gitignore` で公開リポジトリ混入を禁止。`android/app/build.gradle.kts` の排他 `sourceSets`（`src/discordSdk/kotlin` / `src/noDiscordSdk/kotlin`）で `.aar` 未配置ビルドを no-op スタブ維持。両ソースセットの `DiscordPresenceBridge` は同じシグネチャに保つ。SDK のマニフェストが持ち込むマイク・Bluetooth 権限、OAuth 画面、マイク用サービスは `AndroidManifest.xml` の `tools:node="remove"` で必ず外す（SDK 更新時は APK の権限一覧を確認）。`discordPresenceAvailableProvider`（Android＋SDK 同梱＋有効な Application ID。既定値はコード内、`KOTONE_DISCORD_APP_ID` で上書き可）を設定 UI・プライバシー画面・送信制御で共用。`DiscordPresenceHost` は再生の変化を `listenManual` で受ける（`build` の `ref.watch` は裏で画面が描かれない間に届かない）。Discord アプリが起動していない状態（裏で終了された後を含む）で再生を始めると、SDK は成功を返すがカードが出ず、後から Discord を開いても、送信し直しても出ない（SDK 側の制限。復帰手順は `settingsDiscordPresenceFooter` で案内する） |
+| iOS Discord Presence リレー（#177） | `iosDiscordAvailableProvider`（iOS＋HTTPS/ループバック `KOTONE_PRESENCE_RELAY_URL`）を設定 UI・プライバシー画面・`DiscordPresenceHost`・`IosDiscordPairLinkHost` で共用。既定オフ（`ios_discord_presence_enabled_v1`、バックアップ対象）、ペアリング資格情報（`ios_discord_pair_credentials_v1`）は Keychain（`first_unlock`）のみでバックアップ除外。`kotone://app/discord-pair?c=XXXX-XXXX` ディープリンクは `DiscordPairLinkBridge`（`AppDelegate.swift` / `SceneDelegate.swift`）経由でコード入力済みシートを開くだけで自動送信しない。暗号化（Kotone SRP-6a-3072-SHA512 + HKDF-SHA256 + ChaCha20-Poly1305）は `pc/src/ios_presence.rs` と共通固定テストベクターで整合を保つ。オフ／未ペア中は一切通信しない |
 | ストアの API | IO（`offline_media_store_io.dart`）・Web（`offline_media_store_web.dart`）・インメモリの 3 系統 |
 
 ### 必須検証

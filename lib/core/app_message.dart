@@ -106,6 +106,10 @@ enum AppMessageKind {
   tvUpdateDownloadFailed,
   tvUpdateVerificationFailed,
   tvUpdateInstallFailed,
+  discordPairInvalidCode,
+  discordPairFailed,
+  discordPairRateLimited,
+  discordPairNetworkFailed,
 }
 
 /// UI 層で解決する表示メッセージ（種別＋差し込み値）。

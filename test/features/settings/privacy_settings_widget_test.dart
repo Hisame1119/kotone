@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/discord_presence_provider.dart';
+import 'package:ytm_lyrics_ios/features/discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/privacy_page.dart';
 import 'package:ytm_lyrics_ios/features/update/data/update_channel_store.dart';
@@ -132,6 +133,44 @@ void main() {
       find.textContaining('曲名・アーティスト・アルバム・ジャケット画像の URL・再生位置'),
       findsOneWidget,
     );
+    expect(find.textContaining('既定はオフ'), findsOneWidget);
+    expect(find.textContaining('Discord アカウントの連携は行いません'), findsOneWidget);
+
+    final discordLink = find.byKey(const Key('settings_privacy_link_discord'));
+    await tester.scrollUntilVisible(
+      discordLink,
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    expect(discordLink, findsOneWidget);
+    expect(find.text('Discord プライバシーポリシー'), findsOneWidget);
+  });
+
+  testWidgets('iOS 利用可能時はプライバシー説明に E2EE リレー版 Discord 章とリンクが表示される (A8)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          discordPresenceAvailableProvider.overrideWithValue(false),
+          iosDiscordAvailableProvider.overrideWithValue(true),
+        ],
+        child: const MaterialApp(home: Scaffold(body: PrivacySettingsPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final discordHeading = find.text('Discord への再生中表示');
+    await tester.scrollUntilVisible(
+      discordHeading,
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    expect(discordHeading, findsOneWidget);
+    expect(find.textContaining('暗号化'), findsOneWidget);
+    expect(find.textContaining('最大90秒間'), findsOneWidget);
     expect(find.textContaining('既定はオフ'), findsOneWidget);
     expect(find.textContaining('Discord アカウントの連携は行いません'), findsOneWidget);
 
