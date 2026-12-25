@@ -10,6 +10,7 @@ import '../../../core/diagnostics/device_log.dart';
 import '../../ytm/domain/ytm_models.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
+import 'audio_interruption_tracker.dart';
 
 /// iOS のローカルファイル再生だけに効く検証用切り替え（段階A2）。
 ///
@@ -161,6 +162,8 @@ class NativeAudioBackend implements AudioBackend {
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
   final _playRequestedController = StreamController<void>.broadcast();
+  final _seekRequestedController = StreamController<int>.broadcast();
+  final _audioDuckingController = StreamController<bool>.broadcast();
 
   _YtmAudioServiceHandler? _handler;
   StreamSubscription<PlayerState>? _playerStateSub;
@@ -171,9 +174,12 @@ class NativeAudioBackend implements AudioBackend {
   StreamSubscription<void>? _skipPrevSub;
   StreamSubscription<void>? _pauseRequestedSub;
   StreamSubscription<void>? _playRequestedSub;
+  StreamSubscription<int>? _seekRequestedSub;
+  StreamSubscription<bool>? _audioDuckingSub;
 
   /// ハンドラー生成前に設定された外部処理の切り替え（生成時に反映する）。
   bool _remotePlayHandledExternally = false;
+  int _externalSyncGeneration = 0;
 
   int _expectedDurationMs = 0;
   int _durationMs = 0;
@@ -338,6 +344,7 @@ class NativeAudioBackend implements AudioBackend {
       }
     });
 
+    _pauseRequestedSub?.cancel();
     _pauseRequestedSub = handler.pauseRequestedStream.listen((_) {
       if (!_disposed && !_pauseRequestedController.isClosed) {
         _pauseRequestedController.add(null);
@@ -348,6 +355,20 @@ class NativeAudioBackend implements AudioBackend {
     _playRequestedSub = handler.playRequestedStream.listen((_) {
       if (!_disposed && !_playRequestedController.isClosed) {
         _playRequestedController.add(null);
+      }
+    });
+
+    _seekRequestedSub?.cancel();
+    _seekRequestedSub = handler.seekRequestedStream.listen((posMs) {
+      if (!_disposed && !_seekRequestedController.isClosed) {
+        _seekRequestedController.add(posMs);
+      }
+    });
+
+    _audioDuckingSub?.cancel();
+    _audioDuckingSub = handler.audioDuckingStream.listen((ducked) {
+      if (!_disposed && !_audioDuckingController.isClosed) {
+        _audioDuckingController.add(ducked);
       }
     });
   }
@@ -374,9 +395,52 @@ class NativeAudioBackend implements AudioBackend {
   Stream<void> get playRequestedStream => _playRequestedController.stream;
 
   @override
+  Stream<int> get seekRequestedStream => _seekRequestedController.stream;
+
+  @override
+  Stream<bool> get audioDuckingStream => _audioDuckingController.stream;
+
+  @override
+  bool get isAudioInterruptionActive => _handler?.inSystemInterruption ?? false;
+
+  @override
   void setRemotePlayHandledExternally(bool value) {
     _remotePlayHandledExternally = value;
     _handler?.remotePlayHandledExternally = value;
+  }
+
+  @override
+  Future<void> syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) async {
+    if (_disposed) return;
+    final syncGen = ++_externalSyncGeneration;
+    final handler = await _ensureHandler();
+    if (_disposed || syncGen != _externalSyncGeneration) return;
+    handler.syncExternalPlayback(
+      track: track,
+      status: status,
+      positionMs: positionMs,
+      durationMs: durationMs,
+      speed: speed,
+      isLive: isLive,
+    );
+  }
+
+  @override
+  void clearExternalPlayback() {
+    _externalSyncGeneration++;
+    _handler?.clearExternalPlayback();
+  }
+
+  @override
+  void cancelPendingInterruptionResume() {
+    _handler?.cancelPendingInterruptionResume();
   }
 
   @override
@@ -394,6 +458,7 @@ class NativeAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
+    _externalSyncGeneration++;
     // 完了発行済みフラグはここでは戻さない。音源が実際に差し替わり
     // 処理状態が completed を離れた時点で戻す（差し替え前の pause で
     // 前曲の完了が再発行されても二重に流さないため）。
@@ -616,6 +681,7 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> stop() async {
     if (_disposed) return;
     _loadGeneration++;
+    _externalSyncGeneration++;
     _fallbackUrl = null;
     _fallbackTrack = null;
     _fallbackHeaders = const {};
@@ -645,6 +711,8 @@ class NativeAudioBackend implements AudioBackend {
     await _skipPrevSub?.cancel();
     await _pauseRequestedSub?.cancel();
     await _playRequestedSub?.cancel();
+    await _seekRequestedSub?.cancel();
+    await _audioDuckingSub?.cancel();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();
@@ -652,13 +720,20 @@ class NativeAudioBackend implements AudioBackend {
     await _skipPrevController.close();
     await _pauseRequestedController.close();
     await _playRequestedController.close();
+    await _seekRequestedController.close();
+    await _audioDuckingController.close();
   }
 }
 
 class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   _YtmAudioServiceHandler() {
-    player.playbackEventStream.map(_transformEvent).pipe(playbackState);
+    player.playbackEventStream.listen((event) {
+      if (!_externalPlaybackActive) {
+        playbackState.add(_transformEvent(event));
+      }
+    });
     player.durationStream.listen((duration) {
+      if (_externalPlaybackActive) return;
       final current = mediaItem.value;
       // ライブ配信は長さを持たない（ロック画面に長さを出さない）。
       if (current != null && duration != null && !_isLive) {
@@ -685,6 +760,8 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
   final _playRequestedController = StreamController<void>.broadcast();
+  final _seekRequestedController = StreamController<int>.broadcast();
+  final _audioDuckingController = StreamController<bool>.broadcast();
   int _expectedDurationMs = 0;
 
   /// 読み込み中の音源がライブ配信か（長さなし・シーク不可）。
@@ -692,38 +769,151 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// OS からの再生要求を自分で再生せず [playRequestedStream] へ流すか。
   bool remotePlayHandledExternally = false;
+  bool _externalPlaybackActive = false;
+  bool _externalPlaying = false;
+  final _interruption = AudioInterruptionTracker();
+  String? _lastExternalMediaKey;
   double _userVolume = 0.85;
-  bool _resumeAfterInterruption = false;
 
+  /// ExoPlayer requests and handles audio focus for video by itself. Its
+  /// request makes `audio_session` report a focus loss, which must not be
+  /// mistaken for an interruption of the video that caused it.
+  bool get _videoHandlesAudioFocus =>
+      _externalPlaybackActive &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
+
+  bool get inSystemInterruption => _interruption.isActive;
   Stream<void> get skipNextStream => _skipNextController.stream;
   Stream<void> get skipPrevStream => _skipPrevController.stream;
   Stream<void> get pauseRequestedStream => _pauseRequestedController.stream;
   Stream<void> get playRequestedStream => _playRequestedController.stream;
+  Stream<int> get seekRequestedStream => _seekRequestedController.stream;
+  Stream<bool> get audioDuckingStream => _audioDuckingController.stream;
+
+  void syncExternalPlayback({
+    required YtmTrack track,
+    required PlayerPlaybackStatus status,
+    required int positionMs,
+    required int durationMs,
+    required double speed,
+    bool isLive = false,
+  }) {
+    // Buffering keeps the previous play/pause state, as just_audio does, so
+    // Android does not drop its foreground service on every rebuffer.
+    _externalPlaying = status == PlayerPlaybackStatus.loading
+        ? (!_externalPlaybackActive || _externalPlaying)
+        : status == PlayerPlaybackStatus.playing;
+    _externalPlaybackActive = true;
+    _interruption.updateExternal(playing: _externalPlaying);
+    _isLive = isLive;
+
+    final safePosMs = positionMs < 0 ? 0 : positionMs;
+    final safeDurMs = isLive ? 0 : (durationMs > 0 ? durationMs : 0);
+    final mediaKey =
+        '${track.videoId}|${track.title}|${track.artist}|${track.album}|'
+        '${track.artworkUrl}|$safeDurMs|$isLive';
+    if (_lastExternalMediaKey != mediaKey) {
+      _lastExternalMediaKey = mediaKey;
+      mediaItem.add(
+        MediaItem(
+          id: track.videoId.isEmpty ? track.title : track.videoId,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration: !isLive && safeDurMs > 0
+              ? Duration(milliseconds: safeDurMs)
+              : null,
+          artUri: track.artworkUrl != null
+              ? Uri.tryParse(track.artworkUrl!)
+              : null,
+        ),
+      );
+    }
+
+    final processingState = switch (status) {
+      PlayerPlaybackStatus.idle => AudioProcessingState.idle,
+      PlayerPlaybackStatus.loading => AudioProcessingState.buffering,
+      PlayerPlaybackStatus.playing ||
+      PlayerPlaybackStatus.paused => AudioProcessingState.ready,
+      PlayerPlaybackStatus.completed => AudioProcessingState.completed,
+      PlayerPlaybackStatus.error => AudioProcessingState.error,
+    };
+    final pos = Duration(milliseconds: safePosMs);
+    playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          if (_externalPlaying) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+        ],
+        systemActions: isLive
+            ? const <MediaAction>{}
+            : const {
+                MediaAction.seek,
+                MediaAction.seekForward,
+                MediaAction.seekBackward,
+              },
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: processingState,
+        playing: _externalPlaying,
+        updatePosition: pos,
+        bufferedPosition: pos,
+        speed: speed.isFinite && speed > 0 ? speed : 1.0,
+      ),
+    );
+  }
+
+  void clearExternalPlayback() {
+    if (_externalPlaybackActive) _interruption.reset();
+    _externalPlaybackActive = false;
+    _externalPlaying = false;
+    _lastExternalMediaKey = null;
+  }
+
+  void cancelPendingInterruptionResume() => _interruption.cancelResume();
 
   Future<void> _bindAudioSessionEvents() async {
     try {
       final session = await AudioSession.instance;
       session.interruptionEventStream.listen((event) async {
+        if (_videoHandlesAudioFocus) return;
         if (event.begin) {
           switch (event.type) {
             case AudioInterruptionType.duck:
-              await player.setVolume((_userVolume * 0.35).clamp(0.0, 1.0));
+              if (_externalPlaybackActive) {
+                if (!_audioDuckingController.isClosed) {
+                  _audioDuckingController.add(true);
+                }
+              } else {
+                await player.setVolume((_userVolume * 0.35).clamp(0.0, 1.0));
+              }
+            // iOS reports every interruption as unknown when it begins.
             case AudioInterruptionType.pause:
             case AudioInterruptionType.unknown:
-              _resumeAfterInterruption = player.playing;
-              await pause();
+              _interruption.begin(
+                wasPlaying: _externalPlaybackActive
+                    ? _interruption.wasExternalPlaying
+                    : player.playing,
+              );
+              await _pauseAndNotify();
           }
         } else {
           switch (event.type) {
             case AudioInterruptionType.duck:
-              await player.setVolume(_userVolume);
+              if (_externalPlaybackActive) {
+                if (!_audioDuckingController.isClosed) {
+                  _audioDuckingController.add(false);
+                }
+              } else {
+                await player.setVolume(_userVolume);
+              }
             case AudioInterruptionType.pause:
-              if (_resumeAfterInterruption) {
-                _resumeAfterInterruption = false;
+              if (_interruption.end(mayResume: true)) {
                 await play();
               }
             case AudioInterruptionType.unknown:
-              _resumeAfterInterruption = false;
+              _interruption.end(mayResume: false);
           }
         }
       });
@@ -743,6 +933,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     required int initialPositionMs,
     bool isLive = false,
   }) async {
+    clearExternalPlayback();
     _isLive = isLive;
     _expectedDurationMs = isLive ? 0 : (track.durationSeconds ?? 0) * 1000;
     mediaItem.add(
@@ -798,6 +989,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
   Future<void> playFromBackend() async {
+    _interruption.cancelResume();
     try {
       final session = await AudioSession.instance;
       await session.setActive(true);
@@ -813,17 +1005,34 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> pause() async {
+    _interruption.end(mayResume: false);
+    _interruption.cancelResume();
+    await _pauseAndNotify();
+  }
+
+  Future<void> _pauseAndNotify() async {
     if (!_pauseRequestedController.isClosed) {
       _pauseRequestedController.add(null);
     }
-    await player.pause();
+    if (!_externalPlaybackActive) {
+      await player.pause();
+    }
   }
 
   /// バックエンド内部からの一時停止。OS のメディア操作ではないため通知しない。
-  Future<void> pauseFromBackend() => player.pause();
+  Future<void> pauseFromBackend() {
+    _interruption.cancelResume();
+    return player.pause();
+  }
 
   @override
   Future<void> seek(Duration position) async {
+    if (_externalPlaybackActive) {
+      if (!_seekRequestedController.isClosed) {
+        _seekRequestedController.add(position.inMilliseconds);
+      }
+      return;
+    }
     await player.seek(position);
     // 実機 A/B で 50% / 90% シークの着地点誤差を記録できるよう、
     // 着地後の位置を目標との差と合わせて 1 行残す。
@@ -837,6 +1046,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
+    final wasExternal = _externalPlaybackActive;
+    clearExternalPlayback();
+    _interruption.reset();
+    if (wasExternal) playbackState.add(_transformEvent(player.playbackEvent));
     await player.stop();
     await super.stop();
   }

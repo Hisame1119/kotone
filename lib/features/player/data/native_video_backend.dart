@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
@@ -11,6 +13,10 @@ import 'video_backend.dart';
 
 /// Mobile (iOS / Android) [VideoPlaybackBackend] backed by `video_player`.
 class NativeVideoBackend implements VideoPlaybackBackend {
+  static const MethodChannel _iosBackgroundChannel = MethodChannel(
+    'ytm_lyrics_ios/video_background',
+  );
+
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
   final _completedController = StreamController<void>.broadcast();
@@ -22,6 +28,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   VoidCallback? _controllerListener;
 
   int _loadGeneration = 0;
+
+  /// Bumped by play / pause so a late play never overrides a newer pause.
+  int _playbackIntent = 0;
   int _positionMs = 0;
   int _durationMs = 0;
   double _volume = 0.85;
@@ -153,6 +162,11 @@ class NativeVideoBackend implements VideoPlaybackBackend {
         await controller.dispose();
         return null;
       }
+      await _prepareIosBackgroundPlayback();
+      if (_disposed || generation != _loadGeneration) {
+        await controller.dispose();
+        return null;
+      }
       await controller.setVolume(_volume);
       if (!isLive && (_speed - 1.0).abs() > 0.001) {
         try {
@@ -267,15 +281,75 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   }
 
   @override
+  bool get handlesAudioFocus =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  @override
   Future<void> play() async {
+    final intent = ++_playbackIntent;
     final c = _controller;
     if (_disposed || c == null || !c.value.isInitialized) return;
     _completedEmitted = false;
+    await _activateAudioSession();
+    if (_disposed ||
+        intent != _playbackIntent ||
+        !identical(_controller, c) ||
+        !c.value.isInitialized) {
+      return;
+    }
     await c.play();
   }
 
   @override
+  Future<void> resumeAfterForeground() async {
+    final intent = _playbackIntent;
+    final c = _controller;
+    if (_disposed ||
+        c == null ||
+        !c.value.isInitialized ||
+        c.value.hasError ||
+        _completedEmitted) {
+      return;
+    }
+    await _prepareIosBackgroundPlayback();
+    await _activateAudioSession();
+    if (_disposed ||
+        intent != _playbackIntent ||
+        !identical(_controller, c) ||
+        !c.value.isInitialized ||
+        c.value.hasError ||
+        _completedEmitted) {
+      return;
+    }
+    await c.play();
+  }
+
+  Future<void> _prepareIosBackgroundPlayback() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      await _iosBackgroundChannel.invokeMethod<void>(
+        'prepareForBackgroundPlayback',
+      );
+    } catch (_) {
+      // Ignore on unsupported environments and unit tests.
+    }
+  }
+
+  /// Android is left out: ExoPlayer owns audio focus for video, and a second
+  /// request from the same app would pause it.
+  Future<void> _activateAudioSession() async {
+    if (handlesAudioFocus) return;
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {
+      // Ignore if AudioSession is unavailable on the current platform.
+    }
+  }
+
+  @override
   Future<void> pause() async {
+    _playbackIntent++;
     final c = _controller;
     if (_disposed || c == null || !c.value.isInitialized) return;
     await c.pause();

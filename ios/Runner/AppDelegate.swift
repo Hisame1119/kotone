@@ -1,3 +1,4 @@
+import AVFoundation
 import Flutter
 import UIKit
 import WebKit
@@ -5,6 +6,13 @@ import WebKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let devicePowerStreamHandler = DevicePowerStreamHandler()
+  private var backgroundVideoObserver: NSObjectProtocol?
+
+  deinit {
+    if let observer = backgroundVideoObserver {
+      NotificationCenter.default.removeObserver(observer)
+    }
+  }
 
   override func application(
     _ application: UIApplication,
@@ -187,6 +195,70 @@ import WebKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     tvLoginLinksChannel.setStreamHandler(TvLoginLinkBridge.shared)
+
+    let videoBackgroundChannel = FlutterMethodChannel(
+      name: "ytm_lyrics_ios/video_background",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    videoBackgroundChannel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "prepareForBackgroundPlayback" {
+        DispatchQueue.main.async {
+          self?.applyVideoBackgroundPlaybackPolicy()
+          result(nil)
+        }
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    if let existingObserver = backgroundVideoObserver {
+      NotificationCenter.default.removeObserver(existingObserver)
+    }
+    backgroundVideoObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      self?.applyVideoBackgroundPlaybackPolicy()
+    }
+  }
+
+  /// Configures every AVPlayer attached to an AVPlayerLayer under connected
+  /// window scenes to continue audio playback when the app enters background.
+  private func applyVideoBackgroundPlaybackPolicy() {
+    var updatedPlayers = Set<ObjectIdentifier>()
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      for window in windowScene.windows {
+        if let rootLayer = window.rootViewController?.view.layer {
+          applyBackgroundPolicyRecursively(
+            in: rootLayer,
+            updatedPlayers: &updatedPlayers
+          )
+        }
+      }
+    }
+  }
+
+  private func applyBackgroundPolicyRecursively(
+    in layer: CALayer,
+    updatedPlayers: inout Set<ObjectIdentifier>
+  ) {
+    if let playerLayer = layer as? AVPlayerLayer,
+       let player = playerLayer.player {
+      let id = ObjectIdentifier(player)
+      if updatedPlayers.insert(id).inserted,
+         player.audiovisualBackgroundPlaybackPolicy != .continuesIfPossible {
+        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+      }
+    }
+    guard let sublayers = layer.sublayers else { return }
+    for sublayer in sublayers {
+      applyBackgroundPolicyRecursively(
+        in: sublayer,
+        updatedPlayers: &updatedPlayers
+      )
+    }
   }
 }
 

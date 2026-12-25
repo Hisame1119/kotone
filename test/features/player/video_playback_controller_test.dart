@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
@@ -18,6 +19,7 @@ import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/video_surface_view.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_history_provider.dart';
@@ -757,6 +759,436 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  group('background video playback (#193)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
+    PlayerController ctrl() =>
+        container.read(playerControllerProvider.notifier);
+
+    Future<void> startVideo({
+      List<YtmTrack> queue = const [songTrack, songTwo],
+    }) async {
+      await ctrl().setVideoSurfaceVisible(true);
+      await ctrl().playTrack(queue.first, queue: queue);
+      await _pumpMicrotasks();
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+    }
+
+    /// Asserts that returning to the foreground starts nothing.
+    Future<void> expectNoResume() async {
+      final plays = videoBackend.playCallCount;
+      final resumes = videoBackend.resumeAfterForegroundCallCount;
+      final audioPlays = audioBackend.playCallCount;
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(videoBackend.playCallCount, plays);
+      expect(videoBackend.resumeAfterForegroundCallCount, resumes);
+      expect(audioBackend.playCallCount, audioPlays);
+    }
+
+    test('keeps the same video stream across a round trip (A1, A2)', () async {
+      await startVideo();
+      videoBackend.simulatePosition(42000);
+      await _pumpMicrotasks();
+      final loads = videoBackend.setSourceCallCount;
+      final stops = videoBackend.stopCallCount;
+      final audioPlays = audioBackend.playCallCount;
+
+      ctrl().setAppForeground(false);
+      await _pumpMicrotasks();
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+      videoBackend.simulatePosition(52000);
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+
+      expect(videoBackend.setSourceCallCount, loads);
+      expect(videoBackend.stopCallCount, stops);
+      expect(audioBackend.playCallCount, audioPlays);
+      expect(videoBackend.currentPositionMs, 52000);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('a paused video stays paused after a round trip (A3)', () async {
+      await startVideo();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(false);
+      await expectNoResume();
+      expect(read().status, PlayerPlaybackStatus.paused);
+    });
+
+    test('resumes in place when the OS reported a pause (A5)', () async {
+      await startVideo();
+      videoBackend.simulatePosition(42000);
+      ctrl().setAppForeground(false);
+      videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      final loads = videoBackend.setSourceCallCount;
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+      expect(videoBackend.currentPositionMs, 42000);
+      expect(videoBackend.setSourceCallCount, loads);
+    });
+
+    test('resumes when the OS stopped the video silently (A5)', () async {
+      await startVideo();
+      ctrl().setAppForeground(false);
+      videoBackend.simulateSilentOsSuspend();
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(videoBackend.resumeAfterForegroundCallCount, 1);
+      expect(videoBackend.isSilentlySuspendedByOs, isFalse);
+    });
+
+    test('a remote play restarts a silently stopped video (A5, A6)', () async {
+      await startVideo();
+      videoBackend.simulatePosition(42000);
+      ctrl().setAppForeground(false);
+      videoBackend.simulateSilentOsSuspend();
+      final audioPlays = audioBackend.playCallCount;
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(videoBackend.isSilentlySuspendedByOs, isFalse);
+      expect(videoBackend.currentPositionMs, 42000);
+      expect(audioBackend.playCallCount, audioPlays);
+    });
+
+    test('a seek in the background keeps the resume guard (A5)', () async {
+      await startVideo();
+      ctrl().setAppForeground(false);
+      audioBackend.simulateRemoteSeekRequest(60000);
+      await _pumpMicrotasks();
+      videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+      expect(videoBackend.currentPositionMs, 60000);
+    });
+
+    test(
+      'does not take the sound back when the player lost audio focus',
+      () async {
+        videoBackend.handlesAudioFocus = true;
+        await startVideo();
+        ctrl().setAppForeground(false);
+        videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+        await _pumpMicrotasks();
+        await expectNoResume();
+        expect(read().status, PlayerPlaybackStatus.paused);
+      },
+    );
+
+    test('re-resolves an expired stream on return (A5)', () async {
+      api.videoStreams[mvTrack.videoId] = YtmStreamInfo(
+        videoId: mvTrack.videoId,
+        url: 'https://video.example/old.m3u8',
+        mimeType: 'application/vnd.apple.mpegurl',
+        bitrate: 1500000,
+        durationSeconds: 200,
+        durationMs: 200000,
+        isHls: true,
+        hasVideo: true,
+        expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      await startVideo();
+      ctrl().setAppForeground(false);
+      api.videoStreams.remove(mvTrack.videoId);
+      final loads = videoBackend.setSourceCallCount;
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+    });
+
+    final stops = <String, Future<void> Function()>{
+      'a user pause': () => ctrl().togglePlayPause(),
+      'a remote pause': () async => audioBackend.simulatePauseRequest(),
+      'an interruption': () async =>
+          audioBackend.simulateInterruptionPauseBegin(),
+      'a timed sleep timer': () async {
+        ctrl().setSleepTimer(const Duration(milliseconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      },
+      'the sleep timer': () async {
+        ctrl().setSleepTimerAtTrackEnd();
+        videoBackend.simulateCompleted();
+      },
+      'the mode change': () => ctrl().setMediaMode(PlayerMediaMode.song),
+    };
+    for (final MapEntry(key: name, value: stop) in stops.entries) {
+      test('$name in the background is not undone on return (A3)', () async {
+        await startVideo();
+        ctrl().setAppForeground(false);
+        await stop();
+        await _pumpMicrotasks(12);
+        await expectNoResume();
+      });
+    }
+
+    test('the end of the queue is not restarted on return', () async {
+      await startVideo(queue: const [songTrack]);
+      ctrl().setAppForeground(false);
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks(12);
+      await expectNoResume();
+      expect(read().isPlaying, isFalse);
+      expect(
+        audioBackend.lastExternalSync?.status,
+        isNot(PlayerPlaybackStatus.playing),
+      );
+    });
+
+    test('a remote play in the background arms the guard again (A5)', () async {
+      await startVideo();
+      ctrl().setAppForeground(false);
+      audioBackend.simulatePauseRequest();
+      await _pumpMicrotasks();
+      expect(read().status, PlayerPlaybackStatus.paused);
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+      videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('repeat-one in the background keeps the guard (A4, A5)', () async {
+      await startVideo(queue: const [songTrack]);
+      ctrl().cycleRepeatMode();
+      while (read().repeatMode != PlayerRepeatMode.one) {
+        ctrl().cycleRepeatMode();
+      }
+      ctrl().setAppForeground(false);
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks(12);
+      expect(read().isPlaying, isTrue);
+      videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('the next track with a video stays on video (A4)', () async {
+      await startVideo();
+      ctrl().setAppForeground(false);
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks(12);
+      expect(read().currentTrack?.videoId, songTwo.videoId);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+      expect(audioBackend.status, isNot(PlayerPlaybackStatus.playing));
+
+      // The guard now belongs to the new track.
+      videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(true);
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('a next track without a video continues as audio (A4)', () async {
+      const songOnly = YtmTrack(
+        videoId: 'song_only_1',
+        title: 'Audio only',
+        artist: 'Artist',
+        durationSeconds: 180,
+        itemType: YtmItemType.song,
+        musicVideoType: YtmMusicVideoType.atv,
+      );
+      await startVideo(queue: const [songTrack, songOnly]);
+      ctrl().setAppForeground(false);
+      videoBackend.simulateCompleted();
+      await _pumpMicrotasks(12);
+      expect(read().currentTrack?.videoId, songOnly.videoId);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().userPreferredVideoMode, isTrue);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(audioBackend.externalPlaybackActive, isFalse);
+      await expectNoResume();
+    });
+
+    test('song mode is not touched by a round trip (A4)', () async {
+      await ctrl().setVideoSurfaceVisible(true);
+      await ctrl().playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks();
+      ctrl().setAppForeground(false);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      await expectNoResume();
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(audioBackend.externalSyncCallCount, 0);
+    });
+
+    test(
+      'the media session follows the video from the handoff on (A6)',
+      () async {
+        await startVideo();
+        // Synced as loading before the audio pause, then as playing.
+        expect(
+          audioBackend.externalSyncedStatuses.first,
+          PlayerPlaybackStatus.loading,
+        );
+        expect(
+          audioBackend.externalSyncedStatuses,
+          isNot(contains(PlayerPlaybackStatus.paused)),
+        );
+        var sync = audioBackend.lastExternalSync!;
+        expect(sync.track.videoId, songTrack.videoId);
+        expect(sync.status, PlayerPlaybackStatus.playing);
+        expect(sync.durationMs, 200000);
+
+        await container.read(playbackSpeedProvider.notifier).setSpeed(1.5);
+        await _pumpMicrotasks();
+        sync = audioBackend.lastExternalSync!;
+        expect(sync.speed, 1.5);
+
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await _pumpMicrotasks();
+        expect(audioBackend.externalPlaybackActive, isFalse);
+      },
+    );
+
+    test('position updates are synced sparsely (A6)', () async {
+      await startVideo();
+      final base = videoBackend.currentPositionMs;
+      final syncs = audioBackend.externalSyncCallCount;
+      videoBackend.simulatePosition(base + 200);
+      videoBackend.simulatePosition(base + 400);
+      await _pumpMicrotasks();
+      expect(audioBackend.externalSyncCallCount, syncs);
+      videoBackend.simulatePosition(base + 30000);
+      await _pumpMicrotasks();
+      expect(audioBackend.externalSyncCallCount, syncs + 1);
+      expect(audioBackend.lastExternalSync!.positionMs, base + 30000);
+    });
+
+    test('a failed sync is retried and does not stop playback (A6)', () async {
+      audioBackend.throwOnExternalSync = true;
+      await startVideo();
+      expect(audioBackend.externalSyncCallCount, 0);
+      audioBackend.throwOnExternalSync = false;
+      videoBackend.simulatePosition(20000);
+      await _pumpMicrotasks();
+      expect(audioBackend.externalSyncCallCount, 1);
+    });
+
+    test('remote controls act on the video only (A6)', () async {
+      await startVideo();
+      final audioPlays = audioBackend.playCallCount;
+
+      // A play while playing changes nothing.
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+
+      audioBackend.simulatePauseRequest();
+      await _pumpMicrotasks();
+      expect(videoBackend.status, PlayerPlaybackStatus.paused);
+      expect(
+        audioBackend.lastExternalSync!.status,
+        PlayerPlaybackStatus.paused,
+      );
+
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(videoBackend.status, PlayerPlaybackStatus.playing);
+
+      audioBackend.simulateRemoteSeekRequest(70000);
+      await _pumpMicrotasks();
+      expect(videoBackend.currentPositionMs, 70000);
+      expect(audioBackend.lastExternalSync!.positionMs, 70000);
+
+      expect(audioBackend.playCallCount, audioPlays);
+      expect(audioBackend.status, PlayerPlaybackStatus.paused);
+    });
+
+    test('ducking lowers the video volume and restores it (A6)', () async {
+      await startVideo();
+      final volume = read().volume;
+      audioBackend.simulateAudioDucking(true);
+      await _pumpMicrotasks();
+      expect(videoBackend.volume, closeTo(volume * 0.35, 0.001));
+      audioBackend.simulateAudioDucking(false);
+      await _pumpMicrotasks();
+      expect(videoBackend.volume, closeTo(volume, 0.001));
+    });
+
+    test('an interruption resumes the video when it ends (A6)', () async {
+      await startVideo();
+      audioBackend.simulateInterruptionPauseBegin();
+      await _pumpMicrotasks();
+      expect(read().status, PlayerPlaybackStatus.paused);
+      audioBackend.simulateInterruptionPauseEnd();
+      await _pumpMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test(
+      'an interruption that starts after the OS pause also resumes',
+      () async {
+        await startVideo();
+        videoBackend.simulateStateOnly(PlayerPlaybackStatus.paused);
+        await _pumpMicrotasks();
+        audioBackend.simulateInterruptionPauseBegin();
+        await _pumpMicrotasks();
+        audioBackend.simulateInterruptionPauseEnd();
+        await _pumpMicrotasks();
+        expect(read().isPlaying, isTrue);
+      },
+    );
+
+    test('a user pause during an interruption cancels its resume', () async {
+      await startVideo();
+      audioBackend.simulateInterruptionPauseBegin();
+      await _pumpMicrotasks();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      audioBackend.simulateInterruptionPauseEnd();
+      await _pumpMicrotasks();
+      expect(read().status, PlayerPlaybackStatus.paused);
+    });
+
+    test(
+      'a video error reaches the media session or falls back (A6)',
+      () async {
+        await startVideo();
+        ctrl().setAppForeground(false);
+        api.failVideoResolution = true;
+        videoBackend.simulateError(
+          const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+        );
+        await _pumpMicrotasks(12);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(audioBackend.externalPlaybackActive, isFalse);
+        expect(audioBackend.status, PlayerPlaybackStatus.playing);
+        await expectNoResume();
+      },
+    );
+
+    test('suspending for a station ends the session', () async {
+      await startVideo();
+      await ctrl().suspendForStation();
+      expect(audioBackend.externalPlaybackActive, isFalse);
+    });
+
+    test('clearing the queue ends the session', () async {
+      await startVideo();
+      await ctrl().clearQueueAndStop();
+      expect(audioBackend.externalPlaybackActive, isFalse);
+      expect(read().isUsingVideoBackend, isFalse);
+    });
   });
 
   testWidgets(
