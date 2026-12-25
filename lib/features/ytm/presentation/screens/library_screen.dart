@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../app/app_layout.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
+import '../../../../app/startup_splash_overlay.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
@@ -126,6 +127,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }) async {
     final auth = ref.read(authControllerProvider);
     if (!auth.isSignedIn) {
+      if (!auth.isLoading) {
+        ref.read(libraryInitialRemoteStatusProvider.notifier).clearLoading();
+      }
       setState(() {
         _remotePage = null;
         _selectedServerSortLabel = null;
@@ -141,6 +145,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     _remoteCancelToken = token;
     final gen = ++_remoteGeneration;
     setState(() => _loadingRemotePage = true);
+    ref.read(libraryInitialRemoteStatusProvider.notifier).markLoading();
 
     try {
       final page = await ref
@@ -181,6 +186,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _selectedServerSortLabel = resolvedLabel;
         _loadingRemotePage = false;
       });
+      final currentAuth = ref.read(authControllerProvider);
+      if (!currentAuth.isLoading && currentAuth.isSignedIn) {
+        ref.read(libraryInitialRemoteStatusProvider.notifier).markSettled();
+      }
     } catch (e) {
       if (!mounted || token.isCancelled || gen != _remoteGeneration) return;
       DeviceLog.write(
@@ -188,6 +197,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         'fetchLibraryPage failed kind=${e.runtimeType}',
       );
       setState(() => _loadingRemotePage = false);
+      final currentAuth = ref.read(authControllerProvider);
+      if (!currentAuth.isLoading && currentAuth.isSignedIn) {
+        ref.read(libraryInitialRemoteStatusProvider.notifier).markSettled();
+      }
     }
   }
 

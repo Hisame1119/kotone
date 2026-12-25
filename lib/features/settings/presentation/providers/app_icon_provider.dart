@@ -232,6 +232,12 @@ class AppIconState {
   }
 }
 
+/// Initial app icon variant injected from [ProviderScope.overrides] at startup
+/// so the first frame of the splash screen shows the selected icon immediately.
+final initialAppIconVariantProvider = Provider<AppIconVariant>((ref) {
+  return AppIconVariant.defaultVariant;
+});
+
 final appIconServiceProvider = Provider<AppIconService>(
   (ref) => const MethodChannelAppIconService(),
 );
@@ -242,8 +248,9 @@ class AppIconNotifier extends Notifier<AppIconState> {
 
   @override
   AppIconState build() {
+    final initial = ref.read(initialAppIconVariantProvider);
     unawaited(_loadInitial());
-    return const AppIconState();
+    return AppIconState(currentVariant: initial);
   }
 
   Future<void> _loadInitial() async {

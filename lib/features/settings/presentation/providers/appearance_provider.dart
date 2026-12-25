@@ -167,6 +167,17 @@ enum AppAccentColorOption {
   }
 }
 
+/// Initial theme mode injected from [ProviderScope.overrides] at startup so
+/// the first Flutter frame renders with the saved theme without flashing.
+final initialThemeModeProvider = Provider<AppThemeModeOption>((ref) {
+  return AppThemeModeOption.defaultOption;
+});
+
+/// Initial accent color injected from [ProviderScope.overrides] at startup.
+final initialAccentColorProvider = Provider<AppAccentColorOption>((ref) {
+  return AppAccentColorOption.defaultOption;
+});
+
 class AppThemeModeNotifier extends Notifier<AppThemeModeOption> {
   static const String prefKey = 'appearance_theme_mode_v1';
 
@@ -174,8 +185,9 @@ class AppThemeModeNotifier extends Notifier<AppThemeModeOption> {
 
   @override
   AppThemeModeOption build() {
+    final initial = ref.read(initialThemeModeProvider);
     unawaited(_load());
-    return AppThemeModeOption.defaultOption;
+    return initial;
   }
 
   Future<void> _load() async {
@@ -222,8 +234,9 @@ class AppAccentColorNotifier extends Notifier<AppAccentColorOption> {
 
   @override
   AppAccentColorOption build() {
+    final initial = ref.read(initialAccentColorProvider);
     unawaited(_load());
-    return AppAccentColorOption.defaultOption;
+    return initial;
   }
 
   Future<void> _load() async {
