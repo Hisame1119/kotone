@@ -69,6 +69,10 @@ List<Duration> downloadSmartRetryDelays = const [
   Duration(minutes: 15),
 ];
 
+/// Clock used for smart retry scheduling (replaceable in tests).
+@visibleForTesting
+DateTime Function() downloadRetryClock = DateTime.now;
+
 /// オフライン保存（音声・ジャケット・同期歌詞）のキュー・進捗・削除を管理するコントローラ。
 /// 歌詞は音声とは別のダウンロード枠で並行に取得する。
 class DownloadController extends Notifier<DownloadsState> {
@@ -1946,7 +1950,9 @@ class DownloadController extends Notifier<DownloadsState> {
     _schedulePersistPendingQueue();
     // 再試行待ちの取り消しで起床タイマーを組み直し、手動が空になれば
     // 後回しにしたコレクション画像取得を再開する
-    _rescheduleRetryWakeTimer();
+    // Pump instead of only rescheduling: another retry may already be due with
+    // its timer not fired yet, and rescheduling alone would drop it.
+    _pumpQueue();
     _resumeDeferredCollectionImages();
   }
 
@@ -2194,6 +2200,9 @@ class DownloadController extends Notifier<DownloadsState> {
       _clearedDuringLoad = true;
       _deletedDuringLoad.clear();
       _cancelledDuringLoad.clear();
+      // Empty the queue first: cancelDownload pumps, and must not start another
+      // due retry that this loop is about to cancel.
+      _pendingQueue.clear();
       for (final id in state.activeTasks.keys.toList(growable: false)) {
         cancelDownload(id);
       }
@@ -2203,7 +2212,6 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       _lyricsQueue.clear();
       _heldLyrics.clear();
-      _pendingQueue.clear();
       _deferredCollectionImageIds.clear();
       _retryWakeTimer?.cancel();
       _retryWakeTimer = null;
@@ -2408,23 +2416,28 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 設定し直す。再開時刻到達でポンプし、他の投入や終了が無くても
   /// 再開する。キャンセル・削除・昇格・スマート更新・破棄の各経路から
   /// 解除／再設定される（ポンプ経由でも毎回組み直す）。
-  void _rescheduleRetryWakeTimer() {
+  ///
+  /// Retries already due at [now] get no timer: a zero-delay timer would spin
+  /// while the slot is busy. The caller must therefore have pumped with the
+  /// same [now], or be followed by a pump; otherwise a due retry is stranded.
+  void _rescheduleRetryWakeTimer({DateTime? now}) {
     _retryWakeTimer?.cancel();
     _retryWakeTimer = null;
     if (_disposed || !ref.mounted) return;
+    final current = now ?? downloadRetryClock();
     DateTime? nearest;
     for (final task in state.activeTasks.values) {
       final retryAt = task.retryAt;
       if (task.status != DownloadTaskStatus.queued || retryAt == null) {
         continue;
       }
+      if (!retryAt.isAfter(current)) continue;
       if (nearest == null || retryAt.isBefore(nearest)) nearest = retryAt;
     }
     if (nearest == null) return;
-    final delay = nearest.difference(DateTime.now());
-    // 既に再開時刻を過ぎた分は、実行枠が空いた時点のポンプで起動する。
-    // ここで 0 秒タイマーを張ると、枠が埋まっている間空回りするため張らない。
-    if (delay <= Duration.zero) return;
+    // Timers drop the sub-millisecond part, so add 1 ms to avoid waking up
+    // just before the retry time.
+    final delay = nearest.difference(current) + const Duration(milliseconds: 1);
     _retryWakeTimer = Timer(delay, () {
       _retryWakeTimer = null;
       if (_disposed || !ref.mounted) return;
@@ -2443,9 +2456,12 @@ class DownloadController extends Notifier<DownloadsState> {
   }
 
   void _pumpQueue() {
+    // One reading for both the skip decision and the wake-up timer, so that a
+    // retry cannot become due in between and miss both.
+    final now = downloadRetryClock();
     // 割り込み待ちの間は抑止する。待ち手が終了時に改めてポンプする。
     if (_interruptWaiters > 0) {
-      _rescheduleRetryWakeTimer();
+      _rescheduleRetryWakeTimer(now: now);
       return;
     }
     while (_runningIds.length < _maxConcurrent && _pendingQueue.isNotEmpty) {
@@ -2471,7 +2487,7 @@ class DownloadController extends Notifier<DownloadsState> {
         }
         // 再試行待ちは再開時刻を過ぎたものだけを起動対象にする
         final retryAt = task.retryAt;
-        if (retryAt != null && retryAt.isAfter(DateTime.now())) {
+        if (retryAt != null && retryAt.isAfter(now)) {
           continue;
         }
         // 実効順序: 単曲手動 ＞ まとまり手動 ＞ スマート、同優先度内は
@@ -2500,7 +2516,7 @@ class DownloadController extends Notifier<DownloadsState> {
         }),
       );
     }
-    _rescheduleRetryWakeTimer();
+    _rescheduleRetryWakeTimer(now: now);
   }
 
   void _updateTask(
@@ -2759,7 +2775,7 @@ class DownloadController extends Notifier<DownloadsState> {
             phase: DownloadPhase.normal,
             audioReceived: false,
             clearError: true,
-            retryAt: DateTime.now().add(delay),
+            retryAt: downloadRetryClock().add(delay),
             retryCount: task.retryCount + 1,
           ),
         },
