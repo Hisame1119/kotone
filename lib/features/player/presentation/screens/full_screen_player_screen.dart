@@ -3656,8 +3656,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// Segmented Song | Video toggle shown centered in the mobile portrait
+  /// Icon-only Song | Video toggle shown centered in the mobile portrait
   /// top header bar when the current track supports video mode.
+  ///
+  /// The visible pill is 92x34pt (two 44pt segments inside 2pt side
+  /// insets); each segment keeps a 44x44pt tap target. The localized
+  /// mode names stay as semantics labels only.
   Widget _buildMediaModeToggle(
     BuildContext context,
     PlayerQueueState playerState,
@@ -3668,58 +3672,51 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     Widget buildSegment({
       required Key buttonKey,
+      required IconData icon,
       required String label,
       required bool selected,
       required VoidCallback onTap,
     }) {
-      return Flexible(
-        child: Semantics(
-          container: true,
-          button: true,
-          selected: selected,
-          label: label,
-          excludeSemantics: true,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: buttonKey,
-              borderRadius: BorderRadius.circular(999),
-              onTap: onTap,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minWidth: kMinTapTarget,
-                  minHeight: kMinTapTarget,
-                ),
-                child: Center(
-                  widthFactor: 1.0,
-                  child: AnimatedContainer(
+      final iconColor = selected
+          ? Colors.white
+          : Colors.white.withValues(alpha: 0.72);
+      return Semantics(
+        container: true,
+        button: true,
+        selected: selected,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: buttonKey,
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTap,
+            // Transparent color so the whole 44pt segment hits, not
+            // just the 30pt visible pill inside it.
+            child: Container(
+              width: kMinTapTarget,
+              height: kMinTapTarget,
+              color: Colors.transparent,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  width: kMinTapTarget,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? Colors.white.withValues(alpha: 0.24)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: TweenAnimationBuilder<Color?>(
                     duration: AppMotion.fast,
                     curve: AppMotion.standard,
-                    height: 30,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? Colors.white.withValues(alpha: 0.24)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.1,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: selected
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.72),
-                      ),
-                    ),
+                    tween: ColorTween(end: iconColor),
+                    builder: (context, color, child) =>
+                        Icon(icon, size: 20, color: color),
                   ),
                 ),
               ),
@@ -3729,56 +3726,54 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 220),
-      child: SizedBox(
-        key: const Key('player_media_mode_toggle'),
-        height: kMinTapTarget,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: Center(
-                child: IgnorePointer(
-                  child: Container(
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.32),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
+    return SizedBox(
+      key: const Key('player_media_mode_toggle'),
+      width: 92,
+      height: kMinTapTarget,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: Center(
+              child: IgnorePointer(
+                child: Container(
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.32),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
                     ),
                   ),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  buildSegment(
-                    buttonKey: const Key('player_media_mode_song_btn'),
-                    label: l10n.playerModeSong,
-                    selected: !isVideo,
-                    onTap: () => unawaited(
-                      controller.setMediaMode(PlayerMediaMode.song),
-                    ),
-                  ),
-                  buildSegment(
-                    buttonKey: const Key('player_media_mode_video_btn'),
-                    label: l10n.playerModeVideo,
-                    selected: isVideo,
-                    onTap: () => unawaited(
-                      controller.setMediaMode(PlayerMediaMode.video),
-                    ),
-                  ),
-                ],
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                buildSegment(
+                  buttonKey: const Key('player_media_mode_song_btn'),
+                  icon: Icons.headphones_rounded,
+                  label: l10n.playerModeSong,
+                  selected: !isVideo,
+                  onTap: () =>
+                      unawaited(controller.setMediaMode(PlayerMediaMode.song)),
+                ),
+                buildSegment(
+                  buttonKey: const Key('player_media_mode_video_btn'),
+                  icon: Icons.smart_display_rounded,
+                  label: l10n.playerModeVideo,
+                  selected: isVideo,
+                  onTap: () =>
+                      unawaited(controller.setMediaMode(PlayerMediaMode.video)),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -5749,73 +5744,91 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     bool pointerEnabled = true,
   }) {
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
+    final bufferedPositionNotifier = ref.watch(
+      playerBufferedPositionNotifierProvider,
+    );
+    bufferedPositionNotifier.minInterval = BufferedSyncPolicy.intervalFor(
+      lowPowerMode: _effectiveLowPower,
+    );
     final controller = ref.read(playerControllerProvider.notifier);
     final durationMs = playerState.durationMs;
 
     return RepaintBoundary(
       child: ValueListenableBuilder<int>(
-        valueListenable: positionNotifier,
-        builder: (context, posMs, _) {
+        valueListenable: bufferedPositionNotifier,
+        builder: (context, bufferedMs, _) {
           final hasDuration = durationMs > 0;
-          final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
-          final sliderVal = hasDuration
-              ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+          final bufferedProgress = hasDuration
+              ? scrubRatioForPosition(
+                  positionMs: bufferedMs,
+                  durationMs: durationMs,
+                )
               : 0.0;
-          final displayPosMs = hasDuration
-              ? sliderVal.round()
-              : (posMs < 0 ? 0 : posMs);
-          final progress = scrubRatioForPosition(
-            positionMs: sliderVal.round(),
-            durationMs: durationMs,
-          );
-          final remainingText = hasDuration
-              ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
-              : '0:00';
+          return ValueListenableBuilder<int>(
+            valueListenable: positionNotifier,
+            builder: (context, posMs, _) {
+              final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
+              final sliderVal = hasDuration
+                  ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+                  : 0.0;
+              final displayPosMs = hasDuration
+                  ? sliderVal.round()
+                  : (posMs < 0 ? 0 : posMs);
+              final progress = scrubRatioForPosition(
+                positionMs: sliderVal.round(),
+                durationMs: durationMs,
+              );
+              final remainingText = hasDuration
+                  ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
+                  : '0:00';
 
-          return PlayerCapsuleScrubBar(
-            key: const Key('player_capsule_scrub_bar'),
-            progress: progress,
-            isScrubbing: _draggingSliderMs != null,
-            enabled: hasDuration && pointerEnabled,
-            elapsedText: _formatTimeMs(displayPosMs),
-            remainingText: remainingText,
-            timeLabelsOpacity: timeLabelsOpacity,
-            timeLabelsHeightFactor: timeLabelsHeightFactor,
-            barRadius: barRadius,
-            trackThickness: trackThickness,
-            onScrubStart: (ratio) {
-              if (!hasDuration) return;
-              _isDraggingScrub = true;
-              setState(
-                () => _draggingSliderMs = scrubSeekMsForRatio(
-                  ratio,
-                  durationMs,
-                ).toDouble(),
+              return PlayerCapsuleScrubBar(
+                key: const Key('player_capsule_scrub_bar'),
+                progress: progress,
+                bufferedProgress: bufferedProgress,
+                isScrubbing: _draggingSliderMs != null,
+                enabled: hasDuration && pointerEnabled,
+                elapsedText: _formatTimeMs(displayPosMs),
+                remainingText: remainingText,
+                timeLabelsOpacity: timeLabelsOpacity,
+                timeLabelsHeightFactor: timeLabelsHeightFactor,
+                barRadius: barRadius,
+                trackThickness: trackThickness,
+                onScrubStart: (ratio) {
+                  if (!hasDuration) return;
+                  _isDraggingScrub = true;
+                  setState(
+                    () => _draggingSliderMs = scrubSeekMsForRatio(
+                      ratio,
+                      durationMs,
+                    ).toDouble(),
+                  );
+                },
+                onScrubUpdate: (ratio) {
+                  if (!hasDuration) return;
+                  setState(
+                    () => _draggingSliderMs = scrubSeekMsForRatio(
+                      ratio,
+                      durationMs,
+                    ).toDouble(),
+                  );
+                },
+                onScrubEnd: (ratio) {
+                  if (!hasDuration) return;
+                  final targetMs =
+                      _draggingSliderMs?.round() ??
+                      scrubSeekMsForRatio(ratio, durationMs);
+                  _isDraggingScrub = false;
+                  setState(() => _draggingSliderMs = null);
+                  unawaited(controller.seekToMs(targetMs));
+                },
+                onScrubCancel: () {
+                  if (_isDraggingScrub) return;
+                  if (_draggingSliderMs != null) {
+                    setState(() => _draggingSliderMs = null);
+                  }
+                },
               );
-            },
-            onScrubUpdate: (ratio) {
-              if (!hasDuration) return;
-              setState(
-                () => _draggingSliderMs = scrubSeekMsForRatio(
-                  ratio,
-                  durationMs,
-                ).toDouble(),
-              );
-            },
-            onScrubEnd: (ratio) {
-              if (!hasDuration) return;
-              final targetMs =
-                  _draggingSliderMs?.round() ??
-                  scrubSeekMsForRatio(ratio, durationMs);
-              _isDraggingScrub = false;
-              setState(() => _draggingSliderMs = null);
-              unawaited(controller.seekToMs(targetMs));
-            },
-            onScrubCancel: () {
-              if (_isDraggingScrub) return;
-              if (_draggingSliderMs != null) {
-                setState(() => _draggingSliderMs = null);
-              }
             },
           );
         },
@@ -6153,6 +6166,7 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
   const PlayerCapsuleScrubBar({
     super.key,
     required this.progress,
+    this.bufferedProgress = 0.0,
     required this.isScrubbing,
     required this.enabled,
     required this.elapsedText,
@@ -6168,6 +6182,7 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
   });
 
   final double progress;
+  final double bufferedProgress;
   final bool isScrubbing;
   final bool enabled;
   final String elapsedText;
@@ -6192,6 +6207,10 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
       color: Colors.white.withValues(alpha: isScrubbing ? 0.92 : 0.70),
     );
     final resolvedRadius = BorderRadius.circular(barRadius);
+    final clampedProgress = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+    final clampedBuffered = bufferedProgress.isFinite
+        ? bufferedProgress.clamp(0.0, 1.0)
+        : 0.0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -6250,20 +6269,43 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
                         alpha: isScrubbing ? 0.28 : 0.20,
                       ),
                       // シークバーは時間方向として固定する（RTL でも左が先頭）。
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: progress.clamp(0.0, 1.0),
-                          heightFactor: 1.0,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(
-                                alpha: isScrubbing ? 1.0 : 0.88,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (clampedBuffered > 0)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                key: const Key('player_scrub_buffered_bar'),
+                                widthFactor: clampedBuffered,
+                                heightFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(
+                                      alpha: isScrubbing ? 0.32 : 0.28,
+                                    ),
+                                    borderRadius: resolvedRadius,
+                                  ),
+                                ),
                               ),
-                              borderRadius: resolvedRadius,
+                            ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              key: const Key('player_scrub_progress_bar'),
+                              widthFactor: clampedProgress,
+                              heightFactor: 1.0,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(
+                                    alpha: isScrubbing ? 1.0 : 0.88,
+                                  ),
+                                  borderRadius: resolvedRadius,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),

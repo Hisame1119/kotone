@@ -309,11 +309,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         const <YtmTrack>[];
     final pinnedKeys = {for (final p in pinnedTracks) quickAccessTrackKey(p)};
 
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
 
@@ -1340,7 +1340,7 @@ class LibraryHistoryScreen extends ConsumerWidget {
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: ref.watch(miniPlayerVisibleProvider),
+          miniPlayerCount: ref.watch(miniPlayerCountProvider),
         ) +
         MediaQuery.paddingOf(context).bottom;
 

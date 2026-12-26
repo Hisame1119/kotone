@@ -18,6 +18,65 @@ import 'video_position_clock.dart';
 /// quality, so they are not chosen.
 const int kReducedVideoMaxHeight = 360;
 
+/// Maximum gap (ms) between adjacent video buffered ranges that are treated as
+/// one contiguous buffered span, and boundary tolerance when matching
+/// [positionMs] against a merged range.
+const int kVideoBufferedRangeToleranceMs = 500;
+
+/// Resolves the buffered playback position (ms) from [buffered] ranges.
+///
+/// Merges overlapping or near-contiguous ranges (gap <=
+/// [kVideoBufferedRangeToleranceMs]) and returns the end of the merged span
+/// covering [positionMs] (with [kVideoBufferedRangeToleranceMs] boundary
+/// tolerance), clamped to [durationMs] when known. Returns 0 when [isLive] is
+/// true, [buffered] has no valid ranges, or [positionMs] falls outside every
+/// buffered span (e.g., right after seeking to an unbuffered region).
+int resolveVideoBufferedPositionMs(
+  List<DurationRange> buffered, {
+  required int positionMs,
+  int durationMs = 0,
+  bool isLive = false,
+}) {
+  if (isLive || buffered.isEmpty) return 0;
+  final ranges = <({int start, int end})>[];
+  for (final range in buffered) {
+    final start = math.max(0, range.start.inMilliseconds);
+    final end = range.end.inMilliseconds;
+    if (end > start) {
+      ranges.add((start: start, end: end));
+    }
+  }
+  if (ranges.isEmpty) return 0;
+  ranges.sort((a, b) => a.start.compareTo(b.start));
+
+  final merged = <({int start, int end})>[];
+  for (final range in ranges) {
+    if (merged.isEmpty) {
+      merged.add(range);
+      continue;
+    }
+    final last = merged.last;
+    if (range.start <= last.end + kVideoBufferedRangeToleranceMs) {
+      if (range.end > last.end) {
+        merged[merged.length - 1] = (start: last.start, end: range.end);
+      }
+    } else {
+      merged.add(range);
+    }
+  }
+
+  final safePos = positionMs < 0 ? 0 : positionMs;
+  for (final span in merged) {
+    if (safePos >= span.start - kVideoBufferedRangeToleranceMs &&
+        safePos <= span.end + kVideoBufferedRangeToleranceMs) {
+      final endMs = span.end;
+      if (durationMs > 0 && endMs > durationMs) return durationMs;
+      return endMs;
+    }
+  }
+  return 0;
+}
+
 /// Resolves the effective maximum vertical resolution for [platform] given the
 /// user's [preferredMaxHeight] and whether [reducedQuality] is active.
 @visibleForTesting
@@ -254,6 +313,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedPositionController = StreamController<int>.broadcast();
   final _completedController = StreamController<void>.broadcast();
   final _surfaceNotifier = ValueNotifier<VideoSurfaceState>(
     const VideoSurfaceState(),
@@ -267,6 +327,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   /// Bumped by play / pause so a late play never overrides a newer pause.
   int _playbackIntent = 0;
   int _positionMs = 0;
+  int _bufferedPositionMs = 0;
   int _durationMs = 0;
   final _clock = VideoPositionClock();
   final _quality = VideoQualityCoordinator();
@@ -288,6 +349,10 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream =>
+      _bufferedPositionController.stream;
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -301,6 +366,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     if (c != null && c.value.isInitialized) return _clock.positionMs;
     return _positionMs;
   }
+
+  @override
+  int get currentBufferedPositionMs => _bufferedPositionMs;
 
   @override
   Future<void> setVideoSource({
@@ -317,6 +385,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     _completedEmitted = false;
     _positionMs = initialPositionMs < 0 ? 0 : initialPositionMs;
     _durationMs = 0;
+    _emitBufferedPosition(0);
     _setSurface(const VideoSurfaceState());
     _emitState(PlayerPlaybackStatus.loading, 0);
 
@@ -380,6 +449,14 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     if (!_positionController.isClosed) {
       _positionController.add(_positionMs);
     }
+    _emitBufferedPosition(
+      resolveVideoBufferedPositionMs(
+        value.buffered,
+        positionMs: _positionMs,
+        durationMs: _durationMs,
+        isLive: isLive,
+      ),
+    );
   }
 
   Future<VideoPlayerController?> _initializeController({
@@ -397,7 +474,12 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
     );
     try {
+      final initStopwatch = Stopwatch()..start();
       await controller.initialize();
+      DeviceLog.write(
+        'video-backend',
+        'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds}',
+      );
       if (_disposed || generation != _loadGeneration) {
         await controller.dispose();
         return null;
@@ -481,6 +563,14 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     if (!_positionController.isClosed) {
       _positionController.add(_clock.positionMs);
     }
+    _emitBufferedPosition(
+      resolveVideoBufferedPositionMs(
+        value.buffered,
+        positionMs: nextPositionMs,
+        durationMs: nextDurationMs,
+        isLive: _isLive,
+      ),
+    );
 
     final isCompleted =
         !_isLive &&
@@ -645,8 +735,23 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     final safe = positionMs < 0 ? 0 : positionMs;
     _completedEmitted = false;
     _positionMs = safe;
+    final seekStopwatch = Stopwatch()..start();
     await c.seekTo(Duration(milliseconds: safe));
-    if (identical(_controller, c)) _updateClock(c.value);
+    DeviceLog.write(
+      'video-backend',
+      'seek target=$safe seekMs=${seekStopwatch.elapsedMilliseconds}',
+    );
+    if (identical(_controller, c)) {
+      _updateClock(c.value);
+      _emitBufferedPosition(
+        resolveVideoBufferedPositionMs(
+          c.value.buffered,
+          positionMs: safe,
+          durationMs: _durationMs,
+          isLive: _isLive,
+        ),
+      );
+    }
     if (!_positionController.isClosed) {
       _positionController.add(safe);
     }
@@ -679,6 +784,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     _completedEmitted = false;
     _positionMs = 0;
     _durationMs = 0;
+    _emitBufferedPosition(0);
     await _disposeActiveController();
     _setSurface(const VideoSurfaceState());
     _emitState(PlayerPlaybackStatus.idle, 0);
@@ -725,6 +831,15 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     }
   }
 
+  void _emitBufferedPosition(int nextMs) {
+    final safe = nextMs < 0 ? 0 : nextMs;
+    if (safe == _bufferedPositionMs) return;
+    _bufferedPositionMs = safe;
+    if (!_bufferedPositionController.isClosed) {
+      _bufferedPositionController.add(safe);
+    }
+  }
+
   void _emitState(
     PlayerPlaybackStatus status,
     int durationMs, {
@@ -753,6 +868,7 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     _surfaceNotifier.dispose();
     await _stateController.close();
     await _positionController.close();
+    await _bufferedPositionController.close();
     await _completedController.close();
   }
 }

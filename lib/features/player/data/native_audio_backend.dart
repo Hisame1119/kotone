@@ -22,21 +22,47 @@ const bool iosLocalPreciseTimingEnabled = bool.fromEnvironment(
   defaultValue: true,
 );
 
-/// [DarwinAssetOptions.preferPreciseDurationAndTiming] の値を決める。
+/// Build-time A/B switch for iOS HTTP progressive `preferPreciseDurationAndTiming` (#229).
 ///
-/// 検証用切り替えが効くのは iOS のローカルファイル再生だけ。HTTP
-/// ストリーミングと Android（を含む iOS 以外）の経路は、切り替えの値に
-/// かかわらず現行どおり有効のままにする。
+/// Defaults to `true` to keep #221 mid-track silence detection (`audibleEndMs`)
+/// active in production until real-device A/B confirms startup speedup without
+/// seek precision or silent-playback regressions.
+const bool iosHttpPreciseTimingEnabled = bool.fromEnvironment(
+  'KOTONE_IOS_HTTP_PRECISE_TIMING',
+  defaultValue: true,
+);
+
+/// [DarwinAssetOptions.preferPreciseDurationAndTiming] の値を決める。
 @visibleForTesting
 bool resolvePreciseTiming({
   required bool isLocalFile,
   required TargetPlatform platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
-  if (isLocalFile && platform == TargetPlatform.iOS) {
-    return iosLocalPreciseTiming;
+  if (platform == TargetPlatform.iOS) {
+    return isLocalFile ? iosLocalPreciseTiming : iosHttpPreciseTiming;
   }
   return true;
+}
+
+/// Native player load/buffer configuration for faster streaming startup and
+/// seek resume without compromising steady-state stall recovery (#229).
+@visibleForTesting
+AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
+  return const AudioLoadConfiguration(
+    androidLoadControl: AndroidLoadControl(
+      minBufferDuration: Duration(seconds: 15),
+      maxBufferDuration: Duration(seconds: 50),
+      bufferForPlaybackDuration: Duration(milliseconds: 500),
+      bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1500),
+      prioritizeTimeOverSizeThresholds: true,
+    ),
+    darwinLoadControl: DarwinLoadControl(
+      automaticallyWaitsToMinimizeStalling: true,
+      preferredForwardBufferDuration: Duration(seconds: 8),
+    ),
+  );
 }
 
 bool _isManifestUri(Uri uri) {
@@ -58,6 +84,7 @@ String describeNativeAudioSourceForLog(
   String url, {
   TargetPlatform? platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
   final uri = Uri.parse(url);
   final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
@@ -68,18 +95,30 @@ String describeNativeAudioSourceForLog(
     isLocalFile: isLocalFile,
     platform: platform ?? defaultTargetPlatform,
     iosLocalPreciseTiming: iosLocalPreciseTiming,
+    iosHttpPreciseTiming: iosHttpPreciseTiming,
   );
   return 'kind=${isLocalFile ? 'local' : 'http'} precise=$precise';
 }
 
 /// Whether the engine's reported length of [url] tells how much of the stream
-/// was loaded (see [audibleEndMs]): progressive HTTP on iOS only.
+/// was loaded (see [audibleEndMs]): progressive HTTP on iOS only, and only
+/// while HTTP precise timing is enabled.
 @visibleForTesting
-bool reportsLoadedFragments(String url, {TargetPlatform? platform}) {
+bool reportsLoadedFragments(
+  String url, {
+  TargetPlatform? platform,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
+}) {
+  final effectivePlatform = platform ?? defaultTargetPlatform;
   final uri = Uri.parse(url);
-  return (platform ?? defaultTargetPlatform) == TargetPlatform.iOS &&
+  return effectivePlatform == TargetPlatform.iOS &&
       (uri.scheme == 'http' || uri.scheme == 'https') &&
-      !_isManifestUri(uri);
+      !_isManifestUri(uri) &&
+      resolvePreciseTiming(
+        isLocalFile: false,
+        platform: effectivePlatform,
+        iosHttpPreciseTiming: iosHttpPreciseTiming,
+      );
 }
 
 /// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
@@ -99,6 +138,7 @@ UriAudioSource buildNativeAudioSource(
   Map<String, String> headers = const {},
   TargetPlatform? platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
   final uri = Uri.parse(url);
   final effectiveHeaders = headers.isEmpty ? null : headers;
@@ -114,6 +154,7 @@ UriAudioSource buildNativeAudioSource(
             isLocalFile: isLocalFile,
             platform: platform ?? defaultTargetPlatform,
             iosLocalPreciseTiming: iosLocalPreciseTiming,
+            iosHttpPreciseTiming: iosHttpPreciseTiming,
           ),
         ),
       ),
@@ -156,6 +197,81 @@ Future<String> loadNativeAudioSourceWithFallback({
   }
 }
 
+/// Tracks buffered position for [NativeAudioBackend] while suppressing stale
+/// emissions from a previous track during source loads and clamping live/negative
+/// values to 0.
+@visibleForTesting
+class AudioBufferedPositionTracker {
+  final _controller = StreamController<int>.broadcast();
+  StreamSubscription<Duration>? _sub;
+  bool _isLive = false;
+  bool _ready = false;
+  int _bufferedPositionMs = 0;
+  bool _disposed = false;
+
+  Stream<int> get stream => _controller.stream;
+
+  /// Returns 0 while loading or playing a live stream so callers never observe
+  /// a previous track's buffered position.
+  int get currentMs => (!_ready || _isLive) ? 0 : _bufferedPositionMs;
+
+  /// Subscribes to [bufferedPositionStream], cancelling any prior subscription.
+  void bind(Stream<Duration> bufferedPositionStream) {
+    _sub?.cancel();
+    if (_disposed) return;
+    _sub = bufferedPositionStream.listen((pos) {
+      if (_disposed || !_ready) return;
+      _emit(_sanitize(pos));
+    });
+  }
+
+  /// Marks a new source load as in-flight, resetting buffered progress to 0.
+  void beginLoad({required bool isLive}) {
+    if (_disposed) return;
+    _ready = false;
+    _isLive = isLive;
+    _emit(0);
+  }
+
+  /// Marks the current source load as complete and syncs [initialBuffered].
+  void markLoaded(Duration initialBuffered) {
+    if (_disposed) return;
+    _ready = true;
+    _emit(_sanitize(initialBuffered));
+  }
+
+  /// Resets state on playback stop.
+  void reset() {
+    if (_disposed) return;
+    _ready = false;
+    _isLive = false;
+    _emit(0);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _ready = false;
+    await _sub?.cancel();
+    _sub = null;
+    await _controller.close();
+  }
+
+  int _sanitize(Duration pos) {
+    if (_isLive) return 0;
+    final ms = pos.inMilliseconds;
+    return ms < 0 ? 0 : ms;
+  }
+
+  void _emit(int nextMs) {
+    if (nextMs == _bufferedPositionMs) return;
+    _bufferedPositionMs = nextMs;
+    if (!_controller.isClosed) {
+      _controller.add(nextMs);
+    }
+  }
+}
+
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
 /// `just_audio` (`AVPlayer` / `ExoPlayer`)、`audio_service`（ロック画面・コントロールセンター）、
@@ -167,6 +283,7 @@ class NativeAudioBackend implements AudioBackend {
 
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedTracker = AudioBufferedPositionTracker();
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
@@ -291,6 +408,8 @@ class NativeAudioBackend implements AudioBackend {
         _positionController.add(_positionMs);
       }
     });
+
+    _bufferedTracker.bind(handler.player.bufferedPositionStream);
 
     _durationSub = handler.player.durationStream.listen((dur) {
       if (_disposed || dur == null) return;
@@ -419,6 +538,9 @@ class NativeAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => _bufferedTracker.stream;
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -487,6 +609,9 @@ class NativeAudioBackend implements AudioBackend {
       _handler?.player.position.inMilliseconds ?? _positionMs;
 
   @override
+  int get currentBufferedPositionMs => _bufferedTracker.currentMs;
+
+  @override
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -515,6 +640,7 @@ class NativeAudioBackend implements AudioBackend {
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
     _resetRawDuration();
+    _bufferedTracker.beginLoad(isLive: isLive);
     _positionMs = initialPositionMs;
     if (!_stateController.isClosed) {
       _stateController.add(
@@ -529,6 +655,7 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed || generation != _loadGeneration) return;
 
     try {
+      final loadStopwatch = Stopwatch()..start();
       final loadedUrl = await loadNativeAudioSourceWithFallback(
         url: url,
         fallbackUrl: hasFallback ? fallbackUrl : null,
@@ -549,6 +676,7 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -560,6 +688,7 @@ class NativeAudioBackend implements AudioBackend {
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
             '${describeNativeAudioSourceForLog(loadedUrl)} '
+            'loadMs=${loadStopwatch.elapsedMilliseconds} '
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
@@ -603,6 +732,7 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed || generation != _loadGeneration) return;
     final resumeMs = _positionMs;
     _resetRawDuration();
+    _bufferedTracker.beginLoad(isLive: false);
     try {
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -612,6 +742,7 @@ class NativeAudioBackend implements AudioBackend {
           ),
         );
       }
+      final loadStopwatch = Stopwatch()..start();
       await handler.loadTrack(
         url: fallbackUrl,
         track: track,
@@ -623,6 +754,7 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -634,6 +766,7 @@ class NativeAudioBackend implements AudioBackend {
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
             '${describeNativeAudioSourceForLog(fallbackUrl)} '
+            'loadMs=${loadStopwatch.elapsedMilliseconds} '
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
@@ -735,6 +868,7 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
     _resetRawDuration();
+    _bufferedTracker.reset();
     final handler = _handler;
     if (handler != null) {
       await handler.stop();
@@ -761,6 +895,7 @@ class NativeAudioBackend implements AudioBackend {
     await _playRequestedSub?.cancel();
     await _seekRequestedSub?.cancel();
     await _audioDuckingSub?.cancel();
+    await _bufferedTracker.dispose();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();
@@ -803,7 +938,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   // Darwin (iOS 16+) passes User-Agent natively via AVURLAssetHTTPUserAgentKey,
   // avoiding just_audio's loopback proxy bug where gzipped .m3u8 responses keep
   // `Content-Encoding: gzip` after HttpClient decompression and trigger -1015.
-  final AudioPlayer player = AudioPlayer(useProxyForRequestHeaders: false);
+  final AudioPlayer player = AudioPlayer(
+    useProxyForRequestHeaders: false,
+    audioLoadConfiguration: buildNativeAudioLoadConfiguration(),
+  );
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
@@ -1106,6 +1244,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// Seek from inside the app. Never forwarded to the external (video) owner.
   Future<void> seekFromBackend(Duration position) async {
+    final stopwatch = Stopwatch()..start();
     await player.seek(position);
     // 実機 A/B で 50% / 90% シークの着地点誤差を記録できるよう、
     // 着地後の位置を目標との差と合わせて 1 行残す。
@@ -1113,7 +1252,8 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     DeviceLog.write(
       'audio',
       'seek landed target=${position.inMilliseconds} '
-          'position=$landedMs diff=${landedMs - position.inMilliseconds}',
+          'position=$landedMs diff=${landedMs - position.inMilliseconds} '
+          'elapsedMs=${stopwatch.elapsedMilliseconds}',
     );
   }
 

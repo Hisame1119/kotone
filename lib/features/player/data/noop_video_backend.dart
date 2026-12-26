@@ -26,6 +26,9 @@ class NoopVideoBackend implements VideoPlaybackBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => const Stream.empty();
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -33,6 +36,9 @@ class NoopVideoBackend implements VideoPlaybackBackend {
 
   @override
   int get currentPositionMs => 0;
+
+  @override
+  int get currentBufferedPositionMs => 0;
 
   @override
   Future<void> setVideoSource({

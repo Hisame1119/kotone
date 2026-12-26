@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -547,6 +548,28 @@ void main() {
         greaterThanOrEqualTo(kMinTapTarget),
       );
 
+      // Icon-only segments inside a compact pill: no text labels, total
+      // width well under the previous 220pt, semantics labels retained.
+      expect(find.byIcon(Icons.headphones_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.smart_display_rounded), findsOneWidget);
+      expect(find.text('Song'), findsNothing);
+      expect(find.text('Video'), findsNothing);
+      final toggleSize = tester.getSize(
+        find.byKey(const Key('player_media_mode_toggle')),
+      );
+      expect(toggleSize.width, lessThanOrEqualTo(100));
+      expect(toggleSize.height, greaterThanOrEqualTo(kMinTapTarget));
+
+      final semanticsHandle = tester.ensureSemantics();
+      final songSemantics = tester.getSemantics(songBtn);
+      expect(songSemantics.label, 'Song');
+      expect(songSemantics.flagsCollection.isButton, isTrue);
+      expect(songSemantics.flagsCollection.isSelected, Tristate.isTrue);
+      final videoSemantics = tester.getSemantics(videoBtn);
+      expect(videoSemantics.label, 'Video');
+      expect(videoSemantics.flagsCollection.isButton, isTrue);
+      expect(videoSemantics.flagsCollection.isSelected, Tristate.isFalse);
+
       // Tap Video segment -> switches to video mode and displays 16:9 stage.
       await tester.tap(videoBtn);
       await _pumpFrames(tester, count: 16);
@@ -556,9 +579,21 @@ void main() {
       );
       expect(find.byKey(const Key('player_video_stage')), findsOneWidget);
       expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+      expect(
+        tester.getSemantics(videoBtn).flagsCollection.isSelected,
+        Tristate.isTrue,
+      );
+      expect(
+        tester.getSemantics(songBtn).flagsCollection.isSelected,
+        Tristate.isFalse,
+      );
+
+      // The full 44pt segment height is tappable, not just the 30pt
+      // pill: tap 20pt above the song segment center (outside the pill
+      // and track, inside the tap target) to switch back.
+      await tester.tapAt(tester.getCenter(songBtn) + const Offset(0, -20));
 
       // Tap Song segment -> returns to square artwork.
-      await tester.tap(songBtn);
       await _pumpFrames(tester, count: 16);
       expect(
         harness.container.read(playerControllerProvider).activeMediaMode,
@@ -576,6 +611,7 @@ void main() {
         find.byKey(const Key('player_header_drag_handle')),
         findsOneWidget,
       );
+      semanticsHandle.dispose();
       expect(tester.takeException(), isNull);
     },
   );

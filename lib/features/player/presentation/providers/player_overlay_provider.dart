@@ -29,22 +29,29 @@ class PlayerArtworkLayout {
   static const int drawerQueuePage = 1;
   static const int drawerRelatedPage = 2;
 
+  /// Extra vertical space added when two mini-players are stacked (station above song).
+  static double stackedMiniExtraHeight(int miniPlayerCount) =>
+      miniPlayerCount >= 2 ? miniPlayerHeight + floatingMiniGap : 0.0;
+
   static double floatingBottomInset({
     required bool isMainTabRoute,
-    required bool hasTrack,
+    required int miniPlayerCount,
   }) {
+    final hasTrack = miniPlayerCount > 0;
+    final stackedExtra = stackedMiniExtraHeight(miniPlayerCount);
     if (isMainTabRoute && hasTrack) {
       return floatingNavBottomMargin +
           floatingNavHeight +
           floatingMiniGap +
           miniPlayerHeight +
+          stackedExtra +
           16.0;
     }
     if (isMainTabRoute && !hasTrack) {
       return floatingNavBottomMargin + floatingNavHeight + 16.0;
     }
     if (!isMainTabRoute && hasTrack) {
-      return floatingNavBottomMargin + miniPlayerHeight + 16.0;
+      return floatingNavBottomMargin + miniPlayerHeight + stackedExtra + 16.0;
     }
     // プレイリスト・アーティスト画面は曲が無くても折りたたんだタブバー（丸いボタン）を出す
     return floatingNavBottomMargin + floatingNavHeight + 16.0;
@@ -415,7 +422,9 @@ class PlayerOverlayController extends ChangeNotifier {
   /// シートを全展開して歌詞ページを表示する」、false は「シートを閉じて
   /// メインプレイヤーを表示する」要求として解釈する。[openDrawerTab] は
   /// シートのページ番号（0=歌詞、1=キュー、2=おすすめ）。
-  void expand({
+  ///
+  /// Returns true only when expansion starts (false while [suppressExpandBriefly] is active).
+  bool expand({
     Rect? fromArtworkRect,
     double fromRadius = 8.0,
     bool? showLyrics,
@@ -423,7 +432,7 @@ class PlayerOverlayController extends ChangeNotifier {
   }) {
     final suppressUntil = _suppressExpandUntil;
     if (suppressUntil != null && DateTime.now().isBefore(suppressUntil)) {
-      return;
+      return false;
     }
     FocusManager.instance.primaryFocus?.unfocus();
     _flightSourceRect = fromArtworkRect;
@@ -443,11 +452,14 @@ class PlayerOverlayController extends ChangeNotifier {
       _pendingDrawerClose = false;
     }
     notifyListeners();
-    _controller?.animateTo(
+    final c = _controller;
+    if (c == null) return false;
+    c.animateTo(
       1.0,
       duration: const Duration(milliseconds: 340),
       curve: Curves.easeOutCubic,
     );
+    return true;
   }
 
   /// 全画面プレイヤーをミニプレイヤーへ格納する。
@@ -483,9 +495,10 @@ class PlayerOverlayController extends ChangeNotifier {
     c.value = (c.value - (deltaDy * 0.72) / safeHeight).clamp(0.0, 1.0);
   }
 
-  void dragEnd(double velocityDy) {
+  /// Finishes the vertical drag. Returns true when committed to expand to full screen.
+  bool dragEnd(double velocityDy) {
     final c = _controller;
-    if (c == null) return;
+    if (c == null) return false;
     final shouldExpand =
         velocityDy < -300 || (velocityDy <= 250 && progress > 0.35);
     if (shouldExpand) {
@@ -508,6 +521,7 @@ class PlayerOverlayController extends ChangeNotifier {
         curve: Curves.easeOutCubic,
       );
     }
+    return shouldExpand;
   }
 
   @override

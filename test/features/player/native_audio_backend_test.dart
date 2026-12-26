@@ -259,14 +259,116 @@ void main() {
   });
 
   test('only progressive HTTP on iOS reports loaded fragments', () {
-    bool reports(String url, [TargetPlatform platform = TargetPlatform.iOS]) =>
-        reportsLoadedFragments(url, platform: platform);
+    bool reports(
+      String url, {
+      TargetPlatform platform = TargetPlatform.iOS,
+      bool iosHttpPreciseTiming = true,
+    }) => reportsLoadedFragments(
+      url,
+      platform: platform,
+      iosHttpPreciseTiming: iosHttpPreciseTiming,
+    );
     expect(reports('https://example.com/videoplayback?id=x'), isTrue);
+    expect(
+      reports(
+        'https://example.com/videoplayback?id=x',
+        iosHttpPreciseTiming: false,
+      ),
+      isFalse,
+    );
     expect(reports('https://example.com/index.m3u8'), isFalse);
     expect(reports('file:///tmp/a.m4a'), isFalse);
     expect(
-      reports('https://example.com/videoplayback', TargetPlatform.android),
+      reports(
+        'https://example.com/videoplayback',
+        platform: TargetPlatform.android,
+      ),
       isFalse,
     );
+  });
+
+  group('iOS HTTP precise timing A/B switch and native load config (#229)', () {
+    bool? preciseOf(UriAudioSource source) => (source as ProgressiveAudioSource)
+        .options
+        ?.darwinAssetOptions
+        ?.preferPreciseDurationAndTiming;
+
+    test('iosHttpPreciseTimingEnabled defaults to true to protect #221', () {
+      expect(iosHttpPreciseTimingEnabled, isTrue);
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'disabling iosHttpPreciseTiming affects only iOS progressive HTTP',
+      () {
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isFalse,
+        );
+        expect(
+          describeNativeAudioSourceForLog(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+            iosHttpPreciseTiming: false,
+          ),
+          'kind=http precise=false',
+        );
+        // Local files and Android remain unaffected.
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'file:///tmp/demo.m4a',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.android,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('buildNativeAudioLoadConfiguration configures Android and Darwin', () {
+      final config = buildNativeAudioLoadConfiguration();
+      final android = config.androidLoadControl!;
+      expect(android.minBufferDuration, const Duration(seconds: 15));
+      expect(android.maxBufferDuration, const Duration(seconds: 50));
+      expect(
+        android.bufferForPlaybackDuration,
+        const Duration(milliseconds: 500),
+      );
+      expect(
+        android.bufferForPlaybackAfterRebufferDuration,
+        const Duration(milliseconds: 1500),
+      );
+      expect(android.prioritizeTimeOverSizeThresholds, isTrue);
+
+      final darwin = config.darwinLoadControl!;
+      expect(darwin.automaticallyWaitsToMinimizeStalling, isTrue);
+      expect(darwin.preferredForwardBufferDuration, const Duration(seconds: 8));
+    });
   });
 }

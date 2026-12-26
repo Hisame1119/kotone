@@ -55,6 +55,11 @@ class RoutingAudioBackend implements AudioBackend {
   late final Stream<int> positionMsStream = _merge((b) => b.positionMsStream);
 
   @override
+  late final Stream<int> bufferedPositionMsStream = _merge(
+    (b) => b.bufferedPositionMsStream,
+  );
+
+  @override
   late final Stream<void> completedStream = _merge((b) => b.completedStream);
 
   @override
@@ -124,6 +129,9 @@ class RoutingAudioBackend implements AudioBackend {
 
   @override
   int get currentPositionMs => _active.currentPositionMs;
+
+  @override
+  int get currentBufferedPositionMs => _active.currentBufferedPositionMs;
 
   @override
   Future<void> setAudioSource({

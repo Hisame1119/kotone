@@ -11,6 +11,7 @@ import 'audio_interruption_tracker.dart';
 class MockAudioBackend implements AudioBackend {
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedPositionController = StreamController<int>.broadcast();
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
@@ -21,6 +22,7 @@ class MockAudioBackend implements AudioBackend {
 
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _positionMs = 0;
+  int _bufferedPositionMs = 0;
   int _durationMs = 0;
   double _volume = 0.85;
   double _speed = 1.0;
@@ -84,6 +86,10 @@ class MockAudioBackend implements AudioBackend {
 
   @override
   Stream<int> get positionMsStream => _positionController.stream;
+
+  @override
+  Stream<int> get bufferedPositionMsStream =>
+      _bufferedPositionController.stream;
 
   @override
   Stream<void> get completedStream => _completedController.stream;
@@ -162,6 +168,9 @@ class MockAudioBackend implements AudioBackend {
   int get currentPositionMs => _positionMs;
 
   @override
+  int get currentBufferedPositionMs => _bufferedPositionMs;
+
+  @override
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -183,10 +192,12 @@ class MockAudioBackend implements AudioBackend {
     _lastHeaders = headers;
     _lastIsLive = isLive;
     _positionMs = initialPositionMs;
+    _bufferedPositionMs = 0;
     _durationMs = isLive ? 0 : (track.durationSeconds ?? 180) * 1000;
     _status = PlayerPlaybackStatus.paused;
     _emitState();
     _positionController.add(_positionMs);
+    _bufferedPositionController.add(0);
     if (emitCompletedDuringSetAudioSource) {
       emitCompletedDuringSetAudioSource = false;
       _completedController.add(null);
@@ -247,8 +258,10 @@ class MockAudioBackend implements AudioBackend {
     if (_disposed) return;
     _status = PlayerPlaybackStatus.idle;
     _positionMs = 0;
+    _bufferedPositionMs = 0;
     _emitState();
     _positionController.add(0);
+    _bufferedPositionController.add(0);
   }
 
   /// テスト用: 再生エラーをシミュレートする。
@@ -358,6 +371,15 @@ class MockAudioBackend implements AudioBackend {
     _positionController.add(_positionMs);
   }
 
+  /// Simulates a buffered playback position update for tests.
+  void simulateBufferedPosition(int positionMs) {
+    if (_disposed) return;
+    _bufferedPositionMs = positionMs < 0 ? 0 : positionMs;
+    if (!_bufferedPositionController.isClosed) {
+      _bufferedPositionController.add(_bufferedPositionMs);
+    }
+  }
+
   /// テスト用: メタデータ由来の総再生時間を通知する。
   void simulateDuration(int durationMs) {
     if (_disposed) return;
@@ -379,6 +401,7 @@ class MockAudioBackend implements AudioBackend {
     _disposed = true;
     await _stateController.close();
     await _positionController.close();
+    await _bufferedPositionController.close();
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();

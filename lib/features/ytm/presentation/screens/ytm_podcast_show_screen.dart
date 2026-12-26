@@ -352,7 +352,7 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
       margin:
           AppMessageInsets.readMarginOf(context) ??
           appSubRouteMessageMargin(
-            hasTrack: ref.read(miniPlayerVisibleProvider),
+            miniPlayerCount: ref.read(miniPlayerCountProvider),
           ),
     );
     final l10n = context.l10n;
@@ -493,11 +493,11 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
       ref.watch(downloadControllerProvider.select((s) => s.items));
     }
     final l10n = context.l10n;
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
     final header = _page?.header;
@@ -509,7 +509,7 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
     return AppMessageInsets(
       margin:
           AppMessageInsets.maybeMarginOf(context) ??
-          appSubRouteMessageMargin(hasTrack: hasTrack),
+          appSubRouteMessageMargin(miniPlayerCount: miniPlayerCount),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,
