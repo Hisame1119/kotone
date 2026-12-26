@@ -2205,8 +2205,9 @@ void main() {
         expect(videoSurface, findsNothing);
 
         await go(tester, h.router, '/home');
+        // Stacked mini-players (#252): video surface stays on the station bar only.
         expectMiniVideo();
-        expect(find.byKey(const Key('mini_player_active')), findsNothing);
+        expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('station_mini_close_btn')));
         await _pumpFrames(tester, count: 12);

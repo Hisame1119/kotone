@@ -136,7 +136,7 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
       margin:
           AppMessageInsets.readMarginOf(context) ??
           appSubRouteMessageMargin(
-            hasTrack: ref.read(miniPlayerVisibleProvider),
+            miniPlayerCount: ref.read(miniPlayerCountProvider),
           ),
     );
     final message = context.l10n.episodeOpenLinkFailed;
@@ -166,11 +166,11 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     final l10n = context.l10n;
     final surface = context.kotoneTheme;
     final textTheme = Theme.of(context).textTheme;
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
     final episode = _episode;
@@ -181,7 +181,7 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     return AppMessageInsets(
       margin:
           AppMessageInsets.maybeMarginOf(context) ??
-          appSubRouteMessageMargin(hasTrack: hasTrack),
+          appSubRouteMessageMargin(miniPlayerCount: miniPlayerCount),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,
