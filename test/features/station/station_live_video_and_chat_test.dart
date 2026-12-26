@@ -30,6 +30,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_pro
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
+import 'package:ytm_lyrics_ios/features/station/data/live_chat_image_cache.dart';
 import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_live_chat_models.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_models.dart';
@@ -37,6 +38,7 @@ import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_live_chat_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/screens/station_screen.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/widgets/live_chat_image.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_comments_sheet.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_mini_player.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
@@ -2732,4 +2734,543 @@ void main() {
       },
     );
   });
+
+  group(
+    'Issue #237: Live chat custom emojis, stickers, fallback, and layout',
+    () {
+      // Valid 1x1 transparent PNG.
+      final testPngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+
+      tearDown(() {
+        debugLiveChatImageProviderBuilder = null;
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      });
+
+      test('A1-A2: parses custom emoji runs, Unicode emojis, disallowed hosts, and sticker fixtures', () {
+        final response = {
+          'continuationContents': {
+            'liveChatContinuation': {
+              'actions': [
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatTextMessageRenderer': {
+                        'id': 'emoji_1',
+                        'authorName': {'simpleText': 'Viewer'},
+                        'message': {
+                          'runs': [
+                            {'text': '  Hello '},
+                            {
+                              'emoji': {
+                                'emojiId': 'UC123/neko',
+                                'shortcuts': [':neko:'],
+                                'isCustomEmoji': true,
+                                'image': {
+                                  'thumbnails': [
+                                    {
+                                      'url': 'https://yt3.ggpht.com/neko=w24-h24-c-k-nd',
+                                    },
+                                    {
+                                      'url': 'https://yt3.ggpht.com/neko=w48-h48-c-k-nd',
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                            {'text': ' '},
+                            {
+                              'emoji': {
+                                'emojiId': '🎄',
+                                'shortcuts': [':christmas_tree:'],
+                                'image': {
+                                  'thumbnails': [
+                                    {
+                                      'url': 'https://fonts.gstatic.com/s/e/notoemoji/15.1/1f384/72.png',
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                            {'text': ' '},
+                            {
+                              'emoji': {
+                                'emojiId': 'bad_host',
+                                'shortcuts': [':bad:'],
+                                'isCustomEmoji': true,
+                                'image': {
+                                  'thumbnails': [
+                                    {'url': 'https://evilggpht.com/bad.png'},
+                                    {
+                                      'url':
+                                          'http://yt3.ggpht.com/insecure.png',
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                            {'text': '  '},
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+                // Full sticker fixture with protocol-relative URL and colors.
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidStickerRenderer': {
+                        'id': 'sticker_full',
+                        'authorName': {'simpleText': 'StickerFan'},
+                        'purchaseAmountText': {'simpleText': '¥200'},
+                        'moneyChipBackgroundColor': 0xFF00BFA5,
+                        'moneyChipTextColor': 0xFF000000,
+                        'backgroundColor': 0xFF1DE9B6,
+                        'authorNameTextColor': 0xFF004D40,
+                        'sticker': {
+                          'thumbnails': [
+                            {'url': '//lh3.googleusercontent.com/s72.png'},
+                            {'url': '//lh3.googleusercontent.com/s144.png'},
+                          ],
+                          'accessibility': {
+                            'accessibilityData': {'label': 'Cheering bear'},
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                // Sticker missing colors and label, keeping URL and amount.
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidStickerRenderer': {
+                        'id': 'sticker_no_label',
+                        'authorName': {'simpleText': 'QuietFan'},
+                        'purchaseAmountText': {'simpleText': r'$2.00'},
+                        'sticker': {
+                          'thumbnails': [
+                            {
+                              'url':
+                                  'https://lh3.googleusercontent.com/only.png',
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+                // Sticker with disallowed URL, keeping label and amount.
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidStickerRenderer': {
+                        'id': 'sticker_no_url',
+                        'authorName': {'simpleText': 'TextFan'},
+                        'purchaseAmountText': {'simpleText': r'$3.00'},
+                        'sticker': {
+                          'thumbnails': [
+                            {'url': 'https://evil.example/nope.png'},
+                          ],
+                          'accessibility': {
+                            'accessibilityData': {'label': 'Happy cat'},
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                // Empty sticker (no URL, no label, no amount) must be dropped.
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatPaidStickerRenderer': {
+                        'id': 'sticker_empty',
+                        'authorName': {'simpleText': 'EmptyFan'},
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        final page = StationLiveChatParser.parseLiveChatResponse(response);
+        expect(page.messages.length, 4);
+
+        final emojiMsg = page.messages[0];
+        expect(emojiMsg.text, 'Hello :neko: 🎄 :bad:');
+        expect(emojiMsg.runs, const [
+          StationLiveChatRun(text: 'Hello '),
+          StationLiveChatRun(
+            text: ':neko:',
+            imageUrl: 'https://yt3.ggpht.com/neko=w48-h48-c-k-nd',
+          ),
+          StationLiveChatRun(text: ' 🎄 :bad:'),
+        ]);
+
+        final fullSticker = page.messages[1];
+        expect(fullSticker.kind, StationLiveChatMessageKind.sticker);
+        expect(fullSticker.isHighlighted, isTrue);
+        expect(
+          fullSticker.stickerImageUrl,
+          'https://lh3.googleusercontent.com/s144.png',
+        );
+        expect(fullSticker.stickerLabel, 'Cheering bear');
+        expect(fullSticker.text, 'Cheering bear');
+        expect(fullSticker.purchaseAmountText, '¥200');
+        expect(fullSticker.headerBackgroundColorValue, 0xFF00BFA5);
+        expect(fullSticker.headerTextColorValue, 0xFF000000);
+        expect(fullSticker.bodyBackgroundColorValue, 0xFF1DE9B6);
+        expect(fullSticker.bodyTextColorValue, 0xFF004D40);
+
+        final noLabelSticker = page.messages[2];
+        expect(noLabelSticker.kind, StationLiveChatMessageKind.sticker);
+        expect(noLabelSticker.stickerLabel, isNull);
+        expect(noLabelSticker.text, '');
+        expect(noLabelSticker.headerBackgroundColorValue, isNull);
+        expect(
+          noLabelSticker.stickerImageUrl,
+          'https://lh3.googleusercontent.com/only.png',
+        );
+
+        final noUrlSticker = page.messages[3];
+        expect(noUrlSticker.kind, StationLiveChatMessageKind.sticker);
+        expect(noUrlSticker.stickerImageUrl, isNull);
+        expect(noUrlSticker.stickerLabel, 'Happy cat');
+        expect(noUrlSticker.text, 'Happy cat');
+      });
+
+      testWidgets(
+        'A3: inline custom emojis scale with TextScaler, match plain row height, and avoid duplicate Semantics',
+        (tester) async {
+          const okUrl = 'https://yt3.ggpht.com/ok=w48-h48-c-k-nd';
+          const failUrl = 'https://yt3.ggpht.com/fail=w48-h48-c-k-nd';
+          debugLiveChatImageProviderBuilder = (url, _) {
+            if (url == okUrl) {
+              return MemoryImage(testPngBytes);
+            }
+            return _AlwaysFailImageProvider(url);
+          };
+
+          const plainMsg = StationLiveChatMessage(
+            id: 'plain',
+            authorName: 'Bob',
+            text: 'Hi!',
+            runs: [StationLiveChatRun(text: 'Hi!')],
+          );
+          const emojiMsg = StationLiveChatMessage(
+            id: 'emoji',
+            authorName: 'Bob',
+            text: 'Hi :ok:',
+            runs: [
+              StationLiveChatRun(text: 'Hi '),
+              StationLiveChatRun(text: ':ok:', imageUrl: okUrl),
+            ],
+          );
+          const failEmojiMsg = StationLiveChatMessage(
+            id: 'fail_emoji',
+            authorName: 'Bob',
+            text: 'Hi :fail:',
+            runs: [
+              StationLiveChatRun(text: 'Hi '),
+              StationLiveChatRun(text: ':fail:', imageUrl: failUrl),
+            ],
+          );
+
+          Future<void> pumpSheetMessages(
+            List<StationLiveChatMessage> msgs, {
+            required double scale,
+          }) async {
+            _setViewport(tester, const Size(360, 640));
+            await tester.pumpWidget(
+              ProviderScope(
+                key: UniqueKey(),
+                overrides: [
+                  stationLiveChatControllerProvider.overrideWithBuild(
+                    (ref, notifier) => StationLiveChatState(
+                      status: StationLiveChatStatus.ready,
+                      messages: msgs,
+                      isActive: true,
+                    ),
+                  ),
+                ],
+                child: MaterialApp(
+                  theme: buildYtmDarkTheme(),
+                  localizationsDelegates: kAppLocalizationsDelegates,
+                  supportedLocales: AppLocalizations.supportedLocales,
+                  home: MediaQuery(
+                    data: MediaQueryData(
+                      size: const Size(360, 640),
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: StationCommentsSheet(onClose: () {}),
+                  ),
+                ),
+              ),
+            );
+            await _pumpFrames(tester, count: 8);
+          }
+
+          for (final scale in <double>[1.0, 1.3]) {
+            await pumpSheetMessages([plainMsg], scale: scale);
+            final plainHeight = tester
+                .getSize(find.textContaining('Hi!'))
+                .height;
+
+            await pumpSheetMessages([emojiMsg], scale: scale);
+            final emojiRowHeight = tester
+                .getSize(find.textContaining('Bob'))
+                .height;
+            // getRect applies WidgetSpan's _AutoScaleInlineWidget transform,
+            // reflecting the actual scaled visual width on screen.
+            final emojiVisualWidth = tester
+                .getRect(find.byType(LiveChatInlineEmoji))
+                .width;
+            final expectedEmojiPx = 13.5 * scale * 1.15;
+            expect(
+              emojiVisualWidth,
+              closeTo(expectedEmojiPx, 0.5),
+              reason: 'scale=$scale',
+            );
+            expect(
+              emojiRowHeight,
+              closeTo(plainHeight, 1.0),
+              reason:
+                  'inline emoji must not inflate row height at scale=$scale',
+            );
+          }
+
+          // Fallback shortcode text at 1.3x must not be double-scaled.
+          await pumpSheetMessages([plainMsg], scale: 1.3);
+          final plainHeight13 = tester
+              .getSize(find.textContaining('Hi!'))
+              .height;
+          await pumpSheetMessages([failEmojiMsg], scale: 1.3);
+          final failRowHeight13 = tester
+              .getSize(find.textContaining('Bob'))
+              .height;
+          expect(failRowHeight13, closeTo(plainHeight13, 1.0));
+
+          // Semantics: loaded image announces label once; failed image falls back to
+          // unconstrained shortcode Text announced once (no duplication).
+          final semanticsHandle = tester.ensureSemantics();
+          try {
+            await pumpSheetMessages([emojiMsg, failEmojiMsg], scale: 1.0);
+            expect(find.text(':fail:'), findsOneWidget);
+            final failNode = tester.getSemantics(find.text(':fail:'));
+            expect(RegExp(':fail:').allMatches(failNode.label).length, 1);
+            final okImageSemantics = find.byWidgetPredicate(
+              (w) =>
+                  w is Semantics &&
+                  w.properties.label == ':ok:' &&
+                  w.properties.image == true,
+            );
+            expect(okImageSemantics, findsOneWidget);
+            final okNode = tester.getSemantics(okImageSemantics);
+            expect(RegExp(':ok:').allMatches(okNode.label).length, 1);
+            expect(DeviceLog.dump(), isEmpty);
+          } finally {
+            semanticsHandle.dispose();
+          }
+        },
+      );
+
+      testWidgets(
+        'A4, A6, A7: stickers (72pt sheet / 40pt overlay), all fallbacks, and no overflow across 360pt, RTL, 1.3x, landscape',
+        (tester) async {
+          const okStickerUrl =
+              'https://lh3.googleusercontent.com/ok_sticker.png';
+          const failStickerUrl =
+              'https://lh3.googleusercontent.com/fail_sticker.png';
+          const okEmojiUrl = 'https://yt3.ggpht.com/ok=w48-h48-c-k-nd';
+          debugLiveChatImageProviderBuilder = (url, _) {
+            if (url == okStickerUrl || url == okEmojiUrl) {
+              return MemoryImage(testPngBytes);
+            }
+            return _AlwaysFailImageProvider(url);
+          };
+
+          const messages = <StationLiveChatMessage>[
+            StationLiveChatMessage(
+              id: 's_ok',
+              authorName: 'StickerFan',
+              text: 'Cheering bear',
+              kind: StationLiveChatMessageKind.sticker,
+              purchaseAmountText: '¥200',
+              stickerImageUrl: okStickerUrl,
+              stickerLabel: 'Cheering bear',
+              headerBackgroundColorValue: 0xFF00BFA5,
+              headerTextColorValue: 0xFF000000,
+              bodyBackgroundColorValue: 0xFF1DE9B6,
+              bodyTextColorValue: 0xFF004D40,
+            ),
+            StationLiveChatMessage(
+              id: 's_fail_with_label',
+              authorName: 'FailFan',
+              text: 'Fallback sticker label',
+              kind: StationLiveChatMessageKind.sticker,
+              purchaseAmountText: r'$2.00',
+              stickerImageUrl: failStickerUrl,
+              stickerLabel: 'Fallback sticker label',
+            ),
+            StationLiveChatMessage(
+              id: 's_fail_no_label',
+              authorName: 'NoLabelFan',
+              text: '',
+              kind: StationLiveChatMessageKind.sticker,
+              purchaseAmountText: r'$1.00',
+              stickerImageUrl: failStickerUrl,
+            ),
+            StationLiveChatMessage(
+              id: 's_no_url_with_label',
+              authorName: 'LabelOnlyFan',
+              text: 'Label without URL',
+              kind: StationLiveChatMessageKind.sticker,
+              purchaseAmountText: r'$3.00',
+              stickerLabel: 'Label without URL',
+            ),
+            StationLiveChatMessage(
+              id: 's_amount_only',
+              authorName: 'AmountOnlyFan',
+              text: '',
+              kind: StationLiveChatMessageKind.sticker,
+              purchaseAmountText: r'$5.00',
+            ),
+            StationLiveChatMessage(
+              id: 'n_emoji',
+              authorName: 'EmojiViewer',
+              text: 'Nice :ok: song',
+              runs: [
+                StationLiveChatRun(text: 'Nice '),
+                StationLiveChatRun(text: ':ok:', imageUrl: okEmojiUrl),
+                StationLiveChatRun(text: ' song'),
+              ],
+            ),
+          ];
+
+          for (final (size, locale, scale) in <(Size, Locale, double)>[
+            (const Size(360, 640), const Locale('en'), 1.0),
+            (const Size(360, 640), const Locale('ar'), 1.0),
+            (const Size(360, 640), const Locale('en'), 1.3),
+            (const Size(915, 412), const Locale('en'), 1.0),
+          ]) {
+            _setViewport(tester, size);
+            await tester.pumpWidget(
+              ProviderScope(
+                key: UniqueKey(),
+                overrides: [
+                  stationLiveChatControllerProvider.overrideWithBuild(
+                    (ref, notifier) => const StationLiveChatState(
+                      status: StationLiveChatStatus.ready,
+                      messages: messages,
+                      isActive: true,
+                    ),
+                  ),
+                ],
+                child: MaterialApp(
+                  locale: locale,
+                  theme: buildYtmDarkTheme(),
+                  localizationsDelegates: kAppLocalizationsDelegates,
+                  supportedLocales: AppLocalizations.supportedLocales,
+                  home: MediaQuery(
+                    data: MediaQueryData(
+                      size: size,
+                      textScaler: TextScaler.linear(scale),
+                    ),
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: size.height * 0.4,
+                          child: StationLiveChatOverlay(
+                            messages: messages,
+                            maxHeight: size.height * 0.4,
+                            onTap: () {},
+                          ),
+                        ),
+                        Expanded(child: StationCommentsSheet(onClose: () {})),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await _pumpFrames(tester, count: 8);
+            expect(
+              tester.takeException(),
+              isNull,
+              reason: '$size $locale $scale',
+            );
+
+            if (size == const Size(360, 640) &&
+                locale == const Locale('en') &&
+                scale == 1.0) {
+              // Sheet sticker card: 72pt image and fallback texts.
+              expect(
+                find.byKey(const Key('station_live_chat_sticker_card')),
+                findsWidgets,
+              );
+              final sheetStickerImage = find.byKey(
+                const Key('station_live_chat_sticker_image'),
+              );
+              expect(sheetStickerImage, findsWidgets);
+              expect(
+                tester.getSize(sheetStickerImage.first),
+                const Size(72, 72),
+              );
+              expect(find.text('Fallback sticker label'), findsWidgets);
+              expect(find.text('Label without URL'), findsWidgets);
+
+              // Overlay sticker image: 40pt.
+              final overlayStickerImage = find.byKey(
+                const Key('station_live_chat_overlay_sticker_image'),
+              );
+              expect(overlayStickerImage, findsWidgets);
+              expect(
+                tester.getSize(overlayStickerImage.first),
+                const Size(40, 40),
+              );
+            }
+
+            await tester.pumpWidget(const SizedBox.shrink());
+          }
+          expect(DeviceLog.dump(), isEmpty);
+        },
+      );
+    },
+  );
+}
+
+class _AlwaysFailImageProvider extends ImageProvider<_AlwaysFailImageProvider> {
+  const _AlwaysFailImageProvider(this.url);
+
+  final String url;
+
+  @override
+  Future<_AlwaysFailImageProvider> obtainKey(ImageConfiguration configuration) {
+    return Future<_AlwaysFailImageProvider>.value(this);
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    _AlwaysFailImageProvider key,
+    ImageDecoderCallback decode,
+  ) {
+    return OneFrameImageStreamCompleter(
+      Future<ImageInfo>.error(
+        const LiveChatImageException(LiveChatImageErrorKind.network),
+      ),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AlwaysFailImageProvider && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
 }
