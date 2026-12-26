@@ -294,6 +294,10 @@ class YtmInnerTubeClient
   /// 実際の試行上限は総上限の残り時間で切り詰める。
   static const Duration anonymousAttemptTimeout = Duration(seconds: 10);
 
+  /// Upper bound for the optional iOS native HLS manifest fetch once a direct
+  /// progressive stream is already available.
+  static const Duration hlsManifestTimeout = Duration(seconds: 3);
+
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
@@ -349,6 +353,68 @@ class YtmInnerTubeClient
   /// 認証済みセッションの visitorData を認証ヘッダーなしで再生リクエストに
   /// 付けると特定の曲で弾かれるため、閲覧系の [_visitorData] と分離する。
   String? _playerVisitorData;
+
+  /// Shared in-flight warm-up request for [_playerVisitorData].
+  /// Always cleared in `finally` so failed warm-ups are never reused.
+  Future<String?>? _visitorDataWarmUpFuture;
+  CancelToken? _visitorDataWarmUpToken;
+  Timer? _visitorDataWarmUpTimer;
+
+  /// Cancels any background warm-up work owned by this client.
+  void dispose() {
+    _visitorDataWarmUpTimer?.cancel();
+    _visitorDataWarmUpTimer = null;
+    if (_visitorDataWarmUpToken != null &&
+        !_visitorDataWarmUpToken!.isCancelled) {
+      _visitorDataWarmUpToken!.cancel('client disposed');
+    }
+    _visitorDataWarmUpToken = null;
+  }
+
+  /// Pre-fetches anonymous [_playerVisitorData] in the background so the first
+  /// anonymous playback (or Premium fallback) avoids a sequential browse RTT.
+  /// Deduplicates concurrent calls, never throws, and retries on next call if
+  /// a previous attempt returned null.
+  Future<void> warmUpPlayerVisitorData() {
+    final cached = _playerVisitorData;
+    if (cached != null && cached.isNotEmpty) {
+      return Future<void>.value();
+    }
+    final existing = _visitorDataWarmUpFuture;
+    if (existing != null) {
+      return existing.then((_) {});
+    }
+    final future = _fetchWarmUpPlayerVisitorData();
+    _visitorDataWarmUpFuture = future;
+    return future.then((_) {});
+  }
+
+  Future<String?> _fetchWarmUpPlayerVisitorData() async {
+    final token = CancelToken();
+    _visitorDataWarmUpToken = token;
+    final timer = Timer(_anonymousAttemptTimeout, () {
+      if (!token.isCancelled) token.cancel('visitorData warm-up timeout');
+    });
+    _visitorDataWarmUpTimer = timer;
+    try {
+      final vd = await _requestAnonymousVisitorData(token);
+      if (vd != null && vd.isNotEmpty) {
+        _playerVisitorData ??= vd;
+      }
+      return vd;
+    } catch (_) {
+      return null;
+    } finally {
+      timer.cancel();
+      if (identical(_visitorDataWarmUpTimer, timer)) {
+        _visitorDataWarmUpTimer = null;
+      }
+      if (identical(_visitorDataWarmUpToken, token)) {
+        _visitorDataWarmUpToken = null;
+      }
+      _visitorDataWarmUpFuture = null;
+    }
+  }
 
   /// 代替 videoId のセッション内キャッシュ（元の videoId → 代替 videoId）。
   ///
@@ -1410,6 +1476,10 @@ class YtmInnerTubeClient
     if (allowPremium &&
         premiumResolver != null &&
         (_highQualityAudioProvider?.call() ?? false)) {
+      if ((_playerVisitorData == null || _playerVisitorData!.isEmpty) &&
+          _visitorDataWarmUpFuture == null) {
+        unawaited(warmUpPlayerVisitorData());
+      }
       premiumTried = true;
       final premium = await _tryPremium(
         premiumResolver,
@@ -2103,6 +2173,7 @@ class YtmInnerTubeClient
     }
     try {
       // 成功した経路と同じヘッダーで取得する（Web では空のまま）。
+      // 既に直接ストリームがあるため短い上限で打ち切り、遅延時は直接へ落とす。
       final response = await resolution.attempt(
         (childToken) => _dio.get<String>(
           masterUrl,
@@ -2112,6 +2183,7 @@ class YtmInnerTubeClient
           ),
           cancelToken: childToken,
         ),
+        maxDuration: hlsManifestTimeout,
       );
       final body = response.data;
       if (body == null || body.isEmpty) {
@@ -2356,8 +2428,45 @@ class YtmInnerTubeClient
         !resolution.visitorDataNeedsReacquire) {
       return;
     }
+    final needsReacquire = resolution.visitorDataNeedsReacquire;
     resolution.visitorDataFetchAttempted = true;
     resolution.visitorDataNeedsReacquire = false;
+    final warmUp = !needsReacquire ? _visitorDataWarmUpFuture : null;
+    if (warmUp != null) {
+      try {
+        // Join the shared warm-up bounded by this resolution's own cancelToken
+        // and remaining deadline without aborting the warm-up for other callers.
+        final vd = await resolution.attempt((_) => warmUp);
+        if (vd != null && vd.isNotEmpty) {
+          resolution.visitorData = vd;
+          _playerVisitorData ??= vd;
+        }
+      } on _AnonymousAttemptTimeout catch (e) {
+        if (e.deadlineExceeded) {
+          rethrow;
+        }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+      } catch (_) {}
+      return;
+    }
+    try {
+      final vd = await resolution.attempt(_requestAnonymousVisitorData);
+      if (vd != null) {
+        resolution.visitorData = vd;
+        _playerVisitorData ??= vd;
+      }
+    } on _AnonymousAttemptTimeout catch (e) {
+      if (e.deadlineExceeded) {
+        rethrow;
+      }
+      // 1 試行のタイムアウトでは visitorData なしで続行する。
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+    } catch (_) {}
+  }
+
+  Future<String?> _requestAnonymousVisitorData(CancelToken cancelToken) async {
     final url = _buildEndpointUrl(hostAlias: 'www', endpoint: 'browse');
     final payload = <String, dynamic>{
       'context': {
@@ -2382,29 +2491,14 @@ class YtmInnerTubeClient
         'Referer': 'https://www.youtube.com/',
       },
     };
-    try {
-      final response = await resolution.attempt(
-        (childToken) => _dio.post<Map<String, dynamic>>(
-          url,
-          data: payload,
-          options: Options(headers: headers),
-          cancelToken: childToken,
-        ),
-      );
-      final data = response.data;
-      final vd = data == null ? null : _extractVisitorData(data);
-      if (vd != null) {
-        resolution.visitorData = vd;
-        _playerVisitorData ??= vd;
-      }
-    } on _AnonymousAttemptTimeout catch (e) {
-      if (e.deadlineExceeded) {
-        rethrow;
-      }
-      // 1 試行のタイムアウトでは visitorData なしで続行する。
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-    } catch (_) {}
+    final response = await _dio.post<Map<String, dynamic>>(
+      url,
+      data: payload,
+      options: Options(headers: headers),
+      cancelToken: cancelToken,
+    );
+    final data = response.data;
+    return data == null ? null : _extractVisitorData(data);
   }
 
   @override
@@ -3252,7 +3346,10 @@ class _AnonymousResolution {
   /// で切り詰め、上限到達時は子 CancelToken を切って裏処理も止める。
   /// 残り時間が無い場合は試行を開始しない。外側キャンセルは
   /// DioException（cancel）として即座に伝播させる。
-  Future<T> attempt<T>(Future<T> Function(CancelToken childToken) run) async {
+  Future<T> attempt<T>(
+    Future<T> Function(CancelToken childToken) run, {
+    Duration? maxDuration,
+  }) async {
     final outer = _outerCancelToken;
     if (outer != null && outer.isCancelled) {
       throw DioException(
@@ -3264,8 +3361,11 @@ class _AnonymousResolution {
     if (remaining <= Duration.zero) {
       throw const _AnonymousAttemptTimeout(deadlineExceeded: true);
     }
-    final deadlineBound = remaining <= _attemptTimeout;
-    final limit = deadlineBound ? remaining : _attemptTimeout;
+    final effectiveCap = maxDuration != null && maxDuration < _attemptTimeout
+        ? maxDuration
+        : _attemptTimeout;
+    final deadlineBound = remaining <= effectiveCap;
+    final limit = deadlineBound ? remaining : effectiveCap;
     if (limit <= Duration.zero) {
       throw _AnonymousAttemptTimeout(deadlineExceeded: deadlineBound);
     }

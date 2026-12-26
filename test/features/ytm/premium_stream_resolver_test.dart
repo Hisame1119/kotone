@@ -520,5 +520,32 @@ void main() {
       expect(decipherer.prepareCalls, 1);
       expect(adapter.playerPosts, 0);
     });
+
+    test(
+      'populates decipherMs and exits early on pre-cancelled token',
+      () async {
+        final adapter = _Adapter(() => _premiumResponse());
+        final decipherer = _FakeDecipherer();
+        final resolver = _resolver(adapter, decipherer: decipherer);
+
+        final cancelled = CancelToken()..cancel('prefetch cancelled');
+        await expectLater(
+          resolver.resolve('vid_cancelled', cancelToken: cancelled),
+          throwsA(
+            isA<DioException>().having(
+              (e) => e.type,
+              'type',
+              DioExceptionType.cancel,
+            ),
+          ),
+        );
+        expect(adapter.playerPosts, 0);
+        expect(adapter.baseJsGets, 0);
+
+        final info = await resolver.resolve('vid_ok');
+        expect(info, isNotNull);
+        expect(info!.decipherMs, isNotNull);
+      },
+    );
   });
 }

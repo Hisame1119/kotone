@@ -397,7 +397,12 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
     );
     try {
+      final initStopwatch = Stopwatch()..start();
       await controller.initialize();
+      DeviceLog.write(
+        'video-backend',
+        'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds}',
+      );
       if (_disposed || generation != _loadGeneration) {
         await controller.dispose();
         return null;
@@ -645,7 +650,12 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     final safe = positionMs < 0 ? 0 : positionMs;
     _completedEmitted = false;
     _positionMs = safe;
+    final seekStopwatch = Stopwatch()..start();
     await c.seekTo(Duration(milliseconds: safe));
+    DeviceLog.write(
+      'video-backend',
+      'seek target=$safe seekMs=${seekStopwatch.elapsedMilliseconds}',
+    );
     if (identical(_controller, c)) _updateClock(c.value);
     if (!_positionController.isClosed) {
       _positionController.add(safe);

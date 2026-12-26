@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
+import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -484,6 +485,7 @@ Future<_TestHarness> _mountFullPlayer(
       audioBackendProvider.overrideWithValue(audio),
       videoBackendProvider.overrideWithValue(video),
       offlineMediaStoreProvider.overrideWithValue(InMemoryOfflineMediaStore()),
+      onlineCheckerProvider.overrideWithValue(() async => true),
       authControllerProvider.overrideWith(_SignedInAuth.new),
       lyricsRepositoryProvider.overrideWithValue(
         LyricsRepository(
