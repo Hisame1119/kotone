@@ -128,6 +128,21 @@ class MethodChannelDevicePowerService implements DevicePowerService {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android);
 
+  Future<bool> _hasNativeChannel() async {
+    if (!_isMobileNative) return false;
+    try {
+      await _methodChannel.invokeMethod<Object?>('getState');
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return true;
+    } catch (_) {
+      // Uninitialized binding in headless unit tests.
+      return false;
+    }
+  }
+
   @override
   Future<DevicePowerState> currentState() async {
     if (!_isMobileNative) return DevicePowerState.unknown;
@@ -138,13 +153,15 @@ class MethodChannelDevicePowerService implements DevicePowerService {
       return DevicePowerState.unknown;
     } on MissingPluginException {
       return DevicePowerState.unknown;
+    } catch (_) {
+      return DevicePowerState.unknown;
     }
   }
 
   @override
-  Stream<DevicePowerState> get states {
-    if (!_isMobileNative) return const Stream.empty();
-    return _eventChannel
+  Stream<DevicePowerState> get states async* {
+    if (!await _hasNativeChannel()) return;
+    yield* _eventChannel
         .receiveBroadcastStream()
         .map(DevicePowerState.fromMap)
         .handleError((Object _) {});

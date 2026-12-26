@@ -17,10 +17,12 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../cast/data/cast_audio_backend.dart';
 import '../../../cast/domain/cast_models.dart';
 import '../../../cast/presentation/cast_providers.dart';
+import '../../../settings/presentation/providers/audio_quality_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/providers/video_quality_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -47,6 +49,7 @@ import '../../data/video_backend.dart';
 import '../../domain/duration_resolution.dart';
 import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
+import '../../domain/stream_prefetch_manager.dart';
 import '../../domain/stream_retry_policy.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
@@ -122,6 +125,20 @@ typedef _AttemptFailure = ({
   AppMessage message,
   bool engine,
 });
+
+/// Stage-by-stage startup timing snapshot for one playback generation (#229).
+class _StartupTiming {
+  _StartupTiming({required this.generation, required this.requestedAt});
+
+  final int generation;
+  final Duration requestedAt;
+  StreamAcquisitionOrigin? origin;
+  int resolveMs = 0;
+  int? decipherMs;
+  int setSourceMs = 0;
+  bool isHls = false;
+  bool logged = false;
+}
 
 /// A song source found while the video keeps playing. [stream] is null for a
 /// downloaded file.
@@ -691,6 +708,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
   @visibleForTesting
   DateTime Function() clock = DateTime.now;
 
+  late final StreamPrefetchManager _prefetch = StreamPrefetchManager(
+    clock: () => clock(),
+  );
+
+  /// Delay after confirmed audio playback starts before prefetching next track.
+  @visibleForTesting
+  Duration prefetchTriggerDelay = const Duration(seconds: 3);
+
+  /// Debounce delay when queue/repeat/shuffle/autoplay changes while playing.
+  @visibleForTesting
+  Duration prefetchDebounceDelay = const Duration(milliseconds: 500);
+
+  @visibleForTesting
+  StreamPrefetchManager get prefetchManagerForTest => _prefetch;
+
+  Timer? _prefetchTimer;
+  int _prefetchScheduleSeq = 0;
+  bool _prefetchPlaybackConfirmed = false;
+  _StartupTiming? _startupTiming;
+
   @override
   PlayerQueueState build() {
     _api = ref.watch(ytmInnerTubeClientProvider);
@@ -705,7 +742,53 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _hiddenLyricsStore = ref.watch(hiddenLyricsStoreProvider);
 
     _bindBackendListeners();
-    ref.listen(playbackOwnerProvider, (_, _) => _syncRemotePlayRouting());
+    _syncPrefetchScope();
+    ref.listen(playbackOwnerProvider, (_, next) {
+      _syncRemotePlayRouting();
+      if (next == PlaybackOwner.station) {
+        _cancelPrefetch('station');
+      }
+    });
+    ref.listen(playbackTargetProvider, (_, next) {
+      if (next.isCast) {
+        _cancelPrefetch('casting');
+      }
+    });
+    ref.listen(effectiveLowPowerProvider, (_, lowPower) {
+      if (lowPower) {
+        _cancelPrefetch('low-power');
+      } else if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    ref.listen(devicePowerStateProvider.select((s) => s.thermalLevel.isHot), (
+      _,
+      isHot,
+    ) {
+      if (isHot) {
+        _cancelPrefetch('thermal-hot');
+      } else if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    ref.listen(audioQualityProvider, (_, _) {
+      _syncPrefetchScope();
+      if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    unawaited(
+      ref.read(audioQualityProvider.notifier).whenLoaded.then((_) {
+        if (!ref.mounted) return;
+        _syncPrefetchScope();
+      }),
+    );
     ref.listen(playbackSpeedProvider, (_, _) {
       if (ref.mounted && state.isUsingVideoBackend) {
         unawaited(_syncExternalMediaSession(force: true));
@@ -749,14 +832,36 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if ((prev?.isUsingVideoBackend ?? false) != next.isUsingVideoBackend) {
         _syncRemotePlayRouting();
+        if (next.isUsingVideoBackend) {
+          _cancelPrefetch('video-mode');
+        }
       }
-      if (prev == null ||
+      final queueOrModeChanged =
+          prev == null ||
           !identical(prev.queue, next.queue) ||
           prev.currentIndex != next.currentIndex ||
           prev.repeatMode != next.repeatMode ||
           prev.shuffle != next.shuffle ||
-          prev.isLoadingRelated != next.isLoadingRelated) {
+          prev.isLoadingRelated != next.isLoadingRelated;
+      final autoplayChanged =
+          prev != null && !identical(prev.autoplayTracks, next.autoplayTracks);
+      if (queueOrModeChanged) {
         _scheduleAutoplaySync();
+      }
+      if (prev?.status != next.status) {
+        if (next.status == PlayerPlaybackStatus.playing &&
+            !next.isUsingVideoBackend &&
+            _prefetchPlaybackConfirmed) {
+          _scheduleNextTrackPrefetch(delay: prefetchTriggerDelay);
+        } else if (next.status != PlayerPlaybackStatus.playing &&
+            next.status != PlayerPlaybackStatus.loading) {
+          _cancelPrefetch('status-${next.status.name}');
+        }
+      } else if ((queueOrModeChanged || autoplayChanged) &&
+          next.status == PlayerPlaybackStatus.playing &&
+          !next.isUsingVideoBackend &&
+          _prefetchPlaybackConfirmed) {
+        _onPrefetchTargetMayHaveChanged();
       }
     });
     ref.listen(
@@ -767,6 +872,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         if (prev != null && prev.scope != next.scope) {
           // ログアウト・アカウント切り替え: 前の認証の結果は使わない。
           _resetRemoteHistory();
+          _syncPrefetchScope();
         }
         if (next.loading) return;
         if (prev == null || prev.loading || prev.scope != next.scope) {
@@ -932,6 +1038,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     if (isError && !fromVideo && _canReacquireAfterEngineError) {
+      final failedId = _audioTrack?.videoId ?? state.currentTrack?.videoId;
+      if (failedId != null && failedId.isNotEmpty) {
+        _prefetch.invalidate(failedId);
+      }
       // Stay in the loading state; the error is shown only after giving up.
       unawaited(
         _reacquireStream(
@@ -959,6 +1069,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     }
     _trackStablePlayback(backendState.status);
+    if (!fromVideo && backendState.status == PlayerPlaybackStatus.playing) {
+      _logStartupLatencyIfPending();
+    }
     if (backendState.status == PlayerPlaybackStatus.playing || isError) {
       _awaitingInitialPlayback = false;
       _startingAfterHandoffGeneration = -1;
@@ -1069,6 +1182,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     _lastKnownPositionMs = posMs < 0 ? 0 : posMs;
     if (!fromVideo && _recoverFromMissingMedia(posMs)) return;
+    if (!fromVideo &&
+        !_prefetchPlaybackConfirmed &&
+        state.status == PlayerPlaybackStatus.playing) {
+      _prefetchPlaybackConfirmed = true;
+      _scheduleNextTrackPrefetch(delay: prefetchTriggerDelay);
+    }
     // Report watchtime segments in canonical song coordinates.
     final historyPos = _currentHistoryPositionMs(posMs);
     final segmentStart = _historySegmentStartMs;
@@ -1113,6 +1232,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
           'rawMs=$_rawAudioDurationMs '
           'confirmedMs=${_confirmedDuration.durationMs}',
     );
+    final failedId = _audioTrack?.videoId ?? state.currentTrack?.videoId;
+    if (failedId != null && failedId.isNotEmpty) {
+      _prefetch.invalidate(failedId);
+    }
     // The old source keeps running until the new one is loaded: in the
     // background, iOS may suspend the app once its audio stops.
     unawaited(
@@ -1188,6 +1311,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     _mediaSwitchGeneration++;
     _cancelAcquisition();
+    _cancelPrefetch('station');
+    _prefetchPlaybackConfirmed = false;
     _activeCancelToken?.cancel('station');
     _activeCancelToken = null;
     _lyricsCancelToken?.cancel('station');
@@ -1384,6 +1509,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _completionHandledGeneration = -1;
     _awaitingInitialPlayback = false;
     _cancelAcquisition();
+    _cancelPrefetch('cast item');
+    _prefetchPlaybackConfirmed = false;
     _videoRecovery = null;
     _suppressBackendEvents = false;
     _streamRecoveryAttempts = 0;
@@ -1520,6 +1647,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _stopEndWatch();
     _acquisition?.cancel();
     _acquisition = null;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetch.clear();
     _stablePlaybackTimer?.cancel();
     _activeCancelToken?.cancel('disposed');
     _lyricsCancelToken?.cancel('disposed');
@@ -1711,6 +1841,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endHistorySession();
     _stopEndWatch();
     final generation = ++_playbackGeneration;
+    _startupTiming = _StartupTiming(
+      generation: generation,
+      requestedAt: monotonicNow(),
+    );
+    _prefetchPlaybackConfirmed = false;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
+    // Cancel any background prefetch for a different track immediately; a
+    // matching in-flight prefetch is left intact for foreground promotion.
+    if (_prefetch.activePrefetchVideoId != null &&
+        _prefetch.activePrefetchVideoId != track.videoId) {
+      _prefetch.cancelActive('track changed');
+    }
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
     _cancelHandoff();
@@ -1995,6 +2139,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endHistorySession();
     _stopEndWatch();
     final generation = ++_playbackGeneration;
+    _cancelPrefetch('local demo');
+    _prefetchPlaybackConfirmed = false;
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
     _cancelHandoff();
@@ -2346,7 +2492,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
           'offline=$_isPlayingOfflineTrack userSeek=$userSeek',
     );
     final seekStartedAt = _lastUserSeekAt;
+    final seekPerfStart = monotonicNow();
     await _seekActiveBackend(clamped);
+    final seekElapsedMs = max(
+      0,
+      (monotonicNow() - seekPerfStart).inMilliseconds,
+    );
+    DeviceLog.write(
+      'perf',
+      'seek kind=${state.isUsingVideoBackend ? 'video' : 'audio'} '
+          'offline=$_isPlayingOfflineTrack elapsedMs=$seekElapsedMs',
+    );
     if (userSeek && _lastUserSeekAt == seekStartedAt) {
       _lastUserSeekCompletedAt = clock();
     }
@@ -2738,6 +2894,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _videoFailedGeneration = -1;
     _activeVideoStreamInfo = null;
     _cancelAcquisition();
+    _cancelPrefetch('queue cleared');
+    _prefetchPlaybackConfirmed = false;
     _videoRecovery = null;
     _audioTrack = null;
     _activeCancelToken?.cancel('queue cleared');
@@ -3497,12 +3655,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       _awaitingInitialPlayback = autoPlay;
       await _backend.setVolume(state.volume);
+      final setSourceStart = monotonicNow();
       await _backend.setAudioSource(
         url: urlToPlay,
         track: effectiveTrack,
         initialPositionMs: initialPositionMs,
         fallbackUrl: effectiveFallback,
       );
+      final timing = _startupTiming;
+      if (timing != null && timing.generation == generation) {
+        timing
+          ..origin = _isPlayingOfflineTrack
+              ? StreamAcquisitionOrigin.offline
+              : StreamAcquisitionOrigin.override
+          ..resolveMs = 0
+          ..decipherMs = null
+          ..setSourceMs = max(
+            0,
+            (monotonicNow() - setSourceStart).inMilliseconds,
+          )
+          ..isHls = urlToPlay.toLowerCase().contains('.m3u8');
+      }
       if (_needsAudioReloadAfterStation && generation == _playbackGeneration) {
         // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
         _needsAudioReloadAfterStation = false;
@@ -3709,6 +3882,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool recordChecked = false,
   }) async {
     _acquisition = acquisition;
+    _prefetchPlaybackConfirmed = false;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
     _needsStreamReacquire = false;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = acquisition.autoPlay;
@@ -3717,16 +3894,23 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _syncRemotePlayRouting();
     // A stream already handed to the TV is used for the first attempt only.
     var usePrepared = _casting && !acquisition.resuming;
+    var attemptIndex = 0;
     var failure = previousFailure;
     while (true) {
       if (failure == null) {
         failure = await _attemptStream(
           acquisition,
           usePrepared: usePrepared,
+          usePrefetch:
+              attemptIndex == 0 &&
+              !acquisition.resuming &&
+              !acquisition.anonymousOnly &&
+              !_casting,
           knownRecord: knownRecord,
           recordChecked: recordChecked,
         );
         usePrepared = false;
+        attemptIndex++;
         if (failure == null || !_isCurrentAcquisition(acquisition)) return;
       }
       if (failure.engine) acquisition.anonymousOnly = true;
@@ -3777,34 +3961,75 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<_AttemptFailure?> _attemptStream(
     _StreamAcquisition acquisition, {
     required bool usePrepared,
+    required bool usePrefetch,
     required DownloadedTrackRecord? knownRecord,
     required bool recordChecked,
   }) async {
     final track = acquisition.track;
     final generation = acquisition.generation;
+    final allowPremium = !acquisition.anonymousOnly;
+    final resolveStart = monotonicNow();
+    var origin = StreamAcquisitionOrigin.network;
     try {
       var stream = usePrepared
           ? ref.read(castStreamCacheProvider).fresh(track.videoId)
           : null;
       if (stream == null) {
-        final attempt = await Future.any<YtmStreamAttempt?>([
-          _resolvePlaybackStream(acquisition),
-          acquisition.cancelled.then((_) => null),
-        ]);
-        if (attempt == null || !_isCurrentAcquisition(acquisition)) return null;
-        stream = attempt.stream;
-        if (stream == null) {
-          return (
-            kind: attempt.failure!,
-            message: _streamFailureMessage(attempt, acquisition.resuming),
-            engine: false,
-          );
-        }
-        if (_casting) {
-          ref.read(castStreamCacheProvider).put(track.videoId, stream);
+        _syncPrefetchScope();
+        final lookup = _prefetch.takeOrJoin(
+          videoId: track.videoId,
+          allowPremium: allowPremium,
+          foregroundCancelled: acquisition.cancelled,
+          allowReuse: usePrefetch,
+        );
+        if (lookup.isHit) {
+          stream = lookup.cachedStream;
+          origin = StreamAcquisitionOrigin.prefetch;
+        } else if (lookup.isPromoted) {
+          origin = StreamAcquisitionOrigin.coalesced;
+          final attempt = await lookup.promotedAttempt;
+          if (attempt == null || !_isCurrentAcquisition(acquisition)) {
+            return null;
+          }
+          stream = attempt.stream;
+          if (stream == null) {
+            if (attempt.failure == YtmStreamFailure.rateLimited) {
+              _prefetch.recordRateLimited();
+            }
+            return (
+              kind: attempt.failure!,
+              message: _streamFailureMessage(attempt, acquisition.resuming),
+              engine: false,
+            );
+          }
+        } else {
+          final attempt = await Future.any<YtmStreamAttempt?>([
+            _resolvePlaybackStream(acquisition),
+            acquisition.cancelled.then((_) => null),
+          ]);
+          if (attempt == null || !_isCurrentAcquisition(acquisition)) {
+            return null;
+          }
+          stream = attempt.stream;
+          if (stream == null) {
+            if (attempt.failure == YtmStreamFailure.rateLimited) {
+              _prefetch.recordRateLimited();
+            }
+            return (
+              kind: attempt.failure!,
+              message: _streamFailureMessage(attempt, acquisition.resuming),
+              engine: false,
+            );
+          }
+          if (_casting) {
+            ref.read(castStreamCacheProvider).put(track.videoId, stream);
+          } else {
+            _prefetch.put(track.videoId, stream, allowPremium: allowPremium);
+          }
         }
       }
-      _activeStreamInfo = stream;
+      final resolveMs = max(0, (monotonicNow() - resolveStart).inMilliseconds);
+      _activeStreamInfo = stream!;
       final effectiveTrack = await _applyStreamDuration(
         track,
         stream,
@@ -3823,12 +4048,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
       acquisition
         ..engineError = null
         ..loading = true;
+      final setSourceStart = monotonicNow();
       await _backend.setAudioSource(
         url: selected.url,
         track: effectiveTrack,
         headers: stream.headers,
         initialPositionMs: startMs,
         fallbackUrl: selected.fallbackUrl,
+      );
+      final setSourceMs = max(
+        0,
+        (monotonicNow() - setSourceStart).inMilliseconds,
       );
       // Let events of the old source and of the load itself pass while they
       // are still ignored.
@@ -3837,11 +4067,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!_isCurrentAcquisition(acquisition)) return null;
       final loadError = acquisition.engineError;
       if (loadError != null) {
+        _prefetch.invalidate(track.videoId);
         return (
           kind: YtmStreamFailure.transient,
           message: loadError,
           engine: true,
         );
+      }
+      final timing = _startupTiming;
+      if (timing != null && timing.generation == generation) {
+        timing
+          ..origin = origin
+          ..resolveMs = resolveMs
+          ..decipherMs = stream.decipherMs
+          ..setSourceMs = setSourceMs
+          ..isHls = stream.isHls;
       }
       if (acquisition.positionMs != startMs) {
         await _backend.seek(acquisition.positionMs);
@@ -3850,6 +4090,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (e) {
       acquisition.loading = false;
       if (!_isCurrentAcquisition(acquisition)) return null;
+      _prefetch.invalidate(track.videoId);
       return (
         kind: YtmStreamFailure.transient,
         message: e is AppMessageException
@@ -3895,23 +4136,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<YtmStreamAttempt?> _resolvePlaybackStream(
     _StreamAcquisition acquisition,
-  ) async {
+  ) => _resolveTrackStream(
+    acquisition.track,
+    cancelToken: acquisition.token,
+    allowPremium: !acquisition.anonymousOnly,
+  );
+
+  Future<YtmStreamAttempt?> _resolveTrackStream(
+    YtmTrack track, {
+    required CancelToken cancelToken,
+    required bool allowPremium,
+  }) async {
     final api = _api;
-    final track = acquisition.track;
     try {
       if (api is YtmPlaybackStreamApi) {
         return await (api as YtmPlaybackStreamApi).resolvePlaybackStream(
           track.videoId,
-          cancelToken: acquisition.token,
+          cancelToken: cancelToken,
           track: track,
-          allowPremium: !acquisition.anonymousOnly,
+          allowPremium: allowPremium,
         );
       }
       final stream = await api.resolveAudioStream(
         track.videoId,
-        cancelToken: acquisition.token,
+        cancelToken: cancelToken,
         track: track,
-        allowPremium: !acquisition.anonymousOnly,
+        allowPremium: allowPremium,
       );
       return stream == null
           ? const YtmStreamAttempt.failed(YtmStreamFailure.transient)
@@ -3919,6 +4169,183 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (e) {
       return YtmStreamAttempt.fromError(e);
     }
+  }
+
+  void _logStartupLatencyIfPending() {
+    final timing = _startupTiming;
+    if (timing == null ||
+        timing.logged ||
+        timing.generation != _playbackGeneration) {
+      return;
+    }
+    timing.logged = true;
+    final firstAudioMs = max(
+      0,
+      (monotonicNow() - timing.requestedAt).inMilliseconds,
+    );
+    final decipher = timing.decipherMs?.toString() ?? '-';
+    DeviceLog.write(
+      'perf',
+      'startup source=${(timing.origin ?? StreamAcquisitionOrigin.network).name} '
+          'resolveMs=${timing.resolveMs} decipherMs=$decipher '
+          'setSourceMs=${timing.setSourceMs} firstAudioMs=$firstAudioMs '
+          'isHls=${timing.isHls}',
+    );
+  }
+
+  void _syncPrefetchScope() {
+    if (!ref.mounted) return;
+    final authScope = ref.read(authControllerProvider).feedCacheScope;
+    final hq = ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality;
+    _prefetch.setScope('$authScope|hq=$hq');
+  }
+
+  void _cancelPrefetch(String reason) {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
+    _prefetch.cancelActive(reason);
+  }
+
+  bool get _isPrefetchEnvironmentAllowed {
+    if (!ref.mounted ||
+        _casting ||
+        _stationOwnsBackend ||
+        state.isUsingVideoBackend ||
+        state.status != PlayerPlaybackStatus.playing ||
+        !_prefetchPlaybackConfirmed ||
+        state.repeatMode == PlayerRepeatMode.one ||
+        _prefetch.isRateLimited) {
+      return false;
+    }
+    if (ref.read(effectiveLowPowerProvider)) return false;
+    if (ref.read(devicePowerStateProvider).thermalLevel.isHot) return false;
+    return true;
+  }
+
+  YtmTrack? _nextTrackForPrefetch() {
+    if (!_isPrefetchEnvironmentAllowed || state.queue.isEmpty) return null;
+    final currentId = state.currentTrack?.videoId;
+    YtmTrack? candidate;
+    if (state.currentIndex >= state.queue.length - 1 && _autoplayEligible()) {
+      final hideExplicit = ref.read(hideExplicitProvider);
+      for (final track in state.autoplayTracks) {
+        if (track.isPlayable &&
+            !track.isLiveStream &&
+            (!hideExplicit || !track.isExplicit)) {
+          candidate = track;
+          break;
+        }
+      }
+    } else {
+      final nextIndex = _resolveNextIndex(fromCompletion: true);
+      if (nextIndex != null && nextIndex < state.queue.length) {
+        candidate = state.queue[nextIndex];
+      }
+    }
+    if (candidate == null ||
+        !candidate.isPlayable ||
+        candidate.isLiveStream ||
+        candidate.videoId == currentId) {
+      return null;
+    }
+    return candidate;
+  }
+
+  void _onPrefetchTargetMayHaveChanged() {
+    final next = _nextTrackForPrefetch();
+    final activeId = _prefetch.activePrefetchVideoId;
+    if (activeId != null && activeId != next?.videoId) {
+      _prefetch.cancelActive('next track changed');
+    }
+    if (next == null) {
+      _prefetchTimer?.cancel();
+      _prefetchTimer = null;
+      _prefetchScheduleSeq++;
+      return;
+    }
+    _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+  }
+
+  void _scheduleNextTrackPrefetch({required Duration delay}) {
+    if (!_isPrefetchEnvironmentAllowed) return;
+    _prefetchTimer?.cancel();
+    final seq = ++_prefetchScheduleSeq;
+    final generation = _playbackGeneration;
+    if (delay <= Duration.zero) {
+      scheduleMicrotask(() {
+        if (ref.mounted &&
+            seq == _prefetchScheduleSeq &&
+            generation == _playbackGeneration) {
+          unawaited(
+            _executeNextTrackPrefetch(generation: generation, seq: seq),
+          );
+        }
+      });
+      return;
+    }
+    _prefetchTimer = Timer(delay, () {
+      _prefetchTimer = null;
+      if (!ref.mounted ||
+          seq != _prefetchScheduleSeq ||
+          generation != _playbackGeneration) {
+        return;
+      }
+      unawaited(_executeNextTrackPrefetch(generation: generation, seq: seq));
+    });
+  }
+
+  bool _isPrefetchStillEligible(int generation, int seq, String targetId) {
+    if (!ref.mounted ||
+        generation != _playbackGeneration ||
+        seq != _prefetchScheduleSeq) {
+      return false;
+    }
+    final next = _nextTrackForPrefetch();
+    return next != null && next.videoId == targetId;
+  }
+
+  Future<void> _executeNextTrackPrefetch({
+    required int generation,
+    required int seq,
+  }) async {
+    final candidate = _nextTrackForPrefetch();
+    if (candidate == null) return;
+    final targetId = candidate.videoId;
+    _syncPrefetchScope();
+    if (_prefetch.getFresh(targetId, allowPremium: true) != null) {
+      if (_prefetch.activePrefetchVideoId != null &&
+          _prefetch.activePrefetchVideoId != targetId) {
+        _prefetch.cancelActive('target already cached');
+      }
+      return;
+    }
+    bool online;
+    try {
+      online = await ref.read(onlineCheckerProvider)();
+    } catch (_) {
+      online = false;
+    }
+    if (!online || !_isPrefetchStillEligible(generation, seq, targetId)) return;
+
+    String? offlineUrl;
+    try {
+      offlineUrl = await _offlineStore.resolvePlaybackUrl(targetId);
+    } catch (_) {
+      offlineUrl = null;
+    }
+    if (offlineUrl != null && offlineUrl.isNotEmpty) return;
+    if (!_isPrefetchStillEligible(generation, seq, targetId)) return;
+
+    _prefetch.startPrefetch(
+      videoId: targetId,
+      allowPremium: true,
+      resolve: (token) => _resolveTrackStream(
+        candidate,
+        cancelToken: token,
+        allowPremium: true,
+      ),
+    );
   }
 
   AppMessage _streamFailureMessage(YtmStreamAttempt attempt, bool resuming) {

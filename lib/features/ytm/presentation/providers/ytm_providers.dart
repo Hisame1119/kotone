@@ -79,6 +79,7 @@ final ytmInnerTubeClientProvider = Provider<YtmApiClient>((ref) {
       }
     }),
   );
+  ref.onDispose(client.dispose);
   return client;
 });
 
@@ -236,7 +237,12 @@ class YtmHomeShelvesNotifier extends _CachedFeedNotifier<YtmShelf> {
   String get feedKey => 'home';
 
   @override
-  Future<List<YtmShelf>> fetchRemote(YtmApiClient client) => client.fetchHome();
+  Future<List<YtmShelf>> fetchRemote(YtmApiClient client) {
+    if (client is YtmInnerTubeClient) {
+      unawaited(client.warmUpPlayerVisitorData());
+    }
+    return client.fetchHome();
+  }
 
   @override
   void onRemoteFetched(List<YtmShelf> items) {
