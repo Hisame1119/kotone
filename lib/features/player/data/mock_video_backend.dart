@@ -51,6 +51,10 @@ class MockVideoBackend implements VideoPlaybackBackend {
   /// Holds [setVideoSource] until completed (simulates a slow load).
   Completer<void>? loadGate;
 
+  /// Delays applied to successive seeks (simulates slow seeks).
+  final List<Duration> seekDelays = [];
+  int seekCallCount = 0;
+
   @override
   bool handlesAudioFocus = false;
   bool _silentlySuspendedByOs = false;
@@ -186,6 +190,11 @@ class MockVideoBackend implements VideoPlaybackBackend {
 
   @override
   Future<void> seek(int positionMs) async {
+    if (_disposed) return;
+    seekCallCount++;
+    if (seekDelays.isNotEmpty) {
+      await Future<void>.delayed(seekDelays.removeAt(0));
+    }
     if (_disposed) return;
     _positionMs = positionMs < 0 ? 0 : positionMs;
     _positionController.add(_positionMs);

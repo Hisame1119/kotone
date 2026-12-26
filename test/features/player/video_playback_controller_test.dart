@@ -37,6 +37,9 @@ class _FakeVideoYtmClient
   final Map<String, Completer<YtmTrackPairing>> pairingCompleters = {};
   final Map<String, YtmStreamInfo?> videoStreams = {};
   final List<String> resolvedVideoIds = [];
+  final List<String> resolvedAudioIds = [];
+  Duration? audioExpiresIn;
+  Duration? videoExpiresIn;
   final List<String> likedApiCalls = [];
   final List<String> historyStarts = [];
   final List<({double start, double end})> watchTimeReports = [];
@@ -77,6 +80,9 @@ class _FakeVideoYtmClient
       bitrate: 1500000,
       durationSeconds: 200,
       durationMs: 200000,
+      expiresAt: videoExpiresIn == null
+          ? null
+          : DateTime.now().add(videoExpiresIn!),
       isHls: true,
       hasVideo: true,
       videoWidth: 1280,
@@ -97,6 +103,7 @@ class _FakeVideoYtmClient
     YtmTrack? track,
     bool allowPremium = true,
   }) async {
+    resolvedAudioIds.add(videoId);
     return YtmStreamInfo(
       videoId: videoId,
       url: 'https://audio.example/$videoId.m4a',
@@ -104,6 +111,9 @@ class _FakeVideoYtmClient
       bitrate: 128000,
       durationSeconds: 180,
       durationMs: 180000,
+      expiresAt: audioExpiresIn == null
+          ? null
+          : DateTime.now().add(audioExpiresIn!),
     );
   }
 
@@ -866,6 +876,11 @@ void main() {
     Future<void> ms(int value) =>
         Future<void>.delayed(Duration(milliseconds: value));
 
+    int audioResolves() =>
+        api.resolvedAudioIds.where((id) => id == songTrack.videoId).length;
+    int videoResolves() =>
+        api.resolvedVideoIds.where((id) => id == mvTrack.videoId).length;
+
     test(
       'both directions line up while the old stream plays (A4, A5)',
       () async {
@@ -1097,6 +1112,217 @@ void main() {
         expect(read().isUsingVideoBackend, isFalse);
         expect(read().isPlaying, isTrue);
         expect(audioBackend.currentPositionMs, 50000);
+      },
+    );
+
+    test('repeated toggles reuse the resolved streams (#264)', () async {
+      await startVideo();
+      final audioBaseline = audioResolves();
+      expect(videoResolves(), 1);
+
+      for (final mode in [
+        PlayerMediaMode.song,
+        PlayerMediaMode.video,
+        PlayerMediaMode.song,
+        PlayerMediaMode.video,
+      ]) {
+        await ctrl().setMediaMode(mode);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, mode == PlayerMediaMode.video);
+      }
+      expect(audioResolves(), audioBaseline);
+      expect(videoResolves(), 1);
+    });
+
+    test(
+      'streams expiring before the track ends resolve again (#264)',
+      () async {
+        api.audioExpiresIn = const Duration(seconds: 90);
+        api.videoExpiresIn = const Duration(seconds: 90);
+        await startVideo();
+        final audioBaseline = audioResolves();
+        final videoBaseline = videoResolves();
+
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(audioResolves(), audioBaseline + 1);
+
+        await ctrl().setMediaMode(PlayerMediaMode.video);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(videoResolves(), videoBaseline + 1);
+      },
+    );
+
+    test(
+      'a reused video stream that fails resolves once more (#264)',
+      () async {
+        await startVideo();
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await _pumpMicrotasks(20);
+        final videoResolves = api.resolvedVideoIds
+            .where((id) => id == mvTrack.videoId)
+            .length;
+
+        videoBackend.failNextLoad = true;
+        await ctrl().setMediaMode(PlayerMediaMode.video);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(read().isPlaying, isTrue);
+        expect(
+          api.resolvedVideoIds.where((id) => id == mvTrack.videoId).length,
+          videoResolves + 1,
+        );
+      },
+    );
+
+    test('a quality change while video plays resolves again (#264)', () async {
+      await startVideo();
+      await container
+          .read(videoQualityProvider.notifier)
+          .setQuality(VideoQuality.low);
+      await _pumpMicrotasks(10);
+      await ctrl().setMediaMode(PlayerMediaMode.song);
+      await _pumpMicrotasks(20);
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(videoResolves(), 2);
+
+      await ctrl().setMediaMode(PlayerMediaMode.song);
+      await _pumpMicrotasks(20);
+      videoBackend.loadGate = Completer<void>();
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      await _pumpMicrotasks();
+      await container
+          .read(videoQualityProvider.notifier)
+          .setQuality(VideoQuality.standard);
+      videoBackend.loadGate!.complete();
+      videoBackend.loadGate = null;
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isTrue);
+      await ctrl().setMediaMode(PlayerMediaMode.song);
+      await _pumpMicrotasks(20);
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks(20);
+      expect(videoResolves(), 3);
+    });
+
+    test(
+      'a slow seek to video lines up without a long lead wait (#264)',
+      () async {
+        useLead(40);
+        await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+        await _pumpMicrotasks();
+        audioBackend.simulatePosition(15000);
+        runClock();
+        videoBackend.seekDelays.addAll([
+          const Duration(milliseconds: 200),
+          Duration.zero,
+        ]);
+
+        final started = DateTime.now();
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+        while (!read().isUsingVideoBackend &&
+            DateTime.now().difference(started).inMilliseconds < 900) {
+          await ms(10);
+        }
+        final elapsed = DateTime.now().difference(started).inMilliseconds;
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(elapsed, lessThan(650));
+        final drift =
+            videoBackend.currentPositionMs -
+            audioBackend.currentPositionMs -
+            10000;
+        expect(drift.abs(), lessThanOrEqualTo(80));
+      },
+    );
+
+    test(
+      'a slower corrective seek to song does not seek again (#264)',
+      () async {
+        useLead(40);
+        await startVideo();
+        videoBackend.simulatePosition(60000);
+        await _pumpMicrotasks();
+        runClock();
+        final seeks = audioBackend.seekCallCount;
+        audioBackend.seekDelays.addAll([
+          const Duration(milliseconds: 150),
+          const Duration(milliseconds: 300),
+        ]);
+
+        final started = DateTime.now();
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.song));
+        while (read().isUsingVideoBackend &&
+            DateTime.now().difference(started).inMilliseconds < 1200) {
+          await ms(10);
+        }
+        final elapsed = DateTime.now().difference(started).inMilliseconds;
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(elapsed, lessThan(800));
+        expect(audioBackend.seekCallCount, seeks + 2);
+        expect(audioBackend.currentPositionMs, inInclusiveRange(50150, 50750));
+      },
+    );
+
+    test('a pause during the corrective seek stays paused (#264)', () async {
+      useLead(40);
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      audioBackend.simulatePosition(15000);
+      runClock();
+      final seeks = videoBackend.seekCallCount;
+      videoBackend.seekDelays.addAll([
+        const Duration(milliseconds: 200),
+        const Duration(milliseconds: 200),
+      ]);
+
+      unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+      while (videoBackend.seekCallCount < seeks + 2) {
+        await ms(10);
+      }
+      await ctrl().togglePlayPause();
+      await ms(700);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(videoBackend.playCallCount, 0);
+    });
+
+    test(
+      'cancelling during the corrective seek keeps the cache (#264)',
+      () async {
+        useLead(40);
+        await startVideo();
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await _pumpMicrotasks(20);
+        audioBackend.simulatePosition(15000);
+        runClock();
+        final seeks = videoBackend.seekCallCount;
+        final videoPlays = videoBackend.playCallCount;
+        videoBackend.seekDelays.addAll([
+          const Duration(milliseconds: 200),
+          const Duration(milliseconds: 200),
+        ]);
+
+        unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
+        while (videoBackend.seekCallCount < seeks + 2) {
+          await ms(10);
+        }
+        await ctrl().setMediaMode(PlayerMediaMode.song);
+        await ms(600);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(read().isPlaying, isTrue);
+        expect(videoBackend.playCallCount, videoPlays);
+
+        await ctrl().setMediaMode(PlayerMediaMode.video);
+        await _pumpMicrotasks(20);
+        expect(read().isUsingVideoBackend, isTrue);
+        expect(
+          api.resolvedVideoIds.where((id) => id == mvTrack.videoId).length,
+          1,
+        );
       },
     );
 
