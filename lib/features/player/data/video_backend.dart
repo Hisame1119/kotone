@@ -40,11 +40,17 @@ abstract class VideoPlaybackBackend {
 
   Stream<int> get positionMsStream;
 
+  /// Stream of buffered playback positions in milliseconds.
+  Stream<int> get bufferedPositionMsStream;
+
   Stream<void> get completedStream;
 
   ValueListenable<VideoSurfaceState> get surfaceListenable;
 
   int get currentPositionMs;
+
+  /// Latest buffered playback position in milliseconds (0 when unavailable).
+  int get currentBufferedPositionMs;
 
   Future<void> setVideoSource({
     required String url,

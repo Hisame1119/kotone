@@ -149,6 +149,91 @@ final playerPositionNotifierProvider = Provider<PlayerPositionNotifier>((ref) {
   return notifier;
 });
 
+/// Throttling interval policy for buffered-progress updates.
+///
+/// Caps buffered seek-bar updates to 4 Hz in normal mode and 1 Hz when low
+/// power mode is active, avoiding unnecessary rebuilds and thermal load.
+abstract final class BufferedSyncPolicy {
+  static const Duration normalInterval = Duration(milliseconds: 250);
+  static const Duration lowPowerInterval = Duration(milliseconds: 1000);
+
+  static Duration intervalFor({required bool lowPowerMode}) =>
+      lowPowerMode ? lowPowerInterval : normalInterval;
+}
+
+/// Throttled notifier for buffered playback position in milliseconds.
+///
+/// Keeps buffered updates isolated from [PlayerQueueState] so only the full
+/// player seek bar rebuilds. Small forward increments are throttled by
+/// [minInterval] and [minDeltaMs], while resets to 0, completion to
+/// [durationMs], backward drops (e.g. after seeking to an unbuffered span),
+/// and large jumps (>= [jumpThresholdMs]) pass through immediately.
+class PlayerBufferedPositionNotifier extends ValueNotifier<int> {
+  PlayerBufferedPositionNotifier({
+    int Function()? nowMs,
+    this.minInterval = BufferedSyncPolicy.normalInterval,
+  }) : _nowMs = nowMs ?? _monotonicMs,
+       super(0);
+
+  static final Stopwatch _clock = Stopwatch()..start();
+  static int _monotonicMs() => _clock.elapsedMilliseconds;
+
+  /// Minimum buffered position change (ms) required for throttled updates.
+  static const int minDeltaMs = 250;
+
+  /// Forward jump threshold (ms) that bypasses throttling.
+  static const int jumpThresholdMs = 5000;
+
+  final int Function() _nowMs;
+
+  /// Current minimum update interval (adjusted for low-power mode).
+  Duration minInterval;
+
+  int? _lastWriteMs;
+
+  /// Updates buffered position with throttling. Returns `true` if applied.
+  bool update(int bufferedPositionMs, {int durationMs = 0}) {
+    var safe = bufferedPositionMs < 0 ? 0 : bufferedPositionMs;
+    if (durationMs > 0 && safe > durationMs) {
+      safe = durationMs;
+    }
+    if (safe == value) return false;
+
+    final now = _nowMs();
+    final last = _lastWriteMs;
+    final reachedEnd = durationMs > 0 && safe >= durationMs;
+    final dropped = safe < value;
+    final jumped = (safe - value).abs() >= jumpThresholdMs;
+    final bypassThrottle = safe == 0 || reachedEnd || dropped || jumped;
+
+    if (!bypassThrottle) {
+      if ((safe - value).abs() < minDeltaMs) return false;
+      if (last != null && now - last < minInterval.inMilliseconds) {
+        return false;
+      }
+    }
+    _lastWriteMs = now;
+    value = safe;
+    return true;
+  }
+
+  /// Applies [bufferedPositionMs] immediately without throttling (resets /
+  /// track or backend switches).
+  void setImmediate(int bufferedPositionMs) {
+    final safe = bufferedPositionMs < 0 ? 0 : bufferedPositionMs;
+    _lastWriteMs = _nowMs();
+    value = safe;
+  }
+}
+
+/// Dedicated buffered-position notifier watched only by the full-player seek bar.
+final playerBufferedPositionNotifierProvider =
+    Provider<PlayerBufferedPositionNotifier>((ref) {
+      final notifier = PlayerBufferedPositionNotifier();
+      ref.onDispose(notifier.dispose);
+      return notifier;
+    });
+
 /// プレイヤー全体の再生キュー・状態管理プロバイダ。
 final playerControllerProvider =
     NotifierProvider<PlayerController, PlayerQueueState>(PlayerController.new);

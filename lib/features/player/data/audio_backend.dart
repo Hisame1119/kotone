@@ -10,6 +10,9 @@ abstract class AudioBackend {
 
   Stream<int> get positionMsStream;
 
+  /// Stream of buffered playback positions in milliseconds.
+  Stream<int> get bufferedPositionMsStream;
+
   Stream<void> get completedStream;
 
   Stream<void> get skipToNextRequestedStream;
@@ -62,6 +65,9 @@ abstract class AudioBackend {
   void cancelPendingInterruptionResume();
 
   int get currentPositionMs;
+
+  /// Latest buffered playback position in milliseconds (0 when unavailable).
+  int get currentBufferedPositionMs;
 
   /// [isLive] はライブ配信（長さなし・シーク不可）。ロック画面に長さと
   /// シーク操作を出さない。

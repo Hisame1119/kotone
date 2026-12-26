@@ -197,6 +197,81 @@ Future<String> loadNativeAudioSourceWithFallback({
   }
 }
 
+/// Tracks buffered position for [NativeAudioBackend] while suppressing stale
+/// emissions from a previous track during source loads and clamping live/negative
+/// values to 0.
+@visibleForTesting
+class AudioBufferedPositionTracker {
+  final _controller = StreamController<int>.broadcast();
+  StreamSubscription<Duration>? _sub;
+  bool _isLive = false;
+  bool _ready = false;
+  int _bufferedPositionMs = 0;
+  bool _disposed = false;
+
+  Stream<int> get stream => _controller.stream;
+
+  /// Returns 0 while loading or playing a live stream so callers never observe
+  /// a previous track's buffered position.
+  int get currentMs => (!_ready || _isLive) ? 0 : _bufferedPositionMs;
+
+  /// Subscribes to [bufferedPositionStream], cancelling any prior subscription.
+  void bind(Stream<Duration> bufferedPositionStream) {
+    _sub?.cancel();
+    if (_disposed) return;
+    _sub = bufferedPositionStream.listen((pos) {
+      if (_disposed || !_ready) return;
+      _emit(_sanitize(pos));
+    });
+  }
+
+  /// Marks a new source load as in-flight, resetting buffered progress to 0.
+  void beginLoad({required bool isLive}) {
+    if (_disposed) return;
+    _ready = false;
+    _isLive = isLive;
+    _emit(0);
+  }
+
+  /// Marks the current source load as complete and syncs [initialBuffered].
+  void markLoaded(Duration initialBuffered) {
+    if (_disposed) return;
+    _ready = true;
+    _emit(_sanitize(initialBuffered));
+  }
+
+  /// Resets state on playback stop.
+  void reset() {
+    if (_disposed) return;
+    _ready = false;
+    _isLive = false;
+    _emit(0);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _ready = false;
+    await _sub?.cancel();
+    _sub = null;
+    await _controller.close();
+  }
+
+  int _sanitize(Duration pos) {
+    if (_isLive) return 0;
+    final ms = pos.inMilliseconds;
+    return ms < 0 ? 0 : ms;
+  }
+
+  void _emit(int nextMs) {
+    if (nextMs == _bufferedPositionMs) return;
+    _bufferedPositionMs = nextMs;
+    if (!_controller.isClosed) {
+      _controller.add(nextMs);
+    }
+  }
+}
+
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
 /// `just_audio` (`AVPlayer` / `ExoPlayer`)、`audio_service`（ロック画面・コントロールセンター）、
@@ -208,6 +283,7 @@ class NativeAudioBackend implements AudioBackend {
 
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedTracker = AudioBufferedPositionTracker();
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
@@ -332,6 +408,8 @@ class NativeAudioBackend implements AudioBackend {
         _positionController.add(_positionMs);
       }
     });
+
+    _bufferedTracker.bind(handler.player.bufferedPositionStream);
 
     _durationSub = handler.player.durationStream.listen((dur) {
       if (_disposed || dur == null) return;
@@ -460,6 +538,9 @@ class NativeAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => _bufferedTracker.stream;
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -528,6 +609,9 @@ class NativeAudioBackend implements AudioBackend {
       _handler?.player.position.inMilliseconds ?? _positionMs;
 
   @override
+  int get currentBufferedPositionMs => _bufferedTracker.currentMs;
+
+  @override
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -556,6 +640,7 @@ class NativeAudioBackend implements AudioBackend {
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
     _resetRawDuration();
+    _bufferedTracker.beginLoad(isLive: isLive);
     _positionMs = initialPositionMs;
     if (!_stateController.isClosed) {
       _stateController.add(
@@ -591,6 +676,7 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -646,6 +732,7 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed || generation != _loadGeneration) return;
     final resumeMs = _positionMs;
     _resetRawDuration();
+    _bufferedTracker.beginLoad(isLive: false);
     try {
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -667,6 +754,7 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -780,6 +868,7 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
     _resetRawDuration();
+    _bufferedTracker.reset();
     final handler = _handler;
     if (handler != null) {
       await handler.stop();
@@ -806,6 +895,7 @@ class NativeAudioBackend implements AudioBackend {
     await _playRequestedSub?.cancel();
     await _seekRequestedSub?.cancel();
     await _audioDuckingSub?.cancel();
+    await _bufferedTracker.dispose();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();

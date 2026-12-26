@@ -72,6 +72,9 @@ class CastAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => const Stream.empty();
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   // The lock screen does not control the TV.
@@ -114,6 +117,9 @@ class CastAudioBackend implements AudioBackend {
 
   @override
   void cancelPendingInterruptionResume() {}
+
+  @override
+  int get currentBufferedPositionMs => 0;
 
   @override
   int get currentPositionMs {

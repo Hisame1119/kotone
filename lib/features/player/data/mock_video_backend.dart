@@ -15,6 +15,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
 
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedPositionController = StreamController<int>.broadcast();
   final _completedController = StreamController<void>.broadcast();
   final _surfaceNotifier = ValueNotifier<VideoSurfaceState>(
     const VideoSurfaceState(),
@@ -22,6 +23,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
 
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _positionMs = 0;
+  int _bufferedPositionMs = 0;
   int _durationMs = 0;
   double _volume = 0.85;
   double _speed = 1.0;
@@ -72,6 +74,10 @@ class MockVideoBackend implements VideoPlaybackBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream =>
+      _bufferedPositionController.stream;
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -79,6 +85,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
 
   @override
   int get currentPositionMs => _positionMs;
+
+  @override
+  int get currentBufferedPositionMs => _bufferedPositionMs;
 
   @override
   Future<void> setVideoSource({
@@ -115,6 +124,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
     _lastHeaders = headers;
     _lastIsLive = isLive;
     _positionMs = initialPositionMs < 0 ? 0 : initialPositionMs;
+    _bufferedPositionMs = 0;
     _durationMs = isLive ? 0 : defaultDurationMs;
     _status = PlayerPlaybackStatus.paused;
     _surfaceNotifier.value = const VideoSurfaceState(
@@ -123,6 +133,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
     );
     _emitState();
     _positionController.add(_positionMs);
+    _bufferedPositionController.add(0);
   }
 
   @override
@@ -197,10 +208,12 @@ class MockVideoBackend implements VideoPlaybackBackend {
     stopCallCount++;
     _status = PlayerPlaybackStatus.idle;
     _positionMs = 0;
+    _bufferedPositionMs = 0;
     _durationMs = 0;
     _surfaceNotifier.value = const VideoSurfaceState();
     _emitState();
     _positionController.add(0);
+    _bufferedPositionController.add(0);
   }
 
   @override
@@ -217,6 +230,15 @@ class MockVideoBackend implements VideoPlaybackBackend {
     if (_disposed) return;
     _positionMs = positionMs;
     _positionController.add(_positionMs);
+  }
+
+  /// Simulates a buffered playback position update for tests.
+  void simulateBufferedPosition(int positionMs) {
+    if (_disposed) return;
+    _bufferedPositionMs = positionMs < 0 ? 0 : positionMs;
+    if (!_bufferedPositionController.isClosed) {
+      _bufferedPositionController.add(_bufferedPositionMs);
+    }
   }
 
   void simulateDuration(int durationMs) {
@@ -273,6 +295,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
     _surfaceNotifier.dispose();
     await _stateController.close();
     await _positionController.close();
+    await _bufferedPositionController.close();
     await _completedController.close();
   }
 }
