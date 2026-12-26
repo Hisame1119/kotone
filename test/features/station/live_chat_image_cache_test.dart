@@ -328,6 +328,31 @@ void main() {
         );
         expect(total, 700);
         expect(total, lessThanOrEqualTo(750));
+
+        // Deterministic tie-breaker when files share the exact same modified
+        // timestamp: lexicographically smallest hash key is evicted first.
+        final tieDir = Directory.systemTemp.createTempSync('live_chat_tie_');
+        addTearDown(() => tieDir.deleteSync(recursive: true));
+        final sameTime = DateTime.utc(2026, 6, 1, 0, 0, 0);
+        final tieHashes = <String>[h1, h2, h3]..sort();
+        for (final h in tieHashes) {
+          File('${tieDir.path}/$h')
+            ..writeAsBytesSync(png)
+            ..setLastModifiedSync(sameTime);
+        }
+        final tieCache = IoLiveChatImageCache(
+          directoryProvider: () async => tieDir,
+          maxTotalBytes: 750,
+          fetcher: (_, _) async => png,
+        );
+        // Trigger initial scan with a URL matching the highest hash.
+        final keepUrl = [url1, url2, url3].firstWhere(
+          (u) => sha256.convert(utf8.encode(u)).toString() == tieHashes.last,
+        );
+        await tieCache.load(keepUrl);
+        expect(File('${tieDir.path}/${tieHashes[0]}').existsSync(), isFalse);
+        expect(File('${tieDir.path}/${tieHashes[1]}').existsSync(), isTrue);
+        expect(File('${tieDir.path}/${tieHashes[2]}').existsSync(), isTrue);
       },
     );
 
@@ -381,6 +406,18 @@ void main() {
           ),
         );
         expect(maxActive, 6);
+
+        // Sustained second wave after draining queued waiters still reaches
+        // full configured parallelism (6) without slot drift.
+        maxActive = 0;
+        await Future.wait(
+          List.generate(
+            12,
+            (i) => semCache.load('https://yt3.ggpht.com/w2_$i.png'),
+          ),
+        );
+        expect(maxActive, 6);
+        expect(active, 0);
       },
     );
 

@@ -150,7 +150,10 @@ class IoLiveChatImageCache implements LiveChatImageCache {
         }
       }
 
-      discovered.sort((a, b) => a.modifiedMs.compareTo(b.modifiedMs));
+      discovered.sort((a, b) {
+        final cmp = a.modifiedMs.compareTo(b.modifiedMs);
+        return cmp != 0 ? cmp : a.key.compareTo(b.key);
+      });
       _entries.clear();
       _totalBytes = 0;
       for (final item in discovered) {
@@ -307,20 +310,20 @@ class IoLiveChatImageCache implements LiveChatImageCache {
   }
 
   Future<void> _acquireFetchSlot() async {
-    if (_activeFetches < maxConcurrentFetches) {
-      _activeFetches++;
-      return;
+    while (_activeFetches >= maxConcurrentFetches) {
+      final waiter = Completer<void>();
+      _fetchWaiters.addLast(waiter);
+      await waiter.future;
     }
-    final waiter = Completer<void>();
-    _fetchWaiters.addLast(waiter);
-    await waiter.future;
+    _activeFetches++;
   }
 
   void _releaseFetchSlot() {
+    if (_activeFetches > 0) {
+      _activeFetches--;
+    }
     if (_fetchWaiters.isNotEmpty) {
       _fetchWaiters.removeFirst().complete();
-    } else if (_activeFetches > 0) {
-      _activeFetches--;
     }
   }
 
