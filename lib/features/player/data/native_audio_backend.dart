@@ -47,20 +47,25 @@ bool resolvePreciseTiming({
 }
 
 /// Native player load/buffer configuration for faster streaming startup and
-/// seek resume without compromising steady-state stall recovery (#229).
+/// seek resume without compromising steady-state stall recovery (#229), with
+/// a 10-minute forward buffer so a normal-length track buffers to the end
+/// and the buffered bar fills (#263). The cap stays finite so very long
+/// tracks remain bounded in memory and data usage; playback start is still
+/// governed by the 500ms `bufferForPlaybackDuration`, not by the forward
+/// buffer size.
 @visibleForTesting
 AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
   return const AudioLoadConfiguration(
     androidLoadControl: AndroidLoadControl(
-      minBufferDuration: Duration(seconds: 15),
-      maxBufferDuration: Duration(seconds: 50),
+      minBufferDuration: Duration(minutes: 10),
+      maxBufferDuration: Duration(minutes: 10),
       bufferForPlaybackDuration: Duration(milliseconds: 500),
       bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1500),
       prioritizeTimeOverSizeThresholds: true,
     ),
     darwinLoadControl: DarwinLoadControl(
       automaticallyWaitsToMinimizeStalling: true,
-      preferredForwardBufferDuration: Duration(seconds: 8),
+      preferredForwardBufferDuration: Duration(minutes: 10),
     ),
   );
 }
