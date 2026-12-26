@@ -5749,73 +5749,91 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     bool pointerEnabled = true,
   }) {
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
+    final bufferedPositionNotifier = ref.watch(
+      playerBufferedPositionNotifierProvider,
+    );
+    bufferedPositionNotifier.minInterval = BufferedSyncPolicy.intervalFor(
+      lowPowerMode: _effectiveLowPower,
+    );
     final controller = ref.read(playerControllerProvider.notifier);
     final durationMs = playerState.durationMs;
 
     return RepaintBoundary(
       child: ValueListenableBuilder<int>(
-        valueListenable: positionNotifier,
-        builder: (context, posMs, _) {
+        valueListenable: bufferedPositionNotifier,
+        builder: (context, bufferedMs, _) {
           final hasDuration = durationMs > 0;
-          final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
-          final sliderVal = hasDuration
-              ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+          final bufferedProgress = hasDuration
+              ? scrubRatioForPosition(
+                  positionMs: bufferedMs,
+                  durationMs: durationMs,
+                )
               : 0.0;
-          final displayPosMs = hasDuration
-              ? sliderVal.round()
-              : (posMs < 0 ? 0 : posMs);
-          final progress = scrubRatioForPosition(
-            positionMs: sliderVal.round(),
-            durationMs: durationMs,
-          );
-          final remainingText = hasDuration
-              ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
-              : '0:00';
+          return ValueListenableBuilder<int>(
+            valueListenable: positionNotifier,
+            builder: (context, posMs, _) {
+              final maxMs = hasDuration ? durationMs.toDouble() : 1.0;
+              final sliderVal = hasDuration
+                  ? (_draggingSliderMs ?? posMs.toDouble()).clamp(0.0, maxMs)
+                  : 0.0;
+              final displayPosMs = hasDuration
+                  ? sliderVal.round()
+                  : (posMs < 0 ? 0 : posMs);
+              final progress = scrubRatioForPosition(
+                positionMs: sliderVal.round(),
+                durationMs: durationMs,
+              );
+              final remainingText = hasDuration
+                  ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
+                  : '0:00';
 
-          return PlayerCapsuleScrubBar(
-            key: const Key('player_capsule_scrub_bar'),
-            progress: progress,
-            isScrubbing: _draggingSliderMs != null,
-            enabled: hasDuration && pointerEnabled,
-            elapsedText: _formatTimeMs(displayPosMs),
-            remainingText: remainingText,
-            timeLabelsOpacity: timeLabelsOpacity,
-            timeLabelsHeightFactor: timeLabelsHeightFactor,
-            barRadius: barRadius,
-            trackThickness: trackThickness,
-            onScrubStart: (ratio) {
-              if (!hasDuration) return;
-              _isDraggingScrub = true;
-              setState(
-                () => _draggingSliderMs = scrubSeekMsForRatio(
-                  ratio,
-                  durationMs,
-                ).toDouble(),
+              return PlayerCapsuleScrubBar(
+                key: const Key('player_capsule_scrub_bar'),
+                progress: progress,
+                bufferedProgress: bufferedProgress,
+                isScrubbing: _draggingSliderMs != null,
+                enabled: hasDuration && pointerEnabled,
+                elapsedText: _formatTimeMs(displayPosMs),
+                remainingText: remainingText,
+                timeLabelsOpacity: timeLabelsOpacity,
+                timeLabelsHeightFactor: timeLabelsHeightFactor,
+                barRadius: barRadius,
+                trackThickness: trackThickness,
+                onScrubStart: (ratio) {
+                  if (!hasDuration) return;
+                  _isDraggingScrub = true;
+                  setState(
+                    () => _draggingSliderMs = scrubSeekMsForRatio(
+                      ratio,
+                      durationMs,
+                    ).toDouble(),
+                  );
+                },
+                onScrubUpdate: (ratio) {
+                  if (!hasDuration) return;
+                  setState(
+                    () => _draggingSliderMs = scrubSeekMsForRatio(
+                      ratio,
+                      durationMs,
+                    ).toDouble(),
+                  );
+                },
+                onScrubEnd: (ratio) {
+                  if (!hasDuration) return;
+                  final targetMs =
+                      _draggingSliderMs?.round() ??
+                      scrubSeekMsForRatio(ratio, durationMs);
+                  _isDraggingScrub = false;
+                  setState(() => _draggingSliderMs = null);
+                  unawaited(controller.seekToMs(targetMs));
+                },
+                onScrubCancel: () {
+                  if (_isDraggingScrub) return;
+                  if (_draggingSliderMs != null) {
+                    setState(() => _draggingSliderMs = null);
+                  }
+                },
               );
-            },
-            onScrubUpdate: (ratio) {
-              if (!hasDuration) return;
-              setState(
-                () => _draggingSliderMs = scrubSeekMsForRatio(
-                  ratio,
-                  durationMs,
-                ).toDouble(),
-              );
-            },
-            onScrubEnd: (ratio) {
-              if (!hasDuration) return;
-              final targetMs =
-                  _draggingSliderMs?.round() ??
-                  scrubSeekMsForRatio(ratio, durationMs);
-              _isDraggingScrub = false;
-              setState(() => _draggingSliderMs = null);
-              unawaited(controller.seekToMs(targetMs));
-            },
-            onScrubCancel: () {
-              if (_isDraggingScrub) return;
-              if (_draggingSliderMs != null) {
-                setState(() => _draggingSliderMs = null);
-              }
             },
           );
         },
@@ -6153,6 +6171,7 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
   const PlayerCapsuleScrubBar({
     super.key,
     required this.progress,
+    this.bufferedProgress = 0.0,
     required this.isScrubbing,
     required this.enabled,
     required this.elapsedText,
@@ -6168,6 +6187,7 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
   });
 
   final double progress;
+  final double bufferedProgress;
   final bool isScrubbing;
   final bool enabled;
   final String elapsedText;
@@ -6192,6 +6212,10 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
       color: Colors.white.withValues(alpha: isScrubbing ? 0.92 : 0.70),
     );
     final resolvedRadius = BorderRadius.circular(barRadius);
+    final clampedProgress = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+    final clampedBuffered = bufferedProgress.isFinite
+        ? bufferedProgress.clamp(0.0, 1.0)
+        : 0.0;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -6250,20 +6274,43 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
                         alpha: isScrubbing ? 0.28 : 0.20,
                       ),
                       // シークバーは時間方向として固定する（RTL でも左が先頭）。
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: progress.clamp(0.0, 1.0),
-                          heightFactor: 1.0,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(
-                                alpha: isScrubbing ? 1.0 : 0.88,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (clampedBuffered > 0)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: FractionallySizedBox(
+                                key: const Key('player_scrub_buffered_bar'),
+                                widthFactor: clampedBuffered,
+                                heightFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(
+                                      alpha: isScrubbing ? 0.32 : 0.28,
+                                    ),
+                                    borderRadius: resolvedRadius,
+                                  ),
+                                ),
                               ),
-                              borderRadius: resolvedRadius,
+                            ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              key: const Key('player_scrub_progress_bar'),
+                              widthFactor: clampedProgress,
+                              heightFactor: 1.0,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(
+                                    alpha: isScrubbing ? 1.0 : 0.88,
+                                  ),
+                                  borderRadius: resolvedRadius,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),

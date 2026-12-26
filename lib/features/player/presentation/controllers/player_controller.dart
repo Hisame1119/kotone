@@ -188,9 +188,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<int>? _positionSub;
+  StreamSubscription<int>? _bufferedPositionSub;
   StreamSubscription<void>? _completedSub;
   StreamSubscription<AudioBackendState>? _videoStateSub;
   StreamSubscription<int>? _videoPositionSub;
+  StreamSubscription<int>? _videoBufferedPositionSub;
   StreamSubscription<void>? _videoCompletedSub;
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
@@ -522,6 +524,33 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final normalized = positionMs < 0 ? 0 : positionMs;
     _lastKnownPositionMs = normalized;
     ref.read(playerPositionNotifierProvider).setImmediate(normalized);
+  }
+
+  void _setBufferedPositionImmediate(int bufferedMs) {
+    final normalized = bufferedMs < 0 ? 0 : bufferedMs;
+    final durationMs = state.durationMs;
+    final clamped = durationMs > 0 && normalized > durationMs
+        ? durationMs
+        : normalized;
+    ref.read(playerBufferedPositionNotifierProvider).setImmediate(clamped);
+  }
+
+  void _syncBufferedPositionFromActiveBackend() {
+    if (!ref.mounted || _stationOwnsBackend) return;
+    final track = state.currentTrack;
+    final durationMs = state.durationMs;
+    if (track == null || track.isLiveStream || durationMs <= 0) {
+      ref.read(playerBufferedPositionNotifierProvider).setImmediate(0);
+      return;
+    }
+    if (!state.isUsingVideoBackend && _isPlayingOfflineTrack) {
+      ref.read(playerBufferedPositionNotifierProvider).setImmediate(durationMs);
+      return;
+    }
+    final current = state.isUsingVideoBackend
+        ? _videoBackend.currentBufferedPositionMs
+        : _backend.currentBufferedPositionMs;
+    _setBufferedPositionImmediate(current);
   }
 
   /// Last [AudioBackendState.rawDurationMs] of the audio backend.
@@ -904,9 +933,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void _bindBackendListeners() {
     _stateSub?.cancel();
     _positionSub?.cancel();
+    _bufferedPositionSub?.cancel();
     _completedSub?.cancel();
     _videoStateSub?.cancel();
     _videoPositionSub?.cancel();
+    _videoBufferedPositionSub?.cancel();
     _videoCompletedSub?.cancel();
     _skipNextSub?.cancel();
     _skipPrevSub?.cancel();
@@ -927,8 +958,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _positionSub = _backend.positionMsStream.listen(
       (posMs) => _handleBackendPosition(posMs, fromVideo: false),
     );
+    _bufferedPositionSub = _backend.bufferedPositionMsStream.listen(
+      (bufferedMs) =>
+          _handleBackendBufferedPosition(bufferedMs, fromVideo: false),
+    );
     _videoPositionSub = _videoBackend.positionMsStream.listen(
       (posMs) => _handleBackendPosition(posMs, fromVideo: true),
+    );
+    _videoBufferedPositionSub = _videoBackend.bufferedPositionMsStream.listen(
+      (bufferedMs) =>
+          _handleBackendBufferedPosition(bufferedMs, fromVideo: true),
     );
 
     _completedSub = _backend.completedStream.listen(
@@ -1125,6 +1164,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.videoError);
     }
 
+    final prevDurationMs = state.durationMs;
     final nextDurationMs = reconciledDurationMs > 0
         ? reconciledDurationMs
         : state.durationMs;
@@ -1148,6 +1188,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: nextErrorMessage,
         clearErrorMessage: !isError,
       );
+    }
+    if (nextDurationMs > 0 && nextDurationMs != prevDurationMs) {
+      _syncBufferedPositionFromActiveBackend();
     }
 
     if (fromVideo && state.isUsingVideoBackend) {
@@ -1209,6 +1252,33 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (fromVideo && state.isUsingVideoBackend) {
       unawaited(_syncExternalMediaSession(positionMsOverride: posMs));
     }
+  }
+
+  void _handleBackendBufferedPosition(
+    int bufferedMs, {
+    required bool fromVideo,
+  }) {
+    if (!ref.mounted ||
+        _isSuppressingBackendEvents ||
+        _stationOwnsBackend ||
+        fromVideo != state.isUsingVideoBackend) {
+      return;
+    }
+    final track = state.currentTrack;
+    final durationMs = state.durationMs;
+    if (track == null || track.isLiveStream || durationMs <= 0) {
+      ref.read(playerBufferedPositionNotifierProvider).update(0);
+      return;
+    }
+    if (!fromVideo && _isPlayingOfflineTrack) {
+      ref
+          .read(playerBufferedPositionNotifierProvider)
+          .update(durationMs, durationMs: durationMs);
+      return;
+    }
+    ref
+        .read(playerBufferedPositionNotifierProvider)
+        .update(bufferedMs, durationMs: durationMs);
   }
 
   /// Acquires the stream again when playback reaches the part of the timeline
@@ -1355,6 +1425,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _stationResumePositionMs = position;
     _needsAudioReloadAfterStation = hadTrack;
     _suppressBackendEvents = false;
+    _setBufferedPositionImmediate(0);
     if (hadTrack) {
       _setDiscretePositionMs(position);
       state = state.copyWith(
@@ -1517,6 +1588,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _lastUserSeekAt = null;
     _lastUserSeekCompletedAt = null;
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
 
     if (change.repeated) {
       _restartHistoryForReplay();
@@ -1661,9 +1733,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _backend.cancelPendingInterruptionResume();
     await _stateSub?.cancel();
     await _positionSub?.cancel();
+    await _bufferedPositionSub?.cancel();
     await _completedSub?.cancel();
     await _videoStateSub?.cancel();
     await _videoPositionSub?.cancel();
+    await _videoBufferedPositionSub?.cancel();
     await _videoCompletedSub?.cancel();
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
@@ -1930,6 +2004,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ? 0
         : startPositionMs;
     _setDiscretePositionMs(startMs);
+    _setBufferedPositionImmediate(0);
     final wasPlaying = state.isPlaying;
 
     // Recompute promoted autoplay tracks against the latest queue so concurrent
@@ -2163,6 +2238,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(
       _BackgroundVideoResumeBlockReason.trackOrModeChanged,
@@ -2455,6 +2531,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _stationResumePositionMs = clamped;
       _acquisition?.positionMs = clamped;
       _setDiscretePositionMs(clamped);
+      _setBufferedPositionImmediate(0);
       state = state.copyWith(positionMs: clamped);
       return;
     }
@@ -2479,6 +2556,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // No usable source is loaded. The acquisition starts from here instead.
       _acquisition?.positionMs = clamped;
       _unloadedPositionMs = clamped;
+      _setBufferedPositionImmediate(0);
       return;
     }
     // シークを跨いだ区間を 1 区間として報告しないよう、ここで区切る。
@@ -2937,6 +3015,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       resumeCandidateDismissed: true,
     );
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(
       _BackgroundVideoResumeBlockReason.trackOrModeChanged,
@@ -3467,14 +3546,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     final nextLocal = fixAll(state.localRecentTracks);
     final localChanged = !trackListsEqual(nextLocal, state.localRecentTracks);
+    final prevDurationMs = state.durationMs;
+    final nextDurationMs = resolved.hasDuration
+        ? resolved.durationMs
+        : (keepDisplayWhenNone ? state.durationMs : 0);
     state = state.copyWith(
       queue: nextQueue,
       localRecentTracks: nextLocal,
       recentTracks: _mergedRecent(nextLocal),
-      durationMs: resolved.hasDuration
-          ? resolved.durationMs
-          : (keepDisplayWhenNone ? state.durationMs : 0),
+      durationMs: nextDurationMs,
     );
+    if (nextDurationMs > 0 &&
+        nextDurationMs != prevDurationMs &&
+        !_isSuppressingBackendEvents) {
+      _syncBufferedPositionFromActiveBackend();
+    }
     if (localChanged) {
       unawaited(_saveRecentTracks());
     }
@@ -3685,6 +3771,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // pause 等で前曲の完了が再発行されても次曲の終了と誤認しない。
       if (generation == _playbackGeneration && !state.isUsingVideoBackend) {
         _suppressBackendEvents = false;
+        _syncBufferedPositionFromActiveBackend();
       }
       await Future<void>.microtask(() {});
       if (!ref.mounted ||
@@ -3844,6 +3931,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             ? currentPlaybackPositionMs
             : _lastKnownPositionMs);
     _setDiscretePositionMs(resumeMs);
+    _setBufferedPositionImmediate(0);
     state = state.copyWith(
       status: PlayerPlaybackStatus.loading,
       isLoadingStream: true,
@@ -4103,6 +4191,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // The source is ready: hand control back to the engine.
     _acquisition = null;
     _suppressBackendEvents = false;
+    _syncBufferedPositionFromActiveBackend();
     // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
     _needsAudioReloadAfterStation = false;
     _syncRemotePlayRouting();
@@ -5285,6 +5374,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             : PlayerPlaybackStatus.paused,
         clearErrorMessage: true,
       );
+      _syncBufferedPositionFromActiveBackend();
       if (state.userPreferredVideoMode == null) {
         // A video-only item was the last thing played: go on with videos.
         state = state.copyWith(userPreferredVideoMode: true);
@@ -5482,6 +5572,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         clearErrorMessage: true,
       );
       _applyConfirmedDuration(track, audio.duration, keepDisplayWhenNone: true);
+      _syncBufferedPositionFromActiveBackend();
     } finally {
       _mediaSwitchSuppressCount--;
     }
@@ -5564,6 +5655,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       _setDiscretePositionMs(songPos);
+      _setBufferedPositionImmediate(0);
       state = state.copyWith(
         isUsingVideoBackend: false,
         positionMs: songPos,
@@ -5815,6 +5907,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         if (isCurrent()) {
           _suppressBackendEvents = false;
+          _syncBufferedPositionFromActiveBackend();
           if (!_isAppForeground) {
             _latchBackgroundVideoResume();
           }
@@ -5843,6 +5936,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _clearExternalMediaSession();
     if (!isCurrent()) return;
     _setDiscretePositionMs(songPos);
+    _setBufferedPositionImmediate(0);
     state = state.copyWith(
       isUsingVideoBackend: false,
       activeMediaMode: PlayerMediaMode.song,

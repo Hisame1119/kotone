@@ -70,6 +70,9 @@ class WebAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => const Stream.empty();
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -117,6 +120,9 @@ class WebAudioBackend implements AudioBackend {
 
   @override
   int get currentPositionMs => _player.currentPositionMs;
+
+  @override
+  int get currentBufferedPositionMs => 0;
 
   @override
   Future<void> setAudioSource({
