@@ -90,10 +90,33 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     final movedToAnotherPage =
         oldWidget.location != widget.location ||
         !identical(oldWidget.routeExtra, widget.routeExtra);
+    if (widget.location == '/station') _stationExiting = false;
     if (movedToAnotherPage && showsSubRouteNav(widget.location)) {
       _subNavCollapsed = true;
       _subNavScrollTracker.resetAccumulation();
     }
+  }
+
+  /// Whether the station mini-player is mid-way through a swipe-dismiss exit animation.
+  bool _stationExiting = false;
+
+  void _setStationExiting(bool exiting) {
+    if (!mounted || _stationExiting == exiting) return;
+    setState(() => _stationExiting = exiting);
+  }
+
+  /// Return playback ownership to the song player once full-screen expansion finishes (#252).
+  /// When the user drags all the way to the top without releasing, the mini-player unmounts
+  /// before onVerticalDragEnd fires, so this status listener catches that path.
+  void _onExpandStatusChanged(AnimationStatus status) {
+    // animateTo(0.0) also reports completed when collapsing, so check the value too.
+    if (status != AnimationStatus.completed || _expandController.value < 1.0) {
+      return;
+    }
+    if (_stationExiting && mounted) {
+      setState(() => _stationExiting = false);
+    }
+    unawaited(ref.read(playbackOwnerProvider.notifier).takeForSong());
   }
 
   void _setSubNavCollapsed(bool collapsed) {
@@ -113,7 +136,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     _expandController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 340),
-    );
+    )..addStatusListener(_onExpandStatusChanged);
     final hasInitialTrack = ref
         .read(playerControllerProvider)
         .hasMiniPlayerContent;
@@ -179,7 +202,11 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     );
     // ステーションページ自体がプレイヤーなので、そこではミニプレイヤーを出さない。
     final onStationPage = widget.location == '/station';
-    final hasMini = ref.watch(miniPlayerVisibleProvider) && !onStationPage;
+    final miniPlayerCount = onStationPage
+        ? 0
+        : ref.watch(miniPlayerCountProvider);
+    final hasMini = miniPlayerCount > 0;
+    final stationAlone = stationActive && currentTrack == null;
     final offlineArtworkUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => currentTrack == null
@@ -239,6 +266,12 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               safePadding: safePadding,
               isMainTabRoute: hasNav && !navCollapsed,
             );
+
+            // Start inset reserved for the collapsed circular nav button.
+            final collapsedStartInset = navCollapsed
+                ? PlayerArtworkLayout.floatingNavHeight +
+                      PlayerArtworkLayout.collapsedNavGap
+                : 0.0;
 
             final miniArtRect = PlayerArtworkLayout.computeMiniArtworkRect(
               viewportSize: viewportSize,
@@ -347,12 +380,12 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         child: AppMessageInsets(
                           margin: isMainTabRoute
                               ? appMainTabMessageMargin(
-                                  hasTrack: hasMini,
+                                  miniPlayerCount: miniPlayerCount,
                                   navCollapsed: navCollapsed,
                                 )
                               : (showsSubNav
                                     ? appSubRouteMessageMargin(
-                                        hasTrack: hasMini,
+                                        miniPlayerCount: miniPlayerCount,
                                         navCollapsed: navCollapsed,
                                       )
                                     : kDefaultAppMessageMargin),
@@ -386,7 +419,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       bottom: 0,
                       height:
                           safePadding.bottom +
-                          ((hasMini && !navCollapsed) ? 168.0 : 88.0),
+                          appBottomChromeHeight(
+                            miniPlayerCount: miniPlayerCount,
+                            navCollapsed: navCollapsed,
+                          ),
                       child: IgnorePointer(
                         child: Opacity(
                           opacity: (1.0 - progress).clamp(0.0, 1.0),
@@ -425,6 +461,9 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       height:
                           miniBottom +
                           PlayerArtworkLayout.miniPlayerHeight +
+                          PlayerArtworkLayout.stackedMiniExtraHeight(
+                            miniPlayerCount,
+                          ) +
                           36.0,
                       child: IgnorePointer(
                         child: AnimatedOpacity(
@@ -448,57 +487,42 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         ),
                       ),
                     ),
-                  if (hasMini && progress < 1.0)
-                    AnimatedPositioned(
+                  if (hasMini && !stationAlone && progress < 1.0)
+                    _buildMiniSlot(
                       key: const ValueKey('overlay_mini_player'),
-                      duration: AppMotion.page,
-                      curve: AppMotion.standard,
-                      left: 0,
-                      right: 0,
                       bottom: miniBottom,
-                      child: IgnorePointer(
-                        ignoring: progress > 0.1,
-                        child: Opacity(
-                          opacity: miniAlpha,
-                          child: Transform.translate(
-                            offset: Offset(0, miniAppearSlideY),
-                            child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: PlayerArtworkLayout
-                                      .floatingHorizontalMargin,
-                                ),
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth:
-                                        PlayerArtworkLayout.floatingMaxWidth,
-                                  ),
-                                  child: AnimatedPadding(
-                                    duration: AppMotion.page,
-                                    curve: AppMotion.standard,
-                                    padding: EdgeInsetsDirectional.only(
-                                      start: navCollapsed
-                                          ? PlayerArtworkLayout
-                                                    .floatingNavHeight +
-                                                PlayerArtworkLayout
-                                                    .collapsedNavGap
-                                          : 0.0,
-                                    ),
-                                    child: stationActive
-                                        ? StationMiniPlayer(
-                                            enableBlur: miniAlpha >= 0.99,
-                                          )
-                                        : MiniPlayer(
-                                            hideArtwork: progress > 0.0,
-                                            enableBlur: miniAlpha >= 0.99,
-                                            compact: navCollapsed,
-                                          ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
+                      startInset: collapsedStartInset,
+                      progress: progress,
+                      alpha: miniAlpha,
+                      slideY: miniAppearSlideY,
+                      child: MiniPlayer(
+                        hideArtwork: progress > 0.0,
+                        enableBlur: miniAlpha >= 0.99,
+                        compact: navCollapsed,
+                      ),
+                    ),
+                  if ((stationActive || _stationExiting) &&
+                      !onStationPage &&
+                      progress < 1.0)
+                    _buildMiniSlot(
+                      key: const ValueKey('overlay_station_mini_player'),
+                      // Stack at full pill width above the song bar when a track is loaded;
+                      // otherwise occupy the single mini-player slot.
+                      bottom:
+                          miniBottom +
+                          (currentTrack != null
+                              ? PlayerArtworkLayout.stackedMiniExtraHeight(2)
+                              : 0.0),
+                      startInset: currentTrack != null
+                          ? 0.0
+                          : collapsedStartInset,
+                      progress: progress,
+                      // Keep the exit slide visible even after stationActive becomes false.
+                      alpha: _stationExiting ? miniOpacity : miniAlpha,
+                      slideY: _stationExiting ? 0.0 : miniAppearSlideY,
+                      child: StationMiniPlayer(
+                        enableBlur: miniAlpha >= 0.99,
+                        onExitingChanged: _setStationExiting,
                       ),
                     ),
                   if (currentTrack != null && progress > 0.0)
@@ -588,6 +612,53 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
           child: widget.child,
         );
       },
+    );
+  }
+
+  /// Single mini-player overlay slot.
+  Widget _buildMiniSlot({
+    required Key key,
+    required double bottom,
+    required double startInset,
+    required double progress,
+    required double alpha,
+    required double slideY,
+    required Widget child,
+  }) {
+    return AnimatedPositioned(
+      key: key,
+      duration: AppMotion.page,
+      curve: AppMotion.standard,
+      left: 0,
+      right: 0,
+      bottom: bottom,
+      child: IgnorePointer(
+        ignoring: progress > 0.1,
+        child: Opacity(
+          opacity: alpha,
+          child: Transform.translate(
+            offset: Offset(0, slideY),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: PlayerArtworkLayout.floatingHorizontalMargin,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: PlayerArtworkLayout.floatingMaxWidth,
+                  ),
+                  child: AnimatedPadding(
+                    duration: AppMotion.page,
+                    curve: AppMotion.standard,
+                    padding: EdgeInsetsDirectional.only(start: startInset),
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

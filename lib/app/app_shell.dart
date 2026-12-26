@@ -157,12 +157,12 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (ref.read(lyricsSettingsProvider).lowPowerMode) return;
     final l10n = context.l10n;
     // タブバー・ミニプレイヤーの上に出し、操作を遮らない。
-    final hasTrack = ref.read(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.read(miniPlayerCountProvider);
     final navCollapsed = ref.read(appNavBarCollapsedProvider);
     final margin = widget.targetTabIndex == AppShell.stationTabIndex
         ? kDefaultAppMessageMargin
         : appMainTabMessageMargin(
-            hasTrack: hasTrack,
+            miniPlayerCount: miniPlayerCount,
             navCollapsed: navCollapsed,
           );
     showAppMessage(
@@ -183,7 +183,8 @@ class _AppShellState extends ConsumerState<AppShell> {
       _onThermalAutoLowPowerChanged,
     );
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
+    final hasTrack = miniPlayerCount > 0;
     final navCollapsed = ref.watch(appNavBarCollapsedProvider);
     final overlay = ref.watch(playerOverlayControllerProvider);
     final safePadding = MediaQuery.paddingOf(context);
@@ -244,21 +245,21 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ),
                   AppMessageInsets(
                     margin: appMainTabMessageMargin(
-                      hasTrack: hasTrack,
+                      miniPlayerCount: miniPlayerCount,
                       navCollapsed: navCollapsed,
                     ),
                     child: const _KeepAliveTab(child: HomeScreen()),
                   ),
                   AppMessageInsets(
                     margin: appMainTabMessageMargin(
-                      hasTrack: hasTrack,
+                      miniPlayerCount: miniPlayerCount,
                       navCollapsed: navCollapsed,
                     ),
                     child: const _KeepAliveTab(child: SearchScreen()),
                   ),
                   AppMessageInsets(
                     margin: appMainTabMessageMargin(
-                      hasTrack: hasTrack,
+                      miniPlayerCount: miniPlayerCount,
                       navCollapsed: navCollapsed,
                     ),
                     child: const _KeepAliveTab(child: LibraryScreen()),
@@ -275,7 +276,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             bottom: 0,
             height:
                 safePadding.bottom +
-                ((hasTrack && !navCollapsed) ? 168.0 : 88.0),
+                appBottomChromeHeight(
+                  miniPlayerCount: miniPlayerCount,
+                  navCollapsed: navCollapsed,
+                ),
             child: IgnorePointer(
               child: _TabsChromeVisibility(
                 pageController: _pageController,

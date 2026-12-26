@@ -11,6 +11,7 @@ import '../../../cast/presentation/cast_controller.dart';
 import '../../../cast/presentation/cast_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../providers/playback_owner_provider.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
@@ -92,12 +93,18 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       if (expand && !track.isLiveStream) overlay.expand();
     }
 
+    // Stop the station when opening the full song player (#252).
+    void stopStation() =>
+        unawaited(ref.read(playbackOwnerProvider.notifier).takeForSong());
+
     return GestureDetector(
       key: Key(isCandidate ? 'mini_player_resume' : 'mini_player_active'),
       behavior: HitTestBehavior.opaque,
       onTap: isCandidate
           ? () => playCandidate(expand: true)
-          : () => overlay.expand(),
+          : () {
+              if (overlay.expand()) stopStation();
+            },
       // 候補だけの時は全画面に出す曲が無いので、上へのドラッグも無効。
       onVerticalDragUpdate: isCandidate
           ? null
@@ -110,7 +117,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       onVerticalDragEnd: isCandidate
           ? null
           : (details) {
-              overlay.dragEnd(details.primaryVelocity ?? 0);
+              if (overlay.dragEnd(details.primaryVelocity ?? 0)) stopStation();
             },
       onHorizontalDragStart: isCandidate
           ? null
