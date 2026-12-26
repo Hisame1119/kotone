@@ -1280,9 +1280,11 @@ void main() {
       ]);
 
       unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
-      while (videoBackend.seekCallCount < seeks + 2) {
-        await ms(10);
+      for (var i = 0; i < 100 && videoBackend.seekCallCount < seeks + 2; i++) {
+        audioBackend.simulatePosition(audioBackend.currentPositionMs + 500);
+        await ms(20);
       }
+      expect(videoBackend.seekCallCount, seeks + 2);
       await ctrl().togglePlayPause();
       await ms(700);
       expect(read().isUsingVideoBackend, isTrue);
@@ -1307,9 +1309,15 @@ void main() {
         ]);
 
         unawaited(ctrl().setMediaMode(PlayerMediaMode.video));
-        while (videoBackend.seekCallCount < seeks + 2) {
-          await ms(10);
+        for (
+          var i = 0;
+          i < 100 && videoBackend.seekCallCount < seeks + 2;
+          i++
+        ) {
+          audioBackend.simulatePosition(audioBackend.currentPositionMs + 500);
+          await ms(20);
         }
+        expect(videoBackend.seekCallCount, seeks + 2);
         await ctrl().setMediaMode(PlayerMediaMode.song);
         await ms(600);
         expect(read().isUsingVideoBackend, isFalse);

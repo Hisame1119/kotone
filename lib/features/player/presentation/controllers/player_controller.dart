@@ -260,9 +260,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   String? _lyricsTargetVideoId;
   YtmStreamInfo? _activeVideoStreamInfo;
 
-  /// Resolved streams are kept after a mode switch so switching back does
-  /// not resolve again. A quality or account change marks the matching one
-  /// stale, even while active, so the next switch resolves afresh.
+  /// Kept resolved streams; a quality/account change marks one stale.
   bool _videoStreamStale = false;
   bool _audioStreamStale = false;
   int _videoSettingChanges = 0;
@@ -5131,9 +5129,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (_) {}
   }
 
-  /// Whether a stream resolved earlier for this track can be loaded again:
-  /// same track, not live, not stale, and valid well past the track end.
-  /// Unknown expiry may be reused; failure paths resolve again if unusable.
+  /// Whether an earlier-resolved stream can be loaded again for this track.
   bool _canReuseStream(
     YtmStreamInfo? stream, {
     required String videoId,
@@ -5151,11 +5147,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
-  /// Lines the loaded, paused stream up with the playing one: seeks it a
-  /// little ahead and returns when the playing one gets there. A seek slower
-  /// than the lead is corrected once towards the predicted position instead
-  /// of widening the lead and waiting again. Returns at once when nothing is
-  /// playing. False when the handoff ended meanwhile.
+  /// Lines the loaded, paused stream up with the playing one. A seek slower
+  /// than the lead is corrected once towards the predicted position.
   Future<bool> _alignHandoff(
     MediaHandoff handoff, {
     required int Function(int positionMs) toTarget,
@@ -5298,8 +5291,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  /// One attempt to load and line up the video. True when a reused stream
-  /// failed and the caller should retry with a fresh resolution.
+  /// One video load attempt; true means retry with a fresh resolution.
   Future<bool> _attemptSwitchToVideoBackend({
     required int generation,
     required YtmTrackPairing pairing,
