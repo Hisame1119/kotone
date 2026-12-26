@@ -61,6 +61,10 @@ class MockAudioBackend implements AudioBackend {
   /// Holds [setAudioSource] until completed (simulates a slow load).
   Completer<void>? loadGate;
 
+  /// Delays applied to successive seeks (simulates slow seeks).
+  final List<Duration> seekDelays = [];
+  int seekCallCount = 0;
+
   /// テスト用: この回数だけ play() が再生を開始せずに空振りする。
   int playStartFailuresRemaining = 0;
 
@@ -227,6 +231,11 @@ class MockAudioBackend implements AudioBackend {
 
   @override
   Future<void> seek(int positionMs) async {
+    if (_disposed) return;
+    seekCallCount++;
+    if (seekDelays.isNotEmpty) {
+      await Future<void>.delayed(seekDelays.removeAt(0));
+    }
     if (_disposed) return;
     _positionMs = positionMs < 0 ? 0 : positionMs;
     _positionController.add(_positionMs);

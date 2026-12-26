@@ -259,6 +259,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   YtmTrackPairing? _activePairing;
   String? _lyricsTargetVideoId;
   YtmStreamInfo? _activeVideoStreamInfo;
+
+  /// Kept resolved streams; a quality/account change marks one stale.
+  bool _videoStreamStale = false;
+  bool _audioStreamStale = false;
+  int _videoSettingChanges = 0;
+  int _audioSettingChanges = 0;
   int _playbackGeneration = 0;
   int _lyricsLoadSeq = 0;
 
@@ -805,6 +811,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     });
     ref.listen(audioQualityProvider, (_, _) {
+      _audioStreamStale = true;
+      _audioSettingChanges++;
       _syncPrefetchScope();
       if (ref.mounted &&
           state.status == PlayerPlaybackStatus.playing &&
@@ -824,6 +832,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     });
     ref.listen(videoQualityProvider, (_, next) {
+      _videoStreamStale = true;
+      _videoSettingChanges++;
       if (!ref.mounted || _stationOwnsBackend) return;
       unawaited(_videoBackend.setPreferredMaxHeight(next.maxHeight));
     });
@@ -899,6 +909,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ),
       (prev, next) {
         if (prev != null && prev.scope != next.scope) {
+          _videoStreamStale = true;
+          _audioStreamStale = true;
+          _videoSettingChanges++;
+          _audioSettingChanges++;
           // ログアウト・アカウント切り替え: 前の認証の結果は使わない。
           _resetRemoteHistory();
           _syncPrefetchScope();
@@ -1636,6 +1650,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = null;
     _activeFallbackUrl = null;
     _activeStreamInfo = change.item.stream;
+    if (change.item.stream != null) _audioStreamStale = false;
     _rawLyricsOutcome = null;
     _confirmedDuration = resolveDuration(
       streamDurationMs: change.item.stream?.effectiveDurationMs,
@@ -4118,6 +4133,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       final resolveMs = max(0, (monotonicNow() - resolveStart).inMilliseconds);
       _activeStreamInfo = stream!;
+      _audioStreamStale = false;
       final effectiveTrack = await _applyStreamDuration(
         track,
         stream,
@@ -5059,14 +5075,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
   }
 
-  /// How far ahead of the current position the other stream is lined up. It
-  /// has to cover the seek.
+  /// How far ahead of the current position the other stream is lined up.
+  /// Kept short so the switch lands promptly; a seek slower than this is
+  /// corrected once in [_alignHandoff] instead of waited out.
   @visibleForTesting
-  static Duration handoffLead = const Duration(milliseconds: 800);
+  static Duration handoffLead = const Duration(milliseconds: 150);
 
   static const Duration _handoffPoll = Duration(milliseconds: 16);
   static const int _handoffStallMs = 1500;
-  static const int _handoffMaxLeadMs = 4000;
+
+  /// Position drift accepted at the switch without another seek.
+  static const int _handoffDriftToleranceMs = 60;
 
   MediaHandoff _beginHandoff({required bool toVideo}) {
     _cancelHandoff();
@@ -5110,16 +5129,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (_) {}
   }
 
-  /// Lines the loaded, paused stream up with the playing one: seeks it a little
-  /// ahead and returns when the playing one gets there. Returns at once when
-  /// nothing is playing. False when the handoff ended meanwhile.
+  /// Whether an earlier-resolved stream can be loaded again for this track.
+  bool _canReuseStream(
+    YtmStreamInfo? stream, {
+    required String videoId,
+    required bool stale,
+    required int remainingMs,
+  }) {
+    if (stream == null || stale || stream.videoId != videoId) return false;
+    if (stream.isLive || stream.url.isEmpty || stream.isExpired) {
+      return false;
+    }
+    final expiresAt = stream.expiresAt;
+    if (expiresAt == null || remainingMs <= 0) return true;
+    return expiresAt.isAfter(
+      DateTime.now().add(Duration(milliseconds: remainingMs + 60000)),
+    );
+  }
+
+  /// Lines the loaded, paused stream up with the playing one. A seek slower
+  /// than the lead is corrected once towards the predicted position.
   Future<bool> _alignHandoff(
     MediaHandoff handoff, {
     required int Function(int positionMs) toTarget,
     required Future<void> Function(int positionMs) seekTarget,
   }) async {
-    var leadMs = handoffLead.inMilliseconds;
-    var retried = false;
+    final leadMs = handoffLead.inMilliseconds;
 
     Future<bool> seekTo(int activePositionMs) async {
       final target = toTarget(activePositionMs);
@@ -5135,12 +5170,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     while (true) {
-      // Play, pause and seek all count up; any of them starts this over.
+      // Play, pause, seek and speed changes all start this over.
       final serial = _userPlaybackActionSerial;
       final playing = state.isPlaying && !handoff.activeFailed;
+      final speed = ref.read(playbackSpeedProvider);
       bool changed() =>
           serial != _userPlaybackActionSerial ||
-          playing != (state.isPlaying && !handoff.activeFailed);
+          playing != (state.isPlaying && !handoff.activeFailed) ||
+          speed != ref.read(playbackSpeedProvider);
 
       if (!playing) {
         if (!await seekTo(currentPlaybackPositionMs)) return false;
@@ -5148,26 +5185,53 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return true;
       }
 
-      final speed = ref.read(playbackSpeedProvider);
+      final effectiveSpeed = speed > 0 ? speed : 1.0;
       final meetAt =
-          currentPlaybackPositionMs +
-          (leadMs * (speed > 0 ? speed : 1.0)).round();
+          currentPlaybackPositionMs + (leadMs * effectiveSpeed).round();
       final startedAt = monotonicNow();
       if (!await seekTo(meetAt)) return false;
       if (changed()) continue;
       final seekMs = (monotonicNow() - startedAt).inMilliseconds;
+      final overshootMs = currentPlaybackPositionMs - meetAt;
 
-      if (currentPlaybackPositionMs > meetAt) {
-        // The seek took longer than the lead.
-        if (!retried) {
-          retried = true;
-          leadMs = (seekMs * 1.5 + 200).round().clamp(
-            leadMs,
-            _handoffMaxLeadMs,
-          );
-          continue;
+      if (overshootMs > _handoffDriftToleranceMs) {
+        // The seek took longer than the lead. Aim one corrective seek at
+        // where the playing stream will be when a seek of the measured
+        // length finishes, then switch without another lead wait.
+        var predictedMeetAt =
+            currentPlaybackPositionMs + (seekMs * effectiveSpeed).round();
+        final durationMs = state.durationMs;
+        if (durationMs > 0 && predictedMeetAt > durationMs) {
+          predictedMeetAt = durationMs;
         }
-        return seekTo(currentPlaybackPositionMs);
+        if (!await seekTo(predictedMeetAt)) return false;
+        if (changed()) continue;
+        // A corrective seek that finished early leaves the prepared stream
+        // ahead; let the playing one catch up instead of jumping forwards.
+        // One that finished late is accepted: another seek would only chase.
+        final aheadMs =
+            handoff.preparedPositionMs - toTarget(currentPlaybackPositionMs);
+        if (aheadMs <= _handoffDriftToleranceMs) return true;
+        final deadline =
+            monotonicNow() +
+            Duration(
+              milliseconds:
+                  (aheadMs / effectiveSpeed).round() + _handoffStallMs,
+            );
+        var restart = false;
+        while (toTarget(currentPlaybackPositionMs) <
+            handoff.preparedPositionMs) {
+          if (monotonicNow() >= deadline) {
+            return seekTo(currentPlaybackPositionMs);
+          }
+          if (!await handoff.pause(_handoffPoll)) return false;
+          if (changed()) {
+            restart = true;
+            break;
+          }
+        }
+        if (!restart) return true;
+        continue;
       }
 
       final deadline =
@@ -5204,7 +5268,40 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
+    // A reused stream that fails to load is dropped and resolved once more
+    // within the same switch, so a stale URL costs one retry, not the switch.
+    final retryFresh = await _attemptSwitchToVideoBackend(
+      generation: generation,
+      pairing: pairing,
+      allowReuse: true,
+    );
+    // Only retry for the same switch (not after a cancel or track change).
+    if (retryFresh &&
+        ref.mounted &&
+        generation == _playbackGeneration &&
+        _handoff == null &&
+        !_casting &&
+        !_stationOwnsBackend &&
+        state.activeMediaMode == PlayerMediaMode.video) {
+      await _attemptSwitchToVideoBackend(
+        generation: generation,
+        pairing: pairing,
+        allowReuse: false,
+      );
+    }
+  }
+
+  /// One video load attempt; true means retry with a fresh resolution.
+  Future<bool> _attemptSwitchToVideoBackend({
+    required int generation,
+    required YtmTrackPairing pairing,
+    required bool allowReuse,
+  }) async {
+    final videoApi = _videoStreamApi!;
+    final settingChanges = _videoSettingChanges;
     final handoff = _beginHandoff(toVideo: true);
+    var reused = false;
+    YtmStreamInfo? attempted;
     try {
       // Offline downloaded songs stay on downloaded audio without waiting on network timeouts.
       if (_isPlayingOfflineTrack) {
@@ -5212,26 +5309,41 @@ class PlayerController extends Notifier<PlayerQueueState> {
         await handoff.run(() async {
           online = await ref.read(onlineCheckerProvider)();
         });
-        if (!_isCurrentHandoff(handoff, generation)) return;
+        if (!_isCurrentHandoff(handoff, generation)) return false;
         if (!online) {
           _failVideoSwitch(generation);
-          return;
+          return false;
         }
       }
 
       final videoId = pairing.playbackVideoIdFor(PlayerMediaMode.video);
       YtmStreamInfo? stream;
-      await handoff.run(() async {
-        stream = await videoApi.resolveVideoStream(
-          videoId,
-          cancelToken: handoff.token,
-        );
-      });
-      if (!_isCurrentHandoff(handoff, generation)) return;
+      final cached = _activeVideoStreamInfo;
+      if (allowReuse &&
+          cached != null &&
+          cached.hasVideo &&
+          _canReuseStream(
+            cached,
+            videoId: videoId,
+            stale: _videoStreamStale,
+            remainingMs: state.durationMs - currentPlaybackPositionMs,
+          )) {
+        stream = cached;
+        reused = true;
+      } else {
+        await handoff.run(() async {
+          stream = await videoApi.resolveVideoStream(
+            videoId,
+            cancelToken: handoff.token,
+          );
+        });
+      }
+      attempted = stream;
+      if (!_isCurrentHandoff(handoff, generation)) return false;
       final video = stream;
       if (handoff.hasEnded || video == null || !video.hasVideo) {
         _failVideoSwitch(generation);
-        return;
+        return false;
       }
 
       final maxDurationMs = video.effectiveDurationMs > 0
@@ -5276,10 +5388,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
         final failed = _isCurrentHandoff(handoff, generation);
         _closeHandoff(handoff);
         await _releasePreparedVideo();
+        if (failed && reused && allowReuse) {
+          if (identical(_activeVideoStreamInfo, attempted)) {
+            _activeVideoStreamInfo = null;
+          }
+          return true;
+        }
         if (failed) _failVideoSwitch(generation);
-        return;
+        return false;
       }
       await _commitToVideo(handoff, generation, pairing, video);
+      // A setting change during the load must not be cleared by the commit.
+      if (settingChanges != _videoSettingChanges) _videoStreamStale = true;
+      return false;
     } finally {
       _closeHandoff(handoff);
     }
@@ -5321,6 +5442,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _mediaSwitchSuppressCount++;
     try {
       _activeVideoStreamInfo = stream;
+      _videoStreamStale = false;
       // Mirror video state to the OS media session BEFORE pausing just_audio
       // so the lock screen never flashes a transient paused state or stale
       // audio position during the handoff.
@@ -5415,6 +5537,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ? pairing.toSongPositionMs(positionMs)
         : positionMs;
 
+    final settingChanges = _audioSettingChanges;
     final handoff = _beginHandoff(toVideo: false);
     try {
       _PreparedAudio? prepared;
@@ -5450,6 +5573,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           );
       if (!_isCurrentHandoff(handoff, generation)) return;
       if (!ready) {
+        // A reused stream that did not load must not be tried again; the
+        // normal acquisition below resolves a fresh one.
+        final attempted = audio?.stream;
+        if (attempted != null && identical(_activeStreamInfo, attempted)) {
+          _activeStreamInfo = null;
+        }
         final wantsPlay = handoff.wantsPlay;
         _closeHandoff(handoff);
         DeviceLog.write('player', 'song not ready behind the video');
@@ -5460,6 +5589,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
       }
       await _commitToAudio(handoff, generation, track, audio!);
+      if (settingChanges != _audioSettingChanges) _audioStreamStale = true;
     } finally {
       _closeHandoff(handoff);
     }
@@ -5499,6 +5629,37 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ),
       );
     }
+    ResolvedDuration durationFor(YtmStreamInfo stream) => resolveDuration(
+      streamDurationMs: stream.effectiveDurationMs,
+      recordDurationMs: record?.durationMs,
+      recordDurationSeconds: record?.track.durationSeconds,
+      entryDurationSeconds: track.durationSeconds,
+      allowEntryFallback: record == null,
+    );
+    final cached = _activeStreamInfo;
+    if (_canReuseStream(
+      cached,
+      videoId: track.videoId,
+      stale: _audioStreamStale,
+      remainingMs: state.durationMs - currentPlaybackPositionMs,
+    )) {
+      try {
+        final selected = _selectPlaybackUrls(
+          cached!,
+          explicitFallback: _activeFallbackUrl,
+        );
+        if (selected.url.isNotEmpty) {
+          return (
+            url: selected.url,
+            fallbackUrl: selected.fallbackUrl,
+            stream: cached,
+            duration: durationFor(cached),
+          );
+        }
+      } catch (_) {
+        // Resolve fresh below, which surfaces the same failure.
+      }
+    }
     final request = _StreamAcquisition(
       generation: generation,
       track: track,
@@ -5518,13 +5679,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       url: selected.url,
       fallbackUrl: selected.fallbackUrl,
       stream: stream,
-      duration: resolveDuration(
-        streamDurationMs: stream.effectiveDurationMs,
-        recordDurationMs: record?.durationMs,
-        recordDurationSeconds: record?.track.durationSeconds,
-        entryDurationSeconds: track.durationSeconds,
-        allowEntryFallback: record == null,
-      ),
+      duration: durationFor(stream),
     );
   }
 
@@ -5558,6 +5713,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _clearExternalMediaSession();
       _audioTrack = track;
       _activeStreamInfo = audio.stream;
+      if (audio.stream != null) _audioStreamStale = false;
       _isPlayingOfflineTrack = audio.stream == null;
       _needsStreamReacquire = false;
       _suppressBackendEvents = false;
@@ -5890,6 +6046,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!isCurrent()) return;
       if (refreshed != null && refreshed.hasVideo) {
         _activeVideoStreamInfo = refreshed;
+        _videoStreamStale = false;
         _suppressBackendEvents = true;
         await _videoBackend.setVolume(_effectiveVideoVolume);
         await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
