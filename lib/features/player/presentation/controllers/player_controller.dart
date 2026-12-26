@@ -5287,6 +5287,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ref.mounted &&
         generation == _playbackGeneration &&
         _handoff == null &&
+        !_casting &&
+        !_stationOwnsBackend &&
         state.activeMediaMode == PlayerMediaMode.video) {
       await _attemptSwitchToVideoBackend(
         generation: generation,
