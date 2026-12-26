@@ -354,8 +354,8 @@ void main() {
     test('buildNativeAudioLoadConfiguration configures Android and Darwin', () {
       final config = buildNativeAudioLoadConfiguration();
       final android = config.androidLoadControl!;
-      expect(android.minBufferDuration, const Duration(seconds: 15));
-      expect(android.maxBufferDuration, const Duration(seconds: 50));
+      expect(android.minBufferDuration, const Duration(minutes: 10));
+      expect(android.maxBufferDuration, const Duration(minutes: 10));
       expect(
         android.bufferForPlaybackDuration,
         const Duration(milliseconds: 500),
@@ -368,7 +368,10 @@ void main() {
 
       final darwin = config.darwinLoadControl!;
       expect(darwin.automaticallyWaitsToMinimizeStalling, isTrue);
-      expect(darwin.preferredForwardBufferDuration, const Duration(seconds: 8));
+      expect(
+        darwin.preferredForwardBufferDuration,
+        const Duration(minutes: 10),
+      );
     });
   });
 }
