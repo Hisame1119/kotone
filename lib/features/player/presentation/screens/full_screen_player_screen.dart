@@ -3656,8 +3656,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// Segmented Song | Video toggle shown centered in the mobile portrait
+  /// Icon-only Song | Video toggle shown centered in the mobile portrait
   /// top header bar when the current track supports video mode.
+  ///
+  /// The visible pill is 92x34pt (two 44pt segments inside 2pt side
+  /// insets); each segment keeps a 44x44pt tap target. The localized
+  /// mode names stay as semantics labels only.
   Widget _buildMediaModeToggle(
     BuildContext context,
     PlayerQueueState playerState,
@@ -3668,58 +3672,51 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
     Widget buildSegment({
       required Key buttonKey,
+      required IconData icon,
       required String label,
       required bool selected,
       required VoidCallback onTap,
     }) {
-      return Flexible(
-        child: Semantics(
-          container: true,
-          button: true,
-          selected: selected,
-          label: label,
-          excludeSemantics: true,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: buttonKey,
-              borderRadius: BorderRadius.circular(999),
-              onTap: onTap,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minWidth: kMinTapTarget,
-                  minHeight: kMinTapTarget,
-                ),
-                child: Center(
-                  widthFactor: 1.0,
-                  child: AnimatedContainer(
+      final iconColor = selected
+          ? Colors.white
+          : Colors.white.withValues(alpha: 0.72);
+      return Semantics(
+        container: true,
+        button: true,
+        selected: selected,
+        label: label,
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: buttonKey,
+            borderRadius: BorderRadius.circular(999),
+            onTap: onTap,
+            // Transparent color so the whole 44pt segment hits, not
+            // just the 30pt visible pill inside it.
+            child: Container(
+              width: kMinTapTarget,
+              height: kMinTapTarget,
+              color: Colors.transparent,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  width: kMinTapTarget,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? Colors.white.withValues(alpha: 0.24)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: TweenAnimationBuilder<Color?>(
                     duration: AppMotion.fast,
                     curve: AppMotion.standard,
-                    height: 30,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? Colors.white.withValues(alpha: 0.24)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.1,
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: selected
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.72),
-                      ),
-                    ),
+                    tween: ColorTween(end: iconColor),
+                    builder: (context, color, child) =>
+                        Icon(icon, size: 20, color: color),
                   ),
                 ),
               ),
@@ -3729,56 +3726,54 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     }
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 220),
-      child: SizedBox(
-        key: const Key('player_media_mode_toggle'),
-        height: kMinTapTarget,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            Positioned.fill(
-              child: Center(
-                child: IgnorePointer(
-                  child: Container(
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.32),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
+    return SizedBox(
+      key: const Key('player_media_mode_toggle'),
+      width: 92,
+      height: kMinTapTarget,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(
+            child: Center(
+              child: IgnorePointer(
+                child: Container(
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.32),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
                     ),
                   ),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  buildSegment(
-                    buttonKey: const Key('player_media_mode_song_btn'),
-                    label: l10n.playerModeSong,
-                    selected: !isVideo,
-                    onTap: () => unawaited(
-                      controller.setMediaMode(PlayerMediaMode.song),
-                    ),
-                  ),
-                  buildSegment(
-                    buttonKey: const Key('player_media_mode_video_btn'),
-                    label: l10n.playerModeVideo,
-                    selected: isVideo,
-                    onTap: () => unawaited(
-                      controller.setMediaMode(PlayerMediaMode.video),
-                    ),
-                  ),
-                ],
-              ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                buildSegment(
+                  buttonKey: const Key('player_media_mode_song_btn'),
+                  icon: Icons.headphones_rounded,
+                  label: l10n.playerModeSong,
+                  selected: !isVideo,
+                  onTap: () =>
+                      unawaited(controller.setMediaMode(PlayerMediaMode.song)),
+                ),
+                buildSegment(
+                  buttonKey: const Key('player_media_mode_video_btn'),
+                  icon: Icons.smart_display_rounded,
+                  label: l10n.playerModeVideo,
+                  selected: isVideo,
+                  onTap: () =>
+                      unawaited(controller.setMediaMode(PlayerMediaMode.video)),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
