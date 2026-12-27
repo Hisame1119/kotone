@@ -415,10 +415,19 @@ final startupSplashControllerProvider =
 
 /// Full-screen cold-launch splash overlay with a centred app icon on the
 /// current theme's scaffold background.
+///
+/// The OS-drawn launch screen before the first frame is always dark because it
+/// cannot follow the in-app theme. The intro therefore starts from
+/// [launchBackground] and moves to the theme background while the icon fades in.
 class StartupSplashOverlay extends ConsumerStatefulWidget {
   const StartupSplashOverlay({super.key});
 
   static const double iconSize = 96.0;
+
+  /// Background of the native launch screens. Keep in sync with the iOS
+  /// `LaunchBackground` color set and Android `launch_background_color`.
+  static const Color launchBackground = Color(0xFF030306);
+  static const Duration fadeInDuration = AppMotion.medium;
   static const Duration fadeOutDuration = AppMotion.medium;
 
   @override
@@ -427,7 +436,10 @@ class StartupSplashOverlay extends ConsumerStatefulWidget {
 }
 
 class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  late final AnimationController _introController;
+  late final CurvedAnimation _introCurve;
+  bool _introStarted = false;
   late final AnimationController _fadeController;
   late final CurvedAnimation _fadeCurve;
   late final Animation<double> _opacity;
@@ -436,6 +448,14 @@ class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
   @override
   void initState() {
     super.initState();
+    _introController = AnimationController(
+      vsync: this,
+      duration: StartupSplashOverlay.fadeInDuration,
+    );
+    _introCurve = CurvedAnimation(
+      parent: _introController,
+      curve: AppMotion.standard,
+    );
     _fadeController = AnimationController(
       vsync: this,
       duration: StartupSplashOverlay.fadeOutDuration,
@@ -451,11 +471,28 @@ class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _updateIntro();
     if (!_fadeStarted &&
         ref.read(startupSplashControllerProvider) ==
             StartupSplashPhase.fadingOut) {
       _startFadeOut();
     }
+  }
+
+  /// Starts the one-shot intro, or completes it at once when motion is reduced
+  /// or dismissal has already begun before the first frame.
+  void _updateIntro() {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final isActive =
+        ref.read(startupSplashControllerProvider) == StartupSplashPhase.active;
+    // Once dismissal begins, the intro stays frozen at its current value.
+    if (_introStarted && !isActive) return;
+    if (reduceMotion || !isActive) {
+      _introController.value = 1.0;
+    } else if (!_introStarted) {
+      unawaited(_introController.forward());
+    }
+    _introStarted = true;
   }
 
   void _onAnimationStatus(AnimationStatus status) {
@@ -467,6 +504,7 @@ class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
   void _startFadeOut() {
     if (_fadeStarted || !mounted) return;
     _fadeStarted = true;
+    _introController.stop();
     if (MediaQuery.disableAnimationsOf(context)) {
       _fadeController.value = 1.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -480,6 +518,8 @@ class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
 
   @override
   void dispose() {
+    _introCurve.dispose();
+    _introController.dispose();
     _fadeController.removeStatusListener(_onAnimationStatus);
     _fadeCurve.dispose();
     _fadeController.dispose();
@@ -516,14 +556,26 @@ class _StartupSplashOverlayState extends ConsumerState<StartupSplashOverlay>
                 container: true,
                 label: 'Kotone',
                 child: ExcludeSemantics(
-                  child: ColoredBox(
-                    key: const Key('startup_splash_background'),
-                    color: surface.scaffoldBg,
-                    child: const Center(
-                      child: AppIconBadge(
-                        key: Key('startup_splash_icon'),
-                        size: StartupSplashOverlay.iconSize,
-                        semanticLabel: null,
+                  child: AnimatedBuilder(
+                    animation: _introCurve,
+                    builder: (context, child) => ColoredBox(
+                      key: const Key('startup_splash_background'),
+                      color: Color.lerp(
+                        StartupSplashOverlay.launchBackground,
+                        surface.scaffoldBg,
+                        _introCurve.value,
+                      )!,
+                      child: child,
+                    ),
+                    child: Center(
+                      child: FadeTransition(
+                        key: const Key('startup_splash_icon_fade'),
+                        opacity: _introCurve,
+                        child: const AppIconBadge(
+                          key: Key('startup_splash_icon'),
+                          size: StartupSplashOverlay.iconSize,
+                          semanticLabel: null,
+                        ),
                       ),
                     ),
                   ),

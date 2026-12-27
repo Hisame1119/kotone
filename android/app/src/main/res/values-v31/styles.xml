@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android 12+ splash background matches Kotone light scaffoldBg.
+    <!-- Android 12+ splash background is always dark, even in the OS light mode.
          windowSplashScreenAnimatedIcon is intentionally left unset so the
          system displays the launched activity-alias's selected icon. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
