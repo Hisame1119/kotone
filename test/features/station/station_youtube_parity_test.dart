@@ -179,10 +179,12 @@ final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
 );
 
+/// From 200 on, rows are taller. With equal heights a full list keeps showing
+/// its end by accident even without following.
 StationLiveChatMessage _message(int i) => StationLiveChatMessage(
   id: 'id_$i',
   authorName: 'User$i',
-  text: 'message number $i',
+  text: '${i < 200 ? '' : 'long text ' * 24}message number $i',
 );
 
 List<StationLiveChatMessage> _window(int first) => [
