@@ -169,6 +169,7 @@ class _ControllableEngine extends MockAudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     loadCalls++;
     if (failLoads > 0) {
@@ -183,6 +184,7 @@ class _ControllableEngine extends MockAudioBackend {
       fallbackUrl: fallbackUrl,
       isLive: isLive,
       keepExternalPlayback: keepExternalPlayback,
+      eagerPlay: eagerPlay,
     );
   }
 }

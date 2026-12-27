@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
@@ -19,8 +20,10 @@ import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/downloa
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/audio/local_audio_player.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
@@ -241,6 +244,71 @@ class _EmptyLyricsProvider implements LyricsProvider {
   }) async => null;
 }
 
+class _FakeLocalAudioPlayer implements LocalAudioPlayer {
+  Completer<void>? loadGate;
+  int playCalls = 0;
+  final List<String> loadUrls = [];
+
+  @override
+  bool isSupported = true;
+  @override
+  bool isLoaded = false;
+  @override
+  bool isPlaying = false;
+  @override
+  int currentPositionMs = 0;
+  @override
+  int durationMs = 180000;
+  @override
+  double volume = 1;
+  @override
+  AppMessage? lastErrorMessage;
+
+  @override
+  void Function(int durationMs)? onMetadataLoaded;
+  @override
+  void Function(ExtractedAudioMetadata metadata)? onAudioMetadataExtracted;
+  @override
+  void Function(bool isPlaying)? onPlaybackStateChanged;
+  @override
+  void Function()? onEnded;
+  @override
+  void Function(AppMessage message)? onError;
+
+  @override
+  Future<void> loadUrl(String url, {String? fallbackUrl}) async {
+    loadUrls.add(url);
+    final gate = loadGate;
+    if (gate != null) await gate.future;
+    isLoaded = true;
+  }
+
+  @override
+  Future<bool> play() async {
+    playCalls++;
+    isPlaying = true;
+    onPlaybackStateChanged?.call(true);
+    return true;
+  }
+
+  @override
+  void pause() {
+    isPlaying = false;
+    onPlaybackStateChanged?.call(false);
+  }
+
+  @override
+  void seekToMs(int ms) => currentPositionMs = ms;
+  @override
+  void setLooping(bool looping) {}
+  @override
+  void setVolume(double volume) => this.volume = volume;
+  @override
+  void setPlaybackRate(double rate) {}
+  @override
+  void dispose() {}
+}
+
 class _SignedOutAuthNotifier extends AuthController {
   @override
   YtmAuthState build() => const YtmAuthState(isLoading: false);
@@ -272,8 +340,8 @@ Future<int> _countScheduledFrames(WidgetTester tester, int steps) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('AudioBufferedPositionTracker (A1)', () {
-    test('suppresses pre-load stale events, syncs initial value on load/fallback, deduplicates, clamps live/negative, and cleans up on dispose', () async {
+  group('AudioBufferedPositionTracker (A1, #263)', () {
+    test('holds back stale events until armed, emits during load, re-arms on fallback, clamps live/negative, and cleans up on dispose', () async {
       final sourceStream = StreamController<Duration>.broadcast();
       final tracker = AudioBufferedPositionTracker();
       final emitted = <int>[];
@@ -282,14 +350,23 @@ void main() {
       tracker.bind(sourceStream.stream);
       expect(sourceStream.hasListener, isTrue);
 
-      // Before markLoaded: stale events are ignored and currentMs stays 0.
+      // Before the source is issued (armLoad): stale events from the
+      // previous track are ignored and currentMs stays 0.
       tracker.beginLoad(isLive: false);
       sourceStream.add(const Duration(seconds: 90));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
       expect(emitted, isEmpty);
 
-      // Load completes: initial buffered position is synced immediately.
+      // Once issued, buffered progress is emitted while the load is
+      // still in flight (#263), and currentMs already reports it.
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 12));
+      await _pumpMicrotasks();
+      expect(tracker.currentMs, 12000);
+      expect(emitted, [12000]);
+
+      // Load completes: initial buffered position is synced (no dup).
       tracker.markLoaded(const Duration(seconds: 12));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 12000);
@@ -303,7 +380,8 @@ void main() {
       expect(tracker.currentMs, 0);
       expect(emitted, [12000, 30000, 0]);
 
-      // Runtime fallback: resets to 0 during load, then syncs fallback initial value.
+      // Fallback: beginLoad resets to 0 and holds back values from the
+      // failed source until the fallback source is issued and re-armed.
       sourceStream.add(const Duration(seconds: 45));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 45000);
@@ -312,23 +390,31 @@ void main() {
       sourceStream.add(const Duration(seconds: 50));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 8));
+      await _pumpMicrotasks();
+      expect(tracker.currentMs, 8000);
       tracker.markLoaded(const Duration(seconds: 8));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 8000);
 
-      // Live stream always reports 0.
+      // Live stream always reports 0, armed or loaded.
       tracker.beginLoad(isLive: true);
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 25));
       tracker.markLoaded(const Duration(seconds: 20));
       sourceStream.add(const Duration(seconds: 25));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
 
-      // Stop resets cleanly.
+      // Stop resets cleanly and holds back later events.
       tracker.beginLoad(isLive: false);
+      tracker.armLoad();
       tracker.markLoaded(const Duration(seconds: 15));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 15000);
       tracker.reset();
+      sourceStream.add(const Duration(seconds: 60));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
 
@@ -384,6 +470,128 @@ void main() {
 
         await sub.cancel();
         await routing.dispose();
+      },
+    );
+
+    test(
+      'cast ignores eagerPlay and drops a stale ended during load (#263)',
+      () async {
+        const trackOne = YtmTrack(
+          videoId: 'cast_one',
+          title: 'One',
+          artist: 'Artist',
+          durationSeconds: 180,
+        );
+        const trackTwo = YtmTrack(
+          videoId: 'cast_two',
+          title: 'Two',
+          artist: 'Artist',
+          durationSeconds: 150,
+        );
+        final sent = <Map<String, Object?>>[];
+        Completer<bool>? gate;
+        final cast = CastAudioBackend((message) async {
+          sent.add(message);
+          final pending = gate;
+          if (pending != null) return pending.future;
+          return true;
+        });
+        var completed = 0;
+        final sub = cast.completedStream.listen((_) => completed++);
+        String sentKey() =>
+            (sent.last['item']! as Map<String, Object?>)['key']! as String;
+
+        await cast.setAudioSource(
+          url: 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4',
+          track: trackOne,
+        );
+        final firstKey = sentKey();
+
+        gate = Completer<bool>();
+        final loading = cast.setAudioSource(
+          url: 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=141&mime=audio%2Fmp4',
+          track: trackTwo,
+          eagerPlay: true,
+        );
+        await _pumpMicrotasks();
+        final secondKey = sentKey();
+        // Eager play is ignored: the load is still sent paused.
+        expect(sent.last['play'], isFalse);
+
+        // The previous song ending late, and a repeat of the new key,
+        // must not complete the song that is still loading.
+        for (final staleKey in [firstKey, secondKey, '$secondKey#1']) {
+          cast.handleMessage({
+            'type': 'state',
+            'key': staleKey,
+            'status': 'ended',
+            'pos': 180000,
+            'dur': 180000,
+          });
+        }
+        await _pumpMicrotasks();
+        expect(completed, 0);
+
+        gate.complete(true);
+        gate = null;
+        await loading;
+        cast.handleMessage({
+          'type': 'state',
+          'key': secondKey,
+          'status': 'ended',
+          'pos': 150000,
+          'dur': 150000,
+        });
+        await _pumpMicrotasks();
+        expect(completed, 1);
+
+        await sub.cancel();
+        await cast.dispose();
+      },
+    );
+
+    test(
+      'web ignores eagerPlay and drops a stale ended during load (#263)',
+      () async {
+        const track = YtmTrack(
+          videoId: 'web_one',
+          title: 'One',
+          artist: 'Artist',
+          durationSeconds: 180,
+        );
+        final player = _FakeLocalAudioPlayer();
+        final gate = Completer<void>();
+        player.loadGate = gate;
+        final web = WebAudioBackend(player: player);
+        var completed = 0;
+        final sub = web.completedStream.listen((_) => completed++);
+
+        final loading = web.setAudioSource(
+          url: 'https://audio.example/one.m4a',
+          track: track,
+          eagerPlay: true,
+        );
+        await _pumpMicrotasks();
+        expect(player.loadUrls, ['https://audio.example/one.m4a']);
+        expect(player.playCalls, 0);
+
+        // The previous source ending late must not complete this load.
+        player.onEnded?.call();
+        await _pumpMicrotasks();
+        expect(completed, 0);
+
+        gate.complete();
+        await loading;
+        // Still no eager play: the caller calls play() after the load.
+        expect(player.playCalls, 0);
+        await web.play();
+        expect(player.playCalls, 1);
+        player.onEnded?.call();
+        await _pumpMicrotasks();
+        expect(completed, 1);
+
+        await sub.cancel();
+        await web.dispose();
       },
     );
   });
@@ -714,6 +922,270 @@ void main() {
       await ctrl.playTrack(songTwo, queue: const [songTrack, songTwo]);
       await _pumpMicrotasks();
       expect(container.read(playerBufferedPositionNotifierProvider).value, 0);
+    });
+
+    test('buffered updates move during acquisition load and eagerPlay is requested (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend.loadGate = gate;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+
+      // Still loading, but the buffered bar already moves; state and
+      // position remain suppressed until the load settles.
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      audioBackend.simulateBufferedPosition(72000);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerBufferedPositionNotifierProvider).value,
+        72000,
+      );
+      expect(container.read(playerPositionNotifierProvider).value, 0);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks();
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    });
+
+    test('eager playing during acquisition load reconciles after '
+        'suppression lifts (#263)', () async {
+      // The backend reaches playing during setAudioSource while
+      // controller events are suppressed, and the play() after the
+      // load is a no-op that emits nothing. The controller must
+      // still leave loading instead of staying stuck.
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      final state = container.read(playerControllerProvider);
+      expect(state.status, PlayerPlaybackStatus.playing);
+      expect(state.isLoadingStream, isFalse);
+      expect(state.isPlaying, isTrue);
+    });
+
+    test('eager playing during direct load reconciles after '
+        'suppression lifts (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack],
+        overrideStreamUrl: 'https://audio.example/direct.m4a',
+      );
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      final state = container.read(playerControllerProvider);
+      expect(state.status, PlayerPlaybackStatus.playing);
+      expect(state.isLoadingStream, isFalse);
+      expect(state.isPlaying, isTrue);
+    });
+
+    test('offline direct load requests eagerPlay and a completion during load advances (#263)', () async {
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: songTrack,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 16,
+          durationMs: 180000,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList(List<int>.filled(16, 1)),
+      );
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend.loadGate = gate;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack, songTwo],
+      );
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+
+      // A very short track finishes before its load settles.
+      audioBackend.simulateStateOnly(PlayerPlaybackStatus.completed);
+      audioBackend.simulateCompleted();
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        songTwo.videoId,
+      );
+    });
+
+    test(
+      'explicit URL direct load moves the buffered bar during load (#263)',
+      () async {
+        final ctrl = container.read(playerControllerProvider.notifier);
+        final gate = Completer<void>();
+        audioBackend.loadGate = gate;
+        final playing = ctrl.playTrack(
+          songTrack,
+          queue: const [songTrack],
+          overrideStreamUrl: 'https://audio.example/direct.m4a',
+        );
+        await _pumpMicrotasks(16);
+
+        expect(
+          container.read(playerControllerProvider).isLoadingStream,
+          isTrue,
+        );
+        expect(audioBackend.lastEagerPlay, isTrue);
+        audioBackend.simulateBufferedPosition(72000);
+        audioBackend.simulatePosition(30000);
+        await _pumpMicrotasks();
+        // The bar moves while loading; position stays suppressed.
+        expect(
+          container.read(playerBufferedPositionNotifierProvider).value,
+          72000,
+        );
+        expect(container.read(playerPositionNotifierProvider).value, 0);
+
+        gate.complete();
+        await playing;
+        await _pumpMicrotasks();
+        expect(container.read(playerControllerProvider).isPlaying, isTrue);
+      },
+    );
+
+    test(
+      'OS pause during offline direct load wins over post-load play (#263)',
+      () async {
+        await offlineStore.saveTrack(
+          record: DownloadedTrackRecord(
+            track: songTrack,
+            mimeType: 'audio/mp4',
+            audioSizeBytes: 16,
+            durationMs: 180000,
+            downloadedAt: DateTime.utc(2026),
+          ),
+          audioBytes: Uint8List.fromList(List<int>.filled(16, 1)),
+        );
+        final ctrl = container.read(playerControllerProvider.notifier);
+        final gate = Completer<void>();
+        audioBackend.loadGate = gate;
+        final playing = ctrl.playTrack(
+          songTrack,
+          queue: const [songTrack, songTwo],
+        );
+        await _pumpMicrotasks(16);
+        expect(audioBackend.lastEagerPlay, isTrue);
+        expect(audioBackend.remotePlayHandledExternally, isTrue);
+
+        audioBackend.simulatePauseRequest();
+        await _pumpMicrotasks();
+        expect(
+          container.read(playerControllerProvider).status,
+          PlayerPlaybackStatus.paused,
+        );
+        expect(
+          container.read(playerControllerProvider).isLoadingStream,
+          isFalse,
+        );
+
+        gate.complete();
+        await playing;
+        await _pumpMicrotasks(16);
+        final state = container.read(playerControllerProvider);
+        expect(state.currentTrack?.videoId, songTrack.videoId);
+        expect(state.status, PlayerPlaybackStatus.paused);
+        expect(state.isPlaying, isFalse);
+        expect(audioBackend.playCallCount, 0);
+        expect(audioBackend.remotePlayHandledExternally, isFalse);
+
+        // The loaded source can still be played afterwards.
+        await ctrl.togglePlayPause();
+        await _pumpMicrotasks();
+        expect(container.read(playerControllerProvider).isPlaying, isTrue);
+      },
+    );
+
+    test(
+      'button pause during direct load wins over post-load play (#263)',
+      () async {
+        final ctrl = container.read(playerControllerProvider.notifier);
+        var now = Duration.zero;
+        ctrl.monotonicNow = () => now;
+        final gate = Completer<void>();
+        audioBackend.loadGate = gate;
+        final playing = ctrl.playTrack(
+          songTrack,
+          queue: const [songTrack],
+          overrideStreamUrl: 'https://audio.example/direct.m4a',
+        );
+        await _pumpMicrotasks(16);
+        expect(audioBackend.lastEagerPlay, isTrue);
+
+        // Past the repeated-press window, the button is a pause.
+        now += const Duration(seconds: 2);
+        await ctrl.togglePlayPause();
+        await _pumpMicrotasks();
+        expect(
+          container.read(playerControllerProvider).status,
+          PlayerPlaybackStatus.paused,
+        );
+
+        gate.complete();
+        await playing;
+        await _pumpMicrotasks(16);
+        expect(
+          container.read(playerControllerProvider).status,
+          PlayerPlaybackStatus.paused,
+        );
+        expect(container.read(playerControllerProvider).isPlaying, isFalse);
+        expect(audioBackend.playCallCount, 0);
+      },
+    );
+
+    test('OS play during direct load clears the pause intent (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend.loadGate = gate;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack],
+        overrideStreamUrl: 'https://audio.example/direct.m4a',
+      );
+      await _pumpMicrotasks(16);
+
+      audioBackend.simulatePauseRequest();
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.paused,
+      );
+
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+      expect(audioBackend.playCallCount, 1);
     });
 
     test('re-syncs buffered position when duration resolves after initial buffer event', () async {

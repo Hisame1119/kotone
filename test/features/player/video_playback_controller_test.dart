@@ -1093,6 +1093,9 @@ void main() {
         audioBackend.simulateRemoteSeekRequest(50000);
         await _pumpMicrotasks(20);
         expect(audioBackend.lastKeepExternalPlayback, isTrue);
+        // Preparing the song behind the video never requests eager
+        // play (#263).
+        expect(audioBackend.lastEagerPlay, isFalse);
         expect(audioBackend.externalPlaybackActive, isFalse);
         expect(audioBackend.currentPositionMs, 40000);
       },
