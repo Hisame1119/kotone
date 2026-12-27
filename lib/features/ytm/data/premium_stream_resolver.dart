@@ -254,6 +254,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
     _log('resolve start lastResort=$lastResort');
     final stopwatch = Stopwatch()..start();
     try {
+      _throwIfCancelled(cancelToken);
       final meta = await _ensurePlayerMeta(cancelToken: cancelToken);
       if (meta != null) {
         unawaited(_cleanupStaleCaches(meta.playerId));
@@ -262,6 +263,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
         _log('player meta unavailable');
         return (stream: null, decipherFailed: false);
       }
+      _throwIfCancelled(cancelToken);
 
       final payload = <String, dynamic>{
         'context': {
@@ -458,6 +460,7 @@ class PremiumStreamResolver implements PremiumAudioResolver {
           durationSeconds: durationSeconds,
           durationMs: approxMs,
           expiresAt: YtmInnerTubeParser.parseStreamExpiry(url),
+          decipherMs: solveMs,
           headers: const {'User-Agent': webRemixUserAgent},
         ),
         decipherFailed: false,

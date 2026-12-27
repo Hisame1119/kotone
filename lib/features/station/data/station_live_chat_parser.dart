@@ -1,4 +1,5 @@
 import '../domain/station_live_chat_models.dart';
+import 'live_chat_image_cache.dart';
 
 typedef _Kind = StationLiveChatMessageKind;
 
@@ -183,6 +184,10 @@ class StationLiveChatParser {
     if (memberRenderer is Map) {
       return _parseRenderer(memberRenderer, kind: _Kind.membership);
     }
+    final stickerRenderer = item['liveChatPaidStickerRenderer'];
+    if (stickerRenderer is Map) {
+      return _parseStickerRenderer(stickerRenderer);
+    }
     return null;
   }
 
@@ -195,10 +200,13 @@ class StationLiveChatParser {
     if (id.isEmpty) return null;
 
     final authorName = _extractText(renderer['authorName']).trim();
-    final text = _extractMessageRuns(renderer['message']).trim();
+    final runs = _extractMessageRuns(renderer['message']);
+    final text = _flattenRuns(runs);
     // Only paid/membership renderers carry these fields; the UI picks by kind.
     final purchaseAmount = _extractText(renderer['purchaseAmountText']).trim();
-    final headerSubtext = _extractMessageRuns(renderer['headerSubtext']).trim();
+    final headerSubtext = _flattenRuns(
+      _extractMessageRuns(renderer['headerSubtext']),
+    );
     if (text.isEmpty && purchaseAmount.isEmpty && headerSubtext.isEmpty) {
       return null;
     }
@@ -212,6 +220,7 @@ class StationLiveChatParser {
       id: id,
       authorName: authorName.isEmpty ? 'YouTube' : authorName,
       text: text,
+      runs: List<StationLiveChatRun>.unmodifiable(runs),
       authorPhotoUrl: photoUrl,
       timestampUsec: timestampUsec,
       badges: List<StationLiveChatAuthorBadge>.unmodifiable(badges),
@@ -224,6 +233,49 @@ class StationLiveChatParser {
       headerTextColorValue: _parseColorValue(colors['headerTextColor']),
       bodyBackgroundColorValue: _parseColorValue(colors['bodyBackgroundColor']),
       bodyTextColorValue: _parseColorValue(colors['bodyTextColor']),
+    );
+  }
+
+  static StationLiveChatMessage? _parseStickerRenderer(
+    Map<dynamic, dynamic> renderer,
+  ) {
+    final idRaw = renderer['id'];
+    final id = idRaw is String ? idRaw.trim() : '';
+    if (id.isEmpty) return null;
+
+    final authorName = _extractText(renderer['authorName']).trim();
+    final purchaseAmount = _extractText(renderer['purchaseAmountText']).trim();
+    final stickerNode = renderer['sticker'];
+    final stickerImageUrl = _extractBestValidatedThumbnailUrl(stickerNode);
+    final stickerLabel = _extractAccessibilityLabel(stickerNode);
+    if (stickerImageUrl == null &&
+        stickerLabel == null &&
+        purchaseAmount.isEmpty) {
+      return null;
+    }
+
+    final photoUrl = _extractBestThumbnailUrl(renderer['authorPhoto']);
+    final timestampUsec = _parseTimestampUsec(renderer['timestampUsec']);
+    final badges = _parseBadges(renderer['authorBadges']);
+
+    return StationLiveChatMessage(
+      id: id,
+      authorName: authorName.isEmpty ? 'YouTube' : authorName,
+      text: stickerLabel ?? '',
+      runs: const <StationLiveChatRun>[],
+      authorPhotoUrl: photoUrl,
+      timestampUsec: timestampUsec,
+      badges: List<StationLiveChatAuthorBadge>.unmodifiable(badges),
+      kind: _Kind.sticker,
+      purchaseAmountText: purchaseAmount.isEmpty ? null : purchaseAmount,
+      stickerImageUrl: stickerImageUrl,
+      stickerLabel: stickerLabel,
+      headerBackgroundColorValue: _parseColorValue(
+        renderer['moneyChipBackgroundColor'],
+      ),
+      headerTextColorValue: _parseColorValue(renderer['moneyChipTextColor']),
+      bodyBackgroundColorValue: _parseColorValue(renderer['backgroundColor']),
+      bodyTextColorValue: _parseColorValue(renderer['authorNameTextColor']),
     );
   }
 
@@ -251,45 +303,113 @@ class StationLiveChatParser {
     return '';
   }
 
-  static String _extractMessageRuns(dynamic messageNode) {
-    if (messageNode is! Map) return '';
-    final simple = messageNode['simpleText'];
-    if (simple is String) return simple;
-    final runs = messageNode['runs'];
-    if (runs is! List) return '';
+  static String _flattenRuns(List<StationLiveChatRun> runs) {
+    if (runs.isEmpty) return '';
     final buffer = StringBuffer();
     for (final run in runs) {
+      buffer.write(run.text);
+    }
+    return buffer.toString();
+  }
+
+  /// Parses structured message runs, merging adjacent plain-text runs and
+  /// trimming leading/trailing whitespace across the whole sequence.
+  static List<StationLiveChatRun> _extractMessageRuns(dynamic messageNode) {
+    if (messageNode is! Map) return const <StationLiveChatRun>[];
+    final simple = messageNode['simpleText'];
+    if (simple is String) {
+      final trimmed = simple.trim();
+      return trimmed.isEmpty
+          ? const <StationLiveChatRun>[]
+          : <StationLiveChatRun>[StationLiveChatRun(text: trimmed)];
+    }
+    final rawRuns = messageNode['runs'];
+    if (rawRuns is! List) return const <StationLiveChatRun>[];
+
+    final result = <StationLiveChatRun>[];
+    final textBuffer = StringBuffer();
+
+    void flushText() {
+      if (textBuffer.isEmpty) return;
+      result.add(StationLiveChatRun(text: textBuffer.toString()));
+      textBuffer.clear();
+    }
+
+    for (final run in rawRuns) {
       if (run is! Map) continue;
       final text = run['text'];
       if (text is String) {
-        buffer.write(text);
+        textBuffer.write(text);
         continue;
       }
       final emoji = run['emoji'];
       if (emoji is Map) {
         final isCustom = emoji['isCustomEmoji'] == true;
-        final shortcuts = emoji['shortcuts'];
-        if (isCustom && shortcuts is List && shortcuts.isNotEmpty) {
-          final first = shortcuts.first;
-          if (first is String && first.isNotEmpty) {
-            buffer.write(first);
+        final fallback = _extractEmojiFallbackText(emoji, isCustom: isCustom);
+        if (fallback == null) continue;
+        if (isCustom) {
+          final imageUrl = _extractBestValidatedThumbnailUrl(emoji['image']);
+          if (imageUrl != null) {
+            flushText();
+            result.add(StationLiveChatRun(text: fallback, imageUrl: imageUrl));
             continue;
           }
         }
-        final emojiId = emoji['emojiId'];
-        if (emojiId is String && emojiId.isNotEmpty) {
-          buffer.write(emojiId);
-          continue;
-        }
-        if (shortcuts is List && shortcuts.isNotEmpty) {
-          final first = shortcuts.first;
-          if (first is String && first.isNotEmpty) {
-            buffer.write(first);
-          }
-        }
+        textBuffer.write(fallback);
       }
     }
-    return buffer.toString();
+    flushText();
+
+    // Trim leading whitespace from leading text runs.
+    while (result.isNotEmpty && !result.first.isEmojiImage) {
+      final trimmed = result.first.text.trimLeft();
+      if (trimmed.isEmpty) {
+        result.removeAt(0);
+      } else {
+        if (trimmed != result.first.text) {
+          result[0] = StationLiveChatRun(text: trimmed);
+        }
+        break;
+      }
+    }
+    // Trim trailing whitespace from trailing text runs.
+    while (result.isNotEmpty && !result.last.isEmojiImage) {
+      final trimmed = result.last.text.trimRight();
+      if (trimmed.isEmpty) {
+        result.removeLast();
+      } else {
+        if (trimmed != result.last.text) {
+          result[result.length - 1] = StationLiveChatRun(text: trimmed);
+        }
+        break;
+      }
+    }
+
+    return result;
+  }
+
+  static String? _extractEmojiFallbackText(
+    Map<dynamic, dynamic> emoji, {
+    required bool isCustom,
+  }) {
+    final shortcuts = emoji['shortcuts'];
+    if (isCustom && shortcuts is List && shortcuts.isNotEmpty) {
+      final first = shortcuts.first;
+      if (first is String && first.isNotEmpty) {
+        return first;
+      }
+    }
+    final emojiId = emoji['emojiId'];
+    if (emojiId is String && emojiId.isNotEmpty) {
+      return emojiId;
+    }
+    if (shortcuts is List && shortcuts.isNotEmpty) {
+      final first = shortcuts.first;
+      if (first is String && first.isNotEmpty) {
+        return first;
+      }
+    }
+    return null;
   }
 
   static String? _extractBestThumbnailUrl(dynamic photoNode) {
@@ -306,6 +426,35 @@ class StationLiveChatParser {
       }
     }
     return null;
+  }
+
+  static String? _extractBestValidatedThumbnailUrl(dynamic node) {
+    if (node is! Map) return null;
+    final thumbs = node['thumbnails'];
+    if (thumbs is! List || thumbs.isEmpty) return null;
+    for (var i = thumbs.length - 1; i >= 0; i--) {
+      final item = thumbs[i];
+      if (item is Map) {
+        final rawUrl = item['url'];
+        if (rawUrl is String) {
+          final normalized = LiveChatImageUrl.normalize(rawUrl);
+          if (normalized != null) return normalized;
+        }
+      }
+    }
+    return null;
+  }
+
+  static String? _extractAccessibilityLabel(dynamic node) {
+    if (node is! Map) return null;
+    final accessibility = node['accessibility'];
+    if (accessibility is! Map) return null;
+    final data = accessibility['accessibilityData'];
+    if (data is! Map) return null;
+    final label = data['label'];
+    if (label is! String) return null;
+    final trimmed = label.trim();
+    return trimmed.isEmpty ? null : trimmed;
   }
 
   static int? _parseTimestampUsec(dynamic raw) {

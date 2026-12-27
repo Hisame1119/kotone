@@ -7,10 +7,15 @@ import 'package:material_ui/material_ui.dart';
 /// アルバムアート事前ブラー加工テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
 ///
 /// 毎フレーム `ImageFilter.blur` を生成せず、曲切替時のみ 1 度オフスクリーンブラーを焼き込んだ
-/// 256×256 テクスチャと手動バイリニア補間シェーダーで描画する。
-/// 動きが遅い背景のため更新は約 30Hz に間引き（[frameInterval]）、
-/// 一時停止中・省電力時はタイマー自体を止めてフレーム描画を発生させない。
+/// 128×128 テクスチャと手動バイリニア補間シェーダーで描画する。
+/// 動きが遅い背景のため定常更新は間引き（[frameInterval]、Web は発熱対策で約 10Hz）、
+/// 一時停止中・省電力時は定常タイマー自体を止めてフレーム描画を発生させない。
 /// [externalTickMs] が渡された場合は独自タイマーを作らず、呼び出し側の単一クロックへ同期する。
+/// テクスチャ差し替え・削除・シェーダー初回ロードは、表示中の値から連続に遷移する
+/// 一回限りのクロスフェード（[transitionInterval]、約 0.6 秒）で即時切替のチラつきを防ぐ。
+/// 遷移は定常クロックとは独立に進み、完了で止まる。
+/// ただし [AmbientBackgroundWidget.visible] が false の間（全画面プレイヤーが
+/// 閉じている等）は遷移も止め、表示に戻った時点で続きから進める。
 class AmbientBackgroundWidget extends StatefulWidget {
   const AmbientBackgroundWidget({
     super.key,
@@ -18,16 +23,35 @@ class AmbientBackgroundWidget extends StatefulWidget {
     this.artworkProvider,
     this.lowPowerMode = false,
     this.paused = false,
+    this.visible = true,
     this.externalTickMs,
   });
 
-  /// アンビエント更新間隔。60/120Hz の表示でも約 30Hz までに抑える。
-  static const Duration frameInterval = Duration(milliseconds: 33);
+  /// 定常アンビエント更新間隔。ネイティブは約 30Hz、Web は発熱対策で約 10Hz。
+  static Duration frameIntervalFor({required bool isWeb}) => isWeb
+      ? const Duration(milliseconds: 100)
+      : const Duration(milliseconds: 33);
+
+  /// テストで Web 間引きを再現するための上書き口。
+  @visibleForTesting
+  static Duration? debugFrameIntervalOverride;
+
+  static Duration get frameInterval =>
+      debugFrameIntervalOverride ?? frameIntervalFor(isWeb: kIsWeb);
+
+  /// テクスチャ遷移の刻み。定常間隔によらず約 30Hz で滑らかに進める。
+  static const Duration transitionInterval = Duration(milliseconds: 33);
+
+  /// テクスチャ混合重みの上限（従来の固定値）。
+  static const double maxTextureWeight = 0.86;
 
   final List<Color> palette;
   final ImageProvider? artworkProvider;
   final bool lowPowerMode;
   final bool paused;
+
+  /// 画面に見えているか。false の間は遷移タイマーも止めてフレームを発生させない。
+  final bool visible;
 
   /// 外部の単一フレームクロック（単調増加する経過 ms）。
   ///
@@ -47,7 +71,15 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
   ui.FragmentProgram? _program;
   ui.Image? _dummyTexture;
+  ui.Image? _previousTexture;
   ui.Image? _artworkTexture;
+  double _textureMix = 1.0;
+  double _textureWeight = 0.0;
+  double _textureWeightTarget = 0.0;
+  double _shaderIntro = 0.0;
+  bool _shaderReady = false;
+  Timer? _transitionTimer;
+  int _bakePendingCount = 0;
   ImageStream? _imageStream;
   ImageStreamListener? _imageStreamListener;
   int _artworkLoadGeneration = 0;
@@ -100,7 +132,9 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       }
       setState(() {
         _program = program;
+        _shaderReady = true;
       });
+      _syncTransitionTimer();
     } catch (_) {
       // シェーダー未ロード環境（ヘッドレステスト等）ではフォールバックグラデーションを描画する
     }
@@ -125,11 +159,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _clearArtworkStream();
     final generation = ++_artworkLoadGeneration;
     if (provider == null) {
-      if (_artworkTexture != null) {
-        _artworkTexture?.dispose();
-        _artworkTexture = null;
-        if (mounted) setState(() {});
-      }
+      _removeTexture();
       return;
     }
 
@@ -148,12 +178,8 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
         _applyBlurredArtwork(cloned, generation);
       },
       onError: (_, _) {
-        if (!_disposed &&
-            generation == _artworkLoadGeneration &&
-            _artworkTexture != null) {
-          _artworkTexture?.dispose();
-          _artworkTexture = null;
-          if (mounted) setState(() {});
+        if (!_disposed && generation == _artworkLoadGeneration) {
+          _removeTexture();
         }
       },
     );
@@ -177,11 +203,200 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       return;
     }
 
-    _artworkTexture?.dispose();
-    _artworkTexture = processed;
-    if (mounted) {
-      setState(() {});
+    await _installTexture(processed, generation);
+  }
+
+  /// 新テクスチャを表示中の混合から連続に差し替える。
+  Future<void> _installTexture(ui.Image processed, int generation) async {
+    if (_textureWeight == 0 && _textureWeightTarget == 0) {
+      // 表示されていない旧テクスチャを復活させず、空からフェードインする。
+      _previousTexture?.dispose();
+      _previousTexture = null;
+      _artworkTexture?.dispose();
+      _artworkTexture = null;
+      _textureMix = 1.0;
     }
+    final prev = _previousTexture;
+    final curr = _artworkTexture;
+    if (prev != null && curr != null && _textureMix > 0 && _textureMix < 1) {
+      // 表示中の混合を焼き込んで前とし、設置時点の表示と一致させる。
+      // 焼き込み中は遷移進行と前・現の dispose を凍結する。
+      _bakePendingCount++;
+      _syncTransitionTimer();
+      ui.Image baked;
+      try {
+        baked = await _bakeBlend(prev, curr, _textureMix);
+      } catch (_) {
+        baked = curr.clone();
+      } finally {
+        _bakePendingCount--;
+      }
+      if (_disposed || generation != _artworkLoadGeneration) {
+        baked.dispose();
+        processed.dispose();
+        _syncTransitionTimer();
+        return;
+      }
+      if (!mounted) {
+        baked.dispose();
+        processed.dispose();
+        return;
+      }
+      setState(() {
+        _previousTexture?.dispose();
+        _artworkTexture?.dispose();
+        _previousTexture = baked;
+        _artworkTexture = processed;
+        _textureMix = 0.0;
+        _textureWeightTarget = AmbientBackgroundWidget.maxTextureWeight;
+      });
+      _syncTransitionTimer();
+      return;
+    }
+
+    if (!mounted) {
+      processed.dispose();
+      return;
+    }
+    setState(() {
+      if (prev != null && curr != null && _textureMix <= 0) {
+        curr.dispose();
+        _artworkTexture = processed;
+        _textureMix = 0.0;
+      } else if (prev != null && curr != null) {
+        prev.dispose();
+        _previousTexture = curr;
+        _artworkTexture = processed;
+        _textureMix = 0.0;
+      } else if (curr != null) {
+        _previousTexture = curr;
+        _artworkTexture = processed;
+        _textureMix = 0.0;
+      } else if (prev != null) {
+        _artworkTexture = processed;
+        _textureMix = 0.0;
+      } else {
+        _artworkTexture = processed;
+        _textureMix = 1.0;
+        _textureWeight = 0.0;
+      }
+      _textureWeightTarget = AmbientBackgroundWidget.maxTextureWeight;
+    });
+    _syncTransitionTimer();
+  }
+
+  /// テクスチャ削除は重みを 0 へ落としてから捨てる。繰り返しは冪等。
+  void _removeTexture() {
+    if (_previousTexture == null && _artworkTexture == null) return;
+    if (_textureWeight == 0 && _bakePendingCount == 0) {
+      if (mounted) {
+        setState(() {
+          _previousTexture?.dispose();
+          _previousTexture = null;
+          _artworkTexture?.dispose();
+          _artworkTexture = null;
+          _textureMix = 1.0;
+          _textureWeightTarget = 0.0;
+        });
+      } else {
+        _previousTexture?.dispose();
+        _previousTexture = null;
+        _artworkTexture?.dispose();
+        _artworkTexture = null;
+        _textureMix = 1.0;
+        _textureWeightTarget = 0.0;
+      }
+      _syncTransitionTimer();
+      return;
+    }
+    _textureWeightTarget = 0.0;
+    _syncTransitionTimer();
+  }
+
+  Future<ui.Image> _bakeBlend(ui.Image prev, ui.Image curr, double mix) {
+    const size = _artworkTexSize;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final dst = Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble());
+    canvas.drawImageRect(
+      prev,
+      Rect.fromLTWH(0, 0, prev.width.toDouble(), prev.height.toDouble()),
+      dst,
+      Paint(),
+    );
+    canvas.drawImageRect(
+      curr,
+      Rect.fromLTWH(0, 0, curr.width.toDouble(), curr.height.toDouble()),
+      dst,
+      Paint()..color = Color.fromRGBO(255, 255, 255, mix.clamp(0.0, 1.0)),
+    );
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImage(size, size);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  bool get _transitionActive =>
+      _shaderReady &&
+      (_shaderIntro < 1 ||
+          _textureMix < 1 ||
+          _textureWeight != _textureWeightTarget);
+
+  void _syncTransitionTimer() {
+    if (_transitionActive &&
+        _appResumed &&
+        widget.visible &&
+        !_disposed &&
+        _bakePendingCount == 0) {
+      _transitionTimer ??= Timer.periodic(
+        AmbientBackgroundWidget.transitionInterval,
+        (_) => _advanceTransition(),
+      );
+    } else {
+      _transitionTimer?.cancel();
+      _transitionTimer = null;
+    }
+  }
+
+  void _advanceTransition() {
+    if (_disposed || !_appResumed || !widget.visible || _bakePendingCount > 0) {
+      _syncTransitionTimer();
+      return;
+    }
+    const dtSec = 33 / 1000.0;
+    if (mounted) {
+      setState(() {
+        _shaderIntro = (_shaderIntro + dtSec / 0.6).clamp(0.0, 1.0);
+        _textureMix = (_textureMix + dtSec / 0.6).clamp(0.0, 1.0);
+        final weightStep =
+            AmbientBackgroundWidget.maxTextureWeight * dtSec / 0.6;
+        if (_textureWeight < _textureWeightTarget) {
+          _textureWeight = (_textureWeight + weightStep).clamp(
+            0.0,
+            _textureWeightTarget,
+          );
+        } else if (_textureWeight > _textureWeightTarget) {
+          _textureWeight = (_textureWeight - weightStep).clamp(
+            _textureWeightTarget,
+            AmbientBackgroundWidget.maxTextureWeight,
+          );
+        }
+        if (_textureWeight == 0 && _textureWeightTarget == 0) {
+          // 不可視の旧混合を残さない。mix の途中でも両方捨てて空にする。
+          _previousTexture?.dispose();
+          _previousTexture = null;
+          _artworkTexture?.dispose();
+          _artworkTexture = null;
+          _textureMix = 1.0;
+        } else if (_textureMix >= 1 && _textureWeight == _textureWeightTarget) {
+          _previousTexture?.dispose();
+          _previousTexture = null;
+        }
+      });
+    }
+    _syncTransitionTimer();
   }
 
   Future<ui.Image> _buildPreblurredArtwork(ui.Image src) async {
@@ -227,6 +442,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
     _syncTimer();
+    _syncTransitionTimer();
   }
 
   void _unsubscribeExternalTick() {
@@ -318,6 +534,10 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       _resolveArtwork(widget.artworkProvider);
     }
 
+    if (oldWidget.visible != widget.visible) {
+      _syncTransitionTimer();
+    }
+
     if (oldWidget.lowPowerMode != widget.lowPowerMode ||
         oldWidget.paused != widget.paused ||
         oldWidget.externalTickMs != widget.externalTickMs) {
@@ -336,9 +556,11 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _disposed = true;
     _artworkLoadGeneration++;
     _timer?.cancel();
+    _transitionTimer?.cancel();
     _unsubscribeExternalTick();
     _clearArtworkStream();
     _dummyTexture?.dispose();
+    _previousTexture?.dispose();
     _artworkTexture?.dispose();
     _timeNotifier.dispose();
     super.dispose();
@@ -349,34 +571,50 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     final program = _program;
     final dummy = _dummyTexture;
     if (program == null || dummy == null) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              _currentPalette[0].withValues(alpha: 0.72),
-              _currentPalette[1].withValues(alpha: 0.56),
-              const Color(0xFF0A0A0F),
-            ],
-          ),
-        ),
-        child: const SizedBox.expand(),
-      );
+      return _buildFallback();
     }
 
     return RepaintBoundary(
-      child: CustomPaint(
-        painter: _AmbientShaderPainter(
-          program: program,
-          timeNotifier: _timeNotifier,
-          palette: List<Color>.of(_currentPalette),
-          dummyTexture: dummy,
-          artworkTexture: _artworkTexture,
-          lowPowerMode: widget.lowPowerMode,
-        ),
-        child: const SizedBox.expand(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_shaderIntro < 1) Positioned.fill(child: _buildFallback()),
+          Positioned.fill(
+            child: CustomPaint(
+              painter: AmbientShaderPainter(
+                program: program,
+                timeNotifier: _timeNotifier,
+                palette: List<Color>.of(_currentPalette),
+                dummyTexture: dummy,
+                previousTexture: _previousTexture,
+                artworkTexture: _artworkTexture,
+                textureMix: _textureMix,
+                textureWeight: _textureWeight,
+                introAlpha: _shaderIntro,
+                lowPowerMode: widget.lowPowerMode,
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildFallback() {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            _currentPalette[0].withValues(alpha: 0.72),
+            _currentPalette[1].withValues(alpha: 0.56),
+            const Color(0xFF0A0A0F),
+          ],
+        ),
+      ),
+      child: const SizedBox.expand(),
     );
   }
 
@@ -403,13 +641,19 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   }
 }
 
-class _AmbientShaderPainter extends CustomPainter {
-  _AmbientShaderPainter({
+/// アンビエント背景シェーダーの painter。遷移状態をテストから観測できるよう公開する。
+@visibleForTesting
+class AmbientShaderPainter extends CustomPainter {
+  AmbientShaderPainter({
     required this.program,
     required this.timeNotifier,
     required this.palette,
     required this.dummyTexture,
+    required this.previousTexture,
     required this.artworkTexture,
+    required this.textureMix,
+    required this.textureWeight,
+    required this.introAlpha,
     required this.lowPowerMode,
   }) : super(repaint: timeNotifier);
 
@@ -417,7 +661,17 @@ class _AmbientShaderPainter extends CustomPainter {
   final ValueNotifier<double> timeNotifier;
   final List<Color> palette;
   final ui.Image dummyTexture;
+  final ui.Image? previousTexture;
   final ui.Image? artworkTexture;
+
+  /// 0 = 前テクスチャのみ、1 = 現テクスチャのみ。
+  final double textureMix;
+
+  /// テクスチャ混合重み（0〜[AmbientBackgroundWidget.maxTextureWeight]）。
+  final double textureWeight;
+
+  /// シェーダー初回ロード時のフェードイン不透明度。
+  final double introAlpha;
   final bool lowPowerMode;
 
   @override
@@ -440,19 +694,26 @@ class _AmbientShaderPainter extends CustomPainter {
     shader.setFloat(10, cC.r);
     shader.setFloat(11, cC.g);
     shader.setFloat(12, cC.b);
-    shader.setFloat(13, artworkTexture != null ? 1.0 : 0.0);
+    shader.setFloat(13, textureMix);
+    shader.setFloat(14, textureWeight);
+    shader.setFloat(15, introAlpha);
 
     shader.setImageSampler(0, artworkTexture ?? dummyTexture);
+    shader.setImageSampler(1, previousTexture ?? dummyTexture);
 
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
   @override
-  bool shouldRepaint(covariant _AmbientShaderPainter oldDelegate) {
+  bool shouldRepaint(covariant AmbientShaderPainter oldDelegate) {
     // 一時停止中にパレットだけ変わった場合も再描画する
     // （timeNotifier が進まないため shouldRepaint で拾う必要がある）。
     return oldDelegate.program != program ||
+        oldDelegate.previousTexture != previousTexture ||
         oldDelegate.artworkTexture != artworkTexture ||
+        oldDelegate.textureMix != textureMix ||
+        oldDelegate.textureWeight != textureWeight ||
+        oldDelegate.introAlpha != introAlpha ||
         oldDelegate.lowPowerMode != lowPowerMode ||
         !_samePalette(oldDelegate.palette, palette);
   }

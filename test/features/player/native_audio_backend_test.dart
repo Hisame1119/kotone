@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -259,14 +261,448 @@ void main() {
   });
 
   test('only progressive HTTP on iOS reports loaded fragments', () {
-    bool reports(String url, [TargetPlatform platform = TargetPlatform.iOS]) =>
-        reportsLoadedFragments(url, platform: platform);
+    bool reports(
+      String url, {
+      TargetPlatform platform = TargetPlatform.iOS,
+      bool iosHttpPreciseTiming = true,
+    }) => reportsLoadedFragments(
+      url,
+      platform: platform,
+      iosHttpPreciseTiming: iosHttpPreciseTiming,
+    );
     expect(reports('https://example.com/videoplayback?id=x'), isTrue);
+    expect(
+      reports(
+        'https://example.com/videoplayback?id=x',
+        iosHttpPreciseTiming: false,
+      ),
+      isFalse,
+    );
     expect(reports('https://example.com/index.m3u8'), isFalse);
     expect(reports('file:///tmp/a.m4a'), isFalse);
     expect(
-      reports('https://example.com/videoplayback', TargetPlatform.android),
+      reports(
+        'https://example.com/videoplayback',
+        platform: TargetPlatform.android,
+      ),
       isFalse,
     );
+  });
+
+  group('iOS HTTP precise timing A/B switch and native load config (#229)', () {
+    bool? preciseOf(UriAudioSource source) => (source as ProgressiveAudioSource)
+        .options
+        ?.darwinAssetOptions
+        ?.preferPreciseDurationAndTiming;
+
+    test('iosHttpPreciseTimingEnabled defaults to true to protect #221', () {
+      expect(iosHttpPreciseTimingEnabled, isTrue);
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'disabling iosHttpPreciseTiming affects only iOS progressive HTTP',
+      () {
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isFalse,
+        );
+        expect(
+          describeNativeAudioSourceForLog(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+            iosHttpPreciseTiming: false,
+          ),
+          'kind=http precise=false',
+        );
+        // Local files and Android remain unaffected.
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'file:///tmp/demo.m4a',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.android,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('buildNativeAudioLoadConfiguration configures Android and Darwin', () {
+      final config = buildNativeAudioLoadConfiguration();
+      final android = config.androidLoadControl!;
+      expect(android.minBufferDuration, const Duration(minutes: 10));
+      expect(android.maxBufferDuration, const Duration(minutes: 10));
+      expect(
+        android.bufferForPlaybackDuration,
+        const Duration(milliseconds: 500),
+      );
+      expect(
+        android.bufferForPlaybackAfterRebufferDuration,
+        const Duration(milliseconds: 1500),
+      );
+      expect(android.prioritizeTimeOverSizeThresholds, isTrue);
+
+      final darwin = config.darwinLoadControl!;
+      // Off (#263): waiting to minimize stalling held the first audio
+      // until the 10-minute forward buffer was judged full enough.
+      expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
+      expect(
+        darwin.preferredForwardBufferDuration,
+        const Duration(minutes: 10),
+      );
+    });
+  });
+
+  group('loadWithEagerPlay (#263)', () {
+    test('issues play at source issuance, before the load completes', () async {
+      final events = <String>[];
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<String>(
+        eagerPlay: true,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => events.add('play'),
+        onSourceIssued: () => events.add('issued'),
+        load: (onSourceIssued) async {
+          events.add('load-start');
+          onSourceIssued();
+          await gate.future;
+          events.add('load-done');
+          return 'url';
+        },
+      );
+      // Play was issued while the load future is still pending.
+      expect(events, ['load-start', 'issued', 'play']);
+      gate.complete();
+      expect(await load, 'url');
+      expect(events, ['load-start', 'issued', 'play', 'load-done']);
+    });
+
+    test('a pause before issuance wins and no play is issued', () async {
+      var intent = 0;
+      final snapshot = intent;
+      var plays = 0;
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () => plays++,
+        load: (onSourceIssued) async {
+          // Pause lands while the source is still being prepared.
+          intent++;
+          onSourceIssued();
+          await gate.future;
+        },
+      );
+      expect(plays, 0);
+      gate.complete();
+      await load;
+      expect(plays, 0);
+    });
+
+    test('fallback issuance re-checks intent and re-issues play', () async {
+      var intent = 0;
+      var snapshot = intent;
+      final plays = <int>[];
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          // Issuing play bumps the intent; the snapshot follows it so a
+          // fallback issuance is not blocked by its own first play.
+          snapshot = ++intent;
+        },
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async {
+          onSourceIssued(); // primary source
+          onSourceIssued(); // fallback source after primary failed
+        },
+      );
+      expect(armed, 2);
+      expect(plays, [0, 1]);
+
+      // A pause between the primary failure and the fallback issuance
+      // blocks the fallback play too.
+      plays.clear();
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          snapshot = ++intent;
+        },
+        load: (onSourceIssued) async {
+          onSourceIssued();
+          intent++; // user pause during fallback load
+          onSourceIssued();
+        },
+      );
+      expect(plays, [2]);
+    });
+
+    test('stale completion during load is held back until eager play', () {
+      // Previous source finishing before the new source is issued.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: false,
+          leftPreviousCompleted: true,
+        ),
+        isTrue,
+      );
+      // Auto-advance: eager play issued but the player has not left
+      // the previous track's completed state yet, so a completed
+      // state is still the previous track, not the new one.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
+        isTrue,
+      );
+      // New source finishing after eager play and after leaving the
+      // previous completed state: genuine, even mid-load.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: false,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('source issuance waits for platform load dispatch, not the '
+        'setAudioSource call (#263)', () async {
+      // Realistic async lifecycle: setAudioSource suspends across
+      // awaits before the platform load is dispatched, so no
+      // player-state transition happens at call time. Issuance
+      // (eager play + buffered arm) must not fire until the
+      // platform reports loading for the new source.
+      final states = StreamController<PlayerState>.broadcast();
+      final loadGate = Completer<void>();
+      var issued = 0;
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.completed,
+        loadFuture: loadGate.future,
+        onSourceIssued: () => issued++,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The previous track's completed state re-emitted for the new
+      // load generation does not prove dispatch.
+      states.add(PlayerState(true, ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The platform load moves the player out of completed into
+      // loading: dispatch is proven and issuance fires once.
+      states.add(PlayerState(false, ProcessingState.loading));
+      await signalling;
+      expect(issued, 1);
+      states.add(PlayerState(true, ProcessingState.ready));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 1);
+      loadGate.complete();
+      await states.close();
+    });
+
+    test('source issuance fires on load settle without a transition, '
+        'and never on load failure (#263)', () async {
+      final states = StreamController<PlayerState>.broadcast();
+      var issued = 0;
+
+      // Previous state already buffering and no distinct transition:
+      // a successful load settle still signals issuance.
+      await signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.buffering,
+        loadFuture: Future<void>.value(),
+        onSourceIssued: () => issued++,
+      );
+      expect(issued, 1);
+
+      // A failed load never signals, so no eager play is issued for
+      // a source that did not load (the fallback signals itself).
+      final failed = Completer<void>();
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.ready,
+        loadFuture: failed.future,
+        onSourceIssued: () => issued++,
+      );
+      failed.completeError(StateError('load failed'));
+      await signalling;
+      expect(issued, 1);
+      await states.close();
+    });
+
+    test('issuance transition table (#263)', () {
+      bool issued(ProcessingState before, ProcessingState current) =>
+          isSourceIssuedTransition(before: before, current: current);
+      // Same state never proves dispatch (BehaviorSubject replay).
+      for (final state in ProcessingState.values) {
+        expect(issued(state, state), isFalse, reason: '$state');
+      }
+      expect(
+        issued(ProcessingState.completed, ProcessingState.loading),
+        isTrue,
+      );
+      expect(issued(ProcessingState.ready, ProcessingState.buffering), isTrue);
+      expect(issued(ProcessingState.buffering, ProcessingState.ready), isTrue);
+      // Buffering -> loading only happens when a new platform load
+      // resets the player, so skipping away from a stalled track
+      // proves dispatch (#263 follow-up).
+      expect(
+        issued(ProcessingState.buffering, ProcessingState.loading),
+        isTrue,
+      );
+      // Loading -> buffering can still be the previous source
+      // reaching ready with an empty buffer; it does not prove the
+      // new load was dispatched.
+      expect(
+        issued(ProcessingState.loading, ProcessingState.buffering),
+        isFalse,
+      );
+      expect(
+        issued(ProcessingState.loading, ProcessingState.completed),
+        isTrue,
+      );
+      // Completed from completed/ready is the previous track.
+      expect(issued(ProcessingState.ready, ProcessingState.completed), isFalse);
+      expect(issued(ProcessingState.ready, ProcessingState.idle), isFalse);
+    });
+
+    test('completion in the runtime-fallback play window belongs to the '
+        'resumed track (#263)', () {
+      // Runtime fallback marks play issued for the generation before
+      // handler.play(); a completion inside that window (load still
+      // in flight) is genuine and must be emitted once.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      // Before play is issued, or before leaving the previous
+      // completed state, it is still the previous track.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: false,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.ready,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('completion during load is not emitted twice for one track', () {
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: false,
+          alreadyEmittedForTrack: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('eagerPlay false never issues play but still arms', () async {
+      var plays = 0;
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: false,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => plays++,
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async => onSourceIssued(),
+      );
+      expect(plays, 0);
+      expect(armed, 1);
+    });
   });
 }

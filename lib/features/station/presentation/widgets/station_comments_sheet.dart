@@ -9,6 +9,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_live_chat_models.dart';
 import '../controllers/station_live_chat_controller.dart';
+import 'live_chat_image.dart';
 
 /// Read-only live chat comments sheet for the station live screen.
 ///
@@ -322,10 +323,10 @@ class _LiveChatMessageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: message.isHighlighted ? _card() : _inline(),
+    child: message.isHighlighted ? _card(context) : _inline(context),
   );
 
-  Widget _inline() {
+  Widget _inline(BuildContext context) {
     final badges = message.badges;
     final authorColor = badges.contains(StationLiveChatAuthorBadge.owner)
         ? const Color(0xFFFFD54F)
@@ -333,6 +334,7 @@ class _LiveChatMessageRow extends StatelessWidget {
         ? const Color(0xFF64B5F6)
         : Colors.white.withValues(alpha: 0.72);
     final badge = _badgeIcon(badges);
+    final bodyStyle = _style(13.5, Colors.white);
     return _avatarRow(
       Text.rich(
         TextSpan(
@@ -349,10 +351,8 @@ class _LiveChatMessageRow extends StatelessWidget {
                   child: badge,
                 ),
               ),
-            TextSpan(
-              text: '  ${message.text}',
-              style: _style(13.5, Colors.white),
-            ),
+            TextSpan(text: '  ', style: bodyStyle),
+            ...liveChatMessageSpans(context, message, bodyStyle),
           ],
         ),
       ),
@@ -378,30 +378,48 @@ class _LiveChatMessageRow extends StatelessWidget {
   (Color, Color) _band(int? bg, int? fg, (Color, Color) fallback) =>
       bg == null || fg == null ? fallback : (Color(bg), Color(fg));
 
-  Widget _card() {
-    final isPaid = message.kind == StationLiveChatMessageKind.paid;
+  Widget _card(BuildContext context) {
+    final kind = message.kind;
+    final isMembership = kind == StationLiveChatMessageKind.membership;
+    final isSticker = kind == StationLiveChatMessageKind.sticker;
     final (headerBg, headerText) = _band(
       message.headerBackgroundColorValue,
       message.headerTextColorValue,
-      isPaid ? _paidHeader : _memberHeader,
+      isMembership ? _memberHeader : _paidHeader,
     );
     final (bodyBg, bodyText) = _band(
       message.bodyBackgroundColorValue,
       message.bodyTextColorValue,
-      isPaid ? _paidBody : _memberBody,
+      isMembership ? _memberBody : _paidBody,
     );
-    final headerLine = isPaid
-        ? message.purchaseAmountText
-        : message.headerSubtext;
-    final showBody =
-        message.text.isNotEmpty && message.text != message.headerSubtext;
-    const bandPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
-    return ClipRRect(
-      key: Key(
-        isPaid
-            ? 'station_live_chat_paid_card'
-            : 'station_live_chat_member_card',
+    final cardKey = switch (kind) {
+      StationLiveChatMessageKind.paid => const Key(
+        'station_live_chat_paid_card',
       ),
+      StationLiveChatMessageKind.membership => const Key(
+        'station_live_chat_member_card',
+      ),
+      StationLiveChatMessageKind.sticker => const Key(
+        'station_live_chat_sticker_card',
+      ),
+      StationLiveChatMessageKind.normal => const Key(
+        'station_live_chat_paid_card',
+      ),
+    };
+    final headerLine = isMembership
+        ? message.headerSubtext
+        : message.purchaseAmountText;
+    final hasStickerUrl =
+        message.stickerImageUrl != null && message.stickerImageUrl!.isNotEmpty;
+    final hasStickerLabel =
+        message.stickerLabel != null && message.stickerLabel!.isNotEmpty;
+    final showBody = isSticker
+        ? (hasStickerUrl || hasStickerLabel)
+        : (message.text.isNotEmpty && message.text != message.headerSubtext);
+    const bandPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
+    final bodyStyle = _style(13.5, bodyText);
+    return ClipRRect(
+      key: cardKey,
       borderRadius: BorderRadius.circular(8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -439,7 +457,30 @@ class _LiveChatMessageRow extends StatelessWidget {
               color: bodyBg,
               child: Padding(
                 padding: bandPadding,
-                child: Text(message.text, style: _style(13.5, bodyText)),
+                child: isSticker
+                    ? (hasStickerUrl
+                          ? Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: LiveChatStickerImage(
+                                key: const Key(
+                                  'station_live_chat_sticker_image',
+                                ),
+                                url: message.stickerImageUrl!,
+                                size: 72,
+                                fallbackLabel: message.stickerLabel,
+                                textStyle: bodyStyle,
+                              ),
+                            )
+                          : Text(message.stickerLabel!, style: bodyStyle))
+                    : Text.rich(
+                        TextSpan(
+                          children: liveChatMessageSpans(
+                            context,
+                            message,
+                            bodyStyle,
+                          ),
+                        ),
+                      ),
               ),
             ),
         ],
@@ -613,6 +654,142 @@ class _LiveChatOverlayRow extends StatelessWidget {
         ? '?'
         : message.authorName.characters.first.toUpperCase();
 
+    const overlayBodyStyle = TextStyle(
+      fontSize: 13,
+      height: 1.32,
+      fontWeight: FontWeight.w500,
+      color: Colors.white,
+      shadows: _textShadows,
+    );
+    final authorPrefixSpans = <InlineSpan>[
+      TextSpan(
+        text: message.authorName,
+        style: TextStyle(
+          fontSize: 12.5,
+          height: 1.32,
+          fontWeight: FontWeight.w700,
+          color: authorColor,
+          shadows: _textShadows,
+        ),
+      ),
+      if (isOwner)
+        const WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(start: 3),
+            child: Icon(Icons.star_rounded, size: 13, color: Color(0xFFFFD54F)),
+          ),
+        )
+      else if (isMod)
+        const WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(start: 3),
+            child: Icon(
+              Icons.shield_rounded,
+              size: 13,
+              color: Color(0xFF64B5F6),
+            ),
+          ),
+        )
+      else if (isVerified)
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 3),
+            child: Icon(
+              Icons.verified_rounded,
+              size: 13,
+              color: Colors.white.withValues(alpha: 0.78),
+            ),
+          ),
+        ),
+    ];
+
+    Widget content;
+    if (message.kind == StationLiveChatMessageKind.sticker) {
+      final hasAmount =
+          message.purchaseAmountText != null &&
+          message.purchaseAmountText!.isNotEmpty;
+      final hasStickerUrl =
+          message.stickerImageUrl != null &&
+          message.stickerImageUrl!.isNotEmpty;
+      final hasStickerLabel =
+          message.stickerLabel != null && message.stickerLabel!.isNotEmpty;
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                ...authorPrefixSpans,
+                if (hasAmount)
+                  TextSpan(
+                    text: '  ${message.purchaseAmountText}',
+                    style: overlayBodyStyle,
+                  ),
+              ],
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (hasStickerUrl)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: LiveChatStickerImage(
+                key: const Key('station_live_chat_overlay_sticker_image'),
+                url: message.stickerImageUrl!,
+                size: 40,
+                fallbackLabel: message.stickerLabel,
+                textStyle: overlayBodyStyle,
+                maxFallbackLines: 2,
+                includeSemantics: false,
+              ),
+            )
+          else if (hasStickerLabel)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                message.stickerLabel!,
+                style: overlayBodyStyle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+      );
+    } else {
+      final bodySpans = message.runs.isNotEmpty
+          ? liveChatMessageSpans(
+              context,
+              message,
+              overlayBodyStyle,
+              includeSemantics: false,
+            )
+          : <InlineSpan>[
+              TextSpan(
+                text: message.text.isNotEmpty
+                    ? message.text
+                    : (message.purchaseAmountText ??
+                          message.headerSubtext ??
+                          ''),
+                style: overlayBodyStyle,
+              ),
+            ];
+      content = Text.rich(
+        TextSpan(
+          children: [
+            ...authorPrefixSpans,
+            const TextSpan(text: '  ', style: overlayBodyStyle),
+            ...bodySpans,
+          ],
+        ),
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 7),
       child: Row(
@@ -633,73 +810,7 @@ class _LiveChatOverlayRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: message.authorName,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.32,
-                      fontWeight: FontWeight.w700,
-                      color: authorColor,
-                      shadows: _textShadows,
-                    ),
-                  ),
-                  if (isOwner)
-                    const WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.star_rounded,
-                          size: 13,
-                          color: Color(0xFFFFD54F),
-                        ),
-                      ),
-                    )
-                  else if (isMod)
-                    const WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.shield_rounded,
-                          size: 13,
-                          color: Color(0xFF64B5F6),
-                        ),
-                      ),
-                    )
-                  else if (isVerified)
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.verified_rounded,
-                          size: 13,
-                          color: Colors.white.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ),
-                  TextSpan(
-                    text:
-                        '  ${message.text.isNotEmpty ? message.text : (message.purchaseAmountText ?? message.headerSubtext ?? '')}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.32,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white,
-                      shadows: _textShadows,
-                    ),
-                  ),
-                ],
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          Expanded(child: content),
         ],
       ),
     );

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
@@ -191,6 +192,106 @@ void main() {
       expect(info.headers['User-Agent'], YtmInnerTubeClient.iosUserAgent);
     },
   );
+
+  test(
+    'web resolveAudioStream tries IOS_PRODUCER second and IOS third',
+    () async {
+      for (final visionOsFailsWithError in [false, true]) {
+        final seenClients = <String>[];
+        final adapter = _PlayerTestAdapter((options, body) {
+          if (options.path.contains('browse')) {
+            return {
+              'responseContext': {'visitorData': 'vd_web_order'},
+            };
+          }
+          final clientName = _clientNameOf(body);
+          seenClients.add(clientName);
+          if (clientName == 'VISIONOS') {
+            return visionOsFailsWithError
+                ? DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.badResponse,
+                  )
+                : _statusResponse('UNPLAYABLE');
+          }
+          if (clientName == 'IOS_PRODUCER') {
+            return _statusResponse('LOGIN_REQUIRED');
+          }
+          return _playableAudioResponse('ios_third');
+        });
+        final client = YtmInnerTubeClient(
+          dio: Dio()..httpClientAdapter = adapter,
+          isWeb: true,
+        );
+        final info = await client.resolveAudioStream('vid_web_order');
+        expect(seenClients, ['VISIONOS', 'IOS_PRODUCER', 'IOS']);
+        expect(info?.url, contains('tag=ios_third'));
+      }
+
+      // Producer success stops before IOS.
+      final seenClients = <String>[];
+      final adapter = _PlayerTestAdapter((options, body) {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_web_producer'},
+          };
+        }
+        final clientName = _clientNameOf(body);
+        seenClients.add(clientName);
+        if (clientName == 'VISIONOS') {
+          return _statusResponse('LOGIN_REQUIRED');
+        }
+        return _playableAudioResponse('producer_second');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: true,
+      );
+      final info = await client.resolveAudioStream('vid_web_producer');
+      expect(seenClients, ['VISIONOS', 'IOS_PRODUCER']);
+      expect(info?.url, contains('tag=producer_second'));
+    },
+  );
+
+  test('web live resolution keeps the native route order', () async {
+    final seenClients = <String>[];
+    final adapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_web_live'},
+        };
+      }
+      final clientName = _clientNameOf(body);
+      seenClients.add(clientName);
+      if (clientName == 'VISIONOS') {
+        return _statusResponse('UNPLAYABLE');
+      }
+      return {
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'lengthSeconds': '0', 'isLive': true},
+        'streamingData': {
+          'hlsManifestUrl':
+              'https://manifest.googlevideo.com/live.m3u8?tag=live',
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 129000,
+              'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?tag=live',
+            },
+          ],
+        },
+      };
+    });
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: true,
+    );
+    final info = await client.resolveLiveAudioStream('vid_web_live');
+    expect(seenClients, ['VISIONOS', 'IOS']);
+    expect(info, isNotNull);
+    expect(info!.isLive, isTrue);
+  });
 
   test('resolveAudioStream falls back to IOS after non-cancel VISIONOS DioException', () async {
     final seenClients = <String>[];
@@ -1315,6 +1416,61 @@ void main() {
     ]);
   });
 
+  test('web producer UNPLAYABLE alone triggers alternative search', () async {
+    final events = <String>[];
+    final adapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_web_alt'},
+        };
+      }
+      if (options.path.contains('search')) {
+        events.add('search');
+        return _searchResponse([
+          _searchItem(
+            videoId: 'mv_fortune',
+            title: 'fortune / はしメロ：Music Video',
+            artist: 'はしメロ',
+            duration: '2:40',
+          ),
+        ]);
+      }
+      final clientName = _clientNameOf(body);
+      events.add('${body['videoId']}:$clientName');
+      if (body['videoId'] == 'mv_fortune') {
+        return _playableAudioResponse('mv_web_alt');
+      }
+      if (clientName == 'IOS_PRODUCER') {
+        return _statusResponse('UNPLAYABLE');
+      }
+      return DioException(
+        requestOptions: options,
+        type: DioExceptionType.badResponse,
+      );
+    });
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: true,
+    );
+    final info = await client.resolveAudioStream(
+      'atv_fortune',
+      track: const YtmTrack(
+        videoId: 'atv_fortune',
+        title: 'fortune',
+        artist: 'はしメロ',
+        durationSeconds: 160,
+      ),
+    );
+    expect(info?.url, contains('tag=mv_web_alt'));
+    expect(events, [
+      'atv_fortune:VISIONOS',
+      'atv_fortune:IOS_PRODUCER',
+      'atv_fortune:IOS',
+      'search',
+      'mv_fortune:VISIONOS',
+    ]);
+  });
+
   test('web IOS_PRODUCER keeps stream headers empty', () async {
     final adapter = _PlayerTestAdapter((options, body) {
       if (options.path.contains('browse')) {
@@ -1627,6 +1783,224 @@ void main() {
       ]);
     },
   );
+
+  group('visitorData warm-up and HLS manifest cap (#229)', () {
+    test('warmUpPlayerVisitorData deduplicates calls and avoids browse RTT on resolve', () async {
+      var browseCalls = 0;
+      final gate = Completer<void>();
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          browseCalls++;
+          await gate.future;
+          return {
+            'responseContext': {'visitorData': 'vd_warm_1'},
+          };
+        }
+        expect(_clientOf(body)['visitorData'], 'vd_warm_1');
+        return _playableAudioResponse('warmed');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+
+      final w1 = client.warmUpPlayerVisitorData();
+      final w2 = client.warmUpPlayerVisitorData();
+      gate.complete();
+      await Future.wait([w1, w2]);
+      expect(browseCalls, 1);
+
+      final stream = await client.resolveAudioStream('vid_after_warm');
+      expect(stream?.url, contains('tag=warmed'));
+      expect(browseCalls, 1);
+    });
+
+    test('failed warmUpPlayerVisitorData clears in-flight future so next call retries', () async {
+      var browseCalls = 0;
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          browseCalls++;
+          if (browseCalls == 1) {
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.connectionError,
+            );
+          }
+          return {
+            'responseContext': {'visitorData': 'vd_recovered'},
+          };
+        }
+        expect(_clientOf(body)['visitorData'], 'vd_recovered');
+        return _playableAudioResponse('recovered');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+
+      await client.warmUpPlayerVisitorData();
+      expect(browseCalls, 1);
+
+      await client.warmUpPlayerVisitorData();
+      expect(browseCalls, 2);
+
+      final stream = await client.resolveAudioStream('vid_after_retry');
+      expect(stream?.url, contains('tag=recovered'));
+      expect(browseCalls, 2);
+    });
+
+    test('cancelling a caller joining warm-up does not abort warm-up for concurrent download', () async {
+      var browseCalls = 0;
+      final gate = Completer<void>();
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          browseCalls++;
+          await gate.future;
+          return {
+            'responseContext': {'visitorData': 'vd_shared'},
+          };
+        }
+        expect(_clientOf(body)['visitorData'], 'vd_shared');
+        return _playableAudioResponse('shared_ok');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+
+      unawaited(client.warmUpPlayerVisitorData());
+      final cancelA = CancelToken();
+      final playbackFuture = client.resolveAudioStream(
+        'vid_cancelled',
+        cancelToken: cancelA,
+      );
+      final downloadFuture = client.resolveAudioStream('vid_download');
+
+      cancelA.cancel('track switched');
+      await expectLater(playbackFuture, throwsA(isA<DioException>()));
+
+      gate.complete();
+      final dlStream = await downloadFuture;
+      expect(dlStream?.url, contains('tag=shared_ok'));
+      expect(browseCalls, 1);
+    });
+
+    test('hlsManifestTimeout is 1.2s and slow HLS manifest falls back to direct stream', () async {
+      expect(
+        YtmInnerTubeClient.hlsManifestTimeout,
+        const Duration(milliseconds: 1200),
+      );
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_hls_cap'},
+          };
+        }
+        if (options.path.contains('master.m3u8')) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          return '#EXTM3U\n';
+        }
+        return {
+          'playabilityStatus': {'status': 'OK'},
+          'videoDetails': {'lengthSeconds': '200'},
+          'streamingData': {
+            'hlsManifestUrl': 'https://manifest.googlevideo.com/master.m3u8',
+            'adaptiveFormats': [
+              {
+                'itag': 140,
+                'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+                'bitrate': 129000,
+                'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?tag=direct_fallback',
+              },
+            ],
+          },
+        };
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        preferNativeHls: true,
+        attemptTimeout: const Duration(milliseconds: 50),
+      );
+
+      final stream = await client.resolveAudioStream('vid_slow_hls');
+      expect(stream?.url, contains('tag=direct_fallback'));
+      expect(stream?.isHls, isFalse);
+    });
+
+    test('playabilityUnavailable invalidation performs direct visitorData reacquire '
+        'instead of joining warm-up', () async {
+      var browseCalls = 0;
+      final seenVds = <String?>[];
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          browseCalls++;
+          return {
+            'responseContext': {'visitorData': 'vd_$browseCalls'},
+          };
+        }
+        final clientName = _clientNameOf(body);
+        seenVds.add(_clientOf(body)['visitorData'] as String?);
+        if (clientName == 'VISIONOS') {
+          return _statusResponse('UNPLAYABLE');
+        }
+        return _playableAudioResponse('ios_after_reacquire');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+
+      await client.warmUpPlayerVisitorData();
+      expect(browseCalls, 1);
+
+      final stream = await client.resolveAudioStream('vid_reacquire_vd');
+      expect(stream?.url, contains('tag=ios_after_reacquire'));
+      expect(browseCalls, 2);
+      expect(seenVds, ['vd_1', 'vd_2']);
+    });
+
+    test('Premium attempt warms visitorData in parallel so anonymous fallback reuses it', () async {
+      var browseCalls = 0;
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          browseCalls++;
+          return {
+            'responseContext': {'visitorData': 'vd_parallel_premium'},
+          };
+        }
+        expect(_clientOf(body)['visitorData'], 'vd_parallel_premium');
+        return _playableAudioResponse('anon_after_premium');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        credentialsProvider: () => _testCredentials,
+        highQualityAudioProvider: () => true,
+        premiumResolver: _NullPremiumResolverForTest(),
+      );
+
+      final stream = await client.resolveAudioStream('vid_premium_fallback');
+      expect(stream?.url, contains('tag=anon_after_premium'));
+      expect(browseCalls, 1);
+    });
+  });
+}
+
+class _NullPremiumResolverForTest implements PremiumAudioResolver {
+  @override
+  Future<YtmStreamInfo?> resolve(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+    bool lastResort = false,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    return null;
+  }
+
+  @override
+  Future<void> warmUp() async {}
 }
 
 Map<String, dynamic> _searchItem({

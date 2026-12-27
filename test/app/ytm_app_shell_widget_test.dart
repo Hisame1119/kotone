@@ -2797,7 +2797,7 @@ void main() {
         (homeList.padding as EdgeInsets).bottom,
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
-          hasTrack: true,
+          miniPlayerCount: 1,
         ),
       );
 

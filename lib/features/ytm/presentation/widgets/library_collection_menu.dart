@@ -847,7 +847,7 @@ Future<void> _runAction(
       EdgeInsetsGeometry? successMargin;
       if (target.onPlaylistChanged != null) {
         final destinationMargin = appMainTabMessageMargin(
-          hasTrack: ref.read(miniPlayerVisibleProvider),
+          miniPlayerCount: ref.read(miniPlayerCountProvider),
           navCollapsed: ref.read(appNavBarCollapsedProvider),
         );
         final currentMargin = AppMessageInsets.readMarginOf(context)

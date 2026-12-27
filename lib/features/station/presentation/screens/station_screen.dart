@@ -591,7 +591,6 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 children: [
                   Positioned.fill(
                     child: AmbientBackgroundWidget(
-                      key: ValueKey('station_bg_${current?.videoId ?? ''}'),
                       palette: StationScreen.fallbackPalette,
                       artworkProvider: resolveArtworkImageProvider(
                         current?.artworkUrl,

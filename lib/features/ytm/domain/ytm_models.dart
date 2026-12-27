@@ -892,6 +892,7 @@ class YtmStreamInfo {
     this.hasVideo = false,
     this.videoWidth,
     this.videoHeight,
+    this.decipherMs,
     this.headers = const {},
   });
 
@@ -917,6 +918,9 @@ class YtmStreamInfo {
 
   /// Video height in pixels when known.
   final int? videoHeight;
+
+  /// Runtime-only signature/n decipher duration in ms (not persisted).
+  final int? decipherMs;
   final Map<String, String> headers;
 
   int get effectiveDurationMs => (durationMs != null && durationMs! > 0)

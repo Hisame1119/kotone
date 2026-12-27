@@ -54,6 +54,12 @@ class CastAudioBackend implements AudioBackend {
   bool _finishedWhileAway = false;
   bool _frozen = false;
   bool _released = false;
+
+  /// Key of the load currently being handed to the TV, or null (#263).
+  /// Cast ignores eagerPlay and loads with play: false, so an `ended`
+  /// report during the load can only be the previous song finishing late
+  /// and is dropped instead of advancing the new song.
+  String? _loadingKey;
   Timer? _ticker;
 
   /// The item the TV is on, as far as the phone knows.
@@ -70,6 +76,9 @@ class CastAudioBackend implements AudioBackend {
 
   @override
   Stream<int> get positionMsStream => _positionController.stream;
+
+  @override
+  Stream<int> get bufferedPositionMsStream => const Stream.empty();
 
   @override
   Stream<void> get completedStream => _completedController.stream;
@@ -116,6 +125,9 @@ class CastAudioBackend implements AudioBackend {
   void cancelPendingInterruptionResume() {}
 
   @override
+  int get currentBufferedPositionMs => 0;
+
+  @override
   int get currentPositionMs {
     if (_status != PlayerPlaybackStatus.playing || _frozen) return _positionMs;
     final now = _positionMs + (_nowMs() - _positionAt);
@@ -131,6 +143,7 @@ class CastAudioBackend implements AudioBackend {
       return;
     }
     if (message['type'] != 'state' || key is! String) return;
+    if (_loadingKey != null && message['status'] == 'ended') return;
     if (_currentKey == null) return;
     _frozen = false;
     if (key != _currentKey && !_moveTo(key)) return;
@@ -273,6 +286,7 @@ class CastAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     final source = isLive
         ? null
@@ -293,19 +307,25 @@ class CastAudioBackend implements AudioBackend {
     _durationMs = (track.durationSeconds ?? 0) * 1000;
     _positionMs = initialPositionMs;
     _positionAt = _nowMs();
+    _loadingKey = item.key;
     _setStatus(PlayerPlaybackStatus.loading);
-    final sent = await _send({
-      'type': 'load',
-      'item': item.toMessage(),
-      'pos': initialPositionMs,
-      'play': false,
-    });
-    if (!sent) {
-      throw const AppMessageException(
-        AppMessage(AppMessageKind.castPlaybackFailed),
-      );
+    try {
+      final sent = await _send({
+        'type': 'load',
+        'item': item.toMessage(),
+        'pos': initialPositionMs,
+        // eagerPlay is ignored: the caller still calls play() (#263).
+        'play': false,
+      });
+      if (!sent) {
+        throw const AppMessageException(
+          AppMessage(AppMessageKind.castPlaybackFailed),
+        );
+      }
+      if (identical(_current, item)) _loadController.add(item);
+    } finally {
+      if (_loadingKey == item.key) _loadingKey = null;
     }
-    if (identical(_current, item)) _loadController.add(item);
   }
 
   @override
@@ -343,6 +363,7 @@ class CastAudioBackend implements AudioBackend {
   void reset() {
     _current = null;
     _currentKey = null;
+    _loadingKey = null;
     _issued.clear();
     _finishedWhileAway = false;
     _frozen = false;

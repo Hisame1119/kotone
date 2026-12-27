@@ -1,8 +1,34 @@
+import 'package:flutter/foundation.dart';
+
 /// Author role badge attached to a read-only live chat message.
 enum StationLiveChatAuthorBadge { owner, moderator, verified, member }
 
 /// Kind of a live chat message, mirroring its YouTube renderer.
-enum StationLiveChatMessageKind { normal, paid, membership }
+enum StationLiveChatMessageKind { normal, paid, membership, sticker }
+
+/// Structured run inside a live chat message body (plain text or custom emoji).
+@immutable
+class StationLiveChatRun {
+  const StationLiveChatRun({required this.text, this.imageUrl});
+
+  /// Plain text content, or shortcode/ID fallback text when [imageUrl] is set.
+  final String text;
+
+  /// Validated HTTPS thumbnail URL for a custom emoji, or null for plain text.
+  final String? imageUrl;
+
+  bool get isEmojiImage => imageUrl != null;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StationLiveChatRun &&
+          other.text == text &&
+          other.imageUrl == imageUrl;
+
+  @override
+  int get hashCode => Object.hash(text, imageUrl);
+}
 
 /// Single read-only message parsed from YouTube InnerTube `live_chat/get_live_chat`.
 class StationLiveChatMessage {
@@ -10,12 +36,15 @@ class StationLiveChatMessage {
     required this.id,
     required this.authorName,
     required this.text,
+    this.runs = const <StationLiveChatRun>[],
     this.authorPhotoUrl,
     this.timestampUsec,
     this.badges = const <StationLiveChatAuthorBadge>[],
     this.kind = StationLiveChatMessageKind.normal,
     this.purchaseAmountText,
     this.headerSubtext,
+    this.stickerImageUrl,
+    this.stickerLabel,
     this.headerBackgroundColorValue,
     this.headerTextColorValue,
     this.bodyBackgroundColorValue,
@@ -24,12 +53,25 @@ class StationLiveChatMessage {
 
   final String id;
   final String authorName;
-  final String text; // May be empty for amount/subtext-only items.
+
+  /// Flattened body text (for stickers, mirrors [stickerLabel] or empty).
+  final String text;
+
+  /// Structured runs preserving custom emoji image URLs and text fallbacks.
+  /// When empty, renderers fall back to [text].
+  final List<StationLiveChatRun> runs;
   final String? authorPhotoUrl;
   final int? timestampUsec;
   final List<StationLiveChatAuthorBadge> badges;
   final StationLiveChatMessageKind kind;
   final String? purchaseAmountText, headerSubtext;
+
+  /// Validated HTTPS sticker thumbnail URL for [StationLiveChatMessageKind.sticker].
+  final String? stickerImageUrl;
+
+  /// Accessibility/fallback label for [StationLiveChatMessageKind.sticker].
+  final String? stickerLabel;
+
   // ARGB card colors from YouTube; background/text adopted as pairs.
   final int? headerBackgroundColorValue, headerTextColorValue;
   final int? bodyBackgroundColorValue, bodyTextColorValue;

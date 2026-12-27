@@ -22,21 +22,57 @@ const bool iosLocalPreciseTimingEnabled = bool.fromEnvironment(
   defaultValue: true,
 );
 
-/// [DarwinAssetOptions.preferPreciseDurationAndTiming] の値を決める。
+/// Build-time A/B switch for iOS HTTP progressive `preferPreciseDurationAndTiming` (#229).
 ///
-/// 検証用切り替えが効くのは iOS のローカルファイル再生だけ。HTTP
-/// ストリーミングと Android（を含む iOS 以外）の経路は、切り替えの値に
-/// かかわらず現行どおり有効のままにする。
+/// Defaults to `true` to keep #221 mid-track silence detection (`audibleEndMs`)
+/// active in production until real-device A/B confirms startup speedup without
+/// seek precision or silent-playback regressions.
+const bool iosHttpPreciseTimingEnabled = bool.fromEnvironment(
+  'KOTONE_IOS_HTTP_PRECISE_TIMING',
+  defaultValue: true,
+);
+
+/// [DarwinAssetOptions.preferPreciseDurationAndTiming] の値を決める。
 @visibleForTesting
 bool resolvePreciseTiming({
   required bool isLocalFile,
   required TargetPlatform platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
-  if (isLocalFile && platform == TargetPlatform.iOS) {
-    return iosLocalPreciseTiming;
+  if (platform == TargetPlatform.iOS) {
+    return isLocalFile ? iosLocalPreciseTiming : iosHttpPreciseTiming;
   }
   return true;
+}
+
+/// Native player load/buffer configuration for faster streaming startup and
+/// seek resume without compromising steady-state stall recovery (#229), with
+/// a 10-minute forward buffer so a normal-length track buffers to the end
+/// and the buffered bar fills (#263). The cap stays finite so very long
+/// tracks remain bounded in memory and data usage. On Darwin,
+/// `automaticallyWaitsToMinimizeStalling` is off: with it on, AVPlayer
+/// holds the first audio until it judges enough of the (now 10-minute)
+/// forward buffer is filled, so song-first playback only started once the
+/// buffered bar was full. Playback now starts as soon as the engine can
+/// play and the forward buffer keeps filling behind it; on a weak network
+/// that can mean more rebuffering stalls instead of one longer wait.
+/// Android start is governed by the 500ms `bufferForPlaybackDuration`.
+@visibleForTesting
+AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
+  return const AudioLoadConfiguration(
+    androidLoadControl: AndroidLoadControl(
+      minBufferDuration: Duration(minutes: 10),
+      maxBufferDuration: Duration(minutes: 10),
+      bufferForPlaybackDuration: Duration(milliseconds: 500),
+      bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 1500),
+      prioritizeTimeOverSizeThresholds: true,
+    ),
+    darwinLoadControl: DarwinLoadControl(
+      automaticallyWaitsToMinimizeStalling: false,
+      preferredForwardBufferDuration: Duration(minutes: 10),
+    ),
+  );
 }
 
 bool _isManifestUri(Uri uri) {
@@ -58,6 +94,7 @@ String describeNativeAudioSourceForLog(
   String url, {
   TargetPlatform? platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
   final uri = Uri.parse(url);
   final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
@@ -68,18 +105,30 @@ String describeNativeAudioSourceForLog(
     isLocalFile: isLocalFile,
     platform: platform ?? defaultTargetPlatform,
     iosLocalPreciseTiming: iosLocalPreciseTiming,
+    iosHttpPreciseTiming: iosHttpPreciseTiming,
   );
   return 'kind=${isLocalFile ? 'local' : 'http'} precise=$precise';
 }
 
 /// Whether the engine's reported length of [url] tells how much of the stream
-/// was loaded (see [audibleEndMs]): progressive HTTP on iOS only.
+/// was loaded (see [audibleEndMs]): progressive HTTP on iOS only, and only
+/// while HTTP precise timing is enabled.
 @visibleForTesting
-bool reportsLoadedFragments(String url, {TargetPlatform? platform}) {
+bool reportsLoadedFragments(
+  String url, {
+  TargetPlatform? platform,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
+}) {
+  final effectivePlatform = platform ?? defaultTargetPlatform;
   final uri = Uri.parse(url);
-  return (platform ?? defaultTargetPlatform) == TargetPlatform.iOS &&
+  return effectivePlatform == TargetPlatform.iOS &&
       (uri.scheme == 'http' || uri.scheme == 'https') &&
-      !_isManifestUri(uri);
+      !_isManifestUri(uri) &&
+      resolvePreciseTiming(
+        isLocalFile: false,
+        platform: effectivePlatform,
+        iosHttpPreciseTiming: iosHttpPreciseTiming,
+      );
 }
 
 /// ネイティブプレイヤー用の [UriAudioSource] を組み立てる。
@@ -99,6 +148,7 @@ UriAudioSource buildNativeAudioSource(
   Map<String, String> headers = const {},
   TargetPlatform? platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
+  bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
   final uri = Uri.parse(url);
   final effectiveHeaders = headers.isEmpty ? null : headers;
@@ -114,6 +164,7 @@ UriAudioSource buildNativeAudioSource(
             isLocalFile: isLocalFile,
             platform: platform ?? defaultTargetPlatform,
             iosLocalPreciseTiming: iosLocalPreciseTiming,
+            iosHttpPreciseTiming: iosHttpPreciseTiming,
           ),
         ),
       ),
@@ -156,6 +207,260 @@ Future<String> loadNativeAudioSourceWithFallback({
   }
 }
 
+/// Runs [load], issuing the eager play intent the moment the source has
+/// been handed to the engine (signalled through the callback passed to
+/// [load]) instead of after the load future completes (#263).
+///
+/// [load] may signal issuance more than once (the fallback source after
+/// the primary one fails); each issuance is checked against
+/// [canEagerPlay] again, so a pause, skip or stop that landed meanwhile
+/// wins and no play is issued for the fallback either. [onSourceIssued]
+/// runs on every issuance regardless of [eagerPlay] (it arms the buffered
+/// position tracker). The load future is still awaited by the caller, so
+/// fallback, duration reporting and error handling are unchanged.
+@visibleForTesting
+Future<T> loadWithEagerPlay<T>({
+  required Future<T> Function(void Function() onSourceIssued) load,
+  required bool eagerPlay,
+  required bool Function() canEagerPlay,
+  required void Function() issueEagerPlay,
+  void Function()? onSourceIssued,
+}) {
+  return load(() {
+    onSourceIssued?.call();
+    if (eagerPlay && canEagerPlay()) {
+      issueEagerPlay();
+    }
+  });
+}
+
+/// Whether a completion reported during a load belongs to the previous
+/// source (#263): until the eager play for the new source has been
+/// issued AND the player has left the previous track's
+/// [ProcessingState.completed], a completed state is still the old
+/// source finishing. Auto-advance starts the next load from completed,
+/// so the completed state can be re-emitted for the new generation
+/// before the platform load moves the player out of it; attributing
+/// that to the new track would skip it.
+@visibleForTesting
+bool isStaleCompletionDuringLoad({
+  required bool loadInFlight,
+  required bool eagerPlayIssued,
+  required bool leftPreviousCompleted,
+}) => loadInFlight && !(eagerPlayIssued && leftPreviousCompleted);
+
+/// Whether a player-state transition proves the platform load for a new
+/// source has actually been dispatched (#263).
+///
+/// `AudioPlayer.setAudioSource` suspends across several awaits before
+/// the platform `load` call, so signalling issuance synchronously after
+/// calling it lets the eager play and the buffered-tracker arm overtake
+/// the platform load and briefly resume the previous track. The first
+/// transition into loading/buffering (or ready, when the previous state
+/// was already loading) can only come from the platform handling the
+/// new source, so issuance is gated on it. Buffering -> loading also
+/// proves dispatch (#263 follow-up): a single source never returns from
+/// buffering to loading, only a new platform load resets it, so skipping
+/// away from a stalled track no longer delays the eager play and the
+/// buffered-tracker arm until the load settles (which made the buffered
+/// bar jump straight to full). Loading -> loading stays unproven: it is
+/// indistinguishable from the previous load still running. A completed
+/// state only proves dispatch when the previous state was
+/// loading/buffering: from completed itself it is indistinguishable
+/// from the previous track.
+@visibleForTesting
+bool isSourceIssuedTransition({
+  required ProcessingState before,
+  required ProcessingState current,
+}) {
+  bool isLoadingLike(ProcessingState state) =>
+      state == ProcessingState.loading || state == ProcessingState.buffering;
+  if (current == ProcessingState.loading) {
+    return before != ProcessingState.loading;
+  }
+  if (current == ProcessingState.buffering) {
+    return !isLoadingLike(before);
+  }
+  if (current == ProcessingState.ready) {
+    return before != ProcessingState.ready;
+  }
+  if (current == ProcessingState.completed) return isLoadingLike(before);
+  return false;
+}
+
+/// Signals [onSourceIssued] once the platform load behind [loadFuture]
+/// has actually been dispatched (#263): on the first player-state
+/// transition that proves dispatch (see [isSourceIssuedTransition]),
+/// or when the load settles successfully without such a transition
+/// (a very fast load). A failed load never signals, so no eager play
+/// is issued for a source that did not load; the fallback load signals
+/// at its own dispatch. Completes when the signal has fired or the
+/// load has settled, whichever comes first; the caller still awaits
+/// [loadFuture] itself for duration, fallback and error handling.
+@visibleForTesting
+Future<void> signalSourceIssued({
+  required Stream<PlayerState> playerStateStream,
+  required ProcessingState before,
+  required Future<void> loadFuture,
+  required void Function() onSourceIssued,
+}) async {
+  var issued = false;
+  final done = Completer<void>();
+  void issue() {
+    if (issued) return;
+    issued = true;
+    onSourceIssued();
+    if (!done.isCompleted) done.complete();
+  }
+
+  final sub = playerStateStream.listen((state) {
+    if (isSourceIssuedTransition(
+      before: before,
+      current: state.processingState,
+    )) {
+      issue();
+    }
+  });
+  unawaited(
+    loadFuture.then(
+      (_) => issue(),
+      onError: (Object _) {
+        if (!done.isCompleted) done.complete();
+      },
+    ),
+  );
+  try {
+    await done.future;
+  } finally {
+    await sub.cancel();
+  }
+}
+
+/// Whether the player finishing inside a load/play window belongs to
+/// the track being loaded (#263): only when play was issued for this
+/// generation and the player had left the previous track's completed
+/// state. Used by both the main load and the runtime fallback, whose
+/// play window runs while the load is still marked in flight.
+@visibleForTesting
+bool isCompletedDuringLoad({
+  required ProcessingState processing,
+  required bool playIssuedForGeneration,
+  required bool leftPreviousCompleted,
+}) =>
+    processing == ProcessingState.completed &&
+    playIssuedForGeneration &&
+    leftPreviousCompleted;
+
+/// Whether a completion-during-load should be emitted on the completed
+/// stream (#263): not when the state stream already emitted it for this
+/// track.
+@visibleForTesting
+bool shouldEmitCompletionDuringLoad({
+  required bool completedDuringLoad,
+  required bool alreadyEmittedForTrack,
+}) => completedDuringLoad && !alreadyEmittedForTrack;
+
+/// Tracks buffered position for [NativeAudioBackend], clamping live and
+/// negative values to 0.
+///
+/// A load goes through three phases (#263): [beginLoad] resets progress to
+/// 0 and ignores engine events, which may still belong to the previous
+/// track; [armLoad] is called when the new source has actually been handed
+/// to the engine, and from then on buffered updates are emitted while the
+/// load is still in flight so the buffered bar moves during loading
+/// instead of filling all at once at the end; [markLoaded] syncs the
+/// engine's value once loading settles. A fallback load calls [beginLoad]
+/// again and re-arms at its own issuance, so values from the failed source
+/// never leak into the fallback's progress.
+@visibleForTesting
+class AudioBufferedPositionTracker {
+  final _controller = StreamController<int>.broadcast();
+  StreamSubscription<Duration>? _sub;
+  bool _isLive = false;
+  bool _armed = false;
+  bool _ready = false;
+  int _bufferedPositionMs = 0;
+  bool _disposed = false;
+
+  Stream<int> get stream => _controller.stream;
+
+  /// The latest buffered position of the current source. 0 before the
+  /// source is handed to the engine ([armLoad]) and for live streams, so
+  /// callers never observe a previous track's buffered position; during
+  /// the load itself it already reports the in-flight progress.
+  int get currentMs => _isLive ? 0 : _bufferedPositionMs;
+
+  /// Subscribes to [bufferedPositionStream], cancelling any prior subscription.
+  void bind(Stream<Duration> bufferedPositionStream) {
+    _sub?.cancel();
+    if (_disposed) return;
+    _sub = bufferedPositionStream.listen((pos) {
+      if (_disposed || (!_armed && !_ready)) return;
+      _emit(_sanitize(pos));
+    });
+  }
+
+  /// Marks a new source load as in-flight, resetting buffered progress to
+  /// 0. Engine events are ignored until [armLoad], because until the new
+  /// source is issued they can still describe the previous track.
+  void beginLoad({required bool isLive}) {
+    if (_disposed) return;
+    _armed = false;
+    _ready = false;
+    _isLive = isLive;
+    _emit(0);
+  }
+
+  /// The source has been handed to the engine: buffered updates from here
+  /// on belong to it and are emitted even while the load is in flight.
+  void armLoad() {
+    if (_disposed) return;
+    _armed = true;
+  }
+
+  /// Marks the current source load as complete and syncs [initialBuffered].
+  void markLoaded(Duration initialBuffered) {
+    if (_disposed) return;
+    _armed = true;
+    _ready = true;
+    _emit(_sanitize(initialBuffered));
+  }
+
+  /// Resets state on playback stop.
+  void reset() {
+    if (_disposed) return;
+    _armed = false;
+    _ready = false;
+    _isLive = false;
+    _emit(0);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _armed = false;
+    _ready = false;
+    _bufferedPositionMs = 0;
+    await _sub?.cancel();
+    _sub = null;
+    await _controller.close();
+  }
+
+  int _sanitize(Duration pos) {
+    if (_isLive) return 0;
+    final ms = pos.inMilliseconds;
+    return ms < 0 ? 0 : ms;
+  }
+
+  void _emit(int nextMs) {
+    if (nextMs == _bufferedPositionMs) return;
+    _bufferedPositionMs = nextMs;
+    if (!_controller.isClosed) {
+      _controller.add(nextMs);
+    }
+  }
+}
+
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
 /// `just_audio` (`AVPlayer` / `ExoPlayer`)、`audio_service`（ロック画面・コントロールセンター）、
@@ -167,6 +472,7 @@ class NativeAudioBackend implements AudioBackend {
 
   final _stateController = StreamController<AudioBackendState>.broadcast();
   final _positionController = StreamController<int>.broadcast();
+  final _bufferedTracker = AudioBufferedPositionTracker();
   final _completedController = StreamController<void>.broadcast();
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
@@ -208,6 +514,51 @@ class NativeAudioBackend implements AudioBackend {
   bool _suppressingErrorsForFallback = false;
   bool _disposed = false;
   bool _completedEmittedForTrack = false;
+
+  /// Bumped by [play], [pause] and [stop] through this backend, so an
+  /// eager play prepared by [setAudioSource] can tell that a newer intent
+  /// arrived while the handler was still being created (when the handler's
+  /// own intent counter does not exist yet).
+  int _playIntentCounter = 0;
+
+  /// Load generation currently handing a source to the engine, or -1.
+  int _loadInFlightGeneration = -1;
+
+  /// Load generation whose eager play was actually issued, or -1. A
+  /// completion reported during a load before this point belongs to the
+  /// previous source and is held back; after it, the new source is the
+  /// one playing and its completion is genuine even if the load future
+  /// has not settled yet (a very short track).
+  int _eagerPlayIssuedGeneration = -1;
+
+  /// Load generation for which the player has left the previous
+  /// track's [ProcessingState.completed], or -1. Auto-advance loads
+  /// the next track from completed; until the platform load moves the
+  /// player out of it, a completed state still belongs to the
+  /// previous track and must not be attributed to the new one (#263).
+  int _leftCompletedGeneration = -1;
+
+  bool get _completedIsStaleDuringLoad => isStaleCompletionDuringLoad(
+    loadInFlight: _loadInFlightGeneration == _loadGeneration,
+    eagerPlayIssued: _eagerPlayIssuedGeneration == _loadGeneration,
+    leftPreviousCompleted: _leftCompletedGeneration == _loadGeneration,
+  );
+
+  /// Snapshots whether the player is already out of completed at the
+  /// start of load [generation]; the state listener marks it later
+  /// when the platform load moves the player out of completed.
+  void _snapshotLeftCompleted(int generation) {
+    final processing = _handler?.player.processingState;
+    if (processing != null && processing != ProcessingState.completed) {
+      _leftCompletedGeneration = generation;
+    } else if (_leftCompletedGeneration != generation) {
+      // Completed (or no handler): no proof yet for this generation.
+      // Never erase proof the state listener already recorded for it:
+      // a track resumed near its end can complete during the fallback
+      // load itself, before play is issued (#263).
+      _leftCompletedGeneration = -1;
+    }
+  }
 
   Future<_YtmAudioServiceHandler> _ensureHandler() async {
     final existing = _handler;
@@ -255,11 +606,23 @@ class NativeAudioBackend implements AudioBackend {
     _playerStateSub = handler.player.playerStateStream.listen((state) {
       if (_disposed) return;
       final processing = state.processingState;
+      if (processing != ProcessingState.completed &&
+          _loadInFlightGeneration == _loadGeneration) {
+        _leftCompletedGeneration = _loadGeneration;
+      }
+      // A completion during a load whose eager play has not been issued
+      // yet is the previous source finishing, not the new one (#263).
+      final staleCompleted =
+          processing == ProcessingState.completed &&
+          _completedIsStaleDuringLoad;
       final status = switch (processing) {
         ProcessingState.idle => PlayerPlaybackStatus.idle,
         ProcessingState.loading ||
         ProcessingState.buffering => PlayerPlaybackStatus.loading,
-        ProcessingState.completed => PlayerPlaybackStatus.completed,
+        ProcessingState.completed =>
+          staleCompleted
+              ? PlayerPlaybackStatus.loading
+              : PlayerPlaybackStatus.completed,
         ProcessingState.ready =>
           state.playing
               ? PlayerPlaybackStatus.playing
@@ -274,12 +637,16 @@ class NativeAudioBackend implements AudioBackend {
           ),
         );
       }
-      if (processing == ProcessingState.completed) {
+      if (processing == ProcessingState.completed && !staleCompleted) {
         if (!_completedEmittedForTrack && !_completedController.isClosed) {
           _completedEmittedForTrack = true;
           _completedController.add(null);
         }
-      } else {
+      } else if (processing != ProcessingState.completed) {
+        // Only leaving completed re-arms completion reporting. A stale
+        // completed re-emitted for the next load generation must not
+        // reset it, or the previous track's completion would be
+        // emitted again as the new track's (#263).
         _completedEmittedForTrack = false;
       }
     });
@@ -291,6 +658,8 @@ class NativeAudioBackend implements AudioBackend {
         _positionController.add(_positionMs);
       }
     });
+
+    _bufferedTracker.bind(handler.player.bufferedPositionStream);
 
     _durationSub = handler.player.durationStream.listen((dur) {
       if (_disposed || dur == null) return;
@@ -307,7 +676,10 @@ class NativeAudioBackend implements AudioBackend {
           handler.player.playing
               ? PlayerPlaybackStatus.playing
               : PlayerPlaybackStatus.paused,
-        ProcessingState.completed => PlayerPlaybackStatus.completed,
+        ProcessingState.completed =>
+          _completedIsStaleDuringLoad
+              ? PlayerPlaybackStatus.loading
+              : PlayerPlaybackStatus.completed,
         ProcessingState.idle => PlayerPlaybackStatus.idle,
         ProcessingState.loading ||
         ProcessingState.buffering => PlayerPlaybackStatus.loading,
@@ -419,6 +791,9 @@ class NativeAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
+  Stream<int> get bufferedPositionMsStream => _bufferedTracker.stream;
+
+  @override
   Stream<void> get completedStream => _completedController.stream;
 
   @override
@@ -487,6 +862,9 @@ class NativeAudioBackend implements AudioBackend {
       _handler?.player.position.inMilliseconds ?? _positionMs;
 
   @override
+  int get currentBufferedPositionMs => _bufferedTracker.currentMs;
+
+  @override
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -495,9 +873,20 @@ class NativeAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     if (_disposed) return;
     final generation = ++_loadGeneration;
+    _loadInFlightGeneration = generation;
+    _eagerPlayIssuedGeneration = -1;
+    _snapshotLeftCompleted(generation);
+    // Snapshot the play intent at entry (#263): a pause, skip, stop or
+    // becoming-noisy that lands before the eager play is issued must win
+    // over it. The backend counter covers intents issued before the
+    // handler exists; the handler counter covers OS-side pauses and
+    // interruption handling that bypass this backend.
+    final eagerBackendIntent = _playIntentCounter;
+    var eagerHandlerIntent = _handler?.playIntent;
     if (!keepExternalPlayback) _externalSyncGeneration++;
     // 完了発行済みフラグはここでは戻さない。音源が実際に差し替わり
     // 処理状態が completed を離れた時点で戻す（差し替え前の pause で
@@ -510,11 +899,15 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackHeaders = hasFallback
         ? Map<String, String>.unmodifiable(headers)
         : const {};
+    // Errors stay suppressed until the whole load settles (#263): an
+    // error event raised while the fallback source is loading must not
+    // be processed a second time when the fallback then succeeds.
     _suppressingErrorsForFallback = hasFallback;
 
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
     _resetRawDuration();
+    _bufferedTracker.beginLoad(isLive: isLive);
     _positionMs = initialPositionMs;
     if (!_stateController.isClosed) {
       _stateController.add(
@@ -525,48 +918,120 @@ class NativeAudioBackend implements AudioBackend {
       );
     }
 
-    final handler = await _ensureHandler();
-    if (_disposed || generation != _loadGeneration) return;
-
+    final loadStopwatch = Stopwatch()..start();
+    int? eagerIssuedMs;
     try {
-      final loadedUrl = await loadNativeAudioSourceWithFallback(
-        url: url,
-        fallbackUrl: hasFallback ? fallbackUrl : null,
-        canFallback: () => !_disposed && generation == _loadGeneration,
-        onFallback: () {
-          _fallbackAttempted = true;
-          _suppressingErrorsForFallback = false;
+      // Inside the try so a handler-creation failure still clears the
+      // in-flight and error-suppression flags in the finally below.
+      final handler = await _ensureHandler();
+      if (_disposed || generation != _loadGeneration) return;
+      eagerHandlerIntent ??= handler.playIntent;
+      // The previous track may have completed while the handler was
+      // being created; re-snapshot before the load starts (#263).
+      _snapshotLeftCompleted(generation);
+      final loadedUrl = await loadWithEagerPlay<String>(
+        eagerPlay: eagerPlay && !keepExternalPlayback && !isLive,
+        canEagerPlay: () =>
+            !_disposed &&
+            generation == _loadGeneration &&
+            _playIntentCounter == eagerBackendIntent &&
+            handler.playIntent == eagerHandlerIntent,
+        issueEagerPlay: () {
+          // Apply the chosen speed before the first audio, not only
+          // after the load settles.
+          if ((handler.player.speed - _playbackSpeed).abs() > 0.001) {
+            unawaited(
+              handler.player.setSpeed(_playbackSpeed).catchError((Object _) {}),
+            );
+          }
+          eagerHandlerIntent = handler.issueEagerPlay(
+            expectedIntent: eagerHandlerIntent,
+          );
+          _eagerPlayIssuedGeneration = generation;
+          eagerIssuedMs = loadStopwatch.elapsedMilliseconds;
         },
-        load: (sourceUrl) => handler.loadTrack(
-          url: sourceUrl,
-          track: track,
-          headers: headers,
-          initialPositionMs: initialPositionMs,
-          isLive: isLive,
-          keepExternalPlayback: keepExternalPlayback,
+        onSourceIssued: () {
+          if (generation == _loadGeneration) {
+            _bufferedTracker.armLoad();
+          }
+        },
+        load: (onSourceIssued) => loadNativeAudioSourceWithFallback(
+          url: url,
+          fallbackUrl: hasFallback ? fallbackUrl : null,
+          canFallback: () => !_disposed && generation == _loadGeneration,
+          onFallback: () {
+            _fallbackAttempted = true;
+            // The failed source may already be playing eagerly; the
+            // fallback load pauses it, resets buffered progress and
+            // re-arms (and re-issues eager play) at its own issuance.
+            // Error suppression deliberately stays on until this whole
+            // setAudioSource settles.
+            if (generation == _loadGeneration) {
+              _bufferedTracker.beginLoad(isLive: isLive);
+              // Until the fallback issuance re-issues eager play, a
+              // completion belongs to the failed source, not the new one.
+              _eagerPlayIssuedGeneration = -1;
+              _snapshotLeftCompleted(generation);
+            }
+          },
+          load: (sourceUrl) => handler.loadTrack(
+            url: sourceUrl,
+            track: track,
+            headers: headers,
+            initialPositionMs: initialPositionMs,
+            isLive: isLive,
+            keepExternalPlayback: keepExternalPlayback,
+            onSourceIssued: onSourceIssued,
+          ),
         ),
       );
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
         reportedMs: reportedDurMs ?? 0,
       );
       if (!isLive) _trackRawDuration(loadedUrl, reportedDurMs);
+      final processing = handler.player.processingState;
+      final completedDuringLoad = isCompletedDuringLoad(
+        processing: processing,
+        playIssuedForGeneration: _eagerPlayIssuedGeneration == generation,
+        leftPreviousCompleted: _leftCompletedGeneration == generation,
+      );
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
             '${describeNativeAudioSourceForLog(loadedUrl)} '
+            'loadMs=${loadStopwatch.elapsedMilliseconds} '
+            'eagerIssuedMs=${eagerIssuedMs ?? -1} '
+            'pos=${handler.player.position.inMilliseconds} '
             'playing=${handler.player.playing} '
-            'proc=${handler.player.processingState.name}',
+            'proc=${processing.name}',
       );
+      if (shouldEmitCompletionDuringLoad(
+        completedDuringLoad: completedDuringLoad,
+        alreadyEmittedForTrack: _completedEmittedForTrack,
+      )) {
+        // A very short track finished before the load settled (#263).
+        // Report completion, not playing: player.playing stays true
+        // after completion and would otherwise misreport the state and
+        // swallow the auto-advance. Skipped when the state stream
+        // already emitted this track's completion during the load.
+        _completedEmittedForTrack = true;
+        if (!_completedController.isClosed) {
+          _completedController.add(null);
+        }
+      }
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(
-            status: handler.player.playing
+            status: completedDuringLoad
+                ? PlayerPlaybackStatus.completed
+                : handler.player.playing
                 ? PlayerPlaybackStatus.playing
                 : PlayerPlaybackStatus.paused,
             durationMs: _durationMs,
@@ -588,6 +1053,9 @@ class NativeAudioBackend implements AudioBackend {
     } finally {
       if (generation == _loadGeneration) {
         _suppressingErrorsForFallback = false;
+        if (_loadInFlightGeneration == generation) {
+          _loadInFlightGeneration = -1;
+        }
       }
     }
   }
@@ -603,6 +1071,11 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed || generation != _loadGeneration) return;
     final resumeMs = _positionMs;
     _resetRawDuration();
+    _loadInFlightGeneration = generation;
+    _eagerPlayIssuedGeneration = -1;
+    _snapshotLeftCompleted(generation);
+    _suppressingErrorsForFallback = true;
+    _bufferedTracker.beginLoad(isLive: false);
     try {
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -612,17 +1085,32 @@ class NativeAudioBackend implements AudioBackend {
           ),
         );
       }
+      final loadStopwatch = Stopwatch()..start();
       await handler.loadTrack(
         url: fallbackUrl,
         track: track,
         headers: headers,
         initialPositionMs: resumeMs,
+        onSourceIssued: () {
+          if (generation == _loadGeneration) {
+            _bufferedTracker.armLoad();
+          }
+        },
       );
       if (_disposed || generation != _loadGeneration) return;
+      // Play is about to be issued for this generation (#263): from
+      // here a completion is the resumed track finishing, not a stale
+      // one. Without this mark every completion in the play window
+      // below was treated as stale and swallowed, and the end state
+      // misreported playing because player.playing stays true after
+      // completion.
+      _eagerPlayIssuedGeneration = generation;
+      _snapshotLeftCompleted(generation);
       await handler.play();
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
+      _bufferedTracker.markLoaded(handler.player.bufferedPosition);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
@@ -634,13 +1122,32 @@ class NativeAudioBackend implements AudioBackend {
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
             '${describeNativeAudioSourceForLog(fallbackUrl)} '
+            'loadMs=${loadStopwatch.elapsedMilliseconds} '
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
+      final completedDuringLoad = isCompletedDuringLoad(
+        processing: handler.player.processingState,
+        playIssuedForGeneration: _eagerPlayIssuedGeneration == generation,
+        leftPreviousCompleted: _leftCompletedGeneration == generation,
+      );
+      if (shouldEmitCompletionDuringLoad(
+        completedDuringLoad: completedDuringLoad,
+        alreadyEmittedForTrack: _completedEmittedForTrack,
+      )) {
+        // The resumed track finished inside the fallback play window
+        // (#263): report completion once, not playing.
+        _completedEmittedForTrack = true;
+        if (!_completedController.isClosed) {
+          _completedController.add(null);
+        }
+      }
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(
-            status: handler.player.playing
+            status: completedDuringLoad
+                ? PlayerPlaybackStatus.completed
+                : handler.player.playing
                 ? PlayerPlaybackStatus.playing
                 : PlayerPlaybackStatus.paused,
             durationMs: _durationMs,
@@ -667,22 +1174,50 @@ class NativeAudioBackend implements AudioBackend {
                 ),
         ),
       );
+    } finally {
+      if (generation == _loadGeneration) {
+        _suppressingErrorsForFallback = false;
+        if (_loadInFlightGeneration == generation) {
+          _loadInFlightGeneration = -1;
+        }
+      }
     }
   }
 
   @override
   Future<void> play() async {
     if (_disposed) return;
+    _playIntentCounter++;
     final handler = await _ensureHandler();
     // アプリ内からの再生。OS からの再生要求の外部処理には影響されない。
     await handler.playFromBackend();
     if (_disposed) return;
     await _applySpeedIfNeeded(handler);
+    // An eager play may already be playing while the caller was still
+    // suppressing backend events during the load, so the playing state
+    // was dropped and this play() is a no-op in the engine that emits
+    // nothing (#263). Re-emit the current state so the caller can
+    // reconcile loading -> playing instead of staying stuck.
+    if (!_disposed &&
+        handler.player.playing &&
+        handler.player.processingState == ProcessingState.ready &&
+        !_stateController.isClosed) {
+      _stateController.add(
+        AudioBackendState(
+          status: PlayerPlaybackStatus.playing,
+          durationMs: _durationMs,
+          rawDurationMs: _rawDurationMs,
+        ),
+      );
+    }
   }
 
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    // Recorded even without a handler, so it wins over a pending eager
+    // play whose load is still creating the handler (#263).
+    _playIntentCounter++;
     final handler = _handler;
     if (handler != null) {
       await handler.pauseFromBackend();
@@ -727,7 +1262,10 @@ class NativeAudioBackend implements AudioBackend {
   @override
   Future<void> stop() async {
     if (_disposed) return;
+    _playIntentCounter++;
     _loadGeneration++;
+    _loadInFlightGeneration = -1;
+    _eagerPlayIssuedGeneration = -1;
     _externalSyncGeneration++;
     _fallbackUrl = null;
     _fallbackTrack = null;
@@ -735,6 +1273,7 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
     _resetRawDuration();
+    _bufferedTracker.reset();
     final handler = _handler;
     if (handler != null) {
       await handler.stop();
@@ -745,7 +1284,10 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _playIntentCounter++;
     _loadGeneration++;
+    _loadInFlightGeneration = -1;
+    _eagerPlayIssuedGeneration = -1;
     _fallbackUrl = null;
     _fallbackTrack = null;
     _fallbackHeaders = const {};
@@ -761,6 +1303,7 @@ class NativeAudioBackend implements AudioBackend {
     await _playRequestedSub?.cancel();
     await _seekRequestedSub?.cancel();
     await _audioDuckingSub?.cancel();
+    await _bufferedTracker.dispose();
     await _stateController.close();
     await _positionController.close();
     await _completedController.close();
@@ -803,7 +1346,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   // Darwin (iOS 16+) passes User-Agent natively via AVURLAssetHTTPUserAgentKey,
   // avoiding just_audio's loopback proxy bug where gzipped .m3u8 responses keep
   // `Content-Encoding: gzip` after HttpClient decompression and trigger -1015.
-  final AudioPlayer player = AudioPlayer(useProxyForRequestHeaders: false);
+  final AudioPlayer player = AudioPlayer(
+    useProxyForRequestHeaders: false,
+    audioLoadConfiguration: buildNativeAudioLoadConfiguration(),
+  );
   final _skipNextController = StreamController<void>.broadcast();
   final _skipPrevController = StreamController<void>.broadcast();
   final _pauseRequestedController = StreamController<void>.broadcast();
@@ -831,6 +1377,9 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// Bumped by play and pause, so a late play never overrides a newer pause.
   int _playIntent = 0;
+
+  /// Current play intent, snapshotted by an eager load (#263).
+  int get playIntent => _playIntent;
 
   /// ExoPlayer requests and handles audio focus for video by itself. Its
   /// request makes `audio_session` report a focus loss, which must not be
@@ -993,6 +1542,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     required int initialPositionMs,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    void Function()? onSourceIssued,
   }) async {
     _deferredMediaItem = null;
     if (!keepExternalPlayback) clearExternalPlayback();
@@ -1023,12 +1573,32 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     }
 
     final source = buildNativeAudioSource(url, headers: headers);
-    await player.setAudioSource(
+    // Signal issuance only once the platform load has actually been
+    // dispatched (#263): setAudioSource suspends across several awaits
+    // before the platform load call, so signalling synchronously here
+    // would let the eager play (and its speed change) and the buffered
+    // tracker arm overtake the load, briefly resuming the previous
+    // track or passing its buffered values. The gate fires on the
+    // first player-state transition that proves dispatch, or when the
+    // load settles. The load future itself is still awaited here,
+    // keeping preload completion, fallback and error handling as
+    // before.
+    final before = player.processingState;
+    final loadFuture = player.setAudioSource(
       source,
       initialPosition: initialPositionMs > 0
           ? Duration(milliseconds: initialPositionMs)
           : null,
     );
+    if (onSourceIssued != null) {
+      await signalSourceIssued(
+        playerStateStream: player.playerStateStream,
+        before: before,
+        loadFuture: loadFuture.then((_) {}),
+        onSourceIssued: onSourceIssued,
+      );
+    }
+    await loadFuture;
     await player.setVolume(_userVolume);
   }
 
@@ -1048,6 +1618,40 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
     await playFromBackend();
+  }
+
+  /// Issues the eager play intent for a source that has just been handed
+  /// to the engine (#263), without waiting for its load to settle.
+  ///
+  /// Goes through the same intent mechanism as [playFromBackend]: it
+  /// cancels any pending interruption resume and bumps the intent, so a
+  /// pause issued afterwards wins. If [expectedIntent] no longer matches,
+  /// a newer play or pause already superseded this load and nothing is
+  /// issued. Callers gate this on the platform load actually being
+  /// dispatched (see [signalSourceIssued]), so the play request can
+  /// never overtake the load and resume the previous track;
+  /// audio-session activation runs alongside and the caller's regular
+  /// [playFromBackend] after the load re-asserts both. Returns the intent
+  /// to snapshot for a possible fallback issuance.
+  int issueEagerPlay({required int? expectedIntent}) {
+    if (expectedIntent != null && expectedIntent != _playIntent) {
+      return _playIntent;
+    }
+    final intent = ++_playIntent;
+    _interruption.cancelResume();
+    unawaited(() async {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
+    }());
+    if (intent != _playIntent) return _playIntent;
+    unawaited(
+      player.play().catchError((Object _) {
+        // Playback errors are reported through errorStream.
+      }),
+    );
+    return intent;
   }
 
   /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
@@ -1106,6 +1710,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// Seek from inside the app. Never forwarded to the external (video) owner.
   Future<void> seekFromBackend(Duration position) async {
+    final stopwatch = Stopwatch()..start();
     await player.seek(position);
     // 実機 A/B で 50% / 90% シークの着地点誤差を記録できるよう、
     // 着地後の位置を目標との差と合わせて 1 行残す。
@@ -1113,12 +1718,15 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     DeviceLog.write(
       'audio',
       'seek landed target=${position.inMilliseconds} '
-          'position=$landedMs diff=${landedMs - position.inMilliseconds}',
+          'position=$landedMs diff=${landedMs - position.inMilliseconds} '
+          'elapsedMs=${stopwatch.elapsedMilliseconds}',
     );
   }
 
   @override
   Future<void> stop() async {
+    _playIntent++;
+    _interruption.cancelResume();
     final wasExternal = _externalPlaybackActive;
     clearExternalPlayback();
     _interruption.reset();

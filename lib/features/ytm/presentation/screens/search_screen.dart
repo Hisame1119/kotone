@@ -251,11 +251,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final searchHistory = ref.watch(
       playerControllerProvider.select((s) => s.searchHistory),
     );
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
     final exploreAsync = ref.watch(ytmExploreShelvesProvider);

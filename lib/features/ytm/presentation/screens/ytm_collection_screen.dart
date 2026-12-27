@@ -350,7 +350,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     context,
     margin:
         AppMessageInsets.readMarginOf(context) ??
-        appSubRouteMessageMargin(hasTrack: ref.read(miniPlayerVisibleProvider)),
+        appSubRouteMessageMargin(
+          miniPlayerCount: ref.read(miniPlayerCountProvider),
+        ),
   );
 
   /// 「読み込み後に編集を出す」で開いたときの処理。
@@ -436,11 +438,11 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
     final isDownloadedView = widget.args.isDownloadedView;
@@ -524,7 +526,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     return AppMessageInsets(
       margin:
           AppMessageInsets.maybeMarginOf(context) ??
-          appSubRouteMessageMargin(hasTrack: hasTrack),
+          appSubRouteMessageMargin(miniPlayerCount: miniPlayerCount),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: !isCardGrid,

@@ -15,6 +15,9 @@ class _StubLocalAudioPlayer implements LocalAudioPlayer {
   int get currentPositionMs => 0;
 
   @override
+  List<({int startMs, int endMs})> get bufferedRangesMs => const [];
+
+  @override
   int get durationMs => 0;
 
   @override

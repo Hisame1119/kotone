@@ -13,14 +13,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/network/online_status.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../cast/data/cast_audio_backend.dart';
 import '../../../cast/domain/cast_models.dart';
 import '../../../cast/presentation/cast_providers.dart';
+import '../../../settings/presentation/providers/audio_quality_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
+import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/providers/video_quality_provider.dart';
 import '../../../downloads/data/offline_media_store.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -47,6 +50,7 @@ import '../../data/video_backend.dart';
 import '../../domain/duration_resolution.dart';
 import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
+import '../../domain/stream_prefetch_manager.dart';
 import '../../domain/stream_retry_policy.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
@@ -103,6 +107,23 @@ class _StreamAcquisition {
   bool loading = false;
   AppMessage? engineError;
 
+  /// Whether the running load has a fallback source. An error reported
+  /// during such a load is only final if no playing/paused/completed
+  /// state follows it: the fallback may have recovered (#263).
+  bool hasFallbackLoad = false;
+
+  /// The eagerly started source finished before its load settled (a very
+  /// short track, #263). Backend events are suppressed during the load,
+  /// so this is recorded here and acted on once the load returns instead
+  /// of being swallowed.
+  bool completedDuringLoad = false;
+
+  /// A seek during the current attempt stops eager-playing surfacing
+  /// from re-arming for that attempt (#263): position acceptance stays
+  /// off until the load settles and the seek is applied. Reset at the
+  /// start of each attempt.
+  bool seekedDuringAttempt = false;
+
   final CancelToken token = CancelToken();
   final Completer<void> _cancelled = Completer<void>();
 
@@ -122,6 +143,25 @@ typedef _AttemptFailure = ({
   AppMessage message,
   bool engine,
 });
+
+/// Stage-by-stage startup timing snapshot for one playback generation (#229).
+class _StartupTiming {
+  _StartupTiming({required this.generation, required this.requestedAt});
+
+  final int generation;
+  final Duration requestedAt;
+  StreamAcquisitionOrigin? origin;
+  int resolveMs = 0;
+  int? decipherMs;
+  int setSourceMs = 0;
+  bool isHls = false;
+  bool logged = false;
+
+  /// When eager audio first reached playing during the load (#263
+  /// follow-up), so the logged first-audio time is the audible start,
+  /// not the later load settle.
+  Duration? firstAudioAt;
+}
 
 /// A song source found while the video keeps playing. [stream] is null for a
 /// downloaded file.
@@ -171,9 +211,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   StreamSubscription<AudioBackendState>? _stateSub;
   StreamSubscription<int>? _positionSub;
+  StreamSubscription<int>? _bufferedPositionSub;
   StreamSubscription<void>? _completedSub;
   StreamSubscription<AudioBackendState>? _videoStateSub;
   StreamSubscription<int>? _videoPositionSub;
+  StreamSubscription<int>? _videoBufferedPositionSub;
   StreamSubscription<void>? _videoCompletedSub;
   StreamSubscription<void>? _skipNextSub;
   StreamSubscription<void>? _skipPrevSub;
@@ -240,6 +282,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   YtmTrackPairing? _activePairing;
   String? _lyricsTargetVideoId;
   YtmStreamInfo? _activeVideoStreamInfo;
+
+  /// Kept resolved streams; a quality/account change marks one stale.
+  bool _videoStreamStale = false;
+  bool _audioStreamStale = false;
+  int _videoSettingChanges = 0;
+  int _audioSettingChanges = 0;
   int _playbackGeneration = 0;
   int _lyricsLoadSeq = 0;
 
@@ -452,6 +500,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> _pauseActiveBackend() {
     _handoff?.wantsPlay = false;
     if (_acquisition != null) return _pauseAcquisition();
+    if (_isDirectLoadInFlight && _directLoadAutoPlay) {
+      return _pauseDirectLoad();
+    }
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
   }
 
@@ -507,6 +558,33 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.read(playerPositionNotifierProvider).setImmediate(normalized);
   }
 
+  void _setBufferedPositionImmediate(int bufferedMs) {
+    final normalized = bufferedMs < 0 ? 0 : bufferedMs;
+    final durationMs = state.durationMs;
+    final clamped = durationMs > 0 && normalized > durationMs
+        ? durationMs
+        : normalized;
+    ref.read(playerBufferedPositionNotifierProvider).setImmediate(clamped);
+  }
+
+  void _syncBufferedPositionFromActiveBackend() {
+    if (!ref.mounted || _stationOwnsBackend) return;
+    final track = state.currentTrack;
+    final durationMs = state.durationMs;
+    if (track == null || track.isLiveStream || durationMs <= 0) {
+      ref.read(playerBufferedPositionNotifierProvider).setImmediate(0);
+      return;
+    }
+    if (!state.isUsingVideoBackend && _isPlayingOfflineTrack) {
+      ref.read(playerBufferedPositionNotifierProvider).setImmediate(durationMs);
+      return;
+    }
+    final current = state.isUsingVideoBackend
+        ? _videoBackend.currentBufferedPositionMs
+        : _backend.currentBufferedPositionMs;
+    _setBufferedPositionImmediate(current);
+  }
+
   /// Last [AudioBackendState.rawDurationMs] of the audio backend.
   int _rawAudioDurationMs = 0;
 
@@ -530,6 +608,45 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool get _isSuppressingBackendEvents =>
       _suppressBackendEvents || _mediaSwitchSuppressCount > 0;
   bool _awaitingInitialPlayback = false;
+
+  /// Playback generation of the offline/override load currently inside
+  /// `setAudioSource`, or -1 (#263). Buffered updates and a completion
+  /// reported for exactly this generation are accepted during the load
+  /// even though backend events are otherwise suppressed. Once eager
+  /// audio reaches playing, the UI leaves the loading state and
+  /// position updates are accepted too (#263 follow-up); history and
+  /// the remaining side effects still start when the load settles.
+  int _directLoadGeneration = -1;
+  bool _completedDuringDirectLoad = false;
+
+  /// Whether the in-flight direct load was asked to autoplay. Mutable:
+  /// pressing play during a non-autoplay direct load turns it on, like
+  /// `_StreamAcquisition.autoPlay` (#263).
+  bool _directLoadAutoPlay = false;
+
+  /// Pause intent recorded while the direct load is in flight, tied to
+  /// [_directLoadGeneration]: the play() after the load must not override
+  /// a pause that landed during it (#263).
+  bool _directLoadPauseRequested = false;
+
+  /// Playing state reported by the backend while events were suppressed
+  /// for the current load, with its playback generation (#263). An
+  /// eager play can reach playing during `setAudioSource`; that state
+  /// is dropped by suppression and the `play()` after the load is a
+  /// no-op in the engine when already playing, so nothing would ever
+  /// reconcile loading -> playing (history and prefetch included).
+  /// The recorded state is replayed once suppression lifts. The UI
+  /// itself no longer waits for that replay (#263 follow-up): the
+  /// spinner clears and position updates are accepted as soon as the
+  /// eager audio is audible, while history and other side effects
+  /// still run once from the replay.
+  (int, AudioBackendState)? _suppressedPlayingState;
+
+  /// Generation whose eager playing state has been surfaced to the UI
+  /// during its load, or -1 (#263 follow-up). Position updates are
+  /// accepted while suppressed only for this generation, so a previous
+  /// track's position never leaks into the new track.
+  int _eagerPlayingSurfacedGeneration = -1;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -691,6 +808,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
   @visibleForTesting
   DateTime Function() clock = DateTime.now;
 
+  late final StreamPrefetchManager _prefetch = StreamPrefetchManager(
+    clock: () => clock(),
+  );
+
+  /// Delay after confirmed audio playback starts before prefetching next track.
+  @visibleForTesting
+  Duration prefetchTriggerDelay = const Duration(seconds: 3);
+
+  /// Debounce delay when queue/repeat/shuffle/autoplay changes while playing.
+  @visibleForTesting
+  Duration prefetchDebounceDelay = const Duration(milliseconds: 500);
+
+  @visibleForTesting
+  StreamPrefetchManager get prefetchManagerForTest => _prefetch;
+
+  Timer? _prefetchTimer;
+  int _prefetchScheduleSeq = 0;
+  bool _prefetchPlaybackConfirmed = false;
+  _StartupTiming? _startupTiming;
+
   @override
   PlayerQueueState build() {
     _api = ref.watch(ytmInnerTubeClientProvider);
@@ -705,13 +842,63 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _hiddenLyricsStore = ref.watch(hiddenLyricsStoreProvider);
 
     _bindBackendListeners();
-    ref.listen(playbackOwnerProvider, (_, _) => _syncRemotePlayRouting());
+    _syncPrefetchScope();
+    ref.listen(playbackOwnerProvider, (_, next) {
+      _syncRemotePlayRouting();
+      if (next == PlaybackOwner.station) {
+        _cancelPrefetch('station');
+      }
+    });
+    ref.listen(playbackTargetProvider, (_, next) {
+      if (next.isCast) {
+        _cancelPrefetch('casting');
+      }
+    });
+    ref.listen(effectiveLowPowerProvider, (_, lowPower) {
+      if (lowPower) {
+        _cancelPrefetch('low-power');
+      } else if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    ref.listen(devicePowerStateProvider.select((s) => s.thermalLevel.isHot), (
+      _,
+      isHot,
+    ) {
+      if (isHot) {
+        _cancelPrefetch('thermal-hot');
+      } else if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    ref.listen(audioQualityProvider, (_, _) {
+      _audioStreamStale = true;
+      _audioSettingChanges++;
+      _syncPrefetchScope();
+      if (ref.mounted &&
+          state.status == PlayerPlaybackStatus.playing &&
+          _prefetchPlaybackConfirmed) {
+        _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+      }
+    });
+    unawaited(
+      ref.read(audioQualityProvider.notifier).whenLoaded.then((_) {
+        if (!ref.mounted) return;
+        _syncPrefetchScope();
+      }),
+    );
     ref.listen(playbackSpeedProvider, (_, _) {
       if (ref.mounted && state.isUsingVideoBackend) {
         unawaited(_syncExternalMediaSession(force: true));
       }
     });
     ref.listen(videoQualityProvider, (_, next) {
+      _videoStreamStale = true;
+      _videoSettingChanges++;
       if (!ref.mounted || _stationOwnsBackend) return;
       unawaited(_videoBackend.setPreferredMaxHeight(next.maxHeight));
     });
@@ -749,14 +936,36 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if ((prev?.isUsingVideoBackend ?? false) != next.isUsingVideoBackend) {
         _syncRemotePlayRouting();
+        if (next.isUsingVideoBackend) {
+          _cancelPrefetch('video-mode');
+        }
       }
-      if (prev == null ||
+      final queueOrModeChanged =
+          prev == null ||
           !identical(prev.queue, next.queue) ||
           prev.currentIndex != next.currentIndex ||
           prev.repeatMode != next.repeatMode ||
           prev.shuffle != next.shuffle ||
-          prev.isLoadingRelated != next.isLoadingRelated) {
+          prev.isLoadingRelated != next.isLoadingRelated;
+      final autoplayChanged =
+          prev != null && !identical(prev.autoplayTracks, next.autoplayTracks);
+      if (queueOrModeChanged) {
         _scheduleAutoplaySync();
+      }
+      if (prev?.status != next.status) {
+        if (next.status == PlayerPlaybackStatus.playing &&
+            !next.isUsingVideoBackend &&
+            _prefetchPlaybackConfirmed) {
+          _scheduleNextTrackPrefetch(delay: prefetchTriggerDelay);
+        } else if (next.status != PlayerPlaybackStatus.playing &&
+            next.status != PlayerPlaybackStatus.loading) {
+          _cancelPrefetch('status-${next.status.name}');
+        }
+      } else if ((queueOrModeChanged || autoplayChanged) &&
+          next.status == PlayerPlaybackStatus.playing &&
+          !next.isUsingVideoBackend &&
+          _prefetchPlaybackConfirmed) {
+        _onPrefetchTargetMayHaveChanged();
       }
     });
     ref.listen(
@@ -765,8 +974,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ),
       (prev, next) {
         if (prev != null && prev.scope != next.scope) {
+          _videoStreamStale = true;
+          _audioStreamStale = true;
+          _videoSettingChanges++;
+          _audioSettingChanges++;
           // ログアウト・アカウント切り替え: 前の認証の結果は使わない。
           _resetRemoteHistory();
+          _syncPrefetchScope();
         }
         if (next.loading) return;
         if (prev == null || prev.loading || prev.scope != next.scope) {
@@ -798,9 +1012,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void _bindBackendListeners() {
     _stateSub?.cancel();
     _positionSub?.cancel();
+    _bufferedPositionSub?.cancel();
     _completedSub?.cancel();
     _videoStateSub?.cancel();
     _videoPositionSub?.cancel();
+    _videoBufferedPositionSub?.cancel();
     _videoCompletedSub?.cancel();
     _skipNextSub?.cancel();
     _skipPrevSub?.cancel();
@@ -821,8 +1037,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _positionSub = _backend.positionMsStream.listen(
       (posMs) => _handleBackendPosition(posMs, fromVideo: false),
     );
+    _bufferedPositionSub = _backend.bufferedPositionMsStream.listen(
+      (bufferedMs) =>
+          _handleBackendBufferedPosition(bufferedMs, fromVideo: false),
+    );
     _videoPositionSub = _videoBackend.positionMsStream.listen(
       (posMs) => _handleBackendPosition(posMs, fromVideo: true),
+    );
+    _videoBufferedPositionSub = _videoBackend.bufferedPositionMsStream.listen(
+      (bufferedMs) =>
+          _handleBackendBufferedPosition(bufferedMs, fromVideo: true),
     );
 
     _completedSub = _backend.completedStream.listen(
@@ -869,7 +1093,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         return;
       }
-      if (_acquisition?.autoPlay ?? false) unawaited(_pauseAcquisition());
+      if (_acquisition?.autoPlay ?? false) {
+        unawaited(_pauseAcquisition());
+      } else if (_isDirectLoadInFlight && _directLoadAutoPlay) {
+        // Direct (offline/override) load: record the pause intent so the
+        // play() after the load does not override it (#263).
+        unawaited(_pauseDirectLoad());
+      }
     });
 
     // OS の再生要求は、曲の音源を読み直す必要があるとき、または動画バックエンド
@@ -883,6 +1113,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           unawaited(_videoBackend.resumeAfterForeground());
         } else if (!_isStartingAfterHandoff) {
           unawaited(togglePlayPause());
+        }
+        return;
+      }
+      if (_isDirectLoadInFlight) {
+        if (_directLoadPauseRequested || !_directLoadAutoPlay) {
+          _resumeDirectLoad();
         }
         return;
       }
@@ -920,10 +1156,77 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final isError = backendState.status == PlayerPlaybackStatus.error;
     final acquisition = _acquisition;
     if (!fromVideo) _rawAudioDurationMs = backendState.rawDurationMs;
-    if (!fromVideo && isError && (acquisition?.loading ?? false)) {
-      acquisition!.engineError =
-          backendState.errorMessage ??
-          const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+    if (!fromVideo && (acquisition?.loading ?? false)) {
+      if (isError) {
+        acquisition!.engineError =
+            backendState.errorMessage ??
+            const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+      } else if (acquisition!.hasFallbackLoad &&
+          (backendState.status == PlayerPlaybackStatus.playing ||
+              backendState.status == PlayerPlaybackStatus.paused ||
+              backendState.status == PlayerPlaybackStatus.completed)) {
+        // The fallback source recovered after an error during the load;
+        // do not re-acquire for the already-handled failure (#263).
+        acquisition.engineError = null;
+      }
+      if (backendState.status == PlayerPlaybackStatus.completed) {
+        acquisition.completedDuringLoad = true;
+      }
+    }
+    if (!fromVideo &&
+        backendState.status == PlayerPlaybackStatus.completed &&
+        _directLoadGeneration >= 0 &&
+        _directLoadGeneration == _playbackGeneration) {
+      _completedDuringDirectLoad = true;
+    }
+    if (!fromVideo &&
+        backendState.status == PlayerPlaybackStatus.playing &&
+        _isSuppressingBackendEvents &&
+        _mediaSwitchSuppressCount == 0 &&
+        ((acquisition?.loading ?? false) &&
+                acquisition!.generation == _playbackGeneration ||
+            _directLoadGeneration >= 0 &&
+                _directLoadGeneration == _playbackGeneration)) {
+      // Only surface eager playing while playback is actually wanted
+      // (#263): a pause during a direct load, a non-autoplay
+      // acquisition, or a seek earlier in this attempt must not let a
+      // later playing event re-arm position acceptance.
+      final surfaceEagerPlaying =
+          (acquisition?.loading ?? false) &&
+              acquisition!.generation == _playbackGeneration
+          ? acquisition.autoPlay && !acquisition.seekedDuringAttempt
+          : _directLoadAutoPlay && !_directLoadPauseRequested;
+      // Eager audio reached playing during the load; remember it so
+      // the state can be reconciled once suppression lifts (#263).
+      _suppressedPlayingState = (_playbackGeneration, backendState);
+      // Surface it to the UI right away (#263 follow-up): the spinner
+      // must clear when the first audio is audible, not when the load
+      // future settles, and position updates are accepted from here
+      // (see _handleBackendPosition). Side effects (history, end
+      // watch, stable-playback tracking) still run once from the
+      // replay after suppression lifts. A pause, seek or retry during
+      // the load clears the surfaced generation again.
+      if (surfaceEagerPlaying) {
+        _eagerPlayingSurfacedGeneration = _playbackGeneration;
+      }
+      final timing = _startupTiming;
+      if (surfaceEagerPlaying &&
+          timing != null &&
+          timing.generation == _playbackGeneration) {
+        timing.firstAudioAt ??= monotonicNow();
+      }
+      if (surfaceEagerPlaying &&
+          ref.mounted &&
+          !_stationOwnsBackend &&
+          !state.isUsingVideoBackend &&
+          (state.status == PlayerPlaybackStatus.loading ||
+              state.isLoadingStream)) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.playing,
+          isLoadingStream: false,
+          clearErrorMessage: true,
+        );
+      }
     }
     if (!ref.mounted ||
         _isSuppressingBackendEvents ||
@@ -932,6 +1235,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     if (isError && !fromVideo && _canReacquireAfterEngineError) {
+      final failedId = _audioTrack?.videoId ?? state.currentTrack?.videoId;
+      if (failedId != null && failedId.isNotEmpty) {
+        _prefetch.invalidate(failedId);
+      }
       // Stay in the loading state; the error is shown only after giving up.
       unawaited(
         _reacquireStream(
@@ -959,6 +1266,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
     }
     _trackStablePlayback(backendState.status);
+    if (!fromVideo && backendState.status == PlayerPlaybackStatus.playing) {
+      _logStartupLatencyIfPending();
+    }
     if (backendState.status == PlayerPlaybackStatus.playing || isError) {
       _awaitingInitialPlayback = false;
       _startingAfterHandoffGeneration = -1;
@@ -1012,6 +1322,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.videoError);
     }
 
+    final prevDurationMs = state.durationMs;
     final nextDurationMs = reconciledDurationMs > 0
         ? reconciledDurationMs
         : state.durationMs;
@@ -1035,6 +1346,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         errorMessage: nextErrorMessage,
         clearErrorMessage: !isError,
       );
+    }
+    if (nextDurationMs > 0 && nextDurationMs != prevDurationMs) {
+      _syncBufferedPositionFromActiveBackend();
     }
 
     if (fromVideo && state.isUsingVideoBackend) {
@@ -1060,15 +1374,48 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  void _handleBackendPosition(int posMs, {required bool fromVideo}) {
+  /// Replays a playing state recorded while backend events were
+  /// suppressed for load [generation], once suppression has lifted
+  /// (#263). Without this the controller stays in loading when the
+  /// eager play already started audio during the load, because the
+  /// `play()` after the load emits nothing when already playing.
+  void _replaySuppressedPlayingState(int generation) {
+    final recorded = _suppressedPlayingState;
+    _suppressedPlayingState = null;
+    if (recorded == null || recorded.$1 != generation) return;
     if (!ref.mounted ||
+        generation != _playbackGeneration ||
         _isSuppressingBackendEvents ||
+        state.isUsingVideoBackend) {
+      return;
+    }
+    _handleBackendState(recorded.$2, fromVideo: false);
+  }
+
+  void _handleBackendPosition(int posMs, {required bool fromVideo}) {
+    // While a load suppresses backend events, position is accepted
+    // only after eager audio reached playing for the current
+    // generation (#263 follow-up), so lyrics and the seek bar follow
+    // the audible start instead of the load settle.
+    final acceptDuringLoad =
+        !fromVideo &&
+        _mediaSwitchSuppressCount == 0 &&
+        _eagerPlayingSurfacedGeneration >= 0 &&
+        _eagerPlayingSurfacedGeneration == _playbackGeneration;
+    if (!ref.mounted ||
+        (_isSuppressingBackendEvents && !acceptDuringLoad) ||
         _stationOwnsBackend ||
         fromVideo != state.isUsingVideoBackend) {
       return;
     }
     _lastKnownPositionMs = posMs < 0 ? 0 : posMs;
     if (!fromVideo && _recoverFromMissingMedia(posMs)) return;
+    if (!fromVideo &&
+        !_prefetchPlaybackConfirmed &&
+        state.status == PlayerPlaybackStatus.playing) {
+      _prefetchPlaybackConfirmed = true;
+      _scheduleNextTrackPrefetch(delay: prefetchTriggerDelay);
+    }
     // Report watchtime segments in canonical song coordinates.
     final historyPos = _currentHistoryPositionMs(posMs);
     final segmentStart = _historySegmentStartMs;
@@ -1092,6 +1439,53 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// Whether a buffered update may be shown while backend events are
+  /// suppressed for a load (#263): only for the current acquisition or
+  /// direct (offline/override) load generation. State, position and
+  /// completion stay suppressed; the backend tracker itself holds back
+  /// values from the previous source until the new one is issued.
+  bool get _acceptBufferedDuringLoad {
+    if (_mediaSwitchSuppressCount > 0 || state.isUsingVideoBackend) {
+      return false;
+    }
+    final acquisition = _acquisition;
+    if (acquisition != null &&
+        acquisition.loading &&
+        acquisition.generation == _playbackGeneration) {
+      return true;
+    }
+    return _directLoadGeneration >= 0 &&
+        _directLoadGeneration == _playbackGeneration;
+  }
+
+  void _handleBackendBufferedPosition(
+    int bufferedMs, {
+    required bool fromVideo,
+  }) {
+    if (!ref.mounted ||
+        _stationOwnsBackend ||
+        fromVideo != state.isUsingVideoBackend ||
+        (_isSuppressingBackendEvents &&
+            (fromVideo || !_acceptBufferedDuringLoad))) {
+      return;
+    }
+    final track = state.currentTrack;
+    final durationMs = state.durationMs;
+    if (track == null || track.isLiveStream || durationMs <= 0) {
+      ref.read(playerBufferedPositionNotifierProvider).update(0);
+      return;
+    }
+    if (!fromVideo && _isPlayingOfflineTrack) {
+      ref
+          .read(playerBufferedPositionNotifierProvider)
+          .update(durationMs, durationMs: durationMs);
+      return;
+    }
+    ref
+        .read(playerBufferedPositionNotifierProvider)
+        .update(bufferedMs, durationMs: durationMs);
+  }
+
   /// Acquires the stream again when playback reaches the part of the timeline
   /// that never loaded, where the engine would go on in silence (#221).
   /// Returns whether it did.
@@ -1113,6 +1507,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
           'rawMs=$_rawAudioDurationMs '
           'confirmedMs=${_confirmedDuration.durationMs}',
     );
+    final failedId = _audioTrack?.videoId ?? state.currentTrack?.videoId;
+    if (failedId != null && failedId.isNotEmpty) {
+      _prefetch.invalidate(failedId);
+    }
     // The old source keeps running until the new one is loaded: in the
     // background, iOS may suspend the app once its audio stops.
     unawaited(
@@ -1148,6 +1546,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _needsAudioReloadAfterStation ||
           _needsStreamReacquire ||
           _acquisition != null ||
+          _isDirectLoadInFlight ||
           state.isUsingVideoBackend,
     );
   }
@@ -1188,6 +1587,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     _mediaSwitchGeneration++;
     _cancelAcquisition();
+    _cancelPrefetch('station');
+    _prefetchPlaybackConfirmed = false;
     _activeCancelToken?.cancel('station');
     _activeCancelToken = null;
     _lyricsCancelToken?.cancel('station');
@@ -1230,6 +1631,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _stationResumePositionMs = position;
     _needsAudioReloadAfterStation = hadTrack;
     _suppressBackendEvents = false;
+    _setBufferedPositionImmediate(0);
     if (hadTrack) {
       _setDiscretePositionMs(position);
       state = state.copyWith(
@@ -1384,12 +1786,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _completionHandledGeneration = -1;
     _awaitingInitialPlayback = false;
     _cancelAcquisition();
+    _cancelPrefetch('cast item');
+    _prefetchPlaybackConfirmed = false;
     _videoRecovery = null;
     _suppressBackendEvents = false;
     _streamRecoveryAttempts = 0;
     _lastUserSeekAt = null;
     _lastUserSeekCompletedAt = null;
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
 
     if (change.repeated) {
       _restartHistoryForReplay();
@@ -1437,6 +1842,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = null;
     _activeFallbackUrl = null;
     _activeStreamInfo = change.item.stream;
+    if (change.item.stream != null) _audioStreamStale = false;
     _rawLyricsOutcome = null;
     _confirmedDuration = resolveDuration(
       streamDurationMs: change.item.stream?.effectiveDurationMs,
@@ -1520,6 +1926,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _stopEndWatch();
     _acquisition?.cancel();
     _acquisition = null;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetch.clear();
     _stablePlaybackTimer?.cancel();
     _activeCancelToken?.cancel('disposed');
     _lyricsCancelToken?.cancel('disposed');
@@ -1531,9 +1940,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _backend.cancelPendingInterruptionResume();
     await _stateSub?.cancel();
     await _positionSub?.cancel();
+    await _bufferedPositionSub?.cancel();
     await _completedSub?.cancel();
     await _videoStateSub?.cancel();
     await _videoPositionSub?.cancel();
+    await _videoBufferedPositionSub?.cancel();
     await _videoCompletedSub?.cancel();
     await _skipNextSub?.cancel();
     await _skipPrevSub?.cancel();
@@ -1711,6 +2122,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endHistorySession();
     _stopEndWatch();
     final generation = ++_playbackGeneration;
+    _startupTiming = _StartupTiming(
+      generation: generation,
+      requestedAt: monotonicNow(),
+    );
+    _prefetchPlaybackConfirmed = false;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
+    // Cancel any background prefetch for a different track immediately; a
+    // matching in-flight prefetch is left intact for foreground promotion.
+    if (_prefetch.activePrefetchVideoId != null &&
+        _prefetch.activePrefetchVideoId != track.videoId) {
+      _prefetch.cancelActive('track changed');
+    }
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
     _cancelHandoff();
@@ -1786,6 +2211,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ? 0
         : startPositionMs;
     _setDiscretePositionMs(startMs);
+    _setBufferedPositionImmediate(0);
     final wasPlaying = state.isPlaying;
 
     // Recompute promoted autoplay tracks against the latest queue so concurrent
@@ -1924,6 +2350,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       activeMediaMode: resolveActiveMediaMode(
         null,
         state.userPreferredVideoMode,
+        videoSupported: !isWebRuntime,
         fallbackTrack: startTrack,
       ),
     );
@@ -1995,6 +2422,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _endHistorySession();
     _stopEndWatch();
     final generation = ++_playbackGeneration;
+    _cancelPrefetch('local demo');
+    _prefetchPlaybackConfirmed = false;
     _activeCancelToken?.cancel('superseded');
     _pairingCancelToken?.cancel('superseded');
     _cancelHandoff();
@@ -2017,6 +2446,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _activeOverrideUrl = demo.manifest.audioPath;
     _activeFallbackUrl = demo.manifest.fallbackAudioPath;
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(
       _BackgroundVideoResumeBlockReason.trackOrModeChanged,
@@ -2216,6 +2646,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
       await _pauseAcquisition();
       return;
     }
+    if (_isDirectLoadInFlight) {
+      if (_directLoadPauseRequested || !_directLoadAutoPlay) {
+        _resumeDirectLoad();
+        return;
+      }
+      // Same repeated-press guard as the acquisition path: a press right
+      // after the play press is a repeated play, not a pause.
+      final pressedAt = _lastPlayPressAt;
+      if (pressedAt != null &&
+          monotonicNow() - pressedAt < _repeatedPressWindow) {
+        return;
+      }
+      await _pauseDirectLoad();
+      return;
+    }
     if (_isStartingAfterHandoff) {
       _playbackStartWatchdog?.cancel();
       // A pause before the first sound produces no state change to follow.
@@ -2309,6 +2754,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _stationResumePositionMs = clamped;
       _acquisition?.positionMs = clamped;
       _setDiscretePositionMs(clamped);
+      _setBufferedPositionImmediate(0);
       state = state.copyWith(positionMs: clamped);
       return;
     }
@@ -2331,8 +2777,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(positionMs: clamped);
     if (_acquisition != null || _needsStreamReacquire) {
       // No usable source is loaded. The acquisition starts from here instead.
+      // Stop accepting eager position updates (#263 follow-up) so they
+      // do not fight the seek target until the load settles and the
+      // seek is applied.
+      _eagerPlayingSurfacedGeneration = -1;
+      if (_acquisition != null) _acquisition!.seekedDuringAttempt = true;
       _acquisition?.positionMs = clamped;
       _unloadedPositionMs = clamped;
+      _setBufferedPositionImmediate(0);
       return;
     }
     // シークを跨いだ区間を 1 区間として報告しないよう、ここで区切る。
@@ -2346,7 +2798,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
           'offline=$_isPlayingOfflineTrack userSeek=$userSeek',
     );
     final seekStartedAt = _lastUserSeekAt;
+    final seekPerfStart = monotonicNow();
     await _seekActiveBackend(clamped);
+    final seekElapsedMs = max(
+      0,
+      (monotonicNow() - seekPerfStart).inMilliseconds,
+    );
+    DeviceLog.write(
+      'perf',
+      'seek kind=${state.isUsingVideoBackend ? 'video' : 'audio'} '
+          'offline=$_isPlayingOfflineTrack elapsedMs=$seekElapsedMs',
+    );
     if (userSeek && _lastUserSeekAt == seekStartedAt) {
       _lastUserSeekCompletedAt = clock();
     }
@@ -2738,6 +3200,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _videoFailedGeneration = -1;
     _activeVideoStreamInfo = null;
     _cancelAcquisition();
+    _cancelPrefetch('queue cleared');
+    _prefetchPlaybackConfirmed = false;
     _videoRecovery = null;
     _audioTrack = null;
     _activeCancelToken?.cancel('queue cleared');
@@ -2779,6 +3243,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       resumeCandidateDismissed: true,
     );
     _setDiscretePositionMs(0);
+    _setBufferedPositionImmediate(0);
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(
       _BackgroundVideoResumeBlockReason.trackOrModeChanged,
@@ -3309,14 +3774,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     final nextLocal = fixAll(state.localRecentTracks);
     final localChanged = !trackListsEqual(nextLocal, state.localRecentTracks);
+    final prevDurationMs = state.durationMs;
+    final nextDurationMs = resolved.hasDuration
+        ? resolved.durationMs
+        : (keepDisplayWhenNone ? state.durationMs : 0);
     state = state.copyWith(
       queue: nextQueue,
       localRecentTracks: nextLocal,
       recentTracks: _mergedRecent(nextLocal),
-      durationMs: resolved.hasDuration
-          ? resolved.durationMs
-          : (keepDisplayWhenNone ? state.durationMs : 0),
+      durationMs: nextDurationMs,
     );
+    if (nextDurationMs > 0 &&
+        nextDurationMs != prevDurationMs &&
+        !_isSuppressingBackendEvents) {
+      _syncBufferedPositionFromActiveBackend();
+    }
     if (localChanged) {
       unawaited(_saveRecentTracks());
     }
@@ -3497,12 +3969,41 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       _awaitingInitialPlayback = autoPlay;
       await _backend.setVolume(state.volume);
+      final setSourceStart = monotonicNow();
+      _directLoadGeneration = generation;
+      _completedDuringDirectLoad = false;
+      _eagerPlayingSurfacedGeneration = -1;
+      _suppressedPlayingState = null;
+      _directLoadAutoPlay = autoPlay;
+      _directLoadPauseRequested = false;
+      // Route OS play requests here while the load is in flight, so a
+      // resume after a pause during the load clears the pause intent
+      // instead of playing behind the controller's back (#263).
+      _syncRemotePlayRouting();
       await _backend.setAudioSource(
         url: urlToPlay,
         track: effectiveTrack,
         initialPositionMs: initialPositionMs,
         fallbackUrl: effectiveFallback,
+        // Song-first autoplay starts as soon as the engine can play,
+        // without waiting for the load to settle (#263). The play()
+        // below still runs and re-asserts the intent.
+        eagerPlay: autoPlay,
       );
+      final timing = _startupTiming;
+      if (timing != null && timing.generation == generation) {
+        timing
+          ..origin = _isPlayingOfflineTrack
+              ? StreamAcquisitionOrigin.offline
+              : StreamAcquisitionOrigin.override
+          ..resolveMs = 0
+          ..decipherMs = null
+          ..setSourceMs = max(
+            0,
+            (monotonicNow() - setSourceStart).inMilliseconds,
+          )
+          ..isHls = urlToPlay.toLowerCase().contains('.m3u8');
+      }
       if (_needsAudioReloadAfterStation && generation == _playbackGeneration) {
         // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
         _needsAudioReloadAfterStation = false;
@@ -3512,8 +4013,27 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // pause 等で前曲の完了が再発行されても次曲の終了と誤認しない。
       if (generation == _playbackGeneration && !state.isUsingVideoBackend) {
         _suppressBackendEvents = false;
+        _eagerPlayingSurfacedGeneration = -1;
+        _syncBufferedPositionFromActiveBackend();
       }
       await Future<void>.microtask(() {});
+      // Events of the load itself have passed by now; only then close
+      // the direct-load window and read its completion and pause flags
+      // (#263).
+      final completedDuringLoad =
+          _directLoadGeneration == generation && _completedDuringDirectLoad;
+      final pauseRequested =
+          _directLoadGeneration == generation && _directLoadPauseRequested;
+      final effectiveAutoPlay = _directLoadGeneration == generation
+          ? _directLoadAutoPlay
+          : autoPlay;
+      if (_directLoadGeneration == generation) {
+        _directLoadGeneration = -1;
+        _directLoadAutoPlay = false;
+        _directLoadPauseRequested = false;
+        _syncRemotePlayRouting();
+      }
+      _completedDuringDirectLoad = false;
       if (!ref.mounted ||
           generation != _playbackGeneration ||
           cancelToken.isCancelled ||
@@ -3522,20 +4042,58 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.status == PlayerPlaybackStatus.error) {
         return;
       }
-      if (!autoPlay) {
+      if (pauseRequested && completedDuringLoad) {
+        // Finished, then paused before the load settled: do not advance
+        // to the next track against the pause intent (#263). The next
+        // play press restarts this track from the completed state.
+        _awaitingInitialPlayback = false;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.completed,
+          isLoadingStream: false,
+        );
+        return;
+      }
+      if (!effectiveAutoPlay || pauseRequested) {
+        _awaitingInitialPlayback = false;
         state = state.copyWith(
           status: PlayerPlaybackStatus.paused,
           isLoadingStream: false,
         );
         return;
       }
+      if (completedDuringLoad) {
+        // The eagerly started track already finished during the load
+        // (#263): advance instead of pressing play on a completed
+        // source, which would swallow the completion.
+        _awaitingInitialPlayback = false;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.completed,
+          isLoadingStream: false,
+        );
+        _maybeRecordPlaybackHistory();
+        _logStartupLatencyIfPending();
+        _onTrackCompleted(source: 'event');
+        return;
+      }
       _playbackStartRetries = 0;
       _schedulePlaybackStartCheck(generation);
+      // Reconcile an eager playing state dropped during the load;
+      // the play() below emits nothing when already playing (#263).
+      _replaySuppressedPlayingState(generation);
       await _backend.play();
     } catch (e) {
       if (generation == _playbackGeneration) {
         _suppressBackendEvents = false;
         _awaitingInitialPlayback = false;
+        if (_directLoadGeneration == generation) {
+          _directLoadGeneration = -1;
+          _directLoadAutoPlay = false;
+          _directLoadPauseRequested = false;
+          _syncRemotePlayRouting();
+        }
+        _completedDuringDirectLoad = false;
+        _eagerPlayingSurfacedGeneration = -1;
+        _suppressedPlayingState = null;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (_isPlayingOfflineTrack && !_recoveringStream) {
@@ -3613,6 +4171,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         : acquisition.positionMs;
     _needsStreamReacquire = true;
     _suppressBackendEvents = true;
+    _eagerPlayingSurfacedGeneration = -1;
     _syncRemotePlayRouting();
   }
 
@@ -3628,6 +4187,52 @@ class PlayerController extends Notifier<PlayerQueueState> {
       clearErrorMessage: true,
     );
     await _backend.pause();
+  }
+
+  /// Whether an offline/override source is still loading for the current
+  /// generation (#263). Pause and play presses during it act on the
+  /// direct-load intent instead of the not-yet-loaded source.
+  bool get _isDirectLoadInFlight =>
+      _directLoadGeneration >= 0 &&
+      _directLoadGeneration == _playbackGeneration &&
+      !state.isUsingVideoBackend;
+
+  /// Pause pressed (button, OS media control, sleep timer) while a direct
+  /// load is in flight (#263): stop any eager audio now and record the
+  /// intent so the play() after the load does not override it. The source
+  /// itself keeps loading and stays loaded, unlike an acquisition pause.
+  Future<void> _pauseDirectLoad() async {
+    if (!_isDirectLoadInFlight || !_directLoadAutoPlay) return;
+    DeviceLog.write('player', 'direct load paused');
+    _directLoadPauseRequested = true;
+    _eagerPlayingSurfacedGeneration = -1;
+    _awaitingInitialPlayback = false;
+    _handoff?.wantsPlay = false;
+    _playbackStartWatchdog?.cancel();
+    _stopEndWatch();
+    _backend.cancelPendingInterruptionResume();
+    _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+    state = state.copyWith(
+      status: PlayerPlaybackStatus.paused,
+      isLoadingStream: false,
+      clearErrorMessage: true,
+    );
+    await _backend.pause();
+  }
+
+  /// Play pressed while a direct load is paused, or was not autoplay
+  /// (#263): playback starts from the play() after the load settles.
+  void _resumeDirectLoad() {
+    _lastPlayPressAt = monotonicNow();
+    _directLoadPauseRequested = false;
+    _directLoadAutoPlay = true;
+    _handoff?.wantsPlay = true;
+    _awaitingInitialPlayback = true;
+    state = state.copyWith(
+      status: PlayerPlaybackStatus.loading,
+      isLoadingStream: true,
+      clearErrorMessage: true,
+    );
   }
 
   /// Play was pressed while the source of a paused track is being acquired.
@@ -3671,6 +4276,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             ? currentPlaybackPositionMs
             : _lastKnownPositionMs);
     _setDiscretePositionMs(resumeMs);
+    _setBufferedPositionImmediate(0);
     state = state.copyWith(
       status: PlayerPlaybackStatus.loading,
       isLoadingStream: true,
@@ -3709,6 +4315,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool recordChecked = false,
   }) async {
     _acquisition = acquisition;
+    _eagerPlayingSurfacedGeneration = -1;
+    _prefetchPlaybackConfirmed = false;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
     _needsStreamReacquire = false;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = acquisition.autoPlay;
@@ -3717,16 +4328,23 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _syncRemotePlayRouting();
     // A stream already handed to the TV is used for the first attempt only.
     var usePrepared = _casting && !acquisition.resuming;
+    var attemptIndex = 0;
     var failure = previousFailure;
     while (true) {
       if (failure == null) {
         failure = await _attemptStream(
           acquisition,
           usePrepared: usePrepared,
+          usePrefetch:
+              attemptIndex == 0 &&
+              !acquisition.resuming &&
+              !acquisition.anonymousOnly &&
+              !_casting,
           knownRecord: knownRecord,
           recordChecked: recordChecked,
         );
         usePrepared = false;
+        attemptIndex++;
         if (failure == null || !_isCurrentAcquisition(acquisition)) return;
       }
       if (failure.engine) acquisition.anonymousOnly = true;
@@ -3763,6 +4381,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       if (failure.engine) _streamRecoveryAttempts += 1;
+      // Eager audio may have surfaced as playing before this attempt
+      // failed (#263 follow-up): the retry is loading again, so the
+      // spinner returns and position acceptance stops until the next
+      // attempt reaches playing.
+      _eagerPlayingSurfacedGeneration = -1;
+      if (state.status != PlayerPlaybackStatus.loading ||
+          !state.isLoadingStream) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.loading,
+          isLoadingStream: true,
+        );
+      }
       failure = null;
       final elapsed = Completer<void>();
       final wait = Timer(delay, elapsed.complete);
@@ -3777,34 +4407,77 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<_AttemptFailure?> _attemptStream(
     _StreamAcquisition acquisition, {
     required bool usePrepared,
+    required bool usePrefetch,
     required DownloadedTrackRecord? knownRecord,
     required bool recordChecked,
   }) async {
     final track = acquisition.track;
     final generation = acquisition.generation;
+    final allowPremium = !acquisition.anonymousOnly;
+    final resolveStart = monotonicNow();
+    var origin = StreamAcquisitionOrigin.network;
+    acquisition.seekedDuringAttempt = false;
     try {
       var stream = usePrepared
           ? ref.read(castStreamCacheProvider).fresh(track.videoId)
           : null;
       if (stream == null) {
-        final attempt = await Future.any<YtmStreamAttempt?>([
-          _resolvePlaybackStream(acquisition),
-          acquisition.cancelled.then((_) => null),
-        ]);
-        if (attempt == null || !_isCurrentAcquisition(acquisition)) return null;
-        stream = attempt.stream;
-        if (stream == null) {
-          return (
-            kind: attempt.failure!,
-            message: _streamFailureMessage(attempt, acquisition.resuming),
-            engine: false,
-          );
-        }
-        if (_casting) {
-          ref.read(castStreamCacheProvider).put(track.videoId, stream);
+        _syncPrefetchScope();
+        final lookup = _prefetch.takeOrJoin(
+          videoId: track.videoId,
+          allowPremium: allowPremium,
+          foregroundCancelled: acquisition.cancelled,
+          allowReuse: usePrefetch,
+        );
+        if (lookup.isHit) {
+          stream = lookup.cachedStream;
+          origin = StreamAcquisitionOrigin.prefetch;
+        } else if (lookup.isPromoted) {
+          origin = StreamAcquisitionOrigin.coalesced;
+          final attempt = await lookup.promotedAttempt;
+          if (attempt == null || !_isCurrentAcquisition(acquisition)) {
+            return null;
+          }
+          stream = attempt.stream;
+          if (stream == null) {
+            if (attempt.failure == YtmStreamFailure.rateLimited) {
+              _prefetch.recordRateLimited();
+            }
+            return (
+              kind: attempt.failure!,
+              message: _streamFailureMessage(attempt, acquisition.resuming),
+              engine: false,
+            );
+          }
+        } else {
+          final attempt = await Future.any<YtmStreamAttempt?>([
+            _resolvePlaybackStream(acquisition),
+            acquisition.cancelled.then((_) => null),
+          ]);
+          if (attempt == null || !_isCurrentAcquisition(acquisition)) {
+            return null;
+          }
+          stream = attempt.stream;
+          if (stream == null) {
+            if (attempt.failure == YtmStreamFailure.rateLimited) {
+              _prefetch.recordRateLimited();
+            }
+            return (
+              kind: attempt.failure!,
+              message: _streamFailureMessage(attempt, acquisition.resuming),
+              engine: false,
+            );
+          }
+          if (_casting) {
+            ref.read(castStreamCacheProvider).put(track.videoId, stream);
+          } else {
+            _prefetch.put(track.videoId, stream, allowPremium: allowPremium);
+          }
         }
       }
-      _activeStreamInfo = stream;
+      final resolveMs = max(0, (monotonicNow() - resolveStart).inMilliseconds);
+      _activeStreamInfo = stream!;
+      _audioStreamStale = false;
       final effectiveTrack = await _applyStreamDuration(
         track,
         stream,
@@ -3822,13 +4495,28 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final startMs = acquisition.positionMs;
       acquisition
         ..engineError = null
+        ..completedDuringLoad = false
+        ..hasFallbackLoad = selected.fallbackUrl != null
         ..loading = true;
+      _suppressedPlayingState = null;
+      final setSourceStart = monotonicNow();
       await _backend.setAudioSource(
         url: selected.url,
         track: effectiveTrack,
         headers: stream.headers,
         initialPositionMs: startMs,
         fallbackUrl: selected.fallbackUrl,
+        // Song-first autoplay starts as soon as the engine can play,
+        // without waiting for the load to settle (#263). If play is only
+        // pressed during the load (autoPlay was false when it started),
+        // playback still starts from the play() after the load, as
+        // before; the same applies to the runtime fallback inside the
+        // backend. Cast and web backends ignore the flag.
+        eagerPlay: acquisition.autoPlay,
+      );
+      final setSourceMs = max(
+        0,
+        (monotonicNow() - setSourceStart).inMilliseconds,
       );
       // Let events of the old source and of the load itself pass while they
       // are still ignored.
@@ -3837,19 +4525,31 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!_isCurrentAcquisition(acquisition)) return null;
       final loadError = acquisition.engineError;
       if (loadError != null) {
+        _prefetch.invalidate(track.videoId);
         return (
           kind: YtmStreamFailure.transient,
           message: loadError,
           engine: true,
         );
       }
-      if (acquisition.positionMs != startMs) {
+      final timing = _startupTiming;
+      if (timing != null && timing.generation == generation) {
+        timing
+          ..origin = origin
+          ..resolveMs = resolveMs
+          ..decipherMs = stream.decipherMs
+          ..setSourceMs = setSourceMs
+          ..isHls = stream.isHls;
+      }
+      if (!acquisition.completedDuringLoad &&
+          acquisition.positionMs != startMs) {
         await _backend.seek(acquisition.positionMs);
         if (!_isCurrentAcquisition(acquisition)) return null;
       }
     } catch (e) {
       acquisition.loading = false;
       if (!_isCurrentAcquisition(acquisition)) return null;
+      _prefetch.invalidate(track.videoId);
       return (
         kind: YtmStreamFailure.transient,
         message: e is AppMessageException
@@ -3862,6 +4562,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // The source is ready: hand control back to the engine.
     _acquisition = null;
     _suppressBackendEvents = false;
+    _eagerPlayingSurfacedGeneration = -1;
+    _syncBufferedPositionFromActiveBackend();
     // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
     _needsAudioReloadAfterStation = false;
     _syncRemotePlayRouting();
@@ -3872,8 +4574,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       return null;
     }
+    if (acquisition.completedDuringLoad) {
+      // The eagerly started track already finished during the load
+      // (#263): advance instead of pressing play on a completed source,
+      // which would swallow the completion.
+      _awaitingInitialPlayback = false;
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.completed,
+        isLoadingStream: false,
+      );
+      _maybeRecordPlaybackHistory();
+      _logStartupLatencyIfPending();
+      _onTrackCompleted(source: 'event');
+      return null;
+    }
     _playbackStartRetries = 0;
     _schedulePlaybackStartCheck(generation);
+    // Reconcile an eager playing state dropped during the load;
+    // the play() below emits nothing when already playing (#263).
+    _replaySuppressedPlayingState(generation);
     try {
       await _backend.play();
     } catch (_) {
@@ -3895,23 +4614,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   Future<YtmStreamAttempt?> _resolvePlaybackStream(
     _StreamAcquisition acquisition,
-  ) async {
+  ) => _resolveTrackStream(
+    acquisition.track,
+    cancelToken: acquisition.token,
+    allowPremium: !acquisition.anonymousOnly,
+  );
+
+  Future<YtmStreamAttempt?> _resolveTrackStream(
+    YtmTrack track, {
+    required CancelToken cancelToken,
+    required bool allowPremium,
+  }) async {
     final api = _api;
-    final track = acquisition.track;
     try {
       if (api is YtmPlaybackStreamApi) {
         return await (api as YtmPlaybackStreamApi).resolvePlaybackStream(
           track.videoId,
-          cancelToken: acquisition.token,
+          cancelToken: cancelToken,
           track: track,
-          allowPremium: !acquisition.anonymousOnly,
+          allowPremium: allowPremium,
         );
       }
       final stream = await api.resolveAudioStream(
         track.videoId,
-        cancelToken: acquisition.token,
+        cancelToken: cancelToken,
         track: track,
-        allowPremium: !acquisition.anonymousOnly,
+        allowPremium: allowPremium,
       );
       return stream == null
           ? const YtmStreamAttempt.failed(YtmStreamFailure.transient)
@@ -3919,6 +4647,184 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (e) {
       return YtmStreamAttempt.fromError(e);
     }
+  }
+
+  void _logStartupLatencyIfPending() {
+    final timing = _startupTiming;
+    if (timing == null ||
+        timing.logged ||
+        timing.generation != _playbackGeneration) {
+      return;
+    }
+    timing.logged = true;
+    final firstAudioMs = max(
+      0,
+      ((timing.firstAudioAt ?? monotonicNow()) - timing.requestedAt)
+          .inMilliseconds,
+    );
+    final decipher = timing.decipherMs?.toString() ?? '-';
+    DeviceLog.write(
+      'perf',
+      'startup source=${(timing.origin ?? StreamAcquisitionOrigin.network).name} '
+          'resolveMs=${timing.resolveMs} decipherMs=$decipher '
+          'setSourceMs=${timing.setSourceMs} firstAudioMs=$firstAudioMs '
+          'isHls=${timing.isHls}',
+    );
+  }
+
+  void _syncPrefetchScope() {
+    if (!ref.mounted) return;
+    final authScope = ref.read(authControllerProvider).feedCacheScope;
+    final hq = ref.read(audioQualityProvider.notifier).isEffectivelyHighQuality;
+    _prefetch.setScope('$authScope|hq=$hq');
+  }
+
+  void _cancelPrefetch(String reason) {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
+    _prefetchScheduleSeq++;
+    _prefetch.cancelActive(reason);
+  }
+
+  bool get _isPrefetchEnvironmentAllowed {
+    if (!ref.mounted ||
+        _casting ||
+        _stationOwnsBackend ||
+        state.isUsingVideoBackend ||
+        state.status != PlayerPlaybackStatus.playing ||
+        !_prefetchPlaybackConfirmed ||
+        state.repeatMode == PlayerRepeatMode.one ||
+        _prefetch.isRateLimited) {
+      return false;
+    }
+    if (ref.read(effectiveLowPowerProvider)) return false;
+    if (ref.read(devicePowerStateProvider).thermalLevel.isHot) return false;
+    return true;
+  }
+
+  YtmTrack? _nextTrackForPrefetch() {
+    if (!_isPrefetchEnvironmentAllowed || state.queue.isEmpty) return null;
+    final currentId = state.currentTrack?.videoId;
+    YtmTrack? candidate;
+    if (state.currentIndex >= state.queue.length - 1 && _autoplayEligible()) {
+      final hideExplicit = ref.read(hideExplicitProvider);
+      for (final track in state.autoplayTracks) {
+        if (track.isPlayable &&
+            !track.isLiveStream &&
+            (!hideExplicit || !track.isExplicit)) {
+          candidate = track;
+          break;
+        }
+      }
+    } else {
+      final nextIndex = _resolveNextIndex(fromCompletion: true);
+      if (nextIndex != null && nextIndex < state.queue.length) {
+        candidate = state.queue[nextIndex];
+      }
+    }
+    if (candidate == null ||
+        !candidate.isPlayable ||
+        candidate.isLiveStream ||
+        candidate.videoId == currentId) {
+      return null;
+    }
+    return candidate;
+  }
+
+  void _onPrefetchTargetMayHaveChanged() {
+    final next = _nextTrackForPrefetch();
+    final activeId = _prefetch.activePrefetchVideoId;
+    if (activeId != null && activeId != next?.videoId) {
+      _prefetch.cancelActive('next track changed');
+    }
+    if (next == null) {
+      _prefetchTimer?.cancel();
+      _prefetchTimer = null;
+      _prefetchScheduleSeq++;
+      return;
+    }
+    _scheduleNextTrackPrefetch(delay: prefetchDebounceDelay);
+  }
+
+  void _scheduleNextTrackPrefetch({required Duration delay}) {
+    if (!_isPrefetchEnvironmentAllowed) return;
+    _prefetchTimer?.cancel();
+    final seq = ++_prefetchScheduleSeq;
+    final generation = _playbackGeneration;
+    if (delay <= Duration.zero) {
+      scheduleMicrotask(() {
+        if (ref.mounted &&
+            seq == _prefetchScheduleSeq &&
+            generation == _playbackGeneration) {
+          unawaited(
+            _executeNextTrackPrefetch(generation: generation, seq: seq),
+          );
+        }
+      });
+      return;
+    }
+    _prefetchTimer = Timer(delay, () {
+      _prefetchTimer = null;
+      if (!ref.mounted ||
+          seq != _prefetchScheduleSeq ||
+          generation != _playbackGeneration) {
+        return;
+      }
+      unawaited(_executeNextTrackPrefetch(generation: generation, seq: seq));
+    });
+  }
+
+  bool _isPrefetchStillEligible(int generation, int seq, String targetId) {
+    if (!ref.mounted ||
+        generation != _playbackGeneration ||
+        seq != _prefetchScheduleSeq) {
+      return false;
+    }
+    final next = _nextTrackForPrefetch();
+    return next != null && next.videoId == targetId;
+  }
+
+  Future<void> _executeNextTrackPrefetch({
+    required int generation,
+    required int seq,
+  }) async {
+    final candidate = _nextTrackForPrefetch();
+    if (candidate == null) return;
+    final targetId = candidate.videoId;
+    _syncPrefetchScope();
+    if (_prefetch.getFresh(targetId, allowPremium: true) != null) {
+      if (_prefetch.activePrefetchVideoId != null &&
+          _prefetch.activePrefetchVideoId != targetId) {
+        _prefetch.cancelActive('target already cached');
+      }
+      return;
+    }
+    bool online;
+    try {
+      online = await ref.read(onlineCheckerProvider)();
+    } catch (_) {
+      online = false;
+    }
+    if (!online || !_isPrefetchStillEligible(generation, seq, targetId)) return;
+
+    String? offlineUrl;
+    try {
+      offlineUrl = await _offlineStore.resolvePlaybackUrl(targetId);
+    } catch (_) {
+      offlineUrl = null;
+    }
+    if (offlineUrl != null && offlineUrl.isNotEmpty) return;
+    if (!_isPrefetchStillEligible(generation, seq, targetId)) return;
+
+    _prefetch.startPrefetch(
+      videoId: targetId,
+      allowPremium: true,
+      resolve: (token) => _resolveTrackStream(
+        candidate,
+        cancelToken: token,
+        allowPremium: true,
+      ),
+    );
   }
 
   AppMessage _streamFailureMessage(YtmStreamAttempt attempt, bool resuming) {
@@ -4360,6 +5266,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextMode = resolveActiveMediaMode(
       pairing,
       state.userPreferredVideoMode,
+      videoSupported: !isWebRuntime,
     );
     state = state.copyWith(
       currentPairing: pairing,
@@ -4405,12 +5312,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// Switches the user's preferred media mode between song/thumbnail and video.
   Future<void> setMediaMode(PlayerMediaMode mode) async {
     if (!ref.mounted) return;
+    // The web edition has no video backend; never enter or persist video mode.
+    if (isWebRuntime && mode == PlayerMediaMode.video) return;
     final preferredVideo = mode == PlayerMediaMode.video;
     _rememberVideoPreference(preferredVideo);
     final pairing = state.currentPairing;
     final nextMode = resolveActiveMediaMode(
       pairing,
       preferredVideo,
+      videoSupported: !isWebRuntime,
       fallbackTrack: state.currentTrack,
     );
 
@@ -4499,6 +5409,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final logicalMode = resolveActiveMediaMode(
       pairing,
       state.userPreferredVideoMode,
+      videoSupported: !isWebRuntime,
       fallbackTrack: state.currentTrack,
     );
     if (pairing != null &&
@@ -4543,14 +5454,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
   }
 
-  /// How far ahead of the current position the other stream is lined up. It
-  /// has to cover the seek.
+  /// How far ahead of the current position the other stream is lined up.
+  /// Kept short so the switch lands promptly; a seek slower than this is
+  /// corrected once in [_alignHandoff] instead of waited out.
   @visibleForTesting
-  static Duration handoffLead = const Duration(milliseconds: 800);
+  static Duration handoffLead = const Duration(milliseconds: 150);
 
   static const Duration _handoffPoll = Duration(milliseconds: 16);
   static const int _handoffStallMs = 1500;
-  static const int _handoffMaxLeadMs = 4000;
+
+  /// Position drift accepted at the switch without another seek.
+  static const int _handoffDriftToleranceMs = 60;
 
   MediaHandoff _beginHandoff({required bool toVideo}) {
     _cancelHandoff();
@@ -4594,16 +5508,32 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (_) {}
   }
 
-  /// Lines the loaded, paused stream up with the playing one: seeks it a little
-  /// ahead and returns when the playing one gets there. Returns at once when
-  /// nothing is playing. False when the handoff ended meanwhile.
+  /// Whether an earlier-resolved stream can be loaded again for this track.
+  bool _canReuseStream(
+    YtmStreamInfo? stream, {
+    required String videoId,
+    required bool stale,
+    required int remainingMs,
+  }) {
+    if (stream == null || stale || stream.videoId != videoId) return false;
+    if (stream.isLive || stream.url.isEmpty || stream.isExpired) {
+      return false;
+    }
+    final expiresAt = stream.expiresAt;
+    if (expiresAt == null || remainingMs <= 0) return true;
+    return expiresAt.isAfter(
+      DateTime.now().add(Duration(milliseconds: remainingMs + 60000)),
+    );
+  }
+
+  /// Lines the loaded, paused stream up with the playing one. A seek slower
+  /// than the lead is corrected once towards the predicted position.
   Future<bool> _alignHandoff(
     MediaHandoff handoff, {
     required int Function(int positionMs) toTarget,
     required Future<void> Function(int positionMs) seekTarget,
   }) async {
-    var leadMs = handoffLead.inMilliseconds;
-    var retried = false;
+    final leadMs = handoffLead.inMilliseconds;
 
     Future<bool> seekTo(int activePositionMs) async {
       final target = toTarget(activePositionMs);
@@ -4619,12 +5549,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     while (true) {
-      // Play, pause and seek all count up; any of them starts this over.
+      // Play, pause, seek and speed changes all start this over.
       final serial = _userPlaybackActionSerial;
       final playing = state.isPlaying && !handoff.activeFailed;
+      final speed = ref.read(playbackSpeedProvider);
       bool changed() =>
           serial != _userPlaybackActionSerial ||
-          playing != (state.isPlaying && !handoff.activeFailed);
+          playing != (state.isPlaying && !handoff.activeFailed) ||
+          speed != ref.read(playbackSpeedProvider);
 
       if (!playing) {
         if (!await seekTo(currentPlaybackPositionMs)) return false;
@@ -4632,26 +5564,53 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return true;
       }
 
-      final speed = ref.read(playbackSpeedProvider);
+      final effectiveSpeed = speed > 0 ? speed : 1.0;
       final meetAt =
-          currentPlaybackPositionMs +
-          (leadMs * (speed > 0 ? speed : 1.0)).round();
+          currentPlaybackPositionMs + (leadMs * effectiveSpeed).round();
       final startedAt = monotonicNow();
       if (!await seekTo(meetAt)) return false;
       if (changed()) continue;
       final seekMs = (monotonicNow() - startedAt).inMilliseconds;
+      final overshootMs = currentPlaybackPositionMs - meetAt;
 
-      if (currentPlaybackPositionMs > meetAt) {
-        // The seek took longer than the lead.
-        if (!retried) {
-          retried = true;
-          leadMs = (seekMs * 1.5 + 200).round().clamp(
-            leadMs,
-            _handoffMaxLeadMs,
-          );
-          continue;
+      if (overshootMs > _handoffDriftToleranceMs) {
+        // The seek took longer than the lead. Aim one corrective seek at
+        // where the playing stream will be when a seek of the measured
+        // length finishes, then switch without another lead wait.
+        var predictedMeetAt =
+            currentPlaybackPositionMs + (seekMs * effectiveSpeed).round();
+        final durationMs = state.durationMs;
+        if (durationMs > 0 && predictedMeetAt > durationMs) {
+          predictedMeetAt = durationMs;
         }
-        return seekTo(currentPlaybackPositionMs);
+        if (!await seekTo(predictedMeetAt)) return false;
+        if (changed()) continue;
+        // A corrective seek that finished early leaves the prepared stream
+        // ahead; let the playing one catch up instead of jumping forwards.
+        // One that finished late is accepted: another seek would only chase.
+        final aheadMs =
+            handoff.preparedPositionMs - toTarget(currentPlaybackPositionMs);
+        if (aheadMs <= _handoffDriftToleranceMs) return true;
+        final deadline =
+            monotonicNow() +
+            Duration(
+              milliseconds:
+                  (aheadMs / effectiveSpeed).round() + _handoffStallMs,
+            );
+        var restart = false;
+        while (toTarget(currentPlaybackPositionMs) <
+            handoff.preparedPositionMs) {
+          if (monotonicNow() >= deadline) {
+            return seekTo(currentPlaybackPositionMs);
+          }
+          if (!await handoff.pause(_handoffPoll)) return false;
+          if (changed()) {
+            restart = true;
+            break;
+          }
+        }
+        if (!restart) return true;
+        continue;
       }
 
       final deadline =
@@ -4688,7 +5647,40 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
+    // A reused stream that fails to load is dropped and resolved once more
+    // within the same switch, so a stale URL costs one retry, not the switch.
+    final retryFresh = await _attemptSwitchToVideoBackend(
+      generation: generation,
+      pairing: pairing,
+      allowReuse: true,
+    );
+    // Only retry for the same switch (not after a cancel or track change).
+    if (retryFresh &&
+        ref.mounted &&
+        generation == _playbackGeneration &&
+        _handoff == null &&
+        !_casting &&
+        !_stationOwnsBackend &&
+        state.activeMediaMode == PlayerMediaMode.video) {
+      await _attemptSwitchToVideoBackend(
+        generation: generation,
+        pairing: pairing,
+        allowReuse: false,
+      );
+    }
+  }
+
+  /// One video load attempt; true means retry with a fresh resolution.
+  Future<bool> _attemptSwitchToVideoBackend({
+    required int generation,
+    required YtmTrackPairing pairing,
+    required bool allowReuse,
+  }) async {
+    final videoApi = _videoStreamApi!;
+    final settingChanges = _videoSettingChanges;
     final handoff = _beginHandoff(toVideo: true);
+    var reused = false;
+    YtmStreamInfo? attempted;
     try {
       // Offline downloaded songs stay on downloaded audio without waiting on network timeouts.
       if (_isPlayingOfflineTrack) {
@@ -4696,26 +5688,41 @@ class PlayerController extends Notifier<PlayerQueueState> {
         await handoff.run(() async {
           online = await ref.read(onlineCheckerProvider)();
         });
-        if (!_isCurrentHandoff(handoff, generation)) return;
+        if (!_isCurrentHandoff(handoff, generation)) return false;
         if (!online) {
           _failVideoSwitch(generation);
-          return;
+          return false;
         }
       }
 
       final videoId = pairing.playbackVideoIdFor(PlayerMediaMode.video);
       YtmStreamInfo? stream;
-      await handoff.run(() async {
-        stream = await videoApi.resolveVideoStream(
-          videoId,
-          cancelToken: handoff.token,
-        );
-      });
-      if (!_isCurrentHandoff(handoff, generation)) return;
+      final cached = _activeVideoStreamInfo;
+      if (allowReuse &&
+          cached != null &&
+          cached.hasVideo &&
+          _canReuseStream(
+            cached,
+            videoId: videoId,
+            stale: _videoStreamStale,
+            remainingMs: state.durationMs - currentPlaybackPositionMs,
+          )) {
+        stream = cached;
+        reused = true;
+      } else {
+        await handoff.run(() async {
+          stream = await videoApi.resolveVideoStream(
+            videoId,
+            cancelToken: handoff.token,
+          );
+        });
+      }
+      attempted = stream;
+      if (!_isCurrentHandoff(handoff, generation)) return false;
       final video = stream;
       if (handoff.hasEnded || video == null || !video.hasVideo) {
         _failVideoSwitch(generation);
-        return;
+        return false;
       }
 
       final maxDurationMs = video.effectiveDurationMs > 0
@@ -4760,10 +5767,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
         final failed = _isCurrentHandoff(handoff, generation);
         _closeHandoff(handoff);
         await _releasePreparedVideo();
+        if (failed && reused && allowReuse) {
+          if (identical(_activeVideoStreamInfo, attempted)) {
+            _activeVideoStreamInfo = null;
+          }
+          return true;
+        }
         if (failed) _failVideoSwitch(generation);
-        return;
+        return false;
       }
       await _commitToVideo(handoff, generation, pairing, video);
+      // A setting change during the load must not be cleared by the commit.
+      if (settingChanges != _videoSettingChanges) _videoStreamStale = true;
+      return false;
     } finally {
       _closeHandoff(handoff);
     }
@@ -4805,6 +5821,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _mediaSwitchSuppressCount++;
     try {
       _activeVideoStreamInfo = stream;
+      _videoStreamStale = false;
       // Mirror video state to the OS media session BEFORE pausing just_audio
       // so the lock screen never flashes a transient paused state or stale
       // audio position during the handoff.
@@ -4858,6 +5875,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
             : PlayerPlaybackStatus.paused,
         clearErrorMessage: true,
       );
+      _syncBufferedPositionFromActiveBackend();
       if (state.userPreferredVideoMode == null) {
         // A video-only item was the last thing played: go on with videos.
         state = state.copyWith(userPreferredVideoMode: true);
@@ -4898,6 +5916,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ? pairing.toSongPositionMs(positionMs)
         : positionMs;
 
+    final settingChanges = _audioSettingChanges;
     final handoff = _beginHandoff(toVideo: false);
     try {
       _PreparedAudio? prepared;
@@ -4933,6 +5952,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           );
       if (!_isCurrentHandoff(handoff, generation)) return;
       if (!ready) {
+        // A reused stream that did not load must not be tried again; the
+        // normal acquisition below resolves a fresh one.
+        final attempted = audio?.stream;
+        if (attempted != null && identical(_activeStreamInfo, attempted)) {
+          _activeStreamInfo = null;
+        }
         final wantsPlay = handoff.wantsPlay;
         _closeHandoff(handoff);
         DeviceLog.write('player', 'song not ready behind the video');
@@ -4943,6 +5968,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
       }
       await _commitToAudio(handoff, generation, track, audio!);
+      if (settingChanges != _audioSettingChanges) _audioStreamStale = true;
     } finally {
       _closeHandoff(handoff);
     }
@@ -4982,6 +6008,37 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ),
       );
     }
+    ResolvedDuration durationFor(YtmStreamInfo stream) => resolveDuration(
+      streamDurationMs: stream.effectiveDurationMs,
+      recordDurationMs: record?.durationMs,
+      recordDurationSeconds: record?.track.durationSeconds,
+      entryDurationSeconds: track.durationSeconds,
+      allowEntryFallback: record == null,
+    );
+    final cached = _activeStreamInfo;
+    if (_canReuseStream(
+      cached,
+      videoId: track.videoId,
+      stale: _audioStreamStale,
+      remainingMs: state.durationMs - currentPlaybackPositionMs,
+    )) {
+      try {
+        final selected = _selectPlaybackUrls(
+          cached!,
+          explicitFallback: _activeFallbackUrl,
+        );
+        if (selected.url.isNotEmpty) {
+          return (
+            url: selected.url,
+            fallbackUrl: selected.fallbackUrl,
+            stream: cached,
+            duration: durationFor(cached),
+          );
+        }
+      } catch (_) {
+        // Resolve fresh below, which surfaces the same failure.
+      }
+    }
     final request = _StreamAcquisition(
       generation: generation,
       track: track,
@@ -5001,13 +6058,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       url: selected.url,
       fallbackUrl: selected.fallbackUrl,
       stream: stream,
-      duration: resolveDuration(
-        streamDurationMs: stream.effectiveDurationMs,
-        recordDurationMs: record?.durationMs,
-        recordDurationSeconds: record?.track.durationSeconds,
-        entryDurationSeconds: track.durationSeconds,
-        allowEntryFallback: record == null,
-      ),
+      duration: durationFor(stream),
     );
   }
 
@@ -5041,6 +6092,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _clearExternalMediaSession();
       _audioTrack = track;
       _activeStreamInfo = audio.stream;
+      if (audio.stream != null) _audioStreamStale = false;
       _isPlayingOfflineTrack = audio.stream == null;
       _needsStreamReacquire = false;
       _suppressBackendEvents = false;
@@ -5055,6 +6107,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         clearErrorMessage: true,
       );
       _applyConfirmedDuration(track, audio.duration, keepDisplayWhenNone: true);
+      _syncBufferedPositionFromActiveBackend();
     } finally {
       _mediaSwitchSuppressCount--;
     }
@@ -5137,6 +6190,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
 
       _setDiscretePositionMs(songPos);
+      _setBufferedPositionImmediate(0);
       state = state.copyWith(
         isUsingVideoBackend: false,
         positionMs: songPos,
@@ -5371,6 +6425,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!isCurrent()) return;
       if (refreshed != null && refreshed.hasVideo) {
         _activeVideoStreamInfo = refreshed;
+        _videoStreamStale = false;
         _suppressBackendEvents = true;
         await _videoBackend.setVolume(_effectiveVideoVolume);
         await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
@@ -5388,6 +6443,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         if (isCurrent()) {
           _suppressBackendEvents = false;
+          _syncBufferedPositionFromActiveBackend();
           if (!_isAppForeground) {
             _latchBackgroundVideoResume();
           }
@@ -5416,6 +6472,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _clearExternalMediaSession();
     if (!isCurrent()) return;
     _setDiscretePositionMs(songPos);
+    _setBufferedPositionImmediate(0);
     state = state.copyWith(
       isUsingVideoBackend: false,
       activeMediaMode: PlayerMediaMode.song,

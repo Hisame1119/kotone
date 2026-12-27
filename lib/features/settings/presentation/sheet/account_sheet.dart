@@ -28,6 +28,7 @@ import '../../../discord_presence/presentation/providers/discord_presence_provid
 import '../../../discord_presence/presentation/providers/ios_discord_relay_provider.dart';
 import '../../../discord_presence/presentation/widgets/ios_discord_pair_sheet.dart';
 import '../../../tv/presentation/screens/tv_login_sender_sheet.dart';
+import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
 import '../../../feedback/presentation/feedback_form_page.dart';
@@ -1927,6 +1928,8 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     final downloads = ref.watch(downloadControllerProvider);
     final smart = downloads.smartSettings;
     final notifier = ref.read(downloadControllerProvider.notifier);
+    final highQuality = ref.watch(audioQualityProvider) == AudioQuality.high;
+    final smartUsage = downloads.smartUsage;
     final l10n = context.l10n;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1940,7 +1943,13 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
               subtitle: smart.enabled
                   ? l10n.settingsSmartDownloadsSummary(
                       smart.maxTracks,
-                      smart.estimatedSizeMb.round(),
+                      formatStorageBytes(
+                        l10n.localeName,
+                        downloads.estimateOfflineMixBytes(
+                          maxTracks: smart.maxTracks,
+                          highQuality: highQuality,
+                        ),
+                      ),
                       _formatLastRefreshed(l10n, smart.lastRefreshedAt),
                     )
                   : l10n.commonOff,
@@ -1951,6 +1960,15 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                     unawaited(notifier.setSmartDownloadsEnabled(value)),
               ),
             ),
+            // オフにしても保存済みの曲が残っている間は使用量を出す
+            if (smart.enabled || smartUsage.count > 0)
+              SettingsTile(
+                key: const Key('settings_smart_downloads_usage_row'),
+                title: l10n.smartDownloadsUsage(
+                  smartUsage.count,
+                  formatStorageBytes(l10n.localeName, smartUsage.bytes),
+                ),
+              ),
             if (smart.enabled) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),

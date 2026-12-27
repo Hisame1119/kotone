@@ -58,6 +58,15 @@ class StationController extends Notifier<StationState> {
   /// Playback generation incremented on every station change/close/handoff.
   int _generation = 0;
 
+  /// In-flight backend release and the [_generation] it started with.
+  Future<void>? _pendingRelease;
+  int _pendingReleaseGeneration = 0;
+
+  /// Whether a release is running and no other station has started since.
+  /// A stale release must not mute the events of the new station.
+  bool get _isReleasing =>
+      _pendingRelease != null && _pendingReleaseGeneration == _generation;
+
   /// Visibility handoff generation incremented on cancel/handoff.
   int _visibilityGeneration = 0;
 
@@ -69,7 +78,8 @@ class StationController extends Notifier<StationState> {
 
   /// Reference-counted event suppression during intentional backend stops.
   int _backendSwitchSuppressCount = 0;
-  bool get _isSuppressingBackendEvents => _backendSwitchSuppressCount > 0;
+  bool get _isSuppressingBackendEvents =>
+      _backendSwitchSuppressCount > 0 || _isReleasing;
 
   Future<void>? _visibilityPump;
   bool _desiredVideoVisible = false;
@@ -648,49 +658,70 @@ class StationController extends Notifier<StationState> {
   }
 
   /// Stops station playback and returns ownership to the song player.
+  /// Keeps ownership if another station started while stopping.
   Future<void> close() async {
     final owned = _owns;
-    await _releaseBackendsForSong();
-    if (owned && ref.mounted) {
+    final release = _releaseBackendsForSong();
+    final generation = _generation;
+    await release;
+    if (owned && ref.mounted && generation == _generation) {
       ref.read(playbackOwnerProvider.notifier).set(PlaybackOwner.song);
     }
   }
 
   /// Fully stops whichever backend (video or audio fallback) the station owns
   /// before ownership returns to [PlayerController].
-  Future<void> _releaseBackendsForSong() async {
-    _generation++;
+  ///
+  /// Concurrent callers share the in-flight release as long as no other
+  /// station has started since it began.
+  Future<void> _releaseBackendsForSong() {
+    final pending = _pendingRelease;
+    if (pending != null && _isReleasing) return pending;
+    final generation = ++_generation;
+    final completer = Completer<void>();
+    _pendingRelease = completer.future;
+    _pendingReleaseGeneration = generation;
+    unawaited(
+      _runRelease(generation).whenComplete(() {
+        if (identical(_pendingRelease, completer.future)) {
+          _pendingRelease = null;
+        }
+        completer.complete();
+      }),
+    );
+    return completer.future;
+  }
+
+  Future<void> _runRelease(int generation) async {
     _visibilityGeneration++;
     _settleTimer?.cancel();
     _settleTimer = null;
     _liveStreamCancelToken?.cancel('handoff_to_song');
     _liveStreamCancelToken = null;
 
-    final wasUsingVideo = state.isUsingVideoBackend;
-    final wasActive = state.isActive;
+    // A station started meanwhile stops the previous one by itself, and a
+    // stale release must not reset its state.
+    bool isStale() => ref.mounted && generation != _generation;
 
-    _backendSwitchSuppressCount++;
-    try {
-      if (wasUsingVideo) {
-        try {
-          await _videoBackend.pause();
-        } catch (_) {}
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-      } else if (wasActive) {
-        try {
-          await _backend.pause();
-        } catch (_) {}
-        try {
-          await _backend.stop();
-        } catch (_) {}
-      }
-    } finally {
-      _backendSwitchSuppressCount--;
+    if (state.isUsingVideoBackend) {
+      try {
+        await _videoBackend.pause();
+      } catch (_) {}
+      if (isStale()) return;
+      try {
+        await _videoBackend.stop();
+      } catch (_) {}
+    } else if (state.isActive) {
+      try {
+        await _backend.pause();
+      } catch (_) {}
+      if (isStale()) return;
+      try {
+        await _backend.stop();
+      } catch (_) {}
     }
 
-    if (!ref.mounted) return;
+    if (!ref.mounted || isStale()) return;
     state = state.copyWith(
       status: StationPlaybackStatus.idle,
       clearLoaded: true,

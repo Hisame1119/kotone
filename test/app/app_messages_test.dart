@@ -351,10 +351,10 @@ void main() {
       tester,
     ) async {
       final mainTabMargin = appMainTabMessageMargin(
-        hasTrack: true,
+        miniPlayerCount: 1,
         navCollapsed: false,
       );
-      final subRouteMargin = appSubRouteMessageMargin(hasTrack: true);
+      final subRouteMargin = appSubRouteMessageMargin(miniPlayerCount: 1);
 
       await tester.pumpWidget(
         _buildTestApp(
@@ -437,19 +437,19 @@ void main() {
 
     test('appSubRouteMessageMargin reserves space for collapsible sub-route nav with and without a track', () {
       expect(
-        appSubRouteMessageMargin(hasTrack: false),
+        appSubRouteMessageMargin(miniPlayerCount: 0),
         const EdgeInsets.fromLTRB(16, 0, 16, 96),
       );
       expect(
-        appSubRouteMessageMargin(hasTrack: true),
+        appSubRouteMessageMargin(miniPlayerCount: 1),
         const EdgeInsets.fromLTRB(16, 0, 16, 96),
       );
       expect(
-        appSubRouteMessageMargin(hasTrack: true, navCollapsed: false),
+        appSubRouteMessageMargin(miniPlayerCount: 1, navCollapsed: false),
         const EdgeInsets.fromLTRB(16, 0, 16, 176),
       );
       expect(
-        appSubRouteMessageMargin(hasTrack: false, navCollapsed: false),
+        appSubRouteMessageMargin(miniPlayerCount: 0, navCollapsed: false),
         const EdgeInsets.fromLTRB(16, 0, 16, 96),
       );
     });
@@ -1836,10 +1836,10 @@ void main() {
 
         final insetCases = <(String, EdgeInsets)>[
           ('default/lyrics 16', kDefaultAppMessageMargin),
-          ('sub-route 88', appSubRouteMessageMargin(hasTrack: true)),
+          ('sub-route 88', appSubRouteMessageMargin(miniPlayerCount: 1)),
           (
             'main-tab 176',
-            appMainTabMessageMargin(hasTrack: true, navCollapsed: false),
+            appMainTabMessageMargin(miniPlayerCount: 1, navCollapsed: false),
           ),
         ];
 

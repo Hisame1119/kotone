@@ -283,6 +283,15 @@ class DownloadQueueEntry {
   bool get isWaiting => task.status == DownloadTaskStatus.queued;
 }
 
+/// 容量目安の 1 曲あたりの初期値（4 分の曲とジャケットを想定）。
+/// 高音質は約 256kbps、標準は約 128kbps。
+const int smartEstimateHighQualityTrackBytes = 7864320; // 7.5 MiB
+const int smartEstimateNormalQualityTrackBytes = 3984589; // 3.8 MiB
+
+/// 容量目安で初期値に持たせる重み（曲数）。保存済みの曲が少ない間に
+/// 目安が大きく振れるのを抑える。
+const int smartEstimateBaselineWeight = 10;
+
 /// スマートダウンロードの設定。[SmartDownloadSettings.maxTracks] は
 /// Offline Mix の上限曲数で、ライブラリのまとまりには適用しない。
 class SmartDownloadSettings {
@@ -312,10 +321,6 @@ class SmartDownloadSettings {
   final bool includeRecentlyPlayed;
   final bool bannerDismissed;
   final DateTime? lastRefreshedAt;
-
-  /// Offline Mix 分のおおよその容量目安（1曲あたり約 3MB 換算）。
-  /// ライブラリのまとまりは全曲対象で、この目安には含まない。
-  double get estimatedSizeMb => maxTracks * 3.0;
 
   SmartDownloadSettings copyWith({
     bool? enabled,
@@ -703,6 +708,45 @@ class DownloadsState {
 
   int get totalBytes =>
       items.values.fold<int>(0, (sum, rec) => sum + rec.totalSizeBytes);
+
+  /// Offline Mix を上限曲数 [maxTracks] まで保存したときの容量目安。
+  ///
+  /// 音質別の初期値に [smartEstimateBaselineWeight] 曲分の重みを持たせ、
+  /// 保存済みの全曲の実測サイズと混ぜた平均を使う。保存の記録は音質を
+  /// 持たないため、実測は音質で分けない。ライブラリのまとまりは全曲対象で、
+  /// この目安には含まない。
+  int estimateOfflineMixBytes({
+    required int maxTracks,
+    required bool highQuality,
+  }) {
+    final baseline = highQuality
+        ? smartEstimateHighQualityTrackBytes
+        : smartEstimateNormalQualityTrackBytes;
+    var bytes = baseline * smartEstimateBaselineWeight;
+    var weight = smartEstimateBaselineWeight;
+    for (final rec in items.values) {
+      if (rec.audioSizeBytes <= 0) continue;
+      bytes += rec.totalSizeBytes;
+      weight++;
+    }
+    return (bytes * maxTracks / weight).round();
+  }
+
+  /// スマートのまとまりに入っている保存済みの曲の数と容量。
+  ///
+  /// 複数のまとまりに入る曲は 1 回だけ数え、手動でも保存した曲を含める。
+  /// 未保存・保存中の曲は含めない。
+  ({int count, int bytes}) get smartUsage {
+    var count = 0;
+    var bytes = 0;
+    for (final id in smartOwnedTrackIds) {
+      final rec = items[id];
+      if (rec == null) continue;
+      count++;
+      bytes += rec.totalSizeBytes;
+    }
+    return (count: count, bytes: bytes);
+  }
 
   String formattedTotalSize(String localeName) =>
       formatStorageBytes(localeName, totalBytes);
