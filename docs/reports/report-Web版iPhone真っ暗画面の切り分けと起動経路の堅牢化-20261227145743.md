@@ -31,9 +31,9 @@
 | 基準 | 方法 | 結果 |
 | --- | --- | --- |
 | A1 同梱 CanvasKit | `flutter build web --release --no-web-resources-cdn --base-href /` 後、生成 bootstrap の `useLocalCanvasKit:true` と、ローカル配信の取得ログで `/canvaskit/chromium/canvaskit.wasm` 等の同梱取得を確認 | 合格 |
-| A2 SW 未登録 | 同取得ログに `flutter_service_worker.js` 取得が無いこと、生成物にスタブが残ることを確認 | 合格（既存登録プロファイルでの解除は未確認） |
+| A2 SW 未登録 | 同取得ログに `flutter_service_worker.js` 取得が無いこと、生成物にスタブが残ることを確認 | 新規登録なしは合格。既存登録プロファイルでの解除はヘッドレスで再現できず未確認とし、A6 実機確認へ繰り延べ |
 | A3 no-store | `node --test tool/serve_web.test.mjs` 12 件合格（HTML・Range 応答の no-store 固定含む） | 合格（配置後ヘッダ確認は残件） |
-| A4 読み込み／失敗表示 | ローカル配信＋ヘッドレス Chromium でホーム描画時に読み込み表示が消えること、main.dart.js 取得を止めた状態で 30 秒後に失敗表示と再読み込みボタンが出ることをスクリーンショット確認 | 合格 |
+| A4 読み込み／失敗表示 | ローカル配信＋ヘッドレス Chromium でホーム描画時に読み込み表示が消えること、main.dart.js 取得を止めた状態で 30 秒後に失敗表示と再読み込みボタンが出ることをスクリーンショット確認し、ボタンの自動クリックで再読み込み（2 回目のトップ取得）が起きることを取得ログで確認 | 合格 |
 | A5 非退行 | `ai-verify` 全通過（format・analyze・flutter test）。ローカル配信でホーム描画と同一オリジンプロキシ取得を確認 | 合格（実ブラウザ再生は配置後確認） |
 | A6 実機 | 所有者 iPhone Safari 再確認 | 未確認 |
 
