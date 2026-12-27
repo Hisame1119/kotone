@@ -28,103 +28,19 @@ DevicePowerState _power({bool? charging, required ThermalLevel level}) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('nextAutoLowPower', () {
-    test('充電中かつ serious 以上で入る', () {
-      for (final level in [ThermalLevel.serious, ThermalLevel.critical]) {
-        expect(
-          nextAutoLowPower(
-            current: false,
-            enabled: true,
-            power: _power(charging: true, level: level),
-          ),
-          isTrue,
-        );
-      }
-    });
-
-    test('充電中でも fair 以下では入らない', () {
-      for (final level in [ThermalLevel.nominal, ThermalLevel.fair]) {
-        expect(
-          nextAutoLowPower(
-            current: false,
-            enabled: true,
-            power: _power(charging: true, level: level),
-          ),
-          isFalse,
-        );
-      }
-    });
-
-    test('非充電では発熱していても入らない', () {
+  test('shouldAutoLowPower needs the setting on and a serious level', () {
+    for (final level in ThermalLevel.values) {
       expect(
-        nextAutoLowPower(
-          current: false,
-          enabled: true,
-          power: _power(charging: false, level: ThermalLevel.critical),
-        ),
+        shouldAutoLowPower(enabled: true, thermalLevel: level),
+        level == ThermalLevel.serious || level == ThermalLevel.critical,
+        reason: '$level',
+      );
+      expect(
+        shouldAutoLowPower(enabled: false, thermalLevel: level),
         isFalse,
+        reason: '$level with the setting off',
       );
-    });
-
-    test('設定 OFF では入らない', () {
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: false,
-          power: _power(charging: true, level: ThermalLevel.critical),
-        ),
-        isFalse,
-      );
-    });
-
-    test('検知できない環境では働かない', () {
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: true,
-          power: DevicePowerState.unknown,
-        ),
-        isFalse,
-      );
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: true,
-          power: _power(charging: true, level: ThermalLevel.unknown),
-        ),
-        isFalse,
-      );
-    });
-
-    test('一度入ったら fair 以下へ下がるか充電終了まで維持する', () {
-      // serious のまま維持。
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: true,
-          power: _power(charging: true, level: ThermalLevel.serious),
-        ),
-        isTrue,
-      );
-      // fair まで下がったら切れる。
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: true,
-          power: _power(charging: true, level: ThermalLevel.fair),
-        ),
-        isFalse,
-      );
-      // 充電が終わったら切れる。
-      expect(
-        nextAutoLowPower(
-          current: true,
-          enabled: true,
-          power: _power(charging: false, level: ThermalLevel.serious),
-        ),
-        isFalse,
-      );
-    });
+    }
   });
 
   group('DevicePowerState.fromMap', () {
@@ -173,6 +89,65 @@ void main() {
       service.controller.add(_power(charging: true, level: ThermalLevel.fair));
       await Future<void>.delayed(Duration.zero);
       expect(container.read(effectiveLowPowerProvider), isFalse);
+    });
+
+    test('engages at serious or above whatever the charging state', () async {
+      for (final charging in [true, false, null]) {
+        for (final level in ThermalLevel.values) {
+          SharedPreferences.setMockInitialValues({});
+          final service = _FakeDevicePowerService(
+            _power(charging: charging, level: level),
+          );
+          addTearDown(service.controller.close);
+          final container = ProviderContainer(
+            overrides: [devicePowerServiceProvider.overrideWithValue(service)],
+          );
+          addTearDown(container.dispose);
+
+          container.read(effectiveLowPowerProvider);
+          await Future<void>.delayed(Duration.zero);
+          expect(
+            container.read(effectiveLowPowerProvider),
+            level.isHot,
+            reason: 'charging: $charging, $level',
+          );
+        }
+      }
+    });
+
+    test('plugging in or out does not toggle it until it cools down', () async {
+      SharedPreferences.setMockInitialValues({});
+      final service = _FakeDevicePowerService(
+        _power(charging: false, level: ThermalLevel.nominal),
+      );
+      addTearDown(service.controller.close);
+      final container = ProviderContainer(
+        overrides: [devicePowerServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      final changes = <bool>[];
+      container.listen(
+        thermalAutoLowPowerProvider,
+        (_, next) => changes.add(next),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      for (final power in [
+        _power(charging: false, level: ThermalLevel.serious),
+        _power(charging: true, level: ThermalLevel.serious),
+        _power(charging: null, level: ThermalLevel.critical),
+        _power(charging: false, level: ThermalLevel.serious),
+      ]) {
+        service.controller.add(power);
+        await Future<void>.delayed(Duration.zero);
+        expect(container.read(thermalAutoLowPowerProvider), isTrue);
+      }
+      expect(changes, [true]);
+
+      service.controller.add(_power(charging: true, level: ThermalLevel.fair));
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(thermalAutoLowPowerProvider), isFalse);
+      expect(changes, [true, false]);
     });
 
     test('初期取得が遅れてもストリームの新しい状態を上書きしない', () async {

@@ -691,9 +691,10 @@ void main() {
       expect(find.byKey(mark), findsNothing);
       expect(find.byKey(notice), findsNothing);
 
+      // Engages on battery (#240).
       power.controller.add(
         const DevicePowerState(
-          charging: true,
+          charging: false,
           thermalLevel: ThermalLevel.serious,
         ),
       );
@@ -708,12 +709,26 @@ void main() {
       await _pumpFrames(tester);
       expect(tester.takeException(), isNull);
 
-      // 充電を外すと解除され、印は消え、解除を知らせる。
+      // Once the first notice is gone, plugging in, unplugging or losing the
+      // charging state keeps the mark and shows no new notice.
+      await tester.pump(const Duration(seconds: 5));
+      await _pumpFrames(tester);
+      expect(find.byKey(notice), findsNothing);
+      for (final charging in [true, false, null]) {
+        power.controller.add(
+          DevicePowerState(
+            charging: charging,
+            thermalLevel: ThermalLevel.serious,
+          ),
+        );
+        await _pumpFrames(tester);
+        expect(find.byKey(mark), findsOneWidget);
+        expect(find.byKey(notice), findsNothing);
+      }
+
+      // Cooling down to fair clears the mark and announces it.
       power.controller.add(
-        const DevicePowerState(
-          charging: false,
-          thermalLevel: ThermalLevel.serious,
-        ),
+        const DevicePowerState(charging: true, thermalLevel: ThermalLevel.fair),
       );
       await _pumpFrames(tester);
       expect(find.byKey(mark), findsNothing);

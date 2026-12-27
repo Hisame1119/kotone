@@ -67,7 +67,7 @@
 
 - 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。テクスチャ差し替え・削除・シェーダー初回ロードは表示中の混合率・重みから連続に遷移する一回限りのクロスフェード（33ms 刻み、約 0.6 秒、完了で停止）で即時切替をしない。定常更新はネイティブ約 30Hz・Web 約 10Hz（発熱対策）、歌詞位置同期は Web のみ約 30Hz へ間引く。遷移完了後は片側サンプルのみ、重み 0 ではサンプルしない。全画面プレイヤーが閉じている等の完全非表示（`visible: false`）では遷移も止めてフレームを発生させず、表示に戻った時点で続きから遷移する。
 - 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。一時メッセージ窓（`AppGlassMessageSurface`）の `floating` はぼかし半径 16（省電力時・Android はぼかしなし＋高不透明度色面）、`inline` バナーはぼかしなし（`enableBlur: false`）。
-- 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。
+- 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。自動省電力（#95・#240）は、設定 ON かつ発熱段階が serious 以上のとき充電状態によらず入り、fair 以下・unknown・設定 OFF で切れる。
 - ダウンロードページの 3 リストの絵は同梱アセット固定（`download_models.dart` の定数、`pubspec.yaml` に個別登録）:
   - 最近再生した曲: `recentlyPlayedArtworkAsset` = `assets/downloads/recently_played.png`
   - ダウンロードミックス: `downloadMixArtworkAsset` = `assets/downloads/download_mix.png`
