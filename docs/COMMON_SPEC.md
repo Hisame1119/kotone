@@ -167,7 +167,7 @@
 - 再生位置の正本と更新（#238）:
   - 再生中の位置は `PlayerQueueState.positionMs` に載せない（画面全体が組み直されるため）。表示は `playerPositionNotifierProvider`、処理は `currentPlaybackPositionMs`（取れないときの控えは `_lastKnownPositionMs`）を使う。`state.positionMs` が正しいのは、曲開始・シーク・非再生への遷移・取り直し・曲と動画の入れ替えなどの節目だけ。節目の位置は `_setDiscretePositionMs` で通知側と控えへ同時に書く。
   - 全画面プレイヤーの位置同期とアンビエント背景の定常更新は 1 本のタイマー（`_syncFrameClock`）で動かし、別の定常タイマーを足さない。例外は背景テクスチャ遷移の一回限りタイマーだけで、遷移中（約 0.6 秒）のみ 33ms で描画し完了で止まる。再生中・前面・表示中・曲が所有しているときだけ動かし、`claimExternalClock` / `releaseExternalClock` で所有権を持つ間は再生エンジンからの通常の位置通知を抑える（1 秒以上の飛びと `setImmediate` は常に反映）。
-  - 更新間隔は `PositionSyncPolicy` だけで決める（単語同期歌詞 16 ms・省電力時 33 ms、それ以外 250 ms）。
+  - 更新間隔は `PositionSyncPolicy` だけで決める（単語同期歌詞 16 ms・省電力時と Web は 33 ms、それ以外 250 ms）。
 - TV へのキャスト（#105。`lib/features/cast/`、フラグ `KOTONE_TV_CAST`）:
   - 有効なビルドでは `audioBackendProvider` が `RoutingAudioBackend` になり、`playbackTargetProvider`（書くのは `CastController` だけ）に応じてスマホか TV（`CastAudioBackend`）の一方だけへ命令し、その側のイベントだけを流す。切り替えは `PlayerController.switchPlaybackTarget` を通し、位置とキューを保って音源を決め直す。
   - キャスト中（`reconnecting` を含む）は、ダウンロード済み音源・端末内のジャケットを使わず、`CastSource.of` で選んだ `https` の音声ファイルだけを渡す。終了見張りと再生指示の再送はしない。ロック画面からは操作しない。
