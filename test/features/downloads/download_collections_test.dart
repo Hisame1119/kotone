@@ -130,6 +130,19 @@ class _Fetcher {
   }
 }
 
+/// Store whose track deletion can be held.
+class _GatedDeleteStore extends InMemoryOfflineMediaStore {
+  Completer<void>? deleteGate;
+  bool deleteEntered = false;
+
+  @override
+  Future<void> deleteTrack(String videoId) async {
+    deleteEntered = true;
+    await deleteGate?.future;
+    await super.deleteTrack(videoId);
+  }
+}
+
 YtmTrack _t(String id) => YtmTrack(
   videoId: id,
   title: 'Song $id',
@@ -1635,6 +1648,68 @@ void main() {
           .where((k) => k.startsWith('thumb:img'))
           .length;
       expect(thumbCountAfter, 8, reason: 'deferred images resume and finish');
+    });
+  });
+
+  group('turning smart downloads off during a refresh', () {
+    /// Holds a refresh while it removes `old`, before it queues `new`.
+    Future<({ProviderContainer c, _GatedDeleteStore store})>
+    holdWhileApplying() async {
+      final store = _GatedDeleteStore();
+      final api = _Api()..likedSongs = [_t('old')];
+      final c = _container(store, api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      expect(_state(c).isDownloaded('old'), isTrue);
+
+      api.likedSongs = [_t('new')];
+      store.deleteGate = Completer<void>();
+      unawaited(_dl(c).refreshSmartDownloads());
+      await _settle();
+      expect(store.deleteEntered, isTrue);
+      return (c: c, store: store);
+    }
+
+    test('queues nothing when turned off while applying', () async {
+      final (:c, :store) = await holdWhileApplying();
+      await _dl(c).setSmartDownloadsEnabled(false);
+      store.deleteGate!.complete();
+      await _settle(200);
+      expect(_state(c).isSmartRefreshing, isFalse);
+      expect(_state(c).activeTasks, isEmpty);
+      expect(_state(c).isDownloaded('new'), isFalse);
+      expect(_state(c).collections, isEmpty);
+    });
+
+    test('refreshes again when turned back on while applying', () async {
+      final (:c, :store) = await holdWhileApplying();
+      await _dl(c).setSmartDownloadsEnabled(false);
+      unawaited(_dl(c).setSmartDownloadsEnabled(true));
+      store.deleteGate!.complete();
+      await _settle(300);
+      expect(_state(c).isSmartRefreshing, isFalse);
+      expect(_state(c).isDownloaded('new'), isTrue);
+      expect(_state(c).collections[smartOfflineMixCollectionId]?.trackIds, [
+        'new',
+      ]);
+    });
+
+    test('refreshes once more when turned back on while fetching', () async {
+      final api = _Api()
+        ..likedSongs = [_t('a')]
+        ..likedGate = Completer<void>();
+      final c = _container(InMemoryOfflineMediaStore(), api, _Fetcher());
+      addTearDown(c.dispose);
+      await _settle();
+      await _enableSmart(c);
+      expect(api.likedCalls, 1);
+      await _dl(c).setSmartDownloadsEnabled(false);
+      await _dl(c).setSmartDownloadsEnabled(true);
+      api.likedGate!.complete();
+      await _settle(300);
+      expect(_state(c).isDownloaded('a'), isTrue);
+      expect(api.likedCalls, 2);
     });
   });
 }
