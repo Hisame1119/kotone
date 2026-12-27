@@ -8,8 +8,11 @@ uniform float uMotionScale;
 uniform vec3 uColorA;
 uniform vec3 uColorB;
 uniform vec3 uColorC;
-uniform float uHasTexture;
+uniform float uTextureMix;
+uniform float uTextureWeight;
+uniform float uIntroAlpha;
 uniform sampler2D uArtwork;
+uniform sampler2D uArtworkPrev;
 
 out vec4 fragColor;
 
@@ -20,7 +23,7 @@ vec2 rotate2d(vec2 p, float angle) {
 }
 
 // WebGL (GL_NEAREST) 環境でも正方形モザイクを出さない手動バイリニア補間
-vec3 sampleBilinear(vec2 uv) {
+vec3 sampleBilinear(vec2 uv, bool usePrev) {
   const float texSize = 256.0;
   vec2 clamped = clamp(uv, 0.01, 0.99);
   vec2 texelPos = clamped * texSize - 0.5;
@@ -32,21 +35,21 @@ vec3 sampleBilinear(vec2 uv) {
   vec2 uv01 = clamp((base + vec2(0.5, 1.5)) / texSize, 0.005, 0.995);
   vec2 uv11 = clamp((base + vec2(1.5, 1.5)) / texSize, 0.005, 0.995);
 
-  vec3 c00 = texture(uArtwork, uv00).rgb;
-  vec3 c10 = texture(uArtwork, uv10).rgb;
-  vec3 c01 = texture(uArtwork, uv01).rgb;
-  vec3 c11 = texture(uArtwork, uv11).rgb;
+  vec3 c00 = usePrev ? texture(uArtworkPrev, uv00).rgb : texture(uArtwork, uv00).rgb;
+  vec3 c10 = usePrev ? texture(uArtworkPrev, uv10).rgb : texture(uArtwork, uv10).rgb;
+  vec3 c01 = usePrev ? texture(uArtworkPrev, uv01).rgb : texture(uArtwork, uv01).rgb;
+  vec3 c11 = usePrev ? texture(uArtworkPrev, uv11).rgb : texture(uArtwork, uv11).rgb;
 
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
-vec3 sampleRichBlur(vec2 uv) {
+vec3 sampleRichBlur(vec2 uv, bool usePrev) {
   const float r = 0.09;
-  vec3 sum = sampleBilinear(uv) * 0.36;
-  sum += sampleBilinear(uv + vec2( r,  r)) * 0.16;
-  sum += sampleBilinear(uv + vec2(-r,  r)) * 0.16;
-  sum += sampleBilinear(uv + vec2( r, -r)) * 0.16;
-  sum += sampleBilinear(uv + vec2(-r, -r)) * 0.16;
+  vec3 sum = sampleBilinear(uv, usePrev) * 0.36;
+  sum += sampleBilinear(uv + vec2( r,  r), usePrev) * 0.16;
+  sum += sampleBilinear(uv + vec2(-r,  r), usePrev) * 0.16;
+  sum += sampleBilinear(uv + vec2( r, -r), usePrev) * 0.16;
+  sum += sampleBilinear(uv + vec2(-r, -r), usePrev) * 0.16;
   return sum;
 }
 
@@ -71,7 +74,7 @@ void main() {
   vec3 baseDark = mix(uColorA, uColorC, 0.5) * 0.34;
   vec3 finalColor = mix(baseDark, meshColor, clamp(wSum * 0.78, 0.25, 0.96));
 
-  if (uHasTexture > 0.5) {
+  if (uTextureWeight > 0.001) {
     // アスペクト比を維持してアルバムアートを全画面カバーし、緩やかな Kawarp ワープを適用
     vec2 coverScale = aspect >= 1.0
         ? vec2(1.0, 1.0 / aspect)
@@ -84,8 +87,25 @@ void main() {
     ) * uMotionScale;
 
     vec2 texUv = clamp(rotated + warp, 0.05, 0.95);
-    vec3 texBlur = sampleRichBlur(texUv);
-    finalColor = mix(finalColor * 0.85, texBlur, 0.86);
+    vec3 texBlur;
+    if (uTextureMix <= 0.0) {
+      texBlur = sampleRichBlur(texUv, true);
+    } else if (uTextureMix >= 1.0) {
+      texBlur = sampleRichBlur(texUv, false);
+    } else {
+      texBlur = mix(
+        sampleRichBlur(texUv, true),
+        sampleRichBlur(texUv, false),
+        uTextureMix
+      );
+    }
+    // 暗転係数も重みに比例させ、フェード開始・終了で色が跳ばないようにする。
+    vec3 base = mix(
+      finalColor,
+      finalColor * 0.85,
+      clamp(uTextureWeight / 0.86, 0.0, 1.0)
+    );
+    finalColor = mix(base, texBlur, uTextureWeight);
   }
 
   // Dynamic Background 準拠の彩度ブースト (1.48x)
@@ -108,5 +128,5 @@ void main() {
   );
   finalColor += (noise - 0.5) * 0.006;
 
-  fragColor = vec4(clamp(finalColor, 0.0, 1.0), 1.0);
+  fragColor = vec4(clamp(finalColor, 0.0, 1.0) * uIntroAlpha, uIntroAlpha);
 }

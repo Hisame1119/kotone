@@ -34,6 +34,7 @@ final videoBackendProvider = Provider<VideoPlaybackBackend>((ref) {
 ///
 /// 歌詞の単語同期が見えているときだけ高頻度（約 60Hz、省電力時は約 30Hz）にし、
 /// 歌詞が隠れている全画面プレイヤー（シークバーのみ）やミニプレイヤーは 4Hz に落とす。
+/// Web は発熱対策で歌詞表示中も約 30Hz に間引く（見た目は変えず更新頻度だけ落とす）。
 abstract final class PositionSyncPolicy {
   static const Duration lyricsInterval = Duration(milliseconds: 16);
   static const Duration lyricsLowPowerInterval = Duration(milliseconds: 33);
@@ -44,9 +45,10 @@ abstract final class PositionSyncPolicy {
     required bool lyricsVisible,
     required bool fullPlayerVisible,
     required bool lowPowerMode,
+    bool isWeb = kIsWeb,
   }) {
     if (lyricsVisible) {
-      return lowPowerMode ? lyricsLowPowerInterval : lyricsInterval;
+      return (lowPowerMode || isWeb) ? lyricsLowPowerInterval : lyricsInterval;
     }
     if (fullPlayerVisible) return playerInterval;
     return miniInterval;
