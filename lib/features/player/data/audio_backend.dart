@@ -74,6 +74,15 @@ abstract class AudioBackend {
   /// [keepExternalPlayback] loads the source paused while external (video)
   /// playback goes on: the OS media session keeps showing and controlling the
   /// video until [clearExternalPlayback].
+  /// [eagerPlay] asks the backend to issue the play intent as soon as the
+  /// source has been handed to the engine, without waiting for this future
+  /// (which still completes only once loading has settled, so fallback and
+  /// error handling keep working). Only the native backend honours it;
+  /// cast, web and mock backends ignore it and the caller still calls [play]
+  /// after the load. A pause, skip or stop issued after this call starts
+  /// must win over the eager play. Backends must not report a stale
+  /// completion from the previous source during the load: a completed state
+  /// reported while an eager load is in flight is the new source finishing.
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -82,6 +91,7 @@ abstract class AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   });
 
   Future<void> play();

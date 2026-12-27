@@ -21,6 +21,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
@@ -272,8 +273,8 @@ Future<int> _countScheduledFrames(WidgetTester tester, int steps) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('AudioBufferedPositionTracker (A1)', () {
-    test('suppresses pre-load stale events, syncs initial value on load/fallback, deduplicates, clamps live/negative, and cleans up on dispose', () async {
+  group('AudioBufferedPositionTracker (A1, #263)', () {
+    test('holds back stale events until armed, emits during load, re-arms on fallback, clamps live/negative, and cleans up on dispose', () async {
       final sourceStream = StreamController<Duration>.broadcast();
       final tracker = AudioBufferedPositionTracker();
       final emitted = <int>[];
@@ -282,14 +283,23 @@ void main() {
       tracker.bind(sourceStream.stream);
       expect(sourceStream.hasListener, isTrue);
 
-      // Before markLoaded: stale events are ignored and currentMs stays 0.
+      // Before the source is issued (armLoad): stale events from the
+      // previous track are ignored and currentMs stays 0.
       tracker.beginLoad(isLive: false);
       sourceStream.add(const Duration(seconds: 90));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
       expect(emitted, isEmpty);
 
-      // Load completes: initial buffered position is synced immediately.
+      // Once issued, buffered progress is emitted while the load is
+      // still in flight (#263), and currentMs already reports it.
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 12));
+      await _pumpMicrotasks();
+      expect(tracker.currentMs, 12000);
+      expect(emitted, [12000]);
+
+      // Load completes: initial buffered position is synced (no dup).
       tracker.markLoaded(const Duration(seconds: 12));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 12000);
@@ -303,7 +313,8 @@ void main() {
       expect(tracker.currentMs, 0);
       expect(emitted, [12000, 30000, 0]);
 
-      // Runtime fallback: resets to 0 during load, then syncs fallback initial value.
+      // Fallback: beginLoad resets to 0 and holds back values from the
+      // failed source until the fallback source is issued and re-armed.
       sourceStream.add(const Duration(seconds: 45));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 45000);
@@ -312,23 +323,31 @@ void main() {
       sourceStream.add(const Duration(seconds: 50));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 8));
+      await _pumpMicrotasks();
+      expect(tracker.currentMs, 8000);
       tracker.markLoaded(const Duration(seconds: 8));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 8000);
 
-      // Live stream always reports 0.
+      // Live stream always reports 0, armed or loaded.
       tracker.beginLoad(isLive: true);
+      tracker.armLoad();
+      sourceStream.add(const Duration(seconds: 25));
       tracker.markLoaded(const Duration(seconds: 20));
       sourceStream.add(const Duration(seconds: 25));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
 
-      // Stop resets cleanly.
+      // Stop resets cleanly and holds back later events.
       tracker.beginLoad(isLive: false);
+      tracker.armLoad();
       tracker.markLoaded(const Duration(seconds: 15));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 15000);
       tracker.reset();
+      sourceStream.add(const Duration(seconds: 60));
       await _pumpMicrotasks();
       expect(tracker.currentMs, 0);
 
@@ -714,6 +733,65 @@ void main() {
       await ctrl.playTrack(songTwo, queue: const [songTrack, songTwo]);
       await _pumpMicrotasks();
       expect(container.read(playerBufferedPositionNotifierProvider).value, 0);
+    });
+
+    test('buffered updates move during acquisition load and eagerPlay is requested (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend.loadGate = gate;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+
+      // Still loading, but the buffered bar already moves; state and
+      // position remain suppressed until the load settles.
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      audioBackend.simulateBufferedPosition(72000);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerBufferedPositionNotifierProvider).value,
+        72000,
+      );
+      expect(container.read(playerPositionNotifierProvider).value, 0);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks();
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    });
+
+    test('offline direct load requests eagerPlay and a completion during load advances (#263)', () async {
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: songTrack,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 16,
+          durationMs: 180000,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList(List<int>.filled(16, 1)),
+      );
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend.loadGate = gate;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack, songTwo],
+      );
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+
+      // A very short track finishes before its load settles.
+      audioBackend.simulateStateOnly(PlayerPlaybackStatus.completed);
+      audioBackend.simulateCompleted();
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        songTwo.videoId,
+      );
     });
 
     test('re-syncs buffered position when duration resolves after initial buffer event', () async {

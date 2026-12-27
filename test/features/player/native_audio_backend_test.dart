@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -367,11 +369,116 @@ void main() {
       expect(android.prioritizeTimeOverSizeThresholds, isTrue);
 
       final darwin = config.darwinLoadControl!;
-      expect(darwin.automaticallyWaitsToMinimizeStalling, isTrue);
+      // Off (#263): waiting to minimize stalling held the first audio
+      // until the 10-minute forward buffer was judged full enough.
+      expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
       expect(
         darwin.preferredForwardBufferDuration,
         const Duration(minutes: 10),
       );
+    });
+  });
+
+  group('loadWithEagerPlay (#263)', () {
+    test('issues play at source issuance, before the load completes', () async {
+      final events = <String>[];
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<String>(
+        eagerPlay: true,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => events.add('play'),
+        onSourceIssued: () => events.add('issued'),
+        load: (onSourceIssued) async {
+          events.add('load-start');
+          onSourceIssued();
+          await gate.future;
+          events.add('load-done');
+          return 'url';
+        },
+      );
+      // Play was issued while the load future is still pending.
+      expect(events, ['load-start', 'issued', 'play']);
+      gate.complete();
+      expect(await load, 'url');
+      expect(events, ['load-start', 'issued', 'play', 'load-done']);
+    });
+
+    test('a pause before issuance wins and no play is issued', () async {
+      var intent = 0;
+      final snapshot = intent;
+      var plays = 0;
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () => plays++,
+        load: (onSourceIssued) async {
+          // Pause lands while the source is still being prepared.
+          intent++;
+          onSourceIssued();
+          await gate.future;
+        },
+      );
+      expect(plays, 0);
+      gate.complete();
+      await load;
+      expect(plays, 0);
+    });
+
+    test('fallback issuance re-checks intent and re-issues play', () async {
+      var intent = 0;
+      var snapshot = intent;
+      final plays = <int>[];
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          // Issuing play bumps the intent; the snapshot follows it so a
+          // fallback issuance is not blocked by its own first play.
+          snapshot = ++intent;
+        },
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async {
+          onSourceIssued(); // primary source
+          onSourceIssued(); // fallback source after primary failed
+        },
+      );
+      expect(armed, 2);
+      expect(plays, [0, 1]);
+
+      // A pause between the primary failure and the fallback issuance
+      // blocks the fallback play too.
+      plays.clear();
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          snapshot = ++intent;
+        },
+        load: (onSourceIssued) async {
+          onSourceIssued();
+          intent++; // user pause during fallback load
+          onSourceIssued();
+        },
+      );
+      expect(plays, [2]);
+    });
+
+    test('eagerPlay false never issues play but still arms', () async {
+      var plays = 0;
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: false,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => plays++,
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async => onSourceIssued(),
+      );
+      expect(plays, 0);
+      expect(armed, 1);
     });
   });
 }

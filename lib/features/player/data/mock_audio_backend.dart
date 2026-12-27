@@ -57,6 +57,8 @@ class MockAudioBackend implements AudioBackend {
   int pauseCallCount = 0;
   int setSourceCallCount = 0;
   bool lastKeepExternalPlayback = false;
+  bool lastEagerPlay = false;
+  final List<bool> eagerPlayRequests = [];
 
   /// Holds [setAudioSource] until completed (simulates a slow load).
   Completer<void>? loadGate;
@@ -183,9 +185,13 @@ class MockAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     if (_disposed) return;
     setSourceCallCount++;
+    // Recorded for tests; the mock itself never starts playing eagerly.
+    lastEagerPlay = eagerPlay;
+    eagerPlayRequests.add(eagerPlay);
     final gate = loadGate;
     if (gate != null) await gate.future;
     if (_disposed) return;

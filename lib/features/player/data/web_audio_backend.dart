@@ -133,6 +133,7 @@ class WebAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     if (_disposed) return;
     _stopPositionTicker();

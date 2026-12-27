@@ -106,6 +106,17 @@ class _StreamAcquisition {
   bool loading = false;
   AppMessage? engineError;
 
+  /// Whether the running load has a fallback source. An error reported
+  /// during such a load is only final if no playing/paused/completed
+  /// state follows it: the fallback may have recovered (#263).
+  bool hasFallbackLoad = false;
+
+  /// The eagerly started source finished before its load settled (a very
+  /// short track, #263). Backend events are suppressed during the load,
+  /// so this is recorded here and acted on once the load returns instead
+  /// of being swallowed.
+  bool completedDuringLoad = false;
+
   final CancelToken token = CancelToken();
   final Completer<void> _cancelled = Completer<void>();
 
@@ -582,6 +593,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
   bool get _isSuppressingBackendEvents =>
       _suppressBackendEvents || _mediaSwitchSuppressCount > 0;
   bool _awaitingInitialPlayback = false;
+
+  /// Playback generation of the offline/override load currently inside
+  /// `setAudioSource`, or -1 (#263). Buffered updates and a completion
+  /// reported for exactly this generation are accepted during the load
+  /// even though backend events are otherwise suppressed; state and
+  /// position stay suppressed until the load settles, so the UI keeps
+  /// showing the loading state (and lyrics/history only start then)
+  /// even though eager audio may already be audible.
+  int _directLoadGeneration = -1;
+  bool _completedDuringDirectLoad = false;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -1079,10 +1100,28 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final isError = backendState.status == PlayerPlaybackStatus.error;
     final acquisition = _acquisition;
     if (!fromVideo) _rawAudioDurationMs = backendState.rawDurationMs;
-    if (!fromVideo && isError && (acquisition?.loading ?? false)) {
-      acquisition!.engineError =
-          backendState.errorMessage ??
-          const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+    if (!fromVideo && (acquisition?.loading ?? false)) {
+      if (isError) {
+        acquisition!.engineError =
+            backendState.errorMessage ??
+            const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+      } else if (acquisition!.hasFallbackLoad &&
+          (backendState.status == PlayerPlaybackStatus.playing ||
+              backendState.status == PlayerPlaybackStatus.paused ||
+              backendState.status == PlayerPlaybackStatus.completed)) {
+        // The fallback source recovered after an error during the load;
+        // do not re-acquire for the already-handled failure (#263).
+        acquisition.engineError = null;
+      }
+      if (backendState.status == PlayerPlaybackStatus.completed) {
+        acquisition.completedDuringLoad = true;
+      }
+    }
+    if (!fromVideo &&
+        backendState.status == PlayerPlaybackStatus.completed &&
+        _directLoadGeneration >= 0 &&
+        _directLoadGeneration == _playbackGeneration) {
+      _completedDuringDirectLoad = true;
     }
     if (!ref.mounted ||
         _isSuppressingBackendEvents ||
@@ -1268,14 +1307,34 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// Whether a buffered update may be shown while backend events are
+  /// suppressed for a load (#263): only for the current acquisition or
+  /// direct (offline/override) load generation. State, position and
+  /// completion stay suppressed; the backend tracker itself holds back
+  /// values from the previous source until the new one is issued.
+  bool get _acceptBufferedDuringLoad {
+    if (_mediaSwitchSuppressCount > 0 || state.isUsingVideoBackend) {
+      return false;
+    }
+    final acquisition = _acquisition;
+    if (acquisition != null &&
+        acquisition.loading &&
+        acquisition.generation == _playbackGeneration) {
+      return true;
+    }
+    return _directLoadGeneration >= 0 &&
+        _directLoadGeneration == _playbackGeneration;
+  }
+
   void _handleBackendBufferedPosition(
     int bufferedMs, {
     required bool fromVideo,
   }) {
     if (!ref.mounted ||
-        _isSuppressingBackendEvents ||
         _stationOwnsBackend ||
-        fromVideo != state.isUsingVideoBackend) {
+        fromVideo != state.isUsingVideoBackend ||
+        (_isSuppressingBackendEvents &&
+            (fromVideo || !_acceptBufferedDuringLoad))) {
       return;
     }
     final track = state.currentTrack;
@@ -3757,11 +3816,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _awaitingInitialPlayback = autoPlay;
       await _backend.setVolume(state.volume);
       final setSourceStart = monotonicNow();
+      _directLoadGeneration = generation;
+      _completedDuringDirectLoad = false;
       await _backend.setAudioSource(
         url: urlToPlay,
         track: effectiveTrack,
         initialPositionMs: initialPositionMs,
         fallbackUrl: effectiveFallback,
+        // Song-first autoplay starts as soon as the engine can play,
+        // without waiting for the load to settle (#263). The play()
+        // below still runs and re-asserts the intent.
+        eagerPlay: autoPlay,
       );
       final timing = _startupTiming;
       if (timing != null && timing.generation == generation) {
@@ -3789,6 +3854,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _syncBufferedPositionFromActiveBackend();
       }
       await Future<void>.microtask(() {});
+      // Events of the load itself have passed by now; only then close
+      // the direct-load window and read its completion flag (#263).
+      final completedDuringLoad =
+          _directLoadGeneration == generation && _completedDuringDirectLoad;
+      if (_directLoadGeneration == generation) {
+        _directLoadGeneration = -1;
+      }
+      _completedDuringDirectLoad = false;
       if (!ref.mounted ||
           generation != _playbackGeneration ||
           cancelToken.isCancelled ||
@@ -3804,6 +3877,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         return;
       }
+      if (completedDuringLoad) {
+        // The eagerly started track already finished during the load
+        // (#263): advance instead of pressing play on a completed
+        // source, which would swallow the completion.
+        _awaitingInitialPlayback = false;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.completed,
+          isLoadingStream: false,
+        );
+        _maybeRecordPlaybackHistory();
+        _logStartupLatencyIfPending();
+        _onTrackCompleted(source: 'event');
+        return;
+      }
       _playbackStartRetries = 0;
       _schedulePlaybackStartCheck(generation);
       await _backend.play();
@@ -3811,6 +3898,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (generation == _playbackGeneration) {
         _suppressBackendEvents = false;
         _awaitingInitialPlayback = false;
+        if (_directLoadGeneration == generation) {
+          _directLoadGeneration = -1;
+        }
+        _completedDuringDirectLoad = false;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (_isPlayingOfflineTrack && !_recoveringStream) {
@@ -4151,6 +4242,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final startMs = acquisition.positionMs;
       acquisition
         ..engineError = null
+        ..completedDuringLoad = false
+        ..hasFallbackLoad = selected.fallbackUrl != null
         ..loading = true;
       final setSourceStart = monotonicNow();
       await _backend.setAudioSource(
@@ -4159,6 +4252,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
         headers: stream.headers,
         initialPositionMs: startMs,
         fallbackUrl: selected.fallbackUrl,
+        // Song-first autoplay starts as soon as the engine can play,
+        // without waiting for the load to settle (#263). If play is only
+        // pressed during the load (autoPlay was false when it started),
+        // playback still starts from the play() after the load, as
+        // before; the same applies to the runtime fallback inside the
+        // backend. Cast and web backends ignore the flag.
+        eagerPlay: acquisition.autoPlay,
       );
       final setSourceMs = max(
         0,
@@ -4187,7 +4287,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
           ..setSourceMs = setSourceMs
           ..isHls = stream.isHls;
       }
-      if (acquisition.positionMs != startMs) {
+      if (!acquisition.completedDuringLoad &&
+          acquisition.positionMs != startMs) {
         await _backend.seek(acquisition.positionMs);
         if (!_isCurrentAcquisition(acquisition)) return null;
       }
@@ -4216,6 +4317,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
         status: PlayerPlaybackStatus.paused,
         isLoadingStream: false,
       );
+      return null;
+    }
+    if (acquisition.completedDuringLoad) {
+      // The eagerly started track already finished during the load
+      // (#263): advance instead of pressing play on a completed source,
+      // which would swallow the completion.
+      _awaitingInitialPlayback = false;
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.completed,
+        isLoadingStream: false,
+      );
+      _maybeRecordPlaybackHistory();
+      _logStartupLatencyIfPending();
+      _onTrackCompleted(source: 'event');
       return null;
     }
     _playbackStartRetries = 0;

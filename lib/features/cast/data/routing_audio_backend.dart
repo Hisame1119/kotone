@@ -142,6 +142,7 @@ class RoutingAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) => _active.setAudioSource(
     url: url,
     track: track,
@@ -150,6 +151,8 @@ class RoutingAudioBackend implements AudioBackend {
     fallbackUrl: fallbackUrl,
     isLive: isLive,
     keepExternalPlayback: keepExternalPlayback,
+    // Forwarded so the phone side can start eagerly; the TV side ignores it.
+    eagerPlay: eagerPlay,
   );
 
   @override
