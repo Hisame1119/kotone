@@ -12,6 +12,11 @@ abstract final class StationLivePalette {
   /// Raised card and pill on [surface].
   static const Color raised = Color(0xFF272727);
 
+  /// Top corners of the panels beneath the video.
+  static const BorderRadius panelRadius = BorderRadius.vertical(
+    top: Radius.circular(12),
+  );
+
   static const Color divider = Color(0x1FFFFFFF);
   static const Color primaryText = Color(0xFFF1F1F1);
   static const Color secondaryText = Color(0xFFAAAAAA);

@@ -181,7 +181,7 @@ class StationLiveChatRow extends StatelessWidget {
               message,
               defaultColor: StationLivePalette.secondaryText,
             ),
-            const TextSpan(text: '  ', style: bodyStyle),
+            const TextSpan(text: '   ', style: bodyStyle),
             ...liveChatMessageSpans(context, message, bodyStyle),
           ],
         ),
@@ -193,7 +193,7 @@ class StationLiveChatRow extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       _chatAvatar(message, avatarSize),
-      const SizedBox(width: 12),
+      const SizedBox(width: 8),
       Expanded(
         child: Padding(padding: const EdgeInsets.only(top: 2), child: child),
       ),

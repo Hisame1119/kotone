@@ -1094,6 +1094,14 @@ void main() {
       ]) {
         await pumpSheet(tester, size, locale: locale, scale: scale);
         expect(tester.takeException(), isNull, reason: '$size $locale $scale');
+        // The sheet follows the newest message; check it, then the oldest.
+        expect(find.textContaining('member $body'), findsOneWidget);
+        await tester.drag(
+          find.byKey(const Key('station_comments_list')),
+          const Offset(0, 900),
+        );
+        await _pumpFrames(tester, count: 8);
+        expect(tester.takeException(), isNull, reason: '$size $locale $scale');
         expect(
           find.byKey(const Key('station_live_chat_paid_card')),
           findsOneWidget,
@@ -1104,7 +1112,6 @@ void main() {
         );
         expect(find.textContaining(amount), findsOneWidget);
         expect(find.textContaining(welcome), findsOneWidget);
-        expect(find.byIcon(Icons.card_membership_rounded), findsWidgets);
         expect(find.byType(TextField), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       }
@@ -1116,6 +1123,12 @@ void main() {
           .widgetList<Text>(find.textContaining('inlinebodymarker'))
           .map((t) => t.textSpan?.toPlainText() ?? '');
       expect(spans.any((t) => t.contains(author) && t.contains(body)), isTrue);
+      expect(find.byIcon(Icons.card_membership_rounded), findsWidgets);
+      await tester.drag(
+        find.byKey(const Key('station_comments_list')),
+        const Offset(0, 900),
+      );
+      await _pumpFrames(tester, count: 8);
       for (final color in [const Color(0xFF1565C0), const Color(0xFFBBDEFB)]) {
         expect(
           find.byWidgetPredicate((w) => w is ColoredBox && w.color == color),

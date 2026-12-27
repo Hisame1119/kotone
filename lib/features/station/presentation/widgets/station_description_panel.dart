@@ -48,12 +48,15 @@ class StationDescriptionPanel extends ConsumerWidget {
     final l10n = context.l10n;
     final bottomPad = MediaQuery.paddingOf(context).bottom + 16.0;
 
-    return ColoredBox(
+    return DecoratedBox(
       key: const Key('station_description_panel'),
-      color: StationLivePalette.surface,
+      decoration: const BoxDecoration(
+        color: StationLivePalette.surface,
+        borderRadius: StationLivePalette.panelRadius,
+      ),
       child: SingleChildScrollView(
         key: const Key('station_description_scroll'),
-        padding: EdgeInsets.only(top: 14, bottom: bottomPad),
+        padding: EdgeInsets.only(top: 16, bottom: bottomPad),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

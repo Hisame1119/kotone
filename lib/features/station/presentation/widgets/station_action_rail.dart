@@ -112,17 +112,20 @@ class StationActionRail extends StatelessWidget {
                 if (showLabels && label != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 3, bottom: 9),
-                    child: Text(
-                      label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                        shadows: StationLivePalette.onVideoShadows,
+                    // Shrink rather than wrap: Japanese and Chinese labels
+                    // would otherwise break in the middle of a word.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          height: 1.2,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                          shadows: StationLivePalette.onVideoShadows,
+                        ),
                       ),
                     ),
                   ),

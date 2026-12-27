@@ -102,9 +102,12 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
       if (newestId != null && _pausedMessages == null) _followNewest();
     }
 
-    return ColoredBox(
+    return DecoratedBox(
       key: const Key('station_comments_sheet'),
-      color: StationLivePalette.surface,
+      decoration: const BoxDecoration(
+        color: StationLivePalette.surface,
+        borderRadius: StationLivePalette.panelRadius,
+      ),
       child: Column(
         children: [
           GestureDetector(
@@ -115,51 +118,65 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
             onVerticalDragEnd: widget.onHeaderDragEnd,
             onVerticalDragCancel: widget.onHeaderDragCancel,
             child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 6, 6),
-              child: Row(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 6, 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.stationLiveChat,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            height: 1.25,
-                            fontWeight: FontWeight.w700,
-                            color: StationLivePalette.primaryText,
-                          ),
-                        ),
-                        if (viewers != null)
-                          Text(
-                            l10n.stationViewerCount(viewers),
-                            key: const Key('station_chat_viewer_count'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              height: 1.3,
-                              color: StationLivePalette.secondaryText,
-                            ),
-                          ),
-                      ],
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsetsDirectional.only(end: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.24),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  IconButton(
-                    key: const Key('station_comments_close_btn'),
-                    tooltip: l10n.commonClose,
-                    constraints: kMinTapTargetConstraints,
-                    padding: EdgeInsets.zero,
-                    onPressed: widget.onClose,
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      size: 24,
-                      color: StationLivePalette.primaryText,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              l10n.stationLiveChat,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                height: 1.25,
+                                fontWeight: FontWeight.w700,
+                                color: StationLivePalette.primaryText,
+                              ),
+                            ),
+                            if (viewers != null)
+                              Text(
+                                l10n.stationViewerCount(viewers),
+                                key: const Key('station_chat_viewer_count'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                  color: StationLivePalette.secondaryText,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('station_comments_close_btn'),
+                        tooltip: l10n.commonClose,
+                        constraints: kMinTapTargetConstraints,
+                        padding: EdgeInsets.zero,
+                        onPressed: widget.onClose,
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 24,
+                          color: StationLivePalette.primaryText,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
