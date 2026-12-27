@@ -400,7 +400,16 @@ void main() {
       expect(h.state.isPlaying, isTrue);
       // Cache hit: no second network resolution for track B.
       expect(h.api.count(_trackB.videoId), 1);
+      // The startup log waits for the position to advance (#263):
+      // ready + playing alone is not first audio.
+      expect(
+        DeviceLog.dump(),
+        isNot(contains('[perf] startup source=prefetch')),
+      );
+      h.engine.simulatePosition(1000);
+      await h.pump(const Duration(milliseconds: 50));
       expect(DeviceLog.dump(), contains('[perf] startup source=prefetch'));
+      expect(DeviceLog.dump(), contains('firstAudioPositionMs=1000'));
     });
 
     testWidgets('re-fetches when prefetched URL expires before transition', (
@@ -548,6 +557,8 @@ void main() {
       expect(h.state.currentTrack?.videoId, _trackB.videoId);
       expect(h.state.isPlaying, isTrue);
       expect(h.api.count(_trackB.videoId), 1);
+      h.engine.simulatePosition(1000);
+      await h.pump(const Duration(milliseconds: 50));
       expect(DeviceLog.dump(), contains('[perf] startup source=coalesced'));
 
       // Reset low-power and verify engine load error evicts cached B before retry.

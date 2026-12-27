@@ -146,10 +146,18 @@ typedef _AttemptFailure = ({
 
 /// Stage-by-stage startup timing snapshot for one playback generation (#229).
 class _StartupTiming {
-  _StartupTiming({required this.generation, required this.requestedAt});
+  _StartupTiming({
+    required this.generation,
+    required this.requestedAt,
+    this.initialPositionMs = 0,
+  });
 
   final int generation;
   final Duration requestedAt;
+
+  /// Position playback was asked to start from; first audio is the
+  /// position advancing past this, not past zero on a resume.
+  final int initialPositionMs;
   StreamAcquisitionOrigin? origin;
   int resolveMs = 0;
   int? decipherMs;
@@ -157,10 +165,17 @@ class _StartupTiming {
   bool isHls = false;
   bool logged = false;
 
-  /// When eager audio first reached playing during the load (#263
-  /// follow-up), so the logged first-audio time is the audible start,
-  /// not the later load settle.
+  /// When the engine first reported ready + playing during the load
+  /// (#263 follow-up). This is not proof of audible audio: on iOS
+  /// the playing UI can precede the first sound by over a second
+  /// while the position stays at the start (build 531).
+  Duration? readyAt;
+
+  /// When the playback position first advanced past 100ms (#263),
+  /// the closest observable proxy for the first audible audio.
+  /// [firstAudioPositionMs] records the position that proved it.
   Duration? firstAudioAt;
+  int? firstAudioPositionMs;
 }
 
 /// A song source found while the video keeps playing. [stream] is null for a
@@ -686,6 +701,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Duration Function() monotonicNow = () => _uptime.elapsed;
   Timer? _playbackStartWatchdog;
   Timer? _sleepTimer;
+
+  /// Forces the startup latency log when the position never advances
+  /// (#263): a stuck start is exactly when the log is wanted, with
+  /// `firstAudioPositionMs=-1` marking that no audio was observed.
+  Timer? _startupLogFallbackTimer;
 
   /// 曲の終わりの見張り（iOS は終わり際へシークすると終了の合図を出さず、
   /// 再生中のまま止まることがあるため）。
@@ -1213,7 +1233,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (surfaceEagerPlaying &&
           timing != null &&
           timing.generation == _playbackGeneration) {
-        timing.firstAudioAt ??= monotonicNow();
+        timing.readyAt ??= monotonicNow();
       }
       if (surfaceEagerPlaying &&
           ref.mounted &&
@@ -1409,6 +1429,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     _lastKnownPositionMs = posMs < 0 ? 0 : posMs;
+    // First audible audio proxy (#263): the position advancing past
+    // 100ms while playing, not the ready + playing state, which can
+    // precede the first sound by over a second on iOS.
+    if (!fromVideo && posMs > 100) {
+      final timing = _startupTiming;
+      if (timing != null &&
+          timing.generation == _playbackGeneration &&
+          timing.firstAudioAt == null &&
+          posMs > timing.initialPositionMs + 100 &&
+          (acceptDuringLoad || state.status == PlayerPlaybackStatus.playing)) {
+        timing.firstAudioAt = monotonicNow();
+        timing.firstAudioPositionMs = posMs;
+        _logStartupLatencyIfPending();
+      }
+    }
     if (!fromVideo && _recoverFromMissingMedia(posMs)) return;
     if (!fromVideo &&
         !_prefetchPlaybackConfirmed &&
@@ -1909,6 +1944,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> _disposeResources() async {
+    _startupLogFallbackTimer?.cancel();
+    _startupLogFallbackTimer = null;
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
     // 作り直し後の取得が中断済みの古い取得にまとめられないようにする。
@@ -2125,7 +2162,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _startupTiming = _StartupTiming(
       generation: generation,
       requestedAt: monotonicNow(),
+      initialPositionMs: startPositionMs,
     );
+    _startupLogFallbackTimer?.cancel();
+    _startupLogFallbackTimer = null;
     _prefetchPlaybackConfirmed = false;
     _prefetchTimer?.cancel();
     _prefetchTimer = null;
@@ -4071,7 +4111,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           isLoadingStream: false,
         );
         _maybeRecordPlaybackHistory();
-        _logStartupLatencyIfPending();
+        _logStartupLatencyIfPending(force: true);
         _onTrackCompleted(source: 'event');
         return;
       }
@@ -4584,7 +4624,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         isLoadingStream: false,
       );
       _maybeRecordPlaybackHistory();
-      _logStartupLatencyIfPending();
+      _logStartupLatencyIfPending(force: true);
       _onTrackCompleted(source: 'event');
       return null;
     }
@@ -4649,25 +4689,51 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
-  void _logStartupLatencyIfPending() {
+  /// Logs the startup latency once (#263). Unless [force] is set
+  /// (the track completed during its load), the log waits until the
+  /// position has actually advanced ([_StartupTiming.firstAudioAt])
+  /// and the load-stage fields are filled, so `firstAudioMs`
+  /// measures the first audible audio instead of the earlier
+  /// ready + playing state. `readyMs` keeps that earlier point
+  /// visible for comparison.
+  void _logStartupLatencyIfPending({bool force = false}) {
     final timing = _startupTiming;
     if (timing == null ||
         timing.logged ||
         timing.generation != _playbackGeneration) {
       return;
     }
+    if (!force && (timing.firstAudioAt == null || timing.origin == null)) {
+      if (timing.origin != null && _startupLogFallbackTimer == null) {
+        final generation = timing.generation;
+        _startupLogFallbackTimer = Timer(const Duration(seconds: 3), () {
+          _startupLogFallbackTimer = null;
+          if (ref.mounted && generation == _playbackGeneration) {
+            _logStartupLatencyIfPending(force: true);
+          }
+        });
+      }
+      return;
+    }
     timing.logged = true;
+    _startupLogFallbackTimer?.cancel();
+    _startupLogFallbackTimer = null;
     final firstAudioMs = max(
       0,
       ((timing.firstAudioAt ?? monotonicNow()) - timing.requestedAt)
           .inMilliseconds,
     );
+    final readyMs = timing.readyAt == null
+        ? -1
+        : max(0, (timing.readyAt! - timing.requestedAt).inMilliseconds);
     final decipher = timing.decipherMs?.toString() ?? '-';
     DeviceLog.write(
       'perf',
       'startup source=${(timing.origin ?? StreamAcquisitionOrigin.network).name} '
           'resolveMs=${timing.resolveMs} decipherMs=$decipher '
-          'setSourceMs=${timing.setSourceMs} firstAudioMs=$firstAudioMs '
+          'setSourceMs=${timing.setSourceMs} readyMs=$readyMs '
+          'firstAudioMs=$firstAudioMs '
+          'firstAudioPositionMs=${timing.firstAudioPositionMs ?? -1} '
           'isHls=${timing.isHls}',
     );
   }
