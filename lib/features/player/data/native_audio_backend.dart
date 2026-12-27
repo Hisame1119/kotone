@@ -485,8 +485,13 @@ class EagerPlaybackKickTracker {
 
 /// Whether a watchdog pause -> play restart may still proceed after
 /// the pause has landed (#263 audit): a seek, pause or stop during
-/// the pause cancels the tracker, and a track that completed (or
-/// fell back to buffering) in between must not be restarted.
+/// the pause cancels the tracker or flips the intent, and a track
+/// that reached a terminal state (completed) or idle in between must
+/// not be restarted. Buffering must restart: the pause itself can
+/// push a ready source back into buffering, and not playing then
+/// would leave it paused for good. Loading is a new source being
+/// handed over (a fallback or the next track), which issues its own
+/// play, so the restart stands down for it.
 @visibleForTesting
 bool shouldContinueEagerRestart({
   required bool trackerCancelled,
@@ -495,7 +500,8 @@ bool shouldContinueEagerRestart({
 }) =>
     !trackerCancelled &&
     intentIsPlay &&
-    processingState == ProcessingState.ready;
+    (processingState == ProcessingState.ready ||
+        processingState == ProcessingState.buffering);
 
 /// Tracks buffered position for [NativeAudioBackend], clamping live and
 /// negative values to 0.
@@ -1224,6 +1230,10 @@ class NativeAudioBackend implements AudioBackend {
             // Error suppression deliberately stays on until this whole
             // setAudioSource settles.
             if (generation == _loadGeneration) {
+              // The failed source's eager kicks must not fire against
+              // the fallback load; its own issuance re-arms them
+              // (#263 audit).
+              _cancelEagerKick();
               _bufferedTracker.beginLoad(isLive: isLive);
               // Until the fallback issuance re-issues eager play, a
               // completion belongs to the failed source, not the new one.
@@ -1326,6 +1336,10 @@ class NativeAudioBackend implements AudioBackend {
     required PlayerException originalError,
   }) async {
     if (_disposed || generation != _loadGeneration) return;
+    // The failed source's eager kick tracker and watchdog must not
+    // fire against the fallback load or its play() below; the
+    // fallback issues play itself and arms no kicks (#263 audit).
+    _cancelEagerKick();
     final resumeMs = _positionMs;
     _resetRawDuration();
     _loadInFlightGeneration = generation;
@@ -1560,6 +1574,13 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackHeaders = const {};
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
+    // The handler is shared: drop our external-seek hook so a seek
+    // after dispose cannot call into this backend, unless a newer
+    // backend has already replaced it.
+    final handler = _handler;
+    if (handler != null && handler.onExternalSeek == _cancelEagerKick) {
+      handler.onExternalSeek = null;
+    }
     await _playerStateSub?.cancel();
     await _positionSub?.cancel();
     await _durationSub?.cancel();
@@ -2014,10 +2035,17 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   /// it after the pause so a pause or skip landing in between wins
   /// and playback is not restarted against it.
   Future<void> kickEagerRestart({required bool Function() canContinue}) async {
-    await player.pause();
-    // The track may have completed while the pause landed; never
-    // restart a completed (or re-buffering) source (#263 audit).
-    if (player.processingState != ProcessingState.ready) return;
+    try {
+      await player.pause();
+    } catch (_) {
+      // A failed pause must not strand the restart (or surface as an
+      // unhandled error): fall through to the same checks and still
+      // re-issue play while the intent stands (#263 audit).
+    }
+    // The track may have completed, gone idle, or been paused or
+    // skipped while the pause landed; canContinue re-checks the
+    // generation, the intent and the processing state (ready or
+    // buffering restart, terminal/idle/loading do not).
     if (!canContinue()) return;
     unawaited(
       player.play().catchError((Object _) {

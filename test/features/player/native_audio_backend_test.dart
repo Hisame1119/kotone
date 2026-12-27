@@ -872,7 +872,8 @@ void main() {
       expect(tracker.watchdogKicks, 0);
     });
 
-    test('watchdog restart does not continue after cancel or completion', () {
+    test('watchdog restart continues from ready or buffering, not after '
+        'cancel, completion or idle', () {
       final tracker = armedTracker();
       tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
       expect(tracker.cancelled, isFalse);
@@ -895,10 +896,21 @@ void main() {
         ),
         isFalse,
       );
-      // Completion (or re-buffering) during the pause also blocks it.
+      // Buffering during the pause must still restart: the pause
+      // itself can push a ready source back into buffering, and
+      // standing down would leave it paused for good (#263 audit).
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: false,
+          intentIsPlay: true,
+          processingState: ProcessingState.buffering,
+        ),
+        isTrue,
+      );
+      // Terminal/idle states block it, and loading is a new source
+      // (fallback or next track) that issues its own play.
       for (final state in [
         ProcessingState.completed,
-        ProcessingState.buffering,
         ProcessingState.loading,
         ProcessingState.idle,
       ]) {
@@ -911,14 +923,17 @@ void main() {
           isFalse,
         );
       }
-      expect(
-        shouldContinueEagerRestart(
-          trackerCancelled: false,
-          intentIsPlay: false,
-          processingState: ProcessingState.ready,
-        ),
-        isFalse,
-      );
+      // A flipped intent blocks it from ready and buffering alike.
+      for (final state in [ProcessingState.ready, ProcessingState.buffering]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: false,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
     });
 
     test('re-arming for a fallback resets the kick budget', () {

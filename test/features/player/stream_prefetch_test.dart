@@ -701,11 +701,29 @@ void main() {
       await h.pump(const Duration(milliseconds: 150));
       expect(h.state.isPlaying, isTrue);
       // No position progress: the log waits for first audio, then
-      // the 3s fallback armed at load settle emits it anyway.
+      // the 3s fallback armed at the play() issuance emits it anyway.
       expect(DeviceLog.dump(), isNot(contains('[perf] startup')));
       await h.pump(const Duration(milliseconds: 3200));
       expect(DeviceLog.dump(), contains('[perf] startup source=network'));
       expect(DeviceLog.dump(), contains('firstAudioPositionMs=-1'));
+    });
+
+    testWidgets('startup log fallback does not fire after a pause '
+        '(#263 audit)', (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.dispose);
+
+      DeviceLog.clearForTest();
+      unawaited(h.player.playQueue(const [_trackA]));
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isTrue);
+      // Pause before any position progress: the armed fallback is
+      // cancelled, so no false stuck-start log appears after 3s.
+      unawaited(h.player.togglePlayPause());
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isFalse);
+      await h.pump(const Duration(milliseconds: 3200));
+      expect(DeviceLog.dump(), isNot(contains('[perf] startup')));
     });
   });
 }
