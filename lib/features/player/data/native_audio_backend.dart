@@ -537,10 +537,15 @@ class NativeAudioBackend implements AudioBackend {
   /// when the platform load moves the player out of completed.
   void _snapshotLeftCompleted(int generation) {
     final processing = _handler?.player.processingState;
-    _leftCompletedGeneration =
-        processing != null && processing != ProcessingState.completed
-        ? generation
-        : -1;
+    if (processing != null && processing != ProcessingState.completed) {
+      _leftCompletedGeneration = generation;
+    } else if (_leftCompletedGeneration != generation) {
+      // Completed (or no handler): no proof yet for this generation.
+      // Never erase proof the state listener already recorded for it:
+      // a track resumed near its end can complete during the fallback
+      // load itself, before play is issued (#263).
+      _leftCompletedGeneration = -1;
+    }
   }
 
   Future<_YtmAudioServiceHandler> _ensureHandler() async {
