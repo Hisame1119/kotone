@@ -324,6 +324,21 @@ Future<void> signalSourceIssued({
   }
 }
 
+/// Whether the player finishing inside a load/play window belongs to
+/// the track being loaded (#263): only when play was issued for this
+/// generation and the player had left the previous track's completed
+/// state. Used by both the main load and the runtime fallback, whose
+/// play window runs while the load is still marked in flight.
+@visibleForTesting
+bool isCompletedDuringLoad({
+  required ProcessingState processing,
+  required bool playIssuedForGeneration,
+  required bool leftPreviousCompleted,
+}) =>
+    processing == ProcessingState.completed &&
+    playIssuedForGeneration &&
+    leftPreviousCompleted;
+
 /// Whether a completion-during-load should be emitted on the completed
 /// stream (#263): not when the state stream already emitted it for this
 /// track.
@@ -964,10 +979,11 @@ class NativeAudioBackend implements AudioBackend {
       );
       if (!isLive) _trackRawDuration(loadedUrl, reportedDurMs);
       final processing = handler.player.processingState;
-      final completedDuringLoad =
-          processing == ProcessingState.completed &&
-          _eagerPlayIssuedGeneration == generation &&
-          _leftCompletedGeneration == generation;
+      final completedDuringLoad = isCompletedDuringLoad(
+        processing: processing,
+        playIssuedForGeneration: _eagerPlayIssuedGeneration == generation,
+        leftPreviousCompleted: _leftCompletedGeneration == generation,
+      );
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
@@ -1065,6 +1081,14 @@ class NativeAudioBackend implements AudioBackend {
         },
       );
       if (_disposed || generation != _loadGeneration) return;
+      // Play is about to be issued for this generation (#263): from
+      // here a completion is the resumed track finishing, not a stale
+      // one. Without this mark every completion in the play window
+      // below was treated as stale and swallowed, and the end state
+      // misreported playing because player.playing stays true after
+      // completion.
+      _eagerPlayIssuedGeneration = generation;
+      _snapshotLeftCompleted(generation);
       await handler.play();
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
@@ -1085,10 +1109,28 @@ class NativeAudioBackend implements AudioBackend {
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
       );
+      final completedDuringLoad = isCompletedDuringLoad(
+        processing: handler.player.processingState,
+        playIssuedForGeneration: _eagerPlayIssuedGeneration == generation,
+        leftPreviousCompleted: _leftCompletedGeneration == generation,
+      );
+      if (shouldEmitCompletionDuringLoad(
+        completedDuringLoad: completedDuringLoad,
+        alreadyEmittedForTrack: _completedEmittedForTrack,
+      )) {
+        // The resumed track finished inside the fallback play window
+        // (#263): report completion once, not playing.
+        _completedEmittedForTrack = true;
+        if (!_completedController.isClosed) {
+          _completedController.add(null);
+        }
+      }
       if (!_stateController.isClosed) {
         _stateController.add(
           AudioBackendState(
-            status: handler.player.playing
+            status: completedDuringLoad
+                ? PlayerPlaybackStatus.completed
+                : handler.player.playing
                 ? PlayerPlaybackStatus.playing
                 : PlayerPlaybackStatus.paused,
             durationMs: _durationMs,

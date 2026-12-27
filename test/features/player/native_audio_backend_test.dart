@@ -605,6 +605,54 @@ void main() {
       expect(issued(ProcessingState.ready, ProcessingState.idle), isFalse);
     });
 
+    test('completion in the runtime-fallback play window belongs to the '
+        'resumed track (#263)', () {
+      // Runtime fallback marks play issued for the generation before
+      // handler.play(); a completion inside that window (load still
+      // in flight) is genuine and must be emitted once.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      // Before play is issued, or before leaving the previous
+      // completed state, it is still the previous track.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: false,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.ready,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+    });
+
     test('completion during load is not emitted twice for one track', () {
       expect(
         shouldEmitCompletionDuringLoad(
