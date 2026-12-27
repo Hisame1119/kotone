@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../../core/app_message.dart';
 import '../../lyrics/presentation/audio/local_audio_player.dart';
 import '../../ytm/domain/ytm_models.dart';
+import '../domain/buffered_position.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
 
@@ -37,6 +38,9 @@ class WebAudioBackend implements AudioBackend {
       // be the previous source finishing late; drop it (#263).
       if (_loadInFlight) return;
       _stopPositionTicker();
+      _stopBufferedPolling();
+      // Keep the last buffered value on completion instead of dropping to
+      // 0 when the final position sits outside every buffered range.
       _status = PlayerPlaybackStatus.completed;
       _emitState();
       if (!_completedController.isClosed) {
@@ -45,6 +49,7 @@ class WebAudioBackend implements AudioBackend {
     };
     _player.onError = (message) {
       _stopPositionTicker();
+      _stopBufferedPolling();
       _status = PlayerPlaybackStatus.error;
       _errorMessage = message;
       _emitState();
@@ -60,6 +65,10 @@ class WebAudioBackend implements AudioBackend {
   final _pauseRequestedController = StreamController<void>.broadcast();
 
   Timer? _positionTimer;
+  Timer? _bufferedTimer;
+  final _bufferedController = StreamController<int>.broadcast();
+  int _bufferedPositionMs = 0;
+  bool _isLive = false;
   PlayerPlaybackStatus _status = PlayerPlaybackStatus.idle;
   int _expectedDurationMs = 0;
   int _durationMs = 0;
@@ -79,7 +88,7 @@ class WebAudioBackend implements AudioBackend {
   Stream<int> get positionMsStream => _positionController.stream;
 
   @override
-  Stream<int> get bufferedPositionMsStream => const Stream.empty();
+  Stream<int> get bufferedPositionMsStream => _bufferedController.stream;
 
   @override
   Stream<void> get completedStream => _completedController.stream;
@@ -131,7 +140,7 @@ class WebAudioBackend implements AudioBackend {
   int get currentPositionMs => _player.currentPositionMs;
 
   @override
-  int get currentBufferedPositionMs => 0;
+  int get currentBufferedPositionMs => _bufferedPositionMs;
 
   @override
   Future<void> setAudioSource({
@@ -148,7 +157,10 @@ class WebAudioBackend implements AudioBackend {
     // eagerPlay is ignored: the caller still calls play() (#263).
     final generation = ++_loadGeneration;
     _loadInFlight = true;
+    _isLive = isLive;
     _stopPositionTicker();
+    _resetBufferedPosition();
+    _startBufferedPolling(generation);
     _errorMessage = null;
     _status = PlayerPlaybackStatus.loading;
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
@@ -161,6 +173,7 @@ class WebAudioBackend implements AudioBackend {
 
       final err = _player.lastErrorMessage;
       if (err != null) {
+        _stopBufferedPolling();
         _status = PlayerPlaybackStatus.error;
         _errorMessage = err;
         _emitState();
@@ -177,6 +190,7 @@ class WebAudioBackend implements AudioBackend {
       _status = PlayerPlaybackStatus.paused;
       _emitState();
       _positionController.add(_player.currentPositionMs);
+      _publishBufferedPosition();
     } finally {
       if (generation == _loadGeneration) _loadInFlight = false;
     }
@@ -213,6 +227,7 @@ class WebAudioBackend implements AudioBackend {
     if (_disposed) return;
     _player.seekToMs(positionMs);
     _positionController.add(_player.currentPositionMs);
+    _publishBufferedPosition();
   }
 
   @override
@@ -232,11 +247,49 @@ class WebAudioBackend implements AudioBackend {
     _loadGeneration++;
     _loadInFlight = false;
     _stopPositionTicker();
+    _stopBufferedPolling();
+    _resetBufferedPosition();
     _player.pause();
     _player.seekToMs(0);
     _status = PlayerPlaybackStatus.idle;
     _emitState();
     _positionController.add(0);
+  }
+
+  void _resetBufferedPosition() {
+    if (_bufferedPositionMs != 0) {
+      _bufferedPositionMs = 0;
+      if (!_bufferedController.isClosed) {
+        _bufferedController.add(0);
+      }
+    }
+  }
+
+  void _publishBufferedPosition() {
+    if (_disposed || _bufferedController.isClosed) return;
+    final next = resolveBufferedPositionMs(
+      _player.bufferedRangesMs,
+      positionMs: _player.currentPositionMs,
+      durationMs: _durationMs,
+      isLive: _isLive,
+    );
+    if (next != _bufferedPositionMs) {
+      _bufferedPositionMs = next;
+      _bufferedController.add(next);
+    }
+  }
+
+  void _startBufferedPolling(int generation) {
+    _stopBufferedPolling();
+    _bufferedTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (_disposed || generation != _loadGeneration) return;
+      _publishBufferedPosition();
+    });
+  }
+
+  void _stopBufferedPolling() {
+    _bufferedTimer?.cancel();
+    _bufferedTimer = null;
   }
 
   void _startPositionTicker() {
@@ -271,9 +324,12 @@ class WebAudioBackend implements AudioBackend {
     _loadGeneration++;
     _loadInFlight = false;
     _stopPositionTicker();
+    _stopBufferedPolling();
+    _resetBufferedPosition();
     _player.dispose();
     await _stateController.close();
     await _positionController.close();
+    await _bufferedController.close();
     await _completedController.close();
     await _skipNextController.close();
     await _skipPrevController.close();

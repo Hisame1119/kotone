@@ -1603,7 +1603,11 @@ class YtmInnerTubeClient
       visitorData: _playerVisitorData,
     );
     try {
-      final result = await _resolveAnonymousStream(videoId, resolution);
+      final result = await _resolveAnonymousStream(
+        videoId,
+        resolution,
+        forLive: true,
+      );
       final stream = result.stream;
       if (stream == null || !stream.isLive) {
         DeviceLog.write(
@@ -1938,35 +1942,78 @@ class YtmInnerTubeClient
     }
   }
 
-  /// 匿名経路（VISIONOS → IOS → IOS_PRODUCER）で同一 videoId の
-  /// ストリームを解決する。
+  /// 匿名経路で同一 videoId のストリームを解決する。
   ///
-  /// IOS_PRODUCER は VISIONOS と IOS の両方が再生不可系応答
+  /// 順序は通常 VISIONOS → IOS で、IOS_PRODUCER は両方が再生不可系応答
   /// （UNPLAYABLE 等の playability 不可）でストリーム無しの場合のみ試す。
   /// ネットワーク／HTTP エラー、タイムアウト、OK だが format なしだけでは
-  /// 発火させない。UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す
+  /// 発火させない。
+  ///
+  /// Web の通常解決（ライブ以外）だけは VISIONOS → IOS_PRODUCER → IOS の
+  /// 順で、VISIONOS で得られなければ playability の種類によらず
+  /// IOS_PRODUCER を試す。IOS 経路のストリーム URL は同一オリジン
+  /// 中継経由では先頭 1MiB までしか Range 取得できず（開始位置 1MiB 以上
+  /// が 403）、途中で再生が止まるため。IOS_PRODUCER の URL は連続 Range
+  /// 取得ができる。ライブ解決は従来順序のまま。
+  ///
+  /// UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す
   /// （インスタンスフィールドだと再生とダウンロードの同時解決で競合する
-  /// ため）。キャンセルとデッドライン到達は即座に再送出する。
+  /// ため）。失敗分類（allRoutesRefused 等）は実際に試した経路集合で
+  /// 判定する。キャンセルとデッドライン到達は即座に再送出する。
   Future<_AnonymousResult> _resolveAnonymousStream(
     String videoId,
-    _AnonymousResolution resolution,
-  ) async {
-    await _ensurePlayerVisitorData(resolution);
+    _AnonymousResolution resolution, {
+    bool forLive = false,
+  }) async {
+    Future<_PlayerRouteResult> tryRoute(String clientName) {
+      return switch (clientName) {
+        'VISIONOS' => _tryPlayerRoute(
+          videoId: videoId,
+          clientName: 'VISIONOS',
+          clientVersion: visionOsClientVersion,
+          clientId: '101',
+          userAgent: visionOsUserAgent,
+          extraClientContext: const {
+            'deviceMake': 'Apple',
+            'deviceModel': 'RealityDevice17,1',
+            'osName': 'visionOS',
+            'osVersion': '26.5.23O471',
+          },
+          resolution: resolution,
+        ),
+        'IOS_PRODUCER' => _tryPlayerRoute(
+          videoId: videoId,
+          clientName: 'IOS_PRODUCER',
+          clientVersion: iosProducerClientVersion,
+          clientId: '92',
+          userAgent: iosProducerUserAgent,
+          extraClientContext: const {
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
+          },
+          resolution: resolution,
+        ),
+        _ => _tryPlayerRoute(
+          videoId: videoId,
+          clientName: 'IOS',
+          clientVersion: iosClientVersion,
+          clientId: '5',
+          userAgent: iosUserAgent,
+          extraClientContext: const {
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
+          },
+          resolution: resolution,
+        ),
+      };
+    }
 
-    final visionOs = await _tryPlayerRoute(
-      videoId: videoId,
-      clientName: 'VISIONOS',
-      clientVersion: visionOsClientVersion,
-      clientId: '101',
-      userAgent: visionOsUserAgent,
-      extraClientContext: const {
-        'deviceMake': 'Apple',
-        'deviceModel': 'RealityDevice17,1',
-        'osName': 'visionOS',
-        'osVersion': '26.5.23O471',
-      },
-      resolution: resolution,
-    );
+    await _ensurePlayerVisitorData(resolution);
+    final visionOs = await tryRoute('VISIONOS');
     final visionOsStream = visionOs.stream;
     if (visionOsStream != null) {
       if (_preferNativeHls &&
@@ -1983,54 +2030,37 @@ class YtmInnerTubeClient
       return _AnonymousResult(stream: visionOsStream);
     }
 
-    // 再生不可で visitorData を無効化した場合は、後段の前に再取得を試みる。
-    // 再取得に失敗したら visitorData なしで続行する。
-    await _ensurePlayerVisitorData(resolution);
-    final ios = await _tryPlayerRoute(
-      videoId: videoId,
-      clientName: 'IOS',
-      clientVersion: iosClientVersion,
-      clientId: '5',
-      userAgent: iosUserAgent,
-      extraClientContext: const {
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
-      },
-      resolution: resolution,
-    );
-    if (ios.stream != null) {
-      return _AnonymousResult(stream: ios.stream);
+    final routes = <_PlayerRouteResult>[visionOs];
+    _PlayerRouteResult? ios;
+    final webProducerSecond = _isWeb && !forLive;
+    final order = webProducerSecond
+        ? const ['IOS_PRODUCER', 'IOS']
+        : const ['IOS'];
+    for (final clientName in order) {
+      // 再生不可で visitorData を無効化した場合は、後段の前に再取得を
+      // 試みる。再取得に失敗したら visitorData なしで続行する。
+      await _ensurePlayerVisitorData(resolution);
+      final result = await tryRoute(clientName);
+      routes.add(result);
+      if (clientName == 'IOS') ios = result;
+      if (result.stream != null) {
+        return _AnonymousResult(stream: result.stream);
+      }
     }
 
-    var unplayable = visionOs.unplayable || ios.unplayable;
-    final routes = [visionOs, ios];
-    if (visionOs.playabilityUnavailable && ios.playabilityUnavailable) {
+    if (!webProducerSecond &&
+        visionOs.playabilityUnavailable &&
+        (ios?.playabilityUnavailable ?? false)) {
       await _ensurePlayerVisitorData(resolution);
-      final producer = await _tryPlayerRoute(
-        videoId: videoId,
-        clientName: 'IOS_PRODUCER',
-        clientVersion: iosProducerClientVersion,
-        clientId: '92',
-        userAgent: iosProducerUserAgent,
-        extraClientContext: const {
-          'deviceMake': 'Apple',
-          'deviceModel': 'iPhone16,2',
-          'osName': 'iPhone',
-          'osVersion': '18.3.2.22D82',
-        },
-        resolution: resolution,
-      );
-      unplayable = unplayable || producer.unplayable;
+      final producer = await tryRoute('IOS_PRODUCER');
       routes.add(producer);
       if (producer.stream != null) {
         return _AnonymousResult(stream: producer.stream);
       }
     }
     return _AnonymousResult(
-      unplayable: unplayable,
-      iosError: ios.error,
+      unplayable: routes.any((r) => r.unplayable),
+      iosError: ios?.error,
       allRoutesRefused: routes.every((r) => r.playabilityUnavailable),
       trackUnavailable: routes.every((r) => r.unplayable || r.videoMissing),
       videoMissing: routes.every((r) => r.videoMissing),

@@ -643,4 +643,72 @@ void main() {
       },
     );
   });
+  group('resolveActiveMediaMode video support gate', () {
+    const song = YtmTrack(
+      videoId: 'mode_song_1',
+      title: 'Song',
+      artist: 'Artist',
+      durationSeconds: 180,
+      itemType: YtmItemType.song,
+      musicVideoType: YtmMusicVideoType.atv,
+    );
+    const video = YtmTrack(
+      videoId: 'mode_video1',
+      title: 'Song (MV)',
+      artist: 'Artist',
+      durationSeconds: 190,
+      itemType: YtmItemType.video,
+      musicVideoType: YtmMusicVideoType.omv,
+    );
+
+    test('unsupported video always resolves to song mode', () {
+      const paired = YtmTrackPairing.paired(songTrack: song, videoTrack: video);
+      expect(
+        resolveActiveMediaMode(paired, true, videoSupported: false),
+        PlayerMediaMode.song,
+      );
+      expect(
+        resolveActiveMediaMode(
+          const YtmTrackPairing.videoOnly(video),
+          null,
+          videoSupported: false,
+        ),
+        PlayerMediaMode.song,
+      );
+      expect(
+        resolveActiveMediaMode(
+          null,
+          true,
+          videoSupported: false,
+          fallbackTrack: video,
+        ),
+        PlayerMediaMode.song,
+      );
+    });
+
+    test('supported video keeps the existing defaults', () {
+      const paired = YtmTrackPairing.paired(songTrack: song, videoTrack: video);
+      expect(
+        resolveActiveMediaMode(paired, true, videoSupported: true),
+        PlayerMediaMode.video,
+      );
+      expect(
+        resolveActiveMediaMode(
+          const YtmTrackPairing.videoOnly(video),
+          null,
+          videoSupported: true,
+        ),
+        PlayerMediaMode.video,
+      );
+      expect(
+        resolveActiveMediaMode(
+          null,
+          null,
+          videoSupported: true,
+          fallbackTrack: video,
+        ),
+        PlayerMediaMode.video,
+      );
+    });
+  });
 }

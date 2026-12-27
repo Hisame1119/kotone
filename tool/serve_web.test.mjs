@@ -11,6 +11,7 @@ import {
   createWebServer,
   parseAllowedHttpsStreamUrl,
   parseAllowedLoopbackOrigin,
+  resolveUpstreamStreamRange,
 } from './serve_web.mjs';
 
 async function withServer(options, fn) {
@@ -323,11 +324,49 @@ test('clampUpstreamStreamRange bounds open and oversized googlevideo /videoplayb
   );
   // Preserves small probes (e.g. iOS Safari bytes=0-1).
   assert.equal(clampUpstreamStreamRange('bytes=0-1', gvUrl), 'bytes=0-1');
-  // Preserves suffix ranges and out-of-bounds starts for upstream handling.
+  // Preserves small suffix ranges; oversized suffixes clamp to the last
+  // 1 MiB, and out-of-bounds starts are unsatisfiable (416 upstream).
   assert.equal(clampUpstreamStreamRange('bytes=-512', gvUrl), 'bytes=-512');
   assert.equal(
-    clampUpstreamStreamRange('bytes=9999999-', gvUrl),
-    `bytes=9999999-${9999999 + GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+    clampUpstreamStreamRange('bytes=-2097152', gvUrl),
+    `bytes=${5505474 - GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES}-5505473`,
+  );
+  assert.equal(clampUpstreamStreamRange('bytes=9999999-', gvUrl), null);
+  assert.deepEqual(resolveUpstreamStreamRange('bytes=5505474-', gvUrl), {
+    kind: 'unsatisfiable',
+    clen: 5505474,
+  });
+  // Missing Range on GET synthesizes the first chunk; HEAD passes through.
+  assert.equal(
+    clampUpstreamStreamRange(null, gvUrl),
+    `bytes=0-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+  );
+  assert.equal(
+    clampUpstreamStreamRange(null, gvUrl, { method: 'HEAD' }),
+    null,
+  );
+  // Closed range overshooting clen clamps to clen - 1.
+  assert.equal(
+    clampUpstreamStreamRange('bytes=5505400-5505500', gvUrl),
+    'bytes=5505400-5505473',
+  );
+  // Malformed and unsafe ranges pass through unchanged.
+  assert.equal(clampUpstreamStreamRange('bytes=-0', gvUrl), 'bytes=-0');
+  assert.equal(
+    clampUpstreamStreamRange('bytes=0-1,4-5', gvUrl),
+    'bytes=0-1,4-5',
+  );
+  assert.equal(
+    clampUpstreamStreamRange('bytes=99999999999999999999-', gvUrl),
+    'bytes=99999999999999999999-',
+  );
+  // Invalid clen is ignored instead of synthesizing a broken range.
+  const badClen = new URL(
+    'https://rr1---sn-test.googlevideo.com/videoplayback?clen=0&itag=140',
+  );
+  assert.equal(
+    clampUpstreamStreamRange(null, badClen),
+    `bytes=0-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
   );
   // Does not clamp HLS segment routes or non-googlevideo media hosts.
   assert.equal(
@@ -369,4 +408,196 @@ test('/api/stream-proxy clamps open-ended Range on googlevideo /videoplayback re
     assert.deepEqual(seenRanges, ['bytes=0-1048575']);
     assert.equal(await res.text(), 'AUDIO');
   });
+});
+
+test('/api/stream-proxy synthesizes a bounded Range, answers 416 locally, and logs one masked line', async () => {
+  const seenRanges = [];
+  const logs = [];
+  const mockFetch = async (url, init) => {
+    seenRanges.push(init.headers.Range);
+    return new Response('AUDIO', {
+      status: 206,
+      headers: {
+        'content-type': 'audio/mp4',
+        'accept-ranges': 'bytes',
+        'content-range': 'bytes 0-1048575/5505474',
+        'content-length': '5',
+      },
+    });
+  };
+  await withServer(
+    { fetchImpl: mockFetch, logStreamProxy: (line) => logs.push(line) },
+    async (baseUrl) => {
+      const target =
+        'https://rr4---sn-test.googlevideo.com/videoplayback?clen=5505474&itag=140&sig=secret-value';
+      const res = await fetch(
+        `${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`,
+      );
+      assert.equal(res.status, 206);
+      assert.equal(await res.text(), 'AUDIO');
+      assert.deepEqual(seenRanges, ['bytes=0-1048575']);
+
+      const unsatisfiable = await fetch(
+        `${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`,
+        { headers: { Range: 'bytes=5505474-' } },
+      );
+      assert.equal(unsatisfiable.status, 416);
+      assert.equal(
+        unsatisfiable.headers.get('content-range'),
+        'bytes */5505474',
+      );
+      assert.equal(unsatisfiable.headers.get('accept-ranges'), 'bytes');
+      assert.equal(await unsatisfiable.text(), '');
+      // The 416 is answered locally without another upstream fetch.
+      assert.deepEqual(seenRanges, ['bytes=0-1048575']);
+
+      const missing = await fetch(`${baseUrl}/api/stream-proxy`);
+      assert.equal(missing.status, 400);
+      await missing.text();
+
+      const options = await fetch(`${baseUrl}/api/stream-proxy`, {
+        method: 'OPTIONS',
+      });
+      assert.equal(options.status, 204);
+      await options.text();
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(logs.length, 4);
+      for (const line of logs) {
+        assert.ok(!line.includes('secret-value'), line);
+        assert.ok(!line.includes('googlevideo'), line);
+        assert.match(line, /^\[stream-proxy\] route=stream-proxy /);
+      }
+      assert.match(logs[0], /range=- status=206/);
+      assert.match(logs[1], /range=bytes=5505474- status=416/);
+      assert.match(logs[2], /status=400/);
+      assert.match(logs[3], /method=OPTIONS .* status=204/);
+    },
+  );
+});
+
+test('resolveUpstreamStreamRange boundary cases', () => {
+  const noClen = new URL(
+    'https://rr1---sn-test.googlevideo.com/videoplayback?itag=140',
+  );
+  // Oversized suffix without clen clamps to a 1 MiB suffix.
+  assert.equal(
+    clampUpstreamStreamRange('bytes=-2097152', noClen),
+    `bytes=-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES}`,
+  );
+  // Suffix larger than a small clen resolves to the whole file.
+  const small = new URL(
+    'https://rr1---sn-test.googlevideo.com/videoplayback?clen=1000&itag=140',
+  );
+  assert.equal(clampUpstreamStreamRange('bytes=-2097152', small), 'bytes=0-999');
+  assert.equal(clampUpstreamStreamRange(null, small), 'bytes=0-999');
+  // Invalid clen values are ignored.
+  for (const bad of ['abc', '99999999999999999999', '-5']) {
+    const url = new URL(
+      `https://rr1---sn-test.googlevideo.com/videoplayback?clen=${bad}&itag=140`,
+    );
+    assert.equal(
+      clampUpstreamStreamRange(null, url),
+      `bytes=0-${GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES - 1}`,
+    );
+  }
+  // End before start passes through; bounded start at clen is 416.
+  const gvUrl = new URL(
+    'https://rr1---sn-test.googlevideo.com/videoplayback?clen=5505474&itag=140',
+  );
+  assert.equal(clampUpstreamStreamRange('bytes=100-50', gvUrl), 'bytes=100-50');
+  assert.deepEqual(resolveUpstreamStreamRange('bytes=5505474-5505500', gvUrl), {
+    kind: 'unsatisfiable',
+    clen: 5505474,
+  });
+});
+
+test('/api/stream-proxy logs exactly one masked line on every path', async () => {
+  const logs = [];
+  let mode = 'ok';
+  const mockFetch = async (url, init) => {
+    if (mode === 'throw') throw new Error('upstream down');
+    if (mode === 'forbidden') {
+      return new Response('', { status: 403 });
+    }
+    return new Response('SEG', {
+      status: 200,
+      headers: { 'content-type': 'audio/aac', 'content-length': '3' },
+    });
+  };
+  await withServer(
+    { fetchImpl: mockFetch, logStreamProxy: (line) => logs.push(line) },
+    async (baseUrl) => {
+      const target =
+        'https://rr4---sn-test.googlevideo.com/videoplayback?clen=100&sig=dummy';
+      const segTarget =
+        'https://rr4---sn-test.googlevideo.com/videoplayback?sq=1&sig=dummy';
+      const cases = [
+        // Forbidden host (local 403).
+        [`${baseUrl}/api/stream-proxy?url=${encodeURIComponent('https://evil.example.com/x?sig=dummy')}`, {}],
+        // Method not allowed.
+        [`${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`, { method: 'POST' }],
+        // Upstream status passthrough.
+        [`${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`, { headers: { Range: 'bytes=0-3' } }],
+        // HEAD.
+        [`${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`, { method: 'HEAD' }],
+        // Segment route.
+        [`${baseUrl}/api/stream-proxy/seg.aac?url=${encodeURIComponent(segTarget)}`, {}],
+      ];
+      mode = 'forbidden';
+      for (const [url, init] of cases.slice(0, 3)) {
+        const res = await fetch(url, init);
+        await res.text();
+      }
+      mode = 'ok';
+      for (const [url, init] of cases.slice(3)) {
+        const res = await fetch(url, init);
+        await res.text();
+      }
+      mode = 'throw';
+      const failed = await fetch(
+        `${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`,
+      );
+      assert.equal(failed.status, 502);
+      await failed.text();
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(logs.length, 6, logs.join('\n'));
+      for (const line of logs) {
+        assert.ok(!line.includes('dummy'), line);
+        assert.ok(!line.includes('googlevideo'), line);
+        assert.ok(!line.includes('evil.example.com'), line);
+      }
+      assert.match(logs[0], /status=403/);
+      assert.match(logs[1], /method=POST .* status=405/);
+      assert.match(logs[2], /range=bytes=0-3 status=403/);
+      assert.match(logs[3], /method=HEAD .* status=200/);
+      assert.match(logs[4], /route=seg\.aac .* status=200/);
+      assert.match(logs[5], /status=502/);
+    },
+  );
+
+  // A throwing logger must not break the response.
+  await withServer(
+    {
+      fetchImpl: async () =>
+        new Response('AUDIO', {
+          status: 206,
+          headers: { 'content-type': 'audio/mp4', 'content-length': '5' },
+        }),
+      logStreamProxy: () => {
+        throw new Error('logger down');
+      },
+    },
+    async (baseUrl) => {
+      const target =
+        'https://rr4---sn-test.googlevideo.com/videoplayback?clen=100';
+      const res = await fetch(
+        `${baseUrl}/api/stream-proxy?url=${encodeURIComponent(target)}`,
+        { headers: { Range: 'bytes=0-' } },
+      );
+      assert.equal(res.status, 206);
+      assert.equal(await res.text(), 'AUDIO');
+    },
+  );
 });

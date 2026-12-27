@@ -220,62 +220,119 @@ export function parseAllowedHttpsStreamUrl(rawUrl) {
 }
 
 /**
- * Clamps open-ended or oversized byte Range requests to googlevideo.com
- * `/videoplayback` streams to a bounded chunk size (1 MiB by default).
- * YouTube's VISIONOS audio streams reject initial open-ended (`bytes=0-`)
- * or >1 MiB Range requests with 403 while accepting bounded <=1 MiB chunks
- * and returning standard HTTP 206 Partial Content so browsers seamlessly fetch
- * subsequent chunks and seek.
+ * Resolves the Range header to forward for a stream-proxy request.
+ *
+ * googlevideo.com `/videoplayback` streams reject open-ended (`bytes=0-`),
+ * missing, and >1 MiB Range requests with 403 while accepting bounded
+ * <=1 MiB chunks and returning standard HTTP 206 Partial Content, so
+ * browsers fetch subsequent chunks and seek normally. This resolver:
+ * - synthesizes `bytes=0-1048575` for a missing Range on GET (HEAD is left
+ *   alone so full-length probes keep working),
+ * - clamps open-ended / oversized / suffix ranges to a 1 MiB chunk,
+ * - clamps a closed range end to `clen - 1` when it overshoots,
+ * - reports `unsatisfiable` when a well-formed start is at or beyond a
+ *   valid `clen`, so the handler can answer 416 locally.
+ * Malformed ranges, multi-ranges, `bytes=-0`, unsafe-integer starts, and
+ * invalid `clen` values pass through unchanged for upstream handling.
+ * Segment routes and non-googlevideo hosts always pass through.
+ *
+ * Returns { kind: 'passthrough' | 'range', range } or
+ * { kind: 'unsatisfiable', clen }.
  */
-export function clampUpstreamStreamRange(
+export function resolveUpstreamStreamRange(
   rangeHeader,
   targetUrl,
   {
     isSegmentRoute = false,
+    method = 'GET',
     maxChunkBytes = GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES,
   } = {},
 ) {
-  if (typeof rangeHeader !== 'string' || rangeHeader.length === 0) {
-    return null;
-  }
-  const trimmed = rangeHeader.trim();
+  const trimmed =
+    typeof rangeHeader === 'string' && rangeHeader.trim().length > 0
+      ? rangeHeader.trim()
+      : null;
   if (isSegmentRoute || !targetUrl) {
-    return trimmed;
+    return { kind: 'passthrough', range: trimmed };
   }
   const host = String(targetUrl.hostname || '').toLowerCase();
   const isGoogleVideo =
     host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
   if (!isGoogleVideo || targetUrl.pathname !== '/videoplayback') {
-    return trimmed;
+    return { kind: 'passthrough', range: trimmed };
+  }
+  const clenRaw = targetUrl.searchParams?.get('clen');
+  let clen = null;
+  if (clenRaw && /^\d+$/.test(clenRaw)) {
+    const parsed = Number(clenRaw);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      clen = parsed;
+    }
+  }
+  if (trimmed === null) {
+    if (String(method).toUpperCase() !== 'GET') {
+      return { kind: 'passthrough', range: null };
+    }
+    const end =
+      clen === null
+        ? maxChunkBytes - 1
+        : Math.min(maxChunkBytes, clen) - 1;
+    return { kind: 'range', range: `bytes=0-${end}` };
+  }
+  const suffixMatch = trimmed.match(/^bytes=-(\d+)$/i);
+  if (suffixMatch) {
+    const suffix = Number(suffixMatch[1]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+      return { kind: 'passthrough', range: trimmed };
+    }
+    if (suffix <= maxChunkBytes) {
+      return { kind: 'passthrough', range: trimmed };
+    }
+    if (clen === null) {
+      return { kind: 'range', range: `bytes=-${maxChunkBytes}` };
+    }
+    const start = Math.max(0, clen - maxChunkBytes);
+    return { kind: 'range', range: `bytes=${start}-${clen - 1}` };
   }
   const match = trimmed.match(/^bytes=(\d+)-(\d*)$/i);
   if (!match) {
-    return trimmed;
+    return { kind: 'passthrough', range: trimmed };
   }
   const start = Number(match[1]);
-  const endRaw = match[2];
   if (!Number.isSafeInteger(start) || start < 0) {
-    return trimmed;
+    return { kind: 'passthrough', range: trimmed };
   }
-  const maxEnd = start + maxChunkBytes - 1;
+  const endRaw = match[2];
+  let requestedEnd = null;
   if (endRaw.length > 0) {
-    const requestedEnd = Number(endRaw);
+    requestedEnd = Number(endRaw);
     if (!Number.isSafeInteger(requestedEnd) || requestedEnd < start) {
-      return trimmed;
-    }
-    if (requestedEnd <= maxEnd) {
-      return trimmed;
+      return { kind: 'passthrough', range: trimmed };
     }
   }
-  let clampedEnd = maxEnd;
-  const clenRaw = targetUrl.searchParams?.get('clen');
-  if (clenRaw && /^\d+$/.test(clenRaw)) {
-    const clen = Number(clenRaw);
-    if (Number.isSafeInteger(clen) && clen > 0 && start < clen) {
-      clampedEnd = Math.min(clampedEnd, clen - 1);
-    }
+  if (clen !== null && start >= clen) {
+    return { kind: 'unsatisfiable', clen };
   }
-  return `bytes=${start}-${clampedEnd}`;
+  let end =
+    requestedEnd === null
+      ? start + maxChunkBytes - 1
+      : Math.min(requestedEnd, start + maxChunkBytes - 1);
+  if (clen !== null) {
+    end = Math.min(end, clen - 1);
+  }
+  if (requestedEnd !== null && end === requestedEnd) {
+    return { kind: 'passthrough', range: trimmed };
+  }
+  return { kind: 'range', range: `bytes=${start}-${end}` };
+}
+
+/**
+ * Backwards-compatible wrapper returning only the Range string to forward
+ * (null when there is nothing to forward or the range is unsatisfiable).
+ */
+export function clampUpstreamStreamRange(rangeHeader, targetUrl, options = {}) {
+  const resolved = resolveUpstreamStreamRange(rangeHeader, targetUrl, options);
+  return resolved.kind === 'unsatisfiable' ? null : resolved.range;
 }
 
 /**
@@ -426,6 +483,7 @@ export function createWebServer({
   webRoot = DEFAULT_WEB_ROOT,
   allowedCorsOrigin = null,
   fetchImpl = globalThis.fetch,
+  logStreamProxy = (line) => console.log(line),
 } = {}) {
   const resolvedWebRoot = path.resolve(webRoot);
   const validatedCorsOrigin = parseAllowedLoopbackOrigin(allowedCorsOrigin);
@@ -784,6 +842,40 @@ export function createWebServer({
 
   async function handleStreamProxy(req, res, parsedUrl) {
     const method = (req.method || 'GET').toUpperCase();
+    // Exactly one masked log line per stream-proxy response, for playback
+    // diagnosis. Never logs the target URL, query, host, IP, or headers
+    // beyond a normalized Range value.
+    const logStartedAt = Date.now();
+    const logStartBytes = req.socket?.bytesWritten || 0;
+    const rawRange =
+      typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    const logRange = /^bytes=[0-9-]{1,40}$/.test(rawRange)
+      ? rawRange
+      : rawRange
+        ? 'other'
+        : '-';
+    let logDone = false;
+    const writeStreamLog = (aborted) => {
+      if (logDone) return;
+      logDone = true;
+      try {
+        const route =
+          parsedUrl.pathname === '/api/stream-proxy/seg.aac'
+            ? 'seg.aac'
+            : 'stream-proxy';
+        const bytes = Math.max(
+          0,
+          (req.socket?.bytesWritten || 0) - logStartBytes,
+        );
+        logStreamProxy(
+          `[stream-proxy] route=${route} method=${method} range=${logRange} ` +
+            `status=${res.statusCode} bytes=${bytes} ` +
+            `ms=${Date.now() - logStartedAt}${aborted ? ' aborted=1' : ''}`,
+        );
+      } catch {}
+    };
+    res.on('finish', () => writeStreamLog(false));
+    res.on('close', () => writeStreamLog(!res.writableEnded));
     if (method === 'OPTIONS') {
       res.writeHead(204, buildApiHeaders(req, validatedCorsOrigin));
       res.end();
@@ -841,12 +933,27 @@ export function createWebServer({
       'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_STREAM_UA,
       Accept: '*/*',
     };
-    if (typeof req.headers.range === 'string' && req.headers.range.length > 0) {
-      upstreamHeaders.Range = clampUpstreamStreamRange(
-        req.headers.range,
-        parsedTarget.url,
-        { isSegmentRoute },
+    const resolvedRange = resolveUpstreamStreamRange(
+      req.headers.range,
+      parsedTarget.url,
+      { isSegmentRoute, method },
+    );
+    if (resolvedRange.kind === 'unsatisfiable') {
+      res.writeHead(
+        416,
+        buildApiHeaders(req, validatedCorsOrigin, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Range': `bytes */${resolvedRange.clen}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': '0',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        }),
       );
+      res.end();
+      return;
+    }
+    if (resolvedRange.range) {
+      upstreamHeaders.Range = resolvedRange.range;
     }
 
     const controller = new AbortController();

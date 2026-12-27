@@ -258,6 +258,8 @@ class _FakeLocalAudioPlayer implements LocalAudioPlayer {
   @override
   int currentPositionMs = 0;
   @override
+  List<({int startMs, int endMs})> bufferedRangesMs = const [];
+  @override
   int durationMs = 180000;
   @override
   double volume = 1;
@@ -427,25 +429,117 @@ void main() {
   });
 
   group('Safe defaults & RoutingAudioBackend (A1, A2)', () {
+    test('Cast and Noop backends default buffered position to 0', () async {
+      final cast = CastAudioBackend((_) async => true);
+      final noop = NoopVideoBackend();
+
+      expect(cast.currentBufferedPositionMs, 0);
+      expect(noop.currentBufferedPositionMs, 0);
+      expect(await cast.bufferedPositionMsStream.isEmpty, isTrue);
+      expect(await noop.bufferedPositionMsStream.isEmpty, isTrue);
+
+      await cast.dispose();
+      await noop.dispose();
+    });
+
     test(
-      'Web, Cast, and Noop backends default buffered position to 0',
+      'WebAudioBackend publishes real buffered position from player ranges',
       () async {
-        final web = WebAudioBackend();
-        final cast = CastAudioBackend((_) async => true);
-        final noop = NoopVideoBackend();
+        final player = _FakeLocalAudioPlayer();
+        final web = WebAudioBackend(player: player);
+        final emitted = <int>[];
+        final sub = web.bufferedPositionMsStream.listen(emitted.add);
+        const track = YtmTrack(
+          videoId: 'web_buf_01',
+          title: 'Web Buffered',
+          artist: 'Artist',
+          durationSeconds: 180,
+          itemType: YtmItemType.song,
+          musicVideoType: YtmMusicVideoType.atv,
+        );
 
+        player.bufferedRangesMs = const [(startMs: 0, endMs: 60000)];
+        await web.setAudioSource(url: 'https://example.com/a', track: track);
+        await _pumpMicrotasks();
+        expect(web.currentBufferedPositionMs, 60000);
+        expect(emitted, [60000]);
+
+        // Disjoint future range does not count while position is in a gap.
+        player.currentPositionMs = 90000;
+        player.bufferedRangesMs = const [
+          (startMs: 0, endMs: 60000),
+          (startMs: 120000, endMs: 180000),
+        ];
+        await web.seek(90000);
+        await _pumpMicrotasks();
         expect(web.currentBufferedPositionMs, 0);
-        expect(cast.currentBufferedPositionMs, 0);
-        expect(noop.currentBufferedPositionMs, 0);
-        expect(await web.bufferedPositionMsStream.isEmpty, isTrue);
-        expect(await cast.bufferedPositionMsStream.isEmpty, isTrue);
-        expect(await noop.bufferedPositionMsStream.isEmpty, isTrue);
+        expect(emitted, [60000, 0]);
 
+        // Paused polling still publishes progress.
+        player.currentPositionMs = 10000;
+        player.bufferedRangesMs = const [(startMs: 0, endMs: 30000)];
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(web.currentBufferedPositionMs, 30000);
+
+        // Track switch resets before the new source publishes.
+        player.bufferedRangesMs = const [];
+        await web.setAudioSource(url: 'https://example.com/b', track: track);
+        await _pumpMicrotasks();
+        expect(web.currentBufferedPositionMs, 0);
+
+        // Live always reports 0.
+        player.bufferedRangesMs = const [(startMs: 0, endMs: 60000)];
+        await web.setAudioSource(
+          url: 'https://example.com/live',
+          track: track,
+          isLive: true,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(web.currentBufferedPositionMs, 0);
+
+        await sub.cancel();
         await web.dispose();
-        await cast.dispose();
-        await noop.dispose();
       },
     );
+
+    test('WebAudioBackend keeps buffered value on completion and error, resets on stop', () async {
+      final player = _FakeLocalAudioPlayer();
+      final web = WebAudioBackend(player: player);
+      const track = YtmTrack(
+        videoId: 'web_buf_02',
+        title: 'Web Buffered',
+        artist: 'Artist',
+        durationSeconds: 180,
+        itemType: YtmItemType.song,
+        musicVideoType: YtmMusicVideoType.atv,
+      );
+      player.bufferedRangesMs = const [(startMs: 0, endMs: 180000)];
+      await web.setAudioSource(url: 'https://example.com/a', track: track);
+      await _pumpMicrotasks();
+      expect(web.currentBufferedPositionMs, 180000);
+
+      // Completion keeps the full value even if ranges clear.
+      player.bufferedRangesMs = const [];
+      player.onEnded?.call();
+      await _pumpMicrotasks();
+      expect(web.currentBufferedPositionMs, 180000);
+
+      // Error keeps the last value and stops polling.
+      player.bufferedRangesMs = const [(startMs: 0, endMs: 60000)];
+      await web.setAudioSource(url: 'https://example.com/b', track: track);
+      await _pumpMicrotasks();
+      expect(web.currentBufferedPositionMs, 60000);
+      player.onError?.call(
+        const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+      );
+      player.bufferedRangesMs = const [(startMs: 0, endMs: 120000)];
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(web.currentBufferedPositionMs, 60000);
+
+      await web.stop();
+      expect(web.currentBufferedPositionMs, 0);
+      await web.dispose();
+    });
 
     test(
       'RoutingAudioBackend forwards active side buffered position',

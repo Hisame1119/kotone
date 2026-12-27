@@ -32,6 +32,9 @@ abstract interface class LocalAudioPlayer {
   bool get isLoaded;
   bool get isPlaying;
   int get currentPositionMs;
+
+  /// Buffered time ranges of the loaded source, in milliseconds.
+  List<({int startMs, int endMs})> get bufferedRangesMs;
   int get durationMs;
   double get volume;
   AppMessage? get lastErrorMessage;

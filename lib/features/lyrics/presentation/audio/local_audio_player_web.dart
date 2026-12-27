@@ -241,6 +241,29 @@ class _WebLocalAudioPlayer implements LocalAudioPlayer {
   }
 
   @override
+  List<({int startMs, int endMs})> get bufferedRangesMs {
+    if (!_isLoaded) return const [];
+    try {
+      final buffered = _audio.buffered;
+      final ranges = <({int startMs, int endMs})>[];
+      for (var i = 0; i < buffered.length; i++) {
+        final start = buffered.start(i);
+        final end = buffered.end(i);
+        if (start.isNaN || end.isNaN || !start.isFinite || !end.isFinite) {
+          continue;
+        }
+        ranges.add((
+          startMs: (start * 1000).round(),
+          endMs: (end * 1000).round(),
+        ));
+      }
+      return ranges;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
   int get durationMs => _durationMs;
 
   @override
