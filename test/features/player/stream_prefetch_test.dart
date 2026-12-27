@@ -400,7 +400,16 @@ void main() {
       expect(h.state.isPlaying, isTrue);
       // Cache hit: no second network resolution for track B.
       expect(h.api.count(_trackB.videoId), 1);
+      // The startup log waits for the position to advance (#263):
+      // ready + playing alone is not first audio.
+      expect(
+        DeviceLog.dump(),
+        isNot(contains('[perf] startup source=prefetch')),
+      );
+      h.engine.simulatePosition(1000);
+      await h.pump(const Duration(milliseconds: 50));
       expect(DeviceLog.dump(), contains('[perf] startup source=prefetch'));
+      expect(DeviceLog.dump(), contains('firstAudioPositionMs=1000'));
     });
 
     testWidgets('re-fetches when prefetched URL expires before transition', (
@@ -548,6 +557,8 @@ void main() {
       expect(h.state.currentTrack?.videoId, _trackB.videoId);
       expect(h.state.isPlaying, isTrue);
       expect(h.api.count(_trackB.videoId), 1);
+      h.engine.simulatePosition(1000);
+      await h.pump(const Duration(milliseconds: 50));
       expect(DeviceLog.dump(), contains('[perf] startup source=coalesced'));
 
       // Reset low-power and verify engine load error evicts cached B before retry.
@@ -678,6 +689,41 @@ void main() {
       DeviceLog.clearForTest();
       await h.playAndConfirmProgress(const [_trackB], waitAfter: Duration.zero);
       expect(DeviceLog.dump(), contains('decipherMs=-'));
+    });
+
+    testWidgets('startup log falls back after 3s when position never '
+        'advances (#263)', (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.dispose);
+
+      DeviceLog.clearForTest();
+      unawaited(h.player.playQueue(const [_trackA]));
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isTrue);
+      // No position progress: the log waits for first audio, then
+      // the 3s fallback armed at the play() issuance emits it anyway.
+      expect(DeviceLog.dump(), isNot(contains('[perf] startup')));
+      await h.pump(const Duration(milliseconds: 3200));
+      expect(DeviceLog.dump(), contains('[perf] startup source=network'));
+      expect(DeviceLog.dump(), contains('firstAudioPositionMs=-1'));
+    });
+
+    testWidgets('startup log fallback does not fire after a pause '
+        '(#263 audit)', (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.dispose);
+
+      DeviceLog.clearForTest();
+      unawaited(h.player.playQueue(const [_trackA]));
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isTrue);
+      // Pause before any position progress: the armed fallback is
+      // cancelled, so no false stuck-start log appears after 3s.
+      unawaited(h.player.togglePlayPause());
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isFalse);
+      await h.pump(const Duration(milliseconds: 3200));
+      expect(DeviceLog.dump(), isNot(contains('[perf] startup')));
     });
   });
 }
