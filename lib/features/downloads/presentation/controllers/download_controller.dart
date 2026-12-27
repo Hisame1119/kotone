@@ -163,6 +163,14 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 起動時の読み込み前に除外リストを消去した（保存済みの除外を戻さない）。
   bool _excludedClearedDuringLoad = false;
 
+  /// Smart downloads were turned off before the saved state was loaded, so the
+  /// saved "on" must not win when both are merged.
+  bool _smartTurnedOffDuringLoad = false;
+
+  /// Smart downloads were turned back on while a refresh was still running.
+  /// That refresh is outdated, so another one follows when it ends.
+  bool _smartRefreshAgain = false;
+
   /// スマート再試行待ちの起床タイマー。最も近い再開時刻へ 1 つだけ持つ。
   Timer? _retryWakeTimer;
 
@@ -294,7 +302,9 @@ class DownloadController extends Notifier<DownloadsState> {
         _schedulePersistCollections();
         _scheduleRemoveLegacySmartTrackIds();
         state = state.copyWith(
-          smartSettings: persistedSmartSettings,
+          smartSettings: _smartTurnedOffDuringLoad
+              ? persistedSmartSettings.copyWith(enabled: false)
+              : persistedSmartSettings,
           smartExcludedCollectionIds: _excludedClearedDuringLoad
               ? state.smartExcludedCollectionIds
               : Set.unmodifiable({
@@ -383,6 +393,16 @@ class DownloadController extends Notifier<DownloadsState> {
         for (final rec in state.collections.values)
           if (!rec.isSmart) ...rec.trackIds,
       };
+      final effectiveSmartSettings = _smartTurnedOffDuringLoad
+          ? persistedSmartSettings.copyWith(
+              enabled: false,
+              bannerDismissed:
+                  persistedSmartSettings.bannerDismissed ||
+                  state.smartSettings.bannerDismissed,
+            )
+          : state.smartSettings.enabled || state.smartSettings.bannerDismissed
+          ? state.smartSettings
+          : persistedSmartSettings;
       for (final entry in persistedQueue) {
         final track = entry.track;
         final id = track.videoId;
@@ -399,6 +419,15 @@ class DownloadController extends Notifier<DownloadsState> {
             (existing.status == DownloadTaskStatus.queued ||
                 existing.status == DownloadTaskStatus.downloading);
         if (alreadyActive) {
+          continue;
+        }
+        // Do not resume smart downloads that were turned off. Tracks that are
+        // also saved manually are kept.
+        if (!effectiveSmartSettings.enabled &&
+            entry.priority == DownloadPriority.smart &&
+            !standaloneOwnedIds.contains(id) &&
+            !manualCollectionIds.contains(id)) {
+          prunedPersisted = true;
           continue;
         }
         final restoredPriority = switch (entry.priority) {
@@ -482,10 +511,6 @@ class DownloadController extends Notifier<DownloadsState> {
                 !state.standaloneReservationIds.contains(id),
           );
 
-      final effectiveSmartSettings =
-          state.smartSettings.enabled || state.smartSettings.bannerDismissed
-          ? state.smartSettings
-          : persistedSmartSettings;
       final mergedSmartExcluded = _excludedClearedDuringLoad
           ? state.smartExcludedCollectionIds
           : <String>{
@@ -940,6 +965,21 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
+  /// Saves "off" without replacing the other saved settings, for use before
+  /// they are loaded.
+  void _schedulePersistSmartTurnedOff() {
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final saved = await _readSmartSettings();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _smartSettingsPrefKey,
+          jsonEncode(saved.copyWith(enabled: false).toJson()),
+        );
+      } catch (_) {}
+    });
+  }
+
   void _schedulePersistSmartSettings(SmartDownloadSettings settings) {
     if (!ref.mounted) return;
     _persistChain = _persistChain.then((_) async {
@@ -1030,8 +1070,14 @@ class DownloadController extends Notifier<DownloadsState> {
     });
   }
 
+  /// Whether the user has turned smart downloads off. Before the saved state
+  /// is loaded the setting only looks off, so that does not count.
+  bool get _isSmartOff => state.isLoaded && !state.smartSettings.enabled;
+
   /// スマートダウンロードのオン／オフを切り替える。無効化→有効化のときは
   /// 削除したまとまりの除外リストを消去し、改めて全対象を拾う。
+  /// Turning it off cancels the waiting smart downloads. The running one is
+  /// left to finish, and manual downloads and saved tracks are not touched.
   Future<void> setSmartDownloadsEnabled(bool enabled, {int? maxTracks}) async {
     final wasEnabled = state.smartSettings.enabled;
     _smartGeneration++;
@@ -1045,16 +1091,60 @@ class DownloadController extends Notifier<DownloadsState> {
     if (enabled && !wasEnabled && !state.isLoaded) {
       _excludedClearedDuringLoad = true;
     }
+    if (!state.isLoaded) _smartTurnedOffDuringLoad = !enabled;
+    if (!enabled) {
+      _smartRefreshAgain = false;
+    } else if (!wasEnabled && state.isSmartRefreshing) {
+      _smartRefreshAgain = true;
+    }
     state = state.copyWith(
       smartSettings: next,
       smartExcludedCollectionIds: clearExcluded ? const {} : null,
     );
-    _schedulePersistSmartSettings(next);
+    if (_smartTurnedOffDuringLoad && !state.isLoaded) {
+      _schedulePersistSmartTurnedOff();
+    } else {
+      _schedulePersistSmartSettings(next);
+    }
     if (clearExcluded) _schedulePersistSmartExcluded();
     if (enabled) {
       await _withRecordLock(_evictExcessSmartTracks);
       unawaited(refreshSmartDownloads());
+    } else {
+      _cancelWaitingSmartDownloads();
     }
+  }
+
+  /// Cancels every waiting smart download (retry-waiting and interrupted ones
+  /// included) in one step. Calling [cancelDownload] per track would pump in
+  /// between and start the next smart track.
+  void _cancelWaitingSmartDownloads() {
+    final manualCollectionIds = <String>{
+      for (final rec in state.collections.values)
+        if (!rec.isSmart) ...rec.trackIds,
+    };
+    final cancelled = <String>{
+      for (final entry in state.activeTasks.entries)
+        if (entry.value.status == DownloadTaskStatus.queued &&
+            entry.value.priority == DownloadPriority.smart &&
+            !state.isStandaloneOwned(entry.key) &&
+            !manualCollectionIds.contains(entry.key))
+          entry.key,
+    };
+    if (cancelled.isEmpty) return;
+    _pendingQueue.removeWhere((t) => cancelled.contains(t.videoId));
+    state = state.copyWith(
+      activeTasks: Map<String, DownloadProgress>.from(state.activeTasks)
+        ..removeWhere((id, _) => cancelled.contains(id)),
+    );
+    for (final id in cancelled) {
+      _bumpGeneration(id);
+      _cancelLyricsTask(id);
+    }
+    _schedulePruneCollections();
+    _schedulePersistPendingQueue();
+    _pumpQueue();
+    _resumeDeferredCollectionImages();
   }
 
   /// Offline Mix の上限曲数を変更する（20〜500 曲）。
@@ -1479,6 +1569,12 @@ class DownloadController extends Notifier<DownloadsState> {
             },
           );
       if (applied == null || !ref.mounted) return 0;
+      // Turned off (and maybe on again) while the records were being applied:
+      // queue nothing here. If it is on again, the next refresh queues them.
+      if (!state.smartSettings.enabled || _smartRefreshAgain) {
+        _schedulePruneCollections();
+        return 0;
+      }
 
       final enqueue = [
         for (final t in toEnqueue)
@@ -1504,12 +1600,16 @@ class DownloadController extends Notifier<DownloadsState> {
       }
       if (ref.mounted) {
         state = state.copyWith(isSmartRefreshing: false);
+        // Also when it was turned off and on again during this refresh.
+        final refreshAgain = _smartRefreshAgain;
+        _smartRefreshAgain = false;
         // 取得中にログインし直していたら、見送った更新を改めて試みる
         final authNow = ref.read(authControllerProvider);
-        if (_smartRefreshPendingAuth &&
-            state.smartSettings.enabled &&
-            !authNow.isLoading &&
-            authNow.isSignedIn) {
+        if (state.smartSettings.enabled &&
+            (refreshAgain ||
+                (_smartRefreshPendingAuth &&
+                    !authNow.isLoading &&
+                    authNow.isSignedIn))) {
           unawaited(refreshSmartDownloads());
         }
       }
@@ -1618,7 +1718,14 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 世代抑止で戻したスマートが先に再起動しないようにする。待ち手は
   /// 単曲手動の成否・キャンセル・削除によらず終了時に抑止を解いて
   /// ポンプするので、単曲が消えていれば戻したスマートが再開する。
+  ///
+  /// While smart downloads are off the running one is not interrupted, because
+  /// it would have to start again later.
   void _interruptSmartForSingleManual(String singleId) {
+    if (_isSmartOff) {
+      _pumpQueue();
+      return;
+    }
     String? runningSmartId;
     for (final runningId in _runningIds) {
       if (runningId == singleId) continue;
@@ -2192,9 +2299,11 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 保存済みの全楽曲・記録・画像を削除する。
   Future<void> clearAllDownloads() {
     _smartGeneration++;
+    _smartRefreshAgain = false;
     _imageEpoch++;
     return _withRecordLock(() async {
       _smartGeneration++;
+      _smartRefreshAgain = false;
       _imageEpoch++;
       _imageJobGen.clear();
       _clearedDuringLoad = true;
@@ -2759,10 +2868,12 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 手動失敗は自動再試行せず、従来どおり表示する。
   /// 期限切れもここを通り、枠は実行終了で解放されて次が起動する。
   /// 割り込みによる停止は失敗に数えないため、ここには来ない。
+  /// While smart downloads are off, a failed smart track is not retried.
   void _handleDownloadFailure(String id, AppMessage errorMessage) {
     _discardLyricsForFailedAudio(id);
     final task = state.activeTasks[id];
     if (task != null &&
+        !_isSmartOff &&
         task.priority == DownloadPriority.smart &&
         task.retryCount < downloadSmartRetryDelays.length) {
       final delay = downloadSmartRetryDelays[task.retryCount];

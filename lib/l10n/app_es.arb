@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "Activar",
   "librarySmartDownloadsBadgeHint": "Las descargas inteligentes llevan este ícono",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, one{Offline Mix hasta {count} canción (~{sizeMb} MB, solo audio) + todas las listas de reproducción y álbumes de la biblioteca} many{Offline Mix hasta {count} canciones (~{sizeMb} MB, solo audio) + todas las listas de reproducción y álbumes de la biblioteca} other{Offline Mix hasta {count} canciones (~{sizeMb} MB, solo audio) + todas las listas de reproducción y álbumes de la biblioteca}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, one{Offline Mix hasta {count} canción (~{size}, solo audio) + todas las listas de reproducción y álbumes de la biblioteca} many{Offline Mix hasta {count} canciones (~{size}, solo audio) + todas las listas de reproducción y álbumes de la biblioteca} other{Offline Mix hasta {count} canciones (~{size}, solo audio) + todas las listas de reproducción y álbumes de la biblioteca}}",
   "librarySmartDownloadsCardDescription": "Las listas de reproducción y los álbumes de tu biblioteca se guardan sin conexión completos, y Offline Mix hasta el límite de canciones. Esto puede usar mucho almacenamiento.",
   "downloadsDeleteSmartCollectionMessage": "Se eliminará la descarga inteligente de «{title}» (las canciones de otras colecciones o guardadas individualmente se conservan). No se volverá a descargar en la próxima actualización automática.",
   "downloadsSmartDownloadedTooltip": "Descargado con la descarga inteligente",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "No se pudo cambiar el ícono de la app",
   "settingsDownloadsCleared": "Se eliminaron todas las descargas sin conexión",
   "settingsDownloadsClearFailed": "No se pudieron eliminar las descargas sin conexión: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, one{Offline Mix hasta {count} canción (~{sizeMb} MB) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}} many{Offline Mix hasta {count} canciones (~{sizeMb} MB) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}} other{Offline Mix hasta {count} canciones (~{sizeMb} MB) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, one{Espacio usado por descargas inteligentes: {size} ({count} canción)} many{Espacio usado por descargas inteligentes: {size} ({count} canciones)} other{Espacio usado por descargas inteligentes: {size} ({count} canciones)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, one{Offline Mix hasta {count} canción (~{size}) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}} many{Offline Mix hasta {count} canciones (~{size}) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}} other{Offline Mix hasta {count} canciones (~{size}) · Colecciones de la biblioteca aparte · Actualizado: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "Nunca",
   "settingsSmartLastRefreshedJustNow": "Ahora mismo",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, one{hace {minutes} minuto} many{hace {minutes} minutos} other{hace {minutes} minutos}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "Solo cuando se vincula con Kotone para PC y se activa en Configuración > Conexiones: el título de la canción, artista, álbum, URL de la portada y progreso de reproducción se cifran de extremo a extremo y se envían mediante el servidor de retransmisión de Kotone a Kotone para PC para mostrarlos en Discord. La retransmisión conserva el texto cifrado en memoria hasta 90 segundos y no puede descifrar tus datos. Esta función está desactivada de forma predeterminada y no envía nada mientras está desactivada o sin vincular. No se vincula ninguna cuenta de Discord.",
   "stationDescriptionTitle": "Descripción",
   "stationDescriptionEmpty": "Esta transmisión no tiene descripción",
-  "stationOpenLiveChat": "Abrir chat en vivo"
+  "stationOpenLiveChat": "Abrir chat en vivo",
+  "stationViewerCount": "{count, plural, one{{count} espectador} many{{count} espectadores} other{{count} espectadores}}",
+  "stationChatJumpToLatest": "Ir a los mensajes más recientes"
 }

@@ -313,6 +313,7 @@ class _FailingOfflineOnceBackend extends MockAudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     loadAttempts++;
     if (url.startsWith('memory://offline/')) {
@@ -325,6 +326,8 @@ class _FailingOfflineOnceBackend extends MockAudioBackend {
       initialPositionMs: initialPositionMs,
       fallbackUrl: fallbackUrl,
       isLive: isLive,
+      keepExternalPlayback: keepExternalPlayback,
+      eagerPlay: eagerPlay,
     );
   }
 }
@@ -481,6 +484,14 @@ Future<void> _waitFor(bool Function() condition, {String label = ''}) async {
   }
   fail('timed out waiting: $label');
 }
+
+/// Saved settings with smart downloads on and no refresh due.
+Map<String, Object> _smartOnPrefs() => {
+  'smart_download_settings_v1': jsonEncode({
+    'enabled': true,
+    'lastRefreshedAt': DateTime.now().toUtc().toIso8601String(),
+  }),
+};
 
 void main() {
   setUp(() {
@@ -2298,6 +2309,7 @@ void main() {
     });
 
     test('new persisted queue format round-trips priority and order', () async {
+      SharedPreferences.setMockInitialValues(_smartOnPrefs());
       YtmTrack tr(String id) => YtmTrack(videoId: id, title: id, artist: 'A');
       final gate = Completer<void>();
       DownloadBytesFetcher gatedFetcher() =>
@@ -2737,6 +2749,7 @@ void main() {
       });
 
       test('遷移表: 失敗の再投入と低い優先度で失敗を消さない', () async {
+        SharedPreferences.setMockInitialValues(_smartOnPrefs());
         final api = _FakeDownloadYtmClient()
           ..nullResolveIds.addAll(['fail_manual', 'fail_smart']);
         final fetcher = _GatedFetcher()..cancelAware = true;
@@ -3160,6 +3173,7 @@ void main() {
 
       test('読み込み前の単曲投入でも永続化済みの印とキューを上書きしない', () async {
         SharedPreferences.setMockInitialValues({
+          ..._smartOnPrefs(),
           'downloads_standalone_track_ids_v1': ['old_single'],
           'download_pending_queue_v1': jsonEncode([
             {'track': tr('old_single').toJson(), 'priority': 'manual'},
@@ -3224,6 +3238,7 @@ void main() {
 
       test('旧形式キューは印の有無で単曲・まとまりを復元する', () async {
         SharedPreferences.setMockInitialValues({
+          ..._smartOnPrefs(),
           'downloads_standalone_track_ids_v1': ['old_single'],
           'download_pending_queue_v1': jsonEncode([
             {'track': tr('old_single').toJson(), 'priority': 'manual'},
@@ -3547,6 +3562,8 @@ void main() {
       });
     });
     group('期限・再試行・保存と画像の競合（段階B2）', () {
+      setUp(() => SharedPreferences.setMockInitialValues(_smartOnPrefs()));
+
       YtmTrack tr(String id, {String? artworkUrl}) =>
           YtmTrack(videoId: id, title: id, artist: 'A', artworkUrl: artworkUrl);
 
@@ -3918,6 +3935,7 @@ void main() {
       test('B8: 復元した再試行待ちは再開時刻到達で起床する', () async {
         useShortDeadlines();
         SharedPreferences.setMockInitialValues({
+          ..._smartOnPrefs(),
           'download_pending_queue_v1': jsonEncode([
             {
               'track': tr('smart_wake').toJson(),
@@ -4306,6 +4324,263 @@ void main() {
         );
         expect(state().standaloneTrackIds, contains('victim'));
         expect(await store.getRecord('victim'), isNotNull);
+      });
+
+      group('turning smart downloads off', () {
+        const queueKey = 'download_pending_queue_v1';
+
+        ({ProviderContainer container, DownloadController dl}) start({
+          required _GatedFetcher fetcher,
+          _FakeDownloadYtmClient? api,
+        }) {
+          final container = _lyricsQueueContainer(
+            store: InMemoryOfflineMediaStore(),
+            lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+            fetcher: fetcher.call,
+            api: api,
+          );
+          addTearDown(container.dispose);
+          return (
+            container: container,
+            dl: container.read(downloadControllerProvider.notifier),
+          );
+        }
+
+        test('cancels waiting smart tracks and keeps the running one, manual '
+            'ones and saved ones', () async {
+          useShortDeadlines(
+            retryDelays: const [
+              Duration(milliseconds: 400),
+              Duration(milliseconds: 400),
+              Duration(milliseconds: 400),
+            ],
+          );
+          final api = _FakeDownloadYtmClient()..nullResolveIds.add('retrying');
+          final fetcher = _GatedFetcher()..cancelAware = true;
+          final (:container, :dl) = start(fetcher: fetcher, api: api);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          await _waitFor(() => state().isLoaded, label: 'loaded');
+          expect(state().smartSettings.enabled, isTrue);
+
+          await dl.downloadTrack(tr('saved'));
+          await _waitFor(() => state().isDownloaded('saved'), label: 'saved');
+          await dl.downloadTracks([
+            tr('retrying'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => state().activeTasks['retrying']?.isRetryWaiting ?? false,
+            label: 'retry waiting',
+          );
+          final gate = fetcher.gateNext('running');
+          await dl.downloadTracks([
+            tr('running'),
+            tr('waiting_1'),
+            tr('waiting_2'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => fetcher.started.contains('running'),
+            label: 'smart running',
+          );
+          await dl.downloadTracks([tr('manual')]);
+
+          await dl.setSmartDownloadsEnabled(false);
+          expect(state().activeTasks.keys, {'running', 'manual'});
+
+          gate.complete();
+          await _waitFor(
+            () =>
+                state().isDownloaded('running') &&
+                state().isDownloaded('manual'),
+            label: 'running and manual saved',
+          );
+          // Longer than the retry delay, so a leftover retry would show up.
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          expect(fetcher.started, ['saved', 'running', 'manual']);
+          expect(api.resolveOrder.where((id) => id == 'retrying').length, 1);
+          expect(state().items.keys, {'saved', 'running', 'manual'});
+          expect(state().activeTasks, isEmpty);
+          final prefs = await SharedPreferences.getInstance();
+          expect(prefs.getString(queueKey), isNull);
+        });
+
+        test('lets the running smart track finish before a single manual '
+            'track', () async {
+          useShortDeadlines();
+          final fetcher = _GatedFetcher()..cancelAware = true;
+          final (:container, :dl) = start(fetcher: fetcher);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          await _waitFor(() => state().isLoaded, label: 'loaded');
+          final gate = fetcher.gateNext('running');
+          await dl.downloadTracks([
+            tr('running'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => fetcher.started.contains('running'),
+            label: 'smart running',
+          );
+
+          await dl.setSmartDownloadsEnabled(false);
+          await dl.downloadTrack(tr('single'));
+          expect(
+            state().activeTasks['running']?.status,
+            DownloadTaskStatus.downloading,
+          );
+          gate.complete();
+          await _waitFor(() => state().isDownloaded('single'), label: 'single');
+          expect(state().isDownloaded('running'), isTrue);
+          expect(fetcher.started, ['running', 'single']);
+        });
+
+        test('does not retry the running smart track when it fails', () async {
+          useShortDeadlines(
+            retryDelays: const [
+              Duration(milliseconds: 30),
+              Duration(milliseconds: 30),
+              Duration(milliseconds: 30),
+            ],
+          );
+          final gate = Completer<void>();
+          final api = _FakeDownloadYtmClient()
+            ..resolveGate = gate
+            ..nullResolveIds.add('running');
+          final (:container, :dl) = start(fetcher: _GatedFetcher(), api: api);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          await _waitFor(() => state().isLoaded, label: 'loaded');
+          await dl.downloadTracks([
+            tr('running'),
+          ], priority: DownloadPriority.smart);
+          await dl.setSmartDownloadsEnabled(false);
+          gate.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          expect(
+            state().activeTasks['running']?.status,
+            DownloadTaskStatus.failed,
+          );
+          expect(api.resolveOrder, ['running']);
+        });
+
+        test('does not resume a smart track interrupted just before', () async {
+          useShortDeadlines();
+          // Not cancel aware: the interrupted run ends only when released.
+          final fetcher = _GatedFetcher();
+          final (:container, :dl) = start(fetcher: fetcher);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          await _waitFor(() => state().isLoaded, label: 'loaded');
+          final gate = fetcher.gateNext('interrupted');
+          await dl.downloadTracks([
+            tr('interrupted'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(
+            () => fetcher.started.contains('interrupted'),
+            label: 'smart running',
+          );
+          await dl.downloadTrack(tr('single'));
+          expect(
+            state().activeTasks['interrupted']?.status,
+            DownloadTaskStatus.queued,
+          );
+
+          await dl.setSmartDownloadsEnabled(false);
+          gate.complete();
+          await _waitFor(() => state().isDownloaded('single'), label: 'single');
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(fetcher.started, ['interrupted', 'single']);
+          expect(state().activeTasks, isEmpty);
+          expect(state().isDownloaded('interrupted'), isFalse);
+        });
+
+        test('restores no smart tracks after a restart, but keeps manual '
+            'ones', () async {
+          useShortDeadlines();
+          Map<String, Object?> entry(String id, int seq, [String? priority]) =>
+              {
+                'track': tr(id).toJson(),
+                'priority': ?priority,
+                if (priority != null) 'sequence': seq,
+              };
+          SharedPreferences.setMockInitialValues({
+            queueKey: jsonEncode([
+              entry('smart', 1, 'smart'),
+              {
+                ...entry('smart_retry', 2, 'smart'),
+                'retryAt': DateTime.utc(2026).toIso8601String(),
+                'retryCount': 1,
+              },
+              entry('manual', 3, 'manual'),
+              entry('single_owned', 4, 'smart'),
+              entry('collection_owned', 5, 'smart'),
+              entry('old_format', 6),
+            ]),
+            'downloads_standalone_track_ids_v1': ['single_owned'],
+            'download_collections_v1': jsonEncode([
+              DownloadedCollectionRecord.withTracks(
+                id: 'VLPL',
+                title: 'P',
+                isPlaylist: true,
+                tracks: [tr('collection_owned')],
+                downloadedAt: DateTime.utc(2026),
+              ).toJson(),
+            ]),
+          });
+          final fetcher = _GatedFetcher();
+          final (:container, dl: _) = start(fetcher: fetcher);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          await _waitFor(
+            () => state().isLoaded && state().activeTasks.isEmpty,
+            label: 'queue drained',
+          );
+          const kept = {
+            'manual',
+            'single_owned',
+            'collection_owned',
+            'old_format',
+          };
+          expect(state().items.keys.toSet(), kept);
+          expect(fetcher.started.toSet(), kept);
+          final prefs = await SharedPreferences.getInstance();
+          await _waitFor(
+            () => prefs.getString(queueKey) == null,
+            label: 'persisted queue cleared',
+          );
+        });
+
+        test('stays off when turned off before the saved state is '
+            'loaded', () async {
+          useShortDeadlines();
+          SharedPreferences.setMockInitialValues({
+            'smart_download_settings_v1': jsonEncode({
+              'enabled': true,
+              'maxTracks': 300,
+              'includeRecentlyPlayed': false,
+              'lastRefreshedAt': DateTime.now().toUtc().toIso8601String(),
+            }),
+            queueKey: jsonEncode([
+              {
+                'track': tr('smart').toJson(),
+                'priority': 'smart',
+                'sequence': 1,
+              },
+            ]),
+          });
+          final fetcher = _GatedFetcher();
+          final (:container, :dl) = start(fetcher: fetcher);
+          DownloadsState state() => container.read(downloadControllerProvider);
+          expect(state().isLoaded, isFalse);
+          await dl.setSmartDownloadsEnabled(false);
+          await _waitFor(() => state().isLoaded, label: 'loaded');
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+
+          expect(state().smartSettings.enabled, isFalse);
+          expect(state().smartSettings.maxTracks, 300);
+          expect(state().smartSettings.includeRecentlyPlayed, isFalse);
+          expect(state().activeTasks, isEmpty);
+          expect(fetcher.started, isEmpty);
+          final prefs = await SharedPreferences.getInstance();
+          final saved =
+              jsonDecode(prefs.getString('smart_download_settings_v1')!) as Map;
+          expect(saved['enabled'], isFalse);
+          expect(saved['maxTracks'], 300);
+        });
       });
     });
   });

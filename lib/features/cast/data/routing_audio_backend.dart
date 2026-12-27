@@ -55,6 +55,11 @@ class RoutingAudioBackend implements AudioBackend {
   late final Stream<int> positionMsStream = _merge((b) => b.positionMsStream);
 
   @override
+  late final Stream<int> bufferedPositionMsStream = _merge(
+    (b) => b.bufferedPositionMsStream,
+  );
+
+  @override
   late final Stream<void> completedStream = _merge((b) => b.completedStream);
 
   @override
@@ -126,6 +131,9 @@ class RoutingAudioBackend implements AudioBackend {
   int get currentPositionMs => _active.currentPositionMs;
 
   @override
+  int get currentBufferedPositionMs => _active.currentBufferedPositionMs;
+
+  @override
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,
@@ -134,6 +142,7 @@ class RoutingAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) => _active.setAudioSource(
     url: url,
     track: track,
@@ -142,6 +151,8 @@ class RoutingAudioBackend implements AudioBackend {
     fallbackUrl: fallbackUrl,
     isLive: isLive,
     keepExternalPlayback: keepExternalPlayback,
+    // Forwarded so the phone side can start eagerly; the TV side ignores it.
+    eagerPlay: eagerPlay,
   );
 
   @override

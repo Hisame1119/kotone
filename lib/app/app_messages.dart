@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_message.dart';
+import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/thermal_power_provider.dart';
 import '../l10n/app_l10n.dart';
@@ -87,12 +88,26 @@ class AppMessageInsets extends InheritedWidget {
       margin != oldWidget.margin;
 }
 
-/// Computes the floating SnackBar margin for main-tab routes (Home/Search/Library).
-EdgeInsets appMainTabMessageMargin({
-  required bool hasTrack,
+/// Height (without the safe area) covered by the bottom nav bar and the
+/// [miniPlayerCount] mini-players. A collapsed nav bar shares its row with the
+/// lower mini-player; the second one (station above song) always adds a row.
+double appBottomChromeHeight({
+  required int miniPlayerCount,
   required bool navCollapsed,
 }) {
-  final chromeHeight = (hasTrack && !navCollapsed) ? 168.0 : 88.0;
+  final base = (miniPlayerCount > 0 && !navCollapsed) ? 168.0 : 88.0;
+  return base + PlayerArtworkLayout.stackedMiniExtraHeight(miniPlayerCount);
+}
+
+/// Computes the floating SnackBar margin for main-tab routes (Home/Search/Library).
+EdgeInsets appMainTabMessageMargin({
+  required int miniPlayerCount,
+  required bool navCollapsed,
+}) {
+  final chromeHeight = appBottomChromeHeight(
+    miniPlayerCount: miniPlayerCount,
+    navCollapsed: navCollapsed,
+  );
   return EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8);
 }
 
@@ -100,10 +115,13 @@ EdgeInsets appMainTabMessageMargin({
 /// (Collection / Artist / Episode / Podcast / History) that show the
 /// collapsible bottom nav bar and, when a track is loaded, the mini-player.
 EdgeInsets appSubRouteMessageMargin({
-  required bool hasTrack,
+  required int miniPlayerCount,
   bool navCollapsed = true,
 }) {
-  final chromeHeight = (hasTrack && !navCollapsed) ? 168.0 : 88.0;
+  final chromeHeight = appBottomChromeHeight(
+    miniPlayerCount: miniPlayerCount,
+    navCollapsed: navCollapsed,
+  );
   return EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8);
 }
 

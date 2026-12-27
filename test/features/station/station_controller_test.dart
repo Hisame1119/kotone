@@ -227,6 +227,8 @@ void main() {
       expect(station().loadedVideoId, 'station_2');
       expect(station().status, StationPlaybackStatus.playing);
       expect(backend.lastIsLive, isTrue);
+      // Station/live loads never request eager play (#263).
+      expect(backend.lastEagerPlay, isFalse);
       expect(api.liveResolveCalls, ['station_2']);
       expect(api.songResolveCalls, isNot(contains('station_2')));
     });

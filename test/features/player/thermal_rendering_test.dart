@@ -31,6 +31,10 @@ void main() {
         ),
       );
       await tester.pump();
+      // シェーダー到着の一回限りフェード（約 0.6 秒）を終えてから定常を数える。
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
       // 2 秒ぶん（120 ステップ）で目標 60 フレーム以下（対策前は 120）。
       final frames = await _countFrames(tester, 120);
       expect(frames, lessThanOrEqualTo(65));
@@ -47,6 +51,9 @@ void main() {
         ),
       );
       await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
       final frames = await _countFrames(tester, 120);
       expect(frames, 0);
     });
@@ -61,6 +68,9 @@ void main() {
         ),
       );
       await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
       final frames = await _countFrames(tester, 120);
       expect(frames, 0);
     });
@@ -74,6 +84,9 @@ void main() {
       );
       await tester.pumpWidget(app(paused: true));
       await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
       expect(await _countFrames(tester, 30), 0);
       await tester.pumpWidget(app(paused: false));
       await tester.pump();
@@ -89,6 +102,9 @@ void main() {
         ),
       );
       await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
       expect(await _countFrames(tester, 30), greaterThan(5));
 
       // Timer はバックグラウンドでも発火するため、ライフサイクルで止める。

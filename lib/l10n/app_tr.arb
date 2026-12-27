@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "Aç",
   "librarySmartDownloadsBadgeHint": "Akıllı indirmelerde bu simge bulunur",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, one{{count} şarkıya kadar Offline Mix (~{sizeMb} MB, yalnızca ses) + kitaplığındaki tüm çalma listeleri ve albümler} other{{count} şarkıya kadar Offline Mix (~{sizeMb} MB, yalnızca ses) + kitaplığındaki tüm çalma listeleri ve albümler}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, one{{count} şarkıya kadar Offline Mix (~{size}, yalnızca ses) + kitaplığındaki tüm çalma listeleri ve albümler} other{{count} şarkıya kadar Offline Mix (~{size}, yalnızca ses) + kitaplığındaki tüm çalma listeleri ve albümler}}",
   "librarySmartDownloadsCardDescription": "Kitaplığınızdaki çalma listeleri ve albümler eksiksiz çevrimdışı kaydedilir, Offline Mix ise şarkı sınırına kadar kaydedilir. Bu çok fazla depolama alanı kullanabilir.",
   "downloadsDeleteSmartCollectionMessage": "“{title}” akıllı indirmesini silin (diğer koleksiyonlardaki veya tek tek kaydedilen şarkılar korunur). Bir sonraki otomatik yenilemede tekrar indirilmez.",
   "downloadsSmartDownloadedTooltip": "Akıllı indirildi",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "Uygulama simgesi değiştirilemedi",
   "settingsDownloadsCleared": "Tüm çevrimdışı indirmeler kaldırıldı",
   "settingsDownloadsClearFailed": "Çevrimdışı indirmeler kaldırılamadı: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, one{{count} şarkıya kadar Offline Mix (~{sizeMb} MB) · Kitaplık koleksiyonları ayrıca dahil · Güncellendi: {lastRefreshed}} other{{count} şarkıya kadar Offline Mix (~{sizeMb} MB) · Kitaplık koleksiyonları ayrıca dahil · Güncellendi: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, one{Akıllı indirmelerin kapladığı alan: {size} ({count} şarkı)} other{Akıllı indirmelerin kapladığı alan: {size} ({count} şarkı)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, one{{count} şarkıya kadar Offline Mix (~{size}) · Kitaplık koleksiyonları ayrıca dahil · Güncellendi: {lastRefreshed}} other{{count} şarkıya kadar Offline Mix (~{size}) · Kitaplık koleksiyonları ayrıca dahil · Güncellendi: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "Henüz güncellenmedi",
   "settingsSmartLastRefreshedJustNow": "Az önce",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, one{{minutes} dakika önce} other{{minutes} dakika önce}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "Yalnızca PC için Kotone ile eşleştirildiğinde ve Ayarlar > Bağlantılar bölümünden etkinleştirildiğinde: şarkı adı, sanatçı, albüm, kapak URL’si ve çalma ilerlemesi uçtan uca şifrelenerek Kotone aktarım sunucusu üzerinden PC için Kotone’ye gönderilir ve Discord’da gösterilir. Aktarım sunucusu şifreli veriyi yalnızca bellekte en fazla 90 saniye tutar ve içeriğini çözemez. Bu özellik varsayılan olarak kapalıdır ve kapalıyken ya da eşleştirilmemişken hiçbir veri gönderilmez. Discord hesabı bağlama işlemi yapılmaz.",
   "stationDescriptionTitle": "Açıklama",
   "stationDescriptionEmpty": "Bu yayın için açıklama yok",
-  "stationOpenLiveChat": "Canlı sohbeti aç"
+  "stationOpenLiveChat": "Canlı sohbeti aç",
+  "stationViewerCount": "{count, plural, one{{count} izleyici} other{{count} izleyici}}",
+  "stationChatJumpToLatest": "En yeni mesajlara git"
 }

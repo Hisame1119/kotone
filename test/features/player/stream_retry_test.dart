@@ -38,14 +38,18 @@ const _b = YtmTrack(
   durationSeconds: 200,
 );
 
-YtmStreamInfo _stream(String id, int n) => YtmStreamInfo(
-  videoId: id,
-  url: 'https://r1.googlevideo.com/videoplayback?id=$id&n=$n',
-  mimeType: 'audio/mp4',
-  bitrate: 128000,
-  durationSeconds: 180,
-  expiresAt: DateTime.now().add(const Duration(hours: 6)),
-);
+YtmStreamInfo _stream(String id, int n, {bool withFallback = false}) =>
+    YtmStreamInfo(
+      videoId: id,
+      url: 'https://r1.googlevideo.com/videoplayback?id=$id&n=$n',
+      fallbackUrl: withFallback
+          ? 'https://r2.googlevideo.com/videoplayback?id=$id&n=$n'
+          : null,
+      mimeType: 'audio/mp4',
+      bitrate: 128000,
+      durationSeconds: 180,
+      expiresAt: DateTime.now().add(const Duration(hours: 6)),
+    );
 
 typedef _Call = ({String id, Duration at, bool premium});
 
@@ -60,6 +64,8 @@ class _Api implements YtmApiClient {
 
   /// Holds the answer back, ignoring cancellation.
   Completer<void>? gate;
+
+  bool withFallback = false;
 
   int count(String id) => calls.where((c) => c.id == id).length;
 
@@ -81,7 +87,7 @@ class _Api implements YtmApiClient {
     final failed = fails(videoId, n);
     final pendingError = error;
     await gate?.future;
-    if (!failed) return _stream(videoId, n);
+    if (!failed) return _stream(videoId, n, withFallback: withFallback);
     if (pendingError != null) throw pendingError;
     return null;
   }
@@ -184,6 +190,10 @@ class _VideoApi extends _Api implements YtmPairingApi, YtmVideoStreamApi {
 class _Engine extends MockAudioBackend {
   int loads = 0;
   int failLoads = 0;
+
+  /// Loads that report an error and then recover through the fallback
+  /// source inside the same setAudioSource call (#263).
+  int recoverLoads = 0;
   final List<int> seeks = [];
 
   /// Length reported for the n-th load (0 = not reported).
@@ -209,12 +219,28 @@ class _Engine extends MockAudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {
     loads++;
     rawMs = rawFor(loads);
     if (failLoads > 0) {
       failLoads--;
       simulateError(const AppMessage.server('load failed'));
+      return;
+    }
+    if (recoverLoads > 0) {
+      recoverLoads--;
+      simulateError(const AppMessage.server('primary failed'));
+      await super.setAudioSource(
+        url: fallbackUrl ?? url,
+        track: track,
+        headers: headers,
+        initialPositionMs: initialPositionMs,
+        fallbackUrl: fallbackUrl,
+        isLive: isLive,
+        keepExternalPlayback: keepExternalPlayback,
+        eagerPlay: eagerPlay,
+      );
       return;
     }
     await super.setAudioSource(
@@ -224,6 +250,8 @@ class _Engine extends MockAudioBackend {
       initialPositionMs: initialPositionMs,
       fallbackUrl: fallbackUrl,
       isLive: isLive,
+      keepExternalPlayback: keepExternalPlayback,
+      eagerPlay: eagerPlay,
     );
   }
 
@@ -502,6 +530,39 @@ void main() {
       // The signed-in stream itself may be the problem.
       expect([for (final c in t.api.calls) c.premium], [true, false, false]);
     });
+
+    _retryTest(
+      'an error during fallback load that recovers does not re-acquire (#263)',
+      (t) async {
+        t.api.withFallback = true;
+        t.engine.recoverLoads = 1;
+        await t.play();
+        await t.wait(s);
+        expect(t.engine.loads, 1);
+        expect(t.api.count('a'), 1);
+        expect(t.state.isPlaying, isTrue);
+        expect(t.sawError, isFalse);
+        expect(t.engine.lastEagerPlay, isTrue);
+      },
+    );
+
+    _retryTest(
+      'a track completing during its load advances to the next (#263)',
+      (t) async {
+        final gate = Completer<void>();
+        t.engine.loadGate = gate;
+        await t.play();
+        expect(t.state.isLoadingStream, isTrue);
+        expect(t.engine.lastEagerPlay, isTrue);
+        // The eagerly started short track finishes before the load settles.
+        t.engine.simulateStateOnly(PlayerPlaybackStatus.completed);
+        t.engine.simulateCompleted();
+        gate.complete();
+        await t.wait();
+        expect(t.state.currentTrack?.videoId, 'b');
+        expect(t.state.isPlaying, isTrue);
+      },
+    );
 
     _retryTest('normal playback takes one attempt', (t) async {
       await t.play();

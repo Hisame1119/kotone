@@ -165,11 +165,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final recentTracks = ref.watch(
       playerControllerProvider.select((s) => s.recentTracks),
     );
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: true,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
 

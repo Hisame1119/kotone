@@ -6,9 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../l10n/app_l10n.dart';
-import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_live_chat_models.dart';
 import '../controllers/station_live_chat_controller.dart';
+import 'station_chat_rows.dart';
+import 'station_live_palette.dart';
 
 /// Read-only live chat comments sheet for the station live screen.
 ///
@@ -37,34 +38,49 @@ class StationCommentsSheet extends ConsumerStatefulWidget {
 
 class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
   final ScrollController _scrollController = ScrollController();
-  bool _followBottom = true;
-  int _lastMessageCount = 0;
+  String? _videoId;
+  String? _lastMessageId;
 
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
+  /// Snapshot shown while the reader is scrolled away from the newest message,
+  /// so incoming messages and the retention cap never move what they read.
+  List<StationLiveChatMessage>? _pausedMessages;
+  bool _autoScrolling = false;
 
   @override
   void dispose() {
-    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    _followBottom = (pos.maxScrollExtent - pos.pixels) <= 48.0;
+  bool _handleScroll(ScrollNotification notification) {
+    if (_autoScrolling || notification is! ScrollUpdateNotification) {
+      return false;
+    }
+    final atBottom = notification.metrics.extentAfter <= 48.0;
+    if (atBottom && _pausedMessages != null) {
+      _resumeFollowing();
+    } else if (!atBottom && _pausedMessages == null) {
+      final messages = ref.read(stationLiveChatControllerProvider).messages;
+      setState(() => _pausedMessages = messages);
+    }
+    return false;
   }
 
-  void _scrollToBottomIfFollowing() {
-    if (!_followBottom || !_scrollController.hasClients) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients || !_followBottom) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-    });
+  void _resumeFollowing() {
+    setState(() => _pausedMessages = null);
+    _followNewest();
+  }
+
+  void _followNewest() {
+    _jumpToBottomAfterLayout(
+      _scrollController,
+      isActive: () => mounted && _pausedMessages == null,
+      onJump: (jump) {
+        _autoScrolling = true;
+        jump();
+        _autoScrolling = false;
+      },
+    );
   }
 
   @override
@@ -72,105 +88,107 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
     final chatState = ref.watch(stationLiveChatControllerProvider);
     final l10n = context.l10n;
     final surface = context.kotoneTheme;
+    final viewers = chatState.streamDetails?.viewerCountAt(
+      ref.watch(stationClockProvider)(),
+    );
 
-    if (chatState.messages.length != _lastMessageCount) {
-      _lastMessageCount = chatState.messages.length;
-      if (_lastMessageCount > 0) {
-        _scrollToBottomIfFollowing();
-      }
+    if (chatState.videoId != _videoId || chatState.messages.isEmpty) {
+      _videoId = chatState.videoId;
+      _pausedMessages = null;
+    }
+    final newestId = chatState.latestMessage?.id;
+    if (newestId != _lastMessageId) {
+      _lastMessageId = newestId;
+      if (newestId != null && _pausedMessages == null) _followNewest();
     }
 
     return DecoratedBox(
       key: const Key('station_comments_sheet'),
-      decoration: BoxDecoration(
-        color: const Color(0xEB10111A),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-        ),
+      decoration: const BoxDecoration(
+        color: StationLivePalette.surface,
+        borderRadius: StationLivePalette.panelRadius,
       ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        child: Column(
-          children: [
-            GestureDetector(
-              key: const Key('station_comments_drag_header'),
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragStart: widget.onHeaderDragStart,
-              onVerticalDragUpdate: widget.onHeaderDragUpdate,
-              onVerticalDragEnd: widget.onHeaderDragEnd,
-              onVerticalDragCancel: widget.onHeaderDragCancel,
+      child: Column(
+        children: [
+          GestureDetector(
+            key: const Key('station_comments_drag_header'),
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: widget.onHeaderDragStart,
+            onVerticalDragUpdate: widget.onHeaderDragUpdate,
+            onVerticalDragEnd: widget.onHeaderDragEnd,
+            onVerticalDragCancel: widget.onHeaderDragCancel,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 6, 6),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const SizedBox(height: 8),
                   Container(
-                    width: 36,
+                    width: 40,
                     height: 4,
+                    margin: const EdgeInsetsDirectional.only(end: 10),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.28),
+                      color: Colors.white.withValues(alpha: 0.24),
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 4, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            l10n.stationLiveChat,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              l10n.stationLiveChat,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                height: 1.25,
+                                fontWeight: FontWeight.w700,
+                                color: StationLivePalette.primaryText,
+                              ),
                             ),
-                          ),
-                        ),
-                        Semantics(
-                          container: true,
-                          button: true,
-                          label: l10n.commonClose,
-                          excludeSemantics: true,
-                          child: SizedBox(
-                            width: kMinTapTarget,
-                            height: kMinTapTarget,
-                            child: IconButton(
-                              key: const Key('station_comments_close_btn'),
-                              tooltip: l10n.commonClose,
-                              constraints: kMinTapTargetConstraints,
-                              padding: EdgeInsets.zero,
-                              style: IconButton.styleFrom(
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                minimumSize: const Size(
-                                  kMinTapTarget,
-                                  kMinTapTarget,
+                            if (viewers != null)
+                              Text(
+                                l10n.stationViewerCount(viewers),
+                                key: const Key('station_chat_viewer_count'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.3,
+                                  color: StationLivePalette.secondaryText,
                                 ),
                               ),
-                              onPressed: widget.onClose,
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                size: 22,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-                  Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                      IconButton(
+                        key: const Key('station_comments_close_btn'),
+                        tooltip: l10n.commonClose,
+                        constraints: kMinTapTargetConstraints,
+                        padding: EdgeInsets.zero,
+                        onPressed: widget.onClose,
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 24,
+                          color: StationLivePalette.primaryText,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            Expanded(child: _buildBody(context, chatState, surface)),
-          ],
-        ),
+          ),
+          const Divider(
+            height: 1,
+            thickness: 1,
+            color: StationLivePalette.divider,
+          ),
+          Expanded(child: _buildBody(context, chatState, surface)),
+        ],
       ),
     );
   }
@@ -298,207 +316,75 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
       );
     }
 
-    return ListView.builder(
-      key: const Key('station_comments_list'),
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(14, 10, 14, bottomPad),
-      itemCount: chatState.messages.length,
-      itemBuilder: (context, index) =>
-          _LiveChatMessageRow(message: chatState.messages[index]),
-    );
-  }
-}
-
-/// One sheet row, mirroring YouTube live chat: normal messages are compact
-/// single-flow inline rows; paid/membership items are colored cards.
-class _LiveChatMessageRow extends StatelessWidget {
-  const _LiveChatMessageRow({required this.message});
-
-  final StationLiveChatMessage message;
-
-  static TextStyle _style(double size, Color color, [FontWeight? weight]) =>
-      TextStyle(fontSize: size, height: 1.35, fontWeight: weight, color: color);
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: message.isHighlighted ? _card() : _inline(),
-  );
-
-  Widget _inline() {
-    final badges = message.badges;
-    final authorColor = badges.contains(StationLiveChatAuthorBadge.owner)
-        ? const Color(0xFFFFD54F)
-        : badges.contains(StationLiveChatAuthorBadge.moderator)
-        ? const Color(0xFF64B5F6)
-        : Colors.white.withValues(alpha: 0.72);
-    final badge = _badgeIcon(badges);
-    return _avatarRow(
-      Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(
-              text: message.authorName,
-              style: _style(12.5, authorColor, FontWeight.w500),
-            ),
-            if (badge != null)
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 3),
-                  child: badge,
-                ),
-              ),
-            TextSpan(
-              text: '  ${message.text}',
-              style: _style(13.5, Colors.white),
-            ),
-          ],
+    final messages = _pausedMessages ?? chatState.messages;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollNotification>(
+          onNotification: _handleScroll,
+          child: ListView.builder(
+            key: const Key('station_comments_list'),
+            controller: _scrollController,
+            padding: EdgeInsets.only(top: 8, bottom: bottomPad),
+            itemCount: messages.length,
+            itemBuilder: (context, index) =>
+                StationLiveChatRow(message: messages[index]),
+          ),
         ),
-      ),
-    );
-  }
-
-  Widget _avatarRow(Widget child) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _chatAvatar(message),
-      const SizedBox(width: 8),
-      Expanded(child: child),
-    ],
-  );
-
-  // Fallback color pairs (teal paid / green membership, header darker).
-  static const _paidHeader = (Color(0xFF00BFA5), Color(0xFF000000));
-  static const _paidBody = (Color(0xFFA7FFEB), Color(0xFF000000));
-  static const _memberHeader = (Color(0xFF0F9D58), Color(0xFFFFFFFF));
-  static const _memberBody = (Color(0xFFB9F6CA), Color(0xFF000000));
-
-  /// Adopts a color pair only when both halves are present.
-  (Color, Color) _band(int? bg, int? fg, (Color, Color) fallback) =>
-      bg == null || fg == null ? fallback : (Color(bg), Color(fg));
-
-  Widget _card() {
-    final isPaid = message.kind == StationLiveChatMessageKind.paid;
-    final (headerBg, headerText) = _band(
-      message.headerBackgroundColorValue,
-      message.headerTextColorValue,
-      isPaid ? _paidHeader : _memberHeader,
-    );
-    final (bodyBg, bodyText) = _band(
-      message.bodyBackgroundColorValue,
-      message.bodyTextColorValue,
-      isPaid ? _paidBody : _memberBody,
-    );
-    final headerLine = isPaid
-        ? message.purchaseAmountText
-        : message.headerSubtext;
-    final showBody =
-        message.text.isNotEmpty && message.text != message.headerSubtext;
-    const bandPadding = EdgeInsets.symmetric(horizontal: 10, vertical: 8);
-    return ClipRRect(
-      key: Key(
-        isPaid
-            ? 'station_live_chat_paid_card'
-            : 'station_live_chat_member_card',
-      ),
-      borderRadius: BorderRadius.circular(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ColoredBox(
-            color: headerBg,
-            child: Padding(
-              padding: bandPadding,
-              child: _avatarRow(
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: message.authorName,
-                        style: _style(
-                          12.5,
-                          headerText.withValues(alpha: 0.85),
-                          FontWeight.w500,
-                        ),
-                      ),
-                      if (headerLine != null && headerLine.isNotEmpty)
-                        TextSpan(
-                          text: '\n$headerLine',
-                          style: _style(14, headerText, FontWeight.w700),
-                        ),
-                    ],
-                  ),
+        if (_pausedMessages != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottomPad,
+            child: Center(
+              child: IconButton(
+                key: const Key('station_chat_jump_latest_btn'),
+                tooltip: l10n.stationChatJumpToLatest,
+                constraints: kMinTapTargetConstraints,
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  backgroundColor: StationLivePalette.primaryText,
+                  elevation: 3,
+                  shadowColor: Colors.black,
+                ),
+                onPressed: _resumeFollowing,
+                icon: const Icon(
+                  Icons.arrow_downward_rounded,
+                  size: 22,
+                  color: StationLivePalette.surface,
                 ),
               ),
             ),
           ),
-          if (showBody)
-            ColoredBox(
-              color: bodyBg,
-              child: Padding(
-                padding: bandPadding,
-                child: Text(message.text, style: _style(13.5, bodyText)),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
 
-Widget _chatAvatar(StationLiveChatMessage message) {
-  final provider = resolveArtworkImageProvider(
-    message.authorPhotoUrl,
-    targetSize: 64,
-  );
-  final initial = message.authorName.isEmpty
-      ? '?'
-      : message.authorName.characters.first.toUpperCase();
-  return ClipOval(
-    child: SizedBox(
-      width: 24,
-      height: 24,
-      child: provider != null
-          ? Image(
-              image: provider,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => _InitialAvatar(initial: initial),
-            )
-          : _InitialAvatar(initial: initial),
-    ),
-  );
-}
-
-/// Inline role badge icon (owner/moderator first), or null if none.
-Widget? _badgeIcon(List<StationLiveChatAuthorBadge> badges) {
-  for (final badge in StationLiveChatAuthorBadge.values) {
-    if (!badges.contains(badge)) continue;
-    return switch (badge) {
-      StationLiveChatAuthorBadge.owner => const Icon(
-        Icons.star_rounded,
-        size: 13,
-        color: Color(0xFFFFD54F),
-      ),
-      StationLiveChatAuthorBadge.moderator => const Icon(
-        Icons.shield_rounded,
-        size: 13,
-        color: Color(0xFF64B5F6),
-      ),
-      StationLiveChatAuthorBadge.verified => Icon(
-        Icons.verified_rounded,
-        size: 13,
-        color: Colors.white.withValues(alpha: 0.72),
-      ),
-      StationLiveChatAuthorBadge.member => const Icon(
-        Icons.card_membership_rounded,
-        size: 13,
-        color: Color(0xFF69F0AE),
-      ),
-    };
-  }
-  return null;
+/// Jumps [controller] to its end once the pending layout is done. Lists build
+/// lazily and only estimate their extent, so a jump that reveals a longer list
+/// is repeated a few times.
+void _jumpToBottomAfterLayout(
+  ScrollController controller, {
+  required bool Function() isActive,
+  void Function(VoidCallback jump)? onJump,
+  int attempts = 4,
+}) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!isActive() || !controller.hasClients) return;
+    final position = controller.position;
+    if (position.extentAfter <= 0.5) return;
+    void jump() => position.jumpTo(position.maxScrollExtent);
+    onJump == null ? jump() : onJump(jump);
+    if (attempts > 1) {
+      _jumpToBottomAfterLayout(
+        controller,
+        isActive: isActive,
+        onJump: onJump,
+        attempts: attempts - 1,
+      );
+    }
+  });
 }
 
 /// Compact top-faded live chat overlay shown over the lower portion of the
@@ -521,7 +407,7 @@ class StationLiveChatOverlay extends StatefulWidget {
 
 class _StationLiveChatOverlayState extends State<StationLiveChatOverlay> {
   final ScrollController _scrollController = ScrollController();
-  int _lastMessageCount = 0;
+  String? _lastMessageId;
 
   @override
   void dispose() {
@@ -529,21 +415,13 @@ class _StationLiveChatOverlayState extends State<StationLiveChatOverlay> {
     super.dispose();
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    if (widget.messages.length != _lastMessageCount) {
-      _lastMessageCount = widget.messages.length;
-      if (_lastMessageCount > 0) {
-        _scrollToBottom();
-      }
+    final newestId = widget.messages.isEmpty ? null : widget.messages.last.id;
+    if (newestId != _lastMessageId) {
+      _lastMessageId = newestId;
+      _jumpToBottomAfterLayout(_scrollController, isActive: () => mounted);
     }
 
     return Semantics(
@@ -565,7 +443,7 @@ class _StationLiveChatOverlayState extends State<StationLiveChatOverlay> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [Colors.transparent, Colors.white, Colors.white],
-              stops: [0.0, 0.28, 1.0],
+              stops: [0.0, 0.42, 1.0],
             ).createShader(bounds),
             blendMode: BlendMode.dstIn,
             child: ListView.builder(
@@ -575,153 +453,8 @@ class _StationLiveChatOverlayState extends State<StationLiveChatOverlay> {
               padding: const EdgeInsets.only(top: 18, bottom: 2),
               itemCount: widget.messages.length,
               itemBuilder: (context, index) =>
-                  _LiveChatOverlayRow(message: widget.messages[index]),
+                  StationLiveChatOverlayRow(message: widget.messages[index]),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LiveChatOverlayRow extends StatelessWidget {
-  const _LiveChatOverlayRow({required this.message});
-
-  final StationLiveChatMessage message;
-
-  static const List<Shadow> _textShadows = [
-    Shadow(color: Color(0xB8000000), blurRadius: 4, offset: Offset(0, 1)),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final isOwner = message.badges.contains(StationLiveChatAuthorBadge.owner);
-    final isMod = message.badges.contains(StationLiveChatAuthorBadge.moderator);
-    final isVerified = message.badges.contains(
-      StationLiveChatAuthorBadge.verified,
-    );
-    final authorColor = isOwner
-        ? const Color(0xFFFFD54F)
-        : isMod
-        ? const Color(0xFF64B5F6)
-        : Colors.white.withValues(alpha: 0.78);
-    final avatarProvider = resolveArtworkImageProvider(
-      message.authorPhotoUrl,
-      targetSize: 56,
-    );
-    final initial = message.authorName.isEmpty
-        ? '?'
-        : message.authorName.characters.first.toUpperCase();
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipOval(
-            child: SizedBox(
-              width: 24,
-              height: 24,
-              child: avatarProvider != null
-                  ? Image(
-                      image: avatarProvider,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          _InitialAvatar(initial: initial),
-                    )
-                  : _InitialAvatar(initial: initial),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: message.authorName,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.32,
-                      fontWeight: FontWeight.w700,
-                      color: authorColor,
-                      shadows: _textShadows,
-                    ),
-                  ),
-                  if (isOwner)
-                    const WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.star_rounded,
-                          size: 13,
-                          color: Color(0xFFFFD54F),
-                        ),
-                      ),
-                    )
-                  else if (isMod)
-                    const WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.shield_rounded,
-                          size: 13,
-                          color: Color(0xFF64B5F6),
-                        ),
-                      ),
-                    )
-                  else if (isVerified)
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 3),
-                        child: Icon(
-                          Icons.verified_rounded,
-                          size: 13,
-                          color: Colors.white.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ),
-                  TextSpan(
-                    text:
-                        '  ${message.text.isNotEmpty ? message.text : (message.purchaseAmountText ?? message.headerSubtext ?? '')}',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      height: 1.32,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white,
-                      shadows: _textShadows,
-                    ),
-                  ),
-                ],
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InitialAvatar extends StatelessWidget {
-  const _InitialAvatar({required this.initial});
-
-  final String initial;
-
-  @override
-  Widget build(BuildContext context) {
-    return ColoredBox(
-      color: Colors.white.withValues(alpha: 0.16),
-      child: Center(
-        child: Text(
-          initial,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
           ),
         ),
       ),

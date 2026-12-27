@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "التشغيل",
   "librarySmartDownloadsBadgeHint": "تحمل التنزيلات الذكية هذه الأيقونة",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, zero{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} one{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} two{Offline Mix حتى أغنيتين (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} few{Offline Mix حتى {count} أغانٍ (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} many{Offline Mix حتى {count} أغنيةً (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} other{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, zero{Offline Mix حتى {count} أغنية (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} one{Offline Mix حتى {count} أغنية (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} two{Offline Mix حتى أغنيتين (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} few{Offline Mix حتى {count} أغانٍ (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} many{Offline Mix حتى {count} أغنيةً (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها} other{Offline Mix حتى {count} أغنية (نحو {size}، الصوت فقط) + جميع قوائم تشغيل المكتبة وألبوماتها}}",
   "librarySmartDownloadsCardDescription": "تُحفظ قوائم التشغيل والألبومات في مكتبتك دون اتصال بالكامل، وOffline Mix حتى حد الأغاني. قد يستهلك ذلك مساحة تخزين كبيرة.",
   "downloadsDeleteSmartCollectionMessage": "سيتم حذف التنزيل الذكي لـ «⁨{title}⁩» (ستبقى الأغاني في المجموعات الأخرى أو المحفوظة منفردة كما هي). ولن يُنزَّل مرة أخرى عند التحديث التلقائي التالي.",
   "downloadsSmartDownloadedTooltip": "تم التنزيل الذكي",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "فشل تغيير أيقونة التطبيق",
   "settingsDownloadsCleared": "تم حذف جميع التنزيلات دون اتصال",
   "settingsDownloadsClearFailed": "فشل حذف التنزيلات دون اتصال: ⁨{error}⁩",
-  "settingsSmartDownloadsSummary": "{count, plural, zero{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} one{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} two{Offline Mix حتى أغنيتين (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} few{Offline Mix حتى {count} أغانٍ (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} many{Offline Mix حتى {count} أغنيةً (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} other{Offline Mix حتى {count} أغنية (نحو {sizeMb} MB) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, zero{المساحة المستخدمة للتنزيل الذكي: {size} ({count} أغنية)} one{المساحة المستخدمة للتنزيل الذكي: {size} ({count} أغنية)} two{المساحة المستخدمة للتنزيل الذكي: {size} (أغنيتان)} few{المساحة المستخدمة للتنزيل الذكي: {size} ({count} أغانٍ)} many{المساحة المستخدمة للتنزيل الذكي: {size} ({count} أغنيةً)} other{المساحة المستخدمة للتنزيل الذكي: {size} ({count} أغنية)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, zero{Offline Mix حتى {count} أغنية (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} one{Offline Mix حتى {count} أغنية (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} two{Offline Mix حتى أغنيتين (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} few{Offline Mix حتى {count} أغانٍ (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} many{Offline Mix حتى {count} أغنيةً (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}} other{Offline Mix حتى {count} أغنية (نحو {size}) · مجموعات المكتبة إضافية · آخر تحديث: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "لم يُحدَّث بعد",
   "settingsSmartLastRefreshedJustNow": "الآن",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, zero{قبل {minutes} دقيقة} one{قبل {minutes} دقيقة} two{قبل دقيقتين} few{قبل {minutes} دقائق} many{قبل {minutes} دقيقةً} other{قبل {minutes} دقيقة}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "فقط عند الاقتران مع Kotone على PC والتفعيل من الإعدادات > الارتباطات: يُشفَّر عنوان الأغنية والفنان والألبوم ورابط الغلاف وتقدّم التشغيل تشفيرًا تامًا بين الطرفين ويُرسل عبر خادم ترحيل Kotone إلى Kotone على PC لعرضه على Discord. يحتفظ خادم الترحيل بالنص المشفّر في الذاكرة لمدة تصل إلى 90 ثانية فقط ولا يمكنه فك تشفير بيانات التشغيل. هذه الميزة متوقفة افتراضيًا ولا يُرسل أي شيء عند إيقافها أو عدم الاقتران، ولا يتم ربط حساب Discord.",
   "stationDescriptionTitle": "الوصف",
   "stationDescriptionEmpty": "لا يتوفر وصف لهذا البث",
-  "stationOpenLiveChat": "فتح المحادثة المباشرة"
+  "stationOpenLiveChat": "فتح المحادثة المباشرة",
+  "stationViewerCount": "{count, plural, zero{{count} مشاهد} one{{count} مشاهد} two{مشاهدان} few{{count} مشاهدين} many{{count} مشاهدًا} other{{count} مشاهد}}",
+  "stationChatJumpToLatest": "الانتقال إلى أحدث الرسائل"
 }

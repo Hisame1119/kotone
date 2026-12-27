@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "Aktifkan",
   "librarySmartDownloadsBadgeHint": "Unduhan pintar memiliki ikon ini",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix hingga {count} lagu (~{sizeMb} MB, hanya audio) + semua playlist dan album perpustakaan}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix hingga {count} lagu (~{size}, hanya audio) + semua playlist dan album perpustakaan}}",
   "librarySmartDownloadsCardDescription": "Playlist dan album di perpustakaan Anda disimpan offline seluruhnya, dan Offline Mix hingga batas lagu. Hal ini dapat memakai banyak ruang penyimpanan.",
   "downloadsDeleteSmartCollectionMessage": "Hapus unduhan pintar \"{title}\" (lagu di koleksi lain atau yang disimpan secara terpisah tetap disimpan). Koleksi tersebut tidak akan diunduh lagi pada penyegaran otomatis berikutnya.",
   "downloadsSmartDownloadedTooltip": "Diunduh lewat unduhan pintar",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "Gagal mengganti ikon aplikasi",
   "settingsDownloadsCleared": "Semua unduhan offline telah dihapus",
   "settingsDownloadsClearFailed": "Gagal menghapus unduhan offline: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix hingga {count} lagu (~{sizeMb} MB) · Koleksi perpustakaan dihitung terpisah · Diperbarui: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, other{Penyimpanan unduhan pintar: {size} ({count} lagu)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix hingga {count} lagu (~{size}) · Koleksi perpustakaan dihitung terpisah · Diperbarui: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "Belum pernah",
   "settingsSmartLastRefreshedJustNow": "Baru saja",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, other{{minutes} menit lalu}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "Hanya saat tersanding dengan Kotone PC dan diaktifkan di Pengaturan > Koneksi: judul lagu, artis, album, URL sampul, dan progres pemutaran dienkripsi ujung-ke-ujung lalu dikirim melalui server relai Kotone ke Kotone PC untuk ditampilkan di Discord. Relai hanya menyimpan teks terenkripsi di memori hingga 90 detik dan tidak dapat mendekripsi data Anda. Fitur ini nonaktif secara default dan tidak mengirim apa pun saat nonaktif atau belum tersanding. Tidak ada penautan akun Discord yang dilakukan.",
   "stationDescriptionTitle": "Deskripsi",
   "stationDescriptionEmpty": "Tidak ada deskripsi untuk siaran ini",
-  "stationOpenLiveChat": "Buka obrolan langsung"
+  "stationOpenLiveChat": "Buka obrolan langsung",
+  "stationViewerCount": "{count, plural, other{{count} menonton}}",
+  "stationChatJumpToLatest": "Ke pesan terbaru"
 }

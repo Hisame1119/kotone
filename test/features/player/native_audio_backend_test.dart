@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -259,14 +261,706 @@ void main() {
   });
 
   test('only progressive HTTP on iOS reports loaded fragments', () {
-    bool reports(String url, [TargetPlatform platform = TargetPlatform.iOS]) =>
-        reportsLoadedFragments(url, platform: platform);
+    bool reports(
+      String url, {
+      TargetPlatform platform = TargetPlatform.iOS,
+      bool iosHttpPreciseTiming = true,
+    }) => reportsLoadedFragments(
+      url,
+      platform: platform,
+      iosHttpPreciseTiming: iosHttpPreciseTiming,
+    );
     expect(reports('https://example.com/videoplayback?id=x'), isTrue);
+    expect(
+      reports(
+        'https://example.com/videoplayback?id=x',
+        iosHttpPreciseTiming: false,
+      ),
+      isFalse,
+    );
     expect(reports('https://example.com/index.m3u8'), isFalse);
     expect(reports('file:///tmp/a.m4a'), isFalse);
     expect(
-      reports('https://example.com/videoplayback', TargetPlatform.android),
+      reports(
+        'https://example.com/videoplayback',
+        platform: TargetPlatform.android,
+      ),
       isFalse,
     );
+  });
+
+  group('iOS HTTP precise timing A/B switch and native load config (#229)', () {
+    bool? preciseOf(UriAudioSource source) => (source as ProgressiveAudioSource)
+        .options
+        ?.darwinAssetOptions
+        ?.preferPreciseDurationAndTiming;
+
+    test('iosHttpPreciseTimingEnabled defaults to true to protect #221', () {
+      expect(iosHttpPreciseTimingEnabled, isTrue);
+      expect(
+        preciseOf(
+          buildNativeAudioSource(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+          ),
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'disabling iosHttpPreciseTiming affects only iOS progressive HTTP',
+      () {
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isFalse,
+        );
+        expect(
+          describeNativeAudioSourceForLog(
+            'https://example.com/videoplayback?itag=141',
+            platform: TargetPlatform.iOS,
+            iosHttpPreciseTiming: false,
+          ),
+          'kind=http precise=false',
+        );
+        // Local files and Android remain unaffected.
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'file:///tmp/demo.m4a',
+              platform: TargetPlatform.iOS,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          preciseOf(
+            buildNativeAudioSource(
+              'https://example.com/videoplayback?itag=141',
+              platform: TargetPlatform.android,
+              iosHttpPreciseTiming: false,
+            ),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('buildNativeAudioLoadConfiguration configures Android and Darwin', () {
+      final config = buildNativeAudioLoadConfiguration();
+      final android = config.androidLoadControl!;
+      expect(android.minBufferDuration, const Duration(minutes: 10));
+      expect(android.maxBufferDuration, const Duration(minutes: 10));
+      expect(
+        android.bufferForPlaybackDuration,
+        const Duration(milliseconds: 500),
+      );
+      expect(
+        android.bufferForPlaybackAfterRebufferDuration,
+        const Duration(milliseconds: 1500),
+      );
+      expect(android.prioritizeTimeOverSizeThresholds, isTrue);
+
+      final darwin = config.darwinLoadControl!;
+      // Off (#263): waiting to minimize stalling held the first audio
+      // until the forward buffer was judged full enough.
+      expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
+      // Small on Darwin (#263, build 531): a 10-minute preferred
+      // forward buffer made AVPlayer fetch the whole track and the
+      // first audio waited for the buffered bar to fill. just_audio
+      // has no runtime setter to stage it small-then-large, so the
+      // start wins over the full-track bar on iOS.
+      expect(
+        darwin.preferredForwardBufferDuration,
+        const Duration(seconds: 10),
+      );
+    });
+  });
+
+  group('loadWithEagerPlay (#263)', () {
+    test('issues play at source issuance, before the load completes', () async {
+      final events = <String>[];
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<String>(
+        eagerPlay: true,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => events.add('play'),
+        onSourceIssued: () => events.add('issued'),
+        load: (onSourceIssued) async {
+          events.add('load-start');
+          onSourceIssued();
+          await gate.future;
+          events.add('load-done');
+          return 'url';
+        },
+      );
+      // Play was issued while the load future is still pending.
+      expect(events, ['load-start', 'issued', 'play']);
+      gate.complete();
+      expect(await load, 'url');
+      expect(events, ['load-start', 'issued', 'play', 'load-done']);
+    });
+
+    test('a pause before issuance wins and no play is issued', () async {
+      var intent = 0;
+      final snapshot = intent;
+      var plays = 0;
+      final gate = Completer<void>();
+      final load = loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () => plays++,
+        load: (onSourceIssued) async {
+          // Pause lands while the source is still being prepared.
+          intent++;
+          onSourceIssued();
+          await gate.future;
+        },
+      );
+      expect(plays, 0);
+      gate.complete();
+      await load;
+      expect(plays, 0);
+    });
+
+    test('fallback issuance re-checks intent and re-issues play', () async {
+      var intent = 0;
+      var snapshot = intent;
+      final plays = <int>[];
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          // Issuing play bumps the intent; the snapshot follows it so a
+          // fallback issuance is not blocked by its own first play.
+          snapshot = ++intent;
+        },
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async {
+          onSourceIssued(); // primary source
+          onSourceIssued(); // fallback source after primary failed
+        },
+      );
+      expect(armed, 2);
+      expect(plays, [0, 1]);
+
+      // A pause between the primary failure and the fallback issuance
+      // blocks the fallback play too.
+      plays.clear();
+      await loadWithEagerPlay<void>(
+        eagerPlay: true,
+        canEagerPlay: () => intent == snapshot,
+        issueEagerPlay: () {
+          plays.add(intent);
+          snapshot = ++intent;
+        },
+        load: (onSourceIssued) async {
+          onSourceIssued();
+          intent++; // user pause during fallback load
+          onSourceIssued();
+        },
+      );
+      expect(plays, [2]);
+    });
+
+    test('stale completion during load is held back until eager play', () {
+      // Previous source finishing before the new source is issued.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: false,
+          leftPreviousCompleted: true,
+        ),
+        isTrue,
+      );
+      // Auto-advance: eager play issued but the player has not left
+      // the previous track's completed state yet, so a completed
+      // state is still the previous track, not the new one.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
+        isTrue,
+      );
+      // New source finishing after eager play and after leaving the
+      // previous completed state: genuine, even mid-load.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: false,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('source issuance waits for platform load dispatch, not the '
+        'setAudioSource call (#263)', () async {
+      // Realistic async lifecycle: setAudioSource suspends across
+      // awaits before the platform load is dispatched, so no
+      // player-state transition happens at call time. Issuance
+      // (eager play + buffered arm) must not fire until the
+      // platform reports loading for the new source.
+      final states = StreamController<PlayerState>.broadcast();
+      final loadGate = Completer<void>();
+      var issued = 0;
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.completed,
+        loadFuture: loadGate.future,
+        onSourceIssued: () => issued++,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The previous track's completed state re-emitted for the new
+      // load generation does not prove dispatch.
+      states.add(PlayerState(true, ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The platform load moves the player out of completed into
+      // loading: dispatch is proven and issuance fires once.
+      states.add(PlayerState(false, ProcessingState.loading));
+      await signalling;
+      expect(issued, 1);
+      states.add(PlayerState(true, ProcessingState.ready));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 1);
+      loadGate.complete();
+      await states.close();
+    });
+
+    test('source issuance fires on load settle without a transition, '
+        'and never on load failure (#263)', () async {
+      final states = StreamController<PlayerState>.broadcast();
+      var issued = 0;
+
+      // Previous state already buffering and no distinct transition:
+      // a successful load settle still signals issuance.
+      await signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.buffering,
+        loadFuture: Future<void>.value(),
+        onSourceIssued: () => issued++,
+      );
+      expect(issued, 1);
+
+      // A failed load never signals, so no eager play is issued for
+      // a source that did not load (the fallback signals itself).
+      final failed = Completer<void>();
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.ready,
+        loadFuture: failed.future,
+        onSourceIssued: () => issued++,
+      );
+      failed.completeError(StateError('load failed'));
+      await signalling;
+      expect(issued, 1);
+      await states.close();
+    });
+
+    test('issuance transition table (#263)', () {
+      bool issued(ProcessingState before, ProcessingState current) =>
+          isSourceIssuedTransition(before: before, current: current);
+      // Same state never proves dispatch (BehaviorSubject replay).
+      for (final state in ProcessingState.values) {
+        expect(issued(state, state), isFalse, reason: '$state');
+      }
+      expect(
+        issued(ProcessingState.completed, ProcessingState.loading),
+        isTrue,
+      );
+      expect(issued(ProcessingState.ready, ProcessingState.buffering), isTrue);
+      expect(issued(ProcessingState.buffering, ProcessingState.ready), isTrue);
+      // Buffering -> loading only happens when a new platform load
+      // resets the player, so skipping away from a stalled track
+      // proves dispatch (#263 follow-up).
+      expect(
+        issued(ProcessingState.buffering, ProcessingState.loading),
+        isTrue,
+      );
+      // Loading -> buffering can still be the previous source
+      // reaching ready with an empty buffer; it does not prove the
+      // new load was dispatched.
+      expect(
+        issued(ProcessingState.loading, ProcessingState.buffering),
+        isFalse,
+      );
+      expect(
+        issued(ProcessingState.loading, ProcessingState.completed),
+        isTrue,
+      );
+      // Completed from completed/ready is the previous track.
+      expect(issued(ProcessingState.ready, ProcessingState.completed), isFalse);
+      expect(issued(ProcessingState.ready, ProcessingState.idle), isFalse);
+    });
+
+    test('completion in the runtime-fallback play window belongs to the '
+        'resumed track (#263)', () {
+      // Runtime fallback marks play issued for the generation before
+      // handler.play(); a completion inside that window (load still
+      // in flight) is genuine and must be emitted once.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      // Before play is issued, or before leaving the previous
+      // completed state, it is still the previous track.
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: false,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.completed,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isCompletedDuringLoad(
+          processing: ProcessingState.ready,
+          playIssuedForGeneration: true,
+          leftPreviousCompleted: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('completion during load is not emitted twice for one track', () {
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: false,
+          alreadyEmittedForTrack: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('eagerPlay false never issues play but still arms', () async {
+      var plays = 0;
+      var armed = 0;
+      await loadWithEagerPlay<void>(
+        eagerPlay: false,
+        canEagerPlay: () => true,
+        issueEagerPlay: () => plays++,
+        onSourceIssued: () => armed++,
+        load: (onSourceIssued) async => onSourceIssued(),
+      );
+      expect(plays, 0);
+      expect(armed, 1);
+    });
+  });
+
+  group('EagerPlaybackKickTracker (#263)', () {
+    EagerPlaybackKickTracker armedTracker({
+      int generation = 3,
+      int initialPositionMs = 0,
+    }) {
+      final tracker = EagerPlaybackKickTracker()
+        ..arm(generation: generation, initialPositionMs: initialPositionMs);
+      return tracker;
+    }
+
+    test('ready kick fires once for the armed generation', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+    });
+
+    test('ready kick is blocked by a pause intent or a stale generation', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: false, playing: true),
+        isFalse,
+      );
+      expect(
+        tracker.onReady(generation: 4, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: false),
+        isFalse,
+      );
+      // A later play intent can still take the kick for this load.
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+    });
+
+    test('watchdog restarts once when the position stays at the start', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+        reason: 'no watchdog before the ready kick',
+      );
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
+      expect(tracker.watchdogKicks, 1);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+        reason: 'bounded to one restart per generation',
+      );
+    });
+
+    test('watchdog does not fire once the position has advanced', () {
+      final tracker = armedTracker(initialPositionMs: 60000);
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker.onPosition(60250);
+      expect(tracker.positionAdvanced, isTrue);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 60250,
+        ),
+        isFalse,
+      );
+    });
+
+    test('position before ready does not disable the watchdog', () {
+      final tracker = armedTracker();
+      // Previous track position leaking around the load.
+      tracker.onPosition(90000);
+      expect(tracker.positionAdvanced, isFalse);
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
+    });
+
+    test('cancel blocks ready and watchdog kicks', () {
+      final tracker = armedTracker();
+      tracker.cancel();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+
+      final tracker2 = armedTracker();
+      tracker2.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker2.cancel();
+      expect(
+        tracker2.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+      );
+    });
+
+    test('watchdog is blocked by pause intent, buffering, or not playing', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      for (final args in [
+        (intentIsPlay: false, playing: true, ready: true),
+        (intentIsPlay: true, playing: false, ready: true),
+        (intentIsPlay: true, playing: true, ready: false),
+      ]) {
+        expect(
+          tracker.onWatchdog(
+            generation: 3,
+            intentIsPlay: args.intentIsPlay,
+            playing: args.playing,
+            ready: args.ready,
+            positionMs: 0,
+          ),
+          isFalse,
+        );
+      }
+      expect(tracker.watchdogKicks, 0);
+    });
+
+    test('watchdog restart continues from ready or buffering, not after '
+        'cancel, completion or idle', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(tracker.cancelled, isFalse);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isTrue,
+      );
+      // Seek/pause during the restart pause cancels the tracker.
+      tracker.cancel();
+      expect(tracker.cancelled, isTrue);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isFalse,
+      );
+      // Buffering during the pause must still restart: the pause
+      // itself can push a ready source back into buffering, and
+      // standing down would leave it paused for good (#263 audit).
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: false,
+          intentIsPlay: true,
+          processingState: ProcessingState.buffering,
+        ),
+        isTrue,
+      );
+      // Terminal/idle states block it, and loading is a new source
+      // (fallback or next track) that issues its own play.
+      for (final state in [
+        ProcessingState.completed,
+        ProcessingState.loading,
+        ProcessingState.idle,
+      ]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: true,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
+      // A flipped intent blocks it from ready and buffering alike.
+      for (final state in [ProcessingState.ready, ProcessingState.buffering]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: false,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
+    });
+
+    test('re-arming for a fallback resets the kick budget', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker.onWatchdog(
+        generation: 3,
+        intentIsPlay: true,
+        playing: true,
+        ready: true,
+        positionMs: 0,
+      );
+      tracker.arm(generation: 3, initialPositionMs: 0);
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
+    });
   });
 }

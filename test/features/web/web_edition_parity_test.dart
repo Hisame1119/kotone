@@ -102,6 +102,8 @@ class _IdleAudioBackend implements AudioBackend {
   @override
   Stream<int> get positionMsStream => const Stream.empty();
   @override
+  Stream<int> get bufferedPositionMsStream => const Stream.empty();
+  @override
   Stream<void> get completedStream => const Stream.empty();
   @override
   Stream<void> get skipToNextRequestedStream => const Stream.empty();
@@ -113,6 +115,8 @@ class _IdleAudioBackend implements AudioBackend {
   Stream<void> get playRequestedStream => const Stream.empty();
   @override
   int get currentPositionMs => 0;
+  @override
+  int get currentBufferedPositionMs => 0;
   @override
   Future<void> dispose() async {}
   @override
@@ -130,6 +134,7 @@ class _IdleAudioBackend implements AudioBackend {
     String? fallbackUrl,
     bool isLive = false,
     bool keepExternalPlayback = false,
+    bool eagerPlay = false,
   }) async {}
   @override
   Stream<int> get seekRequestedStream => const Stream.empty();

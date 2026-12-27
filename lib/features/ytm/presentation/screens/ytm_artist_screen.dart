@@ -123,7 +123,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     context,
     margin:
         AppMessageInsets.readMarginOf(context) ??
-        appSubRouteMessageMargin(hasTrack: ref.read(miniPlayerVisibleProvider)),
+        appSubRouteMessageMargin(
+          miniPlayerCount: ref.read(miniPlayerCountProvider),
+        ),
   );
 
   Future<void> _onSubscribePressed(String artistName) async {
@@ -250,11 +252,11 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
       },
     );
 
-    final hasTrack = ref.watch(miniPlayerVisibleProvider);
+    final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
-          hasTrack: hasTrack,
+          miniPlayerCount: miniPlayerCount,
         ) +
         MediaQuery.paddingOf(context).bottom;
     final page = _page;
@@ -265,7 +267,7 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
     return AppMessageInsets(
       margin:
           AppMessageInsets.maybeMarginOf(context) ??
-          appSubRouteMessageMargin(hasTrack: hasTrack),
+          appSubRouteMessageMargin(miniPlayerCount: miniPlayerCount),
       child: Builder(
         builder: (context) => Scaffold(
           extendBodyBehindAppBar: true,

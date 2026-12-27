@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "เปิดใช้งาน",
   "librarySmartDownloadsBadgeHint": "การดาวน์โหลดอัจฉริยะมีไอคอนนี้",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix สูงสุด {count} เพลง (ประมาณ {sizeMb} MB เสียงเท่านั้น) + เพลย์ลิสต์และอัลบั้มทั้งหมดในคลัง}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix สูงสุด {count} เพลง (ประมาณ {size} เสียงเท่านั้น) + เพลย์ลิสต์และอัลบั้มทั้งหมดในคลัง}}",
   "librarySmartDownloadsCardDescription": "เพลย์ลิสต์และอัลบั้มในคลังจะถูกบันทึกแบบออฟไลน์ทั้งหมด และ Offline Mix จะบันทึกจนถึงขีดจำกัดจำนวนเพลง อาจใช้พื้นที่จัดเก็บมาก",
   "downloadsDeleteSmartCollectionMessage": "ลบการดาวน์โหลดอัจฉริยะของ \"{title}\" (เพลงในคอลเลกชันอื่นหรือที่บันทึกแยกไว้จะยังคงอยู่) จะไม่ถูกดาวน์โหลดอีกในการรีเฟรชอัตโนมัติครั้งถัดไป",
   "downloadsSmartDownloadedTooltip": "ดาวน์โหลดแบบอัจฉริยะแล้ว",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "เปลี่ยนไอคอนแอปไม่สำเร็จ",
   "settingsDownloadsCleared": "ลบรายการดาวน์โหลดแบบออฟไลน์ทั้งหมดแล้ว",
   "settingsDownloadsClearFailed": "ลบรายการดาวน์โหลดแบบออฟไลน์ไม่สำเร็จ: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix สูงสุด {count} เพลง (ประมาณ {sizeMb} MB) · คอลเลกชันในคลังแยกต่างหาก · อัปเดตล่าสุด: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, other{พื้นที่ที่การดาวน์โหลดอัจฉริยะใช้: {size} ({count} เพลง)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix สูงสุด {count} เพลง (ประมาณ {size}) · คอลเลกชันในคลังแยกต่างหาก · อัปเดตล่าสุด: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "ยังไม่เคยอัปเดต",
   "settingsSmartLastRefreshedJustNow": "เมื่อสักครู่",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, other{{minutes} นาทีที่แล้ว}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "เฉพาะเมื่อจับคู่กับ Kotone บน PC และเปิดใช้งานในการตั้งค่า > การเชื่อมต่อเท่านั้น ระบบจะเข้ารหัสชื่อเพลง ศิลปิน อัลบั้ม URL ภาพปก และความคืบหน้าการเล่นแบบต้นทางถึงปลายทาง แล้วส่งผ่านเซิร์ฟเวอร์รีเลย์ของ Kotone ไปยัง Kotone บน PC เพื่อแสดงบน Discord เซิร์ฟเวอร์รีเลย์จะเก็บข้อมูลที่เข้ารหัสไว้ในหน่วยความจำไม่เกิน 90 วินาทีและไม่สามารถถอดรหัสได้ ฟีเจอร์นี้ปิดไว้เป็นค่าเริ่มต้นและจะไม่ส่งข้อมูลใด ๆ เมื่อปิดอยู่หรือยังไม่ได้จับคู่ และไม่มีการเชื่อมโยงบัญชี Discord",
   "stationDescriptionTitle": "คำอธิบาย",
   "stationDescriptionEmpty": "ไม่มีคำอธิบายสำหรับสตรีมนี้",
-  "stationOpenLiveChat": "เปิดแชทสด"
+  "stationOpenLiveChat": "เปิดแชทสด",
+  "stationViewerCount": "{count, plural, other{กำลังดู {count} คน}}",
+  "stationChatJumpToLatest": "ไปที่ข้อความล่าสุด"
 }

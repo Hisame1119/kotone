@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,248 +6,305 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../ytm/domain/ytm_models.dart';
 import '../controllers/station_live_chat_controller.dart';
+import 'station_channel_row.dart';
+import 'station_live_palette.dart';
 
-/// Lower panel displayed beneath the 16:9 station video after closing the live
-/// chat sheet. Shows the plain-text YouTube stream description with an entry
-/// button to reopen live chat.
+/// Lower panel beneath the 16:9 station video while live chat is closed.
+///
+/// Title, channel and actions stay available in every loading state; only the
+/// description card below them reflects the plain-text description request.
 class StationDescriptionPanel extends ConsumerWidget {
-  const StationDescriptionPanel({super.key, required this.onOpenLiveChat});
+  const StationDescriptionPanel({
+    super.key,
+    required this.track,
+    required this.isLiked,
+    required this.onToggleLike,
+    required this.onOpenLiveChat,
+    required this.onOpenInYouTube,
+  });
 
+  final YtmTrack track;
+  final bool isLiked;
+  final VoidCallback onToggleLike;
   final VoidCallback onOpenLiveChat;
+  final VoidCallback onOpenInYouTube;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final descState = ref.watch(stationDescriptionControllerProvider);
+    final loaded = ref.watch(stationDescriptionControllerProvider);
+    // The controller may still hold the previous station for a frame, or while
+    // the chat header is only being dragged. Never show another station's text.
+    final descState = loaded.videoId == track.videoId
+        ? loaded
+        : const StationDescriptionState();
+    final chatDetails = ref.watch(
+      stationLiveChatControllerProvider.select(
+        (s) => s.videoId == track.videoId ? s.streamDetails : null,
+      ),
+    );
+    final details = descState.details ?? chatDetails;
     final l10n = context.l10n;
-    final surface = context.kotoneTheme;
+    final bottomPad = MediaQuery.paddingOf(context).bottom + 16.0;
 
     return DecoratedBox(
       key: const Key('station_description_panel'),
-      decoration: BoxDecoration(
-        color: const Color(0xEB10111A),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
-        border: Border(
-          top: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-        ),
+      decoration: const BoxDecoration(
+        color: StationLivePalette.surface,
+        borderRadius: StationLivePalette.panelRadius,
       ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+      child: SingleChildScrollView(
+        key: const Key('station_description_scroll'),
+        padding: EdgeInsets.only(top: 16, bottom: bottomPad),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final maxButtonWidth = math.max(
-                    kMinTapTarget,
-                    constraints.maxWidth * 0.65,
-                  );
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          l10n.stationDescriptionTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Semantics(
-                        container: true,
-                        button: true,
-                        label: l10n.stationOpenLiveChat,
-                        excludeSemantics: true,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: kMinTapTarget,
-                            minWidth: kMinTapTarget,
-                            maxWidth: maxButtonWidth,
-                          ),
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: InkWell(
-                              key: const Key('station_reopen_chat_btn'),
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: onOpenLiveChat,
-                              child: Center(
-                                widthFactor: 1.0,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.18,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.chat_bubble_outline_rounded,
-                                          size: 16,
-                                          color: Colors.white,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Flexible(
-                                          child: Text(
-                                            l10n.stationOpenLiveChat,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                              color: Colors.white,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    track.title,
+                    key: const Key('station_description_track_title'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      height: 1.3,
+                      fontWeight: FontWeight.w700,
+                      color: StationLivePalette.primaryText,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  StationChannelRow(
+                    channelName: track.artist,
+                    avatarUrl: details?.channelAvatarUrl,
+                    viewerCount: details?.viewerCountAt(
+                      ref.watch(stationClockProvider)(),
+                    ),
+                  ),
+                ],
               ),
             ),
-            Divider(
-              height: 1,
-              thickness: 1,
-              color: Colors.white.withValues(alpha: 0.08),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  _ActionPill(
+                    pillKey: const Key('station_reopen_chat_btn'),
+                    icon: Icons.chat_bubble_outline_rounded,
+                    label: l10n.stationOpenLiveChat,
+                    onTap: onOpenLiveChat,
+                  ),
+                  const SizedBox(width: 8),
+                  _ActionPill(
+                    pillKey: const Key('station_description_like_btn'),
+                    icon: isLiked
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    iconColor: isLiked ? StationLivePalette.liked : null,
+                    label: l10n.menuLike,
+                    semanticLabel: isLiked ? l10n.menuUnlike : l10n.menuLike,
+                    onTap: onToggleLike,
+                  ),
+                  const SizedBox(width: 8),
+                  _ActionPill(
+                    pillKey: const Key('station_description_youtube_btn'),
+                    icon: Icons.open_in_new_rounded,
+                    label: l10n.stationOpenInYouTube,
+                    onTap: onOpenInYouTube,
+                  ),
+                ],
+              ),
             ),
-            Expanded(child: _buildBody(context, ref, descState, surface)),
+            const SizedBox(height: 8),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.all(12),
+              constraints: const BoxConstraints(minHeight: 96),
+              decoration: BoxDecoration(
+                color: StationLivePalette.raised,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    l10n.stationDescriptionTitle,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.35,
+                      fontWeight: FontWeight.w700,
+                      color: StationLivePalette.primaryText,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _buildDescription(context, ref, descState),
+                ],
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildBody(
+  Widget _buildDescription(
     BuildContext context,
     WidgetRef ref,
     StationDescriptionState descState,
-    KotoneSurfaceTheme surface,
   ) {
     final l10n = context.l10n;
-    final bottomPad = MediaQuery.paddingOf(context).bottom + 16.0;
-
-    if (descState.status == StationDescriptionStatus.loading) {
-      return Center(
-        key: const Key('station_description_loading'),
-        child: Padding(
-          padding: EdgeInsets.only(bottom: bottomPad),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(
-                width: 24,
-                height: 24,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: Colors.white70,
-                ),
+    const secondaryStyle = TextStyle(
+      fontSize: 14,
+      height: 1.4,
+      color: StationLivePalette.secondaryText,
+    );
+    switch (descState.status) {
+      case StationDescriptionStatus.idle:
+        return const SizedBox.shrink();
+      case StationDescriptionStatus.loading:
+        return Row(
+          key: const Key('station_description_loading'),
+          children: [
+            const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: StationLivePalette.secondaryText,
               ),
-              const SizedBox(height: 10),
-              Text(
-                l10n.menuLoading,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.white.withValues(alpha: 0.72),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (descState.status == StationDescriptionStatus.error) {
-      return Center(
-        key: const Key('station_description_error'),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(24, 16, 24, bottomPad),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.wifi_off_rounded, size: 30, color: surface.errorColor),
-              const SizedBox(height: 10),
-              Text(
-                l10n.errorNetwork,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: Colors.white.withValues(alpha: 0.80),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: kMinTapTarget),
-                child: FilledButton.tonal(
-                  key: const Key('station_description_retry_btn'),
-                  onPressed: () => unawaited(
-                    ref
-                        .read(stationDescriptionControllerProvider.notifier)
-                        .retry(),
-                  ),
-                  child: Text(l10n.commonRetry),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final text = descState.description;
-    if (descState.status != StationDescriptionStatus.ready ||
-        text == null ||
-        text.isEmpty) {
-      return Center(
-        key: const Key('station_description_empty'),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(24, 16, 24, bottomPad),
-          child: Text(
-            l10n.stationDescriptionEmpty,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.4,
-              color: Colors.white.withValues(alpha: 0.68),
             ),
-          ),
-        ),
-      );
-    }
-
-    return SingleChildScrollView(
-      key: const Key('station_description_scroll'),
-      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPad),
-      child: Align(
-        alignment: AlignmentDirectional.topStart,
-        child: Text(
-          text,
+            const SizedBox(width: 10),
+            Expanded(child: Text(l10n.menuLoading, style: secondaryStyle)),
+          ],
+        );
+      case StationDescriptionStatus.error:
+        return Column(
+          key: const Key('station_description_error'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.wifi_off_rounded,
+                  size: 20,
+                  color: context.kotoneTheme.errorColor,
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(l10n.errorNetwork, style: secondaryStyle)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: kMinTapTarget),
+              child: FilledButton.tonal(
+                key: const Key('station_description_retry_btn'),
+                onPressed: () => unawaited(
+                  ref
+                      .read(stationDescriptionControllerProvider.notifier)
+                      .retry(),
+                ),
+                child: Text(l10n.commonRetry),
+              ),
+            ),
+          ],
+        );
+      case StationDescriptionStatus.empty:
+        return Text(
+          l10n.stationDescriptionEmpty,
+          key: const Key('station_description_empty'),
+          style: secondaryStyle,
+        );
+      case StationDescriptionStatus.ready:
+        return Text(
+          descState.description ?? '',
           key: const Key('station_description_text'),
-          style: TextStyle(
+          style: const TextStyle(
             fontSize: 14,
-            height: 1.5,
-            color: Colors.white.withValues(alpha: 0.88),
+            height: 1.45,
+            color: StationLivePalette.primaryText,
+          ),
+        );
+    }
+  }
+}
+
+/// Rounded YouTube-style action chip with a tap area of at least 44pt.
+class _ActionPill extends StatelessWidget {
+  const _ActionPill({
+    required this.pillKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.semanticLabel,
+    this.iconColor,
+  });
+
+  final Key pillKey;
+  final IconData icon;
+  final Color? iconColor;
+  final String label;
+  final String? semanticLabel;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      button: true,
+      label: semanticLabel ?? label,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: pillKey,
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minHeight: kMinTapTarget,
+              minWidth: kMinTapTarget,
+            ),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Ink(
+                decoration: BoxDecoration(
+                  color: StationLivePalette.raised,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 18,
+                      color: iconColor ?? StationLivePalette.primaryText,
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: StationLivePalette.primaryText,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),

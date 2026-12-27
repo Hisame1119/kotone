@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "Bật",
   "librarySmartDownloadsBadgeHint": "Tải xuống thông minh có biểu tượng này",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix tối đa {count} bài hát (~{sizeMb} MB, chỉ âm thanh) + mọi danh sách phát và album trong thư viện}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix tối đa {count} bài hát (~{size}, chỉ âm thanh) + mọi danh sách phát và album trong thư viện}}",
   "librarySmartDownloadsCardDescription": "Danh sách phát và album trong thư viện của bạn được lưu ngoại tuyến toàn bộ, còn Offline Mix được lưu tối đa đến giới hạn số bài hát. Việc này có thể dùng nhiều dung lượng.",
   "downloadsDeleteSmartCollectionMessage": "Xóa bản tải xuống thông minh của \"{title}\" (bài hát trong bộ sưu tập khác hoặc lưu riêng được giữ lại). Sẽ không được tải lại ở lần làm mới tự động tiếp theo.",
   "downloadsSmartDownloadedTooltip": "Đã tải bằng tải xuống thông minh",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "Không thể đổi biểu tượng ứng dụng",
   "settingsDownloadsCleared": "Đã xóa mọi bản tải xuống ngoại tuyến",
   "settingsDownloadsClearFailed": "Không thể xóa bản tải xuống ngoại tuyến: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix tối đa {count} bài hát (~{sizeMb} MB) · Bộ sưu tập thư viện tính riêng · Đã cập nhật: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, other{Dung lượng tải xuống thông minh: {size} ({count} bài hát)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix tối đa {count} bài hát (~{size}) · Bộ sưu tập thư viện tính riêng · Đã cập nhật: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "Chưa cập nhật",
   "settingsSmartLastRefreshedJustNow": "Vừa xong",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, other{{minutes} phút trước}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "Chỉ khi đã ghép nối với Kotone trên PC và bật trong Cài đặt > Kết nối: tên bài hát, nghệ sĩ, album, URL ảnh bìa và tiến độ phát được mã hóa đầu cuối và gửi qua máy chủ chuyển tiếp Kotone tới Kotone trên PC để hiển thị trên Discord. Máy chủ chuyển tiếp chỉ giữ bản mã trong bộ nhớ tối đa 90 giây và không thể giải mã dữ liệu phát của bạn. Tính năng này mặc định tắt và không gửi dữ liệu nào khi tắt hoặc chưa ghép nối. Không thực hiện liên kết tài khoản Discord.",
   "stationDescriptionTitle": "Mô tả",
   "stationDescriptionEmpty": "Không có mô tả cho luồng phát này",
-  "stationOpenLiveChat": "Mở trò chuyện trực tiếp"
+  "stationOpenLiveChat": "Mở trò chuyện trực tiếp",
+  "stationViewerCount": "{count, plural, other{{count} người đang xem}}",
+  "stationChatJumpToLatest": "Đến tin nhắn mới nhất"
 }

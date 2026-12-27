@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "开启",
   "librarySmartDownloadsBadgeHint": "智能下载会带有此图标",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix 最多 {count}首（约 {sizeMb} MB，仅音频）+ 音乐库中的全部播放列表和专辑}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{Offline Mix 最多 {count}首（约 {size}，仅音频）+ 音乐库中的全部播放列表和专辑}}",
   "librarySmartDownloadsCardDescription": "音乐库中的播放列表和专辑会全部离线保存，Offline Mix 保存至上限首数。可能会占用较多存储空间。",
   "downloadsDeleteSmartCollectionMessage": "将删除“{title}”的智能下载（其他合集中的歌曲或单独保存的歌曲会保留）。下次自动更新时也不会再次下载。",
   "downloadsSmartDownloadedTooltip": "已智能下载",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "更改图标失败",
   "settingsDownloadsCleared": "已删除全部离线下载",
   "settingsDownloadsClearFailed": "删除离线下载失败：{error}",
-  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix 最多 {count}首（约 {sizeMb} MB）· 音乐库部分另计 · 最后更新：{lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, other{智能下载占用空间：{size}（{count}首）}}",
+  "settingsSmartDownloadsSummary": "{count, plural, other{Offline Mix 最多 {count}首（约 {size}）· 音乐库部分另计 · 最后更新：{lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "从未更新",
   "settingsSmartLastRefreshedJustNow": "刚刚",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, other{{minutes}分钟前}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "仅当你在“设置 > 关联”中与 PC 版 Kotone 配对并开启时，当前播放的歌曲名称、艺人、专辑、封面图片 URL 和播放进度才会经过端到端加密，通过 Kotone 中继服务器发送到 PC 版 Kotone 并在 Discord 上显示。中继服务器仅在内存中最多保留密文 90 秒，无法解密播放内容。该功能默认关闭，关闭或未配对期间不会发送任何内容，也不会进行 Discord 账号关联。",
   "stationDescriptionTitle": "简介",
   "stationDescriptionEmpty": "此直播暂无简介",
-  "stationOpenLiveChat": "打开实时聊天"
+  "stationOpenLiveChat": "打开实时聊天",
+  "stationViewerCount": "{count, plural, other{{count} 人正在观看}}",
+  "stationChatJumpToLatest": "跳到最新消息"
 }

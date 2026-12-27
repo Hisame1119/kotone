@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Matches KotoneSurfaceTheme.light.scaffoldBg -->
-    <color name="launch_background_color">#F5F6FA</color>
+    <!-- Always dark, even in the OS light mode. Keep in sync with StartupSplashOverlay.launchBackground. -->
+    <color name="launch_background_color">#030306</color>
 </resources>

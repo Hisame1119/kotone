@@ -294,7 +294,7 @@
   "librarySmartDownloadsEnable": "Включить",
   "librarySmartDownloadsBadgeHint": "У умных загрузок этот значок",
   "smartOfflineMixTitle": "Offline Mix",
-  "librarySmartDownloadsCardSummary": "{count, plural, one{Offline Mix до {count} песни (~{sizeMb} МБ, только аудио) + все плейлисты и альбомы библиотеки} few{Offline Mix до {count} песен (~{sizeMb} МБ, только аудио) + все плейлисты и альбомы библиотеки} many{Offline Mix до {count} песен (~{sizeMb} МБ, только аудио) + все плейлисты и альбомы библиотеки} other{Offline Mix до {count} песни (~{sizeMb} МБ, только аудио) + все плейлисты и альбомы библиотеки}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, one{Offline Mix до {count} песни (~{size}, только аудио) + все плейлисты и альбомы библиотеки} few{Offline Mix до {count} песен (~{size}, только аудио) + все плейлисты и альбомы библиотеки} many{Offline Mix до {count} песен (~{size}, только аудио) + все плейлисты и альбомы библиотеки} other{Offline Mix до {count} песни (~{size}, только аудио) + все плейлисты и альбомы библиотеки}}",
   "librarySmartDownloadsCardDescription": "Плейлисты и альбомы из библиотеки сохраняются офлайн полностью, а Offline Mix — до лимита треков. Это может занять много места.",
   "downloadsDeleteSmartCollectionMessage": "Удалить умную загрузку «{title}» (песни из других коллекций или сохранённые отдельно сохранятся). При следующем автоматическом обновлении она не будет скачана снова.",
   "downloadsSmartDownloadedTooltip": "Скачано через умные загрузки",
@@ -399,7 +399,8 @@
   "settingsAppIconChangeFailed": "Не удалось изменить значок приложения",
   "settingsDownloadsCleared": "Все офлайн-загрузки удалены",
   "settingsDownloadsClearFailed": "Не удалось удалить офлайн-загрузки: {error}",
-  "settingsSmartDownloadsSummary": "{count, plural, one{Offline Mix до {count} песни (~{sizeMb} МБ) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} few{Offline Mix до {count} песен (~{sizeMb} МБ) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} many{Offline Mix до {count} песен (~{sizeMb} МБ) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} other{Offline Mix до {count} песни (~{sizeMb} МБ) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, one{Умные загрузки занимают: {size} ({count} песня)} few{Умные загрузки занимают: {size} ({count} песни)} many{Умные загрузки занимают: {size} ({count} песен)} other{Умные загрузки занимают: {size} ({count} песни)}}",
+  "settingsSmartDownloadsSummary": "{count, plural, one{Offline Mix до {count} песни (~{size}) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} few{Offline Mix до {count} песен (~{size}) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} many{Offline Mix до {count} песен (~{size}) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}} other{Offline Mix до {count} песни (~{size}) · Коллекции библиотеки дополнительно · Обновлено: {lastRefreshed}}}",
   "settingsSmartLastRefreshedNever": "Никогда",
   "settingsSmartLastRefreshedJustNow": "Только что",
   "settingsSmartLastRefreshedMinutesAgo": "{minutes, plural, one{{minutes} минуту назад} few{{minutes} минуты назад} many{{minutes} минут назад} other{{minutes} минуты назад}}",
@@ -908,5 +909,7 @@
   "privacyDiscordIosBody": "Только если устройство связано с Kotone для PC и функция включена в разделе «Настройки > Подключения»: название трека, исполнитель, альбом, URL обложки и прогресс воспроизведения передаются со сквозным шифрованием через сервер ретрансляции Kotone в Kotone для PC для отображения в Discord. Ретранслятор хранит шифротекст только в памяти не дольше 90 секунд и не может его расшифровать. По умолчанию функция отключена, и в выключенном или несвязанном состоянии ничего не отправляется. Привязка аккаунта Discord не выполняется.",
   "stationDescriptionTitle": "Описание",
   "stationDescriptionEmpty": "Для этой трансляции нет описания",
-  "stationOpenLiveChat": "Открыть чат"
+  "stationOpenLiveChat": "Открыть чат",
+  "stationViewerCount": "{count, plural, one{{count} зритель} few{{count} зрителя} many{{count} зрителей} other{{count} зрителя}}",
+  "stationChatJumpToLatest": "К последним сообщениям"
 }

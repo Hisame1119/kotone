@@ -23,6 +23,7 @@
 | ダウンロード | download | 端末への保存。名詞は downloads、動詞は download。オフライン保存も同じ行為を指す |
 | オフライン | offline | 通信なしで再生できる状態。オフラインミックスは Offline Mix（固有名詞） |
 | スマートダウンロード | smart downloads | ライブラリ分と Offline Mix を自動で端末へ保存する仕組み |
+| スマートダウンロードの使用量 | smart downloads usage | スマートダウンロードで保存済みの曲が端末で使っている容量。容量の目安（推定）とは区別する。各言語: ko 사용량、zh 占用空间、zh_Hant 使用空間、es Espacio usado、pt Espaço usado、fr Espace utilisé、de Speicherbelegung、it Spazio usato、ru занимают、uk займають、ar المساحة المستخدمة、hi स्टोरेज、id Penyimpanan、th พื้นที่ที่…ใช้、vi Dung lượng、tr kapladığı alan |
 | 提供元 | provider | 歌詞の取得先サービス。歌詞提供元は lyrics provider |
 | 投票 | vote / voting | Unison 歌詞への高評価・低評価。スコアは score |
 | 再生速度 | playback speed | 0.5x〜2.0x の再生倍率 |
@@ -53,6 +54,7 @@
 | ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
 | ステーション | station | YouTube Music のチャンネルごとの無限 MV ライブ配信。ページ名は複数形（Stations）。各言語の定訳: ko 스테이션、zh 电台、zh_Hant 電台、ar محطة、es estación、pt estação、fr station、de Station、it stazione、ru станция、uk станція、hi स्टेशन、id stasiun、th สถานี、vi đài phát、tr istasyon。ライブのバッジ（LIVE）は配信中の印 |
 | ライブチャット | live chat | ステーションライブ画面の読み取り専用ライブチャット。各言語: ko 실시간 채팅、zh 实时聊天、zh_Hant 即時聊天室、ar المحادثة المباشرة、es Chat en vivo、pt Chat ao vivo、fr Chat en direct、de Livechat、it Chat dal vivo、ru Чат、uk Чат、hi लाइव चैट、id Obrolan langsung、th แชทสด、vi Trò chuyện trực tiếp、tr Canlı sohbet |
+| 視聴者数（視聴中） | watching / viewers | ステーションの配信を今見ている人数。累計の再生回数（views）とは区別する。人数はロケール整形。各言語: ko 시청 중、zh 正在观看、zh_Hant 正在觀看、es espectadores、pt assistindo、fr spectateurs、de Zuschauer、it spettatori、ru зрители、uk глядачі、ar مشاهد、hi दर्शक、id menonton、th กำลังดู、vi đang xem、tr izleyici |
 | エピソード / 番組 | episode / show | ポッドキャストの 1 回分と、そのまとまり。de は Folge / Sendung、ru・uk は выпуск・випуск / шоу |
 | 後で視聴するエピソード | Episodes for Later | YouTube Music の自動プレイリスト名。各言語の画面で引用符または大文字で名前と分かるようにする |
 | TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」は Apple の各言語の表記に合わせる |
