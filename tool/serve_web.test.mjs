@@ -40,6 +40,10 @@ test('static files carry X-Robots-Tag noindex, nofollow and support Range 206', 
     const htmlRes = await fetch(`${baseUrl}/`);
     assert.equal(htmlRes.status, 200);
     assert.equal(htmlRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(
+      htmlRes.headers.get('cache-control'),
+      'no-store, no-cache, must-revalidate',
+    );
     assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(htmlRes.headers.get('access-control-allow-origin'), null);
 
@@ -47,6 +51,12 @@ test('static files carry X-Robots-Tag noindex, nofollow and support Range 206', 
       headers: { Range: 'bytes=4-9' },
     });
     assert.equal(rangeRes.status, 206);
+    // Non-hashed assets must not be cached either: a cached copy from the
+    // previous deployment would mix with the new bundle.
+    assert.equal(
+      rangeRes.headers.get('cache-control'),
+      'no-store, no-cache, must-revalidate',
+    );
     assert.equal(rangeRes.headers.get('content-range'), 'bytes 4-9/16');
     assert.equal(await rangeRes.text(), '456789');
   });

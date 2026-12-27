@@ -47,25 +47,6 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-const NO_CACHE_BASENAMES = new Set([
-  'index.html',
-  'manifest.json',
-  'flutter_bootstrap.js',
-  'flutter_service_worker.js',
-  'version.json',
-  'robots.txt',
-]);
-
-const NO_CACHE_EXTENSIONS = new Set([
-  '.html',
-  '.json',
-  '.js',
-  '.mjs',
-  '.wasm',
-  '.frag',
-  '.css',
-]);
-
 export const YTM_PROXY_HOSTS = Object.freeze({
   music: 'https://music.youtube.com',
   www: 'https://www.youtube.com',
@@ -118,12 +99,11 @@ function getMimeType(filePath) {
 }
 
 function getCacheControl(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  const base = path.basename(filePath).toLowerCase();
-  if (NO_CACHE_EXTENSIONS.has(ext) || NO_CACHE_BASENAMES.has(base)) {
-    return 'no-store, no-cache, must-revalidate';
-  }
-  return 'public, max-age=3600';
+  // Deployment file names carry no content hash, so any cached copy can mix
+  // assets across deployments. This is a link-only, small-scale deployment:
+  // prefer never mixing over saving a re-download on revisit.
+  void filePath;
+  return 'no-store, no-cache, must-revalidate';
 }
 
 function resolveSafePath(webRoot, pathname) {

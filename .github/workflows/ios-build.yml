@@ -62,7 +62,7 @@ jobs:
         run: node --test tool/hls_proxy.test.mjs tool/lyrics_proxy.test.mjs tool/serve_web.test.mjs
 
       - name: Build Flutter Web (regression check)
-        run: flutter build web --release
+        run: flutter build web --release --no-web-resources-cdn
 
       - name: Run Cast receiver tests
         run: node --test cast_receiver/test/*.test.mjs
