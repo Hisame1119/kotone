@@ -118,6 +118,12 @@ class _StreamAcquisition {
   /// of being swallowed.
   bool completedDuringLoad = false;
 
+  /// A seek during the current attempt stops eager-playing surfacing
+  /// from re-arming for that attempt (#263): position acceptance stays
+  /// off until the load settles and the seek is applied. Reset at the
+  /// start of each attempt.
+  bool seekedDuringAttempt = false;
+
   final CancelToken token = CancelToken();
   final Completer<void> _cancelled = Completer<void>();
 
@@ -1181,6 +1187,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
                 acquisition!.generation == _playbackGeneration ||
             _directLoadGeneration >= 0 &&
                 _directLoadGeneration == _playbackGeneration)) {
+      // Only surface eager playing while playback is actually wanted
+      // (#263): a pause during a direct load, a non-autoplay
+      // acquisition, or a seek earlier in this attempt must not let a
+      // later playing event re-arm position acceptance.
+      final surfaceEagerPlaying =
+          (acquisition?.loading ?? false) &&
+              acquisition!.generation == _playbackGeneration
+          ? acquisition.autoPlay && !acquisition.seekedDuringAttempt
+          : _directLoadAutoPlay && !_directLoadPauseRequested;
       // Eager audio reached playing during the load; remember it so
       // the state can be reconciled once suppression lifts (#263).
       _suppressedPlayingState = (_playbackGeneration, backendState);
@@ -1191,12 +1206,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // watch, stable-playback tracking) still run once from the
       // replay after suppression lifts. A pause, seek or retry during
       // the load clears the surfaced generation again.
-      _eagerPlayingSurfacedGeneration = _playbackGeneration;
+      if (surfaceEagerPlaying) {
+        _eagerPlayingSurfacedGeneration = _playbackGeneration;
+      }
       final timing = _startupTiming;
-      if (timing != null && timing.generation == _playbackGeneration) {
+      if (surfaceEagerPlaying &&
+          timing != null &&
+          timing.generation == _playbackGeneration) {
         timing.firstAudioAt ??= monotonicNow();
       }
-      if (ref.mounted &&
+      if (surfaceEagerPlaying &&
+          ref.mounted &&
           !_stationOwnsBackend &&
           !state.isUsingVideoBackend &&
           (state.status == PlayerPlaybackStatus.loading ||
@@ -2761,6 +2781,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // do not fight the seek target until the load settles and the
       // seek is applied.
       _eagerPlayingSurfacedGeneration = -1;
+      if (_acquisition != null) _acquisition!.seekedDuringAttempt = true;
       _acquisition?.positionMs = clamped;
       _unloadedPositionMs = clamped;
       _setBufferedPositionImmediate(0);
@@ -3951,6 +3972,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final setSourceStart = monotonicNow();
       _directLoadGeneration = generation;
       _completedDuringDirectLoad = false;
+      _eagerPlayingSurfacedGeneration = -1;
       _suppressedPlayingState = null;
       _directLoadAutoPlay = autoPlay;
       _directLoadPauseRequested = false;
@@ -3991,6 +4013,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // pause 等で前曲の完了が再発行されても次曲の終了と誤認しない。
       if (generation == _playbackGeneration && !state.isUsingVideoBackend) {
         _suppressBackendEvents = false;
+        _eagerPlayingSurfacedGeneration = -1;
         _syncBufferedPositionFromActiveBackend();
       }
       await Future<void>.microtask(() {});
@@ -4069,6 +4092,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _syncRemotePlayRouting();
         }
         _completedDuringDirectLoad = false;
+        _eagerPlayingSurfacedGeneration = -1;
         _suppressedPlayingState = null;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
@@ -4291,6 +4315,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool recordChecked = false,
   }) async {
     _acquisition = acquisition;
+    _eagerPlayingSurfacedGeneration = -1;
     _prefetchPlaybackConfirmed = false;
     _prefetchTimer?.cancel();
     _prefetchTimer = null;
@@ -4360,8 +4385,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // failed (#263 follow-up): the retry is loading again, so the
       // spinner returns and position acceptance stops until the next
       // attempt reaches playing.
-      if (_eagerPlayingSurfacedGeneration == acquisition.generation) {
-        _eagerPlayingSurfacedGeneration = -1;
+      _eagerPlayingSurfacedGeneration = -1;
+      if (state.status != PlayerPlaybackStatus.loading ||
+          !state.isLoadingStream) {
         state = state.copyWith(
           status: PlayerPlaybackStatus.loading,
           isLoadingStream: true,
@@ -4390,6 +4416,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final allowPremium = !acquisition.anonymousOnly;
     final resolveStart = monotonicNow();
     var origin = StreamAcquisitionOrigin.network;
+    acquisition.seekedDuringAttempt = false;
     try {
       var stream = usePrepared
           ? ref.read(castStreamCacheProvider).fresh(track.videoId)
@@ -4535,6 +4562,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // The source is ready: hand control back to the engine.
     _acquisition = null;
     _suppressBackendEvents = false;
+    _eagerPlayingSurfacedGeneration = -1;
     _syncBufferedPositionFromActiveBackend();
     // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
     _needsAudioReloadAfterStation = false;
