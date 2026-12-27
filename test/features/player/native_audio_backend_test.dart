@@ -370,11 +370,16 @@ void main() {
 
       final darwin = config.darwinLoadControl!;
       // Off (#263): waiting to minimize stalling held the first audio
-      // until the 10-minute forward buffer was judged full enough.
+      // until the forward buffer was judged full enough.
       expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
+      // Small on Darwin (#263, build 531): a 10-minute preferred
+      // forward buffer made AVPlayer fetch the whole track and the
+      // first audio waited for the buffered bar to fill. just_audio
+      // has no runtime setter to stage it small-then-large, so the
+      // start wins over the full-track bar on iOS.
       expect(
         darwin.preferredForwardBufferDuration,
-        const Duration(minutes: 10),
+        const Duration(seconds: 10),
       );
     });
   });
@@ -703,6 +708,259 @@ void main() {
       );
       expect(plays, 0);
       expect(armed, 1);
+    });
+  });
+
+  group('EagerPlaybackKickTracker (#263)', () {
+    EagerPlaybackKickTracker armedTracker({
+      int generation = 3,
+      int initialPositionMs = 0,
+    }) {
+      final tracker = EagerPlaybackKickTracker()
+        ..arm(generation: generation, initialPositionMs: initialPositionMs);
+      return tracker;
+    }
+
+    test('ready kick fires once for the armed generation', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+    });
+
+    test('ready kick is blocked by a pause intent or a stale generation', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: false, playing: true),
+        isFalse,
+      );
+      expect(
+        tracker.onReady(generation: 4, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: false),
+        isFalse,
+      );
+      // A later play intent can still take the kick for this load.
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+    });
+
+    test('watchdog restarts once when the position stays at the start', () {
+      final tracker = armedTracker();
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+        reason: 'no watchdog before the ready kick',
+      );
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
+      expect(tracker.watchdogKicks, 1);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+        reason: 'bounded to one restart per generation',
+      );
+    });
+
+    test('watchdog does not fire once the position has advanced', () {
+      final tracker = armedTracker(initialPositionMs: 60000);
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker.onPosition(60250);
+      expect(tracker.positionAdvanced, isTrue);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 60250,
+        ),
+        isFalse,
+      );
+    });
+
+    test('position before ready does not disable the watchdog', () {
+      final tracker = armedTracker();
+      // Previous track position leaking around the load.
+      tracker.onPosition(90000);
+      expect(tracker.positionAdvanced, isFalse);
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
+    });
+
+    test('cancel blocks ready and watchdog kicks', () {
+      final tracker = armedTracker();
+      tracker.cancel();
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isFalse,
+      );
+
+      final tracker2 = armedTracker();
+      tracker2.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker2.cancel();
+      expect(
+        tracker2.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isFalse,
+      );
+    });
+
+    test('watchdog is blocked by pause intent, buffering, or not playing', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      for (final args in [
+        (intentIsPlay: false, playing: true, ready: true),
+        (intentIsPlay: true, playing: false, ready: true),
+        (intentIsPlay: true, playing: true, ready: false),
+      ]) {
+        expect(
+          tracker.onWatchdog(
+            generation: 3,
+            intentIsPlay: args.intentIsPlay,
+            playing: args.playing,
+            ready: args.ready,
+            positionMs: 0,
+          ),
+          isFalse,
+        );
+      }
+      expect(tracker.watchdogKicks, 0);
+    });
+
+    test('watchdog restart continues from ready or buffering, not after '
+        'cancel, completion or idle', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(tracker.cancelled, isFalse);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isTrue,
+      );
+      // Seek/pause during the restart pause cancels the tracker.
+      tracker.cancel();
+      expect(tracker.cancelled, isTrue);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isFalse,
+      );
+      // Buffering during the pause must still restart: the pause
+      // itself can push a ready source back into buffering, and
+      // standing down would leave it paused for good (#263 audit).
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: false,
+          intentIsPlay: true,
+          processingState: ProcessingState.buffering,
+        ),
+        isTrue,
+      );
+      // Terminal/idle states block it, and loading is a new source
+      // (fallback or next track) that issues its own play.
+      for (final state in [
+        ProcessingState.completed,
+        ProcessingState.loading,
+        ProcessingState.idle,
+      ]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: true,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
+      // A flipped intent blocks it from ready and buffering alike.
+      for (final state in [ProcessingState.ready, ProcessingState.buffering]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: false,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
+    });
+
+    test('re-arming for a fallback resets the kick budget', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      tracker.onWatchdog(
+        generation: 3,
+        intentIsPlay: true,
+        playing: true,
+        ready: true,
+        positionMs: 0,
+      );
+      tracker.arm(generation: 3, initialPositionMs: 0);
+      expect(
+        tracker.onReady(generation: 3, intentIsPlay: true, playing: true),
+        isTrue,
+      );
+      expect(
+        tracker.onWatchdog(
+          generation: 3,
+          intentIsPlay: true,
+          playing: true,
+          ready: true,
+          positionMs: 0,
+        ),
+        isTrue,
+      );
     });
   });
 }

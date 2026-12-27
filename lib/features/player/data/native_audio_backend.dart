@@ -47,17 +47,31 @@ bool resolvePreciseTiming({
 }
 
 /// Native player load/buffer configuration for faster streaming startup and
-/// seek resume without compromising steady-state stall recovery (#229), with
-/// a 10-minute forward buffer so a normal-length track buffers to the end
-/// and the buffered bar fills (#263). The cap stays finite so very long
-/// tracks remain bounded in memory and data usage. On Darwin,
-/// `automaticallyWaitsToMinimizeStalling` is off: with it on, AVPlayer
-/// holds the first audio until it judges enough of the (now 10-minute)
-/// forward buffer is filled, so song-first playback only started once the
-/// buffered bar was full. Playback now starts as soon as the engine can
-/// play and the forward buffer keeps filling behind it; on a weak network
-/// that can mean more rebuffering stalls instead of one longer wait.
-/// Android start is governed by the 500ms `bufferForPlaybackDuration`.
+/// seek resume without compromising steady-state stall recovery (#229).
+///
+/// Android keeps a 10-minute forward buffer so a normal-length track
+/// buffers to the end and the buffered bar fills (#263); ExoPlayer
+/// start is governed by the 500ms `bufferForPlaybackDuration`, so the
+/// large cap does not delay the first audio there.
+///
+/// Darwin deliberately does not (#263, build 531): with a 10-minute
+/// `preferredForwardBufferDuration`, AVPlayer fetched the whole track
+/// and the first audio only came once the buffered bar was full,
+/// about 2.5s after the tap, even though
+/// `automaticallyWaitsToMinimizeStalling` was off. The preferred
+/// forward buffer is the amount the item tries to buffer ahead, and
+/// a huge target makes the start wait on buffer-full judgement
+/// instead of the first decodable data. just_audio 0.10.6 only
+/// accepts this value at player creation (there is no runtime
+/// setter, unlike `automaticallyWaitsToMinimizeStalling`), so a
+/// staged small-then-large buffer cannot be expressed without
+/// recreating the player or forking the plugin. The start therefore
+/// wins over the full-track bar on iOS: 10 seconds ahead, which the
+/// bar shows filling gradually like the official app, at the cost
+/// of more rebuffering risk on a weak network. Raising it again
+/// after playback starts needs a runtime setter upstream or a
+/// vendored plugin; the real-device check for this change decides
+/// whether 10 seconds is the right value.
 @visibleForTesting
 AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
   return const AudioLoadConfiguration(
@@ -70,7 +84,7 @@ AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
     ),
     darwinLoadControl: DarwinLoadControl(
       automaticallyWaitsToMinimizeStalling: false,
-      preferredForwardBufferDuration: Duration(minutes: 10),
+      preferredForwardBufferDuration: Duration(seconds: 10),
     ),
   );
 }
@@ -360,6 +374,135 @@ bool shouldEmitCompletionDuringLoad({
   required bool alreadyEmittedForTrack,
 }) => completedDuringLoad && !alreadyEmittedForTrack;
 
+/// Decides the eager-playback kicks for one load generation (#263).
+///
+/// The eager play is issued while the source is still loading, when the
+/// engine may have no buffered audio yet. On iOS with
+/// `automaticallyWaitsToMinimizeStalling: false` the play intent can
+/// then sit at ready + playing with the position stuck at the start
+/// for over a second (build 531 recording: playing UI about 1.4s
+/// before the position moved). Simply calling `play()` again cannot
+/// help: just_audio's Dart `play()` returns early while `playing` is
+/// true, and the Darwin plugin likewise ignores a play request while
+/// its internal playing flag is set. The backend therefore kicks in
+/// two stages, both scoped to the load generation and to an unchanged
+/// play intent:
+///
+/// 1. Ready kick: the first transition to
+///    [ProcessingState.ready] after the eager play re-asserts the
+///    playback rate (`setSpeed` reaches the native player and sets
+///    `AVPlayer.rate` again even at the same speed).
+/// 2. Watchdog kick: if the position still has not advanced
+///    [positionAdvanceThresholdMs] past the initial position
+///    [watchdogDelay] after ready, one pause -> play restart forces
+///    the rate through a real transition. Bounded to
+///    [maxWatchdogKicks] per generation.
+///
+/// A pause, stop, seek, skip (new generation) or interruption cancels
+/// or blocks the kicks through the intent checks in the backend.
+@visibleForTesting
+class EagerPlaybackKickTracker {
+  static const Duration watchdogDelay = Duration(milliseconds: 500);
+  static const int maxWatchdogKicks = 1;
+  static const int positionAdvanceThresholdMs = 100;
+
+  int _generation = -1;
+  int _initialPositionMs = 0;
+  bool _readyKickDone = false;
+  int _watchdogKicks = 0;
+  bool _positionAdvanced = false;
+  bool _cancelled = false;
+
+  int get generation => _generation;
+  bool get positionAdvanced => _positionAdvanced;
+  int get watchdogKicks => _watchdogKicks;
+  bool get cancelled => _cancelled;
+
+  /// Arms the tracker for the eager play of load [generation],
+  /// resetting any state from a previous source (including a fallback
+  /// re-issuance within the same generation).
+  void arm({required int generation, required int initialPositionMs}) {
+    _generation = generation;
+    _initialPositionMs = initialPositionMs;
+    _readyKickDone = false;
+    _watchdogKicks = 0;
+    _positionAdvanced = false;
+    _cancelled = false;
+  }
+
+  /// Cancels pending kicks (pause, stop, seek, dispose).
+  void cancel() {
+    _cancelled = true;
+  }
+
+  bool _isCurrent(int generation) =>
+      !_cancelled && generation == _generation && generation >= 0;
+
+  /// Whether the ready kick should fire now. Fires at most once per
+  /// arming, only while the play intent still stands and the engine
+  /// reports playing.
+  bool onReady({
+    required int generation,
+    required bool intentIsPlay,
+    required bool playing,
+  }) {
+    if (!_isCurrent(generation) || _readyKickDone) return false;
+    if (!intentIsPlay || !playing) return false;
+    _readyKickDone = true;
+    return true;
+  }
+
+  /// Records a position update. Only counts after the ready kick, so
+  /// a previous track's position emitted around the load cannot mark
+  /// the new source as advanced and disable the watchdog.
+  void onPosition(int positionMs) {
+    if (_cancelled || !_readyKickDone || _positionAdvanced) return;
+    if (positionMs > _initialPositionMs + positionAdvanceThresholdMs) {
+      _positionAdvanced = true;
+    }
+  }
+
+  /// Whether the watchdog restart should fire now: ready was reached,
+  /// the position never advanced, the play intent still stands, the
+  /// engine still reports ready + playing, and the bounded budget
+  /// for this generation is not spent.
+  bool onWatchdog({
+    required int generation,
+    required bool intentIsPlay,
+    required bool playing,
+    required bool ready,
+    required int positionMs,
+  }) {
+    if (!_isCurrent(generation) || !_readyKickDone) return false;
+    if (_watchdogKicks >= maxWatchdogKicks) return false;
+    if (!intentIsPlay || !playing || !ready) return false;
+    onPosition(positionMs);
+    if (_positionAdvanced) return false;
+    _watchdogKicks++;
+    return true;
+  }
+}
+
+/// Whether a watchdog pause -> play restart may still proceed after
+/// the pause has landed (#263 audit): a seek, pause or stop during
+/// the pause cancels the tracker or flips the intent, and a track
+/// that reached a terminal state (completed) or idle in between must
+/// not be restarted. Buffering must restart: the pause itself can
+/// push a ready source back into buffering, and not playing then
+/// would leave it paused for good. Loading is a new source being
+/// handed over (a fallback or the next track), which issues its own
+/// play, so the restart stands down for it.
+@visibleForTesting
+bool shouldContinueEagerRestart({
+  required bool trackerCancelled,
+  required bool intentIsPlay,
+  required ProcessingState processingState,
+}) =>
+    !trackerCancelled &&
+    intentIsPlay &&
+    (processingState == ProcessingState.ready ||
+        processingState == ProcessingState.buffering);
+
 /// Tracks buffered position for [NativeAudioBackend], clamping live and
 /// negative values to 0.
 ///
@@ -538,6 +681,21 @@ class NativeAudioBackend implements AudioBackend {
   /// previous track and must not be attributed to the new one (#263).
   int _leftCompletedGeneration = -1;
 
+  /// Eager-playback kick state for the current load (#263): ready
+  /// rate re-assertion plus one bounded watchdog restart when the
+  /// position stays at the start after ready. Intent snapshots let a
+  /// later pause, stop or OS-side interruption win over the kicks,
+  /// while a later play (the controller's post-load `play()`) does
+  /// not cancel them.
+  final _eagerKickTracker = EagerPlaybackKickTracker();
+  Timer? _eagerWatchdogTimer;
+  int _eagerKickBackendIntent = -1;
+  int _eagerKickHandlerIntent = -1;
+  Stopwatch? _eagerKickStopwatch;
+
+  /// Whether the newest intent issued through this backend is play.
+  bool _playIntentIsPlay = false;
+
   bool get _completedIsStaleDuringLoad => isStaleCompletionDuringLoad(
     loadInFlight: _loadInFlightGeneration == _loadGeneration,
     eagerPlayIssued: _eagerPlayIssuedGeneration == _loadGeneration,
@@ -596,6 +754,7 @@ class NativeAudioBackend implements AudioBackend {
   }
 
   void _bindHandlerStreams(_YtmAudioServiceHandler handler) {
+    handler.onExternalSeek = _cancelEagerKick;
     _playerStateSub?.cancel();
     _positionSub?.cancel();
     _durationSub?.cancel();
@@ -606,6 +765,9 @@ class NativeAudioBackend implements AudioBackend {
     _playerStateSub = handler.player.playerStateStream.listen((state) {
       if (_disposed) return;
       final processing = state.processingState;
+      if (processing == ProcessingState.ready && state.playing) {
+        _maybeEagerReadyKick(handler);
+      }
       if (processing != ProcessingState.completed &&
           _loadInFlightGeneration == _loadGeneration) {
         _leftCompletedGeneration = _loadGeneration;
@@ -654,6 +816,7 @@ class NativeAudioBackend implements AudioBackend {
     _positionSub = handler.player.positionStream.listen((pos) {
       if (_disposed) return;
       _positionMs = pos.inMilliseconds;
+      _eagerKickTracker.onPosition(_positionMs);
       if (!_positionController.isClosed) {
         _positionController.add(_positionMs);
       }
@@ -774,6 +937,90 @@ class NativeAudioBackend implements AudioBackend {
     });
   }
 
+  /// Whether the play intent behind the armed eager kick still
+  /// stands (#263): neither this backend nor the handler (OS media
+  /// controls, becoming-noisy, interruptions) has seen a newer
+  /// pause or stop since the eager play was issued. A newer play
+  /// keeps the kick alive.
+  bool _eagerKickIntentIsPlay(_YtmAudioServiceHandler handler) {
+    final backendOk =
+        _playIntentCounter == _eagerKickBackendIntent || _playIntentIsPlay;
+    final handlerOk =
+        handler.playIntent == _eagerKickHandlerIntent ||
+        handler.playIntentIsPlay;
+    return backendOk && handlerOk && !handler.externalPlaybackActive;
+  }
+
+  /// Fires the ready kick for the armed eager load, if due (#263),
+  /// and schedules the position watchdog. Called on the ready
+  /// transition and right after arming when the engine is already
+  /// ready (a load that settled before the eager issuance signal).
+  void _maybeEagerReadyKick(_YtmAudioServiceHandler handler) {
+    if (_disposed) return;
+    final generation = _eagerKickTracker.generation;
+    if (generation != _loadGeneration) return;
+    final due = _eagerKickTracker.onReady(
+      generation: generation,
+      intentIsPlay: _eagerKickIntentIsPlay(handler),
+      playing: handler.player.playing,
+    );
+    if (!due) return;
+    DeviceLog.write(
+      'audio',
+      'eagerKick kind=ready pos=${handler.player.position.inMilliseconds} '
+          'elapsedMs=${_eagerKickStopwatch?.elapsedMilliseconds ?? -1}',
+    );
+    handler.kickEagerRate(_playbackSpeed);
+    _eagerWatchdogTimer?.cancel();
+    _eagerWatchdogTimer = Timer(
+      EagerPlaybackKickTracker.watchdogDelay,
+      () => _runEagerWatchdog(handler, generation),
+    );
+  }
+
+  /// Watchdog for a stuck eager start (#263): ready + playing for
+  /// [EagerPlaybackKickTracker.watchdogDelay] without the position
+  /// advancing gets one pause -> play restart, because a plain
+  /// `play()` re-issue is a no-op in both just_audio layers while
+  /// the playing flag is set.
+  void _runEagerWatchdog(_YtmAudioServiceHandler handler, int generation) {
+    if (_disposed || generation != _loadGeneration) return;
+    final positionMs = handler.player.position.inMilliseconds;
+    final due = _eagerKickTracker.onWatchdog(
+      generation: generation,
+      intentIsPlay: _eagerKickIntentIsPlay(handler),
+      playing: handler.player.playing,
+      ready: handler.player.processingState == ProcessingState.ready,
+      positionMs: positionMs,
+    );
+    DeviceLog.write(
+      'audio',
+      'eagerWatchdog pos=$positionMs '
+          'advanced=${_eagerKickTracker.positionAdvanced} kicked=$due '
+          'elapsedMs=${_eagerKickStopwatch?.elapsedMilliseconds ?? -1}',
+    );
+    if (!due) return;
+    unawaited(
+      handler.kickEagerRestart(
+        canContinue: () =>
+            !_disposed &&
+            generation == _loadGeneration &&
+            shouldContinueEagerRestart(
+              trackerCancelled: _eagerKickTracker.cancelled,
+              intentIsPlay: _eagerKickIntentIsPlay(handler),
+              processingState: handler.player.processingState,
+            ),
+      ),
+    );
+  }
+
+  /// Cancels any pending eager kick (pause, stop, seek, dispose).
+  void _cancelEagerKick() {
+    _eagerWatchdogTimer?.cancel();
+    _eagerWatchdogTimer = null;
+    _eagerKickTracker.cancel();
+  }
+
   void _resetRawDuration() {
     _tracksRawDuration = false;
     _rawDurationMs = 0;
@@ -878,6 +1125,8 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     final generation = ++_loadGeneration;
     _loadInFlightGeneration = generation;
+    _eagerWatchdogTimer?.cancel();
+    _eagerWatchdogTimer = null;
     _eagerPlayIssuedGeneration = -1;
     _snapshotLeftCompleted(generation);
     // Snapshot the play intent at entry (#263): a pause, skip, stop or
@@ -949,6 +1198,20 @@ class NativeAudioBackend implements AudioBackend {
           );
           _eagerPlayIssuedGeneration = generation;
           eagerIssuedMs = loadStopwatch.elapsedMilliseconds;
+          // Arm the ready/watchdog kicks for this generation (#263).
+          // A fallback re-issuance re-arms and resets the budget.
+          _eagerWatchdogTimer?.cancel();
+          _eagerKickTracker.arm(
+            generation: generation,
+            initialPositionMs: initialPositionMs,
+          );
+          _eagerKickBackendIntent = _playIntentCounter;
+          _eagerKickHandlerIntent = handler.playIntent;
+          _eagerKickStopwatch = loadStopwatch;
+          if (handler.player.processingState == ProcessingState.ready &&
+              handler.player.playing) {
+            _maybeEagerReadyKick(handler);
+          }
         },
         onSourceIssued: () {
           if (generation == _loadGeneration) {
@@ -967,6 +1230,10 @@ class NativeAudioBackend implements AudioBackend {
             // Error suppression deliberately stays on until this whole
             // setAudioSource settles.
             if (generation == _loadGeneration) {
+              // The failed source's eager kicks must not fire against
+              // the fallback load; its own issuance re-arms them
+              // (#263 audit).
+              _cancelEagerKick();
               _bufferedTracker.beginLoad(isLive: isLive);
               // Until the fallback issuance re-issues eager play, a
               // completion belongs to the failed source, not the new one.
@@ -1069,6 +1336,10 @@ class NativeAudioBackend implements AudioBackend {
     required PlayerException originalError,
   }) async {
     if (_disposed || generation != _loadGeneration) return;
+    // The failed source's eager kick tracker and watchdog must not
+    // fire against the fallback load or its play() below; the
+    // fallback issues play itself and arms no kicks (#263 audit).
+    _cancelEagerKick();
     final resumeMs = _positionMs;
     _resetRawDuration();
     _loadInFlightGeneration = generation;
@@ -1188,6 +1459,7 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> play() async {
     if (_disposed) return;
     _playIntentCounter++;
+    _playIntentIsPlay = true;
     final handler = await _ensureHandler();
     // アプリ内からの再生。OS からの再生要求の外部処理には影響されない。
     await handler.playFromBackend();
@@ -1218,6 +1490,8 @@ class NativeAudioBackend implements AudioBackend {
     // Recorded even without a handler, so it wins over a pending eager
     // play whose load is still creating the handler (#263).
     _playIntentCounter++;
+    _playIntentIsPlay = false;
+    _cancelEagerKick();
     final handler = _handler;
     if (handler != null) {
       await handler.pauseFromBackend();
@@ -1227,6 +1501,9 @@ class NativeAudioBackend implements AudioBackend {
   @override
   Future<void> seek(int positionMs) async {
     if (_disposed) return;
+    // A seek changes the expected position; the stuck-start
+    // watchdog must not restart playback against it (#263).
+    _cancelEagerKick();
     final handler = _handler;
     if (handler != null) {
       await handler.seekFromBackend(
@@ -1263,6 +1540,8 @@ class NativeAudioBackend implements AudioBackend {
   Future<void> stop() async {
     if (_disposed) return;
     _playIntentCounter++;
+    _playIntentIsPlay = false;
+    _cancelEagerKick();
     _loadGeneration++;
     _loadInFlightGeneration = -1;
     _eagerPlayIssuedGeneration = -1;
@@ -1285,6 +1564,8 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     _disposed = true;
     _playIntentCounter++;
+    _playIntentIsPlay = false;
+    _cancelEagerKick();
     _loadGeneration++;
     _loadInFlightGeneration = -1;
     _eagerPlayIssuedGeneration = -1;
@@ -1293,6 +1574,13 @@ class NativeAudioBackend implements AudioBackend {
     _fallbackHeaders = const {};
     _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
+    // The handler is shared: drop our external-seek hook so a seek
+    // after dispose cannot call into this backend, unless a newer
+    // backend has already replaced it.
+    final handler = _handler;
+    if (handler != null && handler.onExternalSeek == _cancelEagerKick) {
+      handler.onExternalSeek = null;
+    }
     await _playerStateSub?.cancel();
     await _positionSub?.cancel();
     await _durationSub?.cancel();
@@ -1380,6 +1668,12 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
 
   /// Current play intent, snapshotted by an eager load (#263).
   int get playIntent => _playIntent;
+
+  /// Whether the newest intent seen by this handler is play (#263).
+  /// OS pauses, becoming-noisy and interruptions clear it, so an
+  /// eager kick armed before them cannot restart playback.
+  bool _playIntentIsPlay = false;
+  bool get playIntentIsPlay => _playIntentIsPlay;
 
   /// ExoPlayer requests and handles audio focus for video by itself. Its
   /// request makes `audio_session` report a focus loss, which must not be
@@ -1607,7 +1901,12 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     await player.setVolume(_userVolume);
   }
 
-  /// OS のメディア操作（と割り込みからの復帰）による再生要求。外部処理中は
+  /// Called when an OS media-control seek reaches this handler, so
+  /// the backend can cancel pending eager kicks exactly like an
+  /// in-app seek (#263 audit). Backend-initiated seeks go through
+  /// [seekFromBackend] and cancel in the backend itself.
+  void Function()? onExternalSeek;
+
   /// 自分では再生せず、要求を流すだけにする（所有者が再生し直す）。
   @override
   Future<void> play() async {
@@ -1638,6 +1937,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       return _playIntent;
     }
     final intent = ++_playIntent;
+    _playIntentIsPlay = true;
     _interruption.cancelResume();
     unawaited(() async {
       try {
@@ -1646,6 +1946,16 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       } catch (_) {}
     }());
     if (intent != _playIntent) return _playIntent;
+    // Re-assert the no-wait start at issuance (#263): the load
+    // configuration sets it at player creation, but the runtime
+    // setter exists for this flag, so make sure no creation-order
+    // path left AVPlayer waiting to minimize stalling while the
+    // eager play is issued against an empty buffer.
+    unawaited(
+      player
+          .setAutomaticallyWaitsToMinimizeStalling(false)
+          .catchError((Object _) {}),
+    );
     unawaited(
       player.play().catchError((Object _) {
         // Playback errors are reported through errorStream.
@@ -1657,6 +1967,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   /// アプリ内からの再生。OS のメディア操作ではないため外部処理の判定を通さない。
   Future<void> playFromBackend() async {
     final intent = ++_playIntent;
+    _playIntentIsPlay = true;
     _interruption.cancelResume();
     try {
       final session = await AudioSession.instance;
@@ -1686,6 +1997,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     }
     if (!_externalPlaybackActive) {
       _playIntent++;
+      _playIntentIsPlay = false;
       await player.pause();
     }
   }
@@ -1693,8 +2005,53 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   /// バックエンド内部からの一時停止。OS のメディア操作ではないため通知しない。
   Future<void> pauseFromBackend() {
     _playIntent++;
+    _playIntentIsPlay = false;
     _interruption.cancelResume();
     return player.pause();
+  }
+
+  /// Re-asserts the playback rate for an eager start that reached
+  /// ready (#263). A plain `player.play()` re-issue is a no-op while
+  /// just_audio's playing flag is set (both the Dart layer and the
+  /// Darwin plugin return early), but `setSpeed` always reaches the
+  /// native player and sets `AVPlayer.rate` again. If the playing
+  /// flag was lost (for example an interruption), play is issued
+  /// for real instead.
+  void kickEagerRate(double speed) {
+    unawaited(player.setSpeed(speed).catchError((Object _) {}));
+    if (!player.playing) {
+      unawaited(
+        player.play().catchError((Object _) {
+          // Playback errors are reported through errorStream.
+        }),
+      );
+    }
+  }
+
+  /// One pause -> play restart for an eager start whose position
+  /// stayed at the beginning after ready (#263). Bypasses the
+  /// intent counters on purpose: the backend has already checked
+  /// that the play intent still stands, and [canContinue] re-checks
+  /// it after the pause so a pause or skip landing in between wins
+  /// and playback is not restarted against it.
+  Future<void> kickEagerRestart({required bool Function() canContinue}) async {
+    try {
+      await player.pause();
+    } catch (_) {
+      // A failed pause must not strand the restart (or surface as an
+      // unhandled error): fall through to the same checks and still
+      // re-issue play while the intent stands (#263 audit).
+    }
+    // The track may have completed, gone idle, or been paused or
+    // skipped while the pause landed; canContinue re-checks the
+    // generation, the intent and the processing state (ready or
+    // buffering restart, terminal/idle/loading do not).
+    if (!canContinue()) return;
+    unawaited(
+      player.play().catchError((Object _) {
+        // Playback errors are reported through errorStream.
+      }),
+    );
   }
 
   @override
@@ -1705,6 +2062,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       }
       return;
     }
+    // An OS seek changes the expected position like an in-app seek:
+    // pending eager kicks must not restart playback against it
+    // (#263 audit).
+    onExternalSeek?.call();
     await seekFromBackend(position);
   }
 
@@ -1726,6 +2087,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     _playIntent++;
+    _playIntentIsPlay = false;
     _interruption.cancelResume();
     final wasExternal = _externalPlaybackActive;
     clearExternalPlayback();
