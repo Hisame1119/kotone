@@ -78,9 +78,9 @@ abstract class VideoPlaybackBackend {
 
   Future<void> play();
 
-  /// Idempotently resumes video playback when returning to the foreground
-  /// without seeking or reloading (covers OS silent suspension while
-  /// backgrounded).
+  /// Resumes a video the OS stopped (even silently) while backgrounded,
+  /// without seeking or reloading. A video that is still advancing is left
+  /// untouched, so returning to the foreground never breaks the sound.
   Future<void> resumeAfterForeground();
 
   Future<void> pause();

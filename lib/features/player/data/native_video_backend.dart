@@ -292,6 +292,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   /// Bumped by play / pause so a late play never overrides a newer pause.
   int _playbackIntent = 0;
+
+  /// Bumped by every return to the foreground, so only the latest may resume.
+  int _resumeRequest = 0;
   int _positionMs = 0;
   int _bufferedPositionMs = 0;
   int _durationMs = 0;
@@ -641,26 +644,71 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   @override
   Future<void> resumeAfterForeground() async {
+    final request = ++_resumeRequest;
     final intent = _playbackIntent;
     final c = _controller;
-    if (_disposed ||
-        c == null ||
-        !c.value.isInitialized ||
-        c.value.hasError ||
-        _completedEmitted) {
-      return;
+    bool isCurrent() =>
+        !_disposed &&
+        request == _resumeRequest &&
+        intent == _playbackIntent &&
+        c != null &&
+        identical(_controller, c) &&
+        c.value.isInitialized &&
+        !c.value.hasError &&
+        !_completedEmitted;
+    if (c == null || !isCurrent()) return;
+
+    // Activating the session and calling play() again can break the sound of a
+    // player that never stopped. ExoPlayer takes a repeated play() as a no-op.
+    if (!handlesAudioFocus) {
+      final advancing = await _isAdvancing(c, isCurrent);
+      if (!isCurrent()) return;
+      DeviceLog.write(
+        'video-backend',
+        'foreground resume advancing=$advancing live=$_isLive',
+      );
+      if (advancing) return;
     }
+
     await _prepareIosBackgroundPlayback();
+    if (!isCurrent()) return;
     await _activateAudioSession();
-    if (_disposed ||
-        intent != _playbackIntent ||
-        !identical(_controller, c) ||
-        !c.value.isInitialized ||
-        c.value.hasError ||
-        _completedEmitted) {
-      return;
-    }
+    if (!isCurrent()) return;
     await c.play();
+  }
+
+  static const int _advanceProbeCount = 5;
+  static const Duration _advanceProbeInterval = Duration(milliseconds: 200);
+
+  /// Whether the position of [c] really moves. The OS can stop a video without
+  /// reporting it, so `isPlaying` alone does not tell.
+  ///
+  /// Samples are compared with the one before, as a live stream may jump back
+  /// once. A failed read is skipped and does not count as a stop.
+  Future<bool> _isAdvancing(
+    VideoPlayerController c,
+    bool Function() isCurrent,
+  ) async {
+    if (!c.value.isPlaying) return false;
+    var previous = await _readPosition(c);
+    for (var i = 0; i < _advanceProbeCount; i++) {
+      await Future<void>.delayed(_advanceProbeInterval);
+      if (!isCurrent() || !c.value.isPlaying) return false;
+      final position = await _readPosition(c);
+      if (position == null) continue;
+      if (previous != null && position > previous) return true;
+      previous = position;
+    }
+    return false;
+  }
+
+  /// Asks the OS player, not the value cached by the plugin.
+  Future<Duration?> _readPosition(VideoPlayerController c) async {
+    try {
+      return await c.position;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _prepareIosBackgroundPlayback() async {
