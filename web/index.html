@@ -30,10 +30,92 @@
       padding: 0;
       height: 100%;
     }
+    #kotone-boot {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      color: #F5F6FA;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      z-index: 1;
+    }
+    #kotone-boot .wordmark {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    #kotone-boot .spinner {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 3px solid rgba(245, 246, 250, 0.18);
+      border-top-color: #FF7A45;
+      animation: kotone-spin 0.9s linear infinite;
+    }
+    @keyframes kotone-spin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #kotone-boot .spinner { animation: none; }
+    }
+    #kotone-boot-failure {
+      display: none;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 360px;
+      padding: 0 24px;
+      text-align: center;
+      line-height: 1.6;
+      font-size: 15px;
+    }
+    #kotone-boot-failure button {
+      margin-top: 16px;
+      padding: 10px 28px;
+      border: 0;
+      border-radius: 999px;
+      background: #FF7A45;
+      color: #0A0A0F;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
   </style>
   <script src="vendor/hls.min.js" defer></script>
 </head>
 <body>
+  <div id="kotone-boot" role="status" aria-label="Kotone loading">
+    <div class="wordmark">Kotone</div>
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="kotone-boot-failure">
+      <div>読み込みに失敗しました。通信環境を確認して、もう一度お試しください。</div>
+      <button type="button" id="kotone-boot-reload">再読み込み</button>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var boot = document.getElementById('kotone-boot');
+      var failure = document.getElementById('kotone-boot-failure');
+      var framed = false;
+      var timer = window.setTimeout(function () {
+        if (framed) return;
+        var spinner = boot.querySelector('.spinner');
+        if (spinner) spinner.style.display = 'none';
+        failure.style.display = 'block';
+      }, 30000);
+      document.getElementById('kotone-boot-reload')
+        .addEventListener('click', function () {
+          window.location.reload();
+        });
+      window.addEventListener('flutter-first-frame', function () {
+        framed = true;
+        window.clearTimeout(timer);
+        if (boot.parentNode) boot.parentNode.removeChild(boot);
+      });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
