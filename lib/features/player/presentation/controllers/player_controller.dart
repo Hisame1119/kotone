@@ -616,6 +616,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// [_directLoadGeneration]: the play() after the load must not override
   /// a pause that landed during it (#263).
   bool _directLoadPauseRequested = false;
+
+  /// Playing state reported by the backend while events were suppressed
+  /// for the current load, with its playback generation (#263). An
+  /// eager play can reach playing during `setAudioSource`; that state
+  /// is dropped by suppression and the `play()` after the load is a
+  /// no-op in the engine when already playing, so nothing would ever
+  /// reconcile loading -> playing (history and prefetch included).
+  /// The recorded state is replayed once suppression lifts.
+  (int, AudioBackendState)? _suppressedPlayingState;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -1148,6 +1157,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _directLoadGeneration == _playbackGeneration) {
       _completedDuringDirectLoad = true;
     }
+    if (!fromVideo &&
+        backendState.status == PlayerPlaybackStatus.playing &&
+        _isSuppressingBackendEvents &&
+        _mediaSwitchSuppressCount == 0 &&
+        ((acquisition?.loading ?? false) &&
+                acquisition!.generation == _playbackGeneration ||
+            _directLoadGeneration >= 0 &&
+                _directLoadGeneration == _playbackGeneration)) {
+      // Eager audio reached playing during the load; remember it so
+      // the state can be reconciled once suppression lifts (#263).
+      _suppressedPlayingState = (_playbackGeneration, backendState);
+    }
     if (!ref.mounted ||
         _isSuppressingBackendEvents ||
         _stationOwnsBackend ||
@@ -1292,6 +1313,24 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state.currentTrack != null) {
       unawaited(_recoverVideoStream());
     }
+  }
+
+  /// Replays a playing state recorded while backend events were
+  /// suppressed for load [generation], once suppression has lifted
+  /// (#263). Without this the controller stays in loading when the
+  /// eager play already started audio during the load, because the
+  /// `play()` after the load emits nothing when already playing.
+  void _replaySuppressedPlayingState(int generation) {
+    final recorded = _suppressedPlayingState;
+    _suppressedPlayingState = null;
+    if (recorded == null || recorded.$1 != generation) return;
+    if (!ref.mounted ||
+        generation != _playbackGeneration ||
+        _isSuppressingBackendEvents ||
+        state.isUsingVideoBackend) {
+      return;
+    }
+    _handleBackendState(recorded.$2, fromVideo: false);
   }
 
   void _handleBackendPosition(int posMs, {required bool fromVideo}) {
@@ -3859,6 +3898,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final setSourceStart = monotonicNow();
       _directLoadGeneration = generation;
       _completedDuringDirectLoad = false;
+      _suppressedPlayingState = null;
       _directLoadAutoPlay = autoPlay;
       _directLoadPauseRequested = false;
       // Route OS play requests here while the load is in flight, so a
@@ -3961,6 +4001,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       _playbackStartRetries = 0;
       _schedulePlaybackStartCheck(generation);
+      // Reconcile an eager playing state dropped during the load;
+      // the play() below emits nothing when already playing (#263).
+      _replaySuppressedPlayingState(generation);
       await _backend.play();
     } catch (e) {
       if (generation == _playbackGeneration) {
@@ -3973,6 +4016,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _syncRemotePlayRouting();
         }
         _completedDuringDirectLoad = false;
+        _suppressedPlayingState = null;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (_isPlayingOfflineTrack && !_recoveringStream) {
@@ -4361,6 +4405,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         ..completedDuringLoad = false
         ..hasFallbackLoad = selected.fallbackUrl != null
         ..loading = true;
+      _suppressedPlayingState = null;
       final setSourceStart = monotonicNow();
       await _backend.setAudioSource(
         url: selected.url,
@@ -4451,6 +4496,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     _playbackStartRetries = 0;
     _schedulePlaybackStartCheck(generation);
+    // Reconcile an eager playing state dropped during the load;
+    // the play() below emits nothing when already playing (#263).
+    _replaySuppressedPlayingState(generation);
     try {
       await _backend.play();
     } catch (_) {

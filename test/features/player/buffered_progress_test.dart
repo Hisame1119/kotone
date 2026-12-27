@@ -950,6 +950,58 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
     });
 
+    test('eager playing during acquisition load reconciles after '
+        'suppression lifts (#263)', () async {
+      // The backend reaches playing during setAudioSource while
+      // controller events are suppressed, and the play() after the
+      // load is a no-op that emits nothing. The controller must
+      // still leave loading instead of staying stuck.
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      final state = container.read(playerControllerProvider);
+      expect(state.status, PlayerPlaybackStatus.playing);
+      expect(state.isLoadingStream, isFalse);
+      expect(state.isPlaying, isTrue);
+    });
+
+    test('eager playing during direct load reconciles after '
+        'suppression lifts (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack],
+        overrideStreamUrl: 'https://audio.example/direct.m4a',
+      );
+      await _pumpMicrotasks(16);
+      expect(audioBackend.lastEagerPlay, isTrue);
+      expect(audioBackend.status, PlayerPlaybackStatus.playing);
+      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      final state = container.read(playerControllerProvider);
+      expect(state.status, PlayerPlaybackStatus.playing);
+      expect(state.isLoadingStream, isFalse);
+      expect(state.isPlaying, isTrue);
+    });
+
     test('offline direct load requests eagerPlay and a completion during load advances (#263)', () async {
       await offlineStore.saveTrack(
         record: DownloadedTrackRecord(

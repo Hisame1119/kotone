@@ -63,6 +63,11 @@ class MockAudioBackend implements AudioBackend {
   /// Holds [setAudioSource] until completed (simulates a slow load).
   Completer<void>? loadGate;
 
+  /// Test: an eager load reaches playing during [setAudioSource]
+  /// (before [loadGate] completes), like the native backend, and a
+  /// later [play] is then a no-op that emits nothing (#263).
+  bool playEagerlyDuringLoad = false;
+
   /// Delays applied to successive seeks (simulates slow seeks).
   final List<Duration> seekDelays = [];
   int seekCallCount = 0;
@@ -189,9 +194,15 @@ class MockAudioBackend implements AudioBackend {
   }) async {
     if (_disposed) return;
     setSourceCallCount++;
-    // Recorded for tests; the mock itself never starts playing eagerly.
     lastEagerPlay = eagerPlay;
     eagerPlayRequests.add(eagerPlay);
+    final eagerPlaying = eagerPlay && playEagerlyDuringLoad && !isLive;
+    if (eagerPlaying) {
+      // Audio starts while the load is still in flight (#263).
+      _durationMs = isLive ? 0 : (track.durationSeconds ?? 180) * 1000;
+      _status = PlayerPlaybackStatus.playing;
+      _emitState();
+    }
     final gate = loadGate;
     if (gate != null) await gate.future;
     if (_disposed) return;
@@ -204,7 +215,11 @@ class MockAudioBackend implements AudioBackend {
     _positionMs = initialPositionMs;
     _bufferedPositionMs = 0;
     _durationMs = isLive ? 0 : (track.durationSeconds ?? 180) * 1000;
-    _status = PlayerPlaybackStatus.paused;
+    // An eagerly playing source stays playing when the load settles;
+    // the state is reported again here, as the native backend does.
+    if (!eagerPlaying || _status != PlayerPlaybackStatus.playing) {
+      _status = PlayerPlaybackStatus.paused;
+    }
     _emitState();
     _positionController.add(_positionMs);
     _bufferedPositionController.add(0);
@@ -220,6 +235,12 @@ class MockAudioBackend implements AudioBackend {
     playCallCount++;
     if (playStartFailuresRemaining > 0) {
       playStartFailuresRemaining--;
+      return;
+    }
+    // Already playing from an eager start: a no-op that emits
+    // nothing, like just_audio (#263). Scoped to the eager
+    // simulation so other tests keep the mock's emit-on-play shape.
+    if (playEagerlyDuringLoad && _status == PlayerPlaybackStatus.playing) {
       return;
     }
     _status = PlayerPlaybackStatus.playing;

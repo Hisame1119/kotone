@@ -470,25 +470,139 @@ void main() {
     test('stale completion during load is held back until eager play', () {
       // Previous source finishing before the new source is issued.
       expect(
-        isStaleCompletionDuringLoad(loadInFlight: true, eagerPlayIssued: false),
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: false,
+          leftPreviousCompleted: true,
+        ),
         isTrue,
       );
-      // New source finishing after eager play: genuine, even mid-load.
+      // Auto-advance: eager play issued but the player has not left
+      // the previous track's completed state yet, so a completed
+      // state is still the previous track, not the new one.
       expect(
-        isStaleCompletionDuringLoad(loadInFlight: true, eagerPlayIssued: true),
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
+        isTrue,
+      );
+      // New source finishing after eager play and after leaving the
+      // previous completed state: genuine, even mid-load.
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: true,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: true,
+        ),
         isFalse,
       );
       expect(
         isStaleCompletionDuringLoad(
           loadInFlight: false,
           eagerPlayIssued: false,
+          leftPreviousCompleted: false,
         ),
         isFalse,
       );
       expect(
-        isStaleCompletionDuringLoad(loadInFlight: false, eagerPlayIssued: true),
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: true,
+          leftPreviousCompleted: false,
+        ),
         isFalse,
       );
+    });
+
+    test('source issuance waits for platform load dispatch, not the '
+        'setAudioSource call (#263)', () async {
+      // Realistic async lifecycle: setAudioSource suspends across
+      // awaits before the platform load is dispatched, so no
+      // player-state transition happens at call time. Issuance
+      // (eager play + buffered arm) must not fire until the
+      // platform reports loading for the new source.
+      final states = StreamController<PlayerState>.broadcast();
+      final loadGate = Completer<void>();
+      var issued = 0;
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.completed,
+        loadFuture: loadGate.future,
+        onSourceIssued: () => issued++,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The previous track's completed state re-emitted for the new
+      // load generation does not prove dispatch.
+      states.add(PlayerState(true, ProcessingState.completed));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 0);
+
+      // The platform load moves the player out of completed into
+      // loading: dispatch is proven and issuance fires once.
+      states.add(PlayerState(false, ProcessingState.loading));
+      await signalling;
+      expect(issued, 1);
+      states.add(PlayerState(true, ProcessingState.ready));
+      await Future<void>.delayed(Duration.zero);
+      expect(issued, 1);
+      loadGate.complete();
+      await states.close();
+    });
+
+    test('source issuance fires on load settle without a transition, '
+        'and never on load failure (#263)', () async {
+      final states = StreamController<PlayerState>.broadcast();
+      var issued = 0;
+
+      // Previous state already buffering and no distinct transition:
+      // a successful load settle still signals issuance.
+      await signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.buffering,
+        loadFuture: Future<void>.value(),
+        onSourceIssued: () => issued++,
+      );
+      expect(issued, 1);
+
+      // A failed load never signals, so no eager play is issued for
+      // a source that did not load (the fallback signals itself).
+      final failed = Completer<void>();
+      final signalling = signalSourceIssued(
+        playerStateStream: states.stream,
+        before: ProcessingState.ready,
+        loadFuture: failed.future,
+        onSourceIssued: () => issued++,
+      );
+      failed.completeError(StateError('load failed'));
+      await signalling;
+      expect(issued, 1);
+      await states.close();
+    });
+
+    test('issuance transition table (#263)', () {
+      bool issued(ProcessingState before, ProcessingState current) =>
+          isSourceIssuedTransition(before: before, current: current);
+      // Same state never proves dispatch (BehaviorSubject replay).
+      for (final state in ProcessingState.values) {
+        expect(issued(state, state), isFalse, reason: '$state');
+      }
+      expect(
+        issued(ProcessingState.completed, ProcessingState.loading),
+        isTrue,
+      );
+      expect(issued(ProcessingState.ready, ProcessingState.buffering), isTrue);
+      expect(issued(ProcessingState.buffering, ProcessingState.ready), isTrue);
+      expect(
+        issued(ProcessingState.loading, ProcessingState.completed),
+        isTrue,
+      );
+      // Completed from completed/ready is the previous track.
+      expect(issued(ProcessingState.ready, ProcessingState.completed), isFalse);
+      expect(issued(ProcessingState.ready, ProcessingState.idle), isFalse);
     });
 
     test('completion during load is not emitted twice for one track', () {

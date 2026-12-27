@@ -236,12 +236,93 @@ Future<T> loadWithEagerPlay<T>({
 
 /// Whether a completion reported during a load belongs to the previous
 /// source (#263): until the eager play for the new source has been
-/// issued, the engine is still finishing the old one.
+/// issued AND the player has left the previous track's
+/// [ProcessingState.completed], a completed state is still the old
+/// source finishing. Auto-advance starts the next load from completed,
+/// so the completed state can be re-emitted for the new generation
+/// before the platform load moves the player out of it; attributing
+/// that to the new track would skip it.
 @visibleForTesting
 bool isStaleCompletionDuringLoad({
   required bool loadInFlight,
   required bool eagerPlayIssued,
-}) => loadInFlight && !eagerPlayIssued;
+  required bool leftPreviousCompleted,
+}) => loadInFlight && !(eagerPlayIssued && leftPreviousCompleted);
+
+/// Whether a player-state transition proves the platform load for a new
+/// source has actually been dispatched (#263).
+///
+/// `AudioPlayer.setAudioSource` suspends across several awaits before
+/// the platform `load` call, so signalling issuance synchronously after
+/// calling it lets the eager play and the buffered-tracker arm overtake
+/// the platform load and briefly resume the previous track. The first
+/// transition into loading/buffering (or ready, when the previous state
+/// was already loading) can only come from the platform handling the
+/// new source, so issuance is gated on it. A completed state only
+/// proves dispatch when the previous state was loading/buffering: from
+/// completed itself it is indistinguishable from the previous track.
+@visibleForTesting
+bool isSourceIssuedTransition({
+  required ProcessingState before,
+  required ProcessingState current,
+}) {
+  bool isLoadingLike(ProcessingState state) =>
+      state == ProcessingState.loading || state == ProcessingState.buffering;
+  if (isLoadingLike(current)) return !isLoadingLike(before);
+  if (current == ProcessingState.ready) {
+    return before != ProcessingState.ready;
+  }
+  if (current == ProcessingState.completed) return isLoadingLike(before);
+  return false;
+}
+
+/// Signals [onSourceIssued] once the platform load behind [loadFuture]
+/// has actually been dispatched (#263): on the first player-state
+/// transition that proves dispatch (see [isSourceIssuedTransition]),
+/// or when the load settles successfully without such a transition
+/// (a very fast load). A failed load never signals, so no eager play
+/// is issued for a source that did not load; the fallback load signals
+/// at its own dispatch. Completes when the signal has fired or the
+/// load has settled, whichever comes first; the caller still awaits
+/// [loadFuture] itself for duration, fallback and error handling.
+@visibleForTesting
+Future<void> signalSourceIssued({
+  required Stream<PlayerState> playerStateStream,
+  required ProcessingState before,
+  required Future<void> loadFuture,
+  required void Function() onSourceIssued,
+}) async {
+  var issued = false;
+  final done = Completer<void>();
+  void issue() {
+    if (issued) return;
+    issued = true;
+    onSourceIssued();
+    if (!done.isCompleted) done.complete();
+  }
+
+  final sub = playerStateStream.listen((state) {
+    if (isSourceIssuedTransition(
+      before: before,
+      current: state.processingState,
+    )) {
+      issue();
+    }
+  });
+  unawaited(
+    loadFuture.then(
+      (_) => issue(),
+      onError: (Object _) {
+        if (!done.isCompleted) done.complete();
+      },
+    ),
+  );
+  try {
+    await done.future;
+  } finally {
+    await sub.cancel();
+  }
+}
 
 /// Whether a completion-during-load should be emitted on the completed
 /// stream (#263): not when the state stream already emitted it for this
@@ -423,10 +504,29 @@ class NativeAudioBackend implements AudioBackend {
   /// has not settled yet (a very short track).
   int _eagerPlayIssuedGeneration = -1;
 
+  /// Load generation for which the player has left the previous
+  /// track's [ProcessingState.completed], or -1. Auto-advance loads
+  /// the next track from completed; until the platform load moves the
+  /// player out of it, a completed state still belongs to the
+  /// previous track and must not be attributed to the new one (#263).
+  int _leftCompletedGeneration = -1;
+
   bool get _completedIsStaleDuringLoad => isStaleCompletionDuringLoad(
     loadInFlight: _loadInFlightGeneration == _loadGeneration,
     eagerPlayIssued: _eagerPlayIssuedGeneration == _loadGeneration,
+    leftPreviousCompleted: _leftCompletedGeneration == _loadGeneration,
   );
+
+  /// Snapshots whether the player is already out of completed at the
+  /// start of load [generation]; the state listener marks it later
+  /// when the platform load moves the player out of completed.
+  void _snapshotLeftCompleted(int generation) {
+    final processing = _handler?.player.processingState;
+    _leftCompletedGeneration =
+        processing != null && processing != ProcessingState.completed
+        ? generation
+        : -1;
+  }
 
   Future<_YtmAudioServiceHandler> _ensureHandler() async {
     final existing = _handler;
@@ -474,6 +574,10 @@ class NativeAudioBackend implements AudioBackend {
     _playerStateSub = handler.player.playerStateStream.listen((state) {
       if (_disposed) return;
       final processing = state.processingState;
+      if (processing != ProcessingState.completed &&
+          _loadInFlightGeneration == _loadGeneration) {
+        _leftCompletedGeneration = _loadGeneration;
+      }
       // A completion during a load whose eager play has not been issued
       // yet is the previous source finishing, not the new one (#263).
       final staleCompleted =
@@ -506,7 +610,11 @@ class NativeAudioBackend implements AudioBackend {
           _completedEmittedForTrack = true;
           _completedController.add(null);
         }
-      } else {
+      } else if (processing != ProcessingState.completed) {
+        // Only leaving completed re-arms completion reporting. A stale
+        // completed re-emitted for the next load generation must not
+        // reset it, or the previous track's completion would be
+        // emitted again as the new track's (#263).
         _completedEmittedForTrack = false;
       }
     });
@@ -739,6 +847,7 @@ class NativeAudioBackend implements AudioBackend {
     final generation = ++_loadGeneration;
     _loadInFlightGeneration = generation;
     _eagerPlayIssuedGeneration = -1;
+    _snapshotLeftCompleted(generation);
     // Snapshot the play intent at entry (#263): a pause, skip, stop or
     // becoming-noisy that lands before the eager play is issued must win
     // over it. The backend counter covers intents issued before the
@@ -785,6 +894,9 @@ class NativeAudioBackend implements AudioBackend {
       final handler = await _ensureHandler();
       if (_disposed || generation != _loadGeneration) return;
       eagerHandlerIntent ??= handler.playIntent;
+      // The previous track may have completed while the handler was
+      // being created; re-snapshot before the load starts (#263).
+      _snapshotLeftCompleted(generation);
       final loadedUrl = await loadWithEagerPlay<String>(
         eagerPlay: eagerPlay && !keepExternalPlayback && !isLive,
         canEagerPlay: () =>
@@ -827,6 +939,7 @@ class NativeAudioBackend implements AudioBackend {
               // Until the fallback issuance re-issues eager play, a
               // completion belongs to the failed source, not the new one.
               _eagerPlayIssuedGeneration = -1;
+              _snapshotLeftCompleted(generation);
             }
           },
           load: (sourceUrl) => handler.loadTrack(
@@ -853,7 +966,8 @@ class NativeAudioBackend implements AudioBackend {
       final processing = handler.player.processingState;
       final completedDuringLoad =
           processing == ProcessingState.completed &&
-          _eagerPlayIssuedGeneration == generation;
+          _eagerPlayIssuedGeneration == generation &&
+          _leftCompletedGeneration == generation;
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
@@ -926,6 +1040,7 @@ class NativeAudioBackend implements AudioBackend {
     _resetRawDuration();
     _loadInFlightGeneration = generation;
     _eagerPlayIssuedGeneration = -1;
+    _snapshotLeftCompleted(generation);
     _suppressingErrorsForFallback = true;
     _bufferedTracker.beginLoad(isLive: false);
     try {
@@ -1019,6 +1134,23 @@ class NativeAudioBackend implements AudioBackend {
     await handler.playFromBackend();
     if (_disposed) return;
     await _applySpeedIfNeeded(handler);
+    // An eager play may already be playing while the caller was still
+    // suppressing backend events during the load, so the playing state
+    // was dropped and this play() is a no-op in the engine that emits
+    // nothing (#263). Re-emit the current state so the caller can
+    // reconcile loading -> playing instead of staying stuck.
+    if (!_disposed &&
+        handler.player.playing &&
+        handler.player.processingState == ProcessingState.ready &&
+        !_stateController.isClosed) {
+      _stateController.add(
+        AudioBackendState(
+          status: PlayerPlaybackStatus.playing,
+          durationMs: _durationMs,
+          rawDurationMs: _rawDurationMs,
+        ),
+      );
+    }
   }
 
   @override
@@ -1382,20 +1514,31 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     }
 
     final source = buildNativeAudioSource(url, headers: headers);
-    // Issue the source first and only then signal issuance (#263): the
-    // eager play and the buffered tracker arm run synchronously in this
-    // call stack, so their method-channel calls are ordered after the
-    // setAudioSource call (with its initial position) and can neither
-    // blip the previous track nor start from the wrong position. The
-    // load future itself is still awaited here, keeping preload
-    // completion, fallback and error handling as before.
+    // Signal issuance only once the platform load has actually been
+    // dispatched (#263): setAudioSource suspends across several awaits
+    // before the platform load call, so signalling synchronously here
+    // would let the eager play (and its speed change) and the buffered
+    // tracker arm overtake the load, briefly resuming the previous
+    // track or passing its buffered values. The gate fires on the
+    // first player-state transition that proves dispatch, or when the
+    // load settles. The load future itself is still awaited here,
+    // keeping preload completion, fallback and error handling as
+    // before.
+    final before = player.processingState;
     final loadFuture = player.setAudioSource(
       source,
       initialPosition: initialPositionMs > 0
           ? Duration(milliseconds: initialPositionMs)
           : null,
     );
-    onSourceIssued?.call();
+    if (onSourceIssued != null) {
+      await signalSourceIssued(
+        playerStateStream: player.playerStateStream,
+        before: before,
+        loadFuture: loadFuture.then((_) {}),
+        onSourceIssued: onSourceIssued,
+      );
+    }
     await loadFuture;
     await player.setVolume(_userVolume);
   }
@@ -1425,8 +1568,9 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   /// cancels any pending interruption resume and bumps the intent, so a
   /// pause issued afterwards wins. If [expectedIntent] no longer matches,
   /// a newer play or pause already superseded this load and nothing is
-  /// issued. The play call itself is issued synchronously, right after
-  /// the setAudioSource call, so method-channel ordering is preserved;
+  /// issued. Callers gate this on the platform load actually being
+  /// dispatched (see [signalSourceIssued]), so the play request can
+  /// never overtake the load and resume the previous track;
   /// audio-session activation runs alongside and the caller's regular
   /// [playFromBackend] after the load re-asserts both. Returns the intent
   /// to snapshot for a possible fallback issuance.
