@@ -2081,6 +2081,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                           drawerFull ||
                                           overlayFade <= 0.01 ||
                                           !playerState.isPlaying,
+                                      visible: overlayFade > 0.01,
                                       externalTickMs: _ambientTickMs,
                                     ),
                                   ),

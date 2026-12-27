@@ -65,7 +65,7 @@
 
 ### 1.4 描画制約・アセット
 
-- 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。
+- 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。テクスチャ差し替え・削除・シェーダー初回ロードは表示中の混合率・重みから連続に遷移する一回限りのクロスフェード（33ms 刻み、約 0.6 秒、完了で停止）で即時切替をしない。定常更新はネイティブ約 30Hz・Web 約 10Hz（発熱対策）、歌詞位置同期は Web のみ約 30Hz へ間引く。遷移完了後は片側サンプルのみ、重み 0 ではサンプルしない。全画面プレイヤーが閉じている等の完全非表示（`visible: false`）では遷移も止めてフレームを発生させず、表示に戻った時点で続きから遷移する。
 - 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。一時メッセージ窓（`AppGlassMessageSurface`）の `floating` はぼかし半径 16（省電力時・Android はぼかしなし＋高不透明度色面）、`inline` バナーはぼかしなし（`enableBlur: false`）。
 - 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。
 - ダウンロードページの 3 リストの絵は同梱アセット固定（`download_models.dart` の定数、`pubspec.yaml` に個別登録）:
@@ -166,7 +166,7 @@
   - ステーションのミニプレイヤー（#252）: 曲（`currentTrack`）があれば曲のミニプレイヤーの 8pt 上に重ね、曲が無い・`resumeCandidate` だけのときは曲の位置に 1 段で出す（`PlayerOverlayHost`、`/station` では出さない）。タブバーの折りたたみ時、丸ボタンの分の余白は下段（または単独のステーション）だけに付け、上段は全幅のまま下がる。左右スワイプ（`shouldDismissStationSwipe`: 幅の 30% 以上、または 700px/s 以上）と閉じるボタンは `StationController.close()` で終了し、曲は一時停止のまま残す。下段から曲の全画面を開くと決まった時、または最上部へ達した時に `takeForSong()` でステーションを止める（途中で戻したドラッグでは止めない）。停止は `_releaseBackendsForSong()` で 1 回にまとめ、停止中に別の局が始まったらその局の状態・所有権・イベントに触れない。
 - 再生位置の正本と更新（#238）:
   - 再生中の位置は `PlayerQueueState.positionMs` に載せない（画面全体が組み直されるため）。表示は `playerPositionNotifierProvider`、処理は `currentPlaybackPositionMs`（取れないときの控えは `_lastKnownPositionMs`）を使う。`state.positionMs` が正しいのは、曲開始・シーク・非再生への遷移・取り直し・曲と動画の入れ替えなどの節目だけ。節目の位置は `_setDiscretePositionMs` で通知側と控えへ同時に書く。
-  - 全画面プレイヤーの位置同期とアンビエント背景は 1 本のタイマー（`_syncFrameClock`）で動かし、別のタイマーを足さない。再生中・前面・表示中・曲が所有しているときだけ動かし、`claimExternalClock` / `releaseExternalClock` で所有権を持つ間は再生エンジンからの通常の位置通知を抑える（1 秒以上の飛びと `setImmediate` は常に反映）。
+  - 全画面プレイヤーの位置同期とアンビエント背景の定常更新は 1 本のタイマー（`_syncFrameClock`）で動かし、別の定常タイマーを足さない。例外は背景テクスチャ遷移の一回限りタイマーだけで、遷移中（約 0.6 秒）のみ 33ms で描画し完了で止まる。再生中・前面・表示中・曲が所有しているときだけ動かし、`claimExternalClock` / `releaseExternalClock` で所有権を持つ間は再生エンジンからの通常の位置通知を抑える（1 秒以上の飛びと `setImmediate` は常に反映）。
   - 更新間隔は `PositionSyncPolicy` だけで決める（単語同期歌詞 16 ms・省電力時 33 ms、それ以外 250 ms）。
 - TV へのキャスト（#105。`lib/features/cast/`、フラグ `KOTONE_TV_CAST`）:
   - 有効なビルドでは `audioBackendProvider` が `RoutingAudioBackend` になり、`playbackTargetProvider`（書くのは `CastController` だけ）に応じてスマホか TV（`CastAudioBackend`）の一方だけへ命令し、その側のイベントだけを流す。切り替えは `PlayerController.switchPlaybackTarget` を通し、位置とキューを保って音源を決め直す。
