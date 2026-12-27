@@ -23,6 +23,7 @@
 | ダウンロード | download | 端末への保存。名詞は downloads、動詞は download。オフライン保存も同じ行為を指す |
 | オフライン | offline | 通信なしで再生できる状態。オフラインミックスは Offline Mix（固有名詞） |
 | スマートダウンロード | smart downloads | ライブラリ分と Offline Mix を自動で端末へ保存する仕組み |
+| スマートダウンロードの使用量 | smart downloads usage | スマートダウンロードで保存済みの曲が端末で使っている容量。容量の目安（推定）とは区別する。各言語: ko 사용량、zh 占用空间、zh_Hant 使用空間、es Espacio usado、pt Espaço usado、fr Espace utilisé、de Speicherbelegung、it Spazio usato、ru занимают、uk займають、ar المساحة المستخدمة、hi स्टोरेज、id Penyimpanan、th พื้นที่ที่…ใช้、vi Dung lượng、tr kapladığı alan |
 | 提供元 | provider | 歌詞の取得先サービス。歌詞提供元は lyrics provider |
 | 投票 | vote / voting | Unison 歌詞への高評価・低評価。スコアは score |
 | 再生速度 | playback speed | 0.5x〜2.0x の再生倍率 |
