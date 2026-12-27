@@ -1608,7 +1608,7 @@ void main() {
         seenClients.add(clientName);
         if (clientName == 'VISIONOS') {
           visionOsToken = options.cancelToken;
-          // 1 試行上限ではなく総上限の残りで切り詰められる
+          // Cut off by the remaining deadline, not by the attempt limit.
           return Completer<Map<String, dynamic>>().future;
         }
         return _playableAudioResponse('later_should_not_run');
