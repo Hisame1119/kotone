@@ -35,15 +35,12 @@ enum ThermalLevel {
 
   bool get isHot =>
       this == ThermalLevel.serious || this == ThermalLevel.critical;
-
-  bool get isCooled =>
-      this == ThermalLevel.nominal || this == ThermalLevel.fair;
 }
 
 /// 充電状態と発熱段階のスナップショット。
 ///
-/// [charging] が null の場合は検知できない環境（Web・デスクトップ・
-/// ネイティブ未対応・取得失敗）を表し、自動省電力は働かない。
+/// [charging] が null の場合は充電状態を検知できないことを表す。自動省電力は
+/// 充電状態によらず、[thermalLevel] が unknown のときだけ働かない。
 class DevicePowerState {
   const DevicePowerState({
     this.charging,
@@ -78,28 +75,15 @@ class DevicePowerState {
       'DevicePowerState(charging: $charging, thermal: $thermalLevel)';
 }
 
-/// 自動省電力の入切判定（ヒステリシス付き）。
+/// Whether automatic low power should be on.
 ///
-/// 入る条件は「充電中かつ発熱段階が serious 以上」。一度入ったら、
-/// 充電が終わるか発熱段階が fair 以下へ下がるまで維持し、境界付近で
-/// 入切を繰り返さない。検知できない（charging が null、または
-/// thermalLevel が unknown）場合は現状維持ではなく安全側として切る
-/// （常時対策は別途効いているため、誤って省電力に固定しない）。
-bool nextAutoLowPower({
-  required bool current,
+/// On while [enabled] and the thermal level is serious or higher, whether or
+/// not the device is charging. Off at fair or below, and off when the level is
+/// unknown so that low power never gets stuck on.
+bool shouldAutoLowPower({
   required bool enabled,
-  required DevicePowerState power,
-}) {
-  if (!enabled) return false;
-  final charging = power.charging;
-  if (charging == null || power.thermalLevel == ThermalLevel.unknown) {
-    return false;
-  }
-  if (!charging) return false;
-  if (power.thermalLevel.isHot) return true;
-  if (power.thermalLevel.isCooled) return false;
-  return current;
-}
+  required ThermalLevel thermalLevel,
+}) => enabled && thermalLevel.isHot;
 
 /// 充電・発熱状態の取得元。
 abstract class DevicePowerService {
@@ -112,7 +96,7 @@ abstract class DevicePowerService {
 /// iOS は `UIDevice.batteryState` と `ProcessInfo.thermalState`、
 /// Android はバッテリー Intent と `PowerManager` の thermal status を使う。
 /// Web・デスクトップ・チャンネル未登録環境では [DevicePowerState.unknown]
-/// を返し、自動省電力は働かない（常時対策のみ）。
+/// を返し、発熱段階が unknown のため自動省電力は働かない（常時対策のみ）。
 class MethodChannelDevicePowerService implements DevicePowerService {
   const MethodChannelDevicePowerService();
 
@@ -172,7 +156,7 @@ final devicePowerServiceProvider = Provider<DevicePowerService>(
   (ref) => const MethodChannelDevicePowerService(),
 );
 
-/// 「充電中かつ発熱時に自動で省電力にする」設定（既定 ON）。
+/// 「発熱時に自動で省電力にする」設定（既定 ON）。
 class AutoLowPowerSettingNotifier extends Notifier<bool> {
   static const String prefKey = 'thermal_auto_low_power_v1';
 
@@ -248,30 +232,15 @@ class DevicePowerStateNotifier extends Notifier<DevicePowerState> {
 }
 
 /// 自動省電力が現在効いているか。
-final thermalAutoLowPowerProvider =
-    NotifierProvider<ThermalAutoLowPowerNotifier, bool>(
-      ThermalAutoLowPowerNotifier.new,
-    );
-
-class ThermalAutoLowPowerNotifier extends Notifier<bool> {
-  @override
-  bool build() {
-    final enabled = ref.watch(autoLowPowerSettingProvider);
-    final power = ref.watch(devicePowerStateProvider);
-    // build のたびに前回状態を起点に判定し、ヒステリシスを保つ。
-    // 初回は state 未初期化のため false から始める。
-    final current = _last ?? false;
-    final next = nextAutoLowPower(
-      current: current,
-      enabled: enabled,
-      power: power,
-    );
-    _last = next;
-    return next;
-  }
-
-  bool? _last;
-}
+final thermalAutoLowPowerProvider = Provider<bool>((ref) {
+  return shouldAutoLowPower(
+    enabled: ref.watch(autoLowPowerSettingProvider),
+    // Watch only the thermal level so plugging in or out never re-evaluates.
+    thermalLevel: ref.watch(
+      devicePowerStateProvider.select((s) => s.thermalLevel),
+    ),
+  );
+});
 
 /// 発熱時の自動省電力だけで省電力になっているか（#95）。
 ///

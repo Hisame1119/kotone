@@ -1483,12 +1483,12 @@ class DisplaySettingsPage extends ConsumerWidget {
                 builder: (context, ref, _) {
                   final autoEnabled = ref.watch(autoLowPowerSettingProvider);
                   final autoActive = ref.watch(thermalAutoLowPowerProvider);
-                  final powerState = ref.watch(devicePowerStateProvider);
-                  // 充電・発熱のどちらか一方でも検知できなければ
-                  // 自動省電力は働かない（API 28 以下・バッテリー不明等）。
-                  final unsupported =
-                      powerState.charging == null ||
-                      powerState.thermalLevel == ThermalLevel.unknown;
+                  final thermalLevel = ref.watch(
+                    devicePowerStateProvider.select((s) => s.thermalLevel),
+                  );
+                  // 発熱段階を検知できなければ自動省電力は働かない
+                  // （API 28 以下等）。充電状態は問わない。
+                  final unsupported = thermalLevel == ThermalLevel.unknown;
                   return SettingsSwitchTile(
                     key: const Key('settings_auto_low_power_switch'),
                     title: l10n.settingsAutoLowPowerTitle,
