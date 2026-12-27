@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Tidak dapat membuka pemasang paket.",
   "tvLoginSenderDescriptionManual": "Pindai kode QR di TV pada Wi-Fi yang sama, atau masukkan alamat TV dan kode 6 digit yang tampil di layar TV.",
   "playerLikeCount": "{count, plural, other{{count} suka}}",
-  "stationLayoutStandard": "Beralih ke tata letak 16:9 dan chat",
+  "stationLayoutStandard": "Beralih ke tata letak 16:9 dan deskripsi",
   "stationLayoutVertical": "Beralih ke tata letak live vertikal",
   "msgDiscordPairInvalidCode": "Periksa kode penyandingan 8 karakter.",
   "msgDiscordPairFailed": "Penyandingan gagal. Periksa kode lalu coba lagi.",

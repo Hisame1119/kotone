@@ -27,6 +27,7 @@ import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/widgets/video_surface_view.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
@@ -71,6 +72,28 @@ const _station2 = YtmTrack(
   title: 'Chill Jazz Live',
   artist: 'Station Channel Two',
   liveKind: YtmLiveKind.station,
+);
+const _station3 = YtmTrack(
+  videoId: 'st_live_3',
+  title: 'Ambient Rain',
+  artist: 'Station Channel Three',
+  liveKind: YtmLiveKind.station,
+);
+
+/// Station catalog of [_pumpStationScreen] that a test can replace.
+class _TestCatalog extends Notifier<List<YtmTrack>> {
+  _TestCatalog([this._initial = const []]);
+
+  final List<YtmTrack> _initial;
+
+  @override
+  List<YtmTrack> build() => _initial;
+
+  void replace(List<YtmTrack> tracks) => state = tracks;
+}
+
+final _testCatalogProvider = NotifierProvider<_TestCatalog, List<YtmTrack>>(
+  _TestCatalog.new,
 );
 
 class _FakeStationLiveApi
@@ -412,6 +435,8 @@ Future<_WidgetHarness> _pumpStationScreen(
   Locale locale = const Locale('en'),
   double textScale = 1.0,
   EdgeInsets viewPadding = EdgeInsets.zero,
+  EdgeInsets systemGestureInsets = EdgeInsets.zero,
+  bool disableAnimations = false,
   bool isPageVisible = true,
   bool signedIn = false,
   bool lowPowerMode = false,
@@ -439,7 +464,10 @@ Future<_WidgetHarness> _pumpStationScreen(
       authControllerProvider.overrideWith(
         signedIn ? _SignedInAuth.new : _SignedOutAuth.new,
       ),
-      stationCatalogProvider.overrideWith((ref) => catalog),
+      _testCatalogProvider.overrideWith(() => _TestCatalog(catalog)),
+      stationCatalogProvider.overrideWith(
+        (ref) => ref.watch(_testCatalogProvider),
+      ),
       if (lowPowerMode) effectiveLowPowerProvider.overrideWithValue(true),
     ],
   );
@@ -459,6 +487,8 @@ Future<_WidgetHarness> _pumpStationScreen(
             size: size,
             padding: viewPadding,
             viewPadding: viewPadding,
+            systemGestureInsets: systemGestureInsets,
+            disableAnimations: disableAnimations,
             textScaler: TextScaler.linear(textScale),
           ),
           child: StationScreen(isPageVisible: isPageVisible),
@@ -1551,7 +1581,7 @@ void main() {
           final stageSemantics = tester.getSemantics(
             find.byKey(const Key('station_video_tap_area')),
           );
-          expect(stageSemantics.label, 'Switch to 16:9 and chat layout');
+          expect(stageSemantics.label, 'Switch to 16:9 and description layout');
           expect(
             stageSemantics.getSemanticsData().hasAction(SemanticsAction.tap),
             isTrue,
@@ -1564,10 +1594,17 @@ void main() {
           semanticsHandle.dispose();
         }
 
-        // A2 & A3: Single-tapping vertical stage enters 16:9 + live chat
-        // without toggling play/pause.
+        // #288: Single-tapping the vertical stage enters 16:9 + description
+        // without toggling play/pause; live chat opens from there.
         await tester.tapAt(const Offset(195, 360));
         await _pumpSingleTapDelay(tester);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('station_comments_sheet')), findsNothing);
+        await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
+        await _pumpFrames(tester, count: 16);
         expect(
           harness.container.read(stationControllerProvider).isPlaying,
           isTrue,
@@ -1614,7 +1651,7 @@ void main() {
         }
 
         // A6: Vertical swipe up on the 16:9 video switches to next station
-        // while staying in 16:9 + live chat, and clamps at end/start.
+        // while staying in 16:9 + live chat, and wraps at end/start (#288).
         await tester.fling(videoFrame, const Offset(0, -140), 700);
         await _pumpFrames(tester, count: 16);
         expect(harness.container.read(stationControllerProvider).index, 1);
@@ -1622,20 +1659,18 @@ void main() {
         expect(commentsSheet, findsOneWidget);
         expect(find.textContaining('Hello from st_live_2'), findsOneWidget);
 
-        // Swiping past the last station clamps at index 1.
         await tester.fling(videoFrame, const Offset(0, -140), 700);
-        await _pumpFrames(tester, count: 12);
+        await _pumpFrames(tester, count: 16);
+        expect(harness.container.read(stationControllerProvider).index, 0);
+
+        await tester.fling(videoFrame, const Offset(0, 140), 700);
+        await _pumpFrames(tester, count: 16);
         expect(harness.container.read(stationControllerProvider).index, 1);
 
-        // Swiping down returns to station 0 and clamps at 0.
         await tester.fling(videoFrame, const Offset(0, 140), 700);
         await _pumpFrames(tester, count: 16);
         expect(harness.container.read(stationControllerProvider).index, 0);
         expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
-
-        await tester.fling(videoFrame, const Offset(0, 140), 700);
-        await _pumpFrames(tester, count: 12);
-        expect(harness.container.read(stationControllerProvider).index, 0);
 
         // A5: Dragging down the chat header closes chat -> keeps 16:9 video
         // and shows description panel while deactivating chat polling.
@@ -1746,7 +1781,7 @@ void main() {
 
         // Close chat -> transitions to description panel (stays 16:9); tap
         // 16:9 video to return to vertical, then switch to empty state.
-        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.tap(find.byKey(const Key('station_chat_description_btn')));
         await _pumpFrames(tester, count: 16);
         expect(
           find.byKey(const Key('station_description_panel')),
@@ -1770,7 +1805,7 @@ void main() {
         expect(find.byKey(const Key('station_comments_empty')), findsOneWidget);
 
         // Close chat -> reopen chat after switching to error state.
-        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.tap(find.byKey(const Key('station_chat_description_btn')));
         await _pumpFrames(tester, count: 16);
         mode = 'error';
         await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
@@ -1825,7 +1860,7 @@ void main() {
         expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.tap(find.byKey(const Key('station_chat_description_btn')));
         await _pumpFrames(tester, count: 16);
         expect(
           find.byKey(const Key('station_description_panel')),
@@ -2374,14 +2409,17 @@ void main() {
         final h = await pumpFullApp(tester);
         await go(tester, h.router, '/station', 16);
 
-        // Enter 16:9 + live chat by single-tapping vertical stage.
+        // Enter 16:9 + description by single-tapping vertical stage.
         await tester.tapAt(const Offset(195, 360));
         await _pumpSingleTapDelay(tester);
         final videoFrame = find.byKey(
           const Key('station_expanded_video_frame'),
         );
         expect(videoFrame, findsOneWidget);
-        expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_description_panel')),
+          findsOneWidget,
+        );
 
         // Horizontal drag across the 16:9 video frame navigates back to /home
         // via AppShell's horizontal PageView.
@@ -2569,7 +2607,10 @@ void main() {
         await _pumpFrames(tester, count: 10);
         final menuLike = find.byKey(const Key('station_menu_like'));
         expect(menuLike, findsOneWidget);
-        expect(find.text('Like'), findsOneWidget);
+        expect(
+          find.descendant(of: menuLike, matching: find.text('Like')),
+          findsOneWidget,
+        );
         await tester.tap(menuLike);
         await _pumpFrames(tester, count: 10);
         expect(
@@ -2624,10 +2665,10 @@ void main() {
           customApi: api,
         );
 
-        // Open 16:9 + live chat, then close chat via X -> loading state.
+        // Open 16:9 + live chat, then close chat -> loading state.
         await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
         await _pumpFrames(tester, count: 16);
-        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.tap(find.byKey(const Key('station_chat_description_btn')));
         await _pumpFrames(tester, count: 12);
         expect(
           find.byKey(const Key('station_expanded_video_frame')),
@@ -2705,9 +2746,9 @@ void main() {
           isTrue,
         );
 
-        // A2: Re-tapping vertical stage always opens 16:9 + live chat (not description).
-        await tester.tapAt(const Offset(195, 360));
-        await _pumpSingleTapDelay(tester);
+        // #288: Tapping the inline chat opens 16:9 + live chat.
+        await tester.tap(find.byKey(const Key('station_live_chat_overlay')));
+        await _pumpFrames(tester, count: 16);
         expect(find.byKey(const Key('station_comments_sheet')), findsOneWidget);
         expect(
           find.byKey(const Key('station_description_panel')),
@@ -2873,7 +2914,10 @@ void main() {
             tester,
             size: const Size(390, 844),
           );
-          await tester.tap(railButton('chat'));
+          // Opened from the description, so that is what lies beneath (#288).
+          await tester.tap(railButton('description'));
+          await _pumpFrames(tester, count: 20);
+          await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
           await _pumpFrames(tester, count: 20);
           final restTop = tester.getRect(chatSheet).top;
 
@@ -2899,7 +2943,9 @@ void main() {
           expect(panel, findsNothing);
 
           // Close: moves gradually, then the chat is gone.
-          await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+          await tester.tap(
+            find.byKey(const Key('station_chat_description_btn')),
+          );
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 40));
           expect(chatSheet, findsOneWidget);
@@ -2928,7 +2974,9 @@ void main() {
           // Rapid close / reopen ends on the last request.
           await tester.tap(railButton('chat'));
           await _pumpFrames(tester, count: 20);
-          await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+          await tester.tap(
+            find.byKey(const Key('station_chat_description_btn')),
+          );
           await _pumpFrames(tester, count: 14);
           await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
           await tester.pump(const Duration(milliseconds: 40));
@@ -2958,7 +3006,7 @@ void main() {
         );
         await tester.tap(railButton('chat'));
         await _pumpFrames(tester, count: 20);
-        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.tap(find.byKey(const Key('station_chat_description_btn')));
         await tester.pump();
         expect(chatSheet, findsNothing);
         expect(panel, findsOneWidget);
@@ -3093,10 +3141,17 @@ void main() {
             );
 
             await tester.tap(
-              find.byKey(const Key('station_comments_close_btn')),
+              find.byKey(const Key('station_chat_description_btn')),
             );
             await _pumpFrames(tester, count: 16);
             expect(tester.takeException(), isNull, reason: reason);
+            expect(
+              tester.getSize(
+                find.byKey(const Key('station_description_vertical_btn')),
+              ),
+              const Size(kMinTapTarget, kMinTapTarget),
+              reason: reason,
+            );
             for (final key in const [
               'station_reopen_chat_btn',
               'station_description_like_btn',
@@ -3114,6 +3169,598 @@ void main() {
       );
     },
   );
+
+  group('Issue #288: switching between layouts and stations', () {
+    const phone = Size(390, 844);
+    const insets = EdgeInsets.only(top: 44, bottom: 34);
+    final rail = find.byKey(const Key('station_action_rail'));
+    final railDescription = find.byKey(
+      const Key('station_rail_description_btn'),
+    );
+    final overlay = find.byKey(const Key('station_live_chat_overlay'));
+    final chatSheet = find.byKey(const Key('station_comments_sheet'));
+    final header = find.byKey(const Key('station_comments_drag_header'));
+    final toDescription = find.byKey(const Key('station_chat_description_btn'));
+    final toVertical = find.byKey(const Key('station_chat_vertical_btn'));
+    final panel = find.byKey(const Key('station_description_panel'));
+    final panelToVertical = find.byKey(
+      const Key('station_description_vertical_btn'),
+    );
+    final frame = find.byKey(const Key('station_expanded_video_frame'));
+    final surface = find.byKey(const Key('mock_video_surface'));
+    Finder slide(YtmTrack track) => find.descendant(
+      of: find.byKey(ValueKey('station_expanded_frame_${track.videoId}')),
+      matching: find.byType(VideoSurfaceView),
+    );
+    Finder title(YtmTrack track) =>
+        find.byKey(Key('station_title_${track.videoId}'));
+    StationState stateOf(_WidgetHarness h) =>
+        h.container.read(stationControllerProvider);
+    String count(WidgetTester tester) => tester
+        .widget<Text>(find.byKey(const Key('station_position_count')))
+        .data!;
+
+    /// The vertical page is filled by [track].
+    void expectShown(WidgetTester tester, YtmTrack track) {
+      expect(title(track), findsOneWidget);
+      expect(
+        tester.getCenter(title(track)).dy,
+        inInclusiveRange(0, tester.view.physicalSize.height),
+      );
+    }
+
+    Future<void> swipeUp(WidgetTester tester) async {
+      final size = tester.view.physicalSize;
+      await tester.flingFrom(
+        Offset(size.width / 2, size.height * 0.45),
+        Offset(0, -size.height * 0.35),
+        1200,
+      );
+      await _pumpFrames(tester, count: 60);
+    }
+
+    testWidgets('A2: swiping the chat away returns to where it was opened', (
+      tester,
+    ) async {
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        viewPadding: insets,
+      );
+      await tester.tap(overlay);
+      await _pumpFrames(tester, count: 20);
+      final restTop = tester.getRect(chatSheet).top;
+      final restFrame = tester.getRect(frame);
+
+      // The whole layout follows the finger; the description never shows.
+      var drag = await tester.startGesture(tester.getCenter(header));
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, 24));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(panel, findsNothing);
+      }
+      expect(tester.getRect(chatSheet).top, greaterThan(restTop + 20));
+      expect(tester.getRect(frame).height, greaterThan(restFrame.height + 20));
+      expect(surface, findsOneWidget);
+      // A short slow drag, or a cancelled one, snaps back.
+      await drag.up();
+      await _pumpFrames(tester, count: 20);
+      expect(tester.getRect(chatSheet).top, closeTo(restTop, 0.5));
+      expect(tester.getRect(frame), restFrame);
+
+      drag = await tester.startGesture(tester.getCenter(header));
+      for (var i = 0; i < 6; i++) {
+        await drag.moveBy(const Offset(0, 50));
+      }
+      await tester.pump();
+      await drag.cancel();
+      await _pumpFrames(tester, count: 20);
+      expect(tester.getRect(chatSheet).top, closeTo(restTop, 0.5));
+
+      // Dragging it all the way out still ends in the vertical view.
+      drag = await tester.startGesture(tester.getCenter(header));
+      for (var i = 0; i < 9; i++) {
+        await drag.moveBy(const Offset(0, 80));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(chatSheet, findsOneWidget);
+        expect(panel, findsNothing);
+      }
+      await drag.up();
+      await _pumpFrames(tester, count: 20);
+      expect(chatSheet, findsNothing);
+      expect(frame, findsNothing);
+      expect(rail, findsOneWidget);
+      expect(
+        h.container.read(stationLiveChatControllerProvider).isActive,
+        isTrue,
+      );
+
+      // Opened from the description, it goes back there.
+      await tester.tapAt(const Offset(195, 300));
+      await _pumpSingleTapDelay(tester);
+      expect(panel, findsOneWidget);
+      await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
+      await _pumpFrames(tester, count: 20);
+      drag = await tester.startGesture(tester.getCenter(header));
+      for (var i = 0; i < 9; i++) {
+        await drag.moveBy(const Offset(0, 80));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(chatSheet, findsOneWidget);
+      }
+      expect(tester.getRect(frame), restFrame);
+      await drag.up();
+      await _pumpFrames(tester, count: 20);
+      expect(chatSheet, findsNothing);
+      expect(panel, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('A3: the chat header leads to both views and has no close', (
+      tester,
+    ) async {
+      await _pumpStationScreen(tester, size: phone, viewPadding: insets);
+      await tester.tap(overlay);
+      await _pumpFrames(tester, count: 20);
+      expect(find.byKey(const Key('station_comments_close_btn')), findsNothing);
+      expect(
+        tester.getRect(toDescription).right,
+        lessThanOrEqualTo(tester.getRect(toVertical).left),
+      );
+      expect(find.byTooltip('Description'), findsOneWidget);
+      expect(find.byTooltip('Switch to vertical live layout'), findsOneWidget);
+
+      await tester.tap(toDescription);
+      await _pumpFrames(tester, count: 20);
+      expect(panel, findsOneWidget);
+      expect(chatSheet, findsNothing);
+      await tester.tap(panelToVertical);
+      await _pumpFrames(tester, count: 20);
+      expect(frame, findsNothing);
+      expect(rail, findsOneWidget);
+
+      await tester.tap(overlay);
+      await _pumpFrames(tester, count: 20);
+      await tester.tap(toVertical);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 24));
+        expect(panel, findsNothing);
+      }
+      expect(frame, findsNothing);
+      expect(rail, findsOneWidget);
+    });
+
+    testWidgets('A3: the wide chat modal keeps its close button', (
+      tester,
+    ) async {
+      await _pumpStationScreen(tester, size: const Size(915, 412));
+      await tester.tap(find.byKey(const Key('station_chat_btn')));
+      await _pumpFrames(tester, count: 20);
+      expect(chatSheet, findsOneWidget);
+      expect(toDescription, findsNothing);
+      expect(toVertical, findsNothing);
+      await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+      await _pumpFrames(tester, count: 20);
+      expect(chatSheet, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('A4: both vertical buttons share one position', (tester) async {
+      for (final (size, locale, scale, viewers)
+          in <(Size, Locale, double, int?)>[
+            (phone, const Locale('en'), 1.0, null),
+            (phone, const Locale('en'), 1.0, 1234),
+            (phone, const Locale('ar'), 1.0, 1234),
+            (const Size(360, 640), const Locale('de'), 1.3, 1234),
+            (const Size(360, 640), const Locale('ar'), 1.3, null),
+          ]) {
+        final reason = '$size $locale $scale $viewers';
+        final api = _FakeStationLiveApi()
+          ..onInitialChat = (videoId) async => StationLiveChatPage(
+            messages: const [
+              StationLiveChatMessage(id: 'm', authorName: 'A', text: 'Hi'),
+            ],
+            nextContinuation: 'c',
+            pollIntervalMs: 5000,
+            streamDetails: StationStreamDetails(
+              description: 'Text',
+              viewerCount: viewers,
+            ),
+          );
+        await _pumpStationScreen(
+          tester,
+          size: size,
+          locale: locale,
+          textScale: scale,
+          viewPadding: insets,
+          customApi: api,
+          catalog: [
+            _station1.copyWith(title: 'Long title ' * 12),
+            _station2,
+          ],
+        );
+        await tester.tap(overlay);
+        await _pumpFrames(tester, count: 20);
+        expect(
+          find.byKey(const Key('station_chat_viewer_count')),
+          viewers == null ? findsNothing : findsOneWidget,
+          reason: reason,
+        );
+        final chatRect = tester.getRect(toVertical);
+        expect(chatRect.size, const Size(kMinTapTarget, kMinTapTarget));
+        expect(tester.getSize(toDescription), chatRect.size);
+        await tester.tap(toDescription);
+        await _pumpFrames(tester, count: 20);
+        final panelRect = tester.getRect(panelToVertical);
+        expect(panelRect.size, chatRect.size, reason: reason);
+        expect(
+          (panelRect.topLeft - chatRect.topLeft).distance,
+          lessThan(0.5),
+          reason: reason,
+        );
+        expect(tester.takeException(), isNull, reason: reason);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('A5: a 16:9 swipe moves both stations with the finger', (
+      tester,
+    ) async {
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        viewPadding: insets,
+        catalog: const [_station1, _station2, _station3],
+      );
+      await tester.tap(railDescription);
+      await _pumpFrames(tester, count: 20);
+      final rest = tester.getRect(frame);
+      expect(slide(_station2), findsNothing);
+
+      void expectSurfaceOn(YtmTrack track) {
+        expect(surface, findsOneWidget);
+        expect(
+          find.descendant(of: slide(track), matching: surface),
+          findsOneWidget,
+        );
+      }
+
+      // Below the threshold it follows and returns.
+      var drag = await tester.startGesture(rest.center);
+      await drag.moveBy(const Offset(0, -20));
+      await drag.moveBy(const Offset(0, -20));
+      await tester.pump(const Duration(milliseconds: 300));
+      final moved = tester.getRect(slide(_station1)).top - rest.top;
+      expect(moved, lessThan(-10));
+      expect(
+        tester.getRect(slide(_station2)).top,
+        closeTo(rest.bottom + moved, 0.5),
+      );
+      expectSurfaceOn(_station1);
+      await drag.up();
+      await _pumpFrames(tester, count: 20);
+      expect(stateOf(h).index, 0);
+      expect(tester.getRect(slide(_station1)), rest);
+      expect(slide(_station2), findsNothing);
+
+      // So does one the OS takes over, however far it went.
+      drag = await tester.startGesture(rest.center);
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, 40));
+      }
+      await tester.pump();
+      expect(slide(_station3), findsOneWidget);
+      await drag.cancel();
+      await _pumpFrames(tester, count: 20);
+      expect(stateOf(h).index, 0);
+      expect(tester.getRect(slide(_station1)), rest);
+
+      // Past the threshold the slide goes on from where the finger left it.
+      drag = await tester.startGesture(rest.center);
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, -25));
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      final released = tester.getRect(slide(_station2)).top;
+      await drag.up();
+      await tester.pump();
+      expect(stateOf(h).index, 1);
+      expect(tester.getRect(slide(_station2)).top, closeTo(released, 1));
+      var last = released;
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 24));
+        final top = tester.getRect(slide(_station2)).top;
+        expect(top, lessThanOrEqualTo(last));
+        expect(tester.getRect(slide(_station1)).bottom, closeTo(top, 0.5));
+        expectSurfaceOn(_station1);
+        last = top;
+      }
+      await _pumpFrames(tester, count: 40);
+      expect(tester.getRect(slide(_station2)), rest);
+      expectSurfaceOn(_station2);
+      expect(panel, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('A6: a drag from the bottom system area never pages', (
+      tester,
+    ) async {
+      for (final (padding, gesture) in const [
+        (EdgeInsets.only(bottom: 34), EdgeInsets.zero),
+        (EdgeInsets.zero, EdgeInsets.only(bottom: 32)),
+      ]) {
+        final h = await _pumpStationScreen(
+          tester,
+          size: phone,
+          viewPadding: padding,
+          systemGestureInsets: gesture,
+        );
+        for (final step in const [3.0, 19.0, 60.0]) {
+          final drag = await tester.startGesture(const Offset(195, 834));
+          for (var moved = 0.0; moved < 500; moved += step) {
+            await drag.moveBy(Offset(0, -step));
+            await tester.pump(const Duration(milliseconds: 8));
+          }
+          await drag.up();
+          await _pumpFrames(tester, count: 30);
+          expect(stateOf(h).index, 0, reason: '$padding $gesture $step');
+          expect(frame, findsNothing);
+        }
+        await tester.flingFrom(
+          const Offset(195, 780),
+          const Offset(0, -400),
+          1200,
+        );
+        await _pumpFrames(tester, count: 60);
+        expect(stateOf(h).index, 1);
+
+        // A tap there still reaches the stage.
+        await tester.tapAt(const Offset(100, 840));
+        await _pumpSingleTapDelay(tester);
+        expect(panel, findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('A7: vertical swipes and OS controls wrap both ways', (
+      tester,
+    ) async {
+      for (final tracks in const [
+        [_station1, _station2],
+        [_station1, _station2, _station3],
+      ]) {
+        final n = tracks.length;
+        final h = await _pumpStationScreen(
+          tester,
+          size: phone,
+          viewPadding: insets,
+          catalog: tracks,
+        );
+        var expected = 0;
+        Future<void> check() async {
+          await _pumpFrames(tester, count: 60);
+          expect(stateOf(h).index, expected);
+          expect(count(tester), '${expected + 1} / $n');
+          expectShown(tester, tracks[expected]);
+          expect(stateOf(h).loadedVideoId, tracks[expected].videoId);
+          expect(surface, findsOneWidget);
+        }
+
+        for (final delta in const [-1, -1, 1, 1, 1, 1]) {
+          await tester.flingFrom(
+            const Offset(195, 400),
+            Offset(0, -300.0 * delta),
+            1200,
+          );
+          expected = (expected + delta) % n;
+          await check();
+        }
+
+        // The new station slides in from the side of the control used.
+        for (final delta in const [-1, -1, 1, 1, 1]) {
+          final before = expected;
+          if (delta > 0) {
+            h.audio.simulateSkipNextRequest();
+          } else {
+            h.audio.simulateSkipPreviousRequest();
+          }
+          expected = (expected + delta) % n;
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 24));
+          await tester.pump(const Duration(milliseconds: 24));
+          final incoming = tester.getCenter(title(tracks[expected])).dy;
+          final outgoing = tester.getCenter(title(tracks[before])).dy;
+          expect((incoming - outgoing).sign, delta);
+          await check();
+        }
+
+        // Quick successive requests end on the last one.
+        final station = h.container.read(stationControllerProvider.notifier);
+        for (var i = 0; i < 3; i++) {
+          unawaited(station.skip(1));
+          await tester.pump(const Duration(milliseconds: 24));
+        }
+        expected = (expected + 3) % n;
+        await check();
+        unawaited(station.skip(1));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        unawaited(station.skip(-1));
+        await check();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('A7: 16:9 swipes and OS controls wrap both ways', (
+      tester,
+    ) async {
+      for (final tracks in const [
+        [_station1, _station2],
+        [_station1, _station2, _station3],
+      ]) {
+        final n = tracks.length;
+        final h = await _pumpStationScreen(
+          tester,
+          size: phone,
+          viewPadding: insets,
+          catalog: tracks,
+        );
+        await tester.tap(railDescription);
+        await _pumpFrames(tester, count: 20);
+        final rest = tester.getRect(frame);
+        var expected = 0;
+        for (final (delta, os) in const [
+          (-1, false),
+          (1, false),
+          (1, false),
+          (-1, true),
+          (-1, true),
+          (1, true),
+          (1, true),
+        ]) {
+          final before = expected;
+          expected = (expected + delta) % n;
+          if (!os) {
+            await tester.flingFrom(rest.center, Offset(0, -90.0 * delta), 700);
+          } else if (delta > 0) {
+            h.audio.simulateSkipNextRequest();
+          } else {
+            h.audio.simulateSkipPreviousRequest();
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 24));
+          final incoming = tester.getRect(slide(tracks[expected])).top;
+          final outgoing = tester.getRect(slide(tracks[before])).top;
+          expect((incoming - outgoing).sign, delta, reason: '$n $delta $os');
+          expect(surface.evaluate().length, lessThanOrEqualTo(1));
+          await _pumpFrames(tester, count: 40);
+          expect(stateOf(h).index, expected);
+          expect(count(tester), '${expected + 1} / $n');
+          expect(tester.getRect(slide(tracks[expected])), rest);
+          expect(surface, findsOneWidget);
+        }
+        // The vertical page underneath kept up.
+        await tester.tap(panelToVertical);
+        await _pumpFrames(tester, count: 20);
+        expectShown(tester, tracks[expected]);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('A7: a single station stays put', (tester) async {
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        viewPadding: insets,
+        catalog: const [_station1],
+      );
+      await swipeUp(tester);
+      h.audio.simulateSkipNextRequest();
+      await _pumpFrames(tester, count: 40);
+      expectShown(tester, _station1);
+      await tester.tap(railDescription);
+      await _pumpFrames(tester, count: 20);
+      final rest = tester.getRect(frame);
+      final drag = await tester.startGesture(rest.center);
+      await drag.moveBy(const Offset(0, -40));
+      await drag.moveBy(const Offset(0, -40));
+      await tester.pump();
+      expect(tester.getRect(slide(_station1)), rest);
+      await drag.up();
+      await _pumpFrames(tester, count: 40);
+      expect(stateOf(h).index, 0);
+      expect(h.api.liveVideoCalls, [_station1.videoId]);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('A8: the shown station survives list and layout changes', (
+      tester,
+    ) async {
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2, _station3],
+      );
+      final catalog = h.container.read(_testCatalogProvider.notifier);
+      final station = h.container.read(stationControllerProvider.notifier);
+      await swipeUp(tester);
+      expectShown(tester, _station2);
+
+      catalog.replace(const [_station3, _station1, _station2]);
+      await _pumpFrames(tester);
+      expect(stateOf(h).index, 2);
+      expectShown(tester, _station2);
+      // The neighbors follow the new order.
+      await swipeUp(tester);
+      expect(stateOf(h).index, 0);
+      expectShown(tester, _station3);
+
+      // Replaced while the pager is still moving.
+      unawaited(station.skip(1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      catalog.replace(const [_station1, _station2, _station3]);
+      await _pumpFrames(tester, count: 40);
+      expect(stateOf(h).index, 0);
+      expectShown(tester, _station1);
+
+      // Rotating to the wide layout and back.
+      unawaited(station.skip(-1));
+      await _pumpFrames(tester, count: 40);
+      tester.view.physicalSize = const Size(915, 412);
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('station_chat_btn')), findsOneWidget);
+      expect(stateOf(h).index, 2);
+      expectShown(tester, _station3);
+      await swipeUp(tester);
+      expect(stateOf(h).index, 0);
+      expectShown(tester, _station1);
+      tester.view.physicalSize = phone;
+      await _pumpFrames(tester);
+      expect(stateOf(h).index, 0);
+      expectShown(tester, _station1);
+
+      // Emptied and filled again.
+      catalog.replace(const []);
+      await _pumpFrames(tester);
+      expect(find.byKey(const Key('station_empty')), findsOneWidget);
+      catalog.replace(const [_station2, _station3]);
+      await _pumpFrames(tester);
+      expectShown(tester, _station2);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('A11: low power and reduced motion switch 16:9 at once', (
+      tester,
+    ) async {
+      for (final lowPower in const [true, false]) {
+        final h = await _pumpStationScreen(
+          tester,
+          size: phone,
+          viewPadding: insets,
+          lowPowerMode: lowPower,
+          disableAnimations: !lowPower,
+        );
+        await tester.tap(railDescription);
+        await _pumpFrames(tester, count: 20);
+        final rest = tester.getRect(frame);
+        final drag = await tester.startGesture(rest.center);
+        for (var i = 0; i < 3; i++) {
+          await drag.moveBy(const Offset(0, -40));
+        }
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.getRect(slide(_station1)), rest);
+        expect(slide(_station2), findsNothing);
+        await drag.up();
+        await tester.pump();
+        expect(stateOf(h).index, 1);
+        expect(tester.getRect(slide(_station2)), rest);
+        expect(slide(_station1), findsNothing);
+        await _pumpFrames(tester, count: 40);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+  });
 
   group(
     'Issue #237: Live chat custom emojis, stickers, fallback, and layout',

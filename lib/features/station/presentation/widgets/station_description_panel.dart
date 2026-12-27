@@ -10,6 +10,7 @@ import '../../../ytm/domain/ytm_models.dart';
 import '../controllers/station_live_chat_controller.dart';
 import 'station_channel_row.dart';
 import 'station_live_palette.dart';
+import 'station_panel_button.dart';
 
 /// Lower panel beneath the 16:9 station video while live chat is closed.
 ///
@@ -22,6 +23,7 @@ class StationDescriptionPanel extends ConsumerWidget {
     required this.isLiked,
     required this.onToggleLike,
     required this.onOpenLiveChat,
+    required this.onOpenVertical,
     required this.onOpenInYouTube,
   });
 
@@ -29,6 +31,7 @@ class StationDescriptionPanel extends ConsumerWidget {
   final bool isLiked;
   final VoidCallback onToggleLike;
   final VoidCallback onOpenLiveChat;
+  final VoidCallback onOpenVertical;
   final VoidCallback onOpenInYouTube;
 
   @override
@@ -56,36 +59,63 @@ class StationDescriptionPanel extends ConsumerWidget {
       ),
       child: SingleChildScrollView(
         key: const Key('station_description_scroll'),
-        padding: EdgeInsets.only(top: 16, bottom: bottomPad),
+        padding: EdgeInsets.only(
+          top: StationPanelButton.topInset,
+          bottom: bottomPad,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              padding: const EdgeInsetsDirectional.only(
+                start: 16,
+                end: StationPanelButton.endInset,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    track.title,
-                    key: const Key('station_description_track_title'),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      height: 1.3,
-                      fontWeight: FontWeight.w700,
-                      color: StationLivePalette.primaryText,
+                  Expanded(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: kMinTapTarget,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        heightFactor: 1,
+                        child: Text(
+                          track.title,
+                          key: const Key('station_description_track_title'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            height: 1.3,
+                            fontWeight: FontWeight.w700,
+                            color: StationLivePalette.primaryText,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  StationChannelRow(
-                    channelName: track.artist,
-                    avatarUrl: details?.channelAvatarUrl,
-                    viewerCount: details?.viewerCountAt(
-                      ref.watch(stationClockProvider)(),
-                    ),
+                  const SizedBox(width: 8),
+                  StationPanelButton(
+                    key: const Key('station_description_vertical_btn'),
+                    icon: Icons.stay_current_portrait_rounded,
+                    label: l10n.stationLayoutVertical,
+                    onPressed: onOpenVertical,
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: StationChannelRow(
+                channelName: track.artist,
+                avatarUrl: details?.channelAvatarUrl,
+                viewerCount: details?.viewerCountAt(
+                  ref.watch(stationClockProvider)(),
+                ),
               ),
             ),
             const SizedBox(height: 8),

@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Impossibile avviare il programma di installazione.",
   "tvLoginSenderDescriptionManual": "Scansiona il codice QR sulla TV sullo stesso Wi-Fi oppure inserisci l'indirizzo della TV e il codice a 6 cifre mostrati sullo schermo.",
   "playerLikeCount": "{count, plural, one{{count} Mi piace} many{{count} Mi piace} other{{count} Mi piace}}",
-  "stationLayoutStandard": "Passa al layout 16:9 e chat",
+  "stationLayoutStandard": "Passa al layout 16:9 e descrizione",
   "stationLayoutVertical": "Passa al layout verticale dal vivo",
   "msgDiscordPairInvalidCode": "Controlla il codice di abbinamento di 8 caratteri.",
   "msgDiscordPairFailed": "Abbinamento non riuscito. Controlla il codice e riprova.",

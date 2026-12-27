@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Installationsprogramm konnte nicht gestartet werden.",
   "tvLoginSenderDescriptionManual": "Scanne den QR-Code auf dem TV im selben WLAN oder gib die TV-Adresse und den 6-stelligen Code vom TV-Bildschirm ein.",
   "playerLikeCount": "{count, plural, one{{count} „Gefällt mir“} other{{count} „Gefällt mir“}}",
-  "stationLayoutStandard": "Zu 16:9- und Chat-Ansicht wechseln",
+  "stationLayoutStandard": "Zu 16:9- und Beschreibungsansicht wechseln",
   "stationLayoutVertical": "Zur vertikalen Live-Ansicht wechseln",
   "msgDiscordPairInvalidCode": "Prüfe den 8-stelligen Kopplungscode.",
   "msgDiscordPairFailed": "Kopplung fehlgeschlagen. Prüfe den Code und versuche es erneut.",

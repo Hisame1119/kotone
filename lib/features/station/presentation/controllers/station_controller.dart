@@ -584,10 +584,12 @@ class StationController extends Notifier<StationState> {
   }
 
   /// Updates the focused station index and schedules auto-play after [settleDelay].
-  void onPageChanged(int index) {
+  ///
+  /// [step] is the direction of the swipe (see [StationState.switchStep]).
+  void onPageChanged(int index, {int step = 0}) {
     if (index < 0 || index >= state.items.length) return;
     _settleTimer?.cancel();
-    state = state.copyWith(index: index);
+    state = state.copyWith(index: index, switchStep: step);
     if (!state.autoPlayArmed) return;
     _settleTimer = Timer(settleDelay, () {
       if (!ref.mounted || state.index != index) return;
@@ -648,12 +650,19 @@ class StationController extends Notifier<StationState> {
     }
   }
 
-  /// Skips to the next/previous station (used by lock-screen controls).
+  /// Skips to the next/previous station (used by lock-screen controls),
+  /// wrapping around at both ends.
   Future<void> skip(int delta) async {
-    final next = state.index + delta;
-    if (next < 0 || next >= state.items.length) return;
+    final count = state.items.length;
+    if (count < 2) return;
+    final next = (state.index + delta) % count;
+    if (next == state.index) return;
     _settleTimer?.cancel();
-    state = state.copyWith(index: next, autoPlayArmed: true);
+    state = state.copyWith(
+      index: next,
+      switchStep: delta.sign,
+      autoPlayArmed: true,
+    );
     await _playIndex(next);
   }
 

@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Не вдалося відкрити установник.",
   "tvLoginSenderDescriptionManual": "Відскануйте QR-код на ТВ у тій самій мережі Wi-Fi або введіть адресу ТВ та 6-значний код з екрана телевізора.",
   "playerLikeCount": "{count, plural, one{{count} позначка «Подобається»} few{{count} позначки «Подобається»} many{{count} позначок «Подобається»} other{{count} позначки «Подобається»}}",
-  "stationLayoutStandard": "Перемкнути на вигляд 16:9 і чат",
+  "stationLayoutStandard": "Перемкнути на вигляд 16:9 і опис",
   "stationLayoutVertical": "Перемкнути на вертикальну трансляцію",
   "msgDiscordPairInvalidCode": "Перевірте 8-символьний код сполучення.",
   "msgDiscordPairFailed": "Не вдалося виконати сполучення. Перевірте код і спробуйте ще раз.",

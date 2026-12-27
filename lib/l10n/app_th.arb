@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "ไม่สามารถเปิดตัวติดตั้งได้",
   "tvLoginSenderDescriptionManual": "สแกนคิวอาร์โค้ดบนทีวีใน Wi-Fi เดียวกัน หรือกรอกที่อยู่ทีวีและรหัส 6 หลักที่แสดงบนหน้าจอทีวี",
   "playerLikeCount": "{count, plural, other{ถูกใจ {count} ครั้ง}}",
-  "stationLayoutStandard": "สลับเป็นมุมมอง 16:9 และแชท",
+  "stationLayoutStandard": "สลับเป็นมุมมอง 16:9 และคำอธิบาย",
   "stationLayoutVertical": "สลับเป็นมุมมองไลฟ์แนวตั้ง",
   "msgDiscordPairInvalidCode": "ตรวจสอบรหัสจับคู่ 8 ตัวอักษร",
   "msgDiscordPairFailed": "จับคู่ไม่สำเร็จ ตรวจสอบรหัสแล้วลองอีกครั้ง",

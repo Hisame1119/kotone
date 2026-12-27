@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "无法启动安装程序。",
   "tvLoginSenderDescriptionManual": "请扫描同一 Wi-Fi 下电视屏幕上的二维码，或输入电视屏幕上显示的地址和 6 位验证码。",
   "playerLikeCount": "{count, plural, other{{count}次喜欢}}",
-  "stationLayoutStandard": "切换到 16:9 与聊天布局",
+  "stationLayoutStandard": "切换到 16:9 与简介布局",
   "stationLayoutVertical": "切换到竖屏直播布局",
   "msgDiscordPairInvalidCode": "请检查 8 位配对码。",
   "msgDiscordPairFailed": "配对失败，请检查配对码后重试。",

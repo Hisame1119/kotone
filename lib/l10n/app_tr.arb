@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Paket yükleyici başlatılamadı.",
   "tvLoginSenderDescriptionManual": "Aynı Wi-Fi ağındaki TV'nin QR kodunu tarayın veya TV ekranında görünen adresi ve 6 haneli kodu girin.",
   "playerLikeCount": "{count, plural, one{{count} beğeni} other{{count} beğeni}}",
-  "stationLayoutStandard": "16:9 ve sohbet düzenine geç",
+  "stationLayoutStandard": "16:9 ve açıklama düzenine geç",
   "stationLayoutVertical": "Dikey canlı yayın düzenine geç",
   "msgDiscordPairInvalidCode": "8 karakterli eşleştirme kodunu kontrol edin.",
   "msgDiscordPairFailed": "Eşleştirme başarısız oldu. Kodu kontrol edip tekrar deneyin.",
