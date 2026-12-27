@@ -40,6 +40,7 @@ class StationLiveChatMessage {
     this.authorPhotoUrl,
     this.timestampUsec,
     this.badges = const <StationLiveChatAuthorBadge>[],
+    this.memberBadgeImageUrl,
     this.kind = StationLiveChatMessageKind.normal,
     this.purchaseAmountText,
     this.headerSubtext,
@@ -63,6 +64,9 @@ class StationLiveChatMessage {
   final String? authorPhotoUrl;
   final int? timestampUsec;
   final List<StationLiveChatAuthorBadge> badges;
+
+  /// Validated HTTPS image of the channel's own member badge, or null.
+  final String? memberBadgeImageUrl;
   final StationLiveChatMessageKind kind;
   final String? purchaseAmountText, headerSubtext;
 
@@ -78,6 +82,50 @@ class StationLiveChatMessage {
   bool get isHighlighted => kind != StationLiveChatMessageKind.normal;
 }
 
+/// Broadcast details read from the signed-out InnerTube `next` response that
+/// live chat and the description panel already request.
+@immutable
+class StationStreamDetails {
+  const StationStreamDetails({
+    this.description,
+    this.viewerCount,
+    this.channelAvatarUrl,
+    this.fetchedAt,
+  });
+
+  /// How long a concurrent viewer count stays presentable. Polling never
+  /// refreshes it, so older snapshots are hidden instead of shown as current.
+  static const Duration viewerCountTtl = Duration(minutes: 10);
+
+  /// Plain-text stream description, or null when absent.
+  final String? description;
+
+  /// Concurrent viewers at [fetchedAt], or null when unknown.
+  final int? viewerCount;
+
+  /// Validated HTTPS channel avatar URL, or null.
+  final String? channelAvatarUrl;
+
+  /// When the `next` response was received (stamped by the controllers).
+  final DateTime? fetchedAt;
+
+  StationStreamDetails fetchedNow(DateTime now) => StationStreamDetails(
+    description: description,
+    viewerCount: viewerCount,
+    channelAvatarUrl: channelAvatarUrl,
+    fetchedAt: now,
+  );
+
+  /// [viewerCount] when it is still recent at [now], otherwise null.
+  int? viewerCountAt(DateTime now) {
+    final fetched = fetchedAt;
+    if (fetched == null || now.difference(fetched) > viewerCountTtl) {
+      return null;
+    }
+    return viewerCount;
+  }
+}
+
 /// One page returned from initial live chat resolution or continuation polling.
 class StationLiveChatPage {
   const StationLiveChatPage({
@@ -85,17 +133,14 @@ class StationLiveChatPage {
     this.nextContinuation,
     this.pollIntervalMs = defaultPollIntervalMs,
     this.unavailable = false,
-    this.streamDescription,
-    this.hasStreamDescription = false,
+    this.streamDetails,
   });
 
-  const StationLiveChatPage.unavailable({
-    this.streamDescription,
-    this.hasStreamDescription = false,
-  }) : messages = const <StationLiveChatMessage>[],
-       nextContinuation = null,
-       pollIntervalMs = defaultPollIntervalMs,
-       unavailable = true;
+  const StationLiveChatPage.unavailable({this.streamDetails})
+    : messages = const <StationLiveChatMessage>[],
+      nextContinuation = null,
+      pollIntervalMs = defaultPollIntervalMs,
+      unavailable = true;
 
   static const int minPollIntervalMs = 2000;
   static const int defaultPollIntervalMs = 5000;
@@ -106,35 +151,16 @@ class StationLiveChatPage {
   final int pollIntervalMs;
   final bool unavailable;
 
-  /// Plain-text stream description extracted from the initial InnerTube `next`
-  /// response when available.
-  final String? streamDescription;
+  /// Details from the initial `next` response, or null when this page did not
+  /// include one (continuation polling).
+  final StationStreamDetails? streamDetails;
 
-  /// Whether [streamDescription] was inspected on the `next` payload (distinguishes
-  /// "not fetched yet" from "fetched and empty").
-  final bool hasStreamDescription;
-
-  StationLiveChatPage copyWith({
-    List<StationLiveChatMessage>? messages,
-    String? nextContinuation,
-    bool clearNextContinuation = false,
-    int? pollIntervalMs,
-    bool? unavailable,
-    String? streamDescription,
-    bool clearStreamDescription = false,
-    bool? hasStreamDescription,
-  }) {
-    return StationLiveChatPage(
-      messages: messages ?? this.messages,
-      nextContinuation: clearNextContinuation
-          ? null
-          : (nextContinuation ?? this.nextContinuation),
-      pollIntervalMs: pollIntervalMs ?? this.pollIntervalMs,
-      unavailable: unavailable ?? this.unavailable,
-      streamDescription: clearStreamDescription
-          ? null
-          : (streamDescription ?? this.streamDescription),
-      hasStreamDescription: hasStreamDescription ?? this.hasStreamDescription,
-    );
-  }
+  StationLiveChatPage withStreamDetails(StationStreamDetails details) =>
+      StationLiveChatPage(
+        messages: messages,
+        nextContinuation: nextContinuation,
+        pollIntervalMs: pollIntervalMs,
+        unavailable: unavailable,
+        streamDetails: details,
+      );
 }

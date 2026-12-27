@@ -3588,5 +3588,19 @@
   "stationOpenLiveChat": "ライブチャットを開く",
   "@stationOpenLiveChat": {
     "description": "Station screen: button label (verb phrase) in the stream description panel to reopen the live chat sheet"
+  },
+  "stationViewerCount": "{count, plural, other{{count} 人が視聴中}}",
+  "@stationViewerCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    },
+    "description": "Station screen: concurrent viewers of the current live stream. {count} is the number of people watching"
+  },
+  "stationChatJumpToLatest": "最新のメッセージへ",
+  "@stationChatJumpToLatest": {
+    "description": "Station live chat: tooltip and screen reader label (verb phrase) of the round button that scrolls back to the newest messages"
   }
 }

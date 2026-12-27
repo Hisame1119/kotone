@@ -3163,26 +3163,18 @@ class YtmInnerTubeClient
       body: {'videoId': trimmed},
       cancelToken: cancelToken,
     );
-    final description = StationLiveChatParser.extractStreamDescription(
-      nextJson,
-    );
+    final details = StationLiveChatParser.extractStreamDetails(nextJson);
     final continuation = StationLiveChatParser.extractInitialContinuation(
       nextJson,
     );
     if (continuation == null || continuation.isEmpty) {
-      return StationLiveChatPage.unavailable(
-        streamDescription: description,
-        hasStreamDescription: true,
-      );
+      return StationLiveChatPage.unavailable(streamDetails: details);
     }
     final page = await fetchLiveChatContinuation(
       continuation,
       cancelToken: cancelToken,
     );
-    return page.copyWith(
-      streamDescription: description,
-      hasStreamDescription: true,
-    );
+    return page.withStreamDetails(details);
   }
 
   @override
@@ -3203,7 +3195,7 @@ class YtmInnerTubeClient
   }
 
   @override
-  Future<String?> fetchStreamDescription(
+  Future<StationStreamDetails?> fetchStreamDetails(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
@@ -3216,7 +3208,7 @@ class YtmInnerTubeClient
       body: {'videoId': trimmed},
       cancelToken: cancelToken,
     );
-    return StationLiveChatParser.extractStreamDescription(nextJson);
+    return StationLiveChatParser.extractStreamDetails(nextJson);
   }
 
   String _buildEndpointUrl({

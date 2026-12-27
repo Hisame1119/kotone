@@ -155,12 +155,15 @@ class LiveChatImageProvider extends ImageProvider<LiveChatImageProvider> {
   int get hashCode => Object.hash(url, maxDecodePx, identityHashCode(cache));
 }
 
+/// Custom emoji edge relative to the message font size, as on YouTube.
+const double _emojiScale = 1.5;
+
 /// Builds inline [TextSpan] / [WidgetSpan] runs for a live chat message body.
 ///
 /// Flutter's [WidgetSpan] wraps its child in `_AutoScaleInlineWidget`, which
 /// automatically scales layout and paint by `textScaler.scale(fontSize) / fontSize`.
-/// Therefore the logical box uses unscaled `baseFontSize * 1.15` (avoiding double
-/// scaling), while [maxDecodePx] accounts for [MediaQuery.textScalerOf] so the
+/// Therefore the logical box uses unscaled `baseFontSize * _emojiScale`
+/// (avoiding double scaling), while [maxDecodePx] accounts for [MediaQuery.textScalerOf] so the
 /// decoded bitmap remains crisp at larger text scales.
 List<InlineSpan> liveChatMessageSpans(
   BuildContext context,
@@ -172,9 +175,9 @@ List<InlineSpan> liveChatMessageSpans(
     return <InlineSpan>[TextSpan(text: message.text, style: style)];
   }
   final baseFontSize = style.fontSize ?? 13.5;
-  final emojiSize = baseFontSize * 1.15;
+  final emojiSize = baseFontSize * _emojiScale;
   final scaledVisualSize =
-      MediaQuery.textScalerOf(context).scale(baseFontSize) * 1.15;
+      MediaQuery.textScalerOf(context).scale(baseFontSize) * _emojiScale;
   final dpr = MediaQuery.devicePixelRatioOf(context);
   final maxDecodePx = (scaledVisualSize * dpr).ceil().clamp(
     1,
@@ -312,6 +315,48 @@ class LiveChatStickerImage extends StatelessWidget {
           overflow: maxFallbackLines != null ? TextOverflow.ellipsis : null,
         );
       },
+    );
+  }
+}
+
+/// Channel member badge image, or [fallback] while it is missing or failed.
+/// Decorative: the author's role is conveyed by color, not announced.
+class LiveChatBadgeImage extends StatelessWidget {
+  const LiveChatBadgeImage({
+    super.key,
+    required this.url,
+    required this.size,
+    required this.fallback,
+  });
+
+  final String? url;
+  final double size;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = url;
+    if (imageUrl == null) return fallback;
+    final decodePx =
+        MediaQuery.textScalerOf(context).scale(size) *
+        MediaQuery.devicePixelRatioOf(context);
+    return Image(
+      image: buildLiveChatImageProvider(
+        imageUrl,
+        maxDecodePx: decodePx.ceil().clamp(
+          1,
+          LiveChatImageProvider.maxTargetDecodePx,
+        ),
+      ),
+      fit: BoxFit.contain,
+      excludeFromSemantics: true,
+      filterQuality: FilterQuality.medium,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
+          SizedBox.square(
+            dimension: size,
+            child: wasSynchronouslyLoaded || frame != null ? child : null,
+          ),
+      errorBuilder: (_, _, _) => fallback,
     );
   }
 }

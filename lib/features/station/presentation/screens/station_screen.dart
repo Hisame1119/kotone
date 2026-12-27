@@ -29,13 +29,16 @@ import '../../domain/station_models.dart';
 import '../controllers/station_controller.dart';
 import '../controllers/station_live_chat_controller.dart';
 import '../providers/station_catalog_providers.dart';
+import '../widgets/station_action_rail.dart';
+import '../widgets/station_channel_row.dart';
 import '../widgets/station_comments_sheet.dart';
 import '../widgets/station_description_panel.dart';
 import '../widgets/station_live_badge.dart';
+import '../widgets/station_live_palette.dart';
 
 /// Strict 16:9 geometry for the mobile portrait station live screen when
 /// transitioning from the full-bleed vertical live view into the comments
-/// sheet.
+/// sheet, which sits directly beneath the video.
 class _StationLiveGeometry {
   _StationLiveGeometry({required Size viewportSize, required this.safePadding})
     : viewportWidth = viewportSize.width,
@@ -43,12 +46,11 @@ class _StationLiveGeometry {
       isCompactHeight = viewportSize.height < 700 {
     final headerBottom =
         safePadding.top + PlayerArtworkLayout.artworkHeaderHeight;
-    controlsBandHeight = isCompactHeight ? 54.0 : 60.0;
     final minSheetContentHeight = isCompactHeight ? 200.0 : 260.0;
     final reservedSheetHeight = minSheetContentHeight + safePadding.bottom;
     final availableVideoHeight = math.max(
       96.0,
-      viewportHeight - headerBottom - controlsBandHeight - reservedSheetHeight,
+      viewportHeight - headerBottom - reservedSheetHeight,
     );
     final videoHeight = math.min(
       viewportWidth * 9.0 / 16.0,
@@ -62,22 +64,22 @@ class _StationLiveGeometry {
       videoWidth,
       videoHeight,
     );
-    controlsTop = expandedVideoRect.bottom;
-    sheetTop = controlsTop + controlsBandHeight;
+    sheetTop = expandedVideoRect.bottom;
   }
 
   final EdgeInsets safePadding;
   final double viewportWidth;
   final double viewportHeight;
   final bool isCompactHeight;
-  late final double controlsBandHeight;
   late final Rect collapsedVideoRect;
   late final Rect expandedVideoRect;
-  late final double controlsTop;
   late final double sheetTop;
 
   double get sheetHeight => math.max(0.0, viewportHeight - sheetTop);
 }
+
+/// Transition progress at which the vertical overlay is fully faded out.
+const double _railHiddenAt = 0.45;
 
 /// Portrait layout mode for [StationScreen].
 enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
@@ -88,9 +90,9 @@ enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
 /// no in-screen play/pause controls (managed via [StationMiniPlayer]),
 /// auto-play when entering the tab or settling after vertical swipes,
 /// single-tap to switch between full-bleed vertical view and 16:9 video,
-/// double-tap to toggle like, a read-only live chat sheet that transitions to
-/// a plain-text stream description panel when closed, and vertical swipe
-/// station paging while in 16:9 mode.
+/// double-tap to toggle like, a trailing action rail, a read-only live chat
+/// sheet that slides away to reveal the stream description panel, and vertical
+/// swipe station paging while in 16:9 mode.
 class StationScreen extends ConsumerStatefulWidget {
   const StationScreen({super.key, this.isPageVisible = true});
 
@@ -116,6 +118,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   late final PageController _pageController;
   late final AnimationController _sheetController;
+
+  /// 1.0 while live chat covers the lower area, 0.0 while the description
+  /// panel beneath it is fully revealed. Header drags move it directly.
+  late final AnimationController _chatPanelController;
   late final StationController _stationNotifier;
   late final StationLiveChatController _chatNotifier;
   late final StationDescriptionController _descriptionNotifier;
@@ -123,7 +129,6 @@ class _StationScreenState extends ConsumerState<StationScreen>
   bool _appResumed = true;
   bool _isWideViewport = false;
   _StationPortraitLayout _layout = _StationPortraitLayout.vertical;
-  double _chatDismissDragDy = 0.0;
   bool _expandedVideoDragging = false;
   double _expandedVideoDragDy = 0.0;
   bool _visibilitySyncScheduled = false;
@@ -132,6 +137,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
   bool? _likeFeedbackLiked;
   int _likeFeedbackSeq = 0;
   Timer? _likeFeedbackTimer;
+  Offset? _tapFeedbackPosition;
+  int _tapFeedbackSeq = 0;
 
   bool get _isExpanded => _layout != _StationPortraitLayout.vertical;
 
@@ -153,6 +160,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
     _sheetController = AnimationController(
       vsync: this,
       duration: AppMotion.page,
+    );
+    _chatPanelController = AnimationController(
+      vsync: this,
+      duration: AppMotion.medium,
+      value: 1.0,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -225,6 +237,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
       }),
     );
     _sheetController.dispose();
+    _chatPanelController.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -267,6 +280,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
     }
   }
 
+  void _toggleCurrentLike() {
+    final current = ref.read(stationControllerProvider).current;
+    if (current == null || current.videoId.isEmpty) return;
+    unawaited(ref.read(playerControllerProvider.notifier).toggleLike(current));
+  }
+
   void _handleDoubleTapLike() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || current.videoId.isEmpty) return;
@@ -292,6 +311,33 @@ class _StationScreenState extends ConsumerState<StationScreen>
   void _handleVerticalStageTap() {
     if (_sheetController.isAnimating || _isExpanded) return;
     _enterExpandedChat();
+  }
+
+  bool get _reduceMotion =>
+      ref.read(effectiveLowPowerProvider) ||
+      MediaQuery.disableAnimationsOf(context);
+
+  /// Brief ripple at the tapped point while the layout switches.
+  void _showTapFeedback(Offset globalPosition) {
+    final box = context.findRenderObject();
+    if (_reduceMotion || box is! RenderBox || !box.hasSize) return;
+    setState(() {
+      _tapFeedbackPosition = box.globalToLocal(globalPosition);
+      _tapFeedbackSeq++;
+    });
+  }
+
+  /// Moves the chat sheet to cover (true) or reveal (false) the description,
+  /// continuing from wherever a header drag left it.
+  void _moveChatPanel({required bool open}) {
+    final target = open ? 1.0 : 0.0;
+    if (_reduceMotion || _sheetController.value == 0.0) {
+      _chatPanelController.value = target;
+      return;
+    }
+    unawaited(
+      _chatPanelController.animateTo(target, curve: AppMotion.standard),
+    );
   }
 
   void _handleExpandedVideoTap() {
@@ -361,13 +407,26 @@ class _StationScreenState extends ConsumerState<StationScreen>
   void _enterExpandedChat() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || _isWideViewport) return;
-    if (_layout != _StationPortraitLayout.expandedChat ||
-        _chatDismissDragDy != 0.0) {
-      setState(() {
-        _layout = _StationPortraitLayout.expandedChat;
-        _chatDismissDragDy = 0.0;
-      });
+    _expandTo(_StationPortraitLayout.expandedChat);
+    unawaited(_chatNotifier.activate(current.videoId));
+  }
+
+  /// Opens 16:9 with the description, or reveals it by closing live chat.
+  void _enterExpandedDescription() {
+    if (_isWideViewport) return;
+    final current = ref.read(stationControllerProvider).current;
+    if (current == null) {
+      _exitExpandedToVertical();
+      return;
     }
+    _expandTo(_StationPortraitLayout.expandedDescription);
+    _chatNotifier.deactivate();
+    unawaited(_descriptionNotifier.load(current.videoId));
+  }
+
+  void _expandTo(_StationPortraitLayout layout) {
+    _moveChatPanel(open: layout == _StationPortraitLayout.expandedChat);
+    if (_layout != layout) setState(() => _layout = layout);
     unawaited(
       _sheetController.animateTo(
         1.0,
@@ -375,50 +434,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
         curve: AppMotion.standard,
       ),
     );
-    unawaited(_chatNotifier.activate(current.videoId));
-  }
-
-  void _closeChatToDescription() {
-    if (_isWideViewport) return;
-    final current = ref.read(stationControllerProvider).current;
-    if (current == null) {
-      _exitExpandedToVertical();
-      return;
-    }
-    setState(() {
-      _layout = _StationPortraitLayout.expandedDescription;
-      _chatDismissDragDy = 0.0;
-    });
-    if (_sheetController.value < 1.0) {
-      unawaited(
-        _sheetController.animateTo(
-          1.0,
-          duration: AppMotion.medium,
-          curve: AppMotion.standard,
-        ),
-      );
-    }
-    _chatNotifier.deactivate();
-    unawaited(_descriptionNotifier.load(current.videoId));
-  }
-
-  void _reopenChatFromDescription() {
-    final current = ref.read(stationControllerProvider).current;
-    if (current == null || _isWideViewport) return;
-    setState(() {
-      _layout = _StationPortraitLayout.expandedChat;
-      _chatDismissDragDy = 0.0;
-    });
-    unawaited(_chatNotifier.activate(current.videoId));
   }
 
   void _exitExpandedToVertical() {
-    if (_layout != _StationPortraitLayout.vertical ||
-        _chatDismissDragDy != 0.0) {
-      setState(() {
-        _layout = _StationPortraitLayout.vertical;
-        _chatDismissDragDy = 0.0;
-      });
+    if (_layout != _StationPortraitLayout.vertical) {
+      setState(() => _layout = _StationPortraitLayout.vertical);
     }
     unawaited(
       _sheetController.animateTo(
@@ -432,38 +452,36 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   void _handleChatHeaderDragStart(DragStartDetails _) {
     if (_layout != _StationPortraitLayout.expandedChat) return;
-    _chatDismissDragDy = 0.0;
+    _chatPanelController.stop();
+    final currentId = ref.read(stationControllerProvider).current?.videoId;
+    if (currentId != null) _descriptionNotifier.showCached(currentId);
   }
 
   void _handleChatHeaderDragUpdate(
     DragUpdateDetails details,
     double sheetHeight,
   ) {
-    if (_layout != _StationPortraitLayout.expandedChat) return;
-    final maxDrag = math.max(120.0, sheetHeight);
-    final next = (_chatDismissDragDy + details.delta.dy).clamp(0.0, maxDrag);
-    if (next != _chatDismissDragDy) {
-      setState(() => _chatDismissDragDy = next);
+    if (_layout != _StationPortraitLayout.expandedChat || sheetHeight <= 0) {
+      return;
     }
+    _chatPanelController.value -= details.delta.dy / sheetHeight;
   }
 
   void _handleChatHeaderDragEnd(DragEndDetails details, double sheetHeight) {
     if (_layout != _StationPortraitLayout.expandedChat) return;
     final vy = details.primaryVelocity ?? 0.0;
+    final draggedDy = (1.0 - _chatPanelController.value) * sheetHeight;
     final threshold = math.max(64.0, sheetHeight * 0.25);
-    final shouldClose =
-        vy > 260 || (vy >= -260 && _chatDismissDragDy >= threshold);
-    if (shouldClose) {
-      _closeChatToDescription();
-    } else if (_chatDismissDragDy != 0.0) {
-      setState(() => _chatDismissDragDy = 0.0);
+    if (vy > 260 || (vy >= -260 && draggedDy >= threshold)) {
+      _enterExpandedDescription();
+    } else {
+      _moveChatPanel(open: true);
     }
   }
 
   void _handleChatHeaderDragCancel() {
-    if (_chatDismissDragDy != 0.0) {
-      setState(() => _chatDismissDragDy = 0.0);
-    }
+    if (_layout != _StationPortraitLayout.expandedChat) return;
+    _moveChatPanel(open: true);
   }
 
   Future<void> _openWideCommentsModal(
@@ -617,7 +635,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       isRouteVisible: isRouteVisible,
                       isCurrentLiked: isCurrentLiked,
                     ),
-                  _buildTopBar(context, state, current, safePadding),
+                  _buildTopBar(context, state, current, safePadding, isWide),
                 ],
               );
             },
@@ -632,6 +650,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     StationState state,
     YtmTrack? current,
     EdgeInsets safePadding,
+    bool isWide,
   ) {
     final l10n = context.l10n;
     return Positioned(
@@ -674,12 +693,23 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 ),
               ),
             if (current != null)
-              IconButton(
-                key: const Key('station_more_btn'),
-                tooltip: l10n.playerMoreActions,
-                constraints: kMinTapTargetConstraints,
-                onPressed: () => _showMore(context, current),
-                icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
+              // The vertical layout offers "more" in the action rail, which is
+              // gone by this point of the transition.
+              AnimatedBuilder(
+                animation: _sheetController,
+                builder: (context, _) =>
+                    !isWide && _sheetController.value < _railHiddenAt
+                    ? const SizedBox(width: 12)
+                    : IconButton(
+                        key: const Key('station_more_btn'),
+                        tooltip: l10n.playerMoreActions,
+                        constraints: kMinTapTargetConstraints,
+                        onPressed: () => _showMore(context, current),
+                        icon: const Icon(
+                          Icons.more_horiz_rounded,
+                          color: Colors.white,
+                        ),
+                      ),
               ),
           ],
         ),
@@ -733,21 +763,29 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final reduceMotion =
         lowPowerMode || MediaQuery.disableAnimationsOf(context);
 
+    final chatDetails = current != null && chatState.videoId == current.videoId
+        ? chatState.streamDetails
+        : null;
+    final viewerCount = chatDetails?.viewerCountAt(
+      ref.watch(stationClockProvider)(),
+    );
+
     return AnimatedBuilder(
-      animation: _sheetController,
+      animation: Listenable.merge([_sheetController, _chatPanelController]),
       builder: (context, _) {
         final t = _sheetController.value.clamp(0.0, 1.0);
         final isExpandedTransition = t > 0.005;
-        final collapsedOverlayOpacity = (1.0 - (t / 0.45)).clamp(0.0, 1.0);
-        final expandedControlsOpacity = ((t - 0.35) / 0.65).clamp(0.0, 1.0);
+        final collapsedOverlayOpacity = (1.0 - (t / _railHiddenAt)).clamp(
+          0.0,
+          1.0,
+        );
         final morphRect = Rect.lerp(
           geom.collapsedVideoRect,
           geom.expandedVideoRect,
           t,
         )!;
         final sheetOffsetY = (1.0 - t) * geom.sheetHeight;
-        final isDescriptionPanel =
-            _layout == _StationPortraitLayout.expandedDescription;
+        final chatPanelT = _chatPanelController.value;
 
         return Stack(
           fit: StackFit.expand,
@@ -797,9 +835,23 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   chatStatus: isCurrent && isTrackChat
                       ? chatState.status
                       : StationLiveChatStatus.idle,
+                  isLiked: isCurrent
+                      ? isCurrentLiked
+                      : ref
+                            .read(playerControllerProvider)
+                            .likedVideoIds
+                            .contains(track.videoId),
+                  channelAvatarUrl: isCurrent
+                      ? chatDetails?.channelAvatarUrl
+                      : null,
+                  viewerCount: isCurrent ? viewerCount : null,
                   onTapStage: _handleVerticalStageTap,
+                  onTapStageAt: _showTapFeedback,
                   onDoubleTapLike: _handleDoubleTapLike,
+                  onToggleLike: _toggleCurrentLike,
                   onOpenComments: _enterExpandedChat,
+                  onOpenDescription: _enterExpandedDescription,
+                  onMore: () => _showMore(context, track),
                 );
               },
             ),
@@ -834,6 +886,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                           semanticLabel: l10n.stationLayoutVertical,
                           likeActionLabel: likeActionLabel,
                           onTap: _handleExpandedVideoTap,
+                          onTapAt: _showTapFeedback,
                           onDoubleTap: _handleDoubleTapLike,
                           onVerticalDragStart:
                               _handleExpandedVideoVerticalDragStart,
@@ -861,57 +914,98 @@ class _StationScreenState extends ConsumerState<StationScreen>
               ),
             if (isExpandedTransition && current != null)
               Positioned(
-                key: const Key('station_sheet_controls_band'),
-                left: 0,
-                right: 0,
-                top: geom.controlsTop,
-                height: geom.controlsBandHeight,
-                child: IgnorePointer(
-                  ignoring: expandedControlsOpacity < 0.2,
-                  child: Opacity(
-                    opacity: expandedControlsOpacity,
-                    child: _StationSheetControlsBand(track: current),
-                  ),
-                ),
-              ),
-            if (isExpandedTransition)
-              Positioned(
                 left: 0,
                 right: 0,
                 top: geom.sheetTop,
                 bottom: 0,
                 child: ClipRect(
                   child: Transform.translate(
-                    offset: Offset(
-                      0,
-                      sheetOffsetY +
-                          (isDescriptionPanel ? 0.0 : _chatDismissDragDy),
+                    offset: Offset(0, sheetOffsetY),
+                    child: _buildLowerPanels(
+                      context,
+                      current: current,
+                      isLiked: isCurrentLiked,
+                      sheetHeight: geom.sheetHeight,
+                      chatPanelT: chatPanelT,
                     ),
-                    child: isDescriptionPanel
-                        ? StationDescriptionPanel(
-                            onOpenLiveChat: _reopenChatFromDescription,
-                          )
-                        : StationCommentsSheet(
-                            onClose: _closeChatToDescription,
-                            onHeaderDragStart: _handleChatHeaderDragStart,
-                            onHeaderDragUpdate: (details) =>
-                                _handleChatHeaderDragUpdate(
-                                  details,
-                                  geom.sheetHeight,
-                                ),
-                            onHeaderDragEnd: (details) =>
-                                _handleChatHeaderDragEnd(
-                                  details,
-                                  geom.sheetHeight,
-                                ),
-                            onHeaderDragCancel: _handleChatHeaderDragCancel,
-                          ),
+                  ),
+                ),
+              ),
+            if (_tapFeedbackPosition != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: _TapFeedback(
+                    key: ValueKey('station_tap_feedback_$_tapFeedbackSeq'),
+                    position: _tapFeedbackPosition!,
+                    onEnd: () => setState(() => _tapFeedbackPosition = null),
                   ),
                 ),
               ),
           ],
         );
       },
+    );
+  }
+
+  /// Live chat stacked over the description. Both exist only while one slides
+  /// over the other; the one being left is inert and silent.
+  Widget _buildLowerPanels(
+    BuildContext context, {
+    required YtmTrack current,
+    required bool isLiked,
+    required double sheetHeight,
+    required double chatPanelT,
+  }) {
+    Widget activeWhen(_StationPortraitLayout layout, Widget child) {
+      final inactive = _layout != layout;
+      return IgnorePointer(
+        ignoring: inactive,
+        child: ExcludeSemantics(excluding: inactive, child: child),
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (chatPanelT < 1.0)
+          activeWhen(
+            _StationPortraitLayout.expandedDescription,
+            StationDescriptionPanel(
+              track: current,
+              isLiked: isLiked,
+              onToggleLike: _toggleCurrentLike,
+              onOpenLiveChat: _enterExpandedChat,
+              onOpenInYouTube: () => _openInYouTube(current),
+            ),
+          ),
+        if (chatPanelT > 0.0)
+          Transform.translate(
+            offset: Offset(0, (1.0 - chatPanelT) * sheetHeight),
+            child: activeWhen(
+              _StationPortraitLayout.expandedChat,
+              StationCommentsSheet(
+                onClose: _enterExpandedDescription,
+                onHeaderDragStart: _handleChatHeaderDragStart,
+                onHeaderDragUpdate: (details) =>
+                    _handleChatHeaderDragUpdate(details, sheetHeight),
+                onHeaderDragEnd: (details) =>
+                    _handleChatHeaderDragEnd(details, sheetHeight),
+                onHeaderDragCancel: _handleChatHeaderDragCancel,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _openInYouTube(YtmTrack track) {
+    unawaited(
+      launchUrl(
+        Uri.parse(
+          'https://www.youtube.com/watch?v=${Uri.encodeQueryComponent(track.videoId)}',
+        ),
+        mode: LaunchMode.externalApplication,
+      ),
     );
   }
 
@@ -943,12 +1037,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
             key: const Key('station_open_in_youtube'),
             icon: Icons.open_in_new_rounded,
             label: sheetContext.l10n.stationOpenInYouTube,
-            onTap: () => launchUrl(
-              Uri.parse(
-                'https://www.youtube.com/watch?v=${Uri.encodeQueryComponent(track.videoId)}',
-              ),
-              mode: LaunchMode.externalApplication,
-            ),
+            onTap: () => _openInYouTube(track),
           ),
         ];
       },
@@ -965,6 +1054,7 @@ class _StageTapTarget extends StatelessWidget {
     required this.likeActionLabel,
     required this.onTap,
     required this.onDoubleTap,
+    this.onTapAt,
     this.onVerticalDragStart,
     this.onVerticalDragUpdate,
     this.onVerticalDragEnd,
@@ -975,6 +1065,9 @@ class _StageTapTarget extends StatelessWidget {
   final String semanticLabel;
   final String likeActionLabel;
   final VoidCallback? onTap;
+
+  /// Global position of a confirmed single tap (not called for semantics taps).
+  final ValueChanged<Offset>? onTapAt;
   final VoidCallback? onDoubleTap;
   final GestureDragStartCallback? onVerticalDragStart;
   final GestureDragUpdateCallback? onVerticalDragUpdate;
@@ -986,6 +1079,9 @@ class _StageTapTarget extends StatelessWidget {
     final gesture = GestureDetector(
       key: tapKey,
       behavior: HitTestBehavior.translucent,
+      onTapUp: onTapAt == null || onTap == null
+          ? null
+          : (details) => onTapAt!(details.globalPosition),
       onTap: onTap,
       onDoubleTap: onDoubleTap,
       onVerticalDragStart: onVerticalDragStart,
@@ -1054,35 +1150,73 @@ class _LikeFeedbackIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badge = Container(
+    final heart = Icon(
+      liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
       key: const Key('station_like_feedback_indicator'),
-      width: 72,
-      height: 72,
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.48),
-        shape: BoxShape.circle,
-      ),
-      alignment: Alignment.center,
-      child: Icon(
-        liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-        size: 40,
-        color: liked ? const Color(0xFFFF3B5C) : Colors.white,
-      ),
+      size: 96,
+      color: liked ? StationLivePalette.liked : Colors.white,
+      shadows: const [Shadow(color: Color(0x73000000), blurRadius: 18)],
     );
 
     return Center(
       child: ExcludeSemantics(
         child: reduceMotion
-            ? badge
+            ? heart
             : TweenAnimationBuilder<double>(
                 key: ValueKey('station_like_anim_$seq'),
-                tween: Tween<double>(begin: 0.72, end: 1.0),
-                duration: AppMotion.fast,
-                curve: Curves.easeOutBack,
-                builder: (context, scale, child) =>
-                    Transform.scale(scale: scale, child: child),
-                child: badge,
+                tween: Tween<double>(begin: 0.0, end: 1.0),
+                duration: StationScreen.likeFeedbackDuration,
+                builder: (context, t, child) {
+                  // Pop in with a slight overshoot, hold, then grow and fade.
+                  final pop = Curves.easeOutBack.transform(
+                    (t / 0.3).clamp(0.0, 1.0),
+                  );
+                  final leave = Curves.easeIn.transform(
+                    ((t - 0.65) / 0.35).clamp(0.0, 1.0),
+                  );
+                  return Opacity(
+                    opacity: 1.0 - leave,
+                    child: Transform.scale(
+                      scale: 0.5 + 0.5 * pop + 0.3 * leave,
+                      child: child,
+                    ),
+                  );
+                },
+                child: heart,
               ),
+      ),
+    );
+  }
+}
+
+/// Expanding, fading ring at the point that switched the layout.
+class _TapFeedback extends StatelessWidget {
+  const _TapFeedback({super.key, required this.position, required this.onEnd});
+
+  static const double _radius = 44;
+
+  final Offset position;
+  final VoidCallback onEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: AppMotion.page,
+      curve: Curves.easeOut,
+      onEnd: onEnd,
+      builder: (context, t, _) => Stack(
+        children: [
+          Positioned.fromRect(
+            rect: Rect.fromCircle(center: position, radius: _radius * t),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.28 * (1.0 - t)),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1090,8 +1224,8 @@ class _LikeFeedbackIndicator extends StatelessWidget {
 
 /// Full-bleed vertical live stream page mirroring YouTube's
 /// `immersive_live_player`: no in-screen play/pause buttons, top-faded inline
-/// live chat overlay above compact metadata, single-tap to enter 16:9 + live
-/// chat, and double-tap to toggle like.
+/// live chat overlay above the channel and title, a trailing action rail,
+/// single-tap to enter 16:9 + live chat, and double-tap to toggle like.
 class _VerticalLiveStationPage extends StatelessWidget {
   const _VerticalLiveStationPage({
     required this.track,
@@ -1109,9 +1243,16 @@ class _VerticalLiveStationPage extends StatelessWidget {
     required this.likeActionLabel,
     required this.chatMessages,
     required this.chatStatus,
+    required this.isLiked,
+    required this.channelAvatarUrl,
+    required this.viewerCount,
     required this.onTapStage,
+    required this.onTapStageAt,
     required this.onDoubleTapLike,
+    required this.onToggleLike,
     required this.onOpenComments,
+    required this.onOpenDescription,
+    required this.onMore,
   });
 
   final YtmTrack track;
@@ -1129,9 +1270,16 @@ class _VerticalLiveStationPage extends StatelessWidget {
   final String likeActionLabel;
   final List<StationLiveChatMessage> chatMessages;
   final StationLiveChatStatus chatStatus;
+  final bool isLiked;
+  final String? channelAvatarUrl;
+  final int? viewerCount;
   final VoidCallback onTapStage;
+  final ValueChanged<Offset> onTapStageAt;
   final VoidCallback onDoubleTapLike;
+  final VoidCallback onToggleLike;
   final VoidCallback onOpenComments;
+  final VoidCallback onOpenDescription;
+  final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -1139,6 +1287,9 @@ class _VerticalLiveStationPage extends StatelessWidget {
     final isPaused = loaded && state.status == StationPlaybackStatus.paused;
     final hasError = loaded && state.status == StationPlaybackStatus.error;
     final l10n = context.l10n;
+    final showRailLabels =
+        MediaQuery.sizeOf(context).height >= 700 &&
+        MediaQuery.textScalerOf(context).scale(10) <= 13.05;
 
     return Stack(
       fit: StackFit.expand,
@@ -1180,7 +1331,7 @@ class _VerticalLiveStationPage extends StatelessWidget {
           left: 0,
           right: 0,
           bottom: 0,
-          height: safePadding.bottom + 320,
+          height: safePadding.bottom + 280,
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -1189,8 +1340,8 @@ class _VerticalLiveStationPage extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   colors: [
                     Colors.transparent,
-                    Colors.black.withValues(alpha: 0.56),
-                    Colors.black.withValues(alpha: 0.88),
+                    Colors.black.withValues(alpha: 0.42),
+                    Colors.black.withValues(alpha: 0.72),
                   ],
                   stops: const [0.0, 0.52, 1.0],
                 ),
@@ -1206,6 +1357,7 @@ class _VerticalLiveStationPage extends StatelessWidget {
               semanticLabel: l10n.stationLayoutStandard,
               likeActionLabel: likeActionLabel,
               onTap: isCurrent ? onTapStage : null,
+              onTapAt: onTapStageAt,
               onDoubleTap: isCurrent ? onDoubleTapLike : null,
             ),
           ),
@@ -1231,100 +1383,129 @@ class _VerticalLiveStationPage extends StatelessWidget {
               ),
             ),
           ),
-        if (overlayOpacity > 0.01)
-          PositionedDirectional(
-            start: safePadding.left + 16,
-            end: safePadding.right + 16,
-            bottom: safePadding.bottom + 18,
+        if (overlayOpacity > 0)
+          Positioned(
+            left: safePadding.left,
+            right: safePadding.right,
+            bottom: safePadding.bottom + 14,
             child: IgnorePointer(
               ignoring: overlayOpacity < 0.2,
               child: Opacity(
                 opacity: overlayOpacity,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isCurrent && chatMessages.isNotEmpty)
-                      StationLiveChatOverlay(
-                        messages: chatMessages,
-                        maxHeight: chatOverlayMaxHeight,
-                        onTap: onOpenComments,
-                      )
-                    else
-                      _ChatEntryPill(
-                        pillKey: isCurrent
-                            ? const Key('station_chat_entry_pill')
-                            : null,
-                        label: chatStatus == StationLiveChatStatus.unavailable
-                            ? l10n.stationLiveChatUnavailable
-                            : l10n.stationLiveChat,
-                        onTap: isCurrent ? onOpenComments : null,
-                      ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const StationLiveBadge(),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              height: 1.25,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white.withValues(alpha: 0.90),
-                            ),
-                          ),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: _buildInfo(
+                          context,
+                          isPaused: isPaused,
+                          hasError: hasError,
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    AutoScrollText(
-                      key: Key('station_title_${track.videoId}'),
-                      text: track.title,
-                      lowPowerMode: lowPowerMode || !isCurrent,
-                      paused: isPaused,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        height: 1.22,
-                        letterSpacing: -0.2,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
                       ),
-                    ),
-                    if (hasError) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            AppMessageSeverity.error.icon,
-                            size: 15,
-                            color: context.kotoneTheme.errorColor,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              l10n.stationPlaybackFailed,
-                              key: const Key('station_error_text'),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: context.kotoneTheme.errorColor,
-                              ),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 8),
+                      StationActionRail(
+                        isLiked: isLiked,
+                        showLabels: showRailLabels,
+                        enabled: isCurrent,
+                        onLike: onToggleLike,
+                        onOpenChat: onOpenComments,
+                        onOpenDescription: onOpenDescription,
+                        onMore: onMore,
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
+      ],
+    );
+  }
+
+  /// Inline chat above the channel and title. Only the chat takes taps, so the
+  /// text below it still belongs to the stage gestures.
+  Widget _buildInfo(
+    BuildContext context, {
+    required bool isPaused,
+    required bool hasError,
+  }) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (isCurrent && chatMessages.isNotEmpty)
+          StationLiveChatOverlay(
+            messages: chatMessages,
+            maxHeight: chatOverlayMaxHeight,
+            onTap: onOpenComments,
+          )
+        else
+          _ChatEntryPill(
+            pillKey: isCurrent ? const Key('station_chat_entry_pill') : null,
+            label: chatStatus == StationLiveChatStatus.unavailable
+                ? l10n.stationLiveChatUnavailable
+                : l10n.stationLiveChat,
+            onTap: isCurrent ? onOpenComments : null,
+          ),
+        const SizedBox(height: 8),
+        IgnorePointer(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StationChannelRow(
+                channelName: track.artist,
+                avatarUrl: channelAvatarUrl,
+                viewerCount: viewerCount,
+                avatarSize: 32,
+                shadows: StationLivePalette.onVideoShadows,
+              ),
+              const SizedBox(height: 8),
+              AutoScrollText(
+                key: Key('station_title_${track.videoId}'),
+                text: track.title,
+                lowPowerMode: lowPowerMode || !isCurrent,
+                paused: isPaused,
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 1.25,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  shadows: StationLivePalette.onVideoShadows,
+                ),
+              ),
+              if (hasError) ...[
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      AppMessageSeverity.error.icon,
+                      size: 15,
+                      color: context.kotoneTheme.errorColor,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        l10n.stationPlaybackFailed,
+                        key: const Key('station_error_text'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: context.kotoneTheme.errorColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -1400,58 +1581,6 @@ class _ChatEntryPill extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Metadata band sitting directly beneath the 16:9 video when the lower panel
-/// (live chat or stream description) is open.
-class _StationSheetControlsBand extends StatelessWidget {
-  const _StationSheetControlsBand({required this.track});
-
-  final YtmTrack track;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 4),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 15,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Row(
-            children: [
-              const StationLiveBadge(compact: true),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  track.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.2,
-                    color: Colors.white.withValues(alpha: 0.72),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

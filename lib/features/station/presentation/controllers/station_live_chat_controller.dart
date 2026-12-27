@@ -8,6 +8,11 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../domain/station_live_chat_models.dart';
 
+/// Clock used to stamp and age broadcast details. Overridden in tests.
+final stationClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
 /// Read-only live chat loading and polling status.
 enum StationLiveChatStatus { idle, loading, ready, unavailable, error }
 
@@ -19,6 +24,7 @@ class StationLiveChatState {
     this.messages = const <StationLiveChatMessage>[],
     this.isActive = false,
     this.errorMessage,
+    this.streamDetails,
   });
 
   final String? videoId;
@@ -26,6 +32,9 @@ class StationLiveChatState {
   final List<StationLiveChatMessage> messages;
   final bool isActive;
   final AppMessage? errorMessage;
+
+  /// Broadcast details of [videoId], kept across polling, pauses and retries.
+  final StationStreamDetails? streamDetails;
 
   StationLiveChatMessage? get latestMessage =>
       messages.isEmpty ? null : messages.last;
@@ -38,6 +47,7 @@ class StationLiveChatState {
     bool? isActive,
     AppMessage? errorMessage,
     bool clearError = false,
+    StationStreamDetails? streamDetails,
   }) {
     return StationLiveChatState(
       videoId: clearVideoId ? null : (videoId ?? this.videoId),
@@ -45,6 +55,7 @@ class StationLiveChatState {
       messages: messages ?? this.messages,
       isActive: isActive ?? this.isActive,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      streamDetails: streamDetails ?? this.streamDetails,
     );
   }
 }
@@ -134,6 +145,7 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
           : StationLiveChatStatus.ready,
       messages: keepMessages,
       isActive: true,
+      streamDetails: sameVideo ? state.streamDetails : null,
     );
 
     if (!_appResumed) return;
@@ -228,10 +240,13 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
     required String videoId,
   }) {
     if (!ref.mounted || generation != _generation || !state.isActive) return;
-    if (page.hasStreamDescription) {
+    final details = page.streamDetails?.fetchedNow(
+      ref.read(stationClockProvider)(),
+    );
+    if (details != null) {
       ref
           .read(stationDescriptionControllerProvider.notifier)
-          .seed(videoId, page.streamDescription);
+          .seed(videoId, details);
     }
     if (page.unavailable) {
       _nextContinuation = null;
@@ -243,6 +258,7 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
         status: StationLiveChatStatus.unavailable,
         messages: const <StationLiveChatMessage>[],
         clearError: true,
+        streamDetails: details,
       );
       return;
     }
@@ -260,6 +276,7 @@ class StationLiveChatController extends Notifier<StationLiveChatState> {
       status: StationLiveChatStatus.ready,
       messages: merged,
       clearError: true,
+      streamDetails: details,
     );
 
     if (_appResumed && _nextContinuation != null) {
@@ -380,25 +397,32 @@ class StationDescriptionState {
   const StationDescriptionState({
     this.videoId,
     this.status = StationDescriptionStatus.idle,
-    this.description,
+    this.details,
     this.errorMessage,
   });
 
   final String? videoId;
   final StationDescriptionStatus status;
-  final String? description;
+  final StationStreamDetails? details;
   final AppMessage? errorMessage;
+
+  String? get description => _normalizeDescription(details?.description);
 }
 
-/// Manages session-cached plain-text stream descriptions for stations.
+String? _normalizeDescription(String? value) {
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
+}
+
+/// Manages session-cached broadcast details for the description panel.
 ///
-/// Reuses descriptions already extracted during initial live chat `next`
-/// requests via [seed], and falls back to standalone `fetchStreamDescription`
+/// Reuses details already extracted during initial live chat `next`
+/// requests via [seed], and falls back to standalone `fetchStreamDetails`
 /// when opening the description panel before chat resolution finishes.
 class StationDescriptionController extends Notifier<StationDescriptionState> {
   static const int maxCachedEntries = 20;
 
-  final Map<String, String?> _cache = <String, String?>{};
+  final Map<String, StationStreamDetails> _cache = {};
   int _generation = 0;
   CancelToken? _activeCancelToken;
 
@@ -412,13 +436,12 @@ class StationDescriptionController extends Notifier<StationDescriptionState> {
     return const StationDescriptionState();
   }
 
-  /// Stores a description already obtained from a signed-out `next` response.
-  void seed(String videoId, String? description) {
+  /// Stores details already obtained from a signed-out `next` response.
+  void seed(String videoId, StationStreamDetails details) {
     if (!ref.mounted) return;
     final trimmed = videoId.trim();
     if (trimmed.isEmpty) return;
-    final stored = _normalizeDescription(description);
-    _putCache(trimmed, stored);
+    _putCache(trimmed, details);
 
     if (state.videoId == trimmed &&
         (state.status == StationDescriptionStatus.loading ||
@@ -426,15 +449,25 @@ class StationDescriptionController extends Notifier<StationDescriptionState> {
       _generation++;
       _activeCancelToken?.cancel('seeded');
       _activeCancelToken = null;
-      state = StationDescriptionState(
-        videoId: trimmed,
-        status: stored != null
-            ? StationDescriptionStatus.ready
-            : StationDescriptionStatus.empty,
-        description: stored,
-      );
+      state = _loadedState(trimmed, details);
     }
   }
+
+  /// Shows [videoId] from the session cache without ever sending a request.
+  void showCached(String videoId) {
+    if (_cache.containsKey(videoId.trim())) unawaited(load(videoId));
+  }
+
+  static StationDescriptionState _loadedState(
+    String videoId,
+    StationStreamDetails details,
+  ) => StationDescriptionState(
+    videoId: videoId,
+    status: _normalizeDescription(details.description) != null
+        ? StationDescriptionStatus.ready
+        : StationDescriptionStatus.empty,
+    details: details,
+  );
 
   /// Loads the stream description for [videoId], reusing the in-memory cache
   /// unless [forceRefresh] is true.
@@ -450,15 +483,9 @@ class StationDescriptionController extends Notifier<StationDescriptionState> {
       _generation++;
       _activeCancelToken?.cancel('cache_hit');
       _activeCancelToken = null;
-      final cached = _cache.remove(trimmed);
-      _cache[trimmed] = cached;
-      state = StationDescriptionState(
-        videoId: trimmed,
-        status: cached != null
-            ? StationDescriptionStatus.ready
-            : StationDescriptionStatus.empty,
-        description: cached,
-      );
+      final cached = _cache[trimmed]!;
+      _putCache(trimmed, cached);
+      state = _loadedState(trimmed, cached);
       return;
     }
 
@@ -489,21 +516,14 @@ class StationDescriptionController extends Notifier<StationDescriptionState> {
     final token = CancelToken();
     _activeCancelToken = token;
     try {
-      final raw = await api.fetchStreamDescription(trimmed, cancelToken: token);
+      final raw = await api.fetchStreamDetails(trimmed, cancelToken: token);
       if (!ref.mounted || gen != _generation) return;
-      final stored = _normalizeDescription(raw);
-      _putCache(trimmed, stored);
-      DeviceLog.write(
-        'station-description',
-        'status=${stored != null ? 'ready' : 'empty'}',
+      final details = (raw ?? const StationStreamDetails()).fetchedNow(
+        ref.read(stationClockProvider)(),
       );
-      state = StationDescriptionState(
-        videoId: trimmed,
-        status: stored != null
-            ? StationDescriptionStatus.ready
-            : StationDescriptionStatus.empty,
-        description: stored,
-      );
+      _putCache(trimmed, details);
+      state = _loadedState(trimmed, details);
+      DeviceLog.write('station-description', 'status=${state.status.name}');
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) return;
       if (!ref.mounted || gen != _generation) return;
@@ -551,18 +571,12 @@ class StationDescriptionController extends Notifier<StationDescriptionState> {
     }
   }
 
-  void _putCache(String videoId, String? description) {
+  void _putCache(String videoId, StationStreamDetails details) {
     _cache.remove(videoId);
-    _cache[videoId] = description;
+    _cache[videoId] = details;
     while (_cache.length > maxCachedEntries) {
       _cache.remove(_cache.keys.first);
     }
-  }
-
-  static String? _normalizeDescription(String? value) {
-    if (value == null) return null;
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
   }
 }
 

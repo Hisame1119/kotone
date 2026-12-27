@@ -224,9 +224,10 @@ class _FakeStationLiveApi
       ],
       nextContinuation: 'cont_${videoId}_1',
       pollIntervalMs: 5000,
-      streamDescription:
-          'Stream description for $videoId\nhttps://example.invalid/$videoId',
-      hasStreamDescription: true,
+      streamDetails: StationStreamDetails(
+        description:
+            'Stream description for $videoId\nhttps://example.invalid/$videoId',
+      ),
     );
   }
 
@@ -245,13 +246,16 @@ class _FakeStationLiveApi
   }
 
   @override
-  Future<String?> fetchStreamDescription(
+  Future<StationStreamDetails?> fetchStreamDetails(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
     descriptionCalls.add(videoId);
-    if (onFetchDescription != null) return onFetchDescription!(videoId);
-    return 'Stream description for $videoId\nhttps://example.invalid/$videoId';
+    return StationStreamDetails(
+      description: onFetchDescription != null
+          ? await onFetchDescription!(videoId)
+          : 'Stream description for $videoId\nhttps://example.invalid/$videoId',
+    );
   }
 
   @override
@@ -480,405 +484,76 @@ void main() {
     DeviceLog.clearForTest();
   });
 
-  group(
-    'A2: Live chat parser, API contract, controller lifecycle, and privacy',
-    () {
-      test('extracts initial continuation and handles disabled chat', () {
-        final enabledNext = {
-          'contents': {
-            'twoColumnWatchNextResults': {
-              'conversationBar': {
-                'liveChatRenderer': {
-                  'continuations': [
-                    {
-                      'reloadContinuationData': {
-                        'continuation': 'init_tok_123',
-                      },
-                    },
-                  ],
-                },
+  group('A2: Live chat parser, API contract, controller lifecycle, and privacy', () {
+    test('extracts initial continuation and handles disabled chat', () {
+      final enabledNext = {
+        'contents': {
+          'twoColumnWatchNextResults': {
+            'conversationBar': {
+              'liveChatRenderer': {
+                'continuations': [
+                  {
+                    'reloadContinuationData': {'continuation': 'init_tok_123'},
+                  },
+                ],
               },
             },
           },
-        };
-        expect(
-          StationLiveChatParser.extractInitialContinuation(enabledNext),
-          'init_tok_123',
-        );
-        expect(
-          StationLiveChatParser.extractInitialContinuation(const {
-            'contents': {},
-          }),
-          isNull,
-        );
-      });
+        },
+      };
+      expect(
+        StationLiveChatParser.extractInitialContinuation(enabledNext),
+        'init_tok_123',
+      );
+      expect(
+        StationLiveChatParser.extractInitialContinuation(const {
+          'contents': {},
+        }),
+        isNull,
+      );
+    });
 
-      test('parses text, paid, membership items, emojis, badges, and clamps timeoutMs', () {
-        final response = {
-          'continuationContents': {
-            'liveChatContinuation': {
-              'continuations': [
-                {
-                  'invalidationContinuationData': {
-                    'continuation': 'next_tok_456',
-                    'timeoutMs': 45000,
-                  },
+    test('parses text, paid, membership items, emojis, badges, and clamps timeoutMs', () {
+      final response = {
+        'continuationContents': {
+          'liveChatContinuation': {
+            'continuations': [
+              {
+                'invalidationContinuationData': {
+                  'continuation': 'next_tok_456',
+                  'timeoutMs': 45000,
                 },
-              ],
-              'actions': [
-                {
-                  'addChatItemAction': {
-                    'item': {
-                      'liveChatTextMessageRenderer': {
-                        'id': 'msg_1',
-                        'authorName': {'simpleText': 'Alice'},
-                        'authorPhoto': {
-                          'thumbnails': [
-                            {'url': 'https://img.invalid/small.jpg'},
-                            {'url': 'https://img.invalid/large.jpg'},
-                          ],
-                        },
-                        'message': {
-                          'runs': [
-                            {'text': 'Nice track '},
-                            {
-                              'emoji': {
-                                'isCustomEmoji': true,
-                                'shortcuts': [':wave:'],
-                              },
-                            },
-                          ],
-                        },
-                        'timestampUsec': '1735000000000000',
-                        'authorBadges': [
-                          {
-                            'liveChatAuthorBadgeRenderer': {
-                              'icon': {'iconType': 'MODERATOR'},
-                            },
-                          },
-                        ],
-                      },
-                    },
-                  },
-                },
-                {
-                  'addChatItemAction': {
-                    'item': {
-                      'liveChatPaidMessageRenderer': {
-                        'id': 'msg_2',
-                        'authorName': {'simpleText': 'Supporter'},
-                        'purchaseAmountText': {'simpleText': r'$5.00'},
-                        'headerBackgroundColor': 0xFF1565C0,
-                        'headerTextColor': 0xFFFFFFFF,
-                        'bodyBackgroundColor': 0xFFBBDEFB,
-                        'bodyTextColor': 0xFF000000,
-                        'message': {
-                          'runs': [
-                            {'text': 'Great vibes'},
-                          ],
-                        },
-                      },
-                    },
-                  },
-                },
-                {
-                  'addChatItemAction': {
-                    'item': {
-                      'liveChatPaidMessageRenderer': {
-                        'id': 'msg_4',
-                        'authorName': {'simpleText': 'QuietSupporter'},
-                        'purchaseAmountText': {'simpleText': '¥500'},
-                        'bodyBackgroundColor': 0x00000000,
-                      },
-                    },
-                  },
-                },
-                {
-                  'addChatItemAction': {
-                    'item': {
-                      'liveChatMembershipItemRenderer': {
-                        'id': 'msg_3',
-                        'authorName': {'simpleText': 'MemberOne'},
-                        'headerSubtext': {
-                          'runs': [
-                            {'text': 'Welcome to channel'},
-                          ],
-                        },
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-          },
-        };
-
-        final page = StationLiveChatParser.parseLiveChatResponse(response);
-        expect(page.unavailable, isFalse);
-        expect(page.nextContinuation, 'next_tok_456');
-        expect(page.pollIntervalMs, StationLiveChatPage.maxPollIntervalMs);
-        expect(page.messages.length, 4);
-        expect(page.messages[0].authorName, 'Alice');
-        expect(page.messages[0].text, 'Nice track :wave:');
-        expect(
-          page.messages[0].authorPhotoUrl,
-          'https://img.invalid/large.jpg',
-        );
-        expect(page.messages[0].badges, [StationLiveChatAuthorBadge.moderator]);
-        expect(page.messages[0].kind, StationLiveChatMessageKind.normal);
-        expect(page.messages[1].kind, StationLiveChatMessageKind.paid);
-        expect(page.messages[1].isHighlighted, isTrue);
-        expect(page.messages[1].purchaseAmountText, r'$5.00');
-        expect(
-          [
-            page.messages[1].headerBackgroundColorValue,
-            page.messages[1].headerTextColorValue,
-            page.messages[1].bodyBackgroundColorValue,
-            page.messages[1].bodyTextColorValue,
-          ],
-          [0xFF1565C0, 0xFFFFFFFF, 0xFFBBDEFB, 0xFF000000],
-        );
-        // Amount-only paid items are kept; transparent colors read as missing.
-        expect(page.messages[2].kind, StationLiveChatMessageKind.paid);
-        expect(page.messages[2].text, '');
-        expect(page.messages[2].purchaseAmountText, '¥500');
-        expect(page.messages[2].bodyBackgroundColorValue, isNull);
-        expect(page.messages[3].kind, StationLiveChatMessageKind.membership);
-        expect(page.messages[3].isHighlighted, isTrue);
-        expect(page.messages[3].text, '');
-        expect(page.messages[3].headerSubtext, 'Welcome to channel');
-
-        final missing = StationLiveChatParser.parseLiveChatResponse(const {});
-        expect(missing.unavailable, isTrue);
-      });
-
-      test('caps messages at 200, deduplicates IDs, recovers on retry, and emits no PII or raw exceptions in DeviceLog', () async {
-        final api = _FakeStationLiveApi();
-        var attempt = 0;
-        api.onInitialChat = (videoId) async {
-          attempt++;
-          if (attempt == 1) {
-            throw StateError('SECRET_RAW_EXCEPTION_TOKEN_999');
-          }
-          return StationLiveChatPage(
-            messages: [
-              for (var i = 0; i < 210; i++)
-                StationLiveChatMessage(
-                  id: 'id_$i',
-                  authorName: 'SecretAuthor_$i',
-                  text: 'SecretBody_$i',
-                ),
-              const StationLiveChatMessage(
-                id: 'id_209',
-                authorName: 'SecretAuthor_dup',
-                text: 'Duplicate',
-              ),
+              },
             ],
-            nextContinuation: 'SECRET_CONT_TOKEN_ABC',
-            pollIntervalMs: 5000,
-          );
-        };
-
-        final container = ProviderContainer(
-          overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
-        );
-        addTearDown(container.dispose);
-
-        final chat = container.read(stationLiveChatControllerProvider.notifier);
-        await chat.activate('SECRET_VID_12345');
-        expect(
-          container.read(stationLiveChatControllerProvider).status,
-          StationLiveChatStatus.error,
-        );
-
-        await chat.retry();
-        final ready = container.read(stationLiveChatControllerProvider);
-        expect(ready.status, StationLiveChatStatus.ready);
-        expect(ready.messages.length, 200);
-        expect(ready.messages.first.id, 'id_10');
-        expect(ready.messages.last.id, 'id_209');
-
-        chat.deactivate();
-        expect(
-          container.read(stationLiveChatControllerProvider).isActive,
-          isFalse,
-        );
-
-        // Verify DeviceLog contains zero PII, videoIds, tokens, or raw exceptions.
-        final logDump = DeviceLog.dump();
-        expect(logDump, isNot(contains('SECRET_RAW_EXCEPTION_TOKEN_999')));
-        expect(logDump, isNot(contains('SECRET_VID_12345')));
-        expect(logDump, isNot(contains('SECRET_CONT_TOKEN_ABC')));
-        expect(logDump, isNot(contains('SecretAuthor_')));
-        expect(logDump, isNot(contains('SecretBody_')));
-      });
-
-      test('extractStreamDescription handles attributedDescription, legacy description, engagementPanels fallback, and blank/missing payloads', () {
-        // Priority 1a: videoSecondaryInfoRenderer.attributedDescription.content
-        final attributed = {
-          'contents': {
-            'twoColumnWatchNextResults': {
-              'results': {
-                'results': {
-                  'contents': [
-                    {
-                      'videoSecondaryInfoRenderer': {
-                        'attributedDescription': {
-                          'content': '  Attributed stream info\nLine 2  ',
-                        },
-                        'description': {'simpleText': 'Legacy fallback'},
+            'actions': [
+              {
+                'addChatItemAction': {
+                  'item': {
+                    'liveChatTextMessageRenderer': {
+                      'id': 'msg_1',
+                      'authorName': {'simpleText': 'Alice'},
+                      'authorPhoto': {
+                        'thumbnails': [
+                          {'url': 'https://img.invalid/small.jpg'},
+                          {'url': 'https://img.invalid/large.jpg'},
+                        ],
                       },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        };
-        expect(
-          StationLiveChatParser.extractStreamDescription(attributed),
-          'Attributed stream info\nLine 2',
-        );
-
-        // Priority 1b: videoSecondaryInfoRenderer.description runs
-        final legacyRuns = {
-          'contents': {
-            'twoColumnWatchNextResults': {
-              'results': {
-                'results': {
-                  'contents': [
-                    {
-                      'videoSecondaryInfoRenderer': {
-                        'description': {
-                          'runs': [
-                            {'text': 'Legacy '},
-                            {'text': 'runs text'},
-                          ],
-                        },
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        };
-        expect(
-          StationLiveChatParser.extractStreamDescription(legacyRuns),
-          'Legacy runs text',
-        );
-
-        // Priority 2a: engagementPanels attributedDescriptionBodyText
-        final panelAttributed = {
-          'engagementPanels': [
-            {
-              'engagementPanelSectionListRenderer': {
-                'content': {
-                  'structuredDescriptionContentRenderer': {
-                    'items': [
-                      {
-                        'expandableVideoDescriptionBodyRenderer': {
-                          'attributedDescriptionBodyText': {
-                            'content': 'Panel attributed description',
-                          },
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          ],
-        };
-        expect(
-          StationLiveChatParser.extractStreamDescription(panelAttributed),
-          'Panel attributed description',
-        );
-
-        // Priority 2b: engagementPanels descriptionBodyText
-        final panelLegacy = {
-          'engagementPanels': [
-            {
-              'engagementPanelSectionListRenderer': {
-                'content': {
-                  'structuredDescriptionContentRenderer': {
-                    'items': [
-                      {
-                        'expandableVideoDescriptionBodyRenderer': {
-                          'descriptionBodyText': {
-                            'simpleText': 'Panel legacy text',
-                          },
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          ],
-        };
-        expect(
-          StationLiveChatParser.extractStreamDescription(panelLegacy),
-          'Panel legacy text',
-        );
-
-        // Blank / missing -> null
-        expect(
-          StationLiveChatParser.extractStreamDescription(const {
-            'contents': {
-              'twoColumnWatchNextResults': {
-                'results': {
-                  'results': {
-                    'contents': [
-                      {
-                        'videoSecondaryInfoRenderer': {
-                          'attributedDescription': {'content': '   \n\t '},
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          }),
-          isNull,
-        );
-        expect(
-          StationLiveChatParser.extractStreamDescription(const {}),
-          isNull,
-        );
-      });
-
-      test('YtmInnerTubeClient fetchInitialLiveChat preserves streamDescription via copyWith and fetchStreamDescription sends signed-out WEB next', () async {
-        final recorded = <RequestOptions>[];
-        var includeContinuation = true;
-        final dio = Dio();
-        dio.httpClientAdapter = _FakeHttpAdapter((options) async {
-          recorded.add(options);
-          if (options.path.contains('/next')) {
-            final payload = <String, dynamic>{
-              'contents': {
-                'twoColumnWatchNextResults': {
-                  if (includeContinuation)
-                    'conversationBar': {
-                      'liveChatRenderer': {
-                        'continuations': [
+                      'message': {
+                        'runs': [
+                          {'text': 'Nice track '},
                           {
-                            'reloadContinuationData': {
-                              'continuation': 'cont_next_1',
+                            'emoji': {
+                              'isCustomEmoji': true,
+                              'shortcuts': [':wave:'],
                             },
                           },
                         ],
                       },
-                    },
-                  'results': {
-                    'results': {
-                      'contents': [
+                      'timestampUsec': '1735000000000000',
+                      'authorBadges': [
                         {
-                          'videoSecondaryInfoRenderer': {
-                            'attributedDescription': {
-                              'content': 'Live 24/7 radio description',
-                            },
+                          'liveChatAuthorBadgeRenderer': {
+                            'icon': {'iconType': 'MODERATOR'},
                           },
                         },
                       ],
@@ -886,133 +561,449 @@ void main() {
                   },
                 },
               },
-            };
-            return ResponseBody.fromString(
-              jsonEncode(payload),
-              200,
-              headers: {
-                Headers.contentTypeHeader: ['application/json'],
-              },
-            );
-          }
-          final chatPayload = {
-            'continuationContents': {
-              'liveChatContinuation': {
-                'actions': [
-                  {
-                    'addChatItemAction': {
-                      'item': {
-                        'liveChatTextMessageRenderer': {
-                          'id': 'c1',
-                          'authorName': {'simpleText': 'Bob'},
-                          'message': {'simpleText': 'Hi'},
-                        },
+              {
+                'addChatItemAction': {
+                  'item': {
+                    'liveChatPaidMessageRenderer': {
+                      'id': 'msg_2',
+                      'authorName': {'simpleText': 'Supporter'},
+                      'purchaseAmountText': {'simpleText': r'$5.00'},
+                      'headerBackgroundColor': 0xFF1565C0,
+                      'headerTextColor': 0xFFFFFFFF,
+                      'bodyBackgroundColor': 0xFFBBDEFB,
+                      'bodyTextColor': 0xFF000000,
+                      'message': {
+                        'runs': [
+                          {'text': 'Great vibes'},
+                        ],
                       },
                     },
                   },
-                ],
-                'continuations': [
+                },
+              },
+              {
+                'addChatItemAction': {
+                  'item': {
+                    'liveChatPaidMessageRenderer': {
+                      'id': 'msg_4',
+                      'authorName': {'simpleText': 'QuietSupporter'},
+                      'purchaseAmountText': {'simpleText': '¥500'},
+                      'bodyBackgroundColor': 0x00000000,
+                    },
+                  },
+                },
+              },
+              {
+                'addChatItemAction': {
+                  'item': {
+                    'liveChatMembershipItemRenderer': {
+                      'id': 'msg_3',
+                      'authorName': {'simpleText': 'MemberOne'},
+                      'headerSubtext': {
+                        'runs': [
+                          {'text': 'Welcome to channel'},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      };
+
+      final page = StationLiveChatParser.parseLiveChatResponse(response);
+      expect(page.unavailable, isFalse);
+      expect(page.nextContinuation, 'next_tok_456');
+      expect(page.pollIntervalMs, StationLiveChatPage.maxPollIntervalMs);
+      expect(page.messages.length, 4);
+      expect(page.messages[0].authorName, 'Alice');
+      expect(page.messages[0].text, 'Nice track :wave:');
+      expect(page.messages[0].authorPhotoUrl, 'https://img.invalid/large.jpg');
+      expect(page.messages[0].badges, [StationLiveChatAuthorBadge.moderator]);
+      expect(page.messages[0].kind, StationLiveChatMessageKind.normal);
+      expect(page.messages[1].kind, StationLiveChatMessageKind.paid);
+      expect(page.messages[1].isHighlighted, isTrue);
+      expect(page.messages[1].purchaseAmountText, r'$5.00');
+      expect(
+        [
+          page.messages[1].headerBackgroundColorValue,
+          page.messages[1].headerTextColorValue,
+          page.messages[1].bodyBackgroundColorValue,
+          page.messages[1].bodyTextColorValue,
+        ],
+        [0xFF1565C0, 0xFFFFFFFF, 0xFFBBDEFB, 0xFF000000],
+      );
+      // Amount-only paid items are kept; transparent colors read as missing.
+      expect(page.messages[2].kind, StationLiveChatMessageKind.paid);
+      expect(page.messages[2].text, '');
+      expect(page.messages[2].purchaseAmountText, '¥500');
+      expect(page.messages[2].bodyBackgroundColorValue, isNull);
+      expect(page.messages[3].kind, StationLiveChatMessageKind.membership);
+      expect(page.messages[3].isHighlighted, isTrue);
+      expect(page.messages[3].text, '');
+      expect(page.messages[3].headerSubtext, 'Welcome to channel');
+
+      final missing = StationLiveChatParser.parseLiveChatResponse(const {});
+      expect(missing.unavailable, isTrue);
+    });
+
+    test('caps messages at 200, deduplicates IDs, recovers on retry, and emits no PII or raw exceptions in DeviceLog', () async {
+      final api = _FakeStationLiveApi();
+      var attempt = 0;
+      api.onInitialChat = (videoId) async {
+        attempt++;
+        if (attempt == 1) {
+          throw StateError('SECRET_RAW_EXCEPTION_TOKEN_999');
+        }
+        return StationLiveChatPage(
+          messages: [
+            for (var i = 0; i < 210; i++)
+              StationLiveChatMessage(
+                id: 'id_$i',
+                authorName: 'SecretAuthor_$i',
+                text: 'SecretBody_$i',
+              ),
+            const StationLiveChatMessage(
+              id: 'id_209',
+              authorName: 'SecretAuthor_dup',
+              text: 'Duplicate',
+            ),
+          ],
+          nextContinuation: 'SECRET_CONT_TOKEN_ABC',
+          pollIntervalMs: 5000,
+        );
+      };
+
+      final container = ProviderContainer(
+        overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+
+      final chat = container.read(stationLiveChatControllerProvider.notifier);
+      await chat.activate('SECRET_VID_12345');
+      expect(
+        container.read(stationLiveChatControllerProvider).status,
+        StationLiveChatStatus.error,
+      );
+
+      await chat.retry();
+      final ready = container.read(stationLiveChatControllerProvider);
+      expect(ready.status, StationLiveChatStatus.ready);
+      expect(ready.messages.length, 200);
+      expect(ready.messages.first.id, 'id_10');
+      expect(ready.messages.last.id, 'id_209');
+
+      chat.deactivate();
+      expect(
+        container.read(stationLiveChatControllerProvider).isActive,
+        isFalse,
+      );
+
+      // Verify DeviceLog contains zero PII, videoIds, tokens, or raw exceptions.
+      final logDump = DeviceLog.dump();
+      expect(logDump, isNot(contains('SECRET_RAW_EXCEPTION_TOKEN_999')));
+      expect(logDump, isNot(contains('SECRET_VID_12345')));
+      expect(logDump, isNot(contains('SECRET_CONT_TOKEN_ABC')));
+      expect(logDump, isNot(contains('SecretAuthor_')));
+      expect(logDump, isNot(contains('SecretBody_')));
+    });
+
+    test('extractStreamDescription handles attributedDescription, legacy description, engagementPanels fallback, and blank/missing payloads', () {
+      // Priority 1a: videoSecondaryInfoRenderer.attributedDescription.content
+      final attributed = {
+        'contents': {
+          'twoColumnWatchNextResults': {
+            'results': {
+              'results': {
+                'contents': [
                   {
-                    'timedContinuationData': {
-                      'continuation': 'cont_next_2',
-                      'timeoutMs': 4000,
+                    'videoSecondaryInfoRenderer': {
+                      'attributedDescription': {
+                        'content': '  Attributed stream info\nLine 2  ',
+                      },
+                      'description': {'simpleText': 'Legacy fallback'},
                     },
                   },
                 ],
               },
             },
+          },
+        },
+      };
+      expect(
+        StationLiveChatParser.extractStreamDescription(attributed),
+        'Attributed stream info\nLine 2',
+      );
+
+      // Priority 1b: videoSecondaryInfoRenderer.description runs
+      final legacyRuns = {
+        'contents': {
+          'twoColumnWatchNextResults': {
+            'results': {
+              'results': {
+                'contents': [
+                  {
+                    'videoSecondaryInfoRenderer': {
+                      'description': {
+                        'runs': [
+                          {'text': 'Legacy '},
+                          {'text': 'runs text'},
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+      expect(
+        StationLiveChatParser.extractStreamDescription(legacyRuns),
+        'Legacy runs text',
+      );
+
+      // Priority 2a: engagementPanels attributedDescriptionBodyText
+      final panelAttributed = {
+        'engagementPanels': [
+          {
+            'engagementPanelSectionListRenderer': {
+              'content': {
+                'structuredDescriptionContentRenderer': {
+                  'items': [
+                    {
+                      'expandableVideoDescriptionBodyRenderer': {
+                        'attributedDescriptionBodyText': {
+                          'content': 'Panel attributed description',
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      };
+      expect(
+        StationLiveChatParser.extractStreamDescription(panelAttributed),
+        'Panel attributed description',
+      );
+
+      // Priority 2b: engagementPanels descriptionBodyText
+      final panelLegacy = {
+        'engagementPanels': [
+          {
+            'engagementPanelSectionListRenderer': {
+              'content': {
+                'structuredDescriptionContentRenderer': {
+                  'items': [
+                    {
+                      'expandableVideoDescriptionBodyRenderer': {
+                        'descriptionBodyText': {
+                          'simpleText': 'Panel legacy text',
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      };
+      expect(
+        StationLiveChatParser.extractStreamDescription(panelLegacy),
+        'Panel legacy text',
+      );
+
+      // Blank / missing -> null
+      expect(
+        StationLiveChatParser.extractStreamDescription(const {
+          'contents': {
+            'twoColumnWatchNextResults': {
+              'results': {
+                'results': {
+                  'contents': [
+                    {
+                      'videoSecondaryInfoRenderer': {
+                        'attributedDescription': {'content': '   \n\t '},
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+        isNull,
+      );
+      expect(StationLiveChatParser.extractStreamDescription(const {}), isNull);
+    });
+
+    test('YtmInnerTubeClient fetchInitialLiveChat preserves streamDetails and fetchStreamDetails sends signed-out WEB next', () async {
+      final recorded = <RequestOptions>[];
+      var includeContinuation = true;
+      final dio = Dio();
+      dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+        recorded.add(options);
+        if (options.path.contains('/next')) {
+          final payload = <String, dynamic>{
+            'contents': {
+              'twoColumnWatchNextResults': {
+                if (includeContinuation)
+                  'conversationBar': {
+                    'liveChatRenderer': {
+                      'continuations': [
+                        {
+                          'reloadContinuationData': {
+                            'continuation': 'cont_next_1',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                'results': {
+                  'results': {
+                    'contents': [
+                      {
+                        'videoSecondaryInfoRenderer': {
+                          'attributedDescription': {
+                            'content': 'Live 24/7 radio description',
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
           };
           return ResponseBody.fromString(
-            jsonEncode(chatPayload),
+            jsonEncode(payload),
             200,
             headers: {
               Headers.contentTypeHeader: ['application/json'],
             },
           );
-        });
-
-        final client = YtmInnerTubeClient(dio: dio);
-
-        // 1. Continuation present: returns messages AND preserves streamDescription.
-        final page = await client.fetchInitialLiveChat('vid_abc');
-        expect(page.unavailable, isFalse);
-        expect(page.messages, hasLength(1));
-        expect(page.hasStreamDescription, isTrue);
-        expect(page.streamDescription, 'Live 24/7 radio description');
-        expect(recorded.first.headers.containsKey('Cookie'), isFalse);
-        expect(recorded.first.headers.containsKey('Authorization'), isFalse);
-
-        // 2. Continuation absent: unavailable page still preserves description.
-        includeContinuation = false;
-        final unavail = await client.fetchInitialLiveChat('vid_unavail');
-        expect(unavail.unavailable, isTrue);
-        expect(unavail.hasStreamDescription, isTrue);
-        expect(unavail.streamDescription, 'Live 24/7 radio description');
-
-        // 3. Standalone fetchStreamDescription calls signed-out WEB next.
-        final standalone = await client.fetchStreamDescription('vid_only');
-        expect(standalone, 'Live 24/7 radio description');
-      });
-
-      test('StationDescriptionController reuses seeded cache, falls back to fetchStreamDescription on miss, retries on error, and keeps DeviceLog privacy-safe', () async {
-        final api = _FakeStationLiveApi();
-        var descAttempt = 0;
-        api.onFetchDescription = (videoId) async {
-          descAttempt++;
-          if (descAttempt == 1) {
-            throw StateError('SECRET_DESC_ERROR_777');
-          }
-          return 'SECRET_DESC_BODY_$videoId';
+        }
+        final chatPayload = {
+          'continuationContents': {
+            'liveChatContinuation': {
+              'actions': [
+                {
+                  'addChatItemAction': {
+                    'item': {
+                      'liveChatTextMessageRenderer': {
+                        'id': 'c1',
+                        'authorName': {'simpleText': 'Bob'},
+                        'message': {'simpleText': 'Hi'},
+                      },
+                    },
+                  },
+                },
+              ],
+              'continuations': [
+                {
+                  'timedContinuationData': {
+                    'continuation': 'cont_next_2',
+                    'timeoutMs': 4000,
+                  },
+                },
+              ],
+            },
+          },
         };
-
-        final container = ProviderContainer(
-          overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
+        return ResponseBody.fromString(
+          jsonEncode(chatPayload),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
         );
-        addTearDown(container.dispose);
-
-        // Chat activation seeds description cache -> load hits cache with 0 API calls.
-        await container
-            .read(stationLiveChatControllerProvider.notifier)
-            .activate('vid_seeded');
-        final descCtrl = container.read(
-          stationDescriptionControllerProvider.notifier,
-        );
-        await descCtrl.load('vid_seeded');
-        expect(api.descriptionCalls, isEmpty);
-        expect(
-          container.read(stationDescriptionControllerProvider).status,
-          StationDescriptionStatus.ready,
-        );
-        expect(
-          container.read(stationDescriptionControllerProvider).description,
-          contains('Stream description for vid_seeded'),
-        );
-
-        // Uncached video triggers fetchStreamDescription, fails, then recovers on retry.
-        await descCtrl.load('SECRET_DESC_VID');
-        expect(api.descriptionCalls, ['SECRET_DESC_VID']);
-        expect(
-          container.read(stationDescriptionControllerProvider).status,
-          StationDescriptionStatus.error,
-        );
-
-        await descCtrl.retry();
-        expect(
-          container.read(stationDescriptionControllerProvider).status,
-          StationDescriptionStatus.ready,
-        );
-        expect(
-          container.read(stationDescriptionControllerProvider).description,
-          'SECRET_DESC_BODY_SECRET_DESC_VID',
-        );
-
-        final dump = DeviceLog.dump();
-        expect(dump, isNot(contains('SECRET_DESC_ERROR_777')));
-        expect(dump, isNot(contains('SECRET_DESC_BODY_')));
-        expect(dump, isNot(contains('SECRET_DESC_VID')));
       });
-    },
-  );
+
+      final client = YtmInnerTubeClient(dio: dio);
+
+      // 1. Continuation present: returns messages AND preserves streamDetails.
+      final page = await client.fetchInitialLiveChat('vid_abc');
+      expect(page.unavailable, isFalse);
+      expect(page.messages, hasLength(1));
+      expect(page.streamDetails?.description, 'Live 24/7 radio description');
+      expect(recorded.first.headers.containsKey('Cookie'), isFalse);
+      expect(recorded.first.headers.containsKey('Authorization'), isFalse);
+
+      // 2. Continuation absent: unavailable page still preserves description.
+      includeContinuation = false;
+      final unavail = await client.fetchInitialLiveChat('vid_unavail');
+      expect(unavail.unavailable, isTrue);
+      expect(unavail.streamDetails?.description, 'Live 24/7 radio description');
+
+      // 3. Standalone fetchStreamDetails calls signed-out WEB next.
+      final standalone = await client.fetchStreamDetails('vid_only');
+      expect(standalone?.description, 'Live 24/7 radio description');
+    });
+
+    test('StationDescriptionController reuses seeded cache, falls back to fetchStreamDetails on miss, retries on error, and keeps DeviceLog privacy-safe', () async {
+      final api = _FakeStationLiveApi();
+      var descAttempt = 0;
+      api.onFetchDescription = (videoId) async {
+        descAttempt++;
+        if (descAttempt == 1) {
+          throw StateError('SECRET_DESC_ERROR_777');
+        }
+        return 'SECRET_DESC_BODY_$videoId';
+      };
+
+      final container = ProviderContainer(
+        overrides: [ytmInnerTubeClientProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+
+      // Chat activation seeds description cache -> load hits cache with 0 API calls.
+      await container
+          .read(stationLiveChatControllerProvider.notifier)
+          .activate('vid_seeded');
+      final descCtrl = container.read(
+        stationDescriptionControllerProvider.notifier,
+      );
+      await descCtrl.load('vid_seeded');
+      expect(api.descriptionCalls, isEmpty);
+      expect(
+        container.read(stationDescriptionControllerProvider).status,
+        StationDescriptionStatus.ready,
+      );
+      expect(
+        container.read(stationDescriptionControllerProvider).description,
+        contains('Stream description for vid_seeded'),
+      );
+
+      // Uncached video triggers fetchStreamDetails, fails, then recovers on retry.
+      await descCtrl.load('SECRET_DESC_VID');
+      expect(api.descriptionCalls, ['SECRET_DESC_VID']);
+      expect(
+        container.read(stationDescriptionControllerProvider).status,
+        StationDescriptionStatus.error,
+      );
+
+      await descCtrl.retry();
+      expect(
+        container.read(stationDescriptionControllerProvider).status,
+        StationDescriptionStatus.ready,
+      );
+      expect(
+        container.read(stationDescriptionControllerProvider).description,
+        'SECRET_DESC_BODY_SECRET_DESC_VID',
+      );
+
+      final dump = DeviceLog.dump();
+      expect(dump, isNot(contains('SECRET_DESC_ERROR_777')));
+      expect(dump, isNot(contains('SECRET_DESC_BODY_')));
+      expect(dump, isNot(contains('SECRET_DESC_VID')));
+    });
+  });
 
   group('Issue #236: YouTube-style live chat sheet rows and cards', () {
     const author = 'VeryLongAuthorNameWithoutBreaks123';
@@ -1056,7 +1047,7 @@ void main() {
       msg('n1', badges: StationLiveChatAuthorBadge.values),
       msg(
         'n2',
-        text: 'member row',
+        text: 'member $body',
         badges: const [StationLiveChatAuthorBadge.member],
       ),
     ];
@@ -1103,6 +1094,14 @@ void main() {
       ]) {
         await pumpSheet(tester, size, locale: locale, scale: scale);
         expect(tester.takeException(), isNull, reason: '$size $locale $scale');
+        // The sheet follows the newest message; check it, then the oldest.
+        expect(find.textContaining('member $body'), findsOneWidget);
+        await tester.drag(
+          find.byKey(const Key('station_comments_list')),
+          const Offset(0, 900),
+        );
+        await _pumpFrames(tester, count: 8);
+        expect(tester.takeException(), isNull, reason: '$size $locale $scale');
         expect(
           find.byKey(const Key('station_live_chat_paid_card')),
           findsOneWidget,
@@ -1113,7 +1112,6 @@ void main() {
         );
         expect(find.textContaining(amount), findsOneWidget);
         expect(find.textContaining(welcome), findsOneWidget);
-        expect(find.byIcon(Icons.card_membership_rounded), findsOneWidget);
         expect(find.byType(TextField), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
       }
@@ -1125,6 +1123,12 @@ void main() {
           .widgetList<Text>(find.textContaining('inlinebodymarker'))
           .map((t) => t.textSpan?.toPlainText() ?? '');
       expect(spans.any((t) => t.contains(author) && t.contains(body)), isTrue);
+      expect(find.byIcon(Icons.card_membership_rounded), findsWidgets);
+      await tester.drag(
+        find.byKey(const Key('station_comments_list')),
+        const Offset(0, 900),
+      );
+      await _pumpFrames(tester, count: 8);
       for (final color in [const Color(0xFF1565C0), const Color(0xFFBBDEFB)]) {
         expect(
           find.byWidgetPredicate((w) => w is ColoredBox && w.color == color),
@@ -1575,23 +1579,18 @@ void main() {
         final videoFrame = find.byKey(
           const Key('station_expanded_video_frame'),
         );
-        final controlsBand = find.byKey(
-          const Key('station_sheet_controls_band'),
-        );
         final commentsSheet = find.byKey(const Key('station_comments_sheet'));
         expect(videoFrame, findsOneWidget);
-        expect(controlsBand, findsOneWidget);
         expect(commentsSheet, findsOneWidget);
         expect(find.byType(TextField), findsNothing);
         expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
 
         final videoRect = tester.getRect(videoFrame);
-        final controlsRect = tester.getRect(controlsBand);
         final sheetRect = tester.getRect(commentsSheet);
         expect(videoRect.width / videoRect.height, closeTo(16 / 9, 0.02));
         expect(videoRect.top, closeTo(44.0 + 52.0, 0.5));
-        expect(controlsRect.top, greaterThanOrEqualTo(videoRect.bottom - 0.5));
-        expect(sheetRect.top, greaterThanOrEqualTo(controlsRect.bottom - 0.5));
+        // #269: live chat sits directly beneath the video.
+        expect(sheetRect.top, closeTo(videoRect.bottom, 0.5));
         // Live chat messages loaded.
         expect(find.textContaining('Hello from st_live_1'), findsOneWidget);
         expect(
@@ -2593,7 +2592,7 @@ void main() {
       (tester) async {
         final api = _FakeStationLiveApi();
         // Return chat without stream description so closing chat exercises
-        // the standalone fetchStreamDescription fallback & error/empty paths.
+        // the standalone fetchStreamDetails fallback & error/empty paths.
         api.onInitialChat = (videoId) async => StationLiveChatPage(
           messages: [
             StationLiveChatMessage(
@@ -2734,6 +2733,387 @@ void main() {
       },
     );
   });
+
+  group(
+    'Issue #269: action rail, panels beneath the video, and transitions',
+    () {
+      final rail = find.byKey(const Key('station_action_rail'));
+      final more = find.byKey(const Key('station_more_btn'));
+      final chatSheet = find.byKey(const Key('station_comments_sheet'));
+      final panel = find.byKey(const Key('station_description_panel'));
+      final frame = find.byKey(const Key('station_expanded_video_frame'));
+      final surface = find.byKey(const Key('mock_video_surface'));
+      Finder railButton(String name) =>
+          find.byKey(Key('station_rail_${name}_btn'));
+
+      testWidgets(
+        'A1: rail actions work, playback stays out of the screen, and only one more button exists',
+        (tester) async {
+          final h = await _pumpStationScreen(
+            tester,
+            size: const Size(390, 844),
+          );
+          bool liked() => h.container
+              .read(playerControllerProvider)
+              .likedVideoIds
+              .contains(_station1.videoId);
+          expect(rail, findsOneWidget);
+          expect(more, findsOneWidget);
+          expect(find.descendant(of: rail, matching: more), findsOneWidget);
+          for (final icon in [
+            Icons.play_arrow_rounded,
+            Icons.pause_rounded,
+            Icons.pause_circle_filled_rounded,
+          ]) {
+            expect(find.byIcon(icon), findsNothing);
+          }
+
+          // Like toggles without the stage heart and without changing playback.
+          await tester.tap(railButton('like'));
+          await _pumpFrames(tester, count: 6);
+          expect(liked(), isTrue);
+          expect(
+            find.byKey(const Key('station_like_feedback_indicator')),
+            findsNothing,
+          );
+          expect(
+            h.container.read(playbackOwnerProvider),
+            PlaybackOwner.station,
+          );
+          final semantics = tester.ensureSemantics();
+          expect(find.bySemanticsLabel('Remove like'), findsWidgets);
+          semantics.dispose();
+          await tester.tap(railButton('like'));
+          await _pumpFrames(tester, count: 6);
+          expect(liked(), isFalse);
+
+          // A swipe that starts on the rail still pages between stations.
+          await tester.fling(railButton('chat'), const Offset(0, -400), 1200);
+          await _pumpFrames(tester, count: 70);
+          expect(h.container.read(stationControllerProvider).index, 1);
+          await tester.fling(railButton('chat'), const Offset(0, 400), 1200);
+          await _pumpFrames(tester, count: 70);
+          expect(h.container.read(stationControllerProvider).index, 0);
+
+          // Live chat: the top bar takes over the more button, never both.
+          await tester.tap(railButton('chat'));
+          for (var i = 0; i < 20; i++) {
+            await tester.pump(const Duration(milliseconds: 24));
+            expect(more, findsOneWidget);
+            expect(surface, findsOneWidget);
+          }
+          expect(chatSheet, findsOneWidget);
+          expect(panel, findsNothing);
+          expect(rail, findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'A1 & A6: description opens straight from vertical and system back returns',
+        (tester) async {
+          final h = await _pumpStationScreen(
+            tester,
+            size: const Size(390, 844),
+          );
+          await tester.tap(railButton('description'));
+          for (var i = 0; i < 20; i++) {
+            await tester.pump(const Duration(milliseconds: 24));
+            expect(chatSheet, findsNothing);
+            expect(surface, findsOneWidget);
+          }
+          expect(panel, findsOneWidget);
+          expect(
+            tester.getRect(panel).top,
+            closeTo(tester.getRect(frame).bottom, 0.5),
+          );
+          expect(
+            h.container.read(stationLiveChatControllerProvider).isActive,
+            isFalse,
+          );
+          // Already fetched with the first chat page.
+          expect(h.api.descriptionCalls, isEmpty);
+
+          // Like from the panel.
+          await tester.tap(
+            find.byKey(const Key('station_description_like_btn')),
+          );
+          await _pumpFrames(tester, count: 4);
+          expect(
+            h.container
+                .read(playerControllerProvider)
+                .likedVideoIds
+                .contains(_station1.videoId),
+            isTrue,
+          );
+          expect(
+            find.byKey(const Key('station_description_youtube_btn')),
+            findsOneWidget,
+          );
+
+          // Leaving from the description never flashes the chat sheet.
+          await tester.tap(
+            find.byKey(const Key('station_expanded_video_tap_area')),
+          );
+          await tester.pump(const Duration(milliseconds: 350));
+          for (var i = 0; i < 18; i++) {
+            await tester.pump(const Duration(milliseconds: 24));
+            expect(chatSheet, findsNothing);
+          }
+          expect(panel, findsNothing);
+          expect(rail, findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'A6: panels slide over each other and only the target stays, also when interrupted',
+        (tester) async {
+          final h = await _pumpStationScreen(
+            tester,
+            size: const Size(390, 844),
+          );
+          await tester.tap(railButton('chat'));
+          await _pumpFrames(tester, count: 20);
+          final restTop = tester.getRect(chatSheet).top;
+
+          // The sheet follows the finger, revealing the description beneath.
+          final header = find.byKey(const Key('station_comments_drag_header'));
+          final drag = await tester.startGesture(
+            tester.getCenter(header) - const Offset(80, 0),
+          );
+          await drag.moveBy(const Offset(0, 24));
+          await drag.moveBy(const Offset(0, 40));
+          await tester.pump(const Duration(milliseconds: 200));
+          final dragged = tester.getRect(chatSheet).top;
+          expect(dragged, greaterThan(restTop + 20));
+          expect(panel, findsOneWidget);
+          expect(
+            h.container.read(stationLiveChatControllerProvider).isActive,
+            isTrue,
+          );
+          // A short slow drag snaps back.
+          await drag.up();
+          await _pumpFrames(tester, count: 16);
+          expect(tester.getRect(chatSheet).top, closeTo(restTop, 0.5));
+          expect(panel, findsNothing);
+
+          // Close: moves gradually, then the chat is gone.
+          await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 40));
+          expect(chatSheet, findsOneWidget);
+          expect(panel, findsOneWidget);
+          final moving = tester.getRect(chatSheet).top;
+          expect(moving, greaterThan(restTop));
+          expect(moving, lessThan(844));
+          expect(surface, findsOneWidget);
+          // Going back to vertical midway must not leave anything behind.
+          final popScope = tester.widget<PopScope<Object?>>(
+            find.descendant(
+              of: find.byType(StationScreen),
+              matching: find.byWidgetPredicate((w) => w is PopScope),
+            ),
+          );
+          popScope.onPopInvokedWithResult?.call(false, null);
+          await _pumpFrames(tester, count: 24);
+          expect(chatSheet, findsNothing);
+          expect(panel, findsNothing);
+          expect(rail, findsOneWidget);
+          expect(
+            h.container.read(stationLiveChatControllerProvider).isActive,
+            isTrue,
+          );
+
+          // Rapid close / reopen ends on the last request.
+          await tester.tap(railButton('chat'));
+          await _pumpFrames(tester, count: 20);
+          await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+          await _pumpFrames(tester, count: 14);
+          await tester.tap(find.byKey(const Key('station_reopen_chat_btn')));
+          await tester.pump(const Duration(milliseconds: 40));
+          // Changing the station while the sheet is still moving keeps chat.
+          await tester.fling(frame, const Offset(0, -140), 700);
+          await _pumpFrames(tester, count: 40);
+          expect(h.container.read(stationControllerProvider).index, 1);
+          expect(chatSheet, findsOneWidget);
+          expect(panel, findsNothing);
+          expect(surface, findsOneWidget);
+          final chat = h.container.read(stationLiveChatControllerProvider);
+          expect(chat.isActive, isTrue);
+          expect(chat.videoId, _station2.videoId);
+          expect(
+            h.container.read(playbackOwnerProvider),
+            PlaybackOwner.station,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets('A6: low-power mode switches panels at once', (tester) async {
+        await _pumpStationScreen(
+          tester,
+          size: const Size(390, 844),
+          lowPowerMode: true,
+        );
+        await tester.tap(railButton('chat'));
+        await _pumpFrames(tester, count: 20);
+        await tester.tap(find.byKey(const Key('station_comments_close_btn')));
+        await tester.pump();
+        expect(chatSheet, findsNothing);
+        expect(panel, findsOneWidget);
+      });
+
+      testWidgets(
+        'A7: title and actions remain while the description loads and fails',
+        (tester) async {
+          final api = _FakeStationLiveApi()
+            ..onInitialChat = ((_) async => const StationLiveChatPage());
+          final pending = Completer<String?>();
+          api.onFetchDescription = (_) => pending.future;
+          await _pumpStationScreen(
+            tester,
+            size: const Size(390, 844),
+            customApi: api,
+          );
+          await tester.tap(railButton('description'));
+          await _pumpFrames(tester, count: 18);
+          void expectHeader() {
+            expect(
+              find.descendant(of: panel, matching: find.text(_station1.title)),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(of: panel, matching: find.text(_station1.artist)),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const Key('station_reopen_chat_btn')),
+              findsOneWidget,
+            );
+          }
+
+          expect(
+            find.byKey(const Key('station_description_loading')),
+            findsOneWidget,
+          );
+          expectHeader();
+          pending.completeError(StateError('failed'));
+          await _pumpFrames(tester, count: 6);
+          expect(
+            find.byKey(const Key('station_description_error')),
+            findsOneWidget,
+          );
+          expectHeader();
+          api.onFetchDescription = (_) async => null;
+          await tester.tap(
+            find.byKey(const Key('station_description_retry_btn')),
+          );
+          await _pumpFrames(tester, count: 6);
+          expect(
+            find.byKey(const Key('station_description_empty')),
+            findsOneWidget,
+          );
+          expectHeader();
+        },
+      );
+
+      testWidgets(
+        'A2 & A8: no overflow and 44pt targets at every supported size',
+        (tester) async {
+          for (final (size, locale, scale) in <(Size, Locale, double)>[
+            (const Size(360, 500), const Locale('en'), 1.0),
+            (const Size(360, 640), const Locale('ar'), 1.3),
+            (const Size(360, 780), const Locale('ar'), 1.3),
+            (const Size(360, 780), const Locale('de'), 1.3),
+            (const Size(360, 780), const Locale('uk'), 1.0),
+            (const Size(390, 844), const Locale('ja'), 1.0),
+            (const Size(390, 844), const Locale('en'), 2.0),
+          ]) {
+            final reason = '$size $locale $scale';
+            final longTrack = _station1.copyWith(
+              title:
+                  'A very long station title that never fits on one line ' * 3,
+              artist: 'A channel name that is far too long for this row',
+            );
+            await _pumpStationScreen(
+              tester,
+              size: size,
+              locale: locale,
+              textScale: scale,
+              catalog: [longTrack, _station2],
+              viewPadding: const EdgeInsets.only(top: 24, bottom: 20),
+            );
+            expect(tester.takeException(), isNull, reason: reason);
+
+            final railRect = tester.getRect(rail);
+            final overlayRect = tester.getRect(
+              find.byKey(const Key('station_live_chat_overlay')),
+            );
+            expect(railRect.overlaps(overlayRect), isFalse, reason: reason);
+            expect(railRect.top, greaterThan(24 + 52), reason: reason);
+            final isRtl = locale.languageCode == 'ar';
+            expect(
+              isRtl ? railRect.left < 40 : railRect.right > size.width - 40,
+              isTrue,
+              reason: reason,
+            );
+            for (final target in [
+              railButton('like'),
+              railButton('chat'),
+              railButton('description'),
+              more,
+            ]) {
+              final targetSize = tester.getSize(target);
+              expect(
+                targetSize.width,
+                greaterThanOrEqualTo(48),
+                reason: reason,
+              );
+              expect(
+                targetSize.height,
+                greaterThanOrEqualTo(48),
+                reason: reason,
+              );
+            }
+
+            await tester.tap(railButton('chat'));
+            await _pumpFrames(tester, count: 20);
+            expect(tester.takeException(), isNull, reason: reason);
+            final sheetRect = tester.getRect(chatSheet);
+            expect(
+              sheetRect.top,
+              closeTo(tester.getRect(frame).bottom, 0.5),
+              reason: reason,
+            );
+            expect(
+              sheetRect.height - 20,
+              greaterThanOrEqualTo(199.5),
+              reason: reason,
+            );
+
+            await tester.tap(
+              find.byKey(const Key('station_comments_close_btn')),
+            );
+            await _pumpFrames(tester, count: 16);
+            expect(tester.takeException(), isNull, reason: reason);
+            for (final key in const [
+              'station_reopen_chat_btn',
+              'station_description_like_btn',
+              'station_description_youtube_btn',
+            ]) {
+              expect(
+                tester.getSize(find.byKey(Key(key))).height,
+                greaterThanOrEqualTo(kMinTapTarget),
+                reason: '$reason $key',
+              );
+            }
+            await tester.pumpWidget(const SizedBox.shrink());
+          }
+        },
+      );
+    },
+  );
 
   group(
     'Issue #237: Live chat custom emojis, stickers, fallback, and layout',
@@ -2946,7 +3326,7 @@ void main() {
       });
 
       testWidgets(
-        'A3: inline custom emojis scale with TextScaler, match plain row height, and avoid duplicate Semantics',
+        'A3: inline custom emojis scale with TextScaler, stay within the row, and avoid duplicate Semantics',
         (tester) async {
           const okUrl = 'https://yt3.ggpht.com/ok=w48-h48-c-k-nd';
           const failUrl = 'https://yt3.ggpht.com/fail=w48-h48-c-k-nd';
@@ -3031,7 +3411,7 @@ void main() {
             final emojiVisualWidth = tester
                 .getRect(find.byType(LiveChatInlineEmoji))
                 .width;
-            final expectedEmojiPx = 13.5 * scale * 1.15;
+            final expectedEmojiPx = 14 * scale * 1.5;
             expect(
               emojiVisualWidth,
               closeTo(expectedEmojiPx, 0.5),
@@ -3039,9 +3419,8 @@ void main() {
             );
             expect(
               emojiRowHeight,
-              closeTo(plainHeight, 1.0),
-              reason:
-                  'inline emoji must not inflate row height at scale=$scale',
+              inInclusiveRange(plainHeight, expectedEmojiPx + 1.0),
+              reason: 'only the emoji itself may raise the row, scale=$scale',
             );
           }
 
@@ -3209,6 +3588,13 @@ void main() {
             if (size == const Size(360, 640) &&
                 locale == const Locale('en') &&
                 scale == 1.0) {
+              // The sheet follows the newest message; go back to the first.
+              await tester.drag(
+                find.byKey(const Key('station_comments_list')),
+                const Offset(0, 900),
+              );
+              await _pumpFrames(tester, count: 8);
+
               // Sheet sticker card: 72pt image and fallback texts.
               expect(
                 find.byKey(const Key('station_live_chat_sticker_card')),

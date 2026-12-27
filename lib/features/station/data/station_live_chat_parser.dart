@@ -24,6 +24,58 @@ class StationLiveChatParser {
     return _extractContinuationInfo(continuations).continuation;
   }
 
+  /// Extracts everything the station screens show from an InnerTube `next`
+  /// response. Every field is optional and null when absent or invalid.
+  static StationStreamDetails extractStreamDetails(
+    Map<String, dynamic> nextJson,
+  ) {
+    int? viewerCount;
+    String? avatarUrl;
+    for (final item in _watchNextItems(nextJson)) {
+      if (item is! Map) continue;
+      viewerCount ??= _extractViewerCount(item['videoPrimaryInfoRenderer']);
+      final secondary = item['videoSecondaryInfoRenderer'];
+      final owner = secondary is Map ? secondary['owner'] : null;
+      final renderer = owner is Map ? owner['videoOwnerRenderer'] : null;
+      if (renderer is Map) {
+        avatarUrl ??= _extractBestValidatedThumbnailUrl(renderer['thumbnail']);
+      }
+    }
+    return StationStreamDetails(
+      description: extractStreamDescription(nextJson),
+      viewerCount: viewerCount,
+      channelAvatarUrl: avatarUrl,
+    );
+  }
+
+  /// Concurrent viewers from the numeric `originalViewCount` of a live
+  /// broadcast. Localized display text is never parsed.
+  static int? _extractViewerCount(dynamic primary) {
+    final outer = primary is Map ? primary['viewCount'] : null;
+    final renderer = outer is Map ? outer['videoViewCountRenderer'] : null;
+    if (renderer is! Map || renderer['isLive'] != true) return null;
+    final raw = renderer['originalViewCount'];
+    final count = raw is int
+        ? raw
+        : raw is String
+        ? int.tryParse(raw.trim())
+        : null;
+    return count != null && count > 0 ? count : null;
+  }
+
+  static List<dynamic> _watchNextItems(Map<String, dynamic> nextJson) {
+    dynamic node = nextJson['contents'];
+    for (final key in const [
+      'twoColumnWatchNextResults',
+      'results',
+      'results',
+      'contents',
+    ]) {
+      node = node is Map ? node[key] : null;
+    }
+    return node is List ? node : const <dynamic>[];
+  }
+
   /// Extracts the plain-text stream description from an InnerTube `next`
   /// response, returning null when absent or blank.
   ///
@@ -31,29 +83,16 @@ class StationLiveChatParser {
   /// then legacy `description`), then falls back to `engagementPanels`'
   /// `structuredDescriptionContentRenderer`.
   static String? extractStreamDescription(Map<String, dynamic> nextJson) {
-    final contents = nextJson['contents'];
-    if (contents is Map) {
-      final twoCol = contents['twoColumnWatchNextResults'];
-      if (twoCol is Map) {
-        final resultsOuter = twoCol['results'];
-        final resultsInner = resultsOuter is Map
-            ? resultsOuter['results']
-            : null;
-        final items = resultsInner is Map ? resultsInner['contents'] : null;
-        if (items is List) {
-          for (final item in items) {
-            if (item is! Map) continue;
-            final sec = item['videoSecondaryInfoRenderer'];
-            if (sec is! Map) continue;
-            final attributed = _extractAttributedContent(
-              sec['attributedDescription'],
-            );
-            if (attributed != null) return attributed;
-            final legacy = _extractText(sec['description']).trim();
-            if (legacy.isNotEmpty) return legacy;
-          }
-        }
-      }
+    for (final item in _watchNextItems(nextJson)) {
+      if (item is! Map) continue;
+      final sec = item['videoSecondaryInfoRenderer'];
+      if (sec is! Map) continue;
+      final attributed = _extractAttributedContent(
+        sec['attributedDescription'],
+      );
+      if (attributed != null) return attributed;
+      final legacy = _extractText(sec['description']).trim();
+      if (legacy.isNotEmpty) return legacy;
     }
 
     final panels = nextJson['engagementPanels'];
@@ -224,6 +263,7 @@ class StationLiveChatParser {
       authorPhotoUrl: photoUrl,
       timestampUsec: timestampUsec,
       badges: List<StationLiveChatAuthorBadge>.unmodifiable(badges),
+      memberBadgeImageUrl: _extractMemberBadgeUrl(renderer['authorBadges']),
       kind: kind,
       purchaseAmountText: purchaseAmount.isEmpty ? null : purchaseAmount,
       headerSubtext: headerSubtext.isEmpty ? null : headerSubtext,
@@ -266,6 +306,7 @@ class StationLiveChatParser {
       authorPhotoUrl: photoUrl,
       timestampUsec: timestampUsec,
       badges: List<StationLiveChatAuthorBadge>.unmodifiable(badges),
+      memberBadgeImageUrl: _extractMemberBadgeUrl(renderer['authorBadges']),
       kind: _Kind.sticker,
       purchaseAmountText: purchaseAmount.isEmpty ? null : purchaseAmount,
       stickerImageUrl: stickerImageUrl,
@@ -460,6 +501,21 @@ class StationLiveChatParser {
   static int? _parseTimestampUsec(dynamic raw) {
     if (raw is int) return raw;
     if (raw is String) return int.tryParse(raw.trim());
+    return null;
+  }
+
+  static String? _extractMemberBadgeUrl(dynamic rawBadges) {
+    if (rawBadges is! List) return null;
+    for (final entry in rawBadges) {
+      final renderer = entry is Map
+          ? entry['liveChatAuthorBadgeRenderer']
+          : null;
+      if (renderer is! Map) continue;
+      final url = _extractBestValidatedThumbnailUrl(
+        renderer['customThumbnail'],
+      );
+      if (url != null) return url;
+    }
     return null;
   }
 
