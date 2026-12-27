@@ -258,9 +258,16 @@ bool isStaleCompletionDuringLoad({
 /// the platform load and briefly resume the previous track. The first
 /// transition into loading/buffering (or ready, when the previous state
 /// was already loading) can only come from the platform handling the
-/// new source, so issuance is gated on it. A completed state only
-/// proves dispatch when the previous state was loading/buffering: from
-/// completed itself it is indistinguishable from the previous track.
+/// new source, so issuance is gated on it. Buffering -> loading also
+/// proves dispatch (#263 follow-up): a single source never returns from
+/// buffering to loading, only a new platform load resets it, so skipping
+/// away from a stalled track no longer delays the eager play and the
+/// buffered-tracker arm until the load settles (which made the buffered
+/// bar jump straight to full). Loading -> loading stays unproven: it is
+/// indistinguishable from the previous load still running. A completed
+/// state only proves dispatch when the previous state was
+/// loading/buffering: from completed itself it is indistinguishable
+/// from the previous track.
 @visibleForTesting
 bool isSourceIssuedTransition({
   required ProcessingState before,
@@ -268,7 +275,12 @@ bool isSourceIssuedTransition({
 }) {
   bool isLoadingLike(ProcessingState state) =>
       state == ProcessingState.loading || state == ProcessingState.buffering;
-  if (isLoadingLike(current)) return !isLoadingLike(before);
+  if (current == ProcessingState.loading) {
+    return before != ProcessingState.loading;
+  }
+  if (current == ProcessingState.buffering) {
+    return !isLoadingLike(before);
+  }
   if (current == ProcessingState.ready) {
     return before != ProcessingState.ready;
   }

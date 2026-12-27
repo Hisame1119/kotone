@@ -1044,12 +1044,13 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
     });
 
-    test('eager playing during acquisition load reconciles after '
-        'suppression lifts (#263)', () async {
+    test('eager playing during acquisition load clears the spinner '
+        'before the load settles (#263)', () async {
       // The backend reaches playing during setAudioSource while
       // controller events are suppressed, and the play() after the
-      // load is a no-op that emits nothing. The controller must
-      // still leave loading instead of staying stuck.
+      // load is a no-op that emits nothing. The spinner must clear
+      // at the first audio, not at the load settle, and position
+      // updates must follow the audible start.
       final ctrl = container.read(playerControllerProvider.notifier);
       final gate = Completer<void>();
       audioBackend
@@ -1059,7 +1060,12 @@ void main() {
       await _pumpMicrotasks(16);
       expect(audioBackend.lastEagerPlay, isTrue);
       expect(audioBackend.status, PlayerPlaybackStatus.playing);
-      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      final duringLoad = container.read(playerControllerProvider);
+      expect(duringLoad.status, PlayerPlaybackStatus.playing);
+      expect(duringLoad.isLoadingStream, isFalse);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
 
       gate.complete();
       await playing;
@@ -1070,8 +1076,8 @@ void main() {
       expect(state.isPlaying, isTrue);
     });
 
-    test('eager playing during direct load reconciles after '
-        'suppression lifts (#263)', () async {
+    test('eager playing during direct load clears the spinner '
+        'before the load settles (#263)', () async {
       final ctrl = container.read(playerControllerProvider.notifier);
       final gate = Completer<void>();
       audioBackend
@@ -1085,7 +1091,12 @@ void main() {
       await _pumpMicrotasks(16);
       expect(audioBackend.lastEagerPlay, isTrue);
       expect(audioBackend.status, PlayerPlaybackStatus.playing);
-      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      final duringLoad = container.read(playerControllerProvider);
+      expect(duringLoad.status, PlayerPlaybackStatus.playing);
+      expect(duringLoad.isLoadingStream, isFalse);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
 
       gate.complete();
       await playing;
@@ -1094,6 +1105,156 @@ void main() {
       expect(state.status, PlayerPlaybackStatus.playing);
       expect(state.isLoadingStream, isFalse);
       expect(state.isPlaying, isTrue);
+    });
+
+    test('pause after eager surfacing stops position acceptance and '
+        'playing does not re-arm it (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(
+        songTrack,
+        queue: const [songTrack],
+        overrideStreamUrl: 'https://audio.example/direct.m4a',
+      );
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.playing,
+      );
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
+
+      audioBackend.simulatePauseRequest();
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.paused,
+      );
+      // A later playing event during the same load must not re-arm
+      // position acceptance against the pause intent.
+      audioBackend.simulateStateOnly(PlayerPlaybackStatus.playing);
+      audioBackend.simulatePosition(60000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.paused,
+      );
+
+      gate.complete();
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.paused,
+      );
+      expect(container.read(playerControllerProvider).isPlaying, isFalse);
+    });
+
+    test('seek after eager surfacing blocks re-arming and a failed '
+        'attempt returns to loading for the retry (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.playing,
+      );
+
+      await ctrl.seekToMs(60000);
+      await _pumpMicrotasks();
+      audioBackend.simulateStateOnly(PlayerPlaybackStatus.playing);
+      audioBackend.simulatePosition(90000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 60000);
+
+      audioBackend.simulateError(const AppMessage.server('load failed'));
+      gate.complete();
+      await _pumpMicrotasks(32);
+      // The seek already cleared the surfaced generation; the retry
+      // must still revert the surfaced playing UI to loading.
+      final retrying = container.read(playerControllerProvider);
+      expect(retrying.status, PlayerPlaybackStatus.loading);
+      expect(retrying.isLoadingStream, isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    });
+
+    test('failed attempt after eager surfacing returns to loading '
+        'for the retry (#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = true;
+      final playing = ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.playing,
+      );
+      expect(container.read(playerControllerProvider).isLoadingStream, isFalse);
+
+      audioBackend.simulateError(const AppMessage.server('load failed'));
+      gate.complete();
+      await _pumpMicrotasks(32);
+      final retrying = container.read(playerControllerProvider);
+      expect(retrying.status, PlayerPlaybackStatus.loading);
+      expect(retrying.isLoadingStream, isTrue);
+      audioBackend.simulatePosition(90000);
+      await _pumpMicrotasks();
+      expect(
+        container.read(playerPositionNotifierProvider).value,
+        isNot(90000),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await playing;
+      await _pumpMicrotasks(16);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+    });
+
+    test('same-generation reacquisition rejects old-source positions '
+        '(#263)', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      audioBackend.playEagerlyDuringLoad = true;
+      await ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks(16);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
+
+      // Engine failure re-acquires the same generation; while that
+      // load is in flight, old-source positions must not leak in.
+      final gate = Completer<void>();
+      audioBackend
+        ..loadGate = gate
+        ..playEagerlyDuringLoad = false;
+      audioBackend.simulateError(const AppMessage.server('HTTP 403'));
+      await _pumpMicrotasks(32);
+      expect(
+        container.read(playerControllerProvider).status,
+        PlayerPlaybackStatus.loading,
+      );
+      audioBackend.simulatePosition(90000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
+
+      gate.complete();
+      await _pumpMicrotasks(32);
+      expect(container.read(playerControllerProvider).isPlaying, isTrue);
     });
 
     test('offline direct load requests eagerPlay and a completion during load advances (#263)', () async {
