@@ -224,9 +224,10 @@ class _FakeStationLiveApi
       ],
       nextContinuation: 'cont_${videoId}_1',
       pollIntervalMs: 5000,
-      streamDescription:
-          'Stream description for $videoId\nhttps://example.invalid/$videoId',
-      hasStreamDescription: true,
+      streamDetails: StationStreamDetails(
+        description:
+            'Stream description for $videoId\nhttps://example.invalid/$videoId',
+      ),
     );
   }
 
@@ -245,13 +246,16 @@ class _FakeStationLiveApi
   }
 
   @override
-  Future<String?> fetchStreamDescription(
+  Future<StationStreamDetails?> fetchStreamDetails(
     String videoId, {
     CancelToken? cancelToken,
   }) async {
     descriptionCalls.add(videoId);
-    if (onFetchDescription != null) return onFetchDescription!(videoId);
-    return 'Stream description for $videoId\nhttps://example.invalid/$videoId';
+    return StationStreamDetails(
+      description: onFetchDescription != null
+          ? await onFetchDescription!(videoId)
+          : 'Stream description for $videoId\nhttps://example.invalid/$videoId',
+    );
   }
 
   @override
@@ -849,7 +853,7 @@ void main() {
         );
       });
 
-      test('YtmInnerTubeClient fetchInitialLiveChat preserves streamDescription via copyWith and fetchStreamDescription sends signed-out WEB next', () async {
+      test('YtmInnerTubeClient fetchInitialLiveChat preserves streamDetails and fetchStreamDetails sends signed-out WEB next', () async {
         final recorded = <RequestOptions>[];
         var includeContinuation = true;
         final dio = Dio();
@@ -933,12 +937,11 @@ void main() {
 
         final client = YtmInnerTubeClient(dio: dio);
 
-        // 1. Continuation present: returns messages AND preserves streamDescription.
+        // 1. Continuation present: returns messages AND preserves streamDetails.
         final page = await client.fetchInitialLiveChat('vid_abc');
         expect(page.unavailable, isFalse);
         expect(page.messages, hasLength(1));
-        expect(page.hasStreamDescription, isTrue);
-        expect(page.streamDescription, 'Live 24/7 radio description');
+        expect(page.streamDetails?.description, 'Live 24/7 radio description');
         expect(recorded.first.headers.containsKey('Cookie'), isFalse);
         expect(recorded.first.headers.containsKey('Authorization'), isFalse);
 
@@ -946,15 +949,17 @@ void main() {
         includeContinuation = false;
         final unavail = await client.fetchInitialLiveChat('vid_unavail');
         expect(unavail.unavailable, isTrue);
-        expect(unavail.hasStreamDescription, isTrue);
-        expect(unavail.streamDescription, 'Live 24/7 radio description');
+        expect(
+          unavail.streamDetails?.description,
+          'Live 24/7 radio description',
+        );
 
-        // 3. Standalone fetchStreamDescription calls signed-out WEB next.
-        final standalone = await client.fetchStreamDescription('vid_only');
-        expect(standalone, 'Live 24/7 radio description');
+        // 3. Standalone fetchStreamDetails calls signed-out WEB next.
+        final standalone = await client.fetchStreamDetails('vid_only');
+        expect(standalone?.description, 'Live 24/7 radio description');
       });
 
-      test('StationDescriptionController reuses seeded cache, falls back to fetchStreamDescription on miss, retries on error, and keeps DeviceLog privacy-safe', () async {
+      test('StationDescriptionController reuses seeded cache, falls back to fetchStreamDetails on miss, retries on error, and keeps DeviceLog privacy-safe', () async {
         final api = _FakeStationLiveApi();
         var descAttempt = 0;
         api.onFetchDescription = (videoId) async {
@@ -988,7 +993,7 @@ void main() {
           contains('Stream description for vid_seeded'),
         );
 
-        // Uncached video triggers fetchStreamDescription, fails, then recovers on retry.
+        // Uncached video triggers fetchStreamDetails, fails, then recovers on retry.
         await descCtrl.load('SECRET_DESC_VID');
         expect(api.descriptionCalls, ['SECRET_DESC_VID']);
         expect(
@@ -2593,7 +2598,7 @@ void main() {
       (tester) async {
         final api = _FakeStationLiveApi();
         // Return chat without stream description so closing chat exercises
-        // the standalone fetchStreamDescription fallback & error/empty paths.
+        // the standalone fetchStreamDetails fallback & error/empty paths.
         api.onInitialChat = (videoId) async => StationLiveChatPage(
           messages: [
             StationLiveChatMessage(
