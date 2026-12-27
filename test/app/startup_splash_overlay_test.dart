@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -369,6 +370,22 @@ Widget _buildTestApp({
   );
 }
 
+class _FadingOutSplashController extends StartupSplashController {
+  @override
+  StartupSplashPhase build() {
+    super.build();
+    return StartupSplashPhase.fadingOut;
+  }
+}
+
+/// Persists [mode] so the asynchronous preference load keeps the initial theme,
+/// as it does in the real app where both come from the same stored value.
+void _persistThemeMode(AppThemeModeOption mode) {
+  SharedPreferences.setMockInitialValues({
+    AppThemeModeNotifier.prefKey: mode.storageKey,
+  });
+}
+
 ui.Image? _sharedTestImage;
 
 class _CompletableArtworkImageProvider
@@ -537,8 +554,9 @@ void main() {
     );
 
     testWidgets(
-      'light theme uses light scaffoldBg and dark mono disc icon uses white-inner asset',
+      'light theme settles on light scaffoldBg and dark mono disc icon uses white-inner asset',
       (tester) async {
+        _persistThemeMode(AppThemeModeOption.light);
         final homeCompleter1 = Completer<List<YtmShelf>>();
         await tester.pumpWidget(
           _buildTestApp(
@@ -547,6 +565,7 @@ void main() {
           ),
         );
         await tester.pump();
+        await tester.pump(StartupSplashOverlay.fadeInDuration);
 
         final lightBg = tester.widget<ColoredBox>(
           find.byKey(const Key('startup_splash_background')),
@@ -554,6 +573,7 @@ void main() {
         expect(lightBg.color, const Color(0xFFF5F6FA));
 
         // Unmount cleanly without timer leak, then verify dark mono icon.
+        _persistThemeMode(AppThemeModeOption.dark);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
 
@@ -639,6 +659,248 @@ void main() {
         }
       },
     );
+  });
+
+  group('StartupSplashOverlay intro: theme, single fade, reduced motion', () {
+    const darkBg = Color(0xFF030306);
+    const lightBg = Color(0xFFF5F6FA);
+    const monoIcon = AppIconVariant(
+      style: AppIconStyle.ytm,
+      color: AppIconColor.mono,
+    );
+    final overlay = find.byKey(const Key('startup_splash_overlay'));
+
+    setUp(() => _persistThemeMode(AppThemeModeOption.light));
+
+    Color background(WidgetTester tester) => tester
+        .widget<ColoredBox>(find.byKey(const Key('startup_splash_background')))
+        .color;
+    double iconOpacity(WidgetTester tester) => tester
+        .widget<FadeTransition>(
+          find.byKey(const Key('startup_splash_icon_fade')),
+        )
+        .opacity
+        .value;
+    double overlayOpacity(WidgetTester tester) => tester
+        .widget<FadeTransition>(
+          find
+              .descendant(of: overlay, matching: find.byType(FadeTransition))
+              .first,
+        )
+        .opacity
+        .value;
+
+    Widget withReducedMotion(Widget child, {required bool enabled}) =>
+        MediaQuery(
+          data: MediaQueryData(
+            size: const Size(400, 800),
+            disableAnimations: enabled,
+          ),
+          child: child,
+        );
+
+    for (final (name, mode, osBrightness, isDark) in const [
+      ('light', AppThemeModeOption.light, Brightness.dark, false),
+      ('dark', AppThemeModeOption.dark, Brightness.light, true),
+      (
+        'system on OS light',
+        AppThemeModeOption.system,
+        Brightness.light,
+        false,
+      ),
+      ('system on OS dark', AppThemeModeOption.system, Brightness.dark, true),
+    ]) {
+      testWidgets(
+        '$name theme settles on its own background, icon asset and status bar',
+        (tester) async {
+          _persistThemeMode(mode);
+          tester.platformDispatcher.platformBrightnessTestValue = osBrightness;
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+
+          for (final icon in const [AppIconVariant.defaultVariant, monoIcon]) {
+            final homeCompleter = Completer<List<YtmShelf>>();
+            await tester.pumpWidget(
+              _buildTestApp(
+                client: _ControlledYtmClient(homeCompleter: homeCompleter),
+                initialThemeMode: mode,
+                initialIcon: icon,
+              ),
+            );
+            // The first frame always continues from the native launch color.
+            expect(background(tester), darkBg);
+
+            await tester.pump(StartupSplashOverlay.fadeInDuration);
+            await tester.pump();
+
+            expect(background(tester), isDark ? darkBg : lightBg);
+            final iconFinder = find.byKey(const Key('startup_splash_icon'));
+            expect(tester.element(iconFinder).kotoneTheme.isDark, isDark);
+            final image = tester.widget<Image>(
+              find.descendant(of: iconFinder, matching: find.byType(Image)),
+            );
+            expect(
+              (image.image as AssetImage).assetName,
+              icon.resolveInAppAssetPath(isDark: isDark),
+            );
+            expect(
+              SystemChrome.latestStyle?.statusBarIconBrightness,
+              isDark ? Brightness.light : Brightness.dark,
+            );
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump();
+          }
+        },
+      );
+    }
+
+    testWidgets('fades in once, holds while loading, then fades out once', (
+      tester,
+    ) async {
+      final homeCompleter = Completer<List<YtmShelf>>();
+      await tester.pumpWidget(
+        _buildTestApp(
+          client: _ControlledYtmClient(homeCompleter: homeCompleter),
+          initialThemeMode: AppThemeModeOption.light,
+        ),
+      );
+      expect(iconOpacity(tester), 0.0);
+      expect(background(tester), darkBg);
+      expect(overlayOpacity(tester), 1.0);
+
+      var previous = 0.0;
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(iconOpacity(tester), greaterThan(previous));
+        expect(
+          background(tester),
+          Color.lerp(darkBg, lightBg, iconOpacity(tester)),
+        );
+        previous = iconOpacity(tester);
+      }
+      expect(previous, lessThan(1.0));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      for (var i = 0; i < 20; i++) {
+        expect(iconOpacity(tester), 1.0);
+        expect(background(tester), lightBg);
+        expect(overlayOpacity(tester), 1.0);
+        await tester.pump(const Duration(milliseconds: 130));
+      }
+
+      homeCompleter.complete(_ControlledYtmClient.sampleHomeShelves);
+      await tester.pump();
+      await tester.pump();
+      previous = overlayOpacity(tester);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(overlayOpacity(tester), lessThan(previous));
+        expect(iconOpacity(tester), 1.0);
+        previous = overlayOpacity(tester);
+      }
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(overlay, findsNothing);
+      expect(
+        SystemChrome.latestStyle?.statusBarIconBrightness,
+        Brightness.dark,
+      );
+    });
+
+    testWidgets('dismissal during the fade-in freezes it and is not delayed', (
+      tester,
+    ) async {
+      Widget app(bool reduceMotion) => withReducedMotion(
+        _buildTestApp(
+          client: _ControlledYtmClient(
+            homeCompleter: Completer<List<YtmShelf>>(),
+          ),
+          initialThemeMode: AppThemeModeOption.light,
+        ),
+        enabled: reduceMotion,
+      );
+      await tester.pumpWidget(app(false));
+      await tester.pump(const Duration(milliseconds: 40));
+
+      ProviderScope.containerOf(tester.element(overlay))
+          .read(startupSplashControllerProvider.notifier)
+          .beginDismiss();
+      await tester.pump();
+      final frozenOpacity = iconOpacity(tester);
+      final frozenBackground = background(tester);
+      expect(frozenOpacity, inExclusiveRange(0.0, 1.0));
+
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(overlayOpacity(tester), lessThan(1.0));
+      expect(iconOpacity(tester), frozenOpacity);
+      expect(background(tester), frozenBackground);
+
+      // Turning on reduced motion now must not make the icon jump.
+      await tester.pumpWidget(app(true));
+      expect(iconOpacity(tester), frozenOpacity);
+      expect(background(tester), frozenBackground);
+
+      await tester.pump(const Duration(milliseconds: 130));
+      await tester.pump();
+      expect(overlay, findsNothing);
+    });
+
+    testWidgets('already dismissing on the first frame shows the final look', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            startupSplashControllerProvider.overrideWith(
+              _FadingOutSplashController.new,
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildYtmLightTheme(),
+            home: const Stack(children: [StartupSplashOverlay()]),
+          ),
+        ),
+      );
+      expect(iconOpacity(tester), 1.0);
+      expect(background(tester), lightBg);
+
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(iconOpacity(tester), 1.0);
+      expect(overlayOpacity(tester), lessThan(1.0));
+      await tester.pump(const Duration(milliseconds: 130));
+      await tester.pump();
+      expect(overlay, findsNothing);
+    });
+
+    testWidgets('reduced motion skips the fade-in, also when enabled midway', (
+      tester,
+    ) async {
+      Widget app(bool reduceMotion) => withReducedMotion(
+        _buildTestApp(
+          client: _ControlledYtmClient(
+            homeCompleter: Completer<List<YtmShelf>>(),
+          ),
+          initialThemeMode: AppThemeModeOption.light,
+        ),
+        enabled: reduceMotion,
+      );
+
+      await tester.pumpWidget(app(true));
+      expect(iconOpacity(tester), 1.0);
+      expect(background(tester), lightBg);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      await tester.pumpWidget(app(false));
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(iconOpacity(tester), lessThan(1.0));
+      await tester.pumpWidget(app(true));
+      expect(iconOpacity(tester), 1.0);
+      expect(background(tester), lightBg);
+    });
   });
 
   group('StartupSplashOverlay A2: readiness and fade dismissal', () {
@@ -1310,6 +1572,7 @@ void main() {
           StartupSplashPhase.fadingOut,
         );
 
+        await tester.pump(); // First tick of the fade-out.
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
         expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
@@ -1354,6 +1617,7 @@ void main() {
           StartupSplashPhase.fadingOut,
         );
 
+        await tester.pump(); // First tick of the fade-out.
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
         expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
@@ -1925,6 +2189,7 @@ void main() {
           StartupSplashPhase.fadingOut,
         );
 
+        await tester.pump(); // First tick of the fade-out.
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump();
         expect(find.byKey(const Key('startup_splash_overlay')), findsNothing);
