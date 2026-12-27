@@ -370,11 +370,16 @@ void main() {
 
       final darwin = config.darwinLoadControl!;
       // Off (#263): waiting to minimize stalling held the first audio
-      // until the 10-minute forward buffer was judged full enough.
+      // until the forward buffer was judged full enough.
       expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
+      // Small on Darwin (#263, build 531): a 10-minute preferred
+      // forward buffer made AVPlayer fetch the whole track and the
+      // first audio waited for the buffered bar to fill. just_audio
+      // has no runtime setter to stage it small-then-large, so the
+      // start wins over the full-track bar on iOS.
       expect(
         darwin.preferredForwardBufferDuration,
-        const Duration(minutes: 10),
+        const Duration(seconds: 10),
       );
     });
   });

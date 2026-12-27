@@ -47,17 +47,31 @@ bool resolvePreciseTiming({
 }
 
 /// Native player load/buffer configuration for faster streaming startup and
-/// seek resume without compromising steady-state stall recovery (#229), with
-/// a 10-minute forward buffer so a normal-length track buffers to the end
-/// and the buffered bar fills (#263). The cap stays finite so very long
-/// tracks remain bounded in memory and data usage. On Darwin,
-/// `automaticallyWaitsToMinimizeStalling` is off: with it on, AVPlayer
-/// holds the first audio until it judges enough of the (now 10-minute)
-/// forward buffer is filled, so song-first playback only started once the
-/// buffered bar was full. Playback now starts as soon as the engine can
-/// play and the forward buffer keeps filling behind it; on a weak network
-/// that can mean more rebuffering stalls instead of one longer wait.
-/// Android start is governed by the 500ms `bufferForPlaybackDuration`.
+/// seek resume without compromising steady-state stall recovery (#229).
+///
+/// Android keeps a 10-minute forward buffer so a normal-length track
+/// buffers to the end and the buffered bar fills (#263); ExoPlayer
+/// start is governed by the 500ms `bufferForPlaybackDuration`, so the
+/// large cap does not delay the first audio there.
+///
+/// Darwin deliberately does not (#263, build 531): with a 10-minute
+/// `preferredForwardBufferDuration`, AVPlayer fetched the whole track
+/// and the first audio only came once the buffered bar was full,
+/// about 2.5s after the tap, even though
+/// `automaticallyWaitsToMinimizeStalling` was off. The preferred
+/// forward buffer is the amount the item tries to buffer ahead, and
+/// a huge target makes the start wait on buffer-full judgement
+/// instead of the first decodable data. just_audio 0.10.6 only
+/// accepts this value at player creation (there is no runtime
+/// setter, unlike `automaticallyWaitsToMinimizeStalling`), so a
+/// staged small-then-large buffer cannot be expressed without
+/// recreating the player or forking the plugin. The start therefore
+/// wins over the full-track bar on iOS: 10 seconds ahead, which the
+/// bar shows filling gradually like the official app, at the cost
+/// of more rebuffering risk on a weak network. Raising it again
+/// after playback starts needs a runtime setter upstream or a
+/// vendored plugin; the real-device check for this change decides
+/// whether 10 seconds is the right value.
 @visibleForTesting
 AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
   return const AudioLoadConfiguration(
@@ -70,7 +84,7 @@ AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
     ),
     darwinLoadControl: DarwinLoadControl(
       automaticallyWaitsToMinimizeStalling: false,
-      preferredForwardBufferDuration: Duration(minutes: 10),
+      preferredForwardBufferDuration: Duration(seconds: 10),
     ),
   );
 }
@@ -1886,6 +1900,16 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       } catch (_) {}
     }());
     if (intent != _playIntent) return _playIntent;
+    // Re-assert the no-wait start at issuance (#263): the load
+    // configuration sets it at player creation, but the runtime
+    // setter exists for this flag, so make sure no creation-order
+    // path left AVPlayer waiting to minimize stalling while the
+    // eager play is issued against an empty buffer.
+    unawaited(
+      player
+          .setAutomaticallyWaitsToMinimizeStalling(false)
+          .catchError((Object _) {}),
+    );
     unawaited(
       player.play().catchError((Object _) {
         // Playback errors are reported through errorStream.
