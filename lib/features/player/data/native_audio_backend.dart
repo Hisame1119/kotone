@@ -234,6 +234,24 @@ Future<T> loadWithEagerPlay<T>({
   });
 }
 
+/// Whether a completion reported during a load belongs to the previous
+/// source (#263): until the eager play for the new source has been
+/// issued, the engine is still finishing the old one.
+@visibleForTesting
+bool isStaleCompletionDuringLoad({
+  required bool loadInFlight,
+  required bool eagerPlayIssued,
+}) => loadInFlight && !eagerPlayIssued;
+
+/// Whether a completion-during-load should be emitted on the completed
+/// stream (#263): not when the state stream already emitted it for this
+/// track.
+@visibleForTesting
+bool shouldEmitCompletionDuringLoad({
+  required bool completedDuringLoad,
+  required bool alreadyEmittedForTrack,
+}) => completedDuringLoad && !alreadyEmittedForTrack;
+
 /// Tracks buffered position for [NativeAudioBackend], clamping live and
 /// negative values to 0.
 ///
@@ -405,9 +423,10 @@ class NativeAudioBackend implements AudioBackend {
   /// has not settled yet (a very short track).
   int _eagerPlayIssuedGeneration = -1;
 
-  bool get _completedIsStaleDuringLoad =>
-      _loadInFlightGeneration == _loadGeneration &&
-      _eagerPlayIssuedGeneration != _loadGeneration;
+  bool get _completedIsStaleDuringLoad => isStaleCompletionDuringLoad(
+    loadInFlight: _loadInFlightGeneration == _loadGeneration,
+    eagerPlayIssued: _eagerPlayIssuedGeneration == _loadGeneration,
+  );
 
   Future<_YtmAudioServiceHandler> _ensureHandler() async {
     final existing = _handler;
@@ -758,13 +777,14 @@ class NativeAudioBackend implements AudioBackend {
       );
     }
 
-    final handler = await _ensureHandler();
-    if (_disposed || generation != _loadGeneration) return;
-    eagerHandlerIntent ??= handler.playIntent;
-
     final loadStopwatch = Stopwatch()..start();
     int? eagerIssuedMs;
     try {
+      // Inside the try so a handler-creation failure still clears the
+      // in-flight and error-suppression flags in the finally below.
+      final handler = await _ensureHandler();
+      if (_disposed || generation != _loadGeneration) return;
+      eagerHandlerIntent ??= handler.playIntent;
       final loadedUrl = await loadWithEagerPlay<String>(
         eagerPlay: eagerPlay && !keepExternalPlayback && !isLive,
         canEagerPlay: () =>
@@ -845,11 +865,15 @@ class NativeAudioBackend implements AudioBackend {
             'playing=${handler.player.playing} '
             'proc=${processing.name}',
       );
-      if (completedDuringLoad) {
+      if (shouldEmitCompletionDuringLoad(
+        completedDuringLoad: completedDuringLoad,
+        alreadyEmittedForTrack: _completedEmittedForTrack,
+      )) {
         // A very short track finished before the load settled (#263).
         // Report completion, not playing: player.playing stays true
         // after completion and would otherwise misreport the state and
-        // swallow the auto-advance.
+        // swallow the auto-advance. Skipped when the state stream
+        // already emitted this track's completion during the load.
         _completedEmittedForTrack = true;
         if (!_completedController.isClosed) {
           _completedController.add(null);
@@ -1421,7 +1445,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     if (intent != _playIntent) return _playIntent;
     unawaited(
       player.play().catchError((Object _) {
-        // 再生エラーは errorStream 経由で通知される
+        // Playback errors are reported through errorStream.
       }),
     );
     return intent;

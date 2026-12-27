@@ -467,6 +467,54 @@ void main() {
       expect(plays, [2]);
     });
 
+    test('stale completion during load is held back until eager play', () {
+      // Previous source finishing before the new source is issued.
+      expect(
+        isStaleCompletionDuringLoad(loadInFlight: true, eagerPlayIssued: false),
+        isTrue,
+      );
+      // New source finishing after eager play: genuine, even mid-load.
+      expect(
+        isStaleCompletionDuringLoad(loadInFlight: true, eagerPlayIssued: true),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(
+          loadInFlight: false,
+          eagerPlayIssued: false,
+        ),
+        isFalse,
+      );
+      expect(
+        isStaleCompletionDuringLoad(loadInFlight: false, eagerPlayIssued: true),
+        isFalse,
+      );
+    });
+
+    test('completion during load is not emitted twice for one track', () {
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: false,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: true,
+          alreadyEmittedForTrack: true,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldEmitCompletionDuringLoad(
+          completedDuringLoad: false,
+          alreadyEmittedForTrack: false,
+        ),
+        isFalse,
+      );
+    });
+
     test('eagerPlay false never issues play but still arms', () async {
       var plays = 0;
       var armed = 0;

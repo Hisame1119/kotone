@@ -81,8 +81,10 @@ abstract class AudioBackend {
   /// cast, web and mock backends ignore it and the caller still calls [play]
   /// after the load. A pause, skip or stop issued after this call starts
   /// must win over the eager play. Backends must not report a stale
-  /// completion from the previous source during the load: a completed state
-  /// reported while an eager load is in flight is the new source finishing.
+  /// completion from the previous source during the load. On the native
+  /// backend a completed state reported while an eager load is in flight
+  /// is the new source finishing; cast and web ignore [eagerPlay], so a
+  /// completion during their load can only be stale and is dropped.
   Future<void> setAudioSource({
     required String url,
     required YtmTrack track,

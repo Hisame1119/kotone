@@ -33,6 +33,9 @@ class WebAudioBackend implements AudioBackend {
       _emitState();
     };
     _player.onEnded = () {
+      // Web ignores eagerPlay, so an ended event during a load can only
+      // be the previous source finishing late; drop it (#263).
+      if (_loadInFlight) return;
       _stopPositionTicker();
       _status = PlayerPlaybackStatus.completed;
       _emitState();
@@ -62,6 +65,12 @@ class WebAudioBackend implements AudioBackend {
   int _durationMs = 0;
   AppMessage? _errorMessage;
   bool _disposed = false;
+
+  /// Load generation and in-flight flag for the stale-completion guard
+  /// above (#263). A superseded load must not clear a newer load's flag
+  /// or report its state.
+  int _loadGeneration = 0;
+  bool _loadInFlight = false;
 
   @override
   Stream<AudioBackendState> get stateStream => _stateController.stream;
@@ -136,6 +145,9 @@ class WebAudioBackend implements AudioBackend {
     bool eagerPlay = false,
   }) async {
     if (_disposed) return;
+    // eagerPlay is ignored: the caller still calls play() (#263).
+    final generation = ++_loadGeneration;
+    _loadInFlight = true;
     _stopPositionTicker();
     _errorMessage = null;
     _status = PlayerPlaybackStatus.loading;
@@ -143,27 +155,31 @@ class WebAudioBackend implements AudioBackend {
     _durationMs = _expectedDurationMs;
     _emitState();
 
-    await _player.loadUrl(url, fallbackUrl: fallbackUrl);
-    if (_disposed) return;
+    try {
+      await _player.loadUrl(url, fallbackUrl: fallbackUrl);
+      if (_disposed || generation != _loadGeneration) return;
 
-    final err = _player.lastErrorMessage;
-    if (err != null) {
-      _status = PlayerPlaybackStatus.error;
-      _errorMessage = err;
+      final err = _player.lastErrorMessage;
+      if (err != null) {
+        _status = PlayerPlaybackStatus.error;
+        _errorMessage = err;
+        _emitState();
+        return;
+      }
+
+      _durationMs = reconcileDurationMs(
+        expectedMs: _expectedDurationMs,
+        reportedMs: _player.durationMs,
+      );
+      if (initialPositionMs > 0) {
+        _player.seekToMs(initialPositionMs);
+      }
+      _status = PlayerPlaybackStatus.paused;
       _emitState();
-      return;
+      _positionController.add(_player.currentPositionMs);
+    } finally {
+      if (generation == _loadGeneration) _loadInFlight = false;
     }
-
-    _durationMs = reconcileDurationMs(
-      expectedMs: _expectedDurationMs,
-      reportedMs: _player.durationMs,
-    );
-    if (initialPositionMs > 0) {
-      _player.seekToMs(initialPositionMs);
-    }
-    _status = PlayerPlaybackStatus.paused;
-    _emitState();
-    _positionController.add(_player.currentPositionMs);
   }
 
   @override
@@ -213,6 +229,8 @@ class WebAudioBackend implements AudioBackend {
   @override
   Future<void> stop() async {
     if (_disposed) return;
+    _loadGeneration++;
+    _loadInFlight = false;
     _stopPositionTicker();
     _player.pause();
     _player.seekToMs(0);
@@ -250,6 +268,8 @@ class WebAudioBackend implements AudioBackend {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _loadGeneration++;
+    _loadInFlight = false;
     _stopPositionTicker();
     _player.dispose();
     await _stateController.close();

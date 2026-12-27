@@ -488,6 +488,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> _pauseActiveBackend() {
     _handoff?.wantsPlay = false;
     if (_acquisition != null) return _pauseAcquisition();
+    if (_isDirectLoadInFlight && _directLoadAutoPlay) {
+      return _pauseDirectLoad();
+    }
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
   }
 
@@ -603,6 +606,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// even though eager audio may already be audible.
   int _directLoadGeneration = -1;
   bool _completedDuringDirectLoad = false;
+
+  /// Whether the in-flight direct load was asked to autoplay. Mutable:
+  /// pressing play during a non-autoplay direct load turns it on, like
+  /// `_StreamAcquisition.autoPlay` (#263).
+  bool _directLoadAutoPlay = false;
+
+  /// Pause intent recorded while the direct load is in flight, tied to
+  /// [_directLoadGeneration]: the play() after the load must not override
+  /// a pause that landed during it (#263).
+  bool _directLoadPauseRequested = false;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -1049,7 +1062,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
         );
         return;
       }
-      if (_acquisition?.autoPlay ?? false) unawaited(_pauseAcquisition());
+      if (_acquisition?.autoPlay ?? false) {
+        unawaited(_pauseAcquisition());
+      } else if (_isDirectLoadInFlight && _directLoadAutoPlay) {
+        // Direct (offline/override) load: record the pause intent so the
+        // play() after the load does not override it (#263).
+        unawaited(_pauseDirectLoad());
+      }
     });
 
     // OS の再生要求は、曲の音源を読み直す必要があるとき、または動画バックエンド
@@ -1063,6 +1082,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           unawaited(_videoBackend.resumeAfterForeground());
         } else if (!_isStartingAfterHandoff) {
           unawaited(togglePlayPause());
+        }
+        return;
+      }
+      if (_isDirectLoadInFlight) {
+        if (_directLoadPauseRequested || !_directLoadAutoPlay) {
+          _resumeDirectLoad();
         }
         return;
       }
@@ -1414,6 +1439,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _needsAudioReloadAfterStation ||
           _needsStreamReacquire ||
           _acquisition != null ||
+          _isDirectLoadInFlight ||
           state.isUsingVideoBackend,
     );
   }
@@ -2510,6 +2536,21 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       await _pauseAcquisition();
+      return;
+    }
+    if (_isDirectLoadInFlight) {
+      if (_directLoadPauseRequested || !_directLoadAutoPlay) {
+        _resumeDirectLoad();
+        return;
+      }
+      // Same repeated-press guard as the acquisition path: a press right
+      // after the play press is a repeated play, not a pause.
+      final pressedAt = _lastPlayPressAt;
+      if (pressedAt != null &&
+          monotonicNow() - pressedAt < _repeatedPressWindow) {
+        return;
+      }
+      await _pauseDirectLoad();
       return;
     }
     if (_isStartingAfterHandoff) {
@@ -3818,6 +3859,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final setSourceStart = monotonicNow();
       _directLoadGeneration = generation;
       _completedDuringDirectLoad = false;
+      _directLoadAutoPlay = autoPlay;
+      _directLoadPauseRequested = false;
+      // Route OS play requests here while the load is in flight, so a
+      // resume after a pause during the load clears the pause intent
+      // instead of playing behind the controller's back (#263).
+      _syncRemotePlayRouting();
       await _backend.setAudioSource(
         url: urlToPlay,
         track: effectiveTrack,
@@ -3855,11 +3902,20 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       await Future<void>.microtask(() {});
       // Events of the load itself have passed by now; only then close
-      // the direct-load window and read its completion flag (#263).
+      // the direct-load window and read its completion and pause flags
+      // (#263).
       final completedDuringLoad =
           _directLoadGeneration == generation && _completedDuringDirectLoad;
+      final pauseRequested =
+          _directLoadGeneration == generation && _directLoadPauseRequested;
+      final effectiveAutoPlay = _directLoadGeneration == generation
+          ? _directLoadAutoPlay
+          : autoPlay;
       if (_directLoadGeneration == generation) {
         _directLoadGeneration = -1;
+        _directLoadAutoPlay = false;
+        _directLoadPauseRequested = false;
+        _syncRemotePlayRouting();
       }
       _completedDuringDirectLoad = false;
       if (!ref.mounted ||
@@ -3870,7 +3926,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.status == PlayerPlaybackStatus.error) {
         return;
       }
-      if (!autoPlay) {
+      if (pauseRequested && completedDuringLoad) {
+        // Finished, then paused before the load settled: do not advance
+        // to the next track against the pause intent (#263). The next
+        // play press restarts this track from the completed state.
+        _awaitingInitialPlayback = false;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.completed,
+          isLoadingStream: false,
+        );
+        return;
+      }
+      if (!effectiveAutoPlay || pauseRequested) {
+        _awaitingInitialPlayback = false;
         state = state.copyWith(
           status: PlayerPlaybackStatus.paused,
           isLoadingStream: false,
@@ -3900,6 +3968,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _awaitingInitialPlayback = false;
         if (_directLoadGeneration == generation) {
           _directLoadGeneration = -1;
+          _directLoadAutoPlay = false;
+          _directLoadPauseRequested = false;
+          _syncRemotePlayRouting();
         }
         _completedDuringDirectLoad = false;
       }
@@ -3994,6 +4065,51 @@ class PlayerController extends Notifier<PlayerQueueState> {
       clearErrorMessage: true,
     );
     await _backend.pause();
+  }
+
+  /// Whether an offline/override source is still loading for the current
+  /// generation (#263). Pause and play presses during it act on the
+  /// direct-load intent instead of the not-yet-loaded source.
+  bool get _isDirectLoadInFlight =>
+      _directLoadGeneration >= 0 &&
+      _directLoadGeneration == _playbackGeneration &&
+      !state.isUsingVideoBackend;
+
+  /// Pause pressed (button, OS media control, sleep timer) while a direct
+  /// load is in flight (#263): stop any eager audio now and record the
+  /// intent so the play() after the load does not override it. The source
+  /// itself keeps loading and stays loaded, unlike an acquisition pause.
+  Future<void> _pauseDirectLoad() async {
+    if (!_isDirectLoadInFlight || !_directLoadAutoPlay) return;
+    DeviceLog.write('player', 'direct load paused');
+    _directLoadPauseRequested = true;
+    _awaitingInitialPlayback = false;
+    _handoff?.wantsPlay = false;
+    _playbackStartWatchdog?.cancel();
+    _stopEndWatch();
+    _backend.cancelPendingInterruptionResume();
+    _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+    state = state.copyWith(
+      status: PlayerPlaybackStatus.paused,
+      isLoadingStream: false,
+      clearErrorMessage: true,
+    );
+    await _backend.pause();
+  }
+
+  /// Play pressed while a direct load is paused, or was not autoplay
+  /// (#263): playback starts from the play() after the load settles.
+  void _resumeDirectLoad() {
+    _lastPlayPressAt = monotonicNow();
+    _directLoadPauseRequested = false;
+    _directLoadAutoPlay = true;
+    _handoff?.wantsPlay = true;
+    _awaitingInitialPlayback = true;
+    state = state.copyWith(
+      status: PlayerPlaybackStatus.loading,
+      isLoadingStream: true,
+      clearErrorMessage: true,
+    );
   }
 
   /// Play was pressed while the source of a paused track is being acquired.
