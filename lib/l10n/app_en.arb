@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Could not launch the package installer.",
   "tvLoginSenderDescriptionManual": "Scan the QR code on your TV on the same Wi-Fi, or enter the TV address and 6-digit code shown on the TV screen.",
   "playerLikeCount": "{count, plural, one{{count} like} other{{count} likes}}",
-  "stationLayoutStandard": "Switch to 16:9 and chat layout",
+  "stationLayoutStandard": "Switch to 16:9 and description layout",
   "stationLayoutVertical": "Switch to vertical live layout",
   "msgDiscordPairInvalidCode": "Check the 8-character pairing code.",
   "msgDiscordPairFailed": "Pairing failed. Check the code and try again.",

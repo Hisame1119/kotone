@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Não foi possível abrir o instalador.",
   "tvLoginSenderDescriptionManual": "Escaneie o código QR na TV no mesmo Wi-Fi ou digite o endereço e o código de 6 dígitos mostrados na tela da TV.",
   "playerLikeCount": "{count, plural, one{{count} curtida} many{{count} curtidas} other{{count} curtidas}}",
-  "stationLayoutStandard": "Alternar para layout 16:9 e chat",
+  "stationLayoutStandard": "Alternar para layout 16:9 e descrição",
   "stationLayoutVertical": "Alternar para layout vertical ao vivo",
   "msgDiscordPairInvalidCode": "Verifique o código de pareamento de 8 caracteres.",
   "msgDiscordPairFailed": "Falha no pareamento. Verifique o código e tente novamente.",

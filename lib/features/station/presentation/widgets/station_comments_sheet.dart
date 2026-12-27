@@ -10,22 +10,33 @@ import '../../domain/station_live_chat_models.dart';
 import '../controllers/station_live_chat_controller.dart';
 import 'station_chat_rows.dart';
 import 'station_live_palette.dart';
+import 'station_panel_button.dart';
 
 /// Read-only live chat comments sheet for the station live screen.
 ///
 /// Displays incoming messages without any composer, super-chat, or moderation
 /// controls. Supports drag-down dismissal from the header handle/bar.
+///
+/// The header offers either a close button ([onClose], for the wide modal) or
+/// the two views to go to ([onOpenDescription] and [onOpenVertical]).
 class StationCommentsSheet extends ConsumerStatefulWidget {
   const StationCommentsSheet({
     super.key,
-    required this.onClose,
+    this.onClose,
+    this.onOpenDescription,
+    this.onOpenVertical,
     this.onHeaderDragStart,
     this.onHeaderDragUpdate,
     this.onHeaderDragEnd,
     this.onHeaderDragCancel,
-  });
+  }) : assert(
+         (onClose == null) ==
+             (onOpenDescription != null && onOpenVertical != null),
+       );
 
-  final VoidCallback onClose;
+  final VoidCallback? onClose;
+  final VoidCallback? onOpenDescription;
+  final VoidCallback? onOpenVertical;
   final GestureDragStartCallback? onHeaderDragStart;
   final GestureDragUpdateCallback? onHeaderDragUpdate;
   final GestureDragEndCallback? onHeaderDragEnd;
@@ -37,6 +48,8 @@ class StationCommentsSheet extends ConsumerStatefulWidget {
 }
 
 class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
+  static const double _handleHeight = 4;
+
   final ScrollController _scrollController = ScrollController();
   String? _videoId;
   String? _lastMessageId;
@@ -118,13 +131,18 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
             onVerticalDragEnd: widget.onHeaderDragEnd,
             onVerticalDragCancel: widget.onHeaderDragCancel,
             child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 6, 6),
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                16,
+                StationPanelButton.topInset - _handleHeight,
+                StationPanelButton.endInset,
+                6,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
                     width: 40,
-                    height: 4,
+                    height: _handleHeight,
                     margin: const EdgeInsetsDirectional.only(end: 10),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.24),
@@ -132,50 +150,67 @@ class _StationCommentsSheetState extends ConsumerState<StationCommentsSheet> {
                     ),
                   ),
                   Row(
+                    // Large text grows downwards and leaves the buttons alone.
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              l10n.stationLiveChat,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                height: 1.25,
-                                fontWeight: FontWeight.w700,
-                                color: StationLivePalette.primaryText,
-                              ),
-                            ),
-                            if (viewers != null)
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: kMinTapTarget,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                               Text(
-                                l10n.stationViewerCount(viewers),
-                                key: const Key('station_chat_viewer_count'),
+                                l10n.stationLiveChat,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 12,
-                                  height: 1.3,
-                                  color: StationLivePalette.secondaryText,
+                                  fontSize: 18,
+                                  height: 1.25,
+                                  fontWeight: FontWeight.w700,
+                                  color: StationLivePalette.primaryText,
                                 ),
                               ),
-                          ],
+                              if (viewers != null)
+                                Text(
+                                  l10n.stationViewerCount(viewers),
+                                  key: const Key('station_chat_viewer_count'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    height: 1.3,
+                                    color: StationLivePalette.secondaryText,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                      IconButton(
-                        key: const Key('station_comments_close_btn'),
-                        tooltip: l10n.commonClose,
-                        constraints: kMinTapTargetConstraints,
-                        padding: EdgeInsets.zero,
-                        onPressed: widget.onClose,
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          size: 24,
-                          color: StationLivePalette.primaryText,
+                      if (widget.onClose != null)
+                        StationPanelButton(
+                          key: const Key('station_comments_close_btn'),
+                          icon: Icons.close_rounded,
+                          label: l10n.commonClose,
+                          onPressed: widget.onClose,
+                        )
+                      else ...[
+                        StationPanelButton(
+                          key: const Key('station_chat_description_btn'),
+                          icon: Icons.notes_rounded,
+                          label: l10n.stationDescriptionTitle,
+                          onPressed: widget.onOpenDescription,
                         ),
-                      ),
+                        StationPanelButton(
+                          key: const Key('station_chat_vertical_btn'),
+                          icon: Icons.stay_current_portrait_rounded,
+                          label: l10n.stationLayoutVertical,
+                          onPressed: widget.onOpenVertical,
+                        ),
+                      ],
                     ],
                   ),
                 ],

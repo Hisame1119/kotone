@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Impossible d'ouvrir l'installateur.",
   "tvLoginSenderDescriptionManual": "Scannez le code QR sur votre TV sur le même Wi-Fi, ou saisissez l'adresse de la TV et le code à 6 chiffres affichés à l'écran.",
   "playerLikeCount": "{count, plural, one{{count} J’aime} many{{count} J’aime} other{{count} J’aime}}",
-  "stationLayoutStandard": "Passer en affichage 16:9 et chat",
+  "stationLayoutStandard": "Passer en affichage 16:9 et description",
   "stationLayoutVertical": "Passer en affichage vertical en direct",
   "msgDiscordPairInvalidCode": "Vérifie le code d’association à 8 caractères.",
   "msgDiscordPairFailed": "L’association a échoué. Vérifie le code et réessaie.",

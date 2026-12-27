@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "Không thể mở trình cài đặt gói.",
   "tvLoginSenderDescriptionManual": "Quét mã QR trên TV cùng mạng Wi-Fi hoặc nhập địa chỉ TV và mã 6 chữ số hiển thị trên màn hình TV.",
   "playerLikeCount": "{count, plural, other{{count} lượt thích}}",
-  "stationLayoutStandard": "Chuyển sang bố cục 16:9 và trò chuyện",
+  "stationLayoutStandard": "Chuyển sang bố cục 16:9 và mô tả",
   "stationLayoutVertical": "Chuyển sang bố cục phát trực tiếp dọc",
   "msgDiscordPairInvalidCode": "Hãy kiểm tra mã ghép nối gồm 8 ký tự.",
   "msgDiscordPairFailed": "Ghép nối thất bại. Kiểm tra lại mã rồi thử lại.",

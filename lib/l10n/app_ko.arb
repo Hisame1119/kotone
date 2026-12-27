@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "설치 프로그램을 열 수 없습니다.",
   "tvLoginSenderDescriptionManual": "같은 Wi-Fi의 TV 화면에 있는 QR 코드를 스캔하거나 TV 주소와 6자리 확인 코드를 입력하세요.",
   "playerLikeCount": "{count, plural, other{좋아요 {count}개}}",
-  "stationLayoutStandard": "16:9 및 채팅 레이아웃으로 전환",
+  "stationLayoutStandard": "16:9 및 설명 레이아웃으로 전환",
   "stationLayoutVertical": "세로 라이브 레이아웃으로 전환",
   "msgDiscordPairInvalidCode": "8자리 페어링 코드를 확인해 주세요.",
   "msgDiscordPairFailed": "페어링에 실패했어요. 코드를 확인한 뒤 다시 시도해 주세요.",

@@ -882,7 +882,7 @@
   "msgTvUpdateInstallFailed": "تعذّر تشغيل مثبّت الحزمة.",
   "tvLoginSenderDescriptionManual": "امسح رمز QR على التلفاز في شبكة Wi-Fi نفسها، أو أدخل عنوان التلفاز والرمز المكوّن من 6 أرقام الظاهر على الشاشة.",
   "playerLikeCount": "{count, plural, zero{{count} إعجاب} one{{count} إعجاب} two{إعجابان} few{{count} إعجابات} many{{count} إعجابًا} other{{count} إعجاب}}",
-  "stationLayoutStandard": "التبديل إلى عرض 16:9 والدردشة",
+  "stationLayoutStandard": "التبديل إلى عرض 16:9 والوصف",
   "stationLayoutVertical": "التبديل إلى عرض البث العمودي",
   "msgDiscordPairInvalidCode": "تحقّق من رمز الاقتران المكوّن من 8 أحرف.",
   "msgDiscordPairFailed": "فشل الاقتران. تحقّق من الرمز وحاول مجددًا.",

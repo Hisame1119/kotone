@@ -9,6 +9,7 @@ class StationState {
   const StationState({
     this.items = const [],
     this.index = 0,
+    this.switchStep = 0,
     this.temporary,
     this.status = StationPlaybackStatus.idle,
     this.loadedVideoId,
@@ -23,6 +24,11 @@ class StationState {
 
   /// 表示中の位置。
   final int index;
+
+  /// Direction of the control that last changed [index]: 1 for next, -1 for
+  /// previous, 0 for anything else. With two stations the index alone cannot
+  /// tell a wrap-around from a step the other way.
+  final int switchStep;
 
   /// 一覧に無いものを開いたときの一時項目（保存しない）。
   final YtmTrack? temporary;
@@ -64,6 +70,7 @@ class StationState {
   StationState copyWith({
     List<YtmTrack>? items,
     int? index,
+    int? switchStep,
     YtmTrack? temporary,
     bool clearTemporary = false,
     StationPlaybackStatus? status,
@@ -78,6 +85,9 @@ class StationState {
     return StationState(
       items: items ?? this.items,
       index: index ?? this.index,
+      switchStep:
+          switchStep ??
+          (index != null && index != this.index ? 0 : this.switchStep),
       temporary: clearTemporary ? null : (temporary ?? this.temporary),
       status: status ?? this.status,
       loadedVideoId: clearLoaded ? null : (loadedVideoId ?? this.loadedVideoId),

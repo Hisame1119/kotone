@@ -91,8 +91,8 @@ enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
 /// auto-play when entering the tab or settling after vertical swipes,
 /// single-tap to switch between full-bleed vertical view and 16:9 video,
 /// double-tap to toggle like, a trailing action rail, a read-only live chat
-/// sheet that slides away to reveal the stream description panel, and vertical
-/// swipe station paging while in 16:9 mode.
+/// sheet that slides away to the view it was opened from, and vertical swipe
+/// station paging that wraps around in every mode.
 class StationScreen extends ConsumerStatefulWidget {
   const StationScreen({super.key, this.isPageVisible = true});
 
@@ -122,6 +122,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
   /// 1.0 while live chat covers the lower area, 0.0 while the description
   /// panel beneath it is fully revealed. Header drags move it directly.
   late final AnimationController _chatPanelController;
+
+  /// Vertical position of the current station inside the 16:9 frame, in frame
+  /// heights: 0.0 at rest, negative while the next station follows from below,
+  /// positive while the previous one follows from above.
+  late final AnimationController _frameShift;
   late final StationController _stationNotifier;
   late final StationLiveChatController _chatNotifier;
   late final StationDescriptionController _descriptionNotifier;
@@ -129,8 +134,30 @@ class _StationScreenState extends ConsumerState<StationScreen>
   bool _appResumed = true;
   bool _isWideViewport = false;
   _StationPortraitLayout _layout = _StationPortraitLayout.vertical;
+
+  /// View the live chat was opened from, where swiping it away returns to.
+  _StationPortraitLayout _chatOrigin = _StationPortraitLayout.vertical;
+
+  // The pager has no ends, so that stations wrap around. `_page` is the page
+  // showing the current station and every other page is counted from there.
+  static const int _initialPage = 10000;
+  int _page = _initialPage;
+  int _pageIndex = 0;
+  List<YtmTrack> _pagerItems = const [];
+
+  /// Layout the pager was created for, null while there is no pager.
+  bool? _pagerIsWide;
+
+  /// Whether the pager is following a change it did not make itself.
+  bool _pagerFollowing = false;
+  int _pagerFollowSeq = 0;
+
   bool _expandedVideoDragging = false;
   double _expandedVideoDragDy = 0.0;
+
+  /// The OS took the last pointer over, for example to go home. Recognizers
+  /// report such a drag as an ordinary end.
+  bool _pointerCancelled = false;
   bool _visibilitySyncScheduled = false;
   bool? _lastReportedVideoVisible;
   bool _wideChatModalOpen = false;
@@ -155,7 +182,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
     _pageController = PageController(
-      initialPage: ref.read(stationControllerProvider).index,
+      initialPage: _initialPage,
+      keepPage: false,
     );
     _sheetController = AnimationController(
       vsync: this,
@@ -165,6 +193,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
       vsync: this,
       duration: AppMotion.medium,
       value: 1.0,
+    );
+    _frameShift = AnimationController(
+      vsync: this,
+      lowerBound: -1.0,
+      upperBound: 1.0,
+      value: 0.0,
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -238,6 +272,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
     _sheetController.dispose();
     _chatPanelController.dispose();
+    _frameShift.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -310,7 +345,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   void _handleVerticalStageTap() {
     if (_sheetController.isAnimating || _isExpanded) return;
-    _enterExpandedChat();
+    _enterExpandedDescription();
   }
 
   bool get _reduceMotion =>
@@ -352,13 +387,28 @@ class _StationScreenState extends ConsumerState<StationScreen>
   void _handleExpandedVideoVerticalDragStart(DragStartDetails _) {
     _expandedVideoDragging = true;
     _expandedVideoDragDy = 0.0;
+    _frameShift.stop();
   }
 
-  void _handleExpandedVideoVerticalDragUpdate(DragUpdateDetails details) {
+  void _handleExpandedVideoVerticalDragUpdate(
+    DragUpdateDetails details,
+    double frameHeight,
+  ) {
     _expandedVideoDragDy += details.delta.dy;
+    if (!_isExpanded ||
+        _reduceMotion ||
+        frameHeight <= 0 ||
+        ref.read(stationControllerProvider).items.length < 2) {
+      return;
+    }
+    _frameShift.value += details.delta.dy / frameHeight;
   }
 
   void _handleExpandedVideoVerticalDragEnd(DragEndDetails details) {
+    if (_pointerCancelled) {
+      _handleExpandedVideoVerticalDragCancel();
+      return;
+    }
     final dy = _expandedVideoDragDy;
     final vy = details.primaryVelocity ?? 0.0;
     _expandedVideoDragging = false;
@@ -370,43 +420,154 @@ class _StationScreenState extends ConsumerState<StationScreen>
     } else if (vy > 240 || (vy >= -240 && dy >= 44.0)) {
       delta = -1;
     }
-    if (delta == 0) return;
-
     final stationState = ref.read(stationControllerProvider);
-    if (stationState.items.isEmpty) return;
-    final nextIndex = (stationState.index + delta).clamp(
-      0,
-      stationState.items.length - 1,
+    final count = stationState.items.length;
+    if (delta == 0 || count < 2) {
+      _settleFrame();
+      return;
+    }
+    _stationNotifier.onPageChanged(
+      (stationState.index + delta) % count,
+      step: delta,
     );
-    if (nextIndex == stationState.index) return;
-    _stationNotifier.onPageChanged(nextIndex);
   }
 
   void _handleExpandedVideoVerticalDragCancel() {
     _expandedVideoDragging = false;
     _expandedVideoDragDy = 0.0;
+    _settleFrame();
   }
 
-  void _followIndex(int index) {
-    if (!_pageController.hasClients) return;
-    final page = _pageController.page?.round();
-    if (page == index) return;
-    if (_isExpanded) {
-      _pageController.jumpToPage(index);
+  /// Slides the 16:9 frame from wherever it is back to rest.
+  void _settleFrame() {
+    if (_frameShift.value == 0.0) return;
+    if (_reduceMotion) {
+      _frameShift.value = 0.0;
       return;
     }
     unawaited(
-      _pageController.animateToPage(
-        index,
+      _frameShift.animateTo(
+        0.0,
         duration: AppMotion.page,
         curve: AppMotion.standard,
       ),
     );
   }
 
+  /// Slides the new station into the 16:9 frame. The frame already shows it, so
+  /// it first moves to where a drag left it, or just outside.
+  void _slideFrame(int step) {
+    _expandedVideoDragDy = 0.0;
+    if (step == 0 || !_isExpanded || _reduceMotion) {
+      _frameShift.value = 0.0;
+      return;
+    }
+    _frameShift.value += step;
+    _settleFrame();
+  }
+
+  static bool _sameStations(List<YtmTrack> a, List<YtmTrack> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].videoId != b[i].videoId) return false;
+    }
+    return true;
+  }
+
+  /// 1 or -1 when [to] is the station next to [from] (wrapping), otherwise 0.
+  static int _stepBetween(int from, int to, StationState state) {
+    final count = state.items.length;
+    if (count < 2) return 0;
+    if (count == 2) {
+      return state.switchStep != 0 ? state.switchStep : (to - from).sign;
+    }
+    final distance = (to - from) % count;
+    if (distance == 1) return 1;
+    return distance == count - 1 ? -1 : 0;
+  }
+
+  int _indexOnPage(int page, StationState state) =>
+      (state.index + page - _page) % state.items.length;
+
+  /// Called while building, so that a page shows the station it stands for
+  /// whatever happened to the list, the layout or the pager before.
+  void _bindPager(StationState state, {required bool? isWide}) {
+    if (_pagerIsWide != isWide) {
+      // A new PageView starts from its initial page.
+      _pagerIsWide = isWide;
+      _page = _initialPage;
+      _pagerFollowing = false;
+      _pagerFollowSeq++;
+    }
+    _pageIndex = state.index;
+    _pagerItems = state.items;
+  }
+
+  ScrollPhysics _pagerPhysics(StationState state, {bool locked = false}) =>
+      locked || state.items.length < 2
+      ? const NeverScrollableScrollPhysics()
+      : const PageScrollPhysics();
+
+  void _handlePageChanged(int page) {
+    final delta = page - _page;
+    if (_pagerFollowing || delta == 0) return;
+    final state = ref.read(stationControllerProvider);
+    if (state.items.isEmpty) return;
+    final index = _indexOnPage(page, state);
+    _page = page;
+    _pageIndex = index;
+    _stationNotifier.onPageChanged(index, step: delta.sign);
+  }
+
+  /// Follows station changes that did not come from the pager.
+  void _followIndex(int index) {
+    if (index == _pageIndex) return;
+    final state = ref.read(stationControllerProvider);
+    final step = _sameStations(_pagerItems, state.items)
+        ? _stepBetween(_pageIndex, index, state)
+        : 0;
+    _pageIndex = index;
+    _pagerItems = state.items;
+    _slideFrame(step);
+    _movePager(step);
+  }
+
+  void _movePager(int step) {
+    if (!_pageController.hasClients) return;
+    if (step == 0 || _isExpanded) {
+      // Swap the station in place.
+      if (!_pagerFollowing) return;
+      _pagerFollowing = false;
+      _pagerFollowSeq++;
+      _page = _pageController.page?.round() ?? _page;
+      _pageController.jumpToPage(_page);
+      return;
+    }
+    _page += step;
+    _pagerFollowing = true;
+    final seq = ++_pagerFollowSeq;
+    unawaited(
+      _pageController
+          .animateToPage(
+            _page,
+            duration: AppMotion.page,
+            curve: AppMotion.standard,
+          )
+          .whenComplete(() {
+            if (!mounted || seq != _pagerFollowSeq) return;
+            _pagerFollowing = false;
+            // A finger may have stopped the motion on another page.
+            if (!_pageController.hasClients) return;
+            _handlePageChanged(_pageController.page?.round() ?? _page);
+          }),
+    );
+  }
+
   void _enterExpandedChat() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || _isWideViewport) return;
+    if (_layout != _StationPortraitLayout.expandedChat) _chatOrigin = _layout;
     _expandTo(_StationPortraitLayout.expandedChat);
     unawaited(_chatNotifier.activate(current.videoId));
   }
@@ -427,6 +588,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
   void _expandTo(_StationPortraitLayout layout) {
     _moveChatPanel(open: layout == _StationPortraitLayout.expandedChat);
     if (_layout != layout) setState(() => _layout = layout);
+    _raiseSheet();
+  }
+
+  void _raiseSheet() {
     unawaited(
       _sheetController.animateTo(
         1.0,
@@ -437,6 +602,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
   }
 
   void _exitExpandedToVertical() {
+    _frameShift.value = 0.0;
     if (_layout != _StationPortraitLayout.vertical) {
       setState(() => _layout = _StationPortraitLayout.vertical);
     }
@@ -450,9 +616,21 @@ class _StationScreenState extends ConsumerState<StationScreen>
     _syncChatActivation();
   }
 
+  /// Fully closed panels leave the tree and would take the drag with them.
+  static const double _minDraggedPanel = 0.02;
+
+  bool get _chatOpenedFromVertical =>
+      _chatOrigin == _StationPortraitLayout.vertical;
+
+  /// What a chat header drag moves: the whole 16:9 layout when it leads back to
+  /// the vertical view, or only the chat when the description is beneath it.
+  AnimationController get _chatDragController =>
+      _chatOpenedFromVertical ? _sheetController : _chatPanelController;
+
   void _handleChatHeaderDragStart(DragStartDetails _) {
     if (_layout != _StationPortraitLayout.expandedChat) return;
-    _chatPanelController.stop();
+    _chatDragController.stop();
+    if (_chatOpenedFromVertical) return;
     final currentId = ref.read(stationControllerProvider).current?.videoId;
     if (currentId != null) _descriptionNotifier.showCached(currentId);
   }
@@ -464,24 +642,38 @@ class _StationScreenState extends ConsumerState<StationScreen>
     if (_layout != _StationPortraitLayout.expandedChat || sheetHeight <= 0) {
       return;
     }
-    _chatPanelController.value -= details.delta.dy / sheetHeight;
+    final controller = _chatDragController;
+    controller.value = math.max(
+      _minDraggedPanel,
+      controller.value - details.delta.dy / sheetHeight,
+    );
   }
 
   void _handleChatHeaderDragEnd(DragEndDetails details, double sheetHeight) {
     if (_layout != _StationPortraitLayout.expandedChat) return;
+    if (_pointerCancelled) {
+      _handleChatHeaderDragCancel();
+      return;
+    }
     final vy = details.primaryVelocity ?? 0.0;
-    final draggedDy = (1.0 - _chatPanelController.value) * sheetHeight;
+    final draggedDy = (1.0 - _chatDragController.value) * sheetHeight;
     final threshold = math.max(64.0, sheetHeight * 0.25);
-    if (vy > 260 || (vy >= -260 && draggedDy >= threshold)) {
-      _enterExpandedDescription();
+    if (vy <= 260 && (vy < -260 || draggedDy < threshold)) {
+      _handleChatHeaderDragCancel();
+    } else if (_chatOpenedFromVertical) {
+      _exitExpandedToVertical();
     } else {
-      _moveChatPanel(open: true);
+      _enterExpandedDescription();
     }
   }
 
   void _handleChatHeaderDragCancel() {
     if (_layout != _StationPortraitLayout.expandedChat) return;
-    _moveChatPanel(open: true);
+    if (_chatOpenedFromVertical) {
+      _raiseSheet();
+    } else {
+      _moveChatPanel(open: true);
+    }
   }
 
   Future<void> _openWideCommentsModal(
@@ -517,6 +709,14 @@ class _StationScreenState extends ConsumerState<StationScreen>
     ref.listen<int>(
       stationControllerProvider.select((s) => s.index),
       (_, next) => _followIndex(next),
+    );
+    ref.listen<List<YtmTrack>>(
+      stationControllerProvider.select((s) => s.items),
+      (previous, next) {
+        if (previous != null && !_sameStations(previous, next)) {
+          _frameShift.value = 0.0;
+        }
+      },
     );
     ref.listen<String?>(
       stationControllerProvider.select((s) => s.current?.videoId),
@@ -597,6 +797,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 });
               }
               _scheduleVisibilitySync();
+              _bindPager(state, isWide: state.items.isEmpty ? null : isWide);
 
               final safePadding = MediaQuery.paddingOf(context);
               final geom = _StationLiveGeometry(
@@ -627,13 +828,30 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   else if (isWide)
                     _buildWidePager(state, lowPowerMode)
                   else
-                    _buildPortraitBody(
-                      context,
-                      state: state,
-                      geom: geom,
-                      lowPowerMode: lowPowerMode,
-                      isRouteVisible: isRouteVisible,
-                      isCurrentLiked: isCurrentLiked,
+                    Listener(
+                      // Both run before the recognizers see the event.
+                      onPointerDown: (_) => _pointerCancelled = false,
+                      onPointerCancel: (_) => _pointerCancelled = true,
+                      child: _buildPortraitBody(
+                        context,
+                        state: state,
+                        geom: geom,
+                        lowPowerMode: lowPowerMode,
+                        isRouteVisible: isRouteVisible,
+                        isCurrentLiked: isCurrentLiked,
+                      ),
+                    ),
+                  if (!_isExpanded)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      // iOS may report the home indicator only as padding.
+                      height: math.max(
+                        MediaQuery.systemGestureInsetsOf(context).bottom,
+                        safePadding.bottom,
+                      ),
+                      child: const _SystemGestureGuard(),
                     ),
                   _buildTopBar(context, state, current, safePadding, isWide),
                 ],
@@ -722,17 +940,17 @@ class _StationScreenState extends ConsumerState<StationScreen>
       key: const Key('station_page_view'),
       controller: _pageController,
       scrollDirection: Axis.vertical,
-      itemCount: state.items.length,
-      onPageChanged: (index) {
-        if (index == ref.read(stationControllerProvider).index) return;
-        ref.read(stationControllerProvider.notifier).onPageChanged(index);
+      physics: _pagerPhysics(state),
+      onPageChanged: _handlePageChanged,
+      itemBuilder: (context, page) {
+        final track = state.items[_indexOnPage(page, state)];
+        return _WideStationPage(
+          track: track,
+          isCurrent: page == _page,
+          lowPowerMode: lowPowerMode,
+          onOpenChat: () => _openWideCommentsModal(context, track),
+        );
       },
-      itemBuilder: (context, index) => _WideStationPage(
-        track: state.items[index],
-        isCurrent: index == state.index,
-        lowPowerMode: lowPowerMode,
-        onOpenChat: () => _openWideCommentsModal(context, state.items[index]),
-      ),
     );
   }
 
@@ -748,11 +966,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final chatState = ref.watch(stationLiveChatControllerProvider);
     final ownsPlayback =
         ref.watch(playbackOwnerProvider) == PlaybackOwner.station;
-    final isVideoReadyForCurrent =
-        current != null &&
-        ownsPlayback &&
-        state.isUsingVideoBackend &&
-        state.loadedVideoId == current.videoId;
+    // Only the frame of the loaded station may draw the one video surface.
+    final surfaceVideoId =
+        ownsPlayback && state.isUsingVideoBackend && isRouteVisible
+        ? state.loadedVideoId
+        : null;
     final loadedCurrent =
         current != null && state.loadedVideoId == current.videoId;
     final isLoading =
@@ -794,19 +1012,14 @@ class _StationScreenState extends ConsumerState<StationScreen>
               key: const Key('station_page_view'),
               controller: _pageController,
               scrollDirection: Axis.vertical,
-              physics: (_isExpanded || isExpandedTransition)
-                  ? const NeverScrollableScrollPhysics()
-                  : const PageScrollPhysics(),
-              itemCount: state.items.length,
-              onPageChanged: (index) {
-                if (index == ref.read(stationControllerProvider).index) return;
-                ref
-                    .read(stationControllerProvider.notifier)
-                    .onPageChanged(index);
-              },
-              itemBuilder: (context, index) {
-                final track = state.items[index];
-                final isCurrent = index == state.index;
+              physics: _pagerPhysics(
+                state,
+                locked: _isExpanded || isExpandedTransition,
+              ),
+              onPageChanged: _handlePageChanged,
+              itemBuilder: (context, page) {
+                final track = state.items[_indexOnPage(page, state)];
+                final isCurrent = page == _page;
                 final isTrackChat = chatState.videoId == track.videoId;
                 return _VerticalLiveStationPage(
                   track: track,
@@ -819,9 +1032,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   chatOverlayMaxHeight: chatOverlayMaxHeight,
                   renderLiveVideoSurface:
                       isCurrent &&
-                      isVideoReadyForCurrent &&
-                      !isExpandedTransition &&
-                      isRouteVisible,
+                      surfaceVideoId == track.videoId &&
+                      !isExpandedTransition,
                   showBuffering:
                       isCurrent && !isExpandedTransition && isLoading,
                   likeFeedbackLiked: isCurrent && !isExpandedTransition
@@ -874,11 +1086,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      VideoSurfaceView(
-                        key: const Key('station_expanded_video_surface'),
-                        active: isVideoReadyForCurrent && isRouteVisible,
+                      _buildExpandedFrames(
+                        state,
+                        surfaceVideoId: surfaceVideoId,
                         fit: t > 0.5 ? BoxFit.contain : BoxFit.cover,
-                        fallback: _StationArtwork(url: current.artworkUrl),
                       ),
                       Positioned.fill(
                         child: _StageTapTarget(
@@ -890,8 +1101,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
                           onDoubleTap: _handleDoubleTapLike,
                           onVerticalDragStart:
                               _handleExpandedVideoVerticalDragStart,
-                          onVerticalDragUpdate:
-                              _handleExpandedVideoVerticalDragUpdate,
+                          onVerticalDragUpdate: (details) =>
+                              _handleExpandedVideoVerticalDragUpdate(
+                                details,
+                                morphRect.height,
+                              ),
                           onVerticalDragEnd:
                               _handleExpandedVideoVerticalDragEnd,
                           onVerticalDragCancel:
@@ -947,6 +1161,46 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
+  /// The current station in the 16:9 frame and, while it slides, its neighbor.
+  Widget _buildExpandedFrames(
+    StationState state, {
+    required String? surfaceVideoId,
+    required BoxFit fit,
+  }) {
+    Widget frame(YtmTrack track, double offset) => Positioned.fill(
+      // Keeps the surface alive when the station becomes the neighbor.
+      key: ValueKey('station_expanded_frame_${track.videoId}'),
+      child: FractionalTranslation(
+        translation: Offset(0, offset),
+        child: VideoSurfaceView(
+          key: const Key('station_expanded_video_surface'),
+          active: surfaceVideoId == track.videoId,
+          fit: fit,
+          fallback: _StationArtwork(url: track.artworkUrl),
+        ),
+      ),
+    );
+
+    return ClipRect(
+      child: AnimatedBuilder(
+        animation: _frameShift,
+        builder: (context, _) {
+          final shift = _frameShift.value;
+          final count = state.items.length;
+          final side = shift < 0 ? 1 : -1;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (shift != 0.0 && count > 1)
+                frame(state.items[(state.index + side) % count], shift + side),
+              frame(state.items[state.index], shift),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   /// Live chat stacked over the description. Both exist only while one slides
   /// over the other; the one being left is inert and silent.
   Widget _buildLowerPanels(
@@ -975,6 +1229,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
               isLiked: isLiked,
               onToggleLike: _toggleCurrentLike,
               onOpenLiveChat: _enterExpandedChat,
+              onOpenVertical: _exitExpandedToVertical,
               onOpenInYouTube: () => _openInYouTube(current),
             ),
           ),
@@ -984,7 +1239,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
             child: activeWhen(
               _StationPortraitLayout.expandedChat,
               StationCommentsSheet(
-                onClose: _enterExpandedDescription,
+                onOpenDescription: _enterExpandedDescription,
+                onOpenVertical: _exitExpandedToVertical,
                 onHeaderDragStart: _handleChatHeaderDragStart,
                 onHeaderDragUpdate: (details) =>
                     _handleChatHeaderDragUpdate(details, sheetHeight),
@@ -1041,6 +1297,23 @@ class _StationScreenState extends ConsumerState<StationScreen>
           ),
         ];
       },
+    );
+  }
+}
+
+/// Swallows vertical drags that start where the OS listens for its home gesture,
+/// so that going home never pages to another station. Taps and horizontal
+/// swipes pass through.
+class _SystemGestureGuard extends StatelessWidget {
+  const _SystemGestureGuard();
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      key: const Key('station_system_gesture_guard'),
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      onVerticalDragStart: (_) {},
     );
   }
 }
@@ -1225,7 +1498,8 @@ class _TapFeedback extends StatelessWidget {
 /// Full-bleed vertical live stream page mirroring YouTube's
 /// `immersive_live_player`: no in-screen play/pause buttons, top-faded inline
 /// live chat overlay above the channel and title, a trailing action rail,
-/// single-tap to enter 16:9 + live chat, and double-tap to toggle like.
+/// single-tap to enter 16:9 + description (or live chat when tapping the chat),
+/// and double-tap to toggle like.
 class _VerticalLiveStationPage extends StatelessWidget {
   const _VerticalLiveStationPage({
     required this.track,
@@ -1349,7 +1623,7 @@ class _VerticalLiveStationPage extends StatelessWidget {
             ),
           ),
         ),
-        // Single-tap transitions to 16:9 + live chat; double-tap toggles like.
+        // Single-tap transitions to 16:9 + description; double-tap toggles like.
         if (overlayOpacity > 0.05)
           Positioned.fill(
             child: _StageTapTarget(

@@ -439,6 +439,29 @@ void main() {
       expect(station().loadedVideoId, 'station_1');
     });
 
+    test('ロック画面の次へ・前へは両端で循環し、操作の向きを残す（#288）', () async {
+      final controller = container.read(stationControllerProvider.notifier);
+      await controller.openAndPlay(_station1);
+      await _flush();
+      final count = station().items.length;
+
+      backend.simulateSkipPreviousRequest();
+      await _flush();
+      expect(station().index, count - 1);
+      expect(station().switchStep, -1);
+      expect(station().loadedVideoId, station().items.last.videoId);
+
+      backend.simulateSkipNextRequest();
+      await _flush();
+      expect(station().index, 0);
+      expect(station().switchStep, 1);
+      expect(station().loadedVideoId, 'station_1');
+
+      // 向きの無い切り替えでは 0 に戻る。
+      controller.onPageChanged(1);
+      expect(station().switchStep, 0);
+    });
+
     test('ステーション所有中のロック画面の再生は、ステーションを再開する', () async {
       final controller = container.read(stationControllerProvider.notifier);
       await controller.openAndPlay(_station1);
