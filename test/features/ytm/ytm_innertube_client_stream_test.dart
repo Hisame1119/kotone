@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
@@ -1587,87 +1588,116 @@ void main() {
     expect(seenClients, ['VISIONOS', 'IOS']);
   });
 
-  test('deadline truncates the attempt and starts no later route', () async {
-    final seenClients = <String>[];
-    CancelToken? visionOsToken;
-    final adapter = _PlayerTestAdapter((options, body) async {
-      if (options.path.contains('browse')) {
-        return {
-          'responseContext': {'visitorData': 'vd_deadline'},
-        };
-      }
-      final clientName = _clientNameOf(body);
-      seenClients.add(clientName);
-      if (clientName == 'VISIONOS') {
-        visionOsToken = options.cancelToken;
-        // 1 試行上限（10 秒）ではなく総上限の残りで切り詰められる
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        return _playableAudioResponse('too_late');
-      }
-      return _playableAudioResponse('later_should_not_run');
+  // The deadline is measured with a real Stopwatch, which fake time does not
+  // move, while its timer runs on fake time. With a deadline of minutes, real
+  // delays cannot use it up before the stalled request starts, and elapsing
+  // fake time then fires the timer without waiting.
+  const longDeadline = Duration(minutes: 10);
+
+  test('deadline truncates the attempt and starts no later route', () {
+    fakeAsync((async) {
+      final seenClients = <String>[];
+      CancelToken? visionOsToken;
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_deadline'},
+          };
+        }
+        final clientName = _clientNameOf(body);
+        seenClients.add(clientName);
+        if (clientName == 'VISIONOS') {
+          visionOsToken = options.cancelToken;
+          // 1 試行上限ではなく総上限の残りで切り詰められる
+          return Completer<Map<String, dynamic>>().future;
+        }
+        return _playableAudioResponse('later_should_not_run');
+      });
+
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        anonymousTimeout: longDeadline,
+        attemptTimeout: longDeadline * 2,
+      );
+      var completed = false;
+      YtmStreamInfo? info;
+      unawaited(
+        client.resolveAudioStream('vid_deadline').then((value) {
+          completed = true;
+          info = value;
+        }),
+      );
+      async.elapse(Duration.zero);
+      expect(seenClients, ['VISIONOS']);
+      expect(completed, isFalse);
+
+      async.elapse(longDeadline);
+      expect(completed, isTrue);
+      expect(info, isNull);
+      expect(seenClients, ['VISIONOS']);
+      expect(visionOsToken?.isCancelled, isTrue);
     });
-
-    final client = YtmInnerTubeClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      isWeb: false,
-      anonymousTimeout: const Duration(milliseconds: 60),
-      attemptTimeout: const Duration(seconds: 10),
-    );
-    final stopwatch = Stopwatch()..start();
-    final info = await client.resolveAudioStream('vid_deadline');
-    stopwatch.stop();
-
-    expect(info, isNull);
-    expect(seenClients, ['VISIONOS']);
-    expect(visionOsToken?.isCancelled, isTrue);
-    expect(stopwatch.elapsed, lessThan(const Duration(milliseconds: 250)));
   });
 
-  test('deadline during alternative search keeps the held IOS error', () async {
-    final adapter = _PlayerTestAdapter((options, body) async {
-      if (options.path.contains('browse')) {
-        return {
-          'responseContext': {'visitorData': 'vd_deadline_alt'},
-        };
-      }
-      if (options.path.contains('search')) {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        return _searchResponse(const []);
-      }
-      if (_clientNameOf(body) == 'IOS') {
-        return DioException(
-          requestOptions: options,
-          type: DioExceptionType.badResponse,
-          message: 'ios_http_error',
-        );
-      }
-      return _statusResponse('UNPLAYABLE');
-    });
+  test('deadline during alternative search keeps the held IOS error', () {
+    fakeAsync((async) {
+      var searchCalls = 0;
+      final adapter = _PlayerTestAdapter((options, body) async {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_deadline_alt'},
+          };
+        }
+        if (options.path.contains('search')) {
+          searchCalls++;
+          return Completer<Map<String, dynamic>>().future;
+        }
+        if (_clientNameOf(body) == 'IOS') {
+          return DioException(
+            requestOptions: options,
+            type: DioExceptionType.badResponse,
+            message: 'ios_http_error',
+          );
+        }
+        return _statusResponse('UNPLAYABLE');
+      });
 
-    final client = YtmInnerTubeClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      isWeb: false,
-      anonymousTimeout: const Duration(milliseconds: 80),
-      attemptTimeout: const Duration(seconds: 10),
-    );
-    await expectLater(
-      client.resolveAudioStream(
-        'atv_fortune',
-        track: const YtmTrack(
-          videoId: 'atv_fortune',
-          title: 'fortune',
-          artist: 'はしメロ',
-          durationSeconds: 160,
-        ),
-      ),
-      throwsA(
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+        anonymousTimeout: longDeadline,
+        attemptTimeout: longDeadline * 2,
+      );
+      Object? error;
+      unawaited(
+        client
+            .resolveAudioStream(
+              'atv_fortune',
+              track: const YtmTrack(
+                videoId: 'atv_fortune',
+                title: 'fortune',
+                artist: 'はしメロ',
+                durationSeconds: 160,
+              ),
+            )
+            .then<void>((_) {}, onError: (Object e) => error = e),
+      );
+      async.elapse(Duration.zero);
+      expect(searchCalls, 1);
+      expect(error, isNull);
+
+      async.elapse(longDeadline);
+      expect(searchCalls, 1);
+      expect(
+        error,
         isA<DioException>().having(
           (e) => e.message,
           'message',
           'ios_http_error',
         ),
-      ),
-    );
+      );
+    });
   });
 
   test('outer cancel during a route starts no later route', () async {

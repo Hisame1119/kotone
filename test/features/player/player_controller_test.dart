@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2891,25 +2892,31 @@ void main() {
       );
     });
 
-    test('確定尺なしのオフライン停止はすぐには進まない', () async {
-      await saveDownloaded(fakeApi.trackA.copyWith(clearDurationSeconds: true));
-      final controller = container.read(playerControllerProvider.notifier);
-      controller.endWatchInterval = const Duration(milliseconds: 20);
-      await controller.playQueue([pollutedA(), fakeApi.trackB]);
-      await _flushMicrotasks();
-      mockBackend.simulatePosition(60000);
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      await _flushMicrotasks();
-      expect(
-        container.read(playerControllerProvider).currentTrack?.videoId,
-        'track_a',
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _flushMicrotasks();
-      expect(
-        container.read(playerControllerProvider).currentTrack?.videoId,
-        'track_b',
-      );
+    test('確定尺なしのオフライン停止はすぐには進まない', () {
+      // The end watch is a periodic timer. A fake clock fixes the number of
+      // ticks, so a slow machine cannot fit extra ones before the first check.
+      fakeAsync((async) {
+        String? currentId() =>
+            container.read(playerControllerProvider).currentTrack?.videoId;
+
+        unawaited(
+          saveDownloaded(fakeApi.trackA.copyWith(clearDurationSeconds: true)),
+        );
+        async.flushMicrotasks();
+        final controller = container.read(playerControllerProvider.notifier);
+        unawaited(controller.playQueue([pollutedA(), fakeApi.trackB]));
+        async.flushMicrotasks();
+        expect(currentId(), 'track_a');
+        expect(container.read(playerControllerProvider).isPlaying, isTrue);
+        mockBackend.simulatePosition(60000);
+
+        // Tick 1 records the position and ticks 2-5 count the stall, so the
+        // four-tick threshold is reached on the fifth tick.
+        async.elapse(controller.endWatchInterval * 4);
+        expect(currentId(), 'track_a');
+        async.elapse(controller.endWatchInterval);
+        expect(currentId(), 'track_b');
+      });
     });
 
     test('利用者シーク後は猶予 1 秒の後に停止 1 秒相当で進む', () async {
