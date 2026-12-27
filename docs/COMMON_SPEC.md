@@ -200,6 +200,10 @@
 - 待機キューの永続化形式は `{track, priority, sequence, retryAt?, retryCount?}`。旧形式の `manual` は、単曲の印があれば単曲手動、無ければまとまり手動として復元する。形式を足す時は旧形式の読み込みを壊さない。
 - コレクション画像の取得（並行 4、`_imageFetchParallelism`）は、手動（単曲・まとまり）が待機・実行中の間は新規開始を止め、手動キューが空になったら再開する（`_resumeDeferredCollectionImages`）。単曲自身のジャケット取得は止めない。
 - 旧記録の尺の補完（`_backfillRecordDurations`）は、オンラインの時だけ、1 回 20 曲・並行 2、最近再生・ピンを優先する（`durationBackfillPriorityProvider`）。
+- スマートの容量目安と使用量は `DownloadsState` の共通計算だけを使う（設定とライブラリのカードで別々に計算しない）。
+  - 目安（`estimateOfflineMixBytes`）は Offline Mix の上限曲数分だけで、ライブラリのまとまりは含まない。1 曲の目安は、音質別の初期値（高音質 7.5 MiB・標準 3.8 MiB）を 10 曲分の重みとして、保存済みの全曲（`audioSizeBytes > 0`）の `totalSizeBytes` と混ぜた平均。
+  - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
+  - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
 - ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
 
 ---

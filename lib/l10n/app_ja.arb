@@ -552,17 +552,17 @@
   "librarySmartDownloadsEnable": "オンにする",
   "librarySmartDownloadsBadgeHint": "スマートダウンロードにはこのアイコンが付きます",
   "smartOfflineMixTitle": "オフラインミックス",
-  "librarySmartDownloadsCardSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {sizeMb} MB・音声のみ）＋ライブラリのプレイリスト・アルバム全曲}}",
+  "librarySmartDownloadsCardSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {size}・音声のみ）＋ライブラリのプレイリスト・アルバム全曲}}",
   "@librarySmartDownloadsCardSummary": {
     "placeholders": {
       "count": {
         "type": "int"
       },
-      "sizeMb": {
-        "type": "int"
+      "size": {
+        "type": "String"
       }
     },
-    "description": "スマートダウンロード説明。{count}は上限曲数、{sizeMb}は推定MB"
+    "description": "スマートダウンロード説明。{count}は上限曲数、{size}は単位付きの推定容量（例: 750.0 MB）"
   },
   "librarySmartDownloadsCardDescription": "ライブラリのプレイリスト・アルバムは全曲、オフラインミックスは上限曲数まで自動でオフライン保存します。容量が大きくなる場合があります。",
   "downloadsDeleteSmartCollectionMessage": "「{title}」のスマートダウンロードを削除します（他のまとまりや1曲ずつ保存した曲は残します）。次回の自動更新でも再びダウンロードしません。",
@@ -792,20 +792,32 @@
     },
     "description": "ダウンロード削除失敗通知。{error}は技術的詳細"
   },
-  "settingsSmartDownloadsSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {sizeMb} MB）・ライブラリ分は別途・最終更新: {lastRefreshed}}}",
+  "smartDownloadsUsage": "{count, plural, other{スマートダウンロードの使用量: {size}（{count} 曲）}}",
+  "@smartDownloadsUsage": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    },
+    "description": "スマートダウンロードで保存済みの曲が使っている容量（設定とライブラリのカード）。{size}は単位付きの容量、{count}は保存済みの曲数"
+  },
+  "settingsSmartDownloadsSummary": "{count, plural, other{オフラインミックス最大 {count} 曲（約 {size}）・ライブラリ分は別途・最終更新: {lastRefreshed}}}",
   "@settingsSmartDownloadsSummary": {
     "placeholders": {
       "count": {
         "type": "int"
       },
-      "sizeMb": {
-        "type": "int"
+      "size": {
+        "type": "String"
       },
       "lastRefreshed": {
         "type": "String"
       }
     },
-    "description": "スマートダウンロード要約。{count}は上限曲数、{sizeMb}は推定MB、{lastRefreshed}は最終更新表示"
+    "description": "スマートダウンロード要約。{count}は上限曲数、{size}は単位付きの推定容量（例: 750.0 MB）、{lastRefreshed}は最終更新表示"
   },
   "settingsSmartLastRefreshedNever": "未更新",
   "settingsSmartLastRefreshedJustNow": "たった今",

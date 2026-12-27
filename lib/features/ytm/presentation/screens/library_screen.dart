@@ -25,6 +25,7 @@ import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../settings/presentation/providers/audio_quality_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
@@ -888,7 +889,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     BuildContext context,
     DownloadsState downloadsState,
   ) {
-    final approxMb = (_smartDraftMaxTracks * 3.0).round();
+    final localeName = context.l10n.localeName;
+    final estimate = formatStorageBytes(
+      localeName,
+      downloadsState.estimateOfflineMixBytes(
+        maxTracks: _smartDraftMaxTracks,
+        highQuality: ref.watch(audioQualityProvider) == AudioQuality.high,
+      ),
+    );
+    final smartUsage = downloadsState.smartUsage;
     final surface = context.kotoneTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -914,10 +923,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             Text(
               context.l10n.librarySmartDownloadsCardSummary(
                 _smartDraftMaxTracks,
-                approxMb,
+                estimate,
               ),
               style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
             ),
+            if (smartUsage.count > 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                context.l10n.smartDownloadsUsage(
+                  smartUsage.count,
+                  formatStorageBytes(localeName, smartUsage.bytes),
+                ),
+                key: const Key('smart_downloads_card_usage_row'),
+                style: TextStyle(fontSize: 13, color: surface.fg(0.70)),
+              ),
+            ],
             Slider(
               value: _smartDraftMaxTracks.toDouble(),
               min: 20,
@@ -953,39 +973,44 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton(
-                  key: const Key('smart_downloads_cancel_btn'),
-                  onPressed: () => unawaited(
-                    ref
-                        .read(downloadControllerProvider.notifier)
-                        .dismissSmartDownloadBanner(),
+            // 長い訳・大きい文字では折り返す
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    key: const Key('smart_downloads_cancel_btn'),
+                    onPressed: () => unawaited(
+                      ref
+                          .read(downloadControllerProvider.notifier)
+                          .dismissSmartDownloadBanner(),
+                    ),
+                    child: Text(context.l10n.commonCancel),
                   ),
-                  child: Text(context.l10n.commonCancel),
-                ),
-                const SizedBox(width: 10),
-                FilledButton(
-                  key: const Key('smart_downloads_enable_btn'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: surface.foreground,
-                    foregroundColor: surface.scaffoldBg,
+                  FilledButton(
+                    key: const Key('smart_downloads_enable_btn'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: surface.foreground,
+                      foregroundColor: surface.scaffoldBg,
+                    ),
+                    onPressed: () => unawaited(
+                      ref
+                          .read(downloadControllerProvider.notifier)
+                          .setSmartDownloadsEnabled(
+                            true,
+                            maxTracks: _smartDraftMaxTracks,
+                          ),
+                    ),
+                    child: Text(
+                      context.l10n.librarySmartDownloadsEnable,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                  onPressed: () => unawaited(
-                    ref
-                        .read(downloadControllerProvider.notifier)
-                        .setSmartDownloadsEnabled(
-                          true,
-                          maxTracks: _smartDraftMaxTracks,
-                        ),
-                  ),
-                  child: Text(
-                    context.l10n.librarySmartDownloadsEnable,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
