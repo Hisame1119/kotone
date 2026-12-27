@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
+import 'package:ytm_lyrics_ios/core/platform/web_runtime.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -416,6 +417,32 @@ void main() {
     container.dispose();
     await audioBackend.dispose();
     await videoBackend.dispose();
+  });
+
+  test('web edition stays in song mode through setMediaMode and surface visibility', () async {
+    debugIsWebOverride = true;
+    addTearDown(() => debugIsWebOverride = null);
+    final ctrl = container.read(playerControllerProvider.notifier);
+    await ctrl.playTrack(songTrack, queue: const [songTrack, songTwo]);
+    await _pumpMicrotasks();
+
+    var state = container.read(playerControllerProvider);
+    expect(state.currentPairing?.kind, YtmTrackMediaKind.paired);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+
+    await ctrl.setMediaMode(PlayerMediaMode.video);
+    await _pumpMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.isUsingVideoBackend, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('player_prefer_video'), isNull);
+
+    await ctrl.setVideoSurfaceVisible(true);
+    await _pumpMicrotasks();
+    state = container.read(playerControllerProvider);
+    expect(state.activeMediaMode, PlayerMediaMode.song);
+    expect(state.isUsingVideoBackend, isFalse);
   });
 
   test('paired song <-> video switches position with offset, updates lyrics offset, keeps single active backend, and propagates video events (A6, A7)', () async {

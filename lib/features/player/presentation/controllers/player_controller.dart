@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/network/online_status.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../cast/data/cast_audio_backend.dart';
 import '../../../cast/domain/cast_models.dart';
@@ -2282,6 +2283,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       activeMediaMode: resolveActiveMediaMode(
         null,
         state.userPreferredVideoMode,
+        videoSupported: !isWebRuntime,
         fallbackTrack: startTrack,
       ),
     );
@@ -5171,6 +5173,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextMode = resolveActiveMediaMode(
       pairing,
       state.userPreferredVideoMode,
+      videoSupported: !isWebRuntime,
     );
     state = state.copyWith(
       currentPairing: pairing,
@@ -5216,12 +5219,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// Switches the user's preferred media mode between song/thumbnail and video.
   Future<void> setMediaMode(PlayerMediaMode mode) async {
     if (!ref.mounted) return;
+    // The web edition has no video backend; never enter or persist video mode.
+    if (isWebRuntime && mode == PlayerMediaMode.video) return;
     final preferredVideo = mode == PlayerMediaMode.video;
     _rememberVideoPreference(preferredVideo);
     final pairing = state.currentPairing;
     final nextMode = resolveActiveMediaMode(
       pairing,
       preferredVideo,
+      videoSupported: !isWebRuntime,
       fallbackTrack: state.currentTrack,
     );
 
@@ -5310,6 +5316,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final logicalMode = resolveActiveMediaMode(
       pairing,
       state.userPreferredVideoMode,
+      videoSupported: !isWebRuntime,
       fallbackTrack: state.currentTrack,
     );
     if (pairing != null &&

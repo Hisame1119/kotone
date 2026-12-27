@@ -3570,7 +3570,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     YtmTrack track, {
     required bool isWide,
   }) {
-    final showMediaToggle = !isWide && playerState.canSwitchToVideo;
+    // The web edition has no video backend, so the toggle would only fail.
+    final showMediaToggle =
+        !isWide && !isWebRuntime && playerState.canSwitchToVideo;
     final closeButton = SizedBox(
       width: kMinTapTarget,
       height: kMinTapTarget,

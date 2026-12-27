@@ -138,8 +138,12 @@ class YtmTrackPairing {
 PlayerMediaMode resolveActiveMediaMode(
   YtmTrackPairing? pairing,
   bool? userPreferredVideoMode, {
+  required bool videoSupported,
   YtmTrack? fallbackTrack,
 }) {
+  // Environments without a video backend (the web edition) always stay in
+  // song mode, including video-only tracks and a saved video preference.
+  if (!videoSupported) return PlayerMediaMode.song;
   if (pairing != null) {
     return switch (pairing.kind) {
       YtmTrackMediaKind.songOnly => PlayerMediaMode.song,

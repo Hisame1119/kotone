@@ -193,6 +193,106 @@ void main() {
     },
   );
 
+  test(
+    'web resolveAudioStream tries IOS_PRODUCER second and IOS third',
+    () async {
+      for (final visionOsFailsWithError in [false, true]) {
+        final seenClients = <String>[];
+        final adapter = _PlayerTestAdapter((options, body) {
+          if (options.path.contains('browse')) {
+            return {
+              'responseContext': {'visitorData': 'vd_web_order'},
+            };
+          }
+          final clientName = _clientNameOf(body);
+          seenClients.add(clientName);
+          if (clientName == 'VISIONOS') {
+            return visionOsFailsWithError
+                ? DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.badResponse,
+                  )
+                : _statusResponse('UNPLAYABLE');
+          }
+          if (clientName == 'IOS_PRODUCER') {
+            return _statusResponse('LOGIN_REQUIRED');
+          }
+          return _playableAudioResponse('ios_third');
+        });
+        final client = YtmInnerTubeClient(
+          dio: Dio()..httpClientAdapter = adapter,
+          isWeb: true,
+        );
+        final info = await client.resolveAudioStream('vid_web_order');
+        expect(seenClients, ['VISIONOS', 'IOS_PRODUCER', 'IOS']);
+        expect(info?.url, contains('tag=ios_third'));
+      }
+
+      // Producer success stops before IOS.
+      final seenClients = <String>[];
+      final adapter = _PlayerTestAdapter((options, body) {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd_web_producer'},
+          };
+        }
+        final clientName = _clientNameOf(body);
+        seenClients.add(clientName);
+        if (clientName == 'VISIONOS') {
+          return _statusResponse('LOGIN_REQUIRED');
+        }
+        return _playableAudioResponse('producer_second');
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: true,
+      );
+      final info = await client.resolveAudioStream('vid_web_producer');
+      expect(seenClients, ['VISIONOS', 'IOS_PRODUCER']);
+      expect(info?.url, contains('tag=producer_second'));
+    },
+  );
+
+  test('web live resolution keeps the native route order', () async {
+    final seenClients = <String>[];
+    final adapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_web_live'},
+        };
+      }
+      final clientName = _clientNameOf(body);
+      seenClients.add(clientName);
+      if (clientName == 'VISIONOS') {
+        return _statusResponse('UNPLAYABLE');
+      }
+      return {
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'lengthSeconds': '0', 'isLive': true},
+        'streamingData': {
+          'hlsManifestUrl':
+              'https://manifest.googlevideo.com/live.m3u8?tag=live',
+          'adaptiveFormats': [
+            {
+              'itag': 140,
+              'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+              'bitrate': 129000,
+              'url': 'https://rr1---sn-test.googlevideo.com/videoplayback?tag=live',
+            },
+          ],
+        },
+      };
+    });
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: true,
+    );
+    final info = await client.resolveLiveAudioStream('vid_web_live');
+    expect(seenClients, ['VISIONOS', 'IOS']);
+    expect(info, isNotNull);
+    expect(info!.isLive, isTrue);
+  });
+
   test('resolveAudioStream falls back to IOS after non-cancel VISIONOS DioException', () async {
     final seenClients = <String>[];
     final adapter = _PlayerTestAdapter((options, body) {
@@ -1311,6 +1411,61 @@ void main() {
       'atv_fortune:VISIONOS',
       'atv_fortune:IOS',
       'atv_fortune:IOS_PRODUCER',
+      'search',
+      'mv_fortune:VISIONOS',
+    ]);
+  });
+
+  test('web producer UNPLAYABLE alone triggers alternative search', () async {
+    final events = <String>[];
+    final adapter = _PlayerTestAdapter((options, body) {
+      if (options.path.contains('browse')) {
+        return {
+          'responseContext': {'visitorData': 'vd_web_alt'},
+        };
+      }
+      if (options.path.contains('search')) {
+        events.add('search');
+        return _searchResponse([
+          _searchItem(
+            videoId: 'mv_fortune',
+            title: 'fortune / はしメロ：Music Video',
+            artist: 'はしメロ',
+            duration: '2:40',
+          ),
+        ]);
+      }
+      final clientName = _clientNameOf(body);
+      events.add('${body['videoId']}:$clientName');
+      if (body['videoId'] == 'mv_fortune') {
+        return _playableAudioResponse('mv_web_alt');
+      }
+      if (clientName == 'IOS_PRODUCER') {
+        return _statusResponse('UNPLAYABLE');
+      }
+      return DioException(
+        requestOptions: options,
+        type: DioExceptionType.badResponse,
+      );
+    });
+    final client = YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: true,
+    );
+    final info = await client.resolveAudioStream(
+      'atv_fortune',
+      track: const YtmTrack(
+        videoId: 'atv_fortune',
+        title: 'fortune',
+        artist: 'はしメロ',
+        durationSeconds: 160,
+      ),
+    );
+    expect(info?.url, contains('tag=mv_web_alt'));
+    expect(events, [
+      'atv_fortune:VISIONOS',
+      'atv_fortune:IOS_PRODUCER',
+      'atv_fortune:IOS',
       'search',
       'mv_fortune:VISIONOS',
     ]);

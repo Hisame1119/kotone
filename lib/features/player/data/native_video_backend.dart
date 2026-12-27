@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../../core/app_message.dart';
 import '../../../core/diagnostics/device_log.dart';
+import '../domain/buffered_position.dart';
 import '../domain/player_models.dart';
 import 'video_backend.dart';
 import 'video_position_clock.dart';
@@ -21,60 +22,25 @@ const int kReducedVideoMaxHeight = 360;
 /// Maximum gap (ms) between adjacent video buffered ranges that are treated as
 /// one contiguous buffered span, and boundary tolerance when matching
 /// [positionMs] against a merged range.
-const int kVideoBufferedRangeToleranceMs = 500;
+const int kVideoBufferedRangeToleranceMs = kBufferedRangeToleranceMs;
 
 /// Resolves the buffered playback position (ms) from [buffered] ranges.
-///
-/// Merges overlapping or near-contiguous ranges (gap <=
-/// [kVideoBufferedRangeToleranceMs]) and returns the end of the merged span
-/// covering [positionMs] (with [kVideoBufferedRangeToleranceMs] boundary
-/// tolerance), clamped to [durationMs] when known. Returns 0 when [isLive] is
-/// true, [buffered] has no valid ranges, or [positionMs] falls outside every
-/// buffered span (e.g., right after seeking to an unbuffered region).
+/// See [resolveBufferedPositionMs] for the shared semantics.
 int resolveVideoBufferedPositionMs(
   List<DurationRange> buffered, {
   required int positionMs,
   int durationMs = 0,
   bool isLive = false,
 }) {
-  if (isLive || buffered.isEmpty) return 0;
-  final ranges = <({int start, int end})>[];
-  for (final range in buffered) {
-    final start = math.max(0, range.start.inMilliseconds);
-    final end = range.end.inMilliseconds;
-    if (end > start) {
-      ranges.add((start: start, end: end));
-    }
-  }
-  if (ranges.isEmpty) return 0;
-  ranges.sort((a, b) => a.start.compareTo(b.start));
-
-  final merged = <({int start, int end})>[];
-  for (final range in ranges) {
-    if (merged.isEmpty) {
-      merged.add(range);
-      continue;
-    }
-    final last = merged.last;
-    if (range.start <= last.end + kVideoBufferedRangeToleranceMs) {
-      if (range.end > last.end) {
-        merged[merged.length - 1] = (start: last.start, end: range.end);
-      }
-    } else {
-      merged.add(range);
-    }
-  }
-
-  final safePos = positionMs < 0 ? 0 : positionMs;
-  for (final span in merged) {
-    if (safePos >= span.start - kVideoBufferedRangeToleranceMs &&
-        safePos <= span.end + kVideoBufferedRangeToleranceMs) {
-      final endMs = span.end;
-      if (durationMs > 0 && endMs > durationMs) return durationMs;
-      return endMs;
-    }
-  }
-  return 0;
+  return resolveBufferedPositionMs(
+    [
+      for (final range in buffered)
+        (startMs: range.start.inMilliseconds, endMs: range.end.inMilliseconds),
+    ],
+    positionMs: positionMs,
+    durationMs: durationMs,
+    isLive: isLive,
+  );
 }
 
 /// Resolves the effective maximum vertical resolution for [platform] given the
