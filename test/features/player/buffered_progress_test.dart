@@ -1044,12 +1044,13 @@ void main() {
       expect(container.read(playerControllerProvider).isPlaying, isTrue);
     });
 
-    test('eager playing during acquisition load reconciles after '
-        'suppression lifts (#263)', () async {
+    test('eager playing during acquisition load clears the spinner '
+        'before the load settles (#263)', () async {
       // The backend reaches playing during setAudioSource while
       // controller events are suppressed, and the play() after the
-      // load is a no-op that emits nothing. The controller must
-      // still leave loading instead of staying stuck.
+      // load is a no-op that emits nothing. The spinner must clear
+      // at the first audio, not at the load settle, and position
+      // updates must follow the audible start.
       final ctrl = container.read(playerControllerProvider.notifier);
       final gate = Completer<void>();
       audioBackend
@@ -1059,7 +1060,12 @@ void main() {
       await _pumpMicrotasks(16);
       expect(audioBackend.lastEagerPlay, isTrue);
       expect(audioBackend.status, PlayerPlaybackStatus.playing);
-      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      final duringLoad = container.read(playerControllerProvider);
+      expect(duringLoad.status, PlayerPlaybackStatus.playing);
+      expect(duringLoad.isLoadingStream, isFalse);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
 
       gate.complete();
       await playing;
@@ -1070,8 +1076,8 @@ void main() {
       expect(state.isPlaying, isTrue);
     });
 
-    test('eager playing during direct load reconciles after '
-        'suppression lifts (#263)', () async {
+    test('eager playing during direct load clears the spinner '
+        'before the load settles (#263)', () async {
       final ctrl = container.read(playerControllerProvider.notifier);
       final gate = Completer<void>();
       audioBackend
@@ -1085,7 +1091,12 @@ void main() {
       await _pumpMicrotasks(16);
       expect(audioBackend.lastEagerPlay, isTrue);
       expect(audioBackend.status, PlayerPlaybackStatus.playing);
-      expect(container.read(playerControllerProvider).isLoadingStream, isTrue);
+      final duringLoad = container.read(playerControllerProvider);
+      expect(duringLoad.status, PlayerPlaybackStatus.playing);
+      expect(duringLoad.isLoadingStream, isFalse);
+      audioBackend.simulatePosition(30000);
+      await _pumpMicrotasks();
+      expect(container.read(playerPositionNotifierProvider).value, 30000);
 
       gate.complete();
       await playing;

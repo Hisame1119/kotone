@@ -1885,8 +1885,11 @@ void main() {
       expect(browseCalls, 1);
     });
 
-    test('hlsManifestTimeout is 3s and slow HLS manifest falls back to direct stream', () async {
-      expect(YtmInnerTubeClient.hlsManifestTimeout, const Duration(seconds: 3));
+    test('hlsManifestTimeout is 1.2s and slow HLS manifest falls back to direct stream', () async {
+      expect(
+        YtmInnerTubeClient.hlsManifestTimeout,
+        const Duration(milliseconds: 1200),
+      );
       final adapter = _PlayerTestAdapter((options, body) async {
         if (options.path.contains('browse')) {
           return {

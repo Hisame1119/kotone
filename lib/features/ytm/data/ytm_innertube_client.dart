@@ -295,8 +295,11 @@ class YtmInnerTubeClient
   static const Duration anonymousAttemptTimeout = Duration(seconds: 10);
 
   /// Upper bound for the optional iOS native HLS manifest fetch once a direct
-  /// progressive stream is already available.
-  static const Duration hlsManifestTimeout = Duration(seconds: 3);
+  /// progressive stream is already available. Kept short (#263 follow-up):
+  /// this fetch sits sequentially between stream resolution and the first
+  /// audio, so a slow manifest must fall back to the direct stream quickly
+  /// instead of holding the spinner for up to 3 seconds.
+  static const Duration hlsManifestTimeout = Duration(milliseconds: 1200);
 
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =

@@ -596,6 +596,20 @@ void main() {
       );
       expect(issued(ProcessingState.ready, ProcessingState.buffering), isTrue);
       expect(issued(ProcessingState.buffering, ProcessingState.ready), isTrue);
+      // Buffering -> loading only happens when a new platform load
+      // resets the player, so skipping away from a stalled track
+      // proves dispatch (#263 follow-up).
+      expect(
+        issued(ProcessingState.buffering, ProcessingState.loading),
+        isTrue,
+      );
+      // Loading -> buffering can still be the previous source
+      // reaching ready with an empty buffer; it does not prove the
+      // new load was dispatched.
+      expect(
+        issued(ProcessingState.loading, ProcessingState.buffering),
+        isFalse,
+      );
       expect(
         issued(ProcessingState.loading, ProcessingState.completed),
         isTrue,

@@ -150,6 +150,11 @@ class _StartupTiming {
   int setSourceMs = 0;
   bool isHls = false;
   bool logged = false;
+
+  /// When eager audio first reached playing during the load (#263
+  /// follow-up), so the logged first-audio time is the audible start,
+  /// not the later load settle.
+  Duration? firstAudioAt;
 }
 
 /// A song source found while the video keeps playing. [stream] is null for a
@@ -601,10 +606,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// Playback generation of the offline/override load currently inside
   /// `setAudioSource`, or -1 (#263). Buffered updates and a completion
   /// reported for exactly this generation are accepted during the load
-  /// even though backend events are otherwise suppressed; state and
-  /// position stay suppressed until the load settles, so the UI keeps
-  /// showing the loading state (and lyrics/history only start then)
-  /// even though eager audio may already be audible.
+  /// even though backend events are otherwise suppressed. Once eager
+  /// audio reaches playing, the UI leaves the loading state and
+  /// position updates are accepted too (#263 follow-up); history and
+  /// the remaining side effects still start when the load settles.
   int _directLoadGeneration = -1;
   bool _completedDuringDirectLoad = false;
 
@@ -624,8 +629,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// is dropped by suppression and the `play()` after the load is a
   /// no-op in the engine when already playing, so nothing would ever
   /// reconcile loading -> playing (history and prefetch included).
-  /// The recorded state is replayed once suppression lifts.
+  /// The recorded state is replayed once suppression lifts. The UI
+  /// itself no longer waits for that replay (#263 follow-up): the
+  /// spinner clears and position updates are accepted as soon as the
+  /// eager audio is audible, while history and other side effects
+  /// still run once from the replay.
   (int, AudioBackendState)? _suppressedPlayingState;
+
+  /// Generation whose eager playing state has been surfaced to the UI
+  /// during its load, or -1 (#263 follow-up). Position updates are
+  /// accepted while suppressed only for this generation, so a previous
+  /// track's position never leaks into the new track.
+  int _eagerPlayingSurfacedGeneration = -1;
   YtmStreamInfo? _activeStreamInfo;
   LyricsFetchOutcome? _rawLyricsOutcome;
   String? _activeOverrideUrl;
@@ -1169,6 +1184,29 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // Eager audio reached playing during the load; remember it so
       // the state can be reconciled once suppression lifts (#263).
       _suppressedPlayingState = (_playbackGeneration, backendState);
+      // Surface it to the UI right away (#263 follow-up): the spinner
+      // must clear when the first audio is audible, not when the load
+      // future settles, and position updates are accepted from here
+      // (see _handleBackendPosition). Side effects (history, end
+      // watch, stable-playback tracking) still run once from the
+      // replay after suppression lifts. A pause, seek or retry during
+      // the load clears the surfaced generation again.
+      _eagerPlayingSurfacedGeneration = _playbackGeneration;
+      final timing = _startupTiming;
+      if (timing != null && timing.generation == _playbackGeneration) {
+        timing.firstAudioAt ??= monotonicNow();
+      }
+      if (ref.mounted &&
+          !_stationOwnsBackend &&
+          !state.isUsingVideoBackend &&
+          (state.status == PlayerPlaybackStatus.loading ||
+              state.isLoadingStream)) {
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.playing,
+          isLoadingStream: false,
+          clearErrorMessage: true,
+        );
+      }
     }
     if (!ref.mounted ||
         _isSuppressingBackendEvents ||
@@ -1335,8 +1373,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   void _handleBackendPosition(int posMs, {required bool fromVideo}) {
+    // While a load suppresses backend events, position is accepted
+    // only after eager audio reached playing for the current
+    // generation (#263 follow-up), so lyrics and the seek bar follow
+    // the audible start instead of the load settle.
+    final acceptDuringLoad =
+        !fromVideo &&
+        _mediaSwitchSuppressCount == 0 &&
+        _eagerPlayingSurfacedGeneration >= 0 &&
+        _eagerPlayingSurfacedGeneration == _playbackGeneration;
     if (!ref.mounted ||
-        _isSuppressingBackendEvents ||
+        (_isSuppressingBackendEvents && !acceptDuringLoad) ||
         _stationOwnsBackend ||
         fromVideo != state.isUsingVideoBackend) {
       return;
@@ -2710,6 +2757,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(positionMs: clamped);
     if (_acquisition != null || _needsStreamReacquire) {
       // No usable source is loaded. The acquisition starts from here instead.
+      // Stop accepting eager position updates (#263 follow-up) so they
+      // do not fight the seek target until the load settles and the
+      // seek is applied.
+      _eagerPlayingSurfacedGeneration = -1;
       _acquisition?.positionMs = clamped;
       _unloadedPositionMs = clamped;
       _setBufferedPositionImmediate(0);
@@ -4096,6 +4147,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         : acquisition.positionMs;
     _needsStreamReacquire = true;
     _suppressBackendEvents = true;
+    _eagerPlayingSurfacedGeneration = -1;
     _syncRemotePlayRouting();
   }
 
@@ -4129,6 +4181,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (!_isDirectLoadInFlight || !_directLoadAutoPlay) return;
     DeviceLog.write('player', 'direct load paused');
     _directLoadPauseRequested = true;
+    _eagerPlayingSurfacedGeneration = -1;
     _awaitingInitialPlayback = false;
     _handoff?.wantsPlay = false;
     _playbackStartWatchdog?.cancel();
@@ -4303,6 +4356,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
         return;
       }
       if (failure.engine) _streamRecoveryAttempts += 1;
+      // Eager audio may have surfaced as playing before this attempt
+      // failed (#263 follow-up): the retry is loading again, so the
+      // spinner returns and position acceptance stops until the next
+      // attempt reaches playing.
+      if (_eagerPlayingSurfacedGeneration == acquisition.generation) {
+        _eagerPlayingSurfacedGeneration = -1;
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.loading,
+          isLoadingStream: true,
+        );
+      }
       failure = null;
       final elapsed = Completer<void>();
       final wait = Timer(delay, elapsed.complete);
@@ -4567,7 +4631,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     timing.logged = true;
     final firstAudioMs = max(
       0,
-      (monotonicNow() - timing.requestedAt).inMilliseconds,
+      ((timing.firstAudioAt ?? monotonicNow()) - timing.requestedAt)
+          .inMilliseconds,
     );
     final decipher = timing.decipherMs?.toString() ?? '-';
     DeviceLog.write(
