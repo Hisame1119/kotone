@@ -416,6 +416,7 @@ class EagerPlaybackKickTracker {
   int get generation => _generation;
   bool get positionAdvanced => _positionAdvanced;
   int get watchdogKicks => _watchdogKicks;
+  bool get cancelled => _cancelled;
 
   /// Arms the tracker for the eager play of load [generation],
   /// resetting any state from a previous source (including a fallback
@@ -481,6 +482,20 @@ class EagerPlaybackKickTracker {
     return true;
   }
 }
+
+/// Whether a watchdog pause -> play restart may still proceed after
+/// the pause has landed (#263 audit): a seek, pause or stop during
+/// the pause cancels the tracker, and a track that completed (or
+/// fell back to buffering) in between must not be restarted.
+@visibleForTesting
+bool shouldContinueEagerRestart({
+  required bool trackerCancelled,
+  required bool intentIsPlay,
+  required ProcessingState processingState,
+}) =>
+    !trackerCancelled &&
+    intentIsPlay &&
+    processingState == ProcessingState.ready;
 
 /// Tracks buffered position for [NativeAudioBackend], clamping live and
 /// negative values to 0.
@@ -733,6 +748,7 @@ class NativeAudioBackend implements AudioBackend {
   }
 
   void _bindHandlerStreams(_YtmAudioServiceHandler handler) {
+    handler.onExternalSeek = _cancelEagerKick;
     _playerStateSub?.cancel();
     _positionSub?.cancel();
     _durationSub?.cancel();
@@ -983,7 +999,11 @@ class NativeAudioBackend implements AudioBackend {
         canContinue: () =>
             !_disposed &&
             generation == _loadGeneration &&
-            _eagerKickIntentIsPlay(handler),
+            shouldContinueEagerRestart(
+              trackerCancelled: _eagerKickTracker.cancelled,
+              intentIsPlay: _eagerKickIntentIsPlay(handler),
+              processingState: handler.player.processingState,
+            ),
       ),
     );
   }
@@ -1860,7 +1880,12 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     await player.setVolume(_userVolume);
   }
 
-  /// OS のメディア操作（と割り込みからの復帰）による再生要求。外部処理中は
+  /// Called when an OS media-control seek reaches this handler, so
+  /// the backend can cancel pending eager kicks exactly like an
+  /// in-app seek (#263 audit). Backend-initiated seeks go through
+  /// [seekFromBackend] and cancel in the backend itself.
+  void Function()? onExternalSeek;
+
   /// 自分では再生せず、要求を流すだけにする（所有者が再生し直す）。
   @override
   Future<void> play() async {
@@ -1990,6 +2015,9 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
   /// and playback is not restarted against it.
   Future<void> kickEagerRestart({required bool Function() canContinue}) async {
     await player.pause();
+    // The track may have completed while the pause landed; never
+    // restart a completed (or re-buffering) source (#263 audit).
+    if (player.processingState != ProcessingState.ready) return;
     if (!canContinue()) return;
     unawaited(
       player.play().catchError((Object _) {
@@ -2006,6 +2034,10 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       }
       return;
     }
+    // An OS seek changes the expected position like an in-app seek:
+    // pending eager kicks must not restart playback against it
+    // (#263 audit).
+    onExternalSeek?.call();
     await seekFromBackend(position);
   }
 

@@ -4043,6 +4043,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
             (monotonicNow() - setSourceStart).inMilliseconds,
           )
           ..isHls = urlToPlay.toLowerCase().contains('.m3u8');
+        // Arm the stuck-start fallback log (see _attemptStream).
+        _logStartupLatencyIfPending();
       }
       if (_needsAudioReloadAfterStation && generation == _playbackGeneration) {
         // 曲の音源を読み直せたので、OS の再生要求は再びバックエンドへ任せる。
@@ -4580,6 +4582,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
           ..decipherMs = stream.decipherMs
           ..setSourceMs = setSourceMs
           ..isHls = stream.isHls;
+        // Arm the stuck-start fallback log now that the load-stage
+        // fields are filled (#263 audit): if the position never
+        // advances (stuck buffering), the log still appears.
+        _logStartupLatencyIfPending();
       }
       if (!acquisition.completedDuringLoad &&
           acquisition.positionMs != startMs) {

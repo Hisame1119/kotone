@@ -872,6 +872,55 @@ void main() {
       expect(tracker.watchdogKicks, 0);
     });
 
+    test('watchdog restart does not continue after cancel or completion', () {
+      final tracker = armedTracker();
+      tracker.onReady(generation: 3, intentIsPlay: true, playing: true);
+      expect(tracker.cancelled, isFalse);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isTrue,
+      );
+      // Seek/pause during the restart pause cancels the tracker.
+      tracker.cancel();
+      expect(tracker.cancelled, isTrue);
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: tracker.cancelled,
+          intentIsPlay: true,
+          processingState: ProcessingState.ready,
+        ),
+        isFalse,
+      );
+      // Completion (or re-buffering) during the pause also blocks it.
+      for (final state in [
+        ProcessingState.completed,
+        ProcessingState.buffering,
+        ProcessingState.loading,
+        ProcessingState.idle,
+      ]) {
+        expect(
+          shouldContinueEagerRestart(
+            trackerCancelled: false,
+            intentIsPlay: true,
+            processingState: state,
+          ),
+          isFalse,
+        );
+      }
+      expect(
+        shouldContinueEagerRestart(
+          trackerCancelled: false,
+          intentIsPlay: false,
+          processingState: ProcessingState.ready,
+        ),
+        isFalse,
+      );
+    });
+
     test('re-arming for a fallback resets the kick budget', () {
       final tracker = armedTracker();
       tracker.onReady(generation: 3, intentIsPlay: true, playing: true);

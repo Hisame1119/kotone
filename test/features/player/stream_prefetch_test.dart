@@ -690,5 +690,22 @@ void main() {
       await h.playAndConfirmProgress(const [_trackB], waitAfter: Duration.zero);
       expect(DeviceLog.dump(), contains('decipherMs=-'));
     });
+
+    testWidgets('startup log falls back after 3s when position never '
+        'advances (#263)', (tester) async {
+      final h = _Harness(tester);
+      addTearDown(h.dispose);
+
+      DeviceLog.clearForTest();
+      unawaited(h.player.playQueue(const [_trackA]));
+      await h.pump(const Duration(milliseconds: 150));
+      expect(h.state.isPlaying, isTrue);
+      // No position progress: the log waits for first audio, then
+      // the 3s fallback armed at load settle emits it anyway.
+      expect(DeviceLog.dump(), isNot(contains('[perf] startup')));
+      await h.pump(const Duration(milliseconds: 3200));
+      expect(DeviceLog.dump(), contains('[perf] startup source=network'));
+      expect(DeviceLog.dump(), contains('firstAudioPositionMs=-1'));
+    });
   });
 }
