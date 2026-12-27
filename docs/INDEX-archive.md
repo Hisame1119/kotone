@@ -2,6 +2,7 @@
 
 | パス | 作成日 | タイトル | 概要 |
 | :--- | :--- | :--- | :--- |
+| [plans/plan-基本計画-曲動画トグルのアイコン化とスリム化-20261226102033.md](plans/plan-基本計画-曲動画トグルのアイコン化とスリム化-20261226102033.md) | 2026-12-26 | 曲/動画トグルのアイコン化とスリム化 基本計画 | #258。文字ラベルをアイコンのみに置き換え、`Flexible` と 220pt 上限を外して全体 92pt 幅に密着させる基本計画。タップ 44pt・読み上げ名・表示条件は維持。受け入れ基準 A1〜A7 |
 | [reports/report-シークバーのバッファ進捗表示-20261226095500.md](reports/report-シークバーのバッファ進捗表示-20261226095500.md) | 2026-12-26 | フルプレイヤーシークバーのバッファ進捗表示 実施報告 | #228。`AudioBackend` / `VideoPlaybackBackend` からバッファ位置（音声 `AudioBufferedPositionTracker`、動画 `resolveVideoBufferedPositionMs`）を公開し、通常 250ms・省電力 1000ms 間引きの `PlayerBufferedPositionNotifier` 経由で `PlayerCapsuleScrubBar` に半透明バッファバー（RTL 左起点固定・アニメーションなし・オフライン 100%・尺確定時再同期・ライブ/切替時 0）を実装。新規テスト 16 件・`ai-verify` 全通過。iOS/Android 実機確認残件のため状態は要確認 |
 | [reports/report-iOSネイティブ起動画面への既定アイコン静的表示-20261226094500.md](reports/report-iOSネイティブ起動画面への既定アイコン静的表示-20261226094500.md) | 2026-12-26 | iOSネイティブ起動画面への既定アイコン静的表示 実施報告 | #256。`LaunchScreen.storyboard` に既定アイコン96pt中央（ルートビュー基準制約）表示、`LaunchImage.imageset` を96/192/288px実アイコンへ差し替え、`COMMON_SPEC` 更新。Flutter側・`LaunchBackground`・`Main.storyboard` 無変更。`ai-verify` 全通過、実機確認残件のため状態は要確認 |
 | [plans/plan-基本計画-iOSネイティブ起動画面への既定アイコン静的表示-20261226094000.md](plans/plan-基本計画-iOSネイティブ起動画面への既定アイコン静的表示-20261226094000.md) | 2026-12-26 | iOSネイティブ起動画面への既定アイコン静的表示 基本計画 | #256。iOS `LaunchScreen.storyboard` に既定アイコン `ytm_sunset` を96pt・画面全体中央（ルートビュー基準）で静的表示し、`LaunchImage.imageset` の1x1プレースホルダを96/192/288pxへ差し替える基本計画。代替アイコン時の一瞬表示はOS制約として受容、`Main.storyboard` は無変更で理由を明記。受け入れ基準A1〜A8 |
