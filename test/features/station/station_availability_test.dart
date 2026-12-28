@@ -149,6 +149,30 @@ void main() {
       expect(listed(), contains('station_1'));
     });
 
+    test('an expired result hides nothing without a new answer', () async {
+      for (final recheck in ['unknown', 'offline', 'low power']) {
+        var now = DateTime(2026, 12, 29);
+        availability().clock = () => now;
+        api.offAir.add('station_1');
+        await availability().refresh(['station_1']);
+        expect(listed(), isNot(contains('station_1')), reason: recheck);
+
+        now = now.add(const Duration(minutes: 31));
+        if (recheck == 'unknown') api.unknown.add('station_1');
+        online = recheck != 'offline';
+        lowPower = recheck == 'low power';
+        container.invalidate(effectiveLowPowerProvider);
+        await availability().refresh(['station_1']);
+        expect(listed(), contains('station_1'), reason: recheck);
+
+        api.unknown.clear();
+        online = true;
+        lowPower = false;
+        container.invalidate(effectiveLowPowerProvider);
+        container.invalidate(stationAvailabilityProvider);
+      }
+    });
+
     test('checks at most 12 stations, two at a time', () async {
       api.checkDelay = const Duration(milliseconds: 1);
       await availability().refresh([for (var i = 0; i < 30; i++) 's$i']);
@@ -253,6 +277,16 @@ void main() {
       expect(station().current?.videoId, 'other');
       expect(station().errorMessage?.kind, AppMessageKind.stationOffAir);
       expect(listed(), isNot(contains('station_2')));
+
+      // Neither stays once the user is elsewhere.
+      await controller().skip(1);
+      await _flush();
+      expect(station().status, StationPlaybackStatus.playing);
+      expect(station().items.map((t) => t.videoId), [
+        'station_1',
+        'station_3',
+        'station_4',
+      ]);
     });
 
     test('an unclear answer keeps the retries and the old error', () async {
@@ -273,6 +307,11 @@ void main() {
       await _flush();
       expect(station().current?.videoId, 'station_2');
       expect(station().loadedTrack?.videoId, 'station_2');
+      expect(station().items.map((t) => t.videoId), [
+        'station_2',
+        'station_3',
+        'station_4',
+      ]);
       expect(station().status, StationPlaybackStatus.playing);
 
       await controller().skip(1);

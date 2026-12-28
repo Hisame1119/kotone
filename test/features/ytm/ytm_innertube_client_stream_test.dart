@@ -332,12 +332,14 @@ void main() {
       for (final unclear in <Object>[
         _statusResponse('LOGIN_REQUIRED'),
         _statusResponse('SOMETHING_NEW'),
+        // Playable, but nothing to play.
+        _statusResponse('OK'),
         <String, dynamic>{},
         429,
         503,
       ]) {
         for (final position in ['VISIONOS', 'IOS', 'IOS_PRODUCER']) {
-          final (result, _) = await run({
+          final (result, seen) = await run({
             for (final name in ['VISIONOS', 'IOS', 'IOS_PRODUCER'])
               name: name == position ? unclear : _statusResponse('UNPLAYABLE'),
           });
@@ -346,6 +348,8 @@ void main() {
             YtmLiveAvailability.unknown,
             reason: '$position $unclear',
           );
+          // The routes after it are left alone.
+          expect(seen.last, position);
         }
       }
     });

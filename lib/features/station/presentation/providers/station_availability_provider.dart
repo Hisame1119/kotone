@@ -34,6 +34,7 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
 
   @override
   Set<String> build() {
+    _results.clear();
     ref.onDispose(() => _refreshToken?.cancel('disposed'));
     return const {};
   }
@@ -63,16 +64,17 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
   Future<void> refresh(Iterable<String> videoIds) async {
     _refreshToken?.cancel('restarted');
     final token = _refreshToken = CancelToken();
-    if (ref.read(ytmLiveAvailabilityApiProvider) == null || _shouldSaveWork) {
-      return;
-    }
+    if (ref.read(ytmLiveAvailabilityApiProvider) == null) return;
+    if (_shouldSaveWork) return _publish();
     final now = clock();
     final targets = <String>{
       for (final id in videoIds)
         if (id.isNotEmpty && !_isFresh(id, now)) id,
     }.take(maxChecksPerRefresh).toList();
     if (targets.isEmpty) return;
-    if (!await ref.read(onlineCheckerProvider)()) return;
+    final online = await ref.read(onlineCheckerProvider)();
+    if (!ref.mounted) return;
+    if (!online) return _publish();
 
     var next = 0;
     var unknownInARow = 0;
@@ -148,10 +150,13 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
     );
   }
 
+  /// An expired result hides nothing, so that a station whose check stays
+  /// unclear comes back.
   void _publish() {
+    final now = clock();
     final offAir = {
       for (final entry in _results.entries)
-        if (entry.value.offAir) entry.key,
+        if (entry.value.offAir && _isFresh(entry.key, now)) entry.key,
     };
     if (!setEquals(offAir, state)) state = offAir;
   }

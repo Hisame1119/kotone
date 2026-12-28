@@ -578,14 +578,26 @@ class StationController extends Notifier<StationState> {
 
   void _applyCatalog(List<YtmTrack> catalog) {
     final currentId = state.current?.videoId;
-    final items = _keepShownOffAir(_mergeItems(state.temporary, catalog));
+    final temporary = state.temporary;
+    final dropTemporary =
+        temporary != null &&
+        temporary.videoId != currentId &&
+        temporary.videoId != state.loadedVideoId &&
+        ref.read(stationAvailabilityProvider).contains(temporary.videoId);
+    final items = _keepShownOffAir(
+      _mergeItems(dropTemporary ? null : temporary, catalog),
+    );
     var index = currentId == null
         ? 0
         : items.indexWhere((t) => t.videoId == currentId);
     if (index < 0) {
       index = state.index.clamp(0, items.isEmpty ? 0 : items.length - 1);
     }
-    state = state.copyWith(items: items, index: index);
+    state = state.copyWith(
+      items: items,
+      index: index,
+      clearTemporary: dropTemporary,
+    );
   }
 
   /// Opens [track] immediately (inserting as temporary head if outside catalog).
