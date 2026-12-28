@@ -2,15 +2,20 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../../core/app_message.dart';
 import '../../../core/diagnostics/device_log.dart';
 import '../../ytm/domain/ytm_models.dart';
+import '../domain/missing_media_detector.dart';
+import '../domain/native_audio_source_kind.dart';
+import '../domain/playback_error_text.dart';
 import '../domain/player_models.dart';
 import 'audio_backend.dart';
 import 'audio_interruption_tracker.dart';
+import 'fragmented_audio_playlist.dart';
 
 /// iOS のローカルファイル再生だけに効く検証用切り替え（段階A2）。
 ///
@@ -49,29 +54,17 @@ bool resolvePreciseTiming({
 /// Native player load/buffer configuration for faster streaming startup and
 /// seek resume without compromising steady-state stall recovery (#229).
 ///
-/// Android keeps a 10-minute forward buffer so a normal-length track
-/// buffers to the end and the buffered bar fills (#263); ExoPlayer
-/// start is governed by the 500ms `bufferForPlaybackDuration`, so the
-/// large cap does not delay the first audio there.
+/// Both platforms use a 10-minute forward buffer so a normal-length track
+/// buffers to the end and the buffered bar fills (#263). It does not delay
+/// the first audio: ExoPlayer starts after the 500ms
+/// `bufferForPlaybackDuration`, and AVPlayer after the first segments of a
+/// packaged stream (see [FragmentedAudioPackager]). just_audio 0.10.6 only
+/// accepts the Darwin value at player creation, so it applies to every source.
 ///
-/// Darwin deliberately does not (#263, build 531): with a 10-minute
-/// `preferredForwardBufferDuration`, AVPlayer fetched the whole track
-/// and the first audio only came once the buffered bar was full,
-/// about 2.5s after the tap, even though
-/// `automaticallyWaitsToMinimizeStalling` was off. The preferred
-/// forward buffer is the amount the item tries to buffer ahead, and
-/// a huge target makes the start wait on buffer-full judgement
-/// instead of the first decodable data. just_audio 0.10.6 only
-/// accepts this value at player creation (there is no runtime
-/// setter, unlike `automaticallyWaitsToMinimizeStalling`), so a
-/// staged small-then-large buffer cannot be expressed without
-/// recreating the player or forking the plugin. The start therefore
-/// wins over the full-track bar on iOS: 10 seconds ahead, which the
-/// bar shows filling gradually like the official app, at the cost
-/// of more rebuffering risk on a weak network. Raising it again
-/// after playback starts needs a runtime setter upstream or a
-/// vendored plugin; the real-device check for this change decides
-/// whether 10 seconds is the right value.
+/// [waitsToMinimizeStalling] decides `automaticallyWaitsToMinimizeStalling`
+/// for each source. The value here must stay true: the native player starts
+/// from it whenever it is created (the first song, or after an error), and
+/// just_audio then passes on only a chosen false, taking true for the default.
 @visibleForTesting
 AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
   return const AudioLoadConfiguration(
@@ -83,8 +76,8 @@ AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
       prioritizeTimeOverSizeThresholds: true,
     ),
     darwinLoadControl: DarwinLoadControl(
-      automaticallyWaitsToMinimizeStalling: false,
-      preferredForwardBufferDuration: Duration(seconds: 10),
+      automaticallyWaitsToMinimizeStalling: true,
+      preferredForwardBufferDuration: Duration(minutes: 10),
     ),
   );
 }
@@ -98,30 +91,86 @@ bool _isManifestUri(Uri uri) {
       lowerFrag.endsWith('.mpd');
 }
 
+/// The kind of [url] when it is handed to the engine as is.
+@visibleForTesting
+NativeAudioSourceKind classifyNativeAudioSource(String url) {
+  final uri = Uri.parse(url);
+  if (_isManifestUri(uri)) return NativeAudioSourceKind.manifest;
+  return switch (uri.scheme) {
+    'http' || 'https' => NativeAudioSourceKind.http,
+    'file' => NativeAudioSourceKind.local,
+    _ => NativeAudioSourceKind.other,
+  };
+}
+
+/// A source as handed to the engine. [engineUrl] differs from [url] only for
+/// [NativeAudioSourceKind.packaged], where it is the playlist's `data:` URL.
+class NativePlaybackSource {
+  NativePlaybackSource.direct(this.url)
+    : engineUrl = url,
+      kind = classifyNativeAudioSource(url);
+
+  const NativePlaybackSource.packaged(this.url, {required this.engineUrl})
+    : kind = NativeAudioSourceKind.packaged;
+
+  final String url;
+  final String engineUrl;
+  final NativeAudioSourceKind kind;
+}
+
+/// Whether [url] should be wrapped in a playlist first (#263): only iOS needs
+/// it, and only for progressive HTTP streams.
+@visibleForTesting
+bool shouldPackageNativeAudioSource(
+  String url, {
+  required bool isLive,
+  TargetPlatform? platform,
+}) =>
+    (platform ?? defaultTargetPlatform) == TargetPlatform.iOS &&
+    !isLive &&
+    classifyNativeAudioSource(url) == NativeAudioSourceKind.http;
+
+/// `automaticallyWaitsToMinimizeStalling` for a source, or null where the
+/// setting does not exist (#263).
+///
+/// Off, AVPlayer claims to play before it has any audio, and a source that is
+/// still loading looks ready. Segmented sources start quickly with it on, so
+/// they get the honest state; the others keep it off, because AVPlayer would
+/// hold their start back until it judged the buffer full enough.
+@visibleForTesting
+bool? waitsToMinimizeStalling(
+  NativeAudioSourceKind kind, {
+  required bool isLive,
+  TargetPlatform? platform,
+}) => (platform ?? defaultTargetPlatform) == TargetPlatform.iOS
+    ? kind.isSegmented(isLive: isLive)
+    : null;
+
 /// 診断ログ用の音源種別と precise timing の有無（URL 自体は出さない）。
 ///
 /// 例: `kind=local precise=false` / `kind=http precise=true` /
-/// `kind=manifest precise=na`。実機 A/B で、どちらの側のビルドで
+/// `kind=manifest precise=na` / `kind=packaged precise=na`。実機 A/B で、どちらの側のビルドで
 /// 報告尺・照合結果が出たかをログから判別するために使う。
 @visibleForTesting
 String describeNativeAudioSourceForLog(
   String url, {
+  NativeAudioSourceKind? kind,
   TargetPlatform? platform,
   bool iosLocalPreciseTiming = iosLocalPreciseTimingEnabled,
   bool iosHttpPreciseTiming = iosHttpPreciseTimingEnabled,
 }) {
-  final uri = Uri.parse(url);
-  final isHttp = uri.scheme == 'http' || uri.scheme == 'https';
-  final isLocalFile = uri.scheme == 'file';
-  if (_isManifestUri(uri)) return 'kind=manifest precise=na';
-  if (!isHttp && !isLocalFile) return 'kind=other precise=na';
+  final effectiveKind = kind ?? classifyNativeAudioSource(url);
+  final isLocalFile = effectiveKind == NativeAudioSourceKind.local;
+  if (!isLocalFile && effectiveKind != NativeAudioSourceKind.http) {
+    return 'kind=${effectiveKind.name} precise=na';
+  }
   final precise = resolvePreciseTiming(
     isLocalFile: isLocalFile,
     platform: platform ?? defaultTargetPlatform,
     iosLocalPreciseTiming: iosLocalPreciseTiming,
     iosHttpPreciseTiming: iosHttpPreciseTiming,
   );
-  return 'kind=${isLocalFile ? 'local' : 'http'} precise=$precise';
+  return 'kind=${effectiveKind.name} precise=$precise';
 }
 
 /// Whether the engine's reported length of [url] tells how much of the stream
@@ -187,39 +236,52 @@ UriAudioSource buildNativeAudioSource(
   return AudioSource.uri(uri, headers: effectiveHeaders);
 }
 
-/// 主音源を読み込み、失敗したらフォールバック音源で読み直す。
+/// Loads [url], falling back when a source fails: the playlist made by
+/// [package] (null when there is none), then [url] itself, then [fallbackUrl].
 ///
-/// 戻り値は実際に読み込めた音源の URL。読み込み完了ログの音源種別は
-/// 主音源ではなくこの戻り値で出す（主音源がローカルでフォールバックが
-/// ストリーム URL の場合に、実際は HTTP 再生なのに `kind=local` と
-/// 記録されて実機 A/B の記録が汚れるのを防ぐ）。
-/// [canFallback] が false の場合（世代交代・破棄済み等）と、フォール
-/// バック先が無い・主音源と同一の場合は、主音源の失敗をそのまま伝える。
-/// [onFallback] はフォールバックの読み込みを始める直前に呼ばれる。
+/// Returns the source that was actually loaded, so that logs and per-source
+/// decisions never describe one that failed. When [canFallback] is false (a
+/// newer load, or disposed) or nothing is left, the failure is passed on.
+/// [onFallback] runs right before each further attempt.
 @visibleForTesting
-Future<String> loadNativeAudioSourceWithFallback({
+Future<NativePlaybackSource> loadNativeAudioSourceWithFallback({
   required String url,
   required String? fallbackUrl,
-  required Future<void> Function(String url) load,
+  required Future<void> Function(NativePlaybackSource source) load,
+  Future<NativePlaybackSource?> Function()? package,
   bool Function()? canFallback,
   void Function()? onFallback,
 }) async {
-  try {
-    await load(url);
-    return url;
-  } catch (_) {
-    final fallback = fallbackUrl;
-    if (fallback == null ||
-        fallback.isEmpty ||
-        fallback == url ||
-        !(canFallback?.call() ?? true)) {
-      rethrow;
+  final packaged = await package?.call();
+  final attempts = [
+    ?packaged,
+    NativePlaybackSource.direct(url),
+    if (fallbackUrl != null && fallbackUrl.isNotEmpty && fallbackUrl != url)
+      NativePlaybackSource.direct(fallbackUrl),
+  ];
+  for (var i = 0; ; i++) {
+    try {
+      await load(attempts[i]);
+      return attempts[i];
+    } catch (_) {
+      if (i == attempts.length - 1 || !(canFallback?.call() ?? true)) rethrow;
+      onFallback?.call();
     }
-    onFallback?.call();
-    await load(fallback);
-    return fallback;
   }
 }
+
+/// What is still left to try when [loaded] fails during playback.
+@visibleForTesting
+List<NativePlaybackSource> remainingNativeFallbacks({
+  required NativePlaybackSource loaded,
+  required String url,
+  required String? fallbackUrl,
+}) => [
+  if (loaded.kind == NativeAudioSourceKind.packaged)
+    NativePlaybackSource.direct(url),
+  if (fallbackUrl != null && loaded.url != fallbackUrl)
+    NativePlaybackSource.direct(fallbackUrl),
+];
 
 /// Runs [load], issuing the eager play intent the moment the source has
 /// been handed to the engine (signalled through the callback passed to
@@ -604,12 +666,34 @@ class AudioBufferedPositionTracker {
   }
 }
 
+/// The message shown for an engine failure, without any URI (see
+/// [playbackErrorTextWithoutUris]).
+@visibleForTesting
+AppMessage nativePlaybackErrorMessage(Object error) {
+  final text = playbackErrorTextWithoutUris(
+    error is PlayerException ? error.message : error.toString(),
+  );
+  if (text != null) return AppMessage.server(text);
+  return error is PlayerException
+      ? AppMessage(AppMessageKind.nativePlaybackErrorCode, code: error.code)
+      : const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed);
+}
+
 /// iOS / Android ネイティブ再生用の [AudioBackend]。
 ///
 /// `just_audio` (`AVPlayer` / `ExoPlayer`)、`audio_service`（ロック画面・コントロールセンター）、
 /// `audio_session`（割り込み・イヤホン切断ハンドリング）を統合する。
 class NativeAudioBackend implements AudioBackend {
-  NativeAudioBackend();
+  NativeAudioBackend({FragmentedAudioPackager? packager})
+    : _packager = packager ?? FragmentedAudioPackager();
+
+  final FragmentedAudioPackager _packager;
+
+  /// Cancels the playlist request of the current load.
+  CancelToken? _packagingToken;
+
+  final _missingMedia = MissingMediaDetector();
+  final _missingMediaClock = Stopwatch()..start();
 
   static Future<_YtmAudioServiceHandler>? _sharedHandlerFuture;
 
@@ -650,10 +734,12 @@ class NativeAudioBackend implements AudioBackend {
   int _positionMs = 0;
   double _playbackSpeed = 1.0;
   int _loadGeneration = 0;
-  String? _fallbackUrl;
+
+  /// Sources to try in turn when the loaded one fails during playback.
+  List<NativePlaybackSource> _runtimeFallbacks = [];
   YtmTrack? _fallbackTrack;
   Map<String, String> _fallbackHeaders = const {};
-  bool _fallbackAttempted = false;
+  bool _loadIsLive = false;
   bool _suppressingErrorsForFallback = false;
   bool _disposed = false;
   bool _completedEmittedForTrack = false;
@@ -767,6 +853,8 @@ class NativeAudioBackend implements AudioBackend {
       final processing = state.processingState;
       if (processing == ProcessingState.ready && state.playing) {
         _maybeEagerReadyKick(handler);
+      } else {
+        _missingMedia.resetMeasurement();
       }
       if (processing != ProcessingState.completed &&
           _loadInFlightGeneration == _loadGeneration) {
@@ -817,6 +905,7 @@ class NativeAudioBackend implements AudioBackend {
       if (_disposed) return;
       _positionMs = pos.inMilliseconds;
       _eagerKickTracker.onPosition(_positionMs);
+      if (_reportMissingMedia(handler)) return;
       if (!_positionController.isClosed) {
         _positionController.add(_positionMs);
       }
@@ -861,20 +950,16 @@ class NativeAudioBackend implements AudioBackend {
     _errorSub = handler.player.errorStream.listen((err) {
       if (_disposed || _stateController.isClosed) return;
       if (_suppressingErrorsForFallback) return;
-      final fallbackUrl = _fallbackUrl;
       final fallbackTrack = _fallbackTrack;
       // The fallback starts playing by itself, so a source that is only being
       // prepared behind the video reports its error instead.
-      if (!_fallbackAttempted &&
-          fallbackUrl != null &&
+      if (_runtimeFallbacks.isNotEmpty &&
           fallbackTrack != null &&
           !handler.externalPlaybackActive) {
-        _fallbackAttempted = true;
         unawaited(
           _attemptRuntimeFallback(
             handler,
             generation: _loadGeneration,
-            fallbackUrl: fallbackUrl,
             track: fallbackTrack,
             headers: _fallbackHeaders,
             originalError: err,
@@ -886,12 +971,7 @@ class NativeAudioBackend implements AudioBackend {
         AudioBackendState(
           status: PlayerPlaybackStatus.error,
           durationMs: _durationMs,
-          errorMessage: err.message != null && err.message!.isNotEmpty
-              ? AppMessage.server(err.message!)
-              : AppMessage(
-                  AppMessageKind.nativePlaybackErrorCode,
-                  code: err.code,
-                ),
+          errorMessage: nativePlaybackErrorMessage(err),
         ),
       );
     });
@@ -959,6 +1039,10 @@ class NativeAudioBackend implements AudioBackend {
     if (_disposed) return;
     final generation = _eagerKickTracker.generation;
     if (generation != _loadGeneration) return;
+    // A source that is still loading must not be kicked (#263): the engine
+    // can look ready before it has any audio. The load itself calls this
+    // again once it has settled.
+    if (_loadInFlightGeneration == generation) return;
     final due = _eagerKickTracker.onReady(
       generation: generation,
       intentIsPlay: _eagerKickIntentIsPlay(handler),
@@ -1019,6 +1103,80 @@ class NativeAudioBackend implements AudioBackend {
     _eagerWatchdogTimer?.cancel();
     _eagerWatchdogTimer = null;
     _eagerKickTracker.cancel();
+    _missingMedia.resetMeasurement();
+  }
+
+  /// Watches the source that has just been loaded for missing segments. Only
+  /// iOS goes on without them; ExoPlayer reports an error.
+  void _watchMissingMedia(
+    _YtmAudioServiceHandler handler,
+    NativePlaybackSource loaded,
+  ) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    _missingMedia.start(
+      generation: _loadGeneration,
+      kind: loaded.kind,
+      isLive: _loadIsLive,
+      bufferedEndMs: handler.player.bufferedPosition.inMilliseconds,
+    );
+  }
+
+  /// Reports media found missing at the current position (#221). The owner
+  /// acquires the stream again from where the media ends.
+  bool _reportMissingMedia(_YtmAudioServiceHandler handler) {
+    _missingMedia.onBuffered(handler.player.bufferedPosition.inMilliseconds);
+    final endMs = _missingMedia.onPosition(
+      generation: _loadGeneration,
+      positionMs: _positionMs,
+      durationMs: _durationMs,
+      readyAndPlaying:
+          handler.player.playing &&
+          handler.player.processingState == ProcessingState.ready,
+      now: _missingMediaClock.elapsed,
+    );
+    if (endMs == null || _stateController.isClosed) return false;
+    _stateController.add(
+      AudioBackendState(
+        status: PlayerPlaybackStatus.playing,
+        durationMs: _durationMs,
+        rawDurationMs: _rawDurationMs,
+        missingMediaFromMs: endMs,
+      ),
+    );
+    return true;
+  }
+
+  /// Wraps [url] in a playlist, or returns null to play it directly.
+  Future<NativePlaybackSource?> _package(
+    String url, {
+    required Map<String, String> headers,
+    required CancelToken cancelToken,
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    try {
+      final playlist = await _packager.package(
+        url,
+        headers: headers,
+        cancelToken: cancelToken,
+      );
+      DeviceLog.write(
+        'audio',
+        'packaged elapsedMs=${stopwatch.elapsedMilliseconds}',
+      );
+      return NativePlaybackSource.packaged(url, engineUrl: playlist);
+    } on FragmentedPlaylistException catch (err) {
+      DeviceLog.write(
+        'audio',
+        'packaging skipped reason=${err.reason.name} '
+            'elapsedMs=${stopwatch.elapsedMilliseconds}',
+      );
+      return null;
+    }
+  }
+
+  void _cancelPackaging() {
+    _packagingToken?.cancel();
+    _packagingToken = null;
   }
 
   void _resetRawDuration() {
@@ -1026,8 +1184,10 @@ class NativeAudioBackend implements AudioBackend {
     _rawDurationMs = 0;
   }
 
-  void _trackRawDuration(String loadedUrl, int? reportedMs) {
-    _tracksRawDuration = reportsLoadedFragments(loadedUrl);
+  void _trackRawDuration(NativePlaybackSource loaded, int? reportedMs) {
+    _tracksRawDuration =
+        loaded.kind == NativeAudioSourceKind.http &&
+        reportsLoadedFragments(loaded.url);
     _rawDurationMs = _tracksRawDuration ? reportedMs ?? 0 : 0;
   }
 
@@ -1127,6 +1287,8 @@ class NativeAudioBackend implements AudioBackend {
     _loadInFlightGeneration = generation;
     _eagerWatchdogTimer?.cancel();
     _eagerWatchdogTimer = null;
+    _missingMedia.stop();
+    _cancelPackaging();
     _eagerPlayIssuedGeneration = -1;
     _snapshotLeftCompleted(generation);
     // Snapshot the play intent at entry (#263): a pause, skip, stop or
@@ -1140,18 +1302,23 @@ class NativeAudioBackend implements AudioBackend {
     // 完了発行済みフラグはここでは戻さない。音源が実際に差し替わり
     // 処理状態が completed を離れた時点で戻す（差し替え前の pause で
     // 前曲の完了が再発行されても二重に流さないため）。
-    _fallbackAttempted = false;
-    final hasFallback =
-        fallbackUrl != null && fallbackUrl.isNotEmpty && fallbackUrl != url;
-    _fallbackUrl = hasFallback ? fallbackUrl : null;
-    _fallbackTrack = hasFallback ? track : null;
-    _fallbackHeaders = hasFallback
-        ? Map<String, String>.unmodifiable(headers)
-        : const {};
+    final effectiveFallbackUrl =
+        fallbackUrl != null && fallbackUrl.isNotEmpty && fallbackUrl != url
+        ? fallbackUrl
+        : null;
+    final shouldPackage = shouldPackageNativeAudioSource(url, isLive: isLive);
+    final packagingToken = shouldPackage ? CancelToken() : null;
+    _packagingToken = packagingToken;
+    // Filled in once it is known which source was loaded.
+    _runtimeFallbacks = [];
+    _fallbackTrack = track;
+    _fallbackHeaders = Map<String, String>.unmodifiable(headers);
+    _loadIsLive = isLive;
     // Errors stay suppressed until the whole load settles (#263): an
     // error event raised while the fallback source is loading must not
     // be processed a second time when the fallback then succeeds.
-    _suppressingErrorsForFallback = hasFallback;
+    _suppressingErrorsForFallback =
+        shouldPackage || effectiveFallbackUrl != null;
 
     _expectedDurationMs = (track.durationSeconds ?? 0) * 1000;
     _durationMs = _expectedDurationMs;
@@ -1178,7 +1345,8 @@ class NativeAudioBackend implements AudioBackend {
       // The previous track may have completed while the handler was
       // being created; re-snapshot before the load starts (#263).
       _snapshotLeftCompleted(generation);
-      final loadedUrl = await loadWithEagerPlay<String>(
+      bool canContinue() => !_disposed && generation == _loadGeneration;
+      final loaded = await loadWithEagerPlay<NativePlaybackSource>(
         eagerPlay: eagerPlay && !keepExternalPlayback && !isLive,
         canEagerPlay: () =>
             !_disposed &&
@@ -1220,10 +1388,16 @@ class NativeAudioBackend implements AudioBackend {
         },
         load: (onSourceIssued) => loadNativeAudioSourceWithFallback(
           url: url,
-          fallbackUrl: hasFallback ? fallbackUrl : null,
-          canFallback: () => !_disposed && generation == _loadGeneration,
+          fallbackUrl: effectiveFallbackUrl,
+          package: packagingToken == null
+              ? null
+              : () => _package(
+                  url,
+                  headers: headers,
+                  cancelToken: packagingToken,
+                ),
+          canFallback: canContinue,
           onFallback: () {
-            _fallbackAttempted = true;
             // The failed source may already be playing eagerly; the
             // fallback load pauses it, resets buffered progress and
             // re-arms (and re-issues eager play) at its own issuance.
@@ -1241,8 +1415,9 @@ class NativeAudioBackend implements AudioBackend {
               _snapshotLeftCompleted(generation);
             }
           },
-          load: (sourceUrl) => handler.loadTrack(
-            url: sourceUrl,
+          load: (source) => handler.loadTrack(
+            source: source,
+            canContinue: canContinue,
             track: track,
             headers: headers,
             initialPositionMs: initialPositionMs,
@@ -1253,15 +1428,21 @@ class NativeAudioBackend implements AudioBackend {
         ),
       );
       if (_disposed || generation != _loadGeneration) return;
+      _runtimeFallbacks = remainingNativeFallbacks(
+        loaded: loaded,
+        url: url,
+        fallbackUrl: effectiveFallbackUrl,
+      );
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
       _bufferedTracker.markLoaded(handler.player.bufferedPosition);
+      _watchMissingMedia(handler, loaded);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
         reportedMs: reportedDurMs ?? 0,
       );
-      if (!isLive) _trackRawDuration(loadedUrl, reportedDurMs);
+      if (!isLive) _trackRawDuration(loaded, reportedDurMs);
       final processing = handler.player.processingState;
       final completedDuringLoad = isCompletedDuringLoad(
         processing: processing,
@@ -1272,7 +1453,7 @@ class NativeAudioBackend implements AudioBackend {
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
-            '${describeNativeAudioSourceForLog(loadedUrl)} '
+            '${describeNativeAudioSourceForLog(loaded.url, kind: loaded.kind)} '
             'loadMs=${loadStopwatch.elapsedMilliseconds} '
             'eagerIssuedMs=${eagerIssuedMs ?? -1} '
             'pos=${handler.player.position.inMilliseconds} '
@@ -1313,7 +1494,7 @@ class NativeAudioBackend implements AudioBackend {
           AudioBackendState(
             status: PlayerPlaybackStatus.error,
             durationMs: _durationMs,
-            errorMessage: AppMessage.server(err.toString()),
+            errorMessage: nativePlaybackErrorMessage(err),
           ),
         );
       }
@@ -1325,12 +1506,18 @@ class NativeAudioBackend implements AudioBackend {
         }
       }
     }
+    // Held back while the load was in flight.
+    final handler = _handler;
+    if (handler != null &&
+        handler.player.playing &&
+        handler.player.processingState == ProcessingState.ready) {
+      _maybeEagerReadyKick(handler);
+    }
   }
 
   Future<void> _attemptRuntimeFallback(
     _YtmAudioServiceHandler handler, {
     required int generation,
-    required String fallbackUrl,
     required YtmTrack track,
     required Map<String, String> headers,
     required PlayerException originalError,
@@ -1340,13 +1527,14 @@ class NativeAudioBackend implements AudioBackend {
     // fire against the fallback load or its play() below; the
     // fallback issues play itself and arms no kicks (#263 audit).
     _cancelEagerKick();
+    _missingMedia.stop();
     final resumeMs = _positionMs;
     _resetRawDuration();
     _loadInFlightGeneration = generation;
     _eagerPlayIssuedGeneration = -1;
     _snapshotLeftCompleted(generation);
     _suppressingErrorsForFallback = true;
-    _bufferedTracker.beginLoad(isLive: false);
+    _bufferedTracker.beginLoad(isLive: _loadIsLive);
     try {
       if (!_stateController.isClosed) {
         _stateController.add(
@@ -1357,17 +1545,30 @@ class NativeAudioBackend implements AudioBackend {
         );
       }
       final loadStopwatch = Stopwatch()..start();
-      await handler.loadTrack(
-        url: fallbackUrl,
-        track: track,
-        headers: headers,
-        initialPositionMs: resumeMs,
-        onSourceIssued: () {
-          if (generation == _loadGeneration) {
-            _bufferedTracker.armLoad();
-          }
-        },
-      );
+      bool canContinue() => !_disposed && generation == _loadGeneration;
+      late NativePlaybackSource loaded;
+      while (true) {
+        loaded = _runtimeFallbacks.removeAt(0);
+        try {
+          await handler.loadTrack(
+            source: loaded,
+            canContinue: canContinue,
+            track: track,
+            headers: headers,
+            initialPositionMs: resumeMs,
+            isLive: _loadIsLive,
+            onSourceIssued: () {
+              if (generation == _loadGeneration) {
+                _bufferedTracker.armLoad();
+              }
+            },
+          );
+          break;
+        } catch (_) {
+          if (!canContinue() || _runtimeFallbacks.isEmpty) rethrow;
+          _bufferedTracker.beginLoad(isLive: _loadIsLive);
+        }
+      }
       if (_disposed || generation != _loadGeneration) return;
       // Play is about to be issued for this generation (#263): from
       // here a completion is the resumed track finishing, not a stale
@@ -1382,17 +1583,18 @@ class NativeAudioBackend implements AudioBackend {
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
       _bufferedTracker.markLoaded(handler.player.bufferedPosition);
+      _watchMissingMedia(handler, loaded);
       final reportedDurMs = handler.player.duration?.inMilliseconds;
       _durationMs = reconcileDurationMs(
         expectedMs: _expectedDurationMs,
         reportedMs: reportedDurMs ?? 0,
       );
-      _trackRawDuration(fallbackUrl, reportedDurMs);
+      if (!_loadIsLive) _trackRawDuration(loaded, reportedDurMs);
       DeviceLog.write(
         'audio',
         'loaded expected=$_expectedDurationMs reported=$reportedDurMs '
             'reconciled=$_durationMs '
-            '${describeNativeAudioSourceForLog(fallbackUrl)} '
+            '${describeNativeAudioSourceForLog(loaded.url, kind: loaded.kind)} '
             'loadMs=${loadStopwatch.elapsedMilliseconds} '
             'playing=${handler.player.playing} '
             'proc=${handler.player.processingState.name}',
@@ -1436,13 +1638,7 @@ class NativeAudioBackend implements AudioBackend {
         AudioBackendState(
           status: PlayerPlaybackStatus.error,
           durationMs: _durationMs,
-          errorMessage:
-              originalError.message != null && originalError.message!.isNotEmpty
-              ? AppMessage.server(originalError.message!)
-              : AppMessage(
-                  AppMessageKind.nativePlaybackErrorCode,
-                  code: originalError.code,
-                ),
+          errorMessage: nativePlaybackErrorMessage(originalError),
         ),
       );
     } finally {
@@ -1546,10 +1742,11 @@ class NativeAudioBackend implements AudioBackend {
     _loadInFlightGeneration = -1;
     _eagerPlayIssuedGeneration = -1;
     _externalSyncGeneration++;
-    _fallbackUrl = null;
+    _missingMedia.stop();
+    _cancelPackaging();
+    _runtimeFallbacks = [];
     _fallbackTrack = null;
     _fallbackHeaders = const {};
-    _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
     _resetRawDuration();
     _bufferedTracker.reset();
@@ -1569,10 +1766,11 @@ class NativeAudioBackend implements AudioBackend {
     _loadGeneration++;
     _loadInFlightGeneration = -1;
     _eagerPlayIssuedGeneration = -1;
-    _fallbackUrl = null;
+    _missingMedia.stop();
+    _cancelPackaging();
+    _runtimeFallbacks = [];
     _fallbackTrack = null;
     _fallbackHeaders = const {};
-    _fallbackAttempted = true;
     _suppressingErrorsForFallback = false;
     // The handler is shared: drop our external-seek hook so a seek
     // after dispose cannot call into this backend, unless a newer
@@ -1829,8 +2027,12 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// Hands [source] to the engine. Skipping, stopping or disposing makes
+  /// [canContinue] false, and nothing is handed over any more; a pause does
+  /// not, so the source is then loaded paused.
   Future<void> loadTrack({
-    required String url,
+    required NativePlaybackSource source,
+    required bool Function() canContinue,
     required YtmTrack track,
     required Map<String, String> headers,
     required int initialPositionMs,
@@ -1838,12 +2040,13 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     bool keepExternalPlayback = false,
     void Function()? onSourceIssued,
   }) async {
+    if (!canContinue()) return;
     _deferredMediaItem = null;
     if (!keepExternalPlayback) clearExternalPlayback();
     _isLive = isLive;
     _expectedDurationMs = isLive ? 0 : (track.durationSeconds ?? 0) * 1000;
     final item = MediaItem(
-      id: track.videoId.isEmpty ? url : track.videoId,
+      id: track.videoId.isEmpty ? source.url : track.videoId,
       title: track.title,
       artist: track.artist,
       album: track.album,
@@ -1864,9 +2067,27 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     // 一時停止しておく。
     if (player.playing) {
       await player.pause();
+      if (!canContinue()) return;
     }
 
-    final source = buildNativeAudioSource(url, headers: headers);
+    // Decided for every source, so that no load inherits the previous one's
+    // setting, and in effect before the engine gets the source (#263).
+    final waits = waitsToMinimizeStalling(source.kind, isLive: isLive);
+    if (waits != null) {
+      try {
+        await player.setAutomaticallyWaitsToMinimizeStalling(waits);
+      } catch (_) {
+        // The source still plays, only not with the best start.
+      }
+      if (!canContinue()) return;
+    }
+
+    final audioSource = source.kind == NativeAudioSourceKind.packaged
+        ? HlsAudioSource(
+            Uri.parse(source.engineUrl),
+            headers: headers.isEmpty ? null : headers,
+          )
+        : buildNativeAudioSource(source.engineUrl, headers: headers);
     // Signal issuance only once the platform load has actually been
     // dispatched (#263): setAudioSource suspends across several awaits
     // before the platform load call, so signalling synchronously here
@@ -1879,7 +2100,7 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
     // before.
     final before = player.processingState;
     final loadFuture = player.setAudioSource(
-      source,
+      audioSource,
       initialPosition: initialPositionMs > 0
           ? Duration(milliseconds: initialPositionMs)
           : null,
@@ -1946,16 +2167,6 @@ class _YtmAudioServiceHandler extends BaseAudioHandler with SeekHandler {
       } catch (_) {}
     }());
     if (intent != _playIntent) return _playIntent;
-    // Re-assert the no-wait start at issuance (#263): the load
-    // configuration sets it at player creation, but the runtime
-    // setter exists for this flag, so make sure no creation-order
-    // path left AVPlayer waiting to minimize stalling while the
-    // eager play is issued against an empty buffer.
-    unawaited(
-      player
-          .setAutomaticallyWaitsToMinimizeStalling(false)
-          .catchError((Object _) {}),
-    );
     unawaited(
       player.play().catchError((Object _) {
         // Playback errors are reported through errorStream.

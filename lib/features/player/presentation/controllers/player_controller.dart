@@ -1272,6 +1272,19 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       return;
     }
+    final missingFromMs = backendState.missingMediaFromMs;
+    if (missingFromMs != null && !fromVideo) {
+      if (state.status == PlayerPlaybackStatus.playing &&
+          !_casting &&
+          _canReacquireAfterEngineError) {
+        DeviceLog.write(
+          'player',
+          'stream media missing bufferedEndMs=$missingFromMs',
+        );
+        _reacquireMissingMedia(missingFromMs);
+      }
+      return;
+    }
     final handoff = _handoff;
     if (handoff != null) {
       if (isError && fromVideo && !handoff.toVideo) {
@@ -1551,6 +1564,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
           'rawMs=$_rawAudioDurationMs '
           'confirmedMs=${_confirmedDuration.durationMs}',
     );
+    _reacquireMissingMedia(posMs);
+    return true;
+  }
+
+  /// Acquires the stream again to go on from [positionMs].
+  void _reacquireMissingMedia(int positionMs) {
     final failedId = _audioTrack?.videoId ?? state.currentTrack?.videoId;
     if (failedId != null && failedId.isNotEmpty) {
       _prefetch.invalidate(failedId);
@@ -1561,10 +1580,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _reacquireStream(
         anonymousOnly: false,
         engineError: const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
-        positionMs: posMs,
+        positionMs: positionMs,
       ),
     );
-    return true;
   }
 
   void _handleBackendCompleted({required bool fromVideo}) {

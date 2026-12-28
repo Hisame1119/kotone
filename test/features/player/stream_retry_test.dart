@@ -200,12 +200,16 @@ class _Engine extends MockAudioBackend {
   int Function(int load) rawFor = (_) => 0;
   int rawMs = 0;
 
+  /// Sent along with the next state only.
+  int? missingFromMs;
+
   @override
   Stream<AudioBackendState> get stateStream => super.stateStream.map(
     (s) => AudioBackendState(
       status: s.status,
       durationMs: s.durationMs,
       rawDurationMs: rawMs,
+      missingMediaFromMs: _takeMissing(),
       errorMessage: s.errorMessage,
     ),
   );
@@ -253,6 +257,12 @@ class _Engine extends MockAudioBackend {
       keepExternalPlayback: keepExternalPlayback,
       eagerPlay: eagerPlay,
     );
+  }
+
+  int? _takeMissing() {
+    final value = missingFromMs;
+    missingFromMs = null;
+    return value;
   }
 
   @override
@@ -867,6 +877,32 @@ void main() {
       expect(t.api.calls.length, calls);
       expect(t.state.isPlaying, isTrue);
     }, api: _VideoApi.new);
+  });
+
+  group('missing segments (#263)', () {
+    _retryTest('playback goes on from where the media ends', (t) async {
+      unawaited(t.player.playTrack(_a, queue: [_a], startPositionMs: 60000));
+      await t.wait();
+      t.engine.simulatePosition(73000);
+      t.engine.missingFromMs = 70000;
+      await t.engine.play();
+      await t.wait(s * 2);
+      expect(t.engine.loads, 2);
+      expect(t.engine.currentPositionMs, 70000);
+      expect(t.state.isPlaying, isTrue);
+      expect(t.sawError, isFalse);
+      expect(t.api.calls.map((c) => c.premium), everyElement(isTrue));
+    });
+
+    _retryTest('nothing happens while paused', (t) async {
+      await t.play();
+      await t.player.togglePlayPause();
+      t.engine.missingFromMs = 70000;
+      t.engine.simulateStateOnly(PlayerPlaybackStatus.paused);
+      await t.wait(s * 2);
+      expect(t.engine.loads, 1);
+      expect(t.state.status, PlayerPlaybackStatus.paused);
+    });
   });
 
   group('partly loaded stream (#221)', () {
