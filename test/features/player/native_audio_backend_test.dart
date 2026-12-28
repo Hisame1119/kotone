@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/native_audio_source_kind.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 
 void main() {
@@ -205,12 +207,12 @@ void main() {
       // 実際は HTTP 再生なのに kind=local と記録されて A/B 記録が汚れる。
       final attempts = <String>[];
       var fallbackNotified = false;
-      final loadedUrl = await loadNativeAudioSourceWithFallback(
+      final loaded = await loadNativeAudioSourceWithFallback(
         url: 'file:///tmp/demo.m4a',
         fallbackUrl: 'https://example.com/videoplayback?itag=140',
-        load: (url) async {
-          attempts.add(url);
-          if (url.startsWith('file:')) {
+        load: (source) async {
+          attempts.add(source.url);
+          if (source.kind == NativeAudioSourceKind.local) {
             throw StateError('local load failed');
           }
         },
@@ -222,10 +224,11 @@ void main() {
         'https://example.com/videoplayback?itag=140',
       ]);
       expect(fallbackNotified, isTrue);
-      expect(loadedUrl, 'https://example.com/videoplayback?itag=140');
+      expect(loaded.url, 'https://example.com/videoplayback?itag=140');
       expect(
         describeNativeAudioSourceForLog(
-          loadedUrl,
+          loaded.url,
+          kind: loaded.kind,
           platform: TargetPlatform.iOS,
           iosLocalPreciseTiming: false,
         ),
@@ -235,13 +238,13 @@ void main() {
 
     test('主音源が読めた場合とフォールバック不可の場合は読み直さない', () async {
       final attempts = <String>[];
-      final loadedUrl = await loadNativeAudioSourceWithFallback(
+      final loaded = await loadNativeAudioSourceWithFallback(
         url: 'file:///tmp/demo.m4a',
         fallbackUrl: 'https://example.com/videoplayback?itag=140',
-        load: (url) async => attempts.add(url),
+        load: (source) async => attempts.add(source.url),
       );
       expect(attempts, ['file:///tmp/demo.m4a']);
-      expect(loadedUrl, 'file:///tmp/demo.m4a');
+      expect(loaded.url, 'file:///tmp/demo.m4a');
 
       attempts.clear();
       await expectLater(
@@ -249,8 +252,8 @@ void main() {
           url: 'file:///tmp/demo.m4a',
           fallbackUrl: 'https://example.com/videoplayback?itag=140',
           canFallback: () => false,
-          load: (url) async {
-            attempts.add(url);
+          load: (source) async {
+            attempts.add(source.url);
             throw StateError('local load failed');
           },
         ),
@@ -369,18 +372,106 @@ void main() {
       expect(android.prioritizeTimeOverSizeThresholds, isTrue);
 
       final darwin = config.darwinLoadControl!;
-      // Off (#263): waiting to minimize stalling held the first audio
-      // until the forward buffer was judged full enough.
-      expect(darwin.automaticallyWaitsToMinimizeStalling, isFalse);
-      // Small on Darwin (#263, build 531): a 10-minute preferred
-      // forward buffer made AVPlayer fetch the whole track and the
-      // first audio waited for the buffered bar to fill. just_audio
-      // has no runtime setter to stage it small-then-large, so the
-      // start wins over the full-track bar on iOS.
+      // Each source sets its own (#263). just_audio does not pass on a chosen
+      // true to a new native player, so it has to start with it.
+      expect(darwin.automaticallyWaitsToMinimizeStalling, isTrue);
+      // Long enough to load a whole song, so the buffered bar fills.
       expect(
         darwin.preferredForwardBufferDuration,
-        const Duration(seconds: 10),
+        const Duration(minutes: 10),
       );
+    });
+  });
+
+  group('playlist packaging and stall waiting (#263)', () {
+    const http = 'https://example.com/videoplayback?itag=141';
+
+    test('packages only progressive HTTP songs on iOS', () {
+      bool packages(
+        String url, {
+        bool isLive = false,
+        TargetPlatform platform = TargetPlatform.iOS,
+      }) => shouldPackageNativeAudioSource(
+        url,
+        isLive: isLive,
+        platform: platform,
+      );
+      expect(packages(http), isTrue);
+      expect(packages(http, isLive: true), isFalse);
+      expect(packages(http, platform: TargetPlatform.android), isFalse);
+      expect(packages('https://example.com/index.m3u8'), isFalse);
+      expect(packages('file:///tmp/a.m4a'), isFalse);
+    });
+
+    test('waits for stalls only with segmented songs on iOS', () {
+      bool? waits(
+        NativeAudioSourceKind kind, {
+        bool isLive = false,
+        TargetPlatform platform = TargetPlatform.iOS,
+      }) => waitsToMinimizeStalling(kind, isLive: isLive, platform: platform);
+      for (final kind in NativeAudioSourceKind.values) {
+        final segmented =
+            kind == NativeAudioSourceKind.packaged ||
+            kind == NativeAudioSourceKind.manifest;
+        expect(waits(kind), segmented, reason: kind.name);
+        expect(waits(kind, isLive: true), isFalse, reason: kind.name);
+        expect(waits(kind, platform: TargetPlatform.android), isNull);
+      }
+    });
+
+    test('tries the playlist, the same URL, then the fallback', () async {
+      const packaged = NativePlaybackSource.packaged(
+        http,
+        engineUrl: 'data:playlist',
+      );
+      const fallback = 'https://example.com/fallback';
+      for (final failures in [0, 1, 2]) {
+        final attempts = <String>[];
+        final loaded = await loadNativeAudioSourceWithFallback(
+          url: http,
+          fallbackUrl: fallback,
+          package: () async => packaged,
+          load: (source) async {
+            attempts.add('${source.kind.name} ${source.url}');
+            if (attempts.length <= failures) throw StateError('failed');
+          },
+        );
+        final all = ['packaged $http', 'http $http', 'http $fallback'];
+        expect(attempts, all.sublist(0, failures + 1));
+        expect(
+          remainingNativeFallbacks(
+            loaded: loaded,
+            url: http,
+            fallbackUrl: fallback,
+          ).map((s) => 'http ${s.url}'),
+          all.sublist(failures + 1),
+        );
+      }
+    });
+
+    test('the completion log names the packaged source', () {
+      expect(
+        describeNativeAudioSourceForLog(
+          http,
+          kind: NativeAudioSourceKind.packaged,
+          platform: TargetPlatform.iOS,
+        ),
+        'kind=packaged precise=na',
+      );
+    });
+
+    test('engine messages lose every URI but keep the rest', () {
+      String? shown(String message) =>
+          nativePlaybackErrorMessage(PlayerException(7, message, 0)).detail;
+      expect(
+        shown('Cannot open https://r1.example.com/v?sig=SECRET (403)'),
+        'Cannot open (403)',
+      );
+      final onlyUri = nativePlaybackErrorMessage(
+        PlayerException(7, 'data:application/x;base64,U0VDUkVU', 0),
+      );
+      expect(onlyUri.kind, AppMessageKind.nativePlaybackErrorCode);
+      expect(onlyUri.code, 7);
     });
   });
 

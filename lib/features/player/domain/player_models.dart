@@ -60,6 +60,7 @@ class AudioBackendState {
     required this.status,
     required this.durationMs,
     this.rawDurationMs = 0,
+    this.missingMediaFromMs,
     this.errorMessage,
   });
 
@@ -69,6 +70,10 @@ class AudioBackendState {
   /// Length as reported by the engine, for sources that [audibleEndMs] can
   /// judge. 0 for all others.
   final int rawDurationMs;
+
+  /// Set when the engine ran out of media in the middle of the song: where the
+  /// loaded media ends. Nothing is audible from there on (#221).
+  final int? missingMediaFromMs;
   final AppMessage? errorMessage;
 }
 
