@@ -397,6 +397,31 @@ void main() {
     expectNoSecrets();
   });
 
+  test('a failure during playback keeps playing, or stays paused', () async {
+    for (final pause in ['never', 'before', 'while loading']) {
+      final engine = await warmUp();
+      await load();
+      await backend.play();
+      if (pause == 'before') await backend.pause();
+      engine.loadGate = Completer();
+      engine.calls.clear();
+      engine.fail(null);
+      await _settle();
+      if (pause == 'while loading') await backend.pause();
+      engine.loadGate!.complete();
+      engine.loadGate = null;
+      await _settle();
+      expect(engine.loads, ['load primary waits=false'], reason: pause);
+      expect(
+        states.last.status,
+        pause == 'never'
+            ? PlayerPlaybackStatus.playing
+            : PlayerPlaybackStatus.paused,
+        reason: pause,
+      );
+    }
+  });
+
   test('an error without a further source shows no URI', () async {
     for (final (message, shown) in [
       ('Lost file:///var/SECRET', 'Lost'),
@@ -497,16 +522,15 @@ void main() {
         expect(engine.loads, isEmpty);
       });
 
-      if (path != 'runtime fallback') {
-        test('a pause still loads, but does not play', () async {
-          await backend.pause();
-          open();
-          await pending;
-          await _settle();
-          expect(engine.loads, ['load $source']);
-          expect(engine.calls, isNot(contains('play')));
-        });
-      }
+      test('a pause still loads, but does not play', () async {
+        await backend.pause();
+        open();
+        await pending;
+        await _settle();
+        expect(engine.loads, ['load $source']);
+        expect(engine.calls, isNot(contains('play')));
+        expect(states.last.status, PlayerPlaybackStatus.paused);
+      });
     });
   }
 

@@ -1576,9 +1576,14 @@ class NativeAudioBackend implements AudioBackend {
       // below was treated as stale and swallowed, and the end state
       // misreported playing because player.playing stays true after
       // completion.
-      _eagerPlayIssuedGeneration = generation;
-      _snapshotLeftCompleted(generation);
-      await handler.play();
+      //
+      // A pause before or during the fallback load wins: the source then
+      // stays loaded and paused.
+      if (handler.playIntentIsPlay) {
+        _eagerPlayIssuedGeneration = generation;
+        _snapshotLeftCompleted(generation);
+        await handler.play();
+      }
       if (_disposed || generation != _loadGeneration) return;
       await _applySpeedIfNeeded(handler);
       if (_disposed || generation != _loadGeneration) return;
