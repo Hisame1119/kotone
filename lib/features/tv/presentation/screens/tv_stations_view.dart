@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../station/presentation/controllers/station_controller.dart';
+import '../../../station/presentation/providers/station_availability_provider.dart';
 import '../../../station/presentation/providers/station_catalog_providers.dart';
 import '../../../station/presentation/widgets/station_live_badge.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -26,17 +27,26 @@ class TvStationsView extends ConsumerStatefulWidget {
 }
 
 class _TvStationsViewState extends ConsumerState<TvStationsView> {
+  late final StationAvailabilityNotifier _availability;
   bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
+    _availability = ref.read(stationAvailabilityProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
         ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
       );
+      unawaited(refreshStationAvailability(ref));
     });
+  }
+
+  @override
+  void dispose() {
+    _availability.stopRefresh();
+    super.dispose();
   }
 
   Future<void> _refresh() async {

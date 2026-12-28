@@ -6,6 +6,7 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/station_history_store.dart';
+import 'station_availability_provider.dart';
 
 /// ステーションページの一覧を、固定 → ホーム → 履歴 → 検索の順に、
 /// videoId で重複を除いて組み立てる。ステーション以外は含めない。
@@ -91,6 +92,7 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
   static const List<String> queries = ['ステーション', 'Station'];
 
   DateTime? _retryAfter;
+  DateTime? _foundAt;
   Future<void>? _inFlight;
 
   /// テスト用の現在時刻。
@@ -98,6 +100,13 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
 
   @override
   List<YtmTrack> build() => const [];
+
+  /// Whether the live badges of the results still say something about now.
+  bool get isRecent {
+    final foundAt = _foundAt;
+    return foundAt != null &&
+        clock().difference(foundAt) < StationAvailabilityNotifier.resultTtl;
+  }
 
   Future<void> ensureFetched() {
     final retryAfter = _retryAfter;
@@ -115,7 +124,8 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
       try {
         final results = await api.search(
           queries[i],
-          filter: YtmSearchFilter.all,
+          // The unfiltered response only yields its top result.
+          filter: YtmSearchFilter.videos,
         );
         anySucceeded = true;
         final stations = results.where((t) => t.isStation).toList();
@@ -131,6 +141,7 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
     }
     if (!anySucceeded) return;
     final catalog = buildStationCatalog(search: found);
+    _foundAt = clock();
     _retryAfter = clock().add(catalog.isEmpty ? emptyCacheTtl : cacheTtl);
     DeviceLog.write(
       'station',
@@ -149,16 +160,58 @@ final stationSearchDiscoveryProvider =
 /// 直近に出した一覧診断ログの要約（同じ内容を繰り返し出さないため）。
 String? _lastCatalogLogSummary;
 
-/// ステーションページの一覧（一時項目を除く）。
-final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
+/// Stations the user pinned. They stay listed while off the air.
+final stationPinnedProvider = Provider<List<YtmTrack>>((ref) {
   final pins = ref.watch(ytmQuickAccessPinsProvider).value ?? const [];
   final shelves = ref.watch(ytmHomeShelvesProvider).value ?? const [];
-  final homeItems = [for (final shelf in shelves) ...shelf.items];
-  final pinned = [
+  return [
     ...pins,
-    for (final t in homeItems)
-      if (t.isPinned) t,
+    for (final shelf in shelves)
+      for (final t in shelf.items)
+        if (t.isPinned) t,
   ];
+});
+
+/// ステーションページの一覧（一時項目を除く）。配信していない局は、固定した
+/// ものだけ残す。
+final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
+  final all = ref.watch(stationUnfilteredCatalogProvider);
+  final offAir = ref.watch(stationAvailabilityProvider);
+  if (offAir.isEmpty) return all;
+  final pinnedIds = {
+    for (final t in ref.watch(stationPinnedProvider)) t.videoId,
+  };
+  return [
+    for (final t in all)
+      if (!offAir.contains(t.videoId) || pinnedIds.contains(t.videoId)) t,
+  ];
+});
+
+/// Checks which listed stations are still on the air: pinned ones first, then
+/// history, then the rest. Recent search results carry a current live badge
+/// already.
+Future<void> refreshStationAvailability(WidgetRef ref) {
+  final search = ref.read(stationSearchDiscoveryProvider);
+  final searched = {
+    if (ref.read(stationSearchDiscoveryProvider.notifier).isRecent)
+      for (final t in search) t.videoId,
+  };
+  final candidates = buildStationCatalog(
+    pinned: ref.read(stationPinnedProvider),
+    home: ref.read(stationHistoryProvider),
+    history: ref.read(stationUnfilteredCatalogProvider),
+  );
+  return ref.read(stationAvailabilityProvider.notifier).refresh([
+    for (final t in candidates)
+      if (!searched.contains(t.videoId)) t.videoId,
+  ]);
+}
+
+/// All known stations, whether on the air or not.
+final stationUnfilteredCatalogProvider = Provider<List<YtmTrack>>((ref) {
+  final shelves = ref.watch(ytmHomeShelvesProvider).value ?? const [];
+  final homeItems = [for (final shelf in shelves) ...shelf.items];
+  final pinned = ref.watch(stationPinnedProvider);
   final history = ref.watch(stationHistoryProvider);
   final search = ref.watch(stationSearchDiscoveryProvider);
   final catalog = buildStationCatalog(

@@ -16,6 +16,7 @@ const _station = YtmTrack(
 
 class _SearchApi implements YtmApiClient {
   int searchCalls = 0;
+  final Set<YtmSearchFilter> filters = {};
   List<YtmTrack> results = const [];
 
   @override
@@ -25,6 +26,7 @@ class _SearchApi implements YtmApiClient {
     CancelToken? cancelToken,
   }) async {
     searchCalls++;
+    filters.add(filter);
     return results;
   }
 
@@ -77,8 +79,15 @@ void main() {
       await ensure();
       expect(container.read(stationSearchDiscoveryProvider), [_station]);
       expect(DeviceLog.dump(), contains('cache=full'));
+      // Unfiltered results only yield the top one (#295).
+      expect(api.filters, {YtmSearchFilter.videos});
+
+      final discovery = container.read(stationSearchDiscoveryProvider.notifier);
+      expect(discovery.isRecent, isTrue);
 
       now = now.add(const Duration(hours: 1));
+      // The live badges are stale by now, so the stations are checked (#295).
+      expect(discovery.isRecent, isFalse);
       await ensure();
       expect(api.searchCalls, StationSearchDiscoveryNotifier.queries.length);
 

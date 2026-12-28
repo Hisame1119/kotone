@@ -701,6 +701,7 @@
   "stationClose": "Station schließen",
   "stationEmptyTitle": "Noch keine Stationen",
   "stationEmptyHint": "Hier erscheinen Stationen, die du im Schnellzugriff auf der Startseite anheftest oder über die Suche bzw. den Verlauf abspielst.",
+  "stationOffAir": "Diese Station sendet gerade nicht",
   "stationPlaybackFailed": "Diese Station kann nicht abgespielt werden",
   "privacyTitle": "Datenschutz",
   "privacyTileSubtitle": "Was wohin gesendet wird und was auf diesem Gerät bleibt",

@@ -701,6 +701,7 @@
   "stationClose": "İstasyonu kapat",
   "stationEmptyTitle": "Henüz istasyon yok",
   "stationEmptyHint": "Ana sayfada Hızlı erişime sabitlediğiniz ya da aramadan veya geçmişten oynattığınız istasyonlar burada görünür.",
+  "stationOffAir": "Bu istasyon şu anda yayında değil",
   "stationPlaybackFailed": "Bu istasyon oynatılamadı",
   "privacyTitle": "Gizlilik",
   "privacyTileSubtitle": "Neyin nereye gönderildiği ve bu cihazda neyin kaldığı",

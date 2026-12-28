@@ -701,6 +701,7 @@
   "stationClose": "Tutup stasiun",
   "stationEmptyTitle": "Belum ada stasiun",
   "stationEmptyHint": "Stasiun yang Anda sematkan di Akses cepat Beranda, atau yang diputar dari pencarian atau riwayat, akan muncul di sini.",
+  "stationOffAir": "Stasiun ini sedang tidak mengudara",
   "stationPlaybackFailed": "Tidak dapat memutar stasiun ini",
   "privacyTitle": "Privasi",
   "privacyTileSubtitle": "Apa yang dikirim ke mana, dan apa yang tetap di perangkat ini",

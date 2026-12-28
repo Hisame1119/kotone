@@ -11,6 +11,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/app_message.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
@@ -28,6 +29,7 @@ import '../../domain/station_live_chat_models.dart';
 import '../../domain/station_models.dart';
 import '../controllers/station_controller.dart';
 import '../controllers/station_live_chat_controller.dart';
+import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
 import '../widgets/station_action_rail.dart';
 import '../widgets/station_channel_row.dart';
@@ -82,6 +84,11 @@ class _StationLiveGeometry {
 const double _railHiddenAt = 0.45;
 
 /// Portrait layout mode for [StationScreen].
+String _stationErrorText(AppLocalizations l10n, StationState state) =>
+    state.errorMessage?.kind == AppMessageKind.stationOffAir
+    ? l10n.stationOffAir
+    : l10n.stationPlaybackFailed;
+
 enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
 
 /// Dedicated station live player screen (left of Home).
@@ -205,6 +212,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
       unawaited(
         ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
       );
+      if (widget.isPageVisible) unawaited(refreshStationAvailability(ref));
       _syncVisibilityNow();
       if (widget.isPageVisible) {
         unawaited(_stationNotifier.ensurePlayingCurrent());
@@ -221,6 +229,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (!widget.isPageVisible) {
+          ref.read(stationAvailabilityProvider.notifier).stopRefresh();
           _likeFeedbackTimer?.cancel();
           if (_likeFeedbackLiked != null) {
             setState(() => _likeFeedbackLiked = null);
@@ -229,6 +238,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
             _chatNotifier.deactivate();
           }
         } else {
+          unawaited(refreshStationAvailability(ref));
           unawaited(_stationNotifier.ensurePlayingCurrent());
           _syncChatActivation();
           if (_layout == _StationPortraitLayout.expandedDescription) {
@@ -1764,7 +1774,7 @@ class _VerticalLiveStationPage extends StatelessWidget {
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        l10n.stationPlaybackFailed,
+                        _stationErrorText(l10n, state),
                         key: const Key('station_error_text'),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -2005,7 +2015,7 @@ class _WideStationPage extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      l10n.stationPlaybackFailed,
+                      _stationErrorText(l10n, state),
                       key: const Key('station_error_text'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

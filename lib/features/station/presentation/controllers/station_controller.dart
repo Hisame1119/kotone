@@ -18,10 +18,15 @@ import '../../../player/domain/player_models.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
+import '../../../ytm/data/ytm_live_availability_api.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../domain/station_models.dart';
+import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
+
+/// Outcome of trying to start the live video.
+enum _LiveVideoStart { started, unavailable, offAir }
 
 /// Dedicated live station player sharing [AudioBackend] and
 /// [VideoPlaybackBackend] with [PlayerController] under [playbackOwnerProvider].
@@ -38,6 +43,9 @@ class StationController extends Notifier<StationState> {
 
   /// Maximum backend error recovery attempts for the active station.
   static const int maxRecoveryAttempts = 2;
+
+  /// Most off-air stations passed over in a row before giving up.
+  static const int maxOffAirSkips = 5;
 
   static const int _maxVisibilityRetries = 2;
   static const Duration _visibilityRetryDelay = Duration(milliseconds: 50);
@@ -546,9 +554,31 @@ class StationController extends Notifier<StationState> {
     ];
   }
 
+  /// Puts the shown and the loaded station back into [items] when they were
+  /// only dropped for being off the air. They go once the user is elsewhere.
+  List<YtmTrack> _keepShownOffAir(List<YtmTrack> items) {
+    final offAir = ref.read(stationAvailabilityProvider);
+    var result = items;
+    for (final track in [state.current, state.loadedTrack]) {
+      if (track == null ||
+          !offAir.contains(track.videoId) ||
+          result.any((t) => t.videoId == track.videoId)) {
+        continue;
+      }
+      // Behind the nearest listed station before it, to keep the order.
+      final before = state.items
+          .takeWhile((t) => t.videoId != track.videoId)
+          .map((t) => t.videoId)
+          .toSet();
+      final at = result.lastIndexWhere((t) => before.contains(t.videoId)) + 1;
+      result = [...result]..insert(at, track);
+    }
+    return result;
+  }
+
   void _applyCatalog(List<YtmTrack> catalog) {
     final currentId = state.current?.videoId;
-    final items = _mergeItems(state.temporary, catalog);
+    final items = _keepShownOffAir(_mergeItems(state.temporary, catalog));
     var index = currentId == null
         ? 0
         : items.indexWhere((t) => t.videoId == currentId);
@@ -574,13 +604,15 @@ class StationController extends Notifier<StationState> {
       clearTemporary: temporary == null,
       autoPlayArmed: true,
     );
-    if (state.loadedVideoId == track.videoId && _owns) {
+    if (state.loadedVideoId == track.videoId &&
+        _owns &&
+        state.status != StationPlaybackStatus.error) {
       if (!state.isPlaying) {
         await _playLoaded();
       }
       return;
     }
-    await _playIndex(state.index, chosenByUser: true);
+    await _playIndex(state.index, chosenByUser: true, skipOffAir: false);
   }
 
   /// Updates the focused station index and schedules auto-play after [settleDelay].
@@ -624,7 +656,7 @@ class StationController extends Notifier<StationState> {
         await _pauseLoaded();
       } else if (state.status == StationPlaybackStatus.error) {
         _recoveryAttempts = 0;
-        await _playIndex(state.index);
+        await _playIndex(state.index, skipOffAir: false);
       } else {
         await _playLoaded();
       }
@@ -644,7 +676,9 @@ class StationController extends Notifier<StationState> {
       final loadedIndex = state.items.indexWhere(
         (t) => t.videoId == state.loadedVideoId,
       );
-      if (loadedIndex >= 0) await _playIndex(loadedIndex);
+      if (loadedIndex >= 0) {
+        await _playIndex(loadedIndex, skipOffAir: false);
+      }
     } else {
       await _playLoaded();
     }
@@ -779,6 +813,8 @@ class StationController extends Notifier<StationState> {
     int index, {
     bool recovery = false,
     bool chosenByUser = false,
+    bool skipOffAir = true,
+    int offAirSkips = 0,
   }) async {
     if (index < 0 || index >= state.items.length) return;
     if (ref.read(playbackTargetProvider) != PlaybackTarget.phone) {
@@ -786,6 +822,7 @@ class StationController extends Notifier<StationState> {
       if (index >= state.items.length) return;
     }
     final track = state.items[index];
+    final step = state.switchStep;
     final generation = ++_generation;
     _visibilityGeneration++;
     if (!recovery) _recoveryAttempts = 0;
@@ -810,19 +847,36 @@ class StationController extends Notifier<StationState> {
       isUsingVideoBackend: false,
       clearError: true,
     );
+    // An off-air station that was left can go now.
+    _applyCatalog(ref.read(stationCatalogProvider));
+
+    void onOffAir() => _handleOffAir(
+      track,
+      // A station that ends while playing says so instead of jumping away.
+      skip: skipOffAir && !recovery,
+      step: step,
+      skips: offAirSkips,
+    );
 
     // Prefer the live video stream when supported, on screen or not,
     // falling back seamlessly to audio-only HLS without surfacing an error.
     final videoApi = ref.read(ytmVideoStreamApiProvider);
     final wantVideo = _videoBackend.isSupported && videoApi != null;
     if (wantVideo) {
-      final startedVideo = await _tryStartLiveVideo(
+      final video = await _tryStartLiveVideo(
         track: track,
         generation: generation,
         cancelToken: token,
         recovery: recovery,
       );
-      if (startedVideo || !ref.mounted || generation != _generation || !_owns) {
+      if (video == _LiveVideoStart.started ||
+          !ref.mounted ||
+          generation != _generation ||
+          !_owns) {
+        return;
+      }
+      if (video == _LiveVideoStart.offAir) {
+        onOffAir();
         return;
       }
     }
@@ -859,6 +913,14 @@ class StationController extends Notifier<StationState> {
         'resolve empty attempt=$attempt/$resolveAttempts '
             'recovery=$recovery elapsedMs=${stopwatch.elapsedMilliseconds}',
       );
+      if (!wantVideo && attempt == 1) {
+        final offAir = await _isOffAir(track, token);
+        if (!ref.mounted || generation != _generation || !_owns) return;
+        if (offAir) {
+          onOffAir();
+          return;
+        }
+      }
       if (attempt < resolveAttempts) {
         await Future<void>.delayed(resolveRetryDelay);
         if (!ref.mounted || generation != _generation || !_owns) return;
@@ -896,14 +958,56 @@ class StationController extends Notifier<StationState> {
     }
   }
 
-  Future<bool> _tryStartLiveVideo({
+  Future<bool> _isOffAir(YtmTrack track, CancelToken cancelToken) async =>
+      await ref
+          .read(stationAvailabilityProvider.notifier)
+          .check(track.videoId, cancelToken: cancelToken) ==
+      YtmLiveAvailability.offAir;
+
+  /// Moves on from [track], which is not being broadcast, or says so when it
+  /// was asked for by name, is pinned, or too many were passed over already.
+  void _handleOffAir(
+    YtmTrack track, {
+    required bool skip,
+    required int step,
+    required int skips,
+  }) {
+    final count = state.items.length;
+    final canSkip =
+        skip &&
+        skips < maxOffAirSkips &&
+        count > 1 &&
+        // Not while the user is already swiping elsewhere.
+        state.current?.videoId == track.videoId &&
+        !ref.read(stationPinnedProvider).any((t) => t.videoId == track.videoId);
+    DeviceLog.write('station', 'off air skip=$canSkip skips=$skips');
+    if (!canSkip) {
+      state = state.copyWith(
+        status: StationPlaybackStatus.error,
+        errorMessage: const AppMessage(AppMessageKind.stationOffAir),
+      );
+      return;
+    }
+    final direction = step < 0 ? -1 : 1;
+    final next = (state.index + direction) % count;
+    state = state.copyWith(
+      index: next,
+      switchStep: direction,
+      clearTemporary: state.temporary?.videoId == track.videoId,
+    );
+    unawaited(_playIndex(next, offAirSkips: skips + 1));
+  }
+
+  Future<_LiveVideoStart> _tryStartLiveVideo({
     required YtmTrack track,
     required int generation,
     required CancelToken cancelToken,
     required bool recovery,
   }) async {
     final videoApi = ref.read(ytmVideoStreamApiProvider);
-    if (videoApi == null || !_videoBackend.isSupported) return false;
+    if (videoApi == null || !_videoBackend.isSupported) {
+      return _LiveVideoStart.unavailable;
+    }
 
     YtmStreamInfo? stream;
     for (var attempt = 1; attempt <= resolveAttempts; attempt++) {
@@ -914,7 +1018,9 @@ class StationController extends Notifier<StationState> {
           cancelToken: cancelToken,
         );
       } on DioException catch (e) {
-        if (e.type == DioExceptionType.cancel) return false;
+        if (e.type == DioExceptionType.cancel) {
+          return _LiveVideoStart.unavailable;
+        }
         DeviceLog.write(
           'station',
           'video resolve failed kind=${e.runtimeType} attempt=$attempt '
@@ -930,19 +1036,26 @@ class StationController extends Notifier<StationState> {
         stream = null;
       }
       if (!ref.mounted || generation != _generation || !_owns) {
-        return false;
+        return _LiveVideoStart.unavailable;
       }
       if (stream != null && stream.hasVideo && stream.isLive) break;
       stream = null;
+      if (attempt == 1) {
+        final offAir = await _isOffAir(track, cancelToken);
+        if (!ref.mounted || generation != _generation || !_owns) {
+          return _LiveVideoStart.unavailable;
+        }
+        if (offAir) return _LiveVideoStart.offAir;
+      }
       if (attempt < resolveAttempts) {
         await Future<void>.delayed(resolveRetryDelay);
         if (!ref.mounted || generation != _generation || !_owns) {
-          return false;
+          return _LiveVideoStart.unavailable;
         }
       }
     }
 
-    if (stream == null) return false;
+    if (stream == null) return _LiveVideoStart.unavailable;
 
     _backendSwitchSuppressCount++;
     try {
@@ -965,14 +1078,14 @@ class StationController extends Notifier<StationState> {
         try {
           await _videoBackend.stop();
         } catch (_) {}
-        return false;
+        return _LiveVideoStart.unavailable;
       }
 
       if (!ref.mounted || generation != _generation || !_owns) {
         try {
           await _videoBackend.stop();
         } catch (_) {}
-        return false;
+        return _LiveVideoStart.unavailable;
       }
 
       state = state.copyWith(isUsingVideoBackend: true);
@@ -983,7 +1096,7 @@ class StationController extends Notifier<StationState> {
     try {
       if (!_isAppForeground) _resumeOnReturn = true;
       await _videoBackend.play();
-      return true;
+      return _LiveVideoStart.started;
     } catch (e) {
       DeviceLog.write(
         'station',
@@ -1000,7 +1113,7 @@ class StationController extends Notifier<StationState> {
       } finally {
         _backendSwitchSuppressCount--;
       }
-      return false;
+      return _LiveVideoStart.unavailable;
     }
   }
 
@@ -1009,6 +1122,7 @@ class StationController extends Notifier<StationState> {
     if (_historyRecordedGeneration == _generation) return;
     final track = state.loadedTrack;
     if (track == null) return;
+    ref.read(stationAvailabilityProvider.notifier).markOnAir(track.videoId);
     _historyRecordedGeneration = _generation;
     ref.read(stationHistoryProvider.notifier).record(track);
     ref.read(playerControllerProvider.notifier).recordExternalRecent(track);
