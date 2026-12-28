@@ -701,6 +701,7 @@
   "stationClose": "Close station",
   "stationEmptyTitle": "No stations yet",
   "stationEmptyHint": "Stations you pin to Quick access on Home, or play from search or history, appear here.",
+  "stationOffAir": "This station is off the air",
   "stationPlaybackFailed": "Couldn't play this station",
   "privacyTitle": "Privacy",
   "privacyTileSubtitle": "What is sent where, and what stays on this device",

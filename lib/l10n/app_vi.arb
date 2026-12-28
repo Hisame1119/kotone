@@ -701,6 +701,7 @@
   "stationClose": "Đóng đài phát",
   "stationEmptyTitle": "Chưa có đài phát nào",
   "stationEmptyHint": "Các đài phát bạn ghim vào Truy cập nhanh ở Trang chủ, hoặc phát từ tìm kiếm hay lịch sử, sẽ hiển thị ở đây.",
+  "stationOffAir": "Đài phát này hiện không phát sóng",
   "stationPlaybackFailed": "Không thể phát đài phát này",
   "privacyTitle": "Quyền riêng tư",
   "privacyTileSubtitle": "Nội dung nào được gửi đi đâu và nội dung nào ở lại trên thiết bị này",

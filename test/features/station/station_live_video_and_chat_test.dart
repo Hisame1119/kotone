@@ -44,6 +44,7 @@ import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_com
 import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_mini_player.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_chat_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_availability_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
@@ -100,10 +101,12 @@ class _FakeStationLiveApi
     implements
         YtmApiClient,
         YtmLiveStreamApi,
+        YtmLiveAvailabilityApi,
         YtmVideoStreamApi,
         YtmPairingApi,
         YtmLiveChatApi {
   bool returnLiveVideo = true;
+  final Set<String> offAir = {};
   Duration liveVideoDelay = Duration.zero;
   Duration liveAudioDelay = Duration.zero;
   final List<String> liveVideoCalls = [];
@@ -116,6 +119,14 @@ class _FakeStationLiveApi
   Future<StationLiveChatPage> Function(String videoId)? onInitialChat;
   Future<StationLiveChatPage> Function(String continuation)? onContinuationChat;
   Future<String?> Function(String videoId)? onFetchDescription;
+
+  @override
+  Future<YtmLiveAvailability> checkLiveAvailability(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => offAir.contains(videoId)
+      ? YtmLiveAvailability.offAir
+      : YtmLiveAvailability.onAir;
 
   @override
   Future<YtmStreamInfo?> resolveLiveVideoStream(
@@ -132,7 +143,7 @@ class _FakeStationLiveApi
         type: DioExceptionType.cancel,
       );
     }
-    if (!returnLiveVideo) return null;
+    if (!returnLiveVideo || offAir.contains(videoId)) return null;
     return YtmStreamInfo(
       videoId: videoId,
       url: 'https://video.invalid/$videoId.m3u8',
@@ -465,7 +476,7 @@ Future<_WidgetHarness> _pumpStationScreen(
         signedIn ? _SignedInAuth.new : _SignedOutAuth.new,
       ),
       _testCatalogProvider.overrideWith(() => _TestCatalog(catalog)),
-      stationCatalogProvider.overrideWith(
+      stationUnfilteredCatalogProvider.overrideWith(
         (ref) => ref.watch(_testCatalogProvider),
       ),
       if (lowPowerMode) effectiveLowPowerProvider.overrideWithValue(true),
@@ -3586,6 +3597,58 @@ void main() {
         await tester.pump(const Duration(milliseconds: 48));
         unawaited(station.skip(-1));
         await check();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('#295: a swipe passes over an off-air station', (tester) async {
+      const tracks = [_station1, _station2, _station3];
+      final api = _FakeStationLiveApi();
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        viewPadding: insets,
+        catalog: tracks,
+        customApi: api,
+      );
+      expect(stateOf(h).loadedVideoId, _station1.videoId);
+      // It ends after the list was checked.
+      api.offAir.add(_station2.videoId);
+      await swipeUp(tester);
+      await _pumpFrames(tester, count: 60);
+
+      expect(stateOf(h).loadedVideoId, _station3.videoId);
+      expect(stateOf(h).status, StationPlaybackStatus.playing);
+      expectShown(tester, _station3);
+      expect(count(tester), '2 / 2');
+      expect(find.byKey(const Key('station_error_text')), findsNothing);
+
+      // The pager still pages normally afterwards.
+      await swipeUp(tester);
+      await _pumpFrames(tester, count: 60);
+      expect(stateOf(h).loadedVideoId, _station1.videoId);
+      expectShown(tester, _station1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('#295: a station opened by name says it is off the air', (
+      tester,
+    ) async {
+      for (final size in const [phone, Size(915, 412)]) {
+        final api = _FakeStationLiveApi()..offAir.add(_station2.videoId);
+        final h = await _pumpStationScreen(
+          tester,
+          size: size,
+          catalog: const [_station1, _station2],
+          customApi: api,
+        );
+        await h.container
+            .read(stationControllerProvider.notifier)
+            .openAndPlay(_station2);
+        await _pumpFrames(tester, count: 60);
+        expect(stateOf(h).current?.videoId, _station2.videoId);
+        expect(find.text('This station is off the air'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       }

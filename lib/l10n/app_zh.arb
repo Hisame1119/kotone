@@ -701,6 +701,7 @@
   "stationClose": "关闭电台",
   "stationEmptyTitle": "暂无电台",
   "stationEmptyHint": "固定到主页快捷访问的电台，以及从搜索或历史记录中播放的电台会显示在这里。",
+  "stationOffAir": "此电台目前未在直播",
   "stationPlaybackFailed": "无法播放此电台",
   "privacyTitle": "隐私",
   "privacyTileSubtitle": "哪些内容发送到哪里，哪些保留在本设备上",

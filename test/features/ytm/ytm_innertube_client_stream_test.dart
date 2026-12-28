@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_availability_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
 class _PlayerTestAdapter implements HttpClientAdapter {
@@ -253,6 +254,106 @@ void main() {
       expect(info?.url, contains('tag=producer_second'));
     },
   );
+
+  group('checkLiveAvailability', () {
+    Map<String, dynamic> okResponse({required bool live}) => {
+      'playabilityStatus': {'status': 'OK'},
+      'videoDetails': {'lengthSeconds': '0', if (live) 'isLive': true},
+      'streamingData': {
+        'hlsManifestUrl': 'https://manifest.googlevideo.com/live.m3u8',
+        'adaptiveFormats': [
+          {
+            'itag': 140,
+            'mimeType': 'audio/mp4; codecs="mp4a.40.2"',
+            'bitrate': 129000,
+            'url': 'https://rr1---sn-test.googlevideo.com/videoplayback',
+          },
+        ],
+      },
+    };
+
+    Future<(YtmLiveAvailability, List<String>)> run(
+      Map<String, dynamic> answers,
+    ) async {
+      final seen = <String>[];
+      final adapter = _PlayerTestAdapter((options, body) {
+        if (options.path.contains('browse')) {
+          return {
+            'responseContext': {'visitorData': 'vd'},
+          };
+        }
+        final name = _clientNameOf(body);
+        seen.add(name);
+        final answer = answers[name];
+        return answer is int
+            ? DioException(
+                requestOptions: options,
+                response: Response(requestOptions: options, statusCode: answer),
+                type: DioExceptionType.badResponse,
+              )
+            : answer;
+      });
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+      return (await client.checkLiveAvailability('vid'), seen);
+    }
+
+    test('is on the air as soon as one route streams it live', () async {
+      final (first, seen) = await run({'VISIONOS': okResponse(live: true)});
+      expect(first, YtmLiveAvailability.onAir);
+      expect(seen, ['VISIONOS']);
+
+      final (second, _) = await run({
+        'VISIONOS': _statusResponse('UNPLAYABLE'),
+        'IOS': okResponse(live: true),
+      });
+      expect(second, YtmLiveAvailability.onAir);
+    });
+
+    test('is off the air only when every route says so', () async {
+      final (result, seen) = await run({
+        'VISIONOS': _statusResponse('UNPLAYABLE'),
+        'IOS': _statusResponse('LIVE_STREAM_OFFLINE'),
+        'IOS_PRODUCER': _statusResponse('ERROR'),
+      });
+      expect(result, YtmLiveAvailability.offAir);
+      expect(seen, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
+
+      final (recording, _) = await run({
+        for (final name in ['VISIONOS', 'IOS', 'IOS_PRODUCER'])
+          name: okResponse(live: false),
+      });
+      expect(recording, YtmLiveAvailability.offAir);
+    });
+
+    test('any unclear answer makes it unknown', () async {
+      for (final unclear in <Object>[
+        _statusResponse('LOGIN_REQUIRED'),
+        _statusResponse('SOMETHING_NEW'),
+        // Playable, but nothing to play.
+        _statusResponse('OK'),
+        <String, dynamic>{},
+        429,
+        503,
+      ]) {
+        for (final position in ['VISIONOS', 'IOS', 'IOS_PRODUCER']) {
+          final (result, seen) = await run({
+            for (final name in ['VISIONOS', 'IOS', 'IOS_PRODUCER'])
+              name: name == position ? unclear : _statusResponse('UNPLAYABLE'),
+          });
+          expect(
+            result,
+            YtmLiveAvailability.unknown,
+            reason: '$position $unclear',
+          );
+          // The routes after it are left alone.
+          expect(seen.last, position);
+        }
+      }
+    });
+  });
 
   test('web live resolution keeps the native route order', () async {
     final seenClients = <String>[];

@@ -701,6 +701,7 @@
   "stationClose": "스테이션 닫기",
   "stationEmptyTitle": "아직 스테이션이 없어요",
   "stationEmptyHint": "홈의 빠른 액세스에 고정했거나 검색·기록에서 재생한 스테이션이 여기에 표시돼요.",
+  "stationOffAir": "이 스테이션은 지금 방송 중이 아니에요",
   "stationPlaybackFailed": "이 스테이션을 재생할 수 없어요",
   "privacyTitle": "개인정보",
   "privacyTileSubtitle": "무엇이 어디로 전송되고, 무엇이 기기에 남는지",

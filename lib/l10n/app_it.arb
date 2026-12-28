@@ -701,6 +701,7 @@
   "stationClose": "Chiudi stazione",
   "stationEmptyTitle": "Ancora nessuna stazione",
   "stationEmptyHint": "Qui compaiono le stazioni fissate nell’Accesso rapido della Home o riprodotte dalla ricerca o dalla cronologia.",
+  "stationOffAir": "Questa stazione non è in onda",
   "stationPlaybackFailed": "Impossibile riprodurre questa stazione",
   "privacyTitle": "Dati e privacy",
   "privacyTileSubtitle": "Cosa viene inviato dove e cosa resta su questo dispositivo",

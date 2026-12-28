@@ -11,6 +11,7 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_live_chat_api.dart';
+import '../../data/ytm_live_availability_api.dart';
 import '../../data/ytm_live_stream_api.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
@@ -765,6 +766,15 @@ final savedEpisodesProvider =
 final ytmLiveStreamApiProvider = Provider<YtmLiveStreamApi?>((ref) {
   final client = ref.watch(ytmInnerTubeClientProvider);
   return client is YtmLiveStreamApi ? client as YtmLiveStreamApi : null;
+});
+
+/// Tells ended live streams from temporary failures (null when the client does
+/// not support it).
+final ytmLiveAvailabilityApiProvider = Provider<YtmLiveAvailabilityApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmLiveAvailabilityApi
+      ? client as YtmLiveAvailabilityApi
+      : null;
 });
 
 /// Song/MV pairing API provider (null when the active client does not support it).

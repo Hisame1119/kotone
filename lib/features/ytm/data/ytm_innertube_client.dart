@@ -16,6 +16,7 @@ import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
 import 'ytm_innertube_parser.dart';
 import 'ytm_live_chat_api.dart';
+import 'ytm_live_availability_api.dart';
 import 'ytm_live_stream_api.dart';
 import 'ytm_pairing_matcher.dart';
 import 'ytm_playback_stream_api.dart';
@@ -220,6 +221,7 @@ class YtmInnerTubeClient
         YtmCreditsApi,
         YtmTrackLikeCountApi,
         YtmLiveStreamApi,
+        YtmLiveAvailabilityApi,
         YtmPlaybackStreamApi,
         YtmLiveChatApi,
         YtmPairingApi,
@@ -1968,52 +1970,8 @@ class YtmInnerTubeClient
     _AnonymousResolution resolution, {
     bool forLive = false,
   }) async {
-    Future<_PlayerRouteResult> tryRoute(String clientName) {
-      return switch (clientName) {
-        'VISIONOS' => _tryPlayerRoute(
-          videoId: videoId,
-          clientName: 'VISIONOS',
-          clientVersion: visionOsClientVersion,
-          clientId: '101',
-          userAgent: visionOsUserAgent,
-          extraClientContext: const {
-            'deviceMake': 'Apple',
-            'deviceModel': 'RealityDevice17,1',
-            'osName': 'visionOS',
-            'osVersion': '26.5.23O471',
-          },
-          resolution: resolution,
-        ),
-        'IOS_PRODUCER' => _tryPlayerRoute(
-          videoId: videoId,
-          clientName: 'IOS_PRODUCER',
-          clientVersion: iosProducerClientVersion,
-          clientId: '92',
-          userAgent: iosProducerUserAgent,
-          extraClientContext: const {
-            'deviceMake': 'Apple',
-            'deviceModel': 'iPhone16,2',
-            'osName': 'iPhone',
-            'osVersion': '18.3.2.22D82',
-          },
-          resolution: resolution,
-        ),
-        _ => _tryPlayerRoute(
-          videoId: videoId,
-          clientName: 'IOS',
-          clientVersion: iosClientVersion,
-          clientId: '5',
-          userAgent: iosUserAgent,
-          extraClientContext: const {
-            'deviceMake': 'Apple',
-            'deviceModel': 'iPhone16,2',
-            'osName': 'iPhone',
-            'osVersion': '18.3.2.22D82',
-          },
-          resolution: resolution,
-        ),
-      };
-    }
+    Future<_PlayerRouteResult> tryRoute(String clientName) =>
+        _tryAudioRoute(videoId, clientName, resolution);
 
     await _ensurePlayerVisitorData(resolution);
     final visionOs = await tryRoute('VISIONOS');
@@ -2068,6 +2026,85 @@ class YtmInnerTubeClient
       trackUnavailable: routes.every((r) => r.unplayable || r.videoMissing),
       videoMissing: routes.every((r) => r.videoMissing),
     );
+  }
+
+  /// One audio attempt through the anonymous route [clientName].
+  Future<_PlayerRouteResult> _tryAudioRoute(
+    String videoId,
+    String clientName,
+    _AnonymousResolution resolution,
+  ) {
+    return switch (clientName) {
+      'VISIONOS' => _tryPlayerRoute(
+        videoId: videoId,
+        clientName: 'VISIONOS',
+        clientVersion: visionOsClientVersion,
+        clientId: '101',
+        userAgent: visionOsUserAgent,
+        extraClientContext: const {
+          'deviceMake': 'Apple',
+          'deviceModel': 'RealityDevice17,1',
+          'osName': 'visionOS',
+          'osVersion': '26.5.23O471',
+        },
+        resolution: resolution,
+      ),
+      'IOS_PRODUCER' => _tryPlayerRoute(
+        videoId: videoId,
+        clientName: 'IOS_PRODUCER',
+        clientVersion: iosProducerClientVersion,
+        clientId: '92',
+        userAgent: iosProducerUserAgent,
+        extraClientContext: const {
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+        },
+        resolution: resolution,
+      ),
+      _ => _tryPlayerRoute(
+        videoId: videoId,
+        clientName: 'IOS',
+        clientVersion: iosClientVersion,
+        clientId: '5',
+        userAgent: iosUserAgent,
+        extraClientContext: const {
+          'deviceMake': 'Apple',
+          'deviceModel': 'iPhone16,2',
+          'osName': 'iPhone',
+          'osVersion': '18.3.2.22D82',
+        },
+        resolution: resolution,
+      ),
+    };
+  }
+
+  @override
+  Future<YtmLiveAvailability> checkLiveAvailability(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (videoId.trim().isEmpty) return YtmLiveAvailability.unknown;
+    final resolution = _AnonymousResolution(
+      totalTimeout: _anonymousTimeout,
+      attemptTimeout: _anonymousAttemptTimeout,
+      outerCancelToken: cancelToken,
+      visitorData: _playerVisitorData,
+    );
+    try {
+      // Off the air only when every route agrees. The first unclear answer
+      // (LOGIN_REQUIRED, an error, ...) settles it as unknown.
+      for (final clientName in const ['VISIONOS', 'IOS', 'IOS_PRODUCER']) {
+        await _ensurePlayerVisitorData(resolution);
+        final result = await _tryAudioRoute(videoId, clientName, resolution);
+        if (result.stream?.isLive ?? false) return YtmLiveAvailability.onAir;
+        if (!result.saysOffAir) return YtmLiveAvailability.unknown;
+      }
+      return YtmLiveAvailability.offAir;
+    } on _AnonymousAttemptTimeout {
+      return YtmLiveAvailability.unknown;
+    }
   }
 
   /// 1 経路分の player 試行。ネットワーク／HTTP エラーと 1 試行の
@@ -2366,6 +2403,7 @@ class YtmInnerTubeClient
         stream: stream,
         unplayable: statusName == 'UNPLAYABLE',
         videoMissing: statusName == 'ERROR',
+        liveOffline: statusName == 'LIVE_STREAM_OFFLINE',
         playabilityUnavailable: playabilityUnavailable && stream == null,
       );
     } on _AnonymousAttemptTimeout catch (e) {
@@ -3250,6 +3288,7 @@ class _PlayerRouteResult {
     this.unplayable = false,
     this.videoMissing = false,
     this.playabilityUnavailable = false,
+    this.liveOffline = false,
     this.error,
   });
 
@@ -3264,6 +3303,17 @@ class _PlayerRouteResult {
   /// UNPLAYABLE 等の再生不可系応答でストリームが無かったか
   /// （IOS_PRODUCER の発火条件）。
   final bool playabilityUnavailable;
+
+  /// Whether the status was LIVE_STREAM_OFFLINE.
+  final bool liveOffline;
+
+  /// Whether this route definitely has no live stream. A playable recording of
+  /// an ended broadcast counts too.
+  bool get saysOffAir =>
+      unplayable ||
+      videoMissing ||
+      liveOffline ||
+      (stream != null && !stream!.isLive);
 
   /// ネットワーク／HTTP エラーまたは 1 試行タイムアウトの例外。
   final DioException? error;

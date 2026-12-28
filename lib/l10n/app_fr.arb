@@ -701,6 +701,7 @@
   "stationClose": "Fermer la station",
   "stationEmptyTitle": "Aucune station pour le moment",
   "stationEmptyHint": "Les stations épinglées dans l’Accès rapide de l’Accueil, ou lancées depuis la recherche ou l’historique, s’affichent ici.",
+  "stationOffAir": "Cette station n'est pas en direct",
   "stationPlaybackFailed": "Impossible de lire cette station",
   "privacyTitle": "Confidentialité",
   "privacyTileSubtitle": "Ce qui est envoyé où, et ce qui reste sur cet appareil",

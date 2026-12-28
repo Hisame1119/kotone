@@ -2689,6 +2689,10 @@
   "@stationEmptyHint": {
     "description": "ステーションページの一覧が空のときの説明"
   },
+  "stationOffAir": "このステーションは現在配信していません",
+  "@stationOffAir": {
+    "description": "Station screen: shown instead of the playback error when the broadcast has ended or is paused"
+  },
   "stationPlaybackFailed": "このステーションを再生できませんでした",
   "@stationPlaybackFailed": {
     "description": "ステーションを再生できなかったときの案内"
