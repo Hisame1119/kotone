@@ -77,6 +77,41 @@ class LyricsHideSwitchResult {
   final bool stale;
 }
 
+/// Outcome of adding one or more tracks to the playback queue.
+class QueueAddResult {
+  const QueueAddResult({
+    required this.addedCount,
+    this.hiddenExplicit = false,
+    this.startedPlayback = false,
+  });
+
+  /// Number of tracks actually added (or started when the queue was empty).
+  final int addedCount;
+
+  /// True only when at least one non-live playable track was provided and
+  /// all of them were excluded by the "Hide explicit songs" setting.
+  final bool hiddenExplicit;
+
+  /// True when the queue was empty so playback started immediately.
+  final bool startedPlayback;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QueueAddResult &&
+          other.addedCount == addedCount &&
+          other.hiddenExplicit == hiddenExplicit &&
+          other.startedPlayback == startedPlayback;
+
+  @override
+  int get hashCode => Object.hash(addedCount, hiddenExplicit, startedPlayback);
+
+  @override
+  String toString() =>
+      'QueueAddResult(addedCount: $addedCount, '
+      'hiddenExplicit: $hiddenExplicit, startedPlayback: $startedPlayback)';
+}
+
 /// One running stream acquisition, including the waits between attempts.
 ///
 /// Whoever replaces or stops it cancels it, and every step checks that it is
@@ -2669,64 +2704,92 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   /// 「次に再生」として現在位置の直後に楽曲を挿入する。
-  void enqueueNext(YtmTrack track) {
-    if (!track.isPlayable || track.isLiveStream) return;
-    if (ref.read(hideExplicitProvider) && track.isExplicit) return;
+  QueueAddResult enqueueNext(YtmTrack track) {
+    if (!track.isPlayable || track.isLiveStream) {
+      return const QueueAddResult(addedCount: 0);
+    }
+    if (ref.read(hideExplicitProvider) && track.isExplicit) {
+      return const QueueAddResult(addedCount: 0, hiddenExplicit: true);
+    }
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
-      return;
+      return const QueueAddResult(addedCount: 1, startedPlayback: true);
     }
     final nextQueue = [...state.queue];
     final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
     nextQueue.insert(insertAt, track);
     state = state.copyWith(queue: nextQueue);
+    return const QueueAddResult(addedCount: 1);
   }
 
   /// キュー末尾に楽曲を追加する。
-  void addToQueue(YtmTrack track) {
-    if (!track.isPlayable || track.isLiveStream) return;
-    if (ref.read(hideExplicitProvider) && track.isExplicit) return;
+  QueueAddResult addToQueue(YtmTrack track) {
+    if (!track.isPlayable || track.isLiveStream) {
+      return const QueueAddResult(addedCount: 0);
+    }
+    if (ref.read(hideExplicitProvider) && track.isExplicit) {
+      return const QueueAddResult(addedCount: 0, hiddenExplicit: true);
+    }
     if (state.queue.isEmpty) {
       unawaited(playTrack(track));
-      return;
+      return const QueueAddResult(addedCount: 1, startedPlayback: true);
     }
     state = state.copyWith(queue: [...state.queue, track]);
+    return const QueueAddResult(addedCount: 1);
   }
 
   /// 「次に再生」として複数曲を、順番どおり現在位置の直後に挿入する。
   /// キューが空なら先頭から再生する。
-  void enqueueNextAll(List<YtmTrack> tracks) {
+  QueueAddResult enqueueNextAll(List<YtmTrack> tracks) {
     final hideExplicit = ref.read(hideExplicitProvider);
-    final playable = [
+    final candidates = [
       for (final t in tracks)
-        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
-          t,
+        if (t.isPlayable && !t.isLiveStream) t,
     ];
-    if (playable.isEmpty) return;
+    if (candidates.isEmpty) {
+      return const QueueAddResult(addedCount: 0);
+    }
+    final playable = [
+      for (final t in candidates)
+        if (!hideExplicit || !t.isExplicit) t,
+    ];
+    if (playable.isEmpty) {
+      return const QueueAddResult(addedCount: 0, hiddenExplicit: true);
+    }
     if (state.queue.isEmpty) {
       unawaited(playQueue(playable));
-      return;
+      return QueueAddResult(addedCount: playable.length, startedPlayback: true);
     }
     final nextQueue = [...state.queue];
     final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
     nextQueue.insertAll(insertAt, playable);
     state = state.copyWith(queue: nextQueue);
+    return QueueAddResult(addedCount: playable.length);
   }
 
   /// キュー末尾に複数曲を順番どおり追加する。キューが空なら先頭から再生する。
-  void addAllToQueue(List<YtmTrack> tracks) {
+  QueueAddResult addAllToQueue(List<YtmTrack> tracks) {
     final hideExplicit = ref.read(hideExplicitProvider);
-    final playable = [
+    final candidates = [
       for (final t in tracks)
-        if (t.isPlayable && !t.isLiveStream && (!hideExplicit || !t.isExplicit))
-          t,
+        if (t.isPlayable && !t.isLiveStream) t,
     ];
-    if (playable.isEmpty) return;
+    if (candidates.isEmpty) {
+      return const QueueAddResult(addedCount: 0);
+    }
+    final playable = [
+      for (final t in candidates)
+        if (!hideExplicit || !t.isExplicit) t,
+    ];
+    if (playable.isEmpty) {
+      return const QueueAddResult(addedCount: 0, hiddenExplicit: true);
+    }
     if (state.queue.isEmpty) {
       unawaited(playQueue(playable));
-      return;
+      return QueueAddResult(addedCount: playable.length, startedPlayback: true);
     }
     state = state.copyWith(queue: [...state.queue, ...playable]);
+    return QueueAddResult(addedCount: playable.length);
   }
 
   /// 現在再生中の楽曲より後のキューを削除する。

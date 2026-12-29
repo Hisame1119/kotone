@@ -248,12 +248,16 @@ class _Player extends PlayerController {
   }
 
   @override
-  void enqueueNextAll(List<YtmTrack> tracks) =>
-      nextAll.add([for (final t in tracks) t.videoId]);
+  QueueAddResult enqueueNextAll(List<YtmTrack> tracks) {
+    nextAll.add([for (final t in tracks) t.videoId]);
+    return QueueAddResult(addedCount: tracks.length);
+  }
 
   @override
-  void addAllToQueue(List<YtmTrack> tracks) =>
-      queuedAll.add([for (final t in tracks) t.videoId]);
+  QueueAddResult addAllToQueue(List<YtmTrack> tracks) {
+    queuedAll.add([for (final t in tracks) t.videoId]);
+    return QueueAddResult(addedCount: tracks.length);
+  }
 
   @override
   Future<void> refreshPlaybackHistory({bool force = false}) async {}

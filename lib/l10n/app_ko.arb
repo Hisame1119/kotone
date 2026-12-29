@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "재생할 수 있는 곡이 없어요",
   "menuPlayNextCount": "{count, plural, other{{count}곡을 다음에 재생해요}}",
   "menuAddedToQueueCount": "{count, plural, other{{count}곡을 대기열에 추가했어요}}",
+  "menuNotAddedHiddenExplicit": "“{setting}” 설정이 켜져 있어 추가하지 않았어요",
   "menuNoSavableTracks": "저장할 수 있는 곡이 없어요",
   "menuAllSaved": "모든 곡이 이미 저장되어 있어요",
   "menuDownloadDeletedTitle": "“{title}”의 다운로드를 삭제했어요",

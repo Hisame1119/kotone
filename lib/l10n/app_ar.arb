@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "لا توجد أغانٍ قابلة للتشغيل",
   "menuPlayNextCount": "{count, plural, zero{ستُشغَّل {count} أغنية تاليًا} one{ستُشغَّل {count} أغنية تاليًا} two{ستُشغَّل أغنيتان تاليًا} few{ستُشغَّل {count} أغانٍ تاليًا} many{ستُشغَّل {count} أغنيةً تاليًا} other{ستُشغَّل {count} أغنية تاليًا}}",
   "menuAddedToQueueCount": "{count, plural, zero{تمت إضافة {count} أغنية إلى قائمة الانتظار} one{تمت إضافة {count} أغنية إلى قائمة الانتظار} two{تمت إضافة أغنيتين إلى قائمة الانتظار} few{تمت إضافة {count} أغانٍ إلى قائمة الانتظار} many{تمت إضافة {count} أغنيةً إلى قائمة الانتظار} other{تمت إضافة {count} أغنية إلى قائمة الانتظار}}",
+  "menuNotAddedHiddenExplicit": "لم تتم الإضافة: «⁨{setting}⁩» مفعّل",
   "menuNoSavableTracks": "لا توجد أغانٍ يمكن حفظها",
   "menuAllSaved": "جميع الأغاني محفوظة بالفعل",
   "menuDownloadDeletedTitle": "تم حذف تنزيل «⁨{title}⁩»",

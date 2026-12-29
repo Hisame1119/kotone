@@ -69,6 +69,7 @@ import '../providers/video_surface_provider.dart';
 import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
 import '../widgets/player_more_sheet.dart';
+import '../widgets/queue_add_feedback.dart';
 import '../widgets/queue_mini_bar.dart';
 import '../widgets/scrub_seek.dart';
 import '../widgets/sleep_timer_indicator.dart';
@@ -3250,7 +3251,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_menu_play_next'),
             icon: Icons.skip_next_rounded,
             label: l10n.menuPlayNext,
-            onTap: () => controller.enqueueNext(target),
+            onTap: () {
+              final result = controller.enqueueNext(target);
+              showQueueAddFeedback(presenter, l10n, result, playNext: true);
+            },
           ),
           if (canEditYtmPlaylists(sheetRef))
             PlayerMoreSheetItem(
@@ -3365,7 +3369,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_menu_add_to_queue'),
             icon: Icons.queue_music_rounded,
             label: l10n.menuAddToQueue,
-            onTap: () => controller.addToQueue(target),
+            onTap: () {
+              final result = controller.addToQueue(target);
+              showQueueAddFeedback(presenter, l10n, result, playNext: false);
+            },
           ),
           PlayerMoreSheetItem(
             key: const Key('player_more_playback_speed'),

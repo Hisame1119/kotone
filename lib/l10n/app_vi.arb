@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Không có bài hát có thể phát",
   "menuPlayNextCount": "{count, plural, other{{count} bài hát sẽ phát tiếp theo}}",
   "menuAddedToQueueCount": "{count, plural, other{Đã thêm {count} bài hát vào hàng đợi}}",
+  "menuNotAddedHiddenExplicit": "Không thêm vì \"{setting}\" đang bật",
   "menuNoSavableTracks": "Không có bài hát nào có thể lưu",
   "menuAllSaved": "Mọi bài hát đã được lưu",
   "menuDownloadDeletedTitle": "Đã xóa bản tải xuống của \"{title}\"",

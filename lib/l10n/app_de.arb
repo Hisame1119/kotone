@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Keine abspielbaren Songs",
   "menuPlayNextCount": "{count, plural, one{{count} Song wird als Nächstes wiedergegeben} other{{count} Songs werden als Nächstes wiedergegeben}}",
   "menuAddedToQueueCount": "{count, plural, one{{count} Song zur Warteschlange hinzugefügt} other{{count} Songs zur Warteschlange hinzugefügt}}",
+  "menuNotAddedHiddenExplicit": "Nicht hinzugefügt: „{setting}“ ist an",
   "menuNoSavableTracks": "Keine Songs können gespeichert werden",
   "menuAllSaved": "Alle Songs sind bereits gespeichert",
   "menuDownloadDeletedTitle": "Download von „{title}“ gelöscht",

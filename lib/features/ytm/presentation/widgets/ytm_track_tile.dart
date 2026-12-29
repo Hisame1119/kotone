@@ -14,6 +14,7 @@ import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../player/presentation/widgets/queue_add_feedback.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_metadata_utils.dart';
@@ -628,9 +629,11 @@ Future<void> showYtmTrackMenu(
   final controller = ref.read(playerControllerProvider.notifier);
   switch (action) {
     case _TrackMenuAction.playNext:
-      controller.enqueueNext(track);
+      final result = controller.enqueueNext(track);
+      showQueueAddFeedback(presenter, l10n, result, playNext: true);
     case _TrackMenuAction.addToQueue:
-      controller.addToQueue(track);
+      final result = controller.addToQueue(track);
+      showQueueAddFeedback(presenter, l10n, result, playNext: false);
     case _TrackMenuAction.toggleLike:
       unawaited(controller.toggleLike(track));
     case _TrackMenuAction.toggleDownload:

@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Tidak ada lagu yang dapat diputar",
   "menuPlayNextCount": "{count, plural, other{{count} lagu akan diputar berikutnya}}",
   "menuAddedToQueueCount": "{count, plural, other{{count} lagu telah ditambahkan ke antrean}}",
+  "menuNotAddedHiddenExplicit": "Tidak ditambahkan karena \"{setting}\" aktif",
   "menuNoSavableTracks": "Tidak ada lagu yang dapat disimpan",
   "menuAllSaved": "Semua lagu sudah disimpan",
   "menuDownloadDeletedTitle": "Unduhan \"{title}\" telah dihapus",

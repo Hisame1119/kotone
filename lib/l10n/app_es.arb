@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "No hay canciones reproducibles",
   "menuPlayNextCount": "{count, plural, one{{count} canción se reproducirá a continuación} many{{count} canciones se reproducirán a continuación} other{{count} canciones se reproducirán a continuación}}",
   "menuAddedToQueueCount": "{count, plural, one{Se agregó {count} canción a la cola} many{Se agregaron {count} canciones a la cola} other{Se agregaron {count} canciones a la cola}}",
+  "menuNotAddedHiddenExplicit": "No se agregó: «{setting}» está activo",
   "menuNoSavableTracks": "No se puede guardar ninguna canción",
   "menuAllSaved": "Todas las canciones ya están guardadas",
   "menuDownloadDeletedTitle": "Se eliminó la descarga de «{title}»",
