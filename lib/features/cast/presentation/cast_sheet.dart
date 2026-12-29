@@ -13,6 +13,7 @@ import '../../../l10n/app_l10n.dart';
 import '../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../settings/presentation/sheet/sheet_route.dart';
 import '../domain/cast_models.dart';
+import 'airplay_probe.dart';
 import 'cast_controller.dart';
 import 'cast_providers.dart';
 
@@ -85,6 +86,7 @@ class _CastButtonState extends ConsumerState<CastButton> {
 /// Shows cast messages and the question about stations. Call it from the build
 /// method of a widget that is always there.
 void listenCastMessages(BuildContext context, WidgetRef ref) {
+  ref.listen(airPlayProbeProvider, (_, _) {});
   ref.listen(castControllerProvider.select((s) => s.notice), (_, notice) {
     if (notice == null) return;
     final l10n = context.l10n;
@@ -183,6 +185,28 @@ class _CastSheetBodyState extends ConsumerState<CastSheetBody> {
             )
           else if (target.isPhone)
             _buildSearching(available: state.available != false),
+          if (target.isPhone && defaultTargetPlatform == TargetPlatform.iOS)
+            SettingsGroup(
+              header: 'AirPlay check',
+              children: [
+                SettingsTile(
+                  key: const Key('airplay_probe_route'),
+                  leadingIcon: Icons.airplay_rounded,
+                  title: 'AirPlay & Bluetooth devices',
+                  onTap: () => unawaited(
+                    ref.read(airPlayProbeProvider.notifier).openRoutePicker(),
+                  ),
+                ),
+                SettingsTile(
+                  key: const Key('airplay_probe_screen'),
+                  leadingIcon: Icons.tv_rounded,
+                  title: 'Lyrics screen on TV',
+                  subtitle: ref.watch(airPlayProbeProvider)
+                      ? 'Showing'
+                      : 'Not showing (start Screen Mirroring)',
+                ),
+              ],
+            ),
         ],
       ),
     );

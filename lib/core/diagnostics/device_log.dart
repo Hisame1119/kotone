@@ -11,7 +11,7 @@ import 'package:flutter/services.dart';
 class DeviceLog {
   DeviceLog._();
 
-  static const int maxLines = 60;
+  static const int maxLines = 400;
 
   static const MethodChannel _channel = MethodChannel(
     'ytm_lyrics_ios/device_log',

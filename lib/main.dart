@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app/app.dart';
 import 'core/platform/tv_platform.dart';
+import 'features/cast/presentation/airplay_probe.dart';
 import 'features/settings/presentation/providers/app_icon_provider.dart';
 import 'features/settings/presentation/providers/appearance_provider.dart';
 import 'features/settings/presentation/providers/general_settings_provider.dart';
@@ -34,6 +35,13 @@ Future<void> _predecodeSplashIconAsset(String assetPath) async {
   } finally {
     stream.removeListener(listener);
   }
+}
+
+/// Entry point of the lyrics screen on an external display (iOS).
+@pragma('vm:entry-point')
+void tvDisplayMain() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const TvDisplayApp());
 }
 
 Future<void> main() async {
