@@ -232,6 +232,10 @@ class AuthController extends Notifier<YtmAuthState> {
       isLoading: false,
       feedRevision: ++_feedRevision,
     );
+    // A feed that arrived while the scope was being cleared may be back.
+    if (state.feedCacheScope != prevScope) {
+      await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
+    }
   }
 }
 
