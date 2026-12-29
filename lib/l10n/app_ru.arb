@@ -344,6 +344,7 @@
   "menuAddToQueue": "Добавить в очередь",
   "menuAddToPlaylist": "Сохранить в плейлист",
   "menuRemoveFromPlaylist": "Удалить из плейлиста",
+  "menuRemoveFromQueue": "Удалить из очереди",
   "menuStartMix": "Запустить радио",
   "menuLike": "Нравится",
   "menuUnlike": "Убрать отметку «Нравится»",

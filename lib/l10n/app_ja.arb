@@ -684,6 +684,10 @@
   "menuAddToQueue": "キューに追加",
   "menuAddToPlaylist": "プレイリストに保存",
   "menuRemoveFromPlaylist": "プレイリストから削除",
+  "menuRemoveFromQueue": "キューから削除",
+  "@menuRemoveFromQueue": {
+    "description": "再生キューの曲メニューでその曲をキューから外す項目（動詞）"
+  },
   "menuStartMix": "ミックスを再生",
   "menuLike": "いいね",
   "menuUnlike": "いいね解除",

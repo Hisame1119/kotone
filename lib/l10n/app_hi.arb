@@ -344,6 +344,7 @@
   "menuAddToQueue": "कतार में जोड़ें",
   "menuAddToPlaylist": "प्लेलिस्ट में सेव करें",
   "menuRemoveFromPlaylist": "प्लेलिस्ट से हटाएं",
+  "menuRemoveFromQueue": "कतार से हटाएं",
   "menuStartMix": "रेडियो शुरू करें",
   "menuLike": "पसंद करें",
   "menuUnlike": "पसंद हटाएं",

@@ -344,6 +344,7 @@
   "menuAddToQueue": "대기열에 추가",
   "menuAddToPlaylist": "재생목록에 저장",
   "menuRemoveFromPlaylist": "재생목록에서 삭제",
+  "menuRemoveFromQueue": "대기열에서 삭제",
   "menuStartMix": "믹스 재생",
   "menuLike": "좋아요",
   "menuUnlike": "좋아요 취소",

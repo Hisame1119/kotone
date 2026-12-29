@@ -344,6 +344,7 @@
   "menuAddToQueue": "Agregar a la cola",
   "menuAddToPlaylist": "Guardar en una lista de reproducción",
   "menuRemoveFromPlaylist": "Quitar de la lista de reproducción",
+  "menuRemoveFromQueue": "Quitar de la cola",
   "menuStartMix": "Iniciar radio",
   "menuLike": "Me gusta",
   "menuUnlike": "Quitar «Me gusta»",

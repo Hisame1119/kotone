@@ -2707,6 +2707,48 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
+  /// Moves a queue item from [from] to [to] (post-removal index) without
+  /// interrupting playback or touching the unshuffled snapshot.
+  void moveQueueItem(int from, int to) {
+    final queue = state.queue;
+    if (from < 0 ||
+        from >= queue.length ||
+        to < 0 ||
+        to >= queue.length ||
+        from == to) {
+      return;
+    }
+    final nextQueue = [...queue];
+    final moved = nextQueue.removeAt(from);
+    nextQueue.insert(to, moved);
+
+    var nextCurrentIndex = state.currentIndex;
+    if (nextCurrentIndex == from) {
+      nextCurrentIndex = to;
+    } else if (from < nextCurrentIndex && nextCurrentIndex <= to) {
+      nextCurrentIndex -= 1;
+    } else if (to <= nextCurrentIndex && nextCurrentIndex < from) {
+      nextCurrentIndex += 1;
+    }
+
+    state = state.copyWith(queue: nextQueue, currentIndex: nextCurrentIndex);
+  }
+
+  /// Removes a non-playing queue item at [index] when its [videoId] matches,
+  /// without interrupting playback or touching the unshuffled snapshot.
+  void removeFromQueue(int index, {required String videoId}) {
+    final queue = state.queue;
+    if (index < 0 || index >= queue.length) return;
+    if (index == state.currentIndex) return;
+    if (queue[index].videoId != videoId) return;
+
+    final nextQueue = [...queue]..removeAt(index);
+    final nextCurrentIndex = index < state.currentIndex
+        ? state.currentIndex - 1
+        : state.currentIndex;
+    state = state.copyWith(queue: nextQueue, currentIndex: nextCurrentIndex);
+  }
+
   /// キュー内のインデックスを指定して再生する。
   Future<void> playQueueIndex(int index) async {
     if (index < 0 || index >= state.queue.length) return;

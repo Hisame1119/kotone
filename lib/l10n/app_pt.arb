@@ -344,6 +344,7 @@
   "menuAddToQueue": "Adicionar à fila",
   "menuAddToPlaylist": "Salvar em uma lista de reprodução",
   "menuRemoveFromPlaylist": "Remover da lista de reprodução",
+  "menuRemoveFromQueue": "Remover da fila",
   "menuStartMix": "Iniciar rádio",
   "menuLike": "Curtir",
   "menuUnlike": "Remover curtida",

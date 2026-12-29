@@ -344,6 +344,7 @@
   "menuAddToQueue": "Ajouter à la file d’attente",
   "menuAddToPlaylist": "Enregistrer dans une liste de lecture",
   "menuRemoveFromPlaylist": "Retirer de la liste de lecture",
+  "menuRemoveFromQueue": "Retirer de la file d’attente",
   "menuStartMix": "Lancer la radio",
   "menuLike": "J’aime",
   "menuUnlike": "Retirer le « J’aime »",

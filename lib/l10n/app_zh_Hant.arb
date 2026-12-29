@@ -344,6 +344,7 @@
   "menuAddToQueue": "加入佇列",
   "menuAddToPlaylist": "儲存至播放清單",
   "menuRemoveFromPlaylist": "從播放清單中移除",
+  "menuRemoveFromQueue": "從佇列中移除",
   "menuStartMix": "播放電台",
   "menuLike": "喜歡",
   "menuUnlike": "取消喜歡",

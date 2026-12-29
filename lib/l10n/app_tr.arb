@@ -344,6 +344,7 @@
   "menuAddToQueue": "Sıraya ekle",
   "menuAddToPlaylist": "Çalma listesine kaydet",
   "menuRemoveFromPlaylist": "Çalma listesinden kaldır",
+  "menuRemoveFromQueue": "Sıradan kaldır",
   "menuStartMix": "Radyoyu başlat",
   "menuLike": "Beğen",
   "menuUnlike": "Beğenmeyi kaldır",

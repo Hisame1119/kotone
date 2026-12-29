@@ -344,6 +344,7 @@
   "menuAddToQueue": "الإضافة إلى قائمة الانتظار",
   "menuAddToPlaylist": "الحفظ في قائمة تشغيل",
   "menuRemoveFromPlaylist": "الإزالة من قائمة التشغيل",
+  "menuRemoveFromQueue": "الإزالة من قائمة الانتظار",
   "menuStartMix": "بدء الراديو",
   "menuLike": "إعجاب",
   "menuUnlike": "إزالة الإعجاب",

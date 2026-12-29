@@ -344,6 +344,7 @@
   "menuAddToQueue": "Zur Warteschlange hinzufügen",
   "menuAddToPlaylist": "In einer Wiedergabeliste speichern",
   "menuRemoveFromPlaylist": "Aus einer Wiedergabeliste entfernen",
+  "menuRemoveFromQueue": "Aus der Warteschlange entfernen",
   "menuStartMix": "Radio starten",
   "menuLike": "„Gefällt mir“",
   "menuUnlike": "„Gefällt mir“ entfernen",

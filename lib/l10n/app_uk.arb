@@ -344,6 +344,7 @@
   "menuAddToQueue": "Додати до черги",
   "menuAddToPlaylist": "Додати до плейлиста",
   "menuRemoveFromPlaylist": "Видалити з плейлиста",
+  "menuRemoveFromQueue": "Видалити з черги",
   "menuStartMix": "Запустити радіо",
   "menuLike": "Подобається",
   "menuUnlike": "Прибрати позначку «Подобається»",

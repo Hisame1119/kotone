@@ -344,6 +344,7 @@
   "menuAddToQueue": "Thêm vào hàng đợi",
   "menuAddToPlaylist": "Lưu vào danh sách phát",
   "menuRemoveFromPlaylist": "Xóa khỏi danh sách phát",
+  "menuRemoveFromQueue": "Xóa khỏi hàng đợi",
   "menuStartMix": "Bắt đầu phát đài",
   "menuLike": "Thích",
   "menuUnlike": "Bỏ thích",

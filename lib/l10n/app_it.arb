@@ -344,6 +344,7 @@
   "menuAddToQueue": "Aggiungi alla coda",
   "menuAddToPlaylist": "Salva in una playlist",
   "menuRemoveFromPlaylist": "Rimuovi dalla playlist",
+  "menuRemoveFromQueue": "Rimuovi dalla coda",
   "menuStartMix": "Avvia la radio",
   "menuLike": "Mi piace",
   "menuUnlike": "Rimuovi \"Mi piace\"",

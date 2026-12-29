@@ -115,6 +115,7 @@
 ### 3.1 再生
 
 - 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。曲行は `YtmTrackTile` の `queueContext`、棚は `YtmShelfSection` で渡すキューを決める。
+  - キュー内の 1 曲移動・1 曲削除は `PlayerController.moveQueueItem(from, to)`（`to` は取り除いた後の位置）と `PlayerController.removeFromQueue(index, videoId:)` に集約する。どちらも `queue` と `currentIndex`（添字で追従）だけを 1 回更新し、再生エンジン・再生位置・再生世代・`_unshuffledQueue` には触れない。再生中の曲は削除対象外とし、`videoId` 不一致は無視する（#321）。
   - `queue` に選んだ 1 曲だけを渡す（明示キュー）: キューはその 1 曲のまま保たれ、続きは自動再生（`_syncAutoplay` が末尾の曲を種に `RDAMVM<videoId>` を取得して `autoplayTracks` へ）になる。検索・ホームの全リスト・最近再生はこの形。
   - `queue` にリストを渡す: そのリストがキューになる（プレイリスト・アルバム・アーティスト詳細、ダウンロードミックス、ダウンロードした曲、保存コレクション、明示的な全曲再生・シャッフル・サイコロ）。
   - `queue` を渡さない（null）: watch-next の結果でキューが作り直される（`preserveExplicitQueue: false`）。1 曲だけ再生したい入口で null を使わない。
