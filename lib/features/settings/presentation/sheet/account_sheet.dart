@@ -38,6 +38,7 @@ import '../../../feedback/presentation/providers/feedback_providers.dart';
 import '../../../lyrics/domain/hidden_lyrics_models.dart';
 import '../../../lyrics/domain/lyrics_models.dart';
 import '../../../lyrics/presentation/providers/hidden_lyrics_provider.dart';
+import '../../../station/presentation/providers/station_hidden_provider.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
@@ -1228,6 +1229,59 @@ class HiddenLyricsPage extends ConsumerWidget {
   }
 }
 
+/// Settings page listing the stations hidden from the station list.
+class HiddenStationsPage extends ConsumerWidget {
+  const HiddenStationsPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stations = ref.watch(stationHiddenProvider) ?? const [];
+    final l10n = context.l10n;
+    final surface = context.kotoneTheme;
+
+    return SheetPage(
+      pageKey: const Key('settings_hidden_stations_page'),
+      title: l10n.settingsHiddenStationsTitle,
+      children: [
+        if (stations.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+            child: Center(
+              child: Text(
+                l10n.settingsHiddenStationsEmpty,
+                key: const Key('settings_hidden_stations_empty_text'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 14, color: surface.fg(0.62)),
+              ),
+            ),
+          )
+        else
+          SettingsGroup(
+            children: [
+              for (final station in stations)
+                SettingsTile(
+                  key: ValueKey('hidden_station_tile_${station.videoId}'),
+                  leadingIcon: Icons.sensors_rounded,
+                  title: station.title,
+                  subtitle: station.artist.isEmpty ? null : station.artist,
+                  trailing: IconButton(
+                    key: ValueKey('hidden_station_restore_${station.videoId}'),
+                    tooltip: l10n.settingsLyricsHiddenRestore,
+                    constraints: kMinTapTargetConstraints,
+                    padding: EdgeInsets.zero,
+                    onPressed: () => unawaited(
+                      ref.read(stationHiddenProvider.notifier).unhide(station),
+                    ),
+                    icon: Icon(Icons.restore_rounded, color: surface.fg(0.78)),
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 再生と品質
 // ---------------------------------------------------------------------------
@@ -1379,6 +1433,14 @@ class AudioSettingsPage extends ConsumerWidget {
               onChanged: (value) => unawaited(
                 ref.read(hideExplicitProvider.notifier).setEnabled(value),
               ),
+            ),
+            SettingsTile(
+              key: const Key('settings_hidden_stations_tile'),
+              leadingIcon: Icons.visibility_off_outlined,
+              title: l10n.settingsHiddenStationsTitle,
+              showChevron: true,
+              onTap: () =>
+                  pushSheetPage(context, (_) => const HiddenStationsPage()),
             ),
           ],
         ),

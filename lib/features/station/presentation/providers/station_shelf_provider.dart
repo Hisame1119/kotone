@@ -8,10 +8,11 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../ytm/data/ytm_feed_cache_store.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../domain/station_identity.dart';
 import 'station_availability_provider.dart';
 
-/// Stations seen in the home shelves of the current account, kept on the
-/// device because the "Listen together" shelf does not come back every time.
+/// Stations seen in the "Listen together" shelf of the current account, kept on
+/// the device because the shelf does not come back every time.
 class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   static const int maxStations = 60;
 
@@ -21,7 +22,10 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   /// Shortest time between two extra home requests.
   static const Duration refetchInterval = Duration(minutes: 30);
 
-  static const String _feedKey = 'stations';
+  static const String _feedKey = 'stations_v2';
+
+  /// Also held stations of other shelves, so it is not read anymore.
+  static const String _oldFeedKey = 'stations';
 
   int _generation = 0;
   bool _loaded = false;
@@ -62,7 +66,9 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   }
 
   Future<void> _load(int generation) async {
-    final stored = await _store.loadTracks(_scope, _feedKey, maxAge: maxAge);
+    final scope = _scope;
+    final stored = await _store.loadTracks(scope, _feedKey, maxAge: maxAge);
+    unawaited(_store.remove(scope, _oldFeedKey));
     if (!ref.mounted || generation != _generation) return;
     _loaded = true;
     // Not saved again: that would extend [maxAge].
@@ -76,19 +82,17 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     _remember(home.requireValue);
   }
 
-  void _remember(List<YtmShelf> shelves) =>
-      _set([for (final shelf in shelves) ...shelf.items, ...state]);
+  void _remember(List<YtmShelf> shelves) => _set([
+    for (final shelf in shelves)
+      if (shelf.isListenTogether) ...shelf.items,
+    ...state,
+  ]);
 
   void _set(List<YtmTrack> tracks, {bool save = true}) {
-    final seen = <String>{};
-    final next = [
-      for (final t in tracks)
-        if (t.isStation &&
-            t.videoId.isNotEmpty &&
-            !_offAir.contains(t.videoId) &&
-            seen.add(t.videoId))
-          t,
-    ].take(maxStations).toList(growable: false);
+    final next = mergeStations(
+      tracks,
+      offAir: _offAir,
+    ).take(maxStations).toList(growable: false);
     if (listEquals(next, state)) return;
     state = next;
     if (!save || ref.read(authControllerProvider).feedCacheScope != _scope) {
@@ -99,23 +103,55 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
 
   /// Asks for the home page once more when the shown one has no station. Only
   /// the stations are used; the home screen stays as it is.
-  Future<void> ensureFetched() {
-    final last = _refetchedAt;
-    if (last != null && clock().difference(last) < refetchInterval) {
-      return Future.value();
-    }
-    return _inFlight ??= _refetch(_generation);
+  ///
+  /// Completes when the shelf of the current account was looked for, whether it
+  /// was found or not. With [force] the home page is always asked for.
+  Future<void> ensureFetched({bool force = false}) async {
+    int generation;
+    do {
+      generation = _generation;
+      if (force) await _inFlight;
+      if (!ref.mounted) return;
+      if (generation != _generation) continue;
+      await (_inFlight ??= _refetch(generation, force: force));
+    } while (ref.mounted && generation != _generation);
   }
 
-  Future<void> _refetch(int generation) async {
+  /// The shown home page, or null when it could not be loaded. Does not wait
+  /// for the automatic retries.
+  Future<List<YtmShelf>?> _shownHome() {
+    final result = Completer<List<YtmShelf>?>();
+    void complete(List<YtmShelf>? shelves) {
+      if (!result.isCompleted) result.complete(shelves);
+    }
+
+    ref.onDispose(() => complete(null));
+    final subscription = ref.listen(ytmHomeShelvesProvider, (_, home) {
+      if (home.hasError) {
+        complete(null);
+      } else if (home.hasValue && !home.isLoading) {
+        complete(home.requireValue);
+      }
+    }, fireImmediately: true);
+    return result.future.whenComplete(subscription.close);
+  }
+
+  Future<void> _refetch(int generation, {required bool force}) async {
     bool isCurrent() => ref.mounted && generation == _generation;
     try {
-      final shown = await ref.read(ytmHomeShelvesProvider.future);
+      final shown = await _shownHome();
       if (!isCurrent()) return;
-      if (shown.any((shelf) => shelf.items.any((t) => t.isStation))) return;
-      _refetchedAt = clock();
       await _loading;
       if (!isCurrent()) return;
+      if (!force) {
+        final last = _refetchedAt;
+        if (shown == null ||
+            shown.any((s) => s.isListenTogether && s.items.isNotEmpty) ||
+            (last != null && clock().difference(last) < refetchInterval)) {
+          return;
+        }
+      }
+      _refetchedAt = clock();
       final fresh = await ref.read(ytmInnerTubeClientProvider).fetchHome();
       if (!isCurrent()) return;
       final before = state.length;

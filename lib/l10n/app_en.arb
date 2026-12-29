@@ -907,5 +907,11 @@
   "menuNotInterested": "Not interested",
   "menuNotInterestedDone": "Hidden from quick access",
   "menuNotInterestedFailed": "Could not mark as not interested",
-  "stationHistoryTitle": "Station history"
+  "stationHistoryTitle": "Station history",
+  "menuHideStation": "Hide this station",
+  "menuUnhideStation": "Show this station again",
+  "menuHideStationDone": "Station hidden",
+  "stationEmptyHiddenHint": "You have hidden all stations. You can bring them back in Settings under “{page}”.",
+  "settingsHiddenStationsTitle": "Hidden stations",
+  "settingsHiddenStationsEmpty": "No hidden stations"
 }

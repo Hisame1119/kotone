@@ -6956,7 +6956,7 @@ class _StationYtmClient extends _WidgetTestYtmClient
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => [
     YtmShelf(
-      title: 'クイックピック',
+      title: withStations ? '一緒に聴く' : 'クイックピック',
       items: [
         _WidgetTestYtmClient._song1,
         _WidgetTestYtmClient._song2,

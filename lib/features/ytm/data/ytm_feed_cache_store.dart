@@ -124,6 +124,11 @@ class YtmFeedCacheStore {
     await prefs.setString(_storageKey(scope, feedKey), payload);
   }
 
+  Future<void> remove(String scope, String feedKey) async {
+    final prefs = await _prefsOrNull();
+    await prefs?.remove(_storageKey(scope, feedKey));
+  }
+
   Future<void> clearScope(String scope) async {
     final prefs = await _prefsOrNull();
     if (prefs == null) return;

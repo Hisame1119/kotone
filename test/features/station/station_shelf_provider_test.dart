@@ -76,13 +76,13 @@ class _SlowClearStore extends YtmFeedCacheStore {
     String feedKey, {
     Duration maxAge = const Duration(days: 7),
   }) async {
-    if (feedKey == 'stations') await loadGate?.future;
+    if (feedKey == 'stations_v2') await loadGate?.future;
     return super.loadTracks(scope, feedKey, maxAge: maxAge);
   }
 
   @override
   Future<void> saveTracks(String scope, String feedKey, List<YtmTrack> tracks) {
-    if (feedKey == 'stations') trackSaves++;
+    if (feedKey == 'stations_v2') trackSaves++;
     return super.saveTracks(scope, feedKey, tracks);
   }
 }
@@ -162,6 +162,8 @@ void main() {
     await container.read(ytmHomeShelvesProvider.notifier).refresh();
     await _flush();
     expect(known(), ['s1', 's2']);
+    container.read(stationCatalogProvider);
+    await _flush();
     expect(container.read(stationCatalogProvider).map((t) => t.videoId), [
       's1',
       's2',
@@ -256,6 +258,46 @@ void main() {
     expect(container.read(ytmHomeShelvesProvider).value, [_noStations]);
   });
 
+  test('only the "Listen together" shelf counts (#295)', () async {
+    api.home = [
+      YtmShelf(title: 'Listen again', items: [_station('other')]),
+    ];
+    container = start();
+    await _flush();
+    expect(known(), isEmpty);
+    expect(container.read(stationCatalogProvider), isEmpty);
+    api.home = [
+      _shelf(['s1']),
+    ];
+    await shelf().ensureFetched();
+    expect(known(), ['s1']);
+  });
+
+  test('stations stored from every shelf are deleted unread (#295)', () async {
+    final store = YtmFeedCacheStore();
+    container = start(store: store);
+    await _flush();
+    final scope = container.read(authControllerProvider).feedCacheScope;
+    container.dispose();
+    await store.saveTracks(scope, 'stations', [_station('old')]);
+    container = start(store: store);
+    await _flush();
+    expect(known(), isEmpty);
+    expect(await store.loadTracks(scope, 'stations'), isNull);
+  });
+
+  test('a forced request ignores the 30 minutes and the shown page', () async {
+    api.home = [
+      _shelf(['s1']),
+    ];
+    container = start();
+    await _flush();
+    final calls = api.homeCalls;
+    await shelf().ensureFetched(force: true);
+    await shelf().ensureFetched(force: true);
+    expect(api.homeCalls, calls + 2);
+  });
+
   test('asks nothing when the home page has stations', () async {
     api.home = [
       _shelf(['s1']),
@@ -303,7 +345,7 @@ void main() {
     };
     await auth().signOut();
     await _flush();
-    expect(await store.loadTracks(scope, 'stations'), isNull);
+    expect(await store.loadTracks(scope, 'stations_v2'), isNull);
     expect(await store.loadShelves(scope, 'home'), isNull);
   });
 

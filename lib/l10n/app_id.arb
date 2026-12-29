@@ -907,5 +907,11 @@
   "menuNotInterested": "Tidak tertarik",
   "menuNotInterestedDone": "Tidak akan ditampilkan lagi di akses cepat",
   "menuNotInterestedFailed": "Tidak dapat menandai sebagai tidak tertarik",
-  "stationHistoryTitle": "Riwayat stasiun"
+  "stationHistoryTitle": "Riwayat stasiun",
+  "menuHideStation": "Sembunyikan stasiun ini",
+  "menuUnhideStation": "Tampilkan lagi stasiun ini",
+  "menuHideStationDone": "Stasiun disembunyikan",
+  "stationEmptyHiddenHint": "Anda menyembunyikan semua stasiun. Anda dapat menampilkannya lagi di \"{page}\" pada Pengaturan.",
+  "settingsHiddenStationsTitle": "Stasiun tersembunyi",
+  "settingsHiddenStationsEmpty": "Tidak ada stasiun tersembunyi"
 }

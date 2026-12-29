@@ -907,5 +907,11 @@
   "menuNotInterested": "관심 없음",
   "menuNotInterestedDone": "빠른 액세스에 표시하지 않을게요",
   "menuNotInterestedFailed": "관심 없음으로 표시할 수 없어요",
-  "stationHistoryTitle": "스테이션 기록"
+  "stationHistoryTitle": "스테이션 기록",
+  "menuHideStation": "이 스테이션 숨기기",
+  "menuUnhideStation": "이 스테이션 다시 표시",
+  "menuHideStationDone": "스테이션을 숨겼어요",
+  "stationEmptyHiddenHint": "모든 스테이션을 숨겼어요. 설정의 “{page}”에서 다시 표시할 수 있어요.",
+  "settingsHiddenStationsTitle": "숨긴 스테이션",
+  "settingsHiddenStationsEmpty": "숨긴 스테이션이 없어요"
 }

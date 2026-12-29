@@ -907,5 +907,11 @@
   "menuNotInterested": "不感興趣",
   "menuNotInterestedDone": "將不再顯示在快速存取中",
   "menuNotInterestedFailed": "無法標示為不感興趣",
-  "stationHistoryTitle": "電台歷史紀錄"
+  "stationHistoryTitle": "電台歷史紀錄",
+  "menuHideStation": "隱藏此電台",
+  "menuUnhideStation": "重新顯示此電台",
+  "menuHideStationDone": "已隱藏電台",
+  "stationEmptyHiddenHint": "您已隱藏所有電台。可在設定的“{page}”中恢復顯示。",
+  "settingsHiddenStationsTitle": "已隱藏的電台",
+  "settingsHiddenStationsEmpty": "沒有已隱藏的電台"
 }

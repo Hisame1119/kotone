@@ -907,5 +907,11 @@
   "menuNotInterested": "Không quan tâm",
   "menuNotInterestedDone": "Sẽ không hiển thị trong truy cập nhanh nữa",
   "menuNotInterestedFailed": "Không thể đánh dấu là không quan tâm",
-  "stationHistoryTitle": "Lịch sử đài phát"
+  "stationHistoryTitle": "Lịch sử đài phát",
+  "menuHideStation": "Ẩn đài phát này",
+  "menuUnhideStation": "Hiện lại đài phát này",
+  "menuHideStationDone": "Đã ẩn đài phát",
+  "stationEmptyHiddenHint": "Bạn đã ẩn tất cả đài phát. Bạn có thể hiện lại trong \"{page}\" ở phần Cài đặt.",
+  "settingsHiddenStationsTitle": "Đài phát đã ẩn",
+  "settingsHiddenStationsEmpty": "Không có đài phát nào bị ẩn"
 }
