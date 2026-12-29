@@ -538,6 +538,10 @@
   "libraryFilterProfiles": "プロフィール",
   "librarySignInNotice": "Google アカウントにログインすると、YouTube Music のライブラリが表示されます",
   "libraryEmptyAll": "ライブラリに表示できる項目がありません",
+  "libraryLoadFailed": "ライブラリを読み込めませんでした",
+  "@libraryLoadFailed": {
+    "description": "ライブラリ画面。読み込み失敗時の主メッセージ"
+  },
   "libraryEmptyFiltered": "{filter}に表示できる項目がありません",
   "@libraryEmptyFiltered": {
     "placeholders": {

@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "प्रोफ़ाइल",
   "librarySignInNotice": "अपनी YouTube Music लाइब्रेरी देखने के लिए Google से साइन इन करें।",
   "libraryEmptyAll": "आपकी लाइब्रेरी में अभी कुछ नहीं है",
+  "libraryLoadFailed": "आपकी लाइब्रेरी लोड नहीं हो सकी",
   "libraryEmptyFiltered": "{filter} में अभी कुछ नहीं है",
   "libraryDownloadsEmpty": "गाने के मेन्यू या प्लेयर के डाउनलोड बटन से गाने ऑफ़लाइन सेव करें।",
   "downloadsLyricsFailed": "बोल लाए नहीं जा सके",
