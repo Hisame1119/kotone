@@ -913,5 +913,9 @@
   "menuHideStationDone": "स्टेशन छिपाया गया",
   "stationEmptyHiddenHint": "आपने सभी स्टेशन छिपा दिए हैं। इन्हें सेटिंग्स में \"{page}\" से वापस ला सकते हैं।",
   "settingsHiddenStationsTitle": "छिपाए गए स्टेशन",
-  "settingsHiddenStationsEmpty": "कोई छिपाया गया स्टेशन नहीं है"
+  "settingsHiddenStationsEmpty": "कोई छिपाया गया स्टेशन नहीं है",
+  "settingsSmartDownloadsWifiOnlyTitle": "केवल Wi-Fi से डाउनलोड करें",
+  "settingsSmartDownloadsWifiOnlySubtitle": "केवल स्मार्ट डाउनलोड पर लागू होता है। मैनुअल डाउनलोड सीमित नहीं होंगे।",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{स्मार्ट डाउनलोड: {count} गाना Wi-Fi कनेक्शन की प्रतीक्षा में है} other{स्मार्ट डाउनलोड: {count} गाने Wi-Fi कनेक्शन की प्रतीक्षा में हैं}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{स्मार्ट डाउनलोड: {count} गाना इंटरनेट कनेक्शन की प्रतीक्षा में है} other{स्मार्ट डाउनलोड: {count} गाने इंटरनेट कनेक्शन की प्रतीक्षा में हैं}}"
 }

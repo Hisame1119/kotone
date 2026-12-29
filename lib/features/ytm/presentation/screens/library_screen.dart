@@ -834,8 +834,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      context.l10n.downloadsQueueSmartSummary(smartQueueCount),
-                      maxLines: 1,
+                      smartDownloadQueueSummaryLabel(
+                        context.l10n,
+                        count: smartQueueCount,
+                        holdReason: downloadsState.smartHold,
+                      ),
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,

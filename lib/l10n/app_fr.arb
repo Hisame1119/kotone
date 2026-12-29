@@ -913,5 +913,9 @@
   "menuHideStationDone": "Station masquée",
   "stationEmptyHiddenHint": "Vous avez masqué toutes les stations. Vous pouvez les rétablir dans « {page} », dans les Paramètres.",
   "settingsHiddenStationsTitle": "Stations masquées",
-  "settingsHiddenStationsEmpty": "Aucune station masquée"
+  "settingsHiddenStationsEmpty": "Aucune station masquée",
+  "settingsSmartDownloadsWifiOnlyTitle": "Télécharger uniquement en Wi-Fi",
+  "settingsSmartDownloadsWifiOnlySubtitle": "S’applique uniquement aux téléchargements intelligents. Les téléchargements manuels ne sont pas limités.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Téléchargements intelligents : {count} chanson en attente de Wi-Fi} many{Téléchargements intelligents : {count} chansons en attente de Wi-Fi} other{Téléchargements intelligents : {count} chansons en attente de Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Téléchargements intelligents : {count} chanson en attente d’une connexion Internet} many{Téléchargements intelligents : {count} chansons en attente d’une connexion Internet} other{Téléchargements intelligents : {count} chansons en attente d’une connexion Internet}}"
 }

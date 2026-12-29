@@ -913,5 +913,9 @@
   "menuHideStationDone": "已隱藏電台",
   "stationEmptyHiddenHint": "您已隱藏所有電台。可在設定的“{page}”中恢復顯示。",
   "settingsHiddenStationsTitle": "已隱藏的電台",
-  "settingsHiddenStationsEmpty": "沒有已隱藏的電台"
+  "settingsHiddenStationsEmpty": "沒有已隱藏的電台",
+  "settingsSmartDownloadsWifiOnlyTitle": "僅透過 Wi-Fi 下載",
+  "settingsSmartDownloadsWifiOnlySubtitle": "僅適用於智慧型下載。不會限制手動下載。",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, other{智慧型下載：{count}首歌曲正在等待 Wi-Fi 連線}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智慧型下載：{count}首歌曲正在等待網路連線}}"
 }

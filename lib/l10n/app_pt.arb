@@ -913,5 +913,9 @@
   "menuHideStationDone": "Estação ocultada",
   "stationEmptyHiddenHint": "Você ocultou todas as estações. É possível reexibi-las em “{page}”, nas Configurações.",
   "settingsHiddenStationsTitle": "Estações ocultas",
-  "settingsHiddenStationsEmpty": "Nenhuma estação oculta"
+  "settingsHiddenStationsEmpty": "Nenhuma estação oculta",
+  "settingsSmartDownloadsWifiOnlyTitle": "Baixar apenas por Wi-Fi",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Aplica-se apenas aos downloads inteligentes. Os downloads manuais não são restringidos.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Downloads inteligentes: {count} música aguardando conexão Wi-Fi} many{Downloads inteligentes: {count} músicas aguardando conexão Wi-Fi} other{Downloads inteligentes: {count} músicas aguardando conexão Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Downloads inteligentes: {count} música aguardando conexão com a internet} many{Downloads inteligentes: {count} músicas aguardando conexão com a internet} other{Downloads inteligentes: {count} músicas aguardando conexão com a internet}}"
 }

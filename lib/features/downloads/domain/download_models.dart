@@ -292,6 +292,9 @@ const int smartEstimateNormalQualityTrackBytes = 3984589; // 3.8 MiB
 /// 目安が大きく振れるのを抑える。
 const int smartEstimateBaselineWeight = 10;
 
+/// Reason why smart downloads are currently waiting instead of starting.
+enum SmartDownloadHoldReason { none, checking, waitingForWifi, offline }
+
 /// スマートダウンロードの設定。[SmartDownloadSettings.maxTracks] は
 /// Offline Mix の上限曲数で、ライブラリのまとまりには適用しない。
 class SmartDownloadSettings {
@@ -299,6 +302,7 @@ class SmartDownloadSettings {
     this.enabled = false,
     this.maxTracks = 100,
     this.includeRecentlyPlayed = true,
+    this.wifiOnly = true,
     this.bannerDismissed = false,
     this.lastRefreshedAt,
   });
@@ -309,6 +313,7 @@ class SmartDownloadSettings {
       enabled: json['enabled'] == true,
       maxTracks: rawMax.clamp(20, 500),
       includeRecentlyPlayed: json['includeRecentlyPlayed'] != false,
+      wifiOnly: json['wifiOnly'] != false,
       bannerDismissed: json['bannerDismissed'] == true,
       lastRefreshedAt: DateTime.tryParse(
         json['lastRefreshedAt'] as String? ?? '',
@@ -319,6 +324,7 @@ class SmartDownloadSettings {
   final bool enabled;
   final int maxTracks;
   final bool includeRecentlyPlayed;
+  final bool wifiOnly;
   final bool bannerDismissed;
   final DateTime? lastRefreshedAt;
 
@@ -326,6 +332,7 @@ class SmartDownloadSettings {
     bool? enabled,
     int? maxTracks,
     bool? includeRecentlyPlayed,
+    bool? wifiOnly,
     bool? bannerDismissed,
     DateTime? lastRefreshedAt,
   }) {
@@ -334,6 +341,7 @@ class SmartDownloadSettings {
       maxTracks: (maxTracks ?? this.maxTracks).clamp(20, 500),
       includeRecentlyPlayed:
           includeRecentlyPlayed ?? this.includeRecentlyPlayed,
+      wifiOnly: wifiOnly ?? this.wifiOnly,
       bannerDismissed: bannerDismissed ?? this.bannerDismissed,
       lastRefreshedAt: lastRefreshedAt ?? this.lastRefreshedAt,
     );
@@ -344,6 +352,7 @@ class SmartDownloadSettings {
       'enabled': enabled,
       'maxTracks': maxTracks,
       'includeRecentlyPlayed': includeRecentlyPlayed,
+      'wifiOnly': wifiOnly,
       'bannerDismissed': bannerDismissed,
       if (lastRefreshedAt != null)
         'lastRefreshedAt': lastRefreshedAt!.toUtc().toIso8601String(),
@@ -516,6 +525,7 @@ class DownloadsState {
     this.standaloneReservationIds = const {},
     this.smartSettings = const SmartDownloadSettings(),
     this.smartExcludedCollectionIds = const {},
+    this.smartHold = SmartDownloadHoldReason.none,
     this.isSmartRefreshing = false,
     this.isLoaded = false,
   });
@@ -541,6 +551,7 @@ class DownloadsState {
   /// 削除したスマートのまとまりの ID（次回更新で再び拾わない）。
   /// スマートダウンロードを無効化→有効化すると消去される。
   final Set<String> smartExcludedCollectionIds;
+  final SmartDownloadHoldReason smartHold;
   final bool isSmartRefreshing;
   final bool isLoaded;
 
@@ -762,6 +773,7 @@ class DownloadsState {
     Set<String>? standaloneReservationIds,
     SmartDownloadSettings? smartSettings,
     Set<String>? smartExcludedCollectionIds,
+    SmartDownloadHoldReason? smartHold,
     bool? isSmartRefreshing,
     bool? isLoaded,
   }) {
@@ -778,6 +790,7 @@ class DownloadsState {
       smartSettings: smartSettings ?? this.smartSettings,
       smartExcludedCollectionIds:
           smartExcludedCollectionIds ?? this.smartExcludedCollectionIds,
+      smartHold: smartHold ?? this.smartHold,
       isSmartRefreshing: isSmartRefreshing ?? this.isSmartRefreshing,
       isLoaded: isLoaded ?? this.isLoaded,
     );

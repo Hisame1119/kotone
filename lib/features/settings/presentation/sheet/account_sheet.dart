@@ -16,6 +16,7 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/app_message.dart';
+import '../../../../core/network/network_status.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
@@ -29,6 +30,7 @@ import '../../../discord_presence/presentation/providers/ios_discord_relay_provi
 import '../../../discord_presence/presentation/widgets/ios_discord_pair_sheet.dart';
 import '../../../tv/presentation/screens/tv_login_sender_sheet.dart';
 import '../../../downloads/domain/download_models.dart';
+import '../../../downloads/presentation/download_queue_labels.dart';
 import '../../../tv/presentation/screens/tv_phone_login_view.dart';
 import '../../../tv/presentation/widgets/tv_update_dialog.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -2023,9 +2025,18 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
     final downloads = ref.watch(downloadControllerProvider);
     final smart = downloads.smartSettings;
     final notifier = ref.read(downloadControllerProvider.notifier);
+    final networkStatus = ref.watch(networkStatusProvider);
     final highQuality = ref.watch(audioQualityProvider) == AudioQuality.high;
     final smartUsage = downloads.smartUsage;
+    final smartWaitingCount = downloads.downloadQueue
+        .where((entry) => entry.priority == DownloadPriority.smart)
+        .length;
     final l10n = context.l10n;
+    final holdLabel = smartDownloadHoldLabel(
+      l10n,
+      count: smartWaitingCount,
+      holdReason: downloads.smartHold,
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -2089,6 +2100,27 @@ class _DownloadsGroupState extends ConsumerState<_DownloadsGroup> {
                       unawaited(notifier.setSmartIncludeRecentlyPlayed(value)),
                 ),
               ),
+              if (networkStatus != NetworkStatus.unsupported)
+                SettingsTile(
+                  title: l10n.settingsSmartDownloadsWifiOnlyTitle,
+                  subtitle: l10n.settingsSmartDownloadsWifiOnlySubtitle,
+                  trailing: Switch(
+                    key: const Key('settings_smart_wifi_only_switch'),
+                    value: smart.wifiOnly,
+                    onChanged: (value) =>
+                        unawaited(notifier.setSmartWifiOnly(value)),
+                  ),
+                ),
+              if (holdLabel != null)
+                SettingsTile(
+                  key: const Key('settings_smart_downloads_hold_row'),
+                  leadingIcon:
+                      downloads.smartHold ==
+                          SmartDownloadHoldReason.waitingForWifi
+                      ? Icons.wifi_rounded
+                      : Icons.wifi_off_rounded,
+                  title: holdLabel,
+                ),
               SettingsTile(
                 title: l10n.settingsSmartDownloadsRefreshTitle,
                 subtitle: downloads.isSmartRefreshing
