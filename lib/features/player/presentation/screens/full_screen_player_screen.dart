@@ -5,6 +5,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,6 +71,8 @@ import '../widgets/horizontal_track_swipe.dart';
 import '../widgets/player_more_sheet.dart';
 import '../widgets/queue_mini_bar.dart';
 import '../widgets/scrub_seek.dart';
+import '../widgets/sleep_timer_indicator.dart';
+import '../widgets/sleep_timer_sheet.dart';
 import '../widgets/track_artist_album_line.dart';
 import '../widgets/video_surface_view.dart';
 import 'fullscreen_video_screen.dart';
@@ -340,6 +343,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   late final AnimationController _layoutFadeController;
   late PageController _drawerPageController;
   PageController? _artworkPageController;
+  final ScrollController _queueScrollController = ScrollController();
+  final GlobalKey _queueReorderSliverKey = GlobalKey();
+  final GlobalKey _currentQueueRowKey = GlobalKey();
+  bool _pendingQueueScrollAlign = false;
+  bool _queueScrollAlignScheduled = false;
+  int _queueScrollAlignAttempts = 0;
 
   double? _draggingSliderMs;
   bool _isDraggingScrub = false;
@@ -541,6 +550,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _drawerController.dispose();
     _layoutFadeController.dispose();
     _drawerPageController.dispose();
+    _queueScrollController.dispose();
     _invalidatePendingArtworkCommit();
     _artworkSyncSerial++;
     _isSyncingArtworkPage = false;
@@ -1093,6 +1103,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _drawerPageController.jumpToPage(clampedTab);
       _isSyncingDrawerPage = false;
     }
+    if (clampedTab == _pageQueue) {
+      _requestQueueScrollAlign();
+    }
     final isVideoMode = _isVideoMediaMode(ref.read(playerControllerProvider));
     final resolvedStage =
         targetStage ??
@@ -1176,8 +1189,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (clamped != _pageLyrics) {
       _disarmLocalHide();
     }
+    final wasQueueTab = _drawerTabIndex == _pageQueue;
     if (_drawerTabIndex != clamped) {
       setState(() => _drawerTabIndex = clamped);
+    }
+    if (clamped == _pageQueue && !wasQueueTab) {
+      _requestQueueScrollAlign();
     }
     if (_drawerPageController.hasClients) {
       _isSyncingDrawerPage = true;
@@ -1608,7 +1625,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         if (idx != _pageLyrics) {
           _disarmLocalHide();
         }
+        final enteredQueue = idx == _pageQueue && _drawerTabIndex != _pageQueue;
         setState(() => _drawerTabIndex = idx);
+        if (enteredQueue) {
+          _requestQueueScrollAlign();
+        }
       },
       itemCount: 3,
       itemBuilder: (context, index) {
@@ -1649,6 +1670,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     // すでに開いている状態からのドラッグではリセットしない。
     if (v <= 0.02) {
       _resetDrawerToQueue();
+      _requestQueueScrollAlign();
     }
     if (isWide) {
       _drawerDragStartStage = v >= 0.5 ? _drawerFull : _drawerPeek;
@@ -3311,11 +3333,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final isPinned = sheetRef
             .read(ytmQuickAccessPinsProvider.notifier)
             .isPinned(target);
-        final sleepTrailing = playerState.sleepTimerAtTrackEnd
-            ? l10n.menuSleepTimerEndOfTrack
-            : playerState.sleepTimerEndsAt == null
-            ? null
-            : _sleepTimerRemainingLabel(l10n, playerState.sleepTimerEndsAt!);
+        final sleepTrailing = sleepTimerValueLabel(
+          l10n,
+          atTrackEnd: playerState.sleepTimerAtTrackEnd,
+          remaining: controller.sleepTimerRemaining,
+        );
 
         return [
           if (sheetRef.watch(castOfferedProvider))
@@ -3519,54 +3541,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             label: l10n.menuSleepTimer,
             trailingText: sleepTrailing,
             selected: playerState.hasSleepTimer,
-            onTap: () => unawaited(_showSleepTimerSheet(context)),
+            onTap: () => unawaited(showSleepTimerSheet(context)),
           ),
-        ];
-      },
-    );
-  }
-
-  String _sleepTimerRemainingLabel(AppLocalizations l10n, DateTime endsAt) {
-    final remaining = endsAt.difference(DateTime.now());
-    if (remaining.inMinutes >= 1) {
-      return l10n.menuSleepTimerRemainingMinutes(remaining.inMinutes);
-    }
-    final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
-    return l10n.menuSleepTimerRemainingSeconds(seconds);
-  }
-
-  /// スリープタイマーの選択シート。
-  Future<void> _showSleepTimerSheet(BuildContext context) {
-    final controller = ref.read(playerControllerProvider.notifier);
-    return showPlayerMoreSheet(
-      context,
-      title: context.l10n.menuSleepTimer,
-      titleOnlyHeader: true,
-      itemsBuilder: (sheetContext, sheetRef) {
-        final l10n = sheetContext.l10n;
-        final playerState = sheetRef.watch(playerControllerProvider);
-        return [
-          for (final minutes in const [5, 10, 15, 30, 60])
-            PlayerMoreSheetItem(
-              key: Key('sleep_timer_$minutes'),
-              icon: Icons.timer_outlined,
-              label: l10n.menuSleepTimerMinutes(minutes),
-              onTap: () => controller.setSleepTimer(Duration(minutes: minutes)),
-            ),
-          PlayerMoreSheetItem(
-            key: const Key('sleep_timer_end_of_track'),
-            icon: Icons.skip_next_outlined,
-            label: l10n.menuSleepTimerEndOfTrack,
-            selected: playerState.sleepTimerAtTrackEnd,
-            onTap: controller.setSleepTimerAtTrackEnd,
-          ),
-          if (playerState.hasSleepTimer)
-            PlayerMoreSheetItem(
-              key: const Key('sleep_timer_off'),
-              icon: Icons.timer_off_outlined,
-              label: l10n.menuSleepTimerOff,
-              onTap: controller.clearSleepTimer,
-            ),
         ];
       },
     );
@@ -3705,6 +3681,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       ),
     );
     final showCast = ref.watch(castOfferedProvider);
+    const sleepTimerButton = SleepTimerIndicator.button(
+      key: Key('player_sleep_timer_btn'),
+    );
 
     if (showMediaToggle) {
       return SizedBox(
@@ -3720,6 +3699,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
               if (showCast) const CastButton(),
+              sleepTimerButton,
               moreButton,
             ],
           ),
@@ -3751,6 +3731,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 closeButton,
                 const Spacer(),
                 if (showCast) const CastButton(),
+                sleepTimerButton,
                 moreButton,
               ],
             ),
@@ -5627,6 +5608,128 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
+  void _requestQueueScrollAlign() {
+    _pendingQueueScrollAlign = true;
+    _queueScrollAlignAttempts = 0;
+    _scheduleQueueScrollAlignIfNeeded();
+  }
+
+  void _scheduleQueueScrollAlignIfNeeded() {
+    if (!_pendingQueueScrollAlign || _queueScrollAlignScheduled || !mounted) {
+      return;
+    }
+    _queueScrollAlignScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _queueScrollAlignScheduled = false;
+      _runQueueScrollAlignStep();
+    });
+  }
+
+  RenderSliverMultiBoxAdaptor? _findQueueSliverAdaptor() {
+    final root = _queueReorderSliverKey.currentContext?.findRenderObject();
+    if (root == null) return null;
+    RenderSliverMultiBoxAdaptor? found;
+    void visit(RenderObject node) {
+      if (found != null) return;
+      if (node is RenderSliverMultiBoxAdaptor) {
+        found = node;
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
+  void _runQueueScrollAlignStep() {
+    if (!mounted || !_pendingQueueScrollAlign) return;
+    if (_drawerTabIndex != _pageQueue) {
+      _pendingQueueScrollAlign = false;
+      _queueScrollAlignAttempts = 0;
+      return;
+    }
+    final playerState = ref.read(playerControllerProvider);
+    final currentIndex = playerState.currentIndex;
+    if (playerState.queue.isEmpty ||
+        currentIndex < 0 ||
+        currentIndex >= playerState.queue.length) {
+      _pendingQueueScrollAlign = false;
+      _queueScrollAlignAttempts = 0;
+      return;
+    }
+    if (!_queueScrollController.hasClients) {
+      // Keep the flag pending until the queue list mounts and lays out.
+      return;
+    }
+    final pos = _queueScrollController.position;
+    if (!pos.hasContentDimensions ||
+        !pos.hasViewportDimension ||
+        pos.viewportDimension <= 0) {
+      return;
+    }
+
+    if (currentIndex == 0) {
+      if (pos.pixels != pos.minScrollExtent) {
+        _queueScrollController.jumpTo(pos.minScrollExtent);
+      }
+      _pendingQueueScrollAlign = false;
+      _queueScrollAlignAttempts = 0;
+      return;
+    }
+
+    final activeRowRenderObject = _currentQueueRowKey.currentContext
+        ?.findRenderObject();
+    if (activeRowRenderObject != null && activeRowRenderObject.attached) {
+      unawaited(
+        pos.ensureVisible(
+          activeRowRenderObject,
+          alignment: 0.0,
+          duration: Duration.zero,
+        ),
+      );
+      _pendingQueueScrollAlign = false;
+      _queueScrollAlignAttempts = 0;
+      return;
+    }
+
+    if (_queueScrollAlignAttempts >= 3) {
+      _pendingQueueScrollAlign = false;
+      _queueScrollAlignAttempts = 0;
+      return;
+    }
+    _queueScrollAlignAttempts++;
+
+    final adaptor = _findQueueSliverAdaptor();
+    final firstChild = adaptor?.firstChild;
+    if (firstChild == null ||
+        !firstChild.hasSize ||
+        firstChild.size.height <= 0) {
+      if (pos.pixels != pos.minScrollExtent) {
+        _queueScrollController.jumpTo(pos.minScrollExtent);
+      }
+      _scheduleQueueScrollAlignIfNeeded();
+      return;
+    }
+
+    final rowHeight = firstChild.size.height;
+    final double rawTarget;
+    if (_queueScrollAlignAttempts == 1) {
+      rawTarget = 6.0 + currentIndex * rowHeight;
+    } else {
+      final firstIndex = adaptor!.indexOf(firstChild);
+      rawTarget = pos.pixels + (currentIndex - firstIndex) * rowHeight;
+    }
+    final clampedTarget = rawTarget.clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((pos.pixels - clampedTarget).abs() > 0.5) {
+      _queueScrollController.jumpTo(clampedTarget);
+    }
+    _scheduleQueueScrollAlignIfNeeded();
+  }
+
   Widget _buildQueueList(
     BuildContext context,
     PlayerQueueState playerState, {
@@ -5635,6 +5738,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }) {
     final queue = playerState.queue;
     final controller = ref.read(playerControllerProvider.notifier);
+    final isTvMode = ref.watch(isTvModeProvider);
     final canClearUpcoming =
         playerState.currentIndex >= 0 &&
         playerState.currentIndex < queue.length - 1;
@@ -5687,6 +5791,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ],
       );
     }
+    if (_pendingQueueScrollAlign) {
+      _scheduleQueueScrollAlignIfNeeded();
+    }
     final autoplayOn = ref.watch(autoplayProvider);
     final autoplayTracks = playerState.autoplayTracks;
     final autoplayNote = !autoplayOn
@@ -5697,74 +5804,181 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         ? l10n.playerAutoplayDisabledShuffle
         : null;
 
+    final itemKeys = <String>[];
+    final seenCounts = <String, int>{};
+    for (final track in queue) {
+      final count = seenCounts[track.videoId] ?? 0;
+      seenCounts[track.videoId] = count + 1;
+      itemKeys.add('queue_item_${track.videoId}_$count');
+    }
+    final bottomPadding =
+        math.max(24.0, safePadding.bottom + 24.0) + extraBottomInset;
+
     return Column(
       children: [
         quickControls,
         const Divider(height: 1, color: Colors.white10),
         Expanded(
-          child: ListView.builder(
-            padding: EdgeInsets.fromLTRB(
-              0,
-              6,
-              0,
-              math.max(24.0, safePadding.bottom + 24.0) + extraBottomInset,
-            ),
-            itemCount: queue.length + 1 + autoplayTracks.length,
-            itemBuilder: (context, index) {
-              if (index == queue.length) {
-                return _buildAutoplayHeader(autoplayOn, autoplayNote);
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (_pendingQueueScrollAlign &&
+                  ((notification is ScrollStartNotification &&
+                          notification.dragDetails != null) ||
+                      (notification is UserScrollNotification &&
+                          notification.direction != ScrollDirection.idle))) {
+                _pendingQueueScrollAlign = false;
+                _queueScrollAlignAttempts = 0;
               }
-              if (index > queue.length) {
-                final autoIndex = index - queue.length - 1;
-                return Opacity(
-                  key: ValueKey<String>('queue_autoplay_item_$autoIndex'),
-                  opacity: 0.55,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: YtmTrackTile(
-                      track: autoplayTracks[autoIndex],
-                      openPlayerOnPlay: false,
-                      playEpisodesDirectly: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      onTap: () {
-                        unawaited(controller.playAutoplayIndex(autoIndex));
-                        _closeDrawer();
-                      },
-                    ),
-                  ),
-                );
-              }
-              final item = queue[index];
-              final isActive = index == playerState.currentIndex;
-              return AnimatedContainer(
-                duration: AppMotion.fast,
-                curve: AppMotion.standard,
-                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: YtmTrackTile(
-                  track: item,
-                  queueContext: queue,
-                  openPlayerOnPlay: false,
-                  playEpisodesDirectly: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  onTap: () {
-                    unawaited(controller.playQueueIndex(index));
-                    _closeDrawer();
-                  },
-                ),
-              );
+              return false;
             },
+            child: CustomScrollView(
+              key: const Key('queue_custom_scroll_view'),
+              controller: _queueScrollController,
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 6),
+                  sliver: SliverReorderableList(
+                    key: _queueReorderSliverKey,
+                    itemCount: queue.length,
+                    onReorderItem: controller.moveQueueItem,
+                    proxyDecorator: (child, index, animation) {
+                      return AnimatedBuilder(
+                        animation: animation,
+                        builder: (context, child) {
+                          final t = Curves.easeInOut.transform(animation.value);
+                          return Material(
+                            color: Colors.transparent,
+                            elevation: lerpDouble(0, 6, t)!,
+                            borderRadius: BorderRadius.circular(14),
+                            child: child,
+                          );
+                        },
+                        child: child,
+                      );
+                    },
+                    itemBuilder: (context, index) {
+                      final item = queue[index];
+                      final isActive = index == playerState.currentIndex;
+                      final dragHandle = isTvMode
+                          ? null
+                          : Semantics(
+                              label: l10n.collectionReorder,
+                              excludeSemantics: true,
+                              child: ReorderableDragStartListener(
+                                key: Key('queue_reorder_handle_$index'),
+                                index: index,
+                                child: SizedBox.square(
+                                  dimension: kMinTapTarget,
+                                  child: ColoredBox(
+                                    color: Colors.transparent,
+                                    child: Center(
+                                      child: Icon(
+                                        Icons.drag_handle_rounded,
+                                        size: 22,
+                                        color: Colors.white.withValues(
+                                          alpha: 0.62,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                      return Material(
+                        key: ValueKey<String>(itemKeys[index]),
+                        color: Colors.transparent,
+                        child: Stack(
+                          children: [
+                            AnimatedContainer(
+                              duration: AppMotion.fast,
+                              curve: AppMotion.standard,
+                              margin: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isActive
+                                    ? Colors.white.withValues(alpha: 0.12)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: YtmTrackTile(
+                                track: item,
+                                queueContext: queue,
+                                openPlayerOnPlay: false,
+                                playEpisodesDirectly: true,
+                                contentPadding: isTvMode
+                                    ? const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      )
+                                    : const EdgeInsetsDirectional.fromSTEB(
+                                        10,
+                                        6,
+                                        4,
+                                        6,
+                                      ),
+                                trailingAccessory: dragHandle,
+                                onRemoveFromQueue: isActive
+                                    ? null
+                                    : () => controller.removeFromQueue(
+                                        index,
+                                        videoId: item.videoId,
+                                      ),
+                                onTap: () {
+                                  unawaited(controller.playQueueIndex(index));
+                                  _closeDrawer();
+                                },
+                              ),
+                            ),
+                            if (isActive)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: SizedBox.expand(
+                                    key: _currentQueueRowKey,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: _buildAutoplayHeader(autoplayOn, autoplayNote),
+                ),
+                if (autoplayTracks.isNotEmpty)
+                  SliverList.builder(
+                    itemCount: autoplayTracks.length,
+                    itemBuilder: (context, autoIndex) {
+                      return Opacity(
+                        key: ValueKey<String>('queue_autoplay_item_$autoIndex'),
+                        opacity: 0.55,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: YtmTrackTile(
+                            track: autoplayTracks[autoIndex],
+                            openPlayerOnPlay: false,
+                            playEpisodesDirectly: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            onTap: () {
+                              unawaited(
+                                controller.playAutoplayIndex(autoIndex),
+                              );
+                              _closeDrawer();
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                SliverToBoxAdapter(child: SizedBox(height: bottomPadding)),
+              ],
+            ),
           ),
         ),
       ],

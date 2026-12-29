@@ -19,6 +19,7 @@ import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import 'scrub_seek.dart';
+import 'sleep_timer_indicator.dart';
 import 'video_surface_view.dart';
 
 /// ボトムナビゲーションバー上部に浮遊するグラスピル型ミニプレイヤー。
@@ -59,6 +60,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       return const SizedBox.shrink();
     }
     final isCandidate = currentTrack == null;
+    final hasSleepTimer = ref.watch(
+      playerControllerProvider.select((s) => s.hasSleepTimer),
+    );
     final castDevice = ref.watch(playbackTargetProvider).isCast
         ? ref.watch(castControllerProvider.select((s) => s.device))
         : null;
@@ -300,6 +304,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                                 color: surface.fg(0.72),
                                               ),
                                             ),
+                                          ),
+                                        ),
+                                      if (hasSleepTimer)
+                                        WidgetSpan(
+                                          alignment:
+                                              PlaceholderAlignment.middle,
+                                          child: SleepTimerIndicator.badge(
+                                            key: const Key(
+                                              'mini_player_sleep_timer',
+                                            ),
+                                            color: surface.fg(0.72),
                                           ),
                                         ),
                                       if (isCandidate && fromOtherDevice)

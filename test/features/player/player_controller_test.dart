@@ -635,28 +635,218 @@ void main() {
     },
   );
 
-  test('sleep timer is cancelled by queue and autoplay index picks, '
-      'but not by natural completion into autoplay', () async {
-    final controller = container.read(playerControllerProvider.notifier);
-    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
-    await _flushMicrotasks();
-    expect(container.read(playerControllerProvider).autoplayTracks, isNotEmpty);
+  group('sleep timer across track changes (#308)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
 
-    controller.setSleepTimer(const Duration(minutes: 5));
-    await controller.playQueueIndex(1);
-    await _flushMicrotasks();
-    var state = container.read(playerControllerProvider);
-    expect(state.currentTrack?.videoId, 'track_b');
-    expect(state.hasSleepTimer, isFalse);
+    /// Holds a start at its first wait (the download record of [videoId]).
+    (ProviderContainer, Completer<void>) gatedContainer(String videoId) {
+      final gate = Completer<void>();
+      final store = _GatedOfflineMediaStore()..getRecordGates[videoId] = gate;
+      final local = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(store),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(local.dispose);
+      return (local, gate);
+    }
 
-    controller.setSleepTimer(const Duration(minutes: 5));
-    await controller.playAutoplayIndex(0);
-    await _flushMicrotasks();
-    state = container.read(playerControllerProvider);
-    expect(state.currentTrack?.videoId, 'auto_c');
-    expect(state.hasSleepTimer, isFalse);
+    test('a timed timer survives every manual change', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.setSleepTimer(const Duration(minutes: 5));
+      final endsAt = read().sleepTimerEndsAt;
+      expect(endsAt, isNotNull);
+
+      Future<void> expectKept(String videoId) async {
+        await _flushMicrotasks();
+        expect(read().currentTrack?.videoId, videoId);
+        expect(read().sleepTimerEndsAt, endsAt);
+        expect(read().sleepTimerCancelNotice, 0);
+      }
+
+      await controller.skipToNext();
+      await expectKept('track_b');
+      await controller.skipToPrevious();
+      await expectKept('track_a');
+      await controller.playQueueIndex(1);
+      await expectKept('track_b');
+      mockBackend.simulateSkipPreviousRequest();
+      await expectKept('track_a');
+      mockBackend.simulateSkipNextRequest();
+      await expectKept('track_b');
+      await controller.playAutoplayIndex(0);
+      await expectKept('auto_c');
+      await controller.playTrack(fakeApi.trackA);
+      await expectKept('track_a');
+      controller.clearSleepTimer();
+    });
+
+    test('moving to another song cancels "end of track" and says so', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final moves = <Future<void> Function()>[
+        controller.skipToNext,
+        controller.skipToPrevious,
+        () => controller.playQueueIndex(1),
+        () => controller.playAutoplayIndex(0),
+        () => controller.playTrack(fakeApi.trackA),
+      ];
+      for (final (i, move) in moves.indexed) {
+        controller.setSleepTimerAtTrackEnd();
+        await move();
+        await _flushMicrotasks();
+        expect(read().hasSleepTimer, isFalse, reason: 'move $i');
+        expect(read().sleepTimerCancelNotice, i + 1, reason: 'move $i');
+      }
+    });
+
+    test('next into autoplay by hand also cancels "end of track"', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      controller.setSleepTimerAtTrackEnd();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'auto_c');
+      expect(read().hasSleepTimer, isFalse);
+      expect(read().sleepTimerCancelNotice, 1);
+    });
+
+    test('"end of track" stays when previous only restarts the song', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.setSleepTimerAtTrackEnd();
+      mockBackend.simulatePosition(20000);
+      await controller.skipToPrevious();
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_a');
+      expect(read().sleepTimerAtTrackEnd, isTrue);
+
+      // The natural end stops without a message.
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(read().hasSleepTimer, isFalse);
+      expect(read().isPlaying, isFalse);
+      expect(read().sleepTimerCancelNotice, 0);
+    });
+
+    test('running out while a song starts leaves it paused', () async {
+      final (local, gate) = gatedContainer('track_b');
+      final controller = local.read(playerControllerProvider.notifier);
+      PlayerQueueState state() => local.read(playerControllerProvider);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      final plays = mockBackend.playCallCount;
+
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      final skip = controller.skipToNext();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(state().hasSleepTimer, isFalse);
+      gate.complete();
+      await skip;
+      await _flushMicrotasks();
+
+      expect(state().currentTrack?.videoId, 'track_b');
+      expect(state().status, PlayerPlaybackStatus.paused);
+      expect(state().isLoadingStream, isFalse);
+      expect(mockBackend.playCallCount, plays);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(state().isPlaying, isTrue);
+      expect(state().currentTrack?.videoId, 'track_b');
+    });
+
+    test(
+      'running out while a downloaded song starts keeps it paused',
+      () async {
+        final (local, gate) = gatedContainer('track_b');
+        offlineStore =
+            local.read(offlineMediaStoreProvider) as InMemoryOfflineMediaStore;
+        await saveDownloaded(fakeApi.trackB, durationMs: 180000);
+        final controller = local.read(playerControllerProvider.notifier);
+        PlayerQueueState state() => local.read(playerControllerProvider);
+        await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+        await _flushMicrotasks();
+        final plays = mockBackend.playCallCount;
+
+        controller.setSleepTimer(const Duration(milliseconds: 20));
+        final skip = controller.skipToNext();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        gate.complete();
+        await skip;
+        await _flushMicrotasks();
+
+        expect(state().status, PlayerPlaybackStatus.paused);
+        expect(state().isLoadingStream, isFalse);
+        expect(mockBackend.lastEagerPlay, isFalse);
+        expect(mockBackend.playCallCount, plays);
+        await controller.togglePlayPause();
+        await _flushMicrotasks();
+        expect(state().isPlaying, isTrue);
+      },
+    );
+
+    test('running out while repeat-one rewinds does not replay', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      while (read().repeatMode != PlayerRepeatMode.one) {
+        controller.cycleRepeatMode();
+      }
+      final plays = mockBackend.playCallCount;
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      mockBackend.seekDelays.add(const Duration(milliseconds: 80));
+      mockBackend.simulateCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_a');
+      expect(read().isPlaying, isFalse);
+      expect(mockBackend.playCallCount, plays);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('running out while autoplay is fetched stays on the song', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      final fetch = fakeApi.autoplayCompleter = Completer<YtmWatchNextResult>();
+      await controller.playTrack(fakeApi.trackB, queue: [fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      mockBackend.simulateCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      fetch.complete(
+        YtmWatchNextResult(queue: [fakeApi.trackB, fakeApi.trackA]),
+      );
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_b');
+      expect(read().isPlaying, isFalse);
+      expect(read().isLoadingStream, isFalse);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
   });
-
   test('timed sleep timer survives natural completion into autoplay', () async {
     final controller = container.read(playerControllerProvider.notifier);
     await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
@@ -1688,6 +1878,247 @@ void main() {
       );
     },
   );
+
+  group('moveQueueItem and removeFromQueue (#321)', () {
+    const trackC = YtmTrack(
+      videoId: 'track_c',
+      title: 'Track C',
+      artist: 'Artist Gamma',
+      durationSeconds: 180,
+    );
+    const trackD = YtmTrack(
+      videoId: 'track_d',
+      title: 'Track D',
+      artist: 'Artist Delta',
+      durationSeconds: 180,
+    );
+
+    List<String> ids() => [
+      for (final t in container.read(playerControllerProvider).queue) t.videoId,
+    ];
+
+    test('moveQueueItem reorders forward/backward/current/duplicates without interrupting playback', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+      await controller.skipToNext(); // playing track_b (index 1)
+      await _flushMicrotasks();
+
+      final setsBefore = mockBackend.setSourceCallCount;
+      final playsBefore = mockBackend.playCallCount;
+      final pausesBefore = mockBackend.pauseCallCount;
+      final seeksBefore = mockBackend.seekCallCount;
+
+      // Out-of-bounds and same-index calls are no-ops.
+      controller.moveQueueItem(-1, 1);
+      controller.moveQueueItem(1, 4);
+      controller.moveQueueItem(2, 2);
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Move item before current to after current: currentIndex decrements.
+      controller.moveQueueItem(0, 2);
+      expect(ids(), ['track_b', 'track_c', 'track_a', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      // Move currently playing track forward: currentIndex follows to target.
+      controller.moveQueueItem(0, 2);
+      expect(ids(), ['track_c', 'track_a', 'track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 2);
+
+      // Move item after current to before current: currentIndex increments.
+      controller.moveQueueItem(3, 1);
+      expect(ids(), ['track_c', 'track_d', 'track_a', 'track_b']);
+      expect(container.read(playerControllerProvider).currentIndex, 3);
+
+      // Move currently playing track backward: currentIndex follows to target.
+      controller.moveQueueItem(3, 1);
+      expect(ids(), ['track_c', 'track_b', 'track_d', 'track_a']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Duplicate tracks: currentIndex is tracked by index, not videoId.
+      controller.addToQueue(fakeApi.trackB);
+      expect(ids(), ['track_c', 'track_b', 'track_d', 'track_a', 'track_b']);
+      controller.moveQueueItem(4, 0);
+      expect(ids(), ['track_b', 'track_c', 'track_b', 'track_d', 'track_a']);
+      expect(container.read(playerControllerProvider).currentIndex, 2);
+
+      // Playback engine was never touched.
+      expect(mockBackend.setSourceCallCount, setsBefore);
+      expect(mockBackend.playCallCount, playsBefore);
+      expect(mockBackend.pauseCallCount, pausesBefore);
+      expect(mockBackend.seekCallCount, seeksBefore);
+    });
+
+    test('removeFromQueue removes before/after current, ignores current/mismatch/oob, and keeps playback uninterrupted', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+      await controller.skipToNext(); // playing track_b (index 1)
+      await _flushMicrotasks();
+
+      final setsBefore = mockBackend.setSourceCallCount;
+      final playsBefore = mockBackend.playCallCount;
+
+      // Current track cannot be removed.
+      controller.removeFromQueue(1, videoId: 'track_b');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Mismatched videoId is ignored (stale menu guard).
+      controller.removeFromQueue(2, videoId: 'track_d');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Out-of-bounds is ignored.
+      controller.removeFromQueue(-1, videoId: 'track_a');
+      controller.removeFromQueue(99, videoId: 'track_d');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Removing after current keeps currentIndex unchanged.
+      controller.removeFromQueue(2, videoId: 'track_c');
+      expect(ids(), ['track_a', 'track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Removing before current decrements currentIndex.
+      controller.removeFromQueue(0, videoId: 'track_a');
+      expect(ids(), ['track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      expect(mockBackend.setSourceCallCount, setsBefore);
+      expect(mockBackend.playCallCount, playsBefore);
+    });
+
+    test('skipToNext, track completion, and castUpcoming follow the edited queue order', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+
+      // Move track_d right after track_a and remove track_b.
+      controller.moveQueueItem(3, 1);
+      controller.removeFromQueue(2, videoId: 'track_b');
+      expect(ids(), ['track_a', 'track_d', 'track_c']);
+
+      // Cast upcoming matches edited order.
+      final castPlan = controller.castUpcoming(5);
+      expect(castPlan.tracks.map((t) => t.videoId).toList(), [
+        'track_d',
+        'track_c',
+      ]);
+
+      // Manual next follows edited order.
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_d',
+      );
+
+      // Natural completion follows edited order.
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_c',
+      );
+    });
+
+    test('shuffle reorder/remove restores original order without removed tracks when unshuffled', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+
+      controller.toggleShuffle();
+      expect(container.read(playerControllerProvider).shuffle, isTrue);
+
+      // Remove track_c from the shuffled queue and move track_a (current) to index 1.
+      final shuffled = container.read(playerControllerProvider).queue;
+      final cIdx = shuffled.indexWhere((t) => t.videoId == 'track_c');
+      expect(cIdx, greaterThan(0));
+      controller.removeFromQueue(cIdx, videoId: 'track_c');
+      controller.moveQueueItem(0, 1);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+
+      // Turning shuffle off restores original order [track_a, track_b, track_d] without track_c.
+      controller.toggleShuffle();
+      final restored = container.read(playerControllerProvider);
+      expect(restored.shuffle, isFalse);
+      expect(ids(), ['track_a', 'track_b', 'track_d']);
+      expect(restored.currentIndex, 0);
+      expect(restored.currentTrack?.videoId, 'track_a');
+    });
+
+    test(
+      'repeat all wraps to edited head and repeat one stays unchanged',
+      () async {
+        final controller = container.read(playerControllerProvider.notifier);
+        await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+        await _flushMicrotasks();
+
+        // Repeat all: move track_c to head and track_a to tail.
+        controller.cycleRepeatMode(); // all
+        controller.moveQueueItem(2, 0); // [track_c, track_a, track_b]
+        controller.removeFromQueue(2, videoId: 'track_b'); // [track_c, track_a]
+        expect(container.read(playerControllerProvider).currentIndex, 1);
+
+        mockBackend.simulateCompleted();
+        await _flushMicrotasks();
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'track_c',
+        );
+
+        // Repeat one: reorder/remove does not change repeat-one behavior.
+        controller.cycleRepeatMode(); // one
+        controller.moveQueueItem(0, 1); // [track_a, track_c], currentIndex = 1
+        mockBackend.simulateCompleted();
+        await _flushMicrotasks();
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'track_c',
+        );
+      },
+    );
+
+    test('changing the queue tail refreshes autoplay suggestions', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c']);
+
+      // Move track_b to the tail: autoplay re-fetches with track_b as seed.
+      controller.moveQueueItem(1, 2);
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c', 'track_b']);
+
+      // Remove the tail track_b: tail becomes track_c again and re-fetches.
+      controller.removeFromQueue(2, videoId: 'track_b');
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c', 'track_b', 'track_c']);
+    });
+  });
 
   group('自動再生', () {
     Future<PlayerController> playAB() async {

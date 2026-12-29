@@ -103,6 +103,7 @@ class PlayerQueueState {
     this.autoplayTracks = const [],
     this.sleepTimerEndsAt,
     this.sleepTimerAtTrackEnd = false,
+    this.sleepTimerCancelNotice = 0,
     this.resumeCandidateDismissed = false,
     this.activeMediaMode = PlayerMediaMode.song,
     this.userPreferredVideoMode,
@@ -149,6 +150,10 @@ class PlayerQueueState {
 
   /// スリープタイマーが「この曲の終了時」か。
   final bool sleepTimerAtTrackEnd;
+
+  /// Goes up each time moving to another song or station cancelled "at end of
+  /// this track", to tell the user once.
+  final int sleepTimerCancelNotice;
 
   /// 「キューを閉じる」で再開候補を閉じたか。履歴自体は消さず、
   /// 次に曲を再生するまでミニプレイヤーの候補として出さない。
@@ -257,6 +262,7 @@ class PlayerQueueState {
     DateTime? sleepTimerEndsAt,
     bool clearSleepTimerEndsAt = false,
     bool? sleepTimerAtTrackEnd,
+    int? sleepTimerCancelNotice,
     bool? resumeCandidateDismissed,
     PlayerMediaMode? activeMediaMode,
     bool? userPreferredVideoMode,
@@ -299,6 +305,8 @@ class PlayerQueueState {
           ? null
           : (sleepTimerEndsAt ?? this.sleepTimerEndsAt),
       sleepTimerAtTrackEnd: sleepTimerAtTrackEnd ?? this.sleepTimerAtTrackEnd,
+      sleepTimerCancelNotice:
+          sleepTimerCancelNotice ?? this.sleepTimerCancelNotice,
       resumeCandidateDismissed:
           resumeCandidateDismissed ?? this.resumeCandidateDismissed,
       activeMediaMode: activeMediaMode ?? this.activeMediaMode,
