@@ -33,6 +33,9 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   DateTime? _refetchedAt;
   Future<void>? _inFlight;
 
+  /// Ends the wait for the shown home page when the provider is rebuilt.
+  void Function()? _giveUpHome;
+
   /// Stations known to have ended.
   Set<String> _offAir = const {};
 
@@ -48,6 +51,7 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     _loaded = false;
     _refetchedAt = null;
     _inFlight = null;
+    ref.onDispose(() => _giveUpHome?.call());
     _offAir = ref.read(stationAvailabilityProvider);
     _store = ref.watch(ytmFeedCacheStoreProvider);
     _scope = ref.watch(authControllerProvider.select((s) => s.feedCacheScope));
@@ -125,9 +129,10 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
       if (!result.isCompleted) result.complete(shelves);
     }
 
-    ref.onDispose(() => complete(null));
+    _giveUpHome = () => complete(null);
     final subscription = ref.listen(ytmHomeShelvesProvider, (_, home) {
-      if (home.hasError) {
+      // An error kept while another account loads is not an answer.
+      if (home.hasError && (!home.isLoading || home.retrying)) {
         complete(null);
       } else if (home.hasValue && !home.isLoading) {
         complete(home.requireValue);
@@ -139,14 +144,18 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   Future<void> _refetch(int generation, {required bool force}) async {
     bool isCurrent() => ref.mounted && generation == _generation;
     try {
-      final shown = await _shownHome();
+      final shown = force ? null : await _shownHome();
       if (!isCurrent()) return;
       await _loading;
       if (!isCurrent()) return;
       if (!force) {
         final last = _refetchedAt;
         if (shown == null ||
-            shown.any((s) => s.isListenTogether && s.items.isNotEmpty) ||
+            shown.any(
+              (s) =>
+                  s.isListenTogether &&
+                  s.items.any((t) => t.isStation && t.videoId.isNotEmpty),
+            ) ||
             (last != null && clock().difference(last) < refetchInterval)) {
           return;
         }

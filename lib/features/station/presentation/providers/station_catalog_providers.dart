@@ -206,6 +206,15 @@ final stationPinnedProvider = Provider<List<YtmTrack>>((ref) {
   ];
 });
 
+/// Every known station once, without those off the air.
+final _mergedStationsProvider = Provider<List<YtmTrack>>(
+  (ref) => mergeStations(
+    ref.watch(stationUnfilteredCatalogProvider),
+    offAir: ref.watch(stationAvailabilityProvider),
+    pinnedIds: {for (final t in ref.watch(stationPinnedProvider)) t.videoId},
+  ),
+);
+
 /// ステーションページの一覧（一時項目を除く）。同じ局は 1 つにまとめ、
 /// 配信していない局は固定したものだけ残し、表示しない局を外す。
 final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
@@ -213,11 +222,7 @@ final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
   final hidden = ref.watch(stationHiddenProvider);
   // Nothing hidden may show up, not even for a moment.
   if (hidden == null) return const [];
-  final merged = mergeStations(
-    all,
-    offAir: ref.watch(stationAvailabilityProvider),
-    pinnedIds: {for (final t in ref.watch(stationPinnedProvider)) t.videoId},
-  );
+  final merged = ref.watch(_mergedStationsProvider);
   final listed = [
     for (final t in merged)
       if (!hidden.any((h) => isSameStation(h, t))) t,
@@ -231,6 +236,15 @@ final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
     DeviceLog.write('station', summary);
   }
   return listed;
+});
+
+/// Whether there are stations, but the user hides them all.
+final stationAllHiddenProvider = Provider<bool>((ref) {
+  final hidden = ref.watch(stationHiddenProvider);
+  if (hidden == null || hidden.isEmpty) return false;
+  final merged = ref.watch(_mergedStationsProvider);
+  return merged.isNotEmpty &&
+      merged.every((t) => hidden.any((h) => isSameStation(h, t)));
 });
 
 /// Whether the list has to be filled from the search: nothing is pinned and the

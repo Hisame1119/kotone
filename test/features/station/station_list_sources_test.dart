@@ -292,6 +292,7 @@ void main() {
       await _flush();
       expect(api.searchCalls, 0);
       expect(listed(), isEmpty);
+      expect(container.read(stationAllHiddenProvider), isTrue);
     });
 
     test('hidden stations stay hidden with a new ID and after a restart, '
@@ -556,6 +557,34 @@ void main() {
         expect(_ids(station().items), ['a', 'c']);
         expect(station().loadedVideoId, 'c');
         expect(station().status, StationPlaybackStatus.playing);
+      });
+    });
+
+    test('hiding does not take playback back after closing or pausing', () {
+      for (final (stop, active) in [
+        (() => controller().close(), false),
+        (() => controller().toggleLoadedPlayPause(), true),
+      ]) {
+        run((async) {
+          go(async, () => controller().skip(1));
+          controller().hideStation(b);
+          stop();
+          async.elapse(const Duration(milliseconds: 50));
+          expect(station().isPlaying, isFalse);
+          expect(station().isActive, active);
+          expect(video.setSourceCallCount, 1);
+        });
+      }
+    });
+
+    test('a listed new broadcast replaces an opened old one', () {
+      run((async) {
+        final old = _station('b0', title: b.title);
+        go(async, () => controller().openAndPlay(old));
+        expect(station().temporary?.videoId, 'b0');
+        go(async, () => controller().openAndPlay(b));
+        expect(station().loadedVideoId, 'b');
+        expect(_ids(station().items), ['a', 'b', 'c']);
       });
     });
 

@@ -657,11 +657,17 @@ class StationController extends Notifier<StationState> {
       if (!ref.mounted) return;
       state = state.copyWith(autoPlayArmed: next != null && wasArmed);
     }
+    final generation = _generation;
     await hidden.hide(track);
     if (!ref.mounted) return;
     _applyCatalog(ref.read(stationCatalogProvider));
-    // Not when the user went elsewhere meanwhile.
-    if (next != null && play && state.current?.videoId == next.videoId) {
+    // Not when the user went elsewhere, paused or closed the player meanwhile.
+    if (next != null &&
+        play &&
+        generation == _generation &&
+        _owns &&
+        state.status != StationPlaybackStatus.paused &&
+        state.current?.videoId == next.videoId) {
       await _playIndex(state.index);
     }
   }
@@ -671,7 +677,13 @@ class StationController extends Notifier<StationState> {
     if (!track.isLiveStream || track.videoId.isEmpty) return;
     final catalog = ref.read(stationCatalogProvider);
     final inCatalog = catalog.any((t) => t.videoId == track.videoId);
-    final temporary = inCatalog ? state.temporary : track;
+    final previous = state.temporary;
+    final temporary = !inCatalog
+        ? track
+        // An older broadcast of the same station gives way.
+        : previous != null && isSameStation(previous, track)
+        ? null
+        : previous;
     final items = _mergeItems(temporary, catalog);
     final index = items.indexWhere((t) => t.videoId == track.videoId);
     _settleTimer?.cancel();

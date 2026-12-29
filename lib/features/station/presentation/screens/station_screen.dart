@@ -904,12 +904,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   ),
                   if (state.items.isEmpty)
                     _StationEmpty(
-                      allHidden:
-                          (ref.watch(stationHiddenProvider)?.isNotEmpty ??
-                              false) &&
-                          ref
-                              .watch(stationUnfilteredCatalogProvider)
-                              .isNotEmpty,
+                      allHidden: ref.watch(stationAllHiddenProvider),
                       onRetry: _refreshStationCatalog,
                     )
                   else if (isWide)
@@ -1535,7 +1530,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
         if (!mounted) return;
         // Coming back to an empty list must not start playback.
         _undoingHide = ref.read(stationControllerProvider).items.isEmpty;
-        unawaited(ref.read(stationHiddenProvider.notifier).unhide(track));
+        unawaited(() async {
+          await ref.read(stationHiddenProvider.notifier).unhide(track);
+          // The page hears of the station in the next frame, if it came back.
+          await WidgetsBinding.instance.endOfFrame;
+          _undoingHide = false;
+        }());
       },
     );
   }
