@@ -19,3 +19,39 @@ String downloadQueueStatusLabel(
     DownloadPhase.saving => l10n.downloadsQueueSaving(percent),
   };
 }
+
+/// Summary label for the smart download queue on the Downloads page.
+/// During checking, keeps the default summary label.
+String smartDownloadQueueSummaryLabel(
+  AppLocalizations l10n, {
+  required int count,
+  required SmartDownloadHoldReason holdReason,
+}) {
+  return switch (holdReason) {
+    SmartDownloadHoldReason.waitingForWifi =>
+      l10n.downloadsQueueSmartWaitingWifi(count),
+    SmartDownloadHoldReason.offline => l10n.downloadsQueueSmartWaitingOffline(
+      count,
+    ),
+    SmartDownloadHoldReason.none ||
+    SmartDownloadHoldReason.checking => l10n.downloadsQueueSmartSummary(count),
+  };
+}
+
+/// Hold reason label shown in settings while smart downloads wait for Wi-Fi or
+/// an internet connection. Returns null when no hold message should be shown.
+String? smartDownloadHoldLabel(
+  AppLocalizations l10n, {
+  required int count,
+  required SmartDownloadHoldReason holdReason,
+}) {
+  if (count <= 0) return null;
+  return switch (holdReason) {
+    SmartDownloadHoldReason.waitingForWifi =>
+      l10n.downloadsQueueSmartWaitingWifi(count),
+    SmartDownloadHoldReason.offline => l10n.downloadsQueueSmartWaitingOffline(
+      count,
+    ),
+    SmartDownloadHoldReason.none || SmartDownloadHoldReason.checking => null,
+  };
+}

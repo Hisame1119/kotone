@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/network/network_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -322,6 +323,9 @@ Future<_Harness> _pump(
   final shared = <String>[];
   final container = ProviderContainer(
     overrides: [
+      networkStatusServiceProvider.overrideWithValue(
+        const FixedNetworkStatusService(NetworkStatus.unsupported),
+      ),
       ytmInnerTubeClientProvider.overrideWithValue(api),
       authControllerProvider.overrideWith(
         () => _Auth(YtmAuthState(credentials: signedIn ? _creds : null)),

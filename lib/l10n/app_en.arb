@@ -917,5 +917,9 @@
   "menuHideStationDone": "Station hidden",
   "stationEmptyHiddenHint": "You have hidden all stations. You can bring them back in Settings under “{page}”.",
   "settingsHiddenStationsTitle": "Hidden stations",
-  "settingsHiddenStationsEmpty": "No hidden stations"
+  "settingsHiddenStationsEmpty": "No hidden stations",
+  "settingsSmartDownloadsWifiOnlyTitle": "Download over Wi-Fi only",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Applies to smart downloads only. Manual downloads are not restricted.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Smart downloads: {count} song waiting for Wi-Fi} other{Smart downloads: {count} songs waiting for Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Smart downloads: {count} song waiting for an internet connection} other{Smart downloads: {count} songs waiting for an internet connection}}"
 }

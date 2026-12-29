@@ -917,5 +917,9 @@
   "menuHideStationDone": "Đã ẩn đài phát",
   "stationEmptyHiddenHint": "Bạn đã ẩn tất cả đài phát. Bạn có thể hiện lại trong \"{page}\" ở phần Cài đặt.",
   "settingsHiddenStationsTitle": "Đài phát đã ẩn",
-  "settingsHiddenStationsEmpty": "Không có đài phát nào bị ẩn"
+  "settingsHiddenStationsEmpty": "Không có đài phát nào bị ẩn",
+  "settingsSmartDownloadsWifiOnlyTitle": "Chỉ tải xuống qua Wi-Fi",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Chỉ áp dụng cho tải xuống thông minh. Tải xuống thủ công không bị giới hạn.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối internet}}"
 }

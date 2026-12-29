@@ -917,5 +917,9 @@
   "menuHideStationDone": "ซ่อนสถานีแล้ว",
   "stationEmptyHiddenHint": "คุณซ่อนสถานีทั้งหมดไว้ นำกลับมาแสดงได้ที่ \"{page}\" ในการตั้งค่า",
   "settingsHiddenStationsTitle": "สถานีที่ซ่อนไว้",
-  "settingsHiddenStationsEmpty": "ไม่มีสถานีที่ซ่อนไว้"
+  "settingsHiddenStationsEmpty": "ไม่มีสถานีที่ซ่อนไว้",
+  "settingsSmartDownloadsWifiOnlyTitle": "ดาวน์โหลดผ่าน Wi-Fi เท่านั้น",
+  "settingsSmartDownloadsWifiOnlySubtitle": "ใช้กับการดาวน์โหลดอัจฉริยะเท่านั้น ไม่จำกัดการดาวน์โหลดด้วยตนเอง",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่อ Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่ออินเทอร์เน็ต}}"
 }

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/network/network_status.dart';
 import '../../../../core/network/online_status.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/data/providers/lyrics_repository.dart';
@@ -67,6 +68,15 @@ List<Duration> downloadSmartRetryDelays = const [
   Duration(minutes: 1),
   Duration(minutes: 5),
   Duration(minutes: 15),
+];
+
+/// Intervals for re-checking internet reachability while waiting after an
+/// offline smart download failure (1, 2, 5, 5... minutes; replaceable in tests).
+@visibleForTesting
+List<Duration> downloadOfflineProbeDelays = const [
+  Duration(minutes: 1),
+  Duration(minutes: 2),
+  Duration(minutes: 5),
 ];
 
 /// Clock used for smart retry scheduling (replaceable in tests).
@@ -167,9 +177,29 @@ class DownloadController extends Notifier<DownloadsState> {
   /// saved "on" must not win when both are merged.
   bool _smartTurnedOffDuringLoad = false;
 
+  /// Whether the user explicitly changed wifiOnly before saved settings loaded.
+  bool _wifiOnlySetDuringLoad = false;
+
   /// Smart downloads were turned back on while a refresh was still running.
   /// That refresh is outdated, so another one follows when it ends.
   bool _smartRefreshAgain = false;
+
+  /// Latest platform network status from [networkStatusProvider].
+  NetworkStatus _networkStatus = NetworkStatus.unsupported;
+
+  /// Set only when [onlineCheckerProvider] confirms no internet reachability
+  /// on a smart download failure; cleared only when it confirms reachability.
+  bool _internetLost = false;
+
+  /// Running task IDs that observed [NetworkStatus.offline] during execution.
+  final Set<String> _sawOfflineDuringRun = {};
+
+  /// Single timer that periodically probes [onlineCheckerProvider] while
+  /// [_internetLost] is set and waiting smart work exists.
+  Timer? _internetProbeTimer;
+  bool _internetProbeInFlight = false;
+  bool _internetProbeRerunRequested = false;
+  int _internetProbeStep = 0;
 
   /// スマート再試行待ちの起床タイマー。最も近い再開時刻へ 1 つだけ持つ。
   Timer? _retryWakeTimer;
@@ -208,8 +238,12 @@ class DownloadController extends Notifier<DownloadsState> {
     _store = ref.watch(offlineMediaStoreProvider);
     _lyricsRepository = ref.watch(lyricsRepositoryProvider);
     _fetchBytes = ref.watch(downloadBytesFetcherProvider);
+    _networkStatus = ref.read(networkStatusProvider);
 
     ref.onDispose(_disposeResources);
+    ref.listen<NetworkStatus>(networkStatusProvider, (prev, next) {
+      _onNetworkStatusChanged(next);
+    });
     // 認証の初期読み込み中・未ログインで見送ったスマート更新を、
     // ログインできるようになったら改めて試みる
     ref.listen(authControllerProvider, (prev, next) {
@@ -224,13 +258,22 @@ class DownloadController extends Notifier<DownloadsState> {
     // 読み込みで戻らないようにする
     unawaited(_withRecordLock(_loadSavedRecords));
 
-    return const DownloadsState();
+    return DownloadsState(
+      smartHold: _computeSmartHold(
+        networkStatus: _networkStatus,
+        wifiOnly: const SmartDownloadSettings().wifiOnly,
+        internetLost: false,
+      ),
+    );
   }
 
   void _disposeResources() {
     _disposed = true;
     _retryWakeTimer?.cancel();
     _retryWakeTimer = null;
+    _internetProbeTimer?.cancel();
+    _internetProbeTimer = null;
+    _sawOfflineDuringRun.clear();
     _deferredCollectionImageIds.clear();
     for (final tokens in [_audioTokens, _artworkTokens, _lyricsTokens]) {
       for (final token in tokens.values) {
@@ -301,10 +344,18 @@ class DownloadController extends Notifier<DownloadsState> {
         _schedulePersistLyricsQueue();
         _schedulePersistCollections();
         _scheduleRemoveLegacySmartTrackIds();
+        final clearedSettings =
+            (_smartTurnedOffDuringLoad
+                    ? persistedSmartSettings.copyWith(enabled: false)
+                    : persistedSmartSettings)
+                .copyWith(
+                  wifiOnly: _wifiOnlySetDuringLoad
+                      ? state.smartSettings.wifiOnly
+                      : persistedSmartSettings.wifiOnly,
+                );
         state = state.copyWith(
-          smartSettings: _smartTurnedOffDuringLoad
-              ? persistedSmartSettings.copyWith(enabled: false)
-              : persistedSmartSettings,
+          smartSettings: clearedSettings,
+          smartHold: _computeSmartHold(wifiOnly: clearedSettings.wifiOnly),
           smartExcludedCollectionIds: _excludedClearedDuringLoad
               ? state.smartExcludedCollectionIds
               : Set.unmodifiable({
@@ -393,7 +444,7 @@ class DownloadController extends Notifier<DownloadsState> {
         for (final rec in state.collections.values)
           if (!rec.isSmart) ...rec.trackIds,
       };
-      final effectiveSmartSettings = _smartTurnedOffDuringLoad
+      final baseSmartSettings = _smartTurnedOffDuringLoad
           ? persistedSmartSettings.copyWith(
               enabled: false,
               bannerDismissed:
@@ -403,6 +454,11 @@ class DownloadController extends Notifier<DownloadsState> {
           : state.smartSettings.enabled || state.smartSettings.bannerDismissed
           ? state.smartSettings
           : persistedSmartSettings;
+      final effectiveSmartSettings = baseSmartSettings.copyWith(
+        wifiOnly: _wifiOnlySetDuringLoad
+            ? state.smartSettings.wifiOnly
+            : persistedSmartSettings.wifiOnly,
+      );
       for (final entry in persistedQueue) {
         final track = entry.track;
         final id = track.videoId;
@@ -535,6 +591,10 @@ class DownloadController extends Notifier<DownloadsState> {
         if (!effectiveSmartSettings.enabled) ...legacyOrphanIds,
       };
 
+      final prevHold = state.smartHold;
+      final nextHold = _computeSmartHold(
+        wifiOnly: effectiveSmartSettings.wifiOnly,
+      );
       state = state.copyWith(
         items: mergedItems,
         activeTasks: nextTasks,
@@ -544,6 +604,7 @@ class DownloadController extends Notifier<DownloadsState> {
         collections: prunedCollections,
         standaloneTrackIds: Set.unmodifiable(nextStandalone),
         smartSettings: effectiveSmartSettings,
+        smartHold: nextHold,
         smartExcludedCollectionIds: Set.unmodifiable(mergedSmartExcluded),
         isLoaded: true,
       );
@@ -589,10 +650,20 @@ class DownloadController extends Notifier<DownloadsState> {
         }
       }
       unawaited(_cleanupUnusedImages());
+      if (nextHold != SmartDownloadHoldReason.none &&
+          prevHold == SmartDownloadHoldReason.none) {
+        _holdRunningSmartAudio();
+        _holdRunningSmartLyrics();
+      }
       if (restoredCount > 0 || _pendingQueue.isNotEmpty) {
         _pumpQueue();
       }
       _pumpLyricsQueue();
+      if (prevHold != SmartDownloadHoldReason.none &&
+          nextHold == SmartDownloadHoldReason.none) {
+        _resumeDeferredCollectionImages();
+      }
+      _syncInternetProbeTimer();
       _bumpRecordsRevision();
       unawaited(_backfillRecordDurations());
       if (state.smartSettings.enabled) {
@@ -980,6 +1051,36 @@ class DownloadController extends Notifier<DownloadsState> {
     });
   }
 
+  /// Saves wifiOnly without replacing the other saved settings, for use before
+  /// they are loaded.
+  void _schedulePersistSmartWifiOnly(bool wifiOnly) {
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final saved = await _readSmartSettings();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _smartSettingsPrefKey,
+          jsonEncode(saved.copyWith(wifiOnly: wifiOnly).toJson()),
+        );
+      } catch (_) {}
+    });
+  }
+
+  /// Saves bannerDismissed without replacing the other saved settings, for use
+  /// before they are loaded.
+  void _schedulePersistSmartBannerDismissed() {
+    _persistChain = _persistChain.then((_) async {
+      try {
+        final saved = await _readSmartSettings();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _smartSettingsPrefKey,
+          jsonEncode(saved.copyWith(bannerDismissed: true).toJson()),
+        );
+      } catch (_) {}
+    });
+  }
+
   void _schedulePersistSmartSettings(SmartDownloadSettings settings) {
     if (!ref.mounted) return;
     _persistChain = _persistChain.then((_) async {
@@ -1115,20 +1216,237 @@ class DownloadController extends Notifier<DownloadsState> {
     }
   }
 
+  /// Computes the active smart download hold reason in priority order:
+  /// 1. platform offline -> offline
+  /// 2. wifiOnly && checking -> checking
+  /// 3. wifiOnly && metered -> waitingForWifi
+  /// 4. internetLost -> offline
+  /// 5. otherwise -> none
+  SmartDownloadHoldReason _computeSmartHold({
+    NetworkStatus? networkStatus,
+    bool? wifiOnly,
+    bool? internetLost,
+  }) {
+    final net = networkStatus ?? _networkStatus;
+    final onlyWifi = wifiOnly ?? state.smartSettings.wifiOnly;
+    final lost = internetLost ?? _internetLost;
+    if (net == NetworkStatus.offline) {
+      return SmartDownloadHoldReason.offline;
+    }
+    if (onlyWifi && net == NetworkStatus.checking) {
+      return SmartDownloadHoldReason.checking;
+    }
+    if (onlyWifi && net == NetworkStatus.metered) {
+      return SmartDownloadHoldReason.waitingForWifi;
+    }
+    if (lost) {
+      return SmartDownloadHoldReason.offline;
+    }
+    return SmartDownloadHoldReason.none;
+  }
+
+  /// Whether [videoId] belongs solely to smart downloads (no standalone
+  /// ownership, no manual collection, and no manual active task).
+  bool _isSmartOnlyTrack(String videoId) {
+    if (state.isStandaloneOwned(videoId)) return false;
+    final task = state.activeTasks[videoId];
+    if (task != null && task.priority.isManual) return false;
+    for (final rec in state.collections.values) {
+      if (!rec.isSmart && rec.trackIds.contains(videoId)) return false;
+    }
+    return true;
+  }
+
+  bool get _hasWaitingSmartWork {
+    for (final task in state.activeTasks.values) {
+      if (task.status == DownloadTaskStatus.queued &&
+          task.priority == DownloadPriority.smart) {
+        return true;
+      }
+    }
+    for (final entry in state.lyricsTasks.entries) {
+      if (entry.value.status == LyricsTaskStatus.queued &&
+          _isSmartOnlyTrack(entry.key)) {
+        return true;
+      }
+    }
+    for (final id in _deferredCollectionImageIds) {
+      final rec = state.collections[id];
+      if (rec != null && rec.isSmart) return true;
+    }
+    return false;
+  }
+
+  bool get _isHeldByPlatformNetwork {
+    if (_networkStatus == NetworkStatus.offline) return true;
+    if (state.smartSettings.wifiOnly &&
+        (_networkStatus == NetworkStatus.checking ||
+            _networkStatus == NetworkStatus.metered)) {
+      return true;
+    }
+    return false;
+  }
+
+  bool get _shouldProbeInternet =>
+      !_disposed &&
+      ref.mounted &&
+      _internetLost &&
+      !_isHeldByPlatformNetwork &&
+      _hasWaitingSmartWork;
+
+  void _onNetworkStatusChanged(NetworkStatus next) {
+    if (_disposed || !ref.mounted) return;
+    final changed = next != _networkStatus;
+    _networkStatus = next;
+    if (next == NetworkStatus.offline) {
+      _sawOfflineDuringRun.addAll(_runningIds);
+    }
+    _syncSmartHold();
+    if (changed && _shouldProbeInternet) {
+      _syncInternetProbeTimer(immediate: true);
+    } else {
+      _syncInternetProbeTimer();
+    }
+  }
+
+  void _syncSmartHold() {
+    if (_disposed || !ref.mounted) return;
+    final prev = state.smartHold;
+    final next = _computeSmartHold();
+    if (next != prev) {
+      state = state.copyWith(smartHold: next);
+    }
+    if (next != SmartDownloadHoldReason.none) {
+      final suspendedAudio = _holdRunningSmartAudio();
+      _holdRunningSmartLyrics();
+      if (next != prev || suspendedAudio) {
+        _pumpQueue();
+        _pumpLyricsQueue();
+      }
+    } else if (prev != SmartDownloadHoldReason.none) {
+      _pumpQueue();
+      _pumpLyricsQueue();
+      _resumeDeferredCollectionImages();
+    }
+  }
+
+  bool _holdRunningSmartAudio() {
+    var suspendedAny = false;
+    for (final runningId in _runningIds.toList(growable: false)) {
+      final task = state.activeTasks[runningId];
+      if (task != null &&
+          task.status == DownloadTaskStatus.downloading &&
+          task.priority == DownloadPriority.smart &&
+          !task.audioReceived) {
+        _suspendRunningSmartAudio(runningId, cancelIfSmartOff: true);
+        suspendedAny = true;
+      }
+    }
+    return suspendedAny;
+  }
+
+  void _holdRunningSmartLyrics() {
+    for (final id in _lyricsRunningIds.toList(growable: false)) {
+      // Only suspend lyrics for already-saved smart-only tracks. A track still
+      // finishing audio saving (audioReceived == true) holds its generation in
+      // _runSingleDownload, so bumping generation here would drop held lyrics.
+      if (!_isSmartOnlyTrack(id) || _runningIds.contains(id)) continue;
+      final task = state.lyricsTasks[id];
+      _bumpGeneration(id);
+      final token = _lyricsTokens.remove(id);
+      if (token != null && !token.isCancelled) {
+        token.cancel('smart_hold');
+      }
+      _lyricsRunningIds.remove(id);
+      if (task == null) continue;
+      _lyricsQueue.removeWhere((t) => t.videoId == id);
+      _lyricsQueue.insert(0, task.track);
+      state = state.copyWith(
+        lyricsTasks: {
+          ...state.lyricsTasks,
+          id: task.copyWith(status: LyricsTaskStatus.queued),
+        },
+      );
+      _schedulePersistLyricsQueue();
+    }
+  }
+
+  void _syncInternetProbeTimer({bool immediate = false}) {
+    if (!_shouldProbeInternet) {
+      _internetProbeTimer?.cancel();
+      _internetProbeTimer = null;
+      _internetProbeStep = 0;
+      _internetProbeRerunRequested = false;
+      return;
+    }
+    if (immediate) {
+      _internetProbeTimer?.cancel();
+      _internetProbeTimer = null;
+      _internetProbeStep = 0;
+      if (_internetProbeInFlight) {
+        _internetProbeRerunRequested = true;
+      } else {
+        unawaited(_runInternetProbe());
+      }
+      return;
+    }
+    if (_internetProbeInFlight || _internetProbeTimer != null) return;
+    final delays = downloadOfflineProbeDelays;
+    final delay = delays.isEmpty
+        ? const Duration(minutes: 1)
+        : delays[_internetProbeStep < delays.length
+              ? _internetProbeStep
+              : delays.length - 1];
+    _internetProbeTimer = Timer(delay, () {
+      _internetProbeTimer = null;
+      if (!_shouldProbeInternet) return;
+      unawaited(_runInternetProbe());
+    });
+  }
+
+  Future<void> _runInternetProbe() async {
+    if (_internetProbeInFlight || !_shouldProbeInternet) return;
+    _internetProbeInFlight = true;
+    try {
+      var online = false;
+      try {
+        online = await ref.read(onlineCheckerProvider)();
+      } catch (_) {
+        online = false;
+      }
+      if (_disposed || !ref.mounted) return;
+      if (online) {
+        _internetLost = false;
+        _internetProbeStep = 0;
+        _internetProbeRerunRequested = false;
+        _syncSmartHold();
+        return;
+      }
+      _internetProbeStep++;
+    } finally {
+      _internetProbeInFlight = false;
+    }
+    if (_disposed || !ref.mounted) return;
+    if (_internetProbeRerunRequested) {
+      _internetProbeRerunRequested = false;
+      if (_shouldProbeInternet) {
+        _internetProbeStep = 0;
+        unawaited(_runInternetProbe());
+        return;
+      }
+    }
+    _syncInternetProbeTimer();
+  }
+
   /// Cancels every waiting smart download (retry-waiting and interrupted ones
   /// included) in one step. Calling [cancelDownload] per track would pump in
   /// between and start the next smart track.
   void _cancelWaitingSmartDownloads() {
-    final manualCollectionIds = <String>{
-      for (final rec in state.collections.values)
-        if (!rec.isSmart) ...rec.trackIds,
-    };
     final cancelled = <String>{
       for (final entry in state.activeTasks.entries)
         if (entry.value.status == DownloadTaskStatus.queued &&
             entry.value.priority == DownloadPriority.smart &&
-            !state.isStandaloneOwned(entry.key) &&
-            !manualCollectionIds.contains(entry.key))
+            _isSmartOnlyTrack(entry.key))
           entry.key,
     };
     if (cancelled.isEmpty) return;
@@ -1145,6 +1463,21 @@ class DownloadController extends Notifier<DownloadsState> {
     _schedulePersistPendingQueue();
     _pumpQueue();
     _resumeDeferredCollectionImages();
+  }
+
+  /// Toggles the Wi-Fi-only restriction for smart downloads.
+  Future<void> setSmartWifiOnly(bool wifiOnly) async {
+    if (!ref.mounted) return;
+    if (!state.isLoaded) _wifiOnlySetDuringLoad = true;
+    final next = state.smartSettings.copyWith(wifiOnly: wifiOnly);
+    state = state.copyWith(smartSettings: next);
+    if (!state.isLoaded) {
+      _schedulePersistSmartWifiOnly(wifiOnly);
+    } else {
+      _schedulePersistSmartSettings(next);
+    }
+    _syncSmartHold();
+    _syncInternetProbeTimer();
   }
 
   /// Offline Mix の上限曲数を変更する（20〜500 曲）。
@@ -1172,7 +1505,11 @@ class DownloadController extends Notifier<DownloadsState> {
   Future<void> dismissSmartDownloadBanner() async {
     final next = state.smartSettings.copyWith(bannerDismissed: true);
     state = state.copyWith(smartSettings: next);
-    _schedulePersistSmartSettings(next);
+    if (!state.isLoaded) {
+      _schedulePersistSmartBannerDismissed();
+    } else {
+      _schedulePersistSmartSettings(next);
+    }
   }
 
   /// スマートのまとまりを 1 つ削除し、次回以降の更新で再び拾わないよう
@@ -1642,6 +1979,8 @@ class DownloadController extends Notifier<DownloadsState> {
     );
     _schedulePersistStandalone();
     if (!alreadyReserved) _scheduleStandaloneConfirmation(id);
+    // Re-pump lyrics queue in case this track's lyrics were held as smart-only.
+    _pumpLyricsQueue();
     // 削除実行中は古い記録がまだ残っていても再投入として扱う
     // （削除完了後に起動する）
     if (state.isDownloaded(id) && !_deletingIds.contains(id)) return;
@@ -1742,12 +2081,27 @@ class DownloadController extends Notifier<DownloadsState> {
       _pumpQueue();
       return;
     }
-    final smartId = runningSmartId;
+    _suspendRunningSmartAudio(runningSmartId, cancelIfSmartOff: false);
+  }
+
+  /// Moves a running smart audio download (before audioReceived) back to
+  /// queued without counting a failure or retry, and waits for the previous
+  /// run to exit before pumping again so concurrency stays at 1.
+  void _suspendRunningSmartAudio(
+    String smartId, {
+    required bool cancelIfSmartOff,
+  }) {
     if (_interruptingIds.contains(smartId)) return;
+    final smartTask = state.activeTasks[smartId];
+    if (smartTask == null ||
+        smartTask.status != DownloadTaskStatus.downloading ||
+        smartTask.priority != DownloadPriority.smart ||
+        smartTask.audioReceived) {
+      return;
+    }
     _interruptingIds.add(smartId);
     _interruptWaiters++;
 
-    final smartTask = state.activeTasks[smartId]!;
     state = state.copyWith(
       activeTasks: {
         ...state.activeTasks,
@@ -1760,10 +2114,10 @@ class DownloadController extends Notifier<DownloadsState> {
         ),
       },
     );
-    // スマート列の先頭側へ戻す（投入順の通し番号は元のまま保持する）
+    // Keep sequence and retryCount intact when returning to the queue.
     _pendingQueue.removeWhere((t) => t.videoId == smartId);
     _pendingQueue.insert(0, smartTask.track);
-    // 歌詞は保持分も含めて破棄し、世代を進めて古い結果を混ぜない
+    // Discard held/running lyrics and bump generation so stale results drop.
     _bumpGeneration(smartId);
     _cancelLyricsTask(smartId);
     for (final tokens in [_audioTokens, _artworkTokens]) {
@@ -1773,14 +2127,16 @@ class DownloadController extends Notifier<DownloadsState> {
       }
     }
     _schedulePersistPendingQueue();
+    if (cancelIfSmartOff && _isSmartOff) {
+      _cancelWaitingSmartDownloads();
+    }
 
     final runningFuture = _runningFutures[smartId];
     unawaited(() async {
       try {
         await runningFuture;
       } catch (_) {
-        // 旧実行の終了だけを待つ。失敗表示は旧実行側の扱いに委ねるが、
-        // 割り込みで止めた分は失敗にしない（トークン取消で戻る）。
+        // Wait for the cancelled run to unwind; it does not count as a failure.
       } finally {
         _interruptingIds.remove(smartId);
         _interruptWaiters--;
@@ -1843,6 +2199,9 @@ class DownloadController extends Notifier<DownloadsState> {
     });
     if (!ref.mounted) return 0;
     final added = await downloadTracks(playable);
+    // Wake held lyrics even when every track in the collection is already saved
+    // (downloadTracks skips saved tracks and would not pump the lyrics queue).
+    _pumpLyricsQueue();
     unawaited(_cleanupUnusedImages());
     unawaited(_fetchCollectionImages(cleanId));
     return added;
@@ -2029,6 +2388,9 @@ class DownloadController extends Notifier<DownloadsState> {
       state = state.copyWith(activeTasks: nextTasks);
       _schedulePersistPendingQueue();
       _pumpQueue();
+      if (priority.isManual) {
+        _pumpLyricsQueue();
+      }
     }
     return added;
   }
@@ -2071,6 +2433,7 @@ class DownloadController extends Notifier<DownloadsState> {
     if (token != null && !token.isCancelled) {
       token.cancel('cancelled');
     }
+    _lyricsRunningIds.remove(videoId);
     if (!_disposed && ref.mounted && state.lyricsTasks.containsKey(videoId)) {
       state = state.copyWith(
         lyricsTasks: Map<String, LyricsDownloadTask>.from(state.lyricsTasks)
@@ -2115,14 +2478,28 @@ class DownloadController extends Notifier<DownloadsState> {
   void _pumpLyricsQueue() {
     if (_disposed || !ref.mounted) return;
     while (_lyricsRunningIds.isEmpty && _lyricsQueue.isNotEmpty) {
-      final next = _lyricsQueue.removeAt(0);
-      final id = next.videoId;
-      final task = state.lyricsTasks[id];
-      if (task == null || task.status != LyricsTaskStatus.queued) continue;
-      if (_lyricsRunningIds.contains(id)) {
-        _lyricsQueue.add(next);
+      var launchIdx = -1;
+      for (var i = 0; i < _lyricsQueue.length; i++) {
+        final candidate = _lyricsQueue[i];
+        final id = candidate.videoId;
+        final task = state.lyricsTasks[id];
+        if (task == null || task.status != LyricsTaskStatus.queued) {
+          _lyricsQueue.removeAt(i);
+          i--;
+          continue;
+        }
+        if (_lyricsRunningIds.contains(id)) continue;
+        if (state.smartHold != SmartDownloadHoldReason.none &&
+            _isSmartOnlyTrack(id)) {
+          continue;
+        }
+        launchIdx = i;
         break;
       }
+      if (launchIdx < 0) break;
+      final next = _lyricsQueue.removeAt(launchIdx);
+      final id = next.videoId;
+      final task = state.lyricsTasks[id]!;
       _lyricsRunningIds.add(id);
       state = state.copyWith(
         lyricsTasks: {
@@ -2133,6 +2510,7 @@ class DownloadController extends Notifier<DownloadsState> {
       _schedulePersistLyricsQueue();
       unawaited(_runLyricsTask(next));
     }
+    _syncInternetProbeTimer();
   }
 
   Future<void> _runLyricsTask(YtmTrack track) async {
@@ -2201,8 +2579,8 @@ class DownloadController extends Notifier<DownloadsState> {
     } finally {
       if (identical(_lyricsTokens[id], token)) {
         _lyricsTokens.remove(id);
+        _lyricsRunningIds.remove(id);
       }
-      _lyricsRunningIds.remove(id);
       if (!_disposed && ref.mounted) {
         _schedulePersistLyricsQueue();
         _pumpLyricsQueue();
@@ -2324,6 +2702,11 @@ class DownloadController extends Notifier<DownloadsState> {
       _deferredCollectionImageIds.clear();
       _retryWakeTimer?.cancel();
       _retryWakeTimer = null;
+      _internetProbeTimer?.cancel();
+      _internetProbeTimer = null;
+      _internetProbeStep = 0;
+      _internetProbeRerunRequested = false;
+      _sawOfflineDuringRun.clear();
       if (!ref.mounted) return;
       state = state.copyWith(
         items: const {},
@@ -2394,6 +2777,10 @@ class DownloadController extends Notifier<DownloadsState> {
             task.status == DownloadTaskStatus.downloading),
   );
 
+  bool _shouldDeferCollectionImages(DownloadedCollectionRecord rec) =>
+      _hasManualDownloadActive ||
+      (rec.isSmart && state.smartHold != SmartDownloadHoldReason.none);
+
   /// 後回しにしたコレクション画像取得を、手動キューが空になった時点で
   /// 再開する（成功・失敗・キャンセルのいずれでも呼ばれる経路に置く）。
   void _resumeDeferredCollectionImages() {
@@ -2401,9 +2788,18 @@ class DownloadController extends Notifier<DownloadsState> {
     if (_hasManualDownloadActive || _deferredCollectionImageIds.isEmpty) {
       return;
     }
-    final ids = _deferredCollectionImageIds.toList(growable: false);
-    _deferredCollectionImageIds.clear();
-    for (final id in ids) {
+    final toStart = <String>[];
+    for (final id in _deferredCollectionImageIds.toList(growable: false)) {
+      final rec = state.collections[id];
+      if (rec == null) {
+        _deferredCollectionImageIds.remove(id);
+        continue;
+      }
+      if (_shouldDeferCollectionImages(rec)) continue;
+      _deferredCollectionImageIds.remove(id);
+      toStart.add(id);
+    }
+    for (final id in toStart) {
       unawaited(_fetchCollectionImages(id));
     }
   }
@@ -2412,11 +2808,11 @@ class DownloadController extends Notifier<DownloadsState> {
     if (kIsWeb || !ref.mounted) return;
     final rec = state.collections[collectionId];
     if (rec == null) return;
-    // 手動が待機・実行中の間は新規開始を止め、手動キューが空になった
-    // 時点で再開する。単曲手動自身のジャケット取得は止めない
-    // （そちらは音声タスク側の取得で、ここには含まれない）。
-    if (_hasManualDownloadActive) {
+    // Defer collection image fetches while manual downloads are active or while
+    // a smart collection is held for Wi-Fi / offline.
+    if (_shouldDeferCollectionImages(rec)) {
       _deferredCollectionImageIds.add(collectionId);
+      _syncInternetProbeTimer();
       return;
     }
     final gen = _imageJobGen[collectionId] ?? 0;
@@ -2471,10 +2867,13 @@ class DownloadController extends Notifier<DownloadsState> {
 
     Future<void> worker() async {
       while (next < jobs.length) {
-        // 実行中の取得は完了まで続け、新規開始だけを手動の間止める。
-        // 残りは再開時に不足分として取り直すため失われない。
-        if (_hasManualDownloadActive) {
+        // Let up to _imageFetchParallelism in-flight requests finish, and defer
+        // subsequent jobs when manual downloads start or smart hold activates.
+        final currentRec = state.collections[collectionId];
+        if (currentRec == null) return;
+        if (_shouldDeferCollectionImages(currentRec)) {
           _deferredCollectionImageIds.add(collectionId);
+          _syncInternetProbeTimer();
           return;
         }
         final job = jobs[next++];
@@ -2540,6 +2939,10 @@ class DownloadController extends Notifier<DownloadsState> {
       if (task.status != DownloadTaskStatus.queued || retryAt == null) {
         continue;
       }
+      if (task.priority == DownloadPriority.smart &&
+          state.smartHold != SmartDownloadHoldReason.none) {
+        continue;
+      }
       if (!retryAt.isAfter(current)) continue;
       if (nearest == null || retryAt.isBefore(nearest)) nearest = retryAt;
     }
@@ -2594,6 +2997,11 @@ class DownloadController extends Notifier<DownloadsState> {
         if (_runningIds.contains(candidateId)) {
           continue;
         }
+        // Do not start smart downloads while held for Wi-Fi / offline / check.
+        if (task.priority == DownloadPriority.smart &&
+            state.smartHold != SmartDownloadHoldReason.none) {
+          continue;
+        }
         // 再試行待ちは再開時刻を過ぎたものだけを起動対象にする
         final retryAt = task.retryAt;
         if (retryAt != null && retryAt.isAfter(now)) {
@@ -2626,6 +3034,7 @@ class DownloadController extends Notifier<DownloadsState> {
       );
     }
     _rescheduleRetryWakeTimer(now: now);
+    _syncInternetProbeTimer();
   }
 
   void _updateTask(
@@ -2908,8 +3317,102 @@ class DownloadController extends Notifier<DownloadsState> {
     _rescheduleRetryWakeTimer();
   }
 
+  /// Handles an error caught inside [_runSingleDownload].
+  ///
+  /// For smart downloads failing without an HTTP server response, checks
+  /// whether the device is offline before spending a retry attempt.
+  Future<void> _handleDownloadError(
+    String id,
+    AppMessage failureMessage, {
+    required bool hasHttpResponse,
+  }) async {
+    final initialTask = state.activeTasks[id];
+    if (_interruptingIds.contains(id) ||
+        initialTask == null ||
+        initialTask.status != DownloadTaskStatus.downloading) {
+      return;
+    }
+
+    if (!hasHttpResponse &&
+        !_isSmartOff &&
+        initialTask.priority == DownloadPriority.smart) {
+      final platformOffline =
+          _networkStatus == NetworkStatus.offline ||
+          _sawOfflineDuringRun.contains(id);
+      var online = true;
+      if (!platformOffline) {
+        try {
+          online = await ref.read(onlineCheckerProvider)();
+        } catch (_) {
+          online = false;
+        }
+        if (_disposed || !ref.mounted) return;
+      }
+
+      final currentTask = state.activeTasks[id];
+      if (_interruptingIds.contains(id) ||
+          currentTask == null ||
+          currentTask.status != DownloadTaskStatus.downloading) {
+        return;
+      }
+      if (currentTask.priority != DownloadPriority.smart || _isSmartOff) {
+        _handleDownloadFailure(id, failureMessage);
+        return;
+      }
+
+      if (platformOffline || !online) {
+        _requeueSmartAfterOfflineFailure(id, setInternetLost: !platformOffline);
+        return;
+      }
+      if (_internetLost) {
+        _internetLost = false;
+        _syncSmartHold();
+        _syncInternetProbeTimer();
+      }
+    }
+
+    _handleDownloadFailure(id, failureMessage);
+  }
+
+  /// Returns a smart download to the queue after an offline failure without
+  /// spending a retry attempt or setting a retry delay.
+  void _requeueSmartAfterOfflineFailure(
+    String id, {
+    required bool setInternetLost,
+  }) {
+    _discardLyricsForFailedAudio(id);
+    final task = state.activeTasks[id];
+    if (task == null) return;
+    state = state.copyWith(
+      activeTasks: {
+        ...state.activeTasks,
+        id: task.copyWith(
+          status: DownloadTaskStatus.queued,
+          progress: 0.0,
+          phase: DownloadPhase.normal,
+          audioReceived: false,
+          clearError: true,
+          clearRetryAt: true,
+        ),
+      },
+    );
+    _pendingQueue.removeWhere((t) => t.videoId == id);
+    _pendingQueue.insert(0, task.track);
+    _schedulePersistPendingQueue();
+    if (setInternetLost) {
+      _internetLost = true;
+      _internetProbeStep = 0;
+    }
+    _syncSmartHold();
+    _syncInternetProbeTimer();
+  }
+
   Future<void> _runSingleDownload(YtmTrack track) async {
     final id = track.videoId;
+    _sawOfflineDuringRun.remove(id);
+    if (_networkStatus == NetworkStatus.offline) {
+      _sawOfflineDuringRun.add(id);
+    }
     // 再ダウンロード開始で世代を進め、古い歌詞結果を捨てる。
     // 既存の歌詞タスク（実行中・待機中・失敗）はここで終端させ、
     // 世代だけ進んで宙に浮いたまま残らないようにする。
@@ -3215,12 +3718,6 @@ class DownloadController extends Notifier<DownloadsState> {
           (e.type == DioExceptionType.cancel || audioToken.isCancelled)) {
         return;
       }
-      final task = state.activeTasks[id];
-      if (_interruptingIds.contains(id) ||
-          task == null ||
-          task.status == DownloadTaskStatus.queued) {
-        return;
-      }
       final dioFailure = e.response?.statusCode == 429
           ? const AppMessage(AppMessageKind.rateLimited)
           : (deadlineReason != null ||
@@ -3230,20 +3727,19 @@ class DownloadController extends Notifier<DownloadsState> {
                 e.type == DioExceptionType.connectionError)
           ? const AppMessage(AppMessageKind.networkError)
           : const AppMessage(AppMessageKind.communicationError);
-      _handleDownloadFailure(id, dioFailure);
+      await _handleDownloadError(
+        id,
+        dioFailure,
+        hasHttpResponse: e.response?.statusCode != null,
+      );
     } catch (e) {
       if (deadlineReason == null && audioToken.isCancelled) return;
-      final task = state.activeTasks[id];
-      if (_interruptingIds.contains(id) ||
-          task == null ||
-          task.status == DownloadTaskStatus.queued) {
-        return;
-      }
-      _handleDownloadFailure(
+      await _handleDownloadError(
         id,
         e is AppMessageException
             ? e.message
             : const AppMessage(AppMessageKind.communicationError),
+        hasHttpResponse: false,
       );
     } finally {
       artworkDeadlineTimer?.cancel();
@@ -3260,6 +3756,7 @@ class DownloadController extends Notifier<DownloadsState> {
       if (identical(_artworkTokens[id], artworkToken)) {
         _artworkTokens.remove(id);
       }
+      _sawOfflineDuringRun.remove(id);
       _runningIds.remove(id);
       if (!_disposed && ref.mounted) {
         _pumpQueue();

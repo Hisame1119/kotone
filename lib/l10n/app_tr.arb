@@ -917,5 +917,9 @@
   "menuHideStationDone": "İstasyon gizlendi",
   "stationEmptyHiddenHint": "Tüm istasyonları gizlediniz. Ayarlar’daki “{page}” bölümünden geri getirebilirsiniz.",
   "settingsHiddenStationsTitle": "Gizlenen istasyonlar",
-  "settingsHiddenStationsEmpty": "Gizlenen istasyon yok"
+  "settingsHiddenStationsEmpty": "Gizlenen istasyon yok",
+  "settingsSmartDownloadsWifiOnlyTitle": "Yalnızca Wi-Fi üzerinden indir",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Yalnızca akıllı indirmeler için geçerlidir. Manuel indirmeler kısıtlanmaz.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor}}"
 }

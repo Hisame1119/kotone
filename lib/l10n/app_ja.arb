@@ -3645,5 +3645,31 @@
   },
   "@settingsHiddenStationsEmpty": {
     "description": "表示しないステーションが無い時の案内"
+  },
+  "settingsSmartDownloadsWifiOnlyTitle": "Wi-Fi のみでダウンロード",
+  "@settingsSmartDownloadsWifiOnlyTitle": {
+    "description": "設定画面のスマートダウンロードを Wi-Fi のみに制限するスイッチ項目名（名詞句）"
+  },
+  "settingsSmartDownloadsWifiOnlySubtitle": "スマートダウンロードだけに適用されます。手動のダウンロードは制限しません",
+  "@settingsSmartDownloadsWifiOnlySubtitle": {
+    "description": "Wi-Fi のみでダウンロード設定の補助説明文"
+  },
+  "downloadsQueueSmartWaitingWifi": "{count, plural, other{スマートダウンロード: {count} 曲が Wi-Fi 接続を待っています}}",
+  "@downloadsQueueSmartWaitingWifi": {
+    "description": "Wi-Fi 接続待ち中のスマートダウンロード要約。{count}は待機中の曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{スマートダウンロード: {count} 曲がインターネット接続を待っています}}",
+  "@downloadsQueueSmartWaitingOffline": {
+    "description": "オフライン中のスマートダウンロード要約。{count}は待機中の曲数",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

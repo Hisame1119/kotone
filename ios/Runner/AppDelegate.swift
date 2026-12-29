@@ -1,11 +1,13 @@
 import AVFoundation
 import Flutter
+import Network
 import UIKit
 import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let devicePowerStreamHandler = DevicePowerStreamHandler()
+  private let networkStatusStreamHandler = NetworkStatusStreamHandler()
   private var backgroundVideoObserver: NSObjectProtocol?
 
   deinit {
@@ -129,6 +131,12 @@ import WebKit
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     devicePowerEventChannel.setStreamHandler(devicePowerStreamHandler)
+
+    let networkStatusEventChannel = FlutterEventChannel(
+      name: "ytm_lyrics_ios/network_status_events",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    networkStatusEventChannel.setStreamHandler(networkStatusStreamHandler)
 
     let appIconChannel = FlutterMethodChannel(
       name: "ytm_lyrics_ios/app_icon",
@@ -494,5 +502,54 @@ class DevicePowerStreamHandler: NSObject, FlutterStreamHandler {
     DispatchQueue.main.async { [weak self] in
       self?.eventSink?(DevicePowerStreamHandler.currentState())
     }
+  }
+}
+
+/// Monitors the default network path with NWPathMonitor and reports
+/// "unmetered", "metered", or "offline" to Dart on the main thread.
+/// Low Data Mode (isConstrained) is intentionally ignored.
+final class NetworkStatusStreamHandler: NSObject, FlutterStreamHandler {
+  private let queue = DispatchQueue(
+    label: "io.github.hisame1119.kotone.network_status"
+  )
+  private var monitor: NWPathMonitor?
+  private var eventSink: FlutterEventSink?
+
+  func onListen(
+    withArguments arguments: Any?,
+    eventSink events: @escaping FlutterEventSink
+  ) -> FlutterError? {
+    monitor?.cancel()
+    monitor = nil
+    eventSink = events
+
+    let newMonitor = NWPathMonitor()
+    monitor = newMonitor
+    newMonitor.pathUpdateHandler = { [weak self, weak newMonitor] path in
+      let status = Self.classify(path)
+      DispatchQueue.main.async {
+        guard let self, let active = newMonitor, self.monitor === active else {
+          return
+        }
+        self.eventSink?(status)
+      }
+    }
+    newMonitor.start(queue: queue)
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    monitor?.cancel()
+    monitor = nil
+    return nil
+  }
+
+  private static func classify(_ path: NWPath) -> String {
+    guard path.status == .satisfied else { return "offline" }
+    if path.usesInterfaceType(.cellular) || path.isExpensive {
+      return "metered"
+    }
+    return "unmetered"
   }
 }

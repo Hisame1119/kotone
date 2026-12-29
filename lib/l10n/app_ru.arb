@@ -917,5 +917,9 @@
   "menuHideStationDone": "Станция скрыта",
   "stationEmptyHiddenHint": "Вы скрыли все станции. Вернуть их можно в настройках, в разделе «{page}».",
   "settingsHiddenStationsTitle": "Скрытые станции",
-  "settingsHiddenStationsEmpty": "Нет скрытых станций"
+  "settingsHiddenStationsEmpty": "Нет скрытых станций",
+  "settingsSmartDownloadsWifiOnlyTitle": "Загружать только по Wi-Fi",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Действует только для умных загрузок. Ручные загрузки не ограничиваются.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Умные загрузки: {count} песня ожидает подключения к Wi-Fi} few{Умные загрузки: {count} песни ожидают подключения к Wi-Fi} many{Умные загрузки: {count} песен ожидают подключения к Wi-Fi} other{Умные загрузки: {count} песни ожидают подключения к Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Умные загрузки: {count} песня ожидает подключения к интернету} few{Умные загрузки: {count} песни ожидают подключения к интернету} many{Умные загрузки: {count} песен ожидают подключения к интернету} other{Умные загрузки: {count} песни ожидают подключения к интернету}}"
 }

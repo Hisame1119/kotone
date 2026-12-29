@@ -917,5 +917,9 @@
   "menuHideStationDone": "Станцію приховано",
   "stationEmptyHiddenHint": "Ви приховали всі станції. Повернути їх можна в налаштуваннях, у розділі «{page}».",
   "settingsHiddenStationsTitle": "Приховані станції",
-  "settingsHiddenStationsEmpty": "Немає прихованих станцій"
+  "settingsHiddenStationsEmpty": "Немає прихованих станцій",
+  "settingsSmartDownloadsWifiOnlyTitle": "Завантажувати лише через Wi-Fi",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Застосовується лише до розумних завантажень. Ручні завантаження не обмежуються.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Розумні завантаження: {count} пісня очікує на підключення до Wi-Fi} few{Розумні завантаження: {count} пісні очікують на підключення до Wi-Fi} many{Розумні завантаження: {count} пісень очікують на підключення до Wi-Fi} other{Розумні завантаження: {count} пісні очікують на підключення до Wi-Fi}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Розумні завантаження: {count} пісня очікує на підключення до інтернету} few{Розумні завантаження: {count} пісні очікують на підключення до інтернету} many{Розумні завантаження: {count} пісень очікують на підключення до інтернету} other{Розумні завантаження: {count} пісні очікують на підключення до інтернету}}"
 }

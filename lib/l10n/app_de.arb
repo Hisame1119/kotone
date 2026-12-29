@@ -917,5 +917,9 @@
   "menuHideStationDone": "Station ausgeblendet",
   "stationEmptyHiddenHint": "Du hast alle Stationen ausgeblendet. In den Einstellungen unter „{page}“ kannst du sie wieder einblenden.",
   "settingsHiddenStationsTitle": "Ausgeblendete Stationen",
-  "settingsHiddenStationsEmpty": "Keine ausgeblendeten Stationen"
+  "settingsHiddenStationsEmpty": "Keine ausgeblendeten Stationen",
+  "settingsSmartDownloadsWifiOnlyTitle": "Nur über WLAN herunterladen",
+  "settingsSmartDownloadsWifiOnlySubtitle": "Gilt nur für intelligente Downloads. Manuelle Downloads werden nicht eingeschränkt.",
+  "downloadsQueueSmartWaitingWifi": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf WLAN} other{Intelligente Downloads: {count} Songs warten auf WLAN}}",
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf eine Internetverbindung} other{Intelligente Downloads: {count} Songs warten auf eine Internetverbindung}}"
 }
