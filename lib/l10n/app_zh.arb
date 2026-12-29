@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "个人资料",
   "librarySignInNotice": "使用 Google 账号登录后，将显示你的 YouTube Music 音乐库。",
   "libraryEmptyAll": "音乐库中暂无可显示的内容",
+  "libraryLoadFailed": "无法加载音乐库",
   "libraryEmptyFiltered": "{filter}中暂无可显示的内容",
   "libraryDownloadsEmpty": "可从歌曲菜单或播放器的下载按钮离线保存歌曲",
   "downloadsLyricsFailed": "无法获取",

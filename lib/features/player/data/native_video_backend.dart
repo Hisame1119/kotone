@@ -290,6 +290,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   int _loadGeneration = 0;
 
+  /// Ends the wait for the player that is being prepared.
+  Completer<void>? _preparing;
+
   /// Bumped by play / pause so a late play never overrides a newer pause.
   int _playbackIntent = 0;
 
@@ -342,6 +345,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   @override
   int get currentBufferedPositionMs => _bufferedPositionMs;
+
+  @override
+  int get loadId => _loadGeneration;
 
   @override
   Future<void> setVideoSource({
@@ -448,16 +454,27 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     );
     try {
       final initStopwatch = Stopwatch()..start();
-      await controller.initialize();
+      // A load nobody wants anymore must not compete with the next one.
+      final abandoned = _preparing = Completer<void>();
+      try {
+        await Future.any([controller.initialize(), abandoned.future]);
+      } finally {
+        if (identical(_preparing, abandoned)) _preparing = null;
+      }
+      if (_disposed || generation != _loadGeneration) {
+        DeviceLog.write(
+          'video-backend',
+          'init dropped live=$isLive '
+              'afterMs=${initStopwatch.elapsedMilliseconds}',
+        );
+        unawaited(_discard(controller, initStopwatch.elapsed));
+        return null;
+      }
       DeviceLog.write(
         'video-backend',
         'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds} '
             'sized=${!controller.value.size.isEmpty}',
       );
-      if (_disposed || generation != _loadGeneration) {
-        await controller.dispose();
-        return null;
-      }
       await _prepareIosBackgroundPlayback();
       if (_disposed || generation != _loadGeneration) {
         await controller.dispose();
@@ -484,6 +501,20 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       } catch (_) {}
       return null;
     }
+  }
+
+  /// Far longer than the plugin takes to create a player and listen to it.
+  static const Duration _pluginSetUp = Duration(milliseconds: 500);
+
+  /// Disposes a player that was given up [age] after its start.
+  ///
+  /// Disposed before it listens to its player, the plugin would do so
+  /// afterwards and never stop, so a very young one gets the time it needs.
+  Future<void> _discard(VideoPlayerController controller, Duration age) async {
+    if (age < _pluginSetUp) await Future<void>.delayed(_pluginSetUp - age);
+    try {
+      await controller.dispose();
+    } catch (_) {}
   }
 
   void _attachController(VideoPlayerController controller, int generation) {
@@ -874,6 +905,8 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   Future<void> _disposeActiveController() async {
     _startStatsTimer?.cancel();
     _startStatsTimer = null;
+    _preparing?.complete();
+    _preparing = null;
     final c = _controller;
     final listener = _controllerListener;
     _controller = null;

@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Profiller",
   "librarySignInNotice": "YouTube Music kitaplığınızı görmek için Google ile oturum açın.",
   "libraryEmptyAll": "Kitaplığınızda henüz bir şey yok",
+  "libraryLoadFailed": "Kitaplığınız yüklenemedi",
   "libraryEmptyFiltered": "{filter} içinde henüz bir şey yok",
   "libraryDownloadsEmpty": "Bir şarkının menüsünden veya çalma ekranındaki indirme düğmesinden şarkıları çevrimdışı kaydedin.",
   "downloadsLyricsFailed": "Alınamadı",

@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Profil",
   "librarySignInNotice": "Masuk dengan Google untuk melihat perpustakaan YouTube Music Anda.",
   "libraryEmptyAll": "Belum ada apa pun di perpustakaan Anda",
+  "libraryLoadFailed": "Tidak dapat memuat perpustakaan Anda",
   "libraryEmptyFiltered": "Belum ada apa pun di {filter}",
   "libraryDownloadsEmpty": "Simpan lagu secara offline dari menu lagu atau tombol unduh di pemutar.",
   "downloadsLyricsFailed": "Tidak dapat diambil",
