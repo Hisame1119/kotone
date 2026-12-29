@@ -57,6 +57,9 @@ class MockVideoBackend implements VideoPlaybackBackend {
   /// is not wanted anymore stays held too, which is the hardest case.
   Completer<void>? loadGate;
 
+  /// Holds the end of [stop] until completed (simulates a slow stop).
+  Completer<void>? stopGate;
+
   /// Delays applied to successive seeks (simulates slow seeks).
   final List<Duration> seekDelays = [];
   int seekCallCount = 0;
@@ -232,6 +235,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
     _emitState();
     _positionController.add(0);
     _bufferedPositionController.add(0);
+    await stopGate?.future;
   }
 
   @override

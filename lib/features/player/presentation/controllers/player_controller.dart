@@ -618,6 +618,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final seekAt = _lastUserSeekAt;
     if (slept ||
         !_videoPlaybackWanted ||
+        !(state.currentTrack?.isPlayable ?? false) ||
         _stationOwnsBackend ||
         _casting ||
         _activeOverrideUrl != null ||
@@ -630,7 +631,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         (_videoBackend.handlesAudioFocus &&
             state.status == PlayerPlaybackStatus.paused) ||
         _activeVideoStreamInfo?.isLive == true ||
-        (seekAt != null && wallNow.difference(seekAt) < _videoStallSeekGrace)) {
+        (seekAt != null &&
+            wallNow.difference(seekAt).abs() < _videoStallSeekGrace)) {
       _videoStall.reset();
       return;
     }
@@ -1579,6 +1581,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         _streamRecoveryAttempts < 1 &&
         state.currentTrack != null) {
       unawaited(_recoverVideoStream());
+    } else if (isError && fromVideo && !_recoveringStream) {
+      _dropVideoPlaybackIntent();
     }
   }
 
@@ -3568,7 +3572,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (_stationOwnsBackend) return;
       _awaitingInitialPlayback = false;
       unawaited(_pauseActiveBackend());
-      state = state.copyWith(status: PlayerPlaybackStatus.paused);
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.paused,
+        // A video being recovered stays paused, so nothing is waited for.
+        isLoadingStream: state.isUsingVideoBackend ? false : null,
+      );
     });
   }
 
@@ -4517,10 +4525,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _replaySuppressedPlayingState(generation);
       await _backend.play();
     } catch (e) {
+      var plays = autoPlay;
       if (generation == _playbackGeneration) {
         _suppressBackendEvents = false;
         _awaitingInitialPlayback = false;
         if (_directLoadGeneration == generation) {
+          // Paused or resumed during the load.
+          plays = _directLoadAutoPlay && !_directLoadPauseRequested;
           _directLoadGeneration = -1;
           _directLoadAutoPlay = false;
           _directLoadPauseRequested = false;
@@ -4536,7 +4547,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _reacquireStream(
             anonymousOnly: true,
             positionMs: initialPositionMs,
-            autoPlay: expirySerial == _sleepExpirySerial,
+            autoPlay: plays && expirySerial == _sleepExpirySerial,
           ),
         );
         return;
@@ -6921,6 +6932,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
         generation == _playbackGeneration &&
         identical(_activeCancelToken, cancelToken);
 
+    void endRecovery() {
+      if (identical(_videoRecovery, recovery)) _videoRecovery = null;
+    }
+
     final pairing = state.currentPairing;
     final videoId =
         pairing?.playbackVideoIdFor(PlayerMediaMode.video) ?? track.videoId;
@@ -6932,22 +6947,28 @@ class PlayerController extends Notifier<PlayerQueueState> {
       );
       // Neither the request nor the player has to answer.
       var gaveUp = false;
+      final reloadToken = CancelToken();
+      unawaited(
+        cancelToken.whenCancel.then((_) => reloadToken.cancel('superseded')),
+      );
       final ready =
           !skipVideoRetry &&
           await _reloadVideo(
             videoId,
             resumePos,
-            cancelToken,
+            reloadToken,
             isCurrent: () => !gaveUp && isCurrent(),
           ).timeout(
             MediaHandoff.loadTimeout,
             onTimeout: () {
               gaveUp = true;
+              reloadToken.cancel('timeout');
               return false;
             },
           );
-      if (!isCurrent()) return;
+      if (!isCurrent()) return endRecovery();
       if (ready) {
+        endRecovery();
         _suppressBackendEvents = false;
         _syncBufferedPositionFromActiveBackend();
         if (!_videoPlaybackWanted) {
@@ -6967,10 +6988,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (_) {
       // Fall through to audio fallback below.
     } finally {
-      if (identical(_videoRecovery, recovery)) _videoRecovery = null;
       if (isCurrent()) _suppressBackendEvents = false;
     }
-    if (!isCurrent()) return;
+    if (!isCurrent()) return endRecovery();
     _videoFailedGeneration = generation;
     _backend.cancelPendingInterruptionResume();
     _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.videoError);
@@ -6982,8 +7002,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     try {
       await _videoBackend.stop();
     } catch (_) {}
-    _clearExternalMediaSession();
+    // Until here a press on play or pause is about the recovery.
+    endRecovery();
     if (!isCurrent()) return;
+    _clearExternalMediaSession();
     final plays = _videoPlaybackWanted;
     _dropVideoPlaybackIntent();
     _setDiscretePositionMs(songPos);
@@ -7022,8 +7044,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
       cancelToken: cancelToken,
     );
     if (!isCurrent() || refreshed == null || !refreshed.hasVideo) return false;
-    _activeVideoStreamInfo = refreshed;
-    _videoStreamStale = false;
     _suppressBackendEvents = true;
     await _videoBackend.setVolume(_effectiveVideoVolume);
     await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
@@ -7040,7 +7060,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       fallbackUrl: refreshed.fallbackUrl,
       isLive: refreshed.isLive,
     );
-    return isCurrent();
+    if (!isCurrent()) return false;
+    _activeVideoStreamInfo = refreshed;
+    _videoStreamStale = false;
+    return true;
   }
 
   /// 曲の終了を 1 回だけ処理する（プレイヤーの合図と見張りの共通入口）。

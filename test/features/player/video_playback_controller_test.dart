@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
@@ -13,6 +14,7 @@ import 'package:ytm_lyrics_ios/core/platform/web_runtime.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
+import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
@@ -374,6 +376,7 @@ void main() {
   late _RecordingLyricsProvider lyricsProvider;
   late ProviderContainer container;
   late bool isOnline;
+  late InMemoryOfflineMediaStore offlineStore;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -382,6 +385,7 @@ void main() {
     videoBackend = MockVideoBackend();
     lyricsProvider = _RecordingLyricsProvider();
     isOnline = true;
+    offlineStore = InMemoryOfflineMediaStore();
 
     api.pairings[songTrack.videoId] = const YtmTrackPairing.paired(
       songTrack: songTrack,
@@ -402,9 +406,7 @@ void main() {
         ytmInnerTubeClientProvider.overrideWithValue(api),
         audioBackendProvider.overrideWithValue(audioBackend),
         videoBackendProvider.overrideWithValue(videoBackend),
-        offlineMediaStoreProvider.overrideWithValue(
-          InMemoryOfflineMediaStore(),
-        ),
+        offlineMediaStoreProvider.overrideWithValue(offlineStore),
         onlineCheckerProvider.overrideWithValue(() async => isOnline),
         authControllerProvider.overrideWith(_SignedInAuthNotifier.new),
         playbackHistoryProvider.overrideWith(_AlwaysOnHistoryNotifier.new),
@@ -1790,6 +1792,79 @@ void main() {
       });
     }
 
+    test('a paused recovery stays silent when the downloaded song does not '
+        'load either', () async {
+      await offlineStore.saveTrack(
+        record: DownloadedTrackRecord(
+          track: songTrack,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 4,
+          durationMs: 180000,
+          downloadedAt: DateTime.utc(2026),
+        ),
+        audioBytes: Uint8List.fromList([0, 1, 2, 3]),
+      );
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      await _pumpMicrotasks();
+      final videoGate = videoBackend.loadGate = Completer<void>();
+      wait(5);
+      await _pumpMicrotasks(12);
+      await ctrl().togglePlayPause();
+      final audioGate = audioBackend.loadGate = Completer<void>();
+      final loads = audioBackend.setSourceCallCount;
+      final plays = audioBackend.playCallCount;
+      videoGate.completeError(StateError('video'));
+      await _pumpMicrotasks(20);
+      expect(audioBackend.setSourceCallCount, loads + 1);
+      audioBackend.loadGate = null;
+      audioGate.completeError(StateError('file'));
+      await _pumpMicrotasks(20);
+      expect(audioBackend.setSourceCallCount, loads + 2);
+      expect(audioBackend.playCallCount, plays);
+      expect(read().isPlaying, isFalse);
+    });
+
+    test('a press while it gives way to the audio pauses the audio', () async {
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      await _pumpMicrotasks();
+      final gate = videoBackend.loadGate = Completer<void>();
+      wait(5);
+      await _pumpMicrotasks(12);
+      final stop = videoBackend.stopGate = Completer<void>();
+      gate.completeError(StateError('video'));
+      await _pumpMicrotasks(12);
+      expect(read().isUsingVideoBackend, isTrue);
+      final plays = videoBackend.playCallCount + audioBackend.playCallCount;
+      await ctrl().togglePlayPause();
+      stop.complete();
+      await _pumpMicrotasks(20);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(videoBackend.playCallCount + audioBackend.playCallCount, plays);
+    });
+
+    test('a live video is left alone', () async {
+      api.videoStreams[mvTrack.videoId] = YtmStreamInfo(
+        videoId: mvTrack.videoId,
+        url: 'https://video.example/live.m3u8',
+        mimeType: 'application/vnd.apple.mpegurl',
+        bitrate: 1500000,
+        durationSeconds: 200,
+        durationMs: 200000,
+        isHls: true,
+        hasVideo: true,
+        isLive: true,
+      );
+      await startVideo();
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(20);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads);
+    });
+
     test('the sleep timer ending while recovering keeps it silent', () async {
       await startVideo();
       getStuck(PlayerPlaybackStatus.playing);
@@ -1798,6 +1873,7 @@ void main() {
       await _pumpMicrotasks(12);
       ctrl().setSleepTimer(const Duration(milliseconds: 1));
       await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(read().isLoadingStream, isFalse);
       final plays = videoBackend.playCallCount;
       gate.complete();
       await _pumpMicrotasks(12);
