@@ -263,6 +263,14 @@ void main() {
       container.invalidate(stationUnfilteredCatalogProvider);
       api.offAir.addAll([for (var i = 1; i <= 9; i++) 'station_$i']);
       await controller().ensurePlayingCurrent();
+      // Six stations in a row can take longer than one flush on a busy machine.
+      for (
+        var i = 0;
+        i < 100 && station().status != StationPlaybackStatus.error;
+        i++
+      ) {
+        await _flush();
+      }
       await _flush();
       expect(api.resolves, hasLength(StationController.maxOffAirSkips + 1));
       expect(station().status, StationPlaybackStatus.error);

@@ -224,6 +224,10 @@ import WebKit
           self?.applyVideoBackgroundPlaybackPolicy()
           result(nil)
         }
+      } else if call.method == "startStats" {
+        DispatchQueue.main.async {
+          result(self?.videoStartStats())
+        }
       } else {
         result(FlutterMethodNotImplemented)
       }
@@ -244,39 +248,63 @@ import WebKit
   /// Configures every AVPlayer attached to an AVPlayerLayer under connected
   /// window scenes to continue audio playback when the app enters background.
   private func applyVideoBackgroundPlaybackPolicy() {
-    var updatedPlayers = Set<ObjectIdentifier>()
+    for player in layerPlayers()
+    where player.audiovisualBackgroundPlaybackPolicy != .continuesIfPossible {
+      player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+    }
+  }
+
+  /// Every distinct AVPlayer shown by a layer under the connected scenes.
+  private func layerPlayers() -> [AVPlayer] {
+    var players: [ObjectIdentifier: AVPlayer] = [:]
     for scene in UIApplication.shared.connectedScenes {
       guard let windowScene = scene as? UIWindowScene else { continue }
       for window in windowScene.windows {
         if let rootLayer = window.rootViewController?.view.layer {
-          applyBackgroundPolicyRecursively(
-            in: rootLayer,
-            updatedPlayers: &updatedPlayers
-          )
+          collectPlayers(in: rootLayer, into: &players)
         }
       }
     }
+    return Array(players.values)
   }
 
-  private func applyBackgroundPolicyRecursively(
+  private func collectPlayers(
     in layer: CALayer,
-    updatedPlayers: inout Set<ObjectIdentifier>
+    into players: inout [ObjectIdentifier: AVPlayer]
   ) {
     if let playerLayer = layer as? AVPlayerLayer,
        let player = playerLayer.player {
-      let id = ObjectIdentifier(player)
-      if updatedPlayers.insert(id).inserted,
-         player.audiovisualBackgroundPlaybackPolicy != .continuesIfPossible {
-        player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-      }
+      players[ObjectIdentifier(player)] = player
     }
-    guard let sublayers = layer.sublayers else { return }
-    for sublayer in sublayers {
-      applyBackgroundPolicyRecursively(
-        in: sublayer,
-        updatedPlayers: &updatedPlayers
-      )
+    for sublayer in layer.sublayers ?? [] {
+      collectPlayers(in: sublayer, into: &players)
     }
+  }
+
+  /// How the only video player spent its start, in numbers only: the log also
+  /// holds addresses, which must not leave this method. Nil when it is unclear
+  /// which player is meant or nothing was recorded yet.
+  private func videoStartStats() -> [String: Double]? {
+    let players = layerPlayers()
+    guard players.count == 1,
+          let events = players[0].currentItem?.accessLog()?.events,
+          let first = events.first,
+          let last = events.last
+    else { return nil }
+    // AVFoundation reports unknown values as negative.
+    func sum(_ value: (AVPlayerItemAccessLogEvent) -> Double) -> Double {
+      return events.reduce(0) { $0 + max(0, value($1)) }
+    }
+    return [
+      "startupMs": first.startupTime * 1000,
+      "requests": sum { Double($0.numberOfMediaRequests) },
+      "transferMs": sum { $0.transferDuration } * 1000,
+      "segmentMs": sum { $0.segmentsDownloadedDuration } * 1000,
+      "bytes": sum { Double($0.numberOfBytesTransferred) },
+      "stalls": sum { Double($0.numberOfStalls) },
+      "indicatedBps": last.indicatedBitrate,
+      "observedBps": last.observedBitrate,
+    ]
   }
 }
 

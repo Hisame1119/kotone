@@ -916,7 +916,8 @@ class YtmStreamInfo {
   /// 配信中のライブ（`videoDetails.isLive`）か。長さを持たない。
   final bool isLive;
 
-  /// Whether this stream carries a verified video track.
+  /// Whether this stream carries a video track. Verified for songs, assumed
+  /// for live broadcasts.
   final bool hasVideo;
 
   /// Video width in pixels when known.

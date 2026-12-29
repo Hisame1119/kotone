@@ -2383,6 +2383,51 @@ void main() {
       },
     );
 
+    test('#296: each start logs its breakdown once, video or audio', () async {
+      final audio = MockAudioBackend();
+      final video = MockVideoBackend();
+      final c = makeContainer(
+        audio: audio,
+        video: video,
+        catalog: const [_station1, _station2],
+      );
+      addTearDown(() async {
+        c.dispose();
+        await audio.dispose();
+        await video.dispose();
+      });
+      List<String> starts() => [
+        for (final line in DeviceLog.dump().split('\n'))
+          if (line.contains('[station] start video=')) line,
+      ];
+      final notifier = c.read(stationControllerProvider.notifier);
+      DeviceLog.clearForTest();
+      await notifier.openAndPlay(_station1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // Buffering in the middle is not another start.
+      video.simulateStateOnly(PlayerPlaybackStatus.loading);
+      await Future<void>.delayed(Duration.zero);
+      video.simulateStateOnly(PlayerPlaybackStatus.playing);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        starts().single,
+        matches(
+          RegExp(r'start video=true resolveMs=\d+ prepareMs=\d+ totalMs=\d+$'),
+        ),
+      );
+
+      // A master that does not load ends up as audio.
+      video.failNextLoad = true;
+      await notifier.skip(1);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final state = c.read(stationControllerProvider);
+      expect(state.isPlaying, isTrue);
+      expect(state.isUsingVideoBackend, isFalse);
+      expect(starts(), hasLength(2));
+      expect(starts().last, contains('start video=false'));
+      expect(starts().join(), isNot(contains(_station1.videoId)));
+    });
+
     test('A6: privacy-safe diagnostics log visibility, buffering source, and NativeVideoBackend transitions', () async {
       final audio = MockAudioBackend();
       final video = MockVideoBackend();

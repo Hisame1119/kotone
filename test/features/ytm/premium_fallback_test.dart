@@ -126,7 +126,7 @@ class _Adapter implements HttpClientAdapter {
   /// true なら匿名の全経路が UNPLAYABLE を返す（Premium 限定曲の再現）。
   final bool unplayable;
   final List<String> clients = [];
-  final List<Map<String, dynamic>> manifestHeaders = [];
+  int manifestCalls = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -146,7 +146,7 @@ class _Adapter implements HttpClientAdapter {
       );
     }
     if (options.path.contains('live.m3u8')) {
-      manifestHeaders.add(options.headers);
+      manifestCalls++;
       return ResponseBody.fromString(
         '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,'
         'CODECS="mp4a.40.2,avc1.4D401E"\nhttps://manifest.example/v.m3u8\n',
@@ -243,12 +243,10 @@ void main() {
       expect(video?.isLive, isTrue);
       expect(adapter.clients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
       // The credentials stay with the player request.
-      final names = [
-        for (final h in [...adapter.manifestHeaders, video!.headers])
-          ...h.keys.map((k) => k.toLowerCase()),
-      ];
+      final names = [for (final k in video!.headers.keys) k.toLowerCase()];
       expect(names, isNot(contains('cookie')));
       expect(names, isNot(contains('authorization')));
+      expect(adapter.manifestCalls, 0, reason: '#296: left to the player');
 
       final audio = await client.resolveLiveAudioStream('vid1');
       expect(audio?.isLive, isTrue);
