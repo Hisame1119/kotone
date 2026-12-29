@@ -20,13 +20,16 @@ import '../../../settings/presentation/providers/general_settings_provider.dart'
 import '../../../settings/presentation/widgets/app_icon_badge.dart';
 import '../../../settings/presentation/widgets/kotone_wordmark.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
+import '../../data/quick_access_hidden_store.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/library_collection_menu.dart';
+import '../widgets/ytm_menu_origin.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
@@ -476,12 +479,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             pinnedKeys: pinnedKeys,
           ),
         if (recentTracks.isNotEmpty)
-          YtmShelfSection(
-            shelf: YtmShelf(
-              title: l10n.homeRecentlyPlayed,
-              items: recentTracks.take(10).toList(growable: false),
+          YtmHistoryScope(
+            title: l10n.homeRecentlyPlayed,
+            child: YtmShelfSection(
+              shelf: YtmShelf(
+                title: l10n.homeRecentlyPlayed,
+                items: recentTracks.take(10).toList(growable: false),
+              ),
+              singleTrackQueue: true,
             ),
-            singleTrackQueue: true,
           ),
         const Padding(
           padding: EdgeInsets.symmetric(vertical: 48),
@@ -511,12 +517,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             pinnedKeys: pinnedKeys,
           ),
         if (recentTracks.isNotEmpty)
-          YtmShelfSection(
-            shelf: YtmShelf(
-              title: l10n.homeRecentlyPlayed,
-              items: recentTracks.take(10).toList(growable: false),
+          YtmHistoryScope(
+            title: l10n.homeRecentlyPlayed,
+            child: YtmShelfSection(
+              shelf: YtmShelf(
+                title: l10n.homeRecentlyPlayed,
+                items: recentTracks.take(10).toList(growable: false),
+              ),
+              singleTrackQueue: true,
             ),
-            singleTrackQueue: true,
           ),
         AppErrorState(
           icon: Icons.cloud_off_rounded,
@@ -562,18 +571,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       hideExplicit: hideExplicit,
     );
     final speedDialIndex = _findSpeedDialShelfIndex(shelves);
-    final baseSpeedDialItems = speedDialIndex >= 0
-        ? shelves[speedDialIndex].items
-        : const <YtmTrack>[];
+    // Items marked "Not interested" do not fill quick access. Pins stay.
+    final hidden = ref.watch(quickAccessHiddenProvider);
+    final baseSpeedDialItems = [
+      if (speedDialIndex >= 0)
+        for (final item in shelves[speedDialIndex].items)
+          if (!hidden.contains(item)) item,
+    ];
     final shouldTopUpToThreePages =
         baseSpeedDialItems.length + visiblePinned.length >= 9;
     final fallbackQuickItems = <YtmTrack>[
       ...baseSpeedDialItems,
-      if (shouldTopUpToThreePages) ...[
-        ...visibleRecent,
-        for (var i = 0; i < shelves.length; i++)
-          if (i != speedDialIndex) ...shelves[i].items,
-      ],
+      if (shouldTopUpToThreePages)
+        ...[
+          ...visibleRecent,
+          for (var i = 0; i < shelves.length; i++)
+            if (i != speedDialIndex) ...shelves[i].items,
+        ].where((item) => !hidden.contains(item)),
     ];
     final quickAccessItems = mergeQuickAccessTracks(
       pinned: visiblePinned,
@@ -610,12 +624,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (visibleRecent.isNotEmpty)
           StaggeredFadeSlide(
             index: staggerOffset++,
-            child: YtmShelfSection(
-              shelf: YtmShelf(
-                title: l10n.homeRecentlyPlayed,
-                items: visibleRecent.take(10).toList(growable: false),
+            child: YtmHistoryScope(
+              title: l10n.homeRecentlyPlayed,
+              child: YtmShelfSection(
+                shelf: YtmShelf(
+                  title: l10n.homeRecentlyPlayed,
+                  items: visibleRecent.take(10).toList(growable: false),
+                ),
+                singleTrackQueue: true,
               ),
-              singleTrackQueue: true,
             ),
           ),
         for (var i = 0; i < shelves.length; i++)
@@ -858,6 +875,24 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
+  /// Token of "Not interested" for a quick access item, or null when YouTube
+  /// Music does not offer it. Pinned and cached items carry none themselves, so
+  /// the current home shelves are searched for the same item.
+  String? _notInterestedToken(YtmTrack item) {
+    if (!ref.read(authControllerProvider).isSignedIn) return null;
+    final own = item.notInterestedToken;
+    if (own != null) return own;
+    final key = quickAccessHiddenKey(item);
+    for (final shelf
+        in ref.read(ytmHomeShelvesProvider).value ?? const <YtmShelf>[]) {
+      for (final other in shelf.items) {
+        final token = other.notInterestedToken;
+        if (token != null && quickAccessHiddenKey(other) == key) return token;
+      }
+    }
+    return null;
+  }
+
   /// 3×3タイル長押しは曲／まとまりの統一メニューを出す
   /// （ピン止めは「クイックアクセスに固定」に一本化）。
   Future<void> _showQuickAccessMenu(
@@ -865,7 +900,14 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
     YtmTrack item,
     bool isPinned,
   ) {
-    return showYtmItemMenu(context, ref, item);
+    return showYtmItemMenu(
+      context,
+      ref,
+      item,
+      notInterestedToken: widget.playEpisodesDirectly
+          ? _notInterestedToken(item)
+          : null,
+    );
   }
 
   @override

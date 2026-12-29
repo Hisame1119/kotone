@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Esta transmisión no tiene descripción",
   "stationOpenLiveChat": "Abrir chat en vivo",
   "stationViewerCount": "{count, plural, one{{count} espectador} many{{count} espectadores} other{{count} espectadores}}",
-  "stationChatJumpToLatest": "Ir a los mensajes más recientes"
+  "stationChatJumpToLatest": "Ir a los mensajes más recientes",
+  "menuRemoveFromShelf": "Quitar de «{title}»",
+  "menuRemovedFromShelf": "Se quitó de «{title}»",
+  "menuRemoveFromShelfFailed": "No se pudo quitar de «{title}»",
+  "menuNotInterested": "No me interesa",
+  "menuNotInterestedDone": "Ya no aparecerá en Acceso rápido",
+  "menuNotInterestedFailed": "No se pudo marcar como «No me interesa»",
+  "stationHistoryTitle": "Historial de estaciones"
 }

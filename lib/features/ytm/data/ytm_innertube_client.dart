@@ -14,6 +14,7 @@ import '../domain/video_pairing_models.dart';
 import '../domain/ytm_episode_models.dart';
 import '../domain/ytm_models.dart';
 import 'premium_stream_resolver.dart';
+import 'ytm_feedback_api.dart';
 import 'ytm_innertube_parser.dart';
 import 'ytm_live_chat_api.dart';
 import 'ytm_live_availability_api.dart';
@@ -235,6 +236,7 @@ class YtmInnerTubeClient
         YtmPlaybackStreamApi,
         YtmLiveChatApi,
         YtmPairingApi,
+        YtmFeedbackApi,
         YtmPodcastApi,
         YtmSignedOutSearchApi,
         YtmVideoStreamApi {
@@ -2694,32 +2696,75 @@ class YtmInnerTubeClient
     String feedbackToken, {
     CancelToken? cancelToken,
   }) async {
+    final results = await sendFeedbackTokens([
+      feedbackToken,
+    ], cancelToken: cancelToken);
+    return results.single;
+  }
+
+  @override
+  Future<List<bool>> sendFeedbackTokens(
+    List<String> feedbackTokens, {
+    CancelToken? cancelToken,
+  }) async {
     final creds = _credentialsProvider?.call();
     if (creds == null || !creds.isValid) {
       throw const YtmAuthRequiredException('feedback');
     }
-    final tok = feedbackToken.trim();
-    if (tok.isEmpty) return false;
+    final tokens = [for (final t in feedbackTokens) t.trim()];
+    final rejected = List.filled(tokens.length, false);
+    if (tokens.isEmpty || tokens.any((t) => t.isEmpty)) return rejected;
     final json = await _postWebRemix(
       'feedback',
-      body: {
-        'feedbackTokens': [tok],
-      },
+      body: {'feedbackTokens': tokens},
       cancelToken: cancelToken,
     );
     if (json['error'] != null) {
       DeviceLog.write('ytm', 'feedback failed api_error');
+      return rejected;
+    }
+    // Answered in the order of the tokens.
+    final responses = json['feedbackResponses'];
+    if (responses is! List) return rejected;
+    return [
+      for (var i = 0; i < tokens.length; i++)
+        if (i < responses.length && responses[i] is Map)
+          (responses[i] as Map)['isProcessed'] == true
+        else
+          false,
+    ];
+  }
+
+  @override
+  Future<bool?> removeFromPlaybackHistory(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async {
+    if (_isWeb || !_hasUsableCredentials()) return null;
+    final json = await _postWebRemix(
+      'browse',
+      body: const {'browseId': 'FEmusic_history'},
+      cancelToken: cancelToken,
+    );
+    // Without a history in the answer nothing is known about the song.
+    if (json['error'] != null || json['contents'] == null) {
+      DeviceLog.write('history', 'remove failed history_unavailable');
       return false;
     }
-    final responses = json['feedbackResponses'];
-    if (responses is List) {
-      for (final raw in responses) {
-        if (raw is Map && raw['isProcessed'] == true) {
-          return true;
-        }
-      }
+    final found = YtmInnerTubeParser.parseHistoryRemovalTokens(json, videoId);
+    if (found.rows == 0) return true;
+    if (found.tokens.length < found.rows) {
+      DeviceLog.write(
+        'history',
+        'remove without token rows=${found.rows} tokens=${found.tokens.length}',
+      );
+      return false;
     }
-    return false;
+    final results = await sendFeedbackTokens(
+      found.tokens,
+      cancelToken: cancelToken,
+    );
+    return results.every((ok) => ok);
   }
 
   @override

@@ -15,6 +15,7 @@ import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import 'ytm_artwork.dart';
+import 'ytm_menu_origin.dart';
 
 /// Color of the played portion, the same as the official app.
 const Color kEpisodeProgressColor = Color(0xFFFF0033);
@@ -53,6 +54,7 @@ void toggleEpisodePlayback(
     unawaited(controller.togglePlayPause());
     return;
   }
+  YtmPlaySourceScope.notePlayed(ref.context, ref);
   unawaited(
     controller.playTrack(
       track,

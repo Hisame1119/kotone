@@ -1502,6 +1502,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   Future<void> _showMore(BuildContext context, YtmTrack track) {
     final playerNotifier = ref.read(playerControllerProvider.notifier);
+    final presenter = AppMessagePresenter.of(context);
     return showPlayerMoreSheet(
       context,
       title: track.title,
@@ -1513,6 +1514,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
             (s) => s.likedVideoIds.contains(track.videoId),
           ),
         );
+        final inHistory = sheetRef.watch(
+          stationHistoryProvider.select(
+            (history) => history.any((t) => t.videoId == track.videoId),
+          ),
+        );
+        final l10n = sheetContext.l10n;
         return [
           PlayerMoreSheetItem(
             key: const Key('station_menu_like'),
@@ -1530,6 +1537,23 @@ class _StationScreenState extends ConsumerState<StationScreen>
             label: sheetContext.l10n.stationOpenInYouTube,
             onTap: () => _openInYouTube(track),
           ),
+          if (inHistory)
+            PlayerMoreSheetItem(
+              key: const Key('station_remove_from_history'),
+              icon: Icons.delete_outline_rounded,
+              label: l10n.menuRemoveFromShelf(l10n.stationHistoryTitle),
+              onTap: () {
+                unawaited(
+                  ref
+                      .read(stationHistoryProvider.notifier)
+                      .remove(track.videoId),
+                );
+                presenter.show(
+                  l10n.menuRemovedFromShelf(l10n.stationHistoryTitle),
+                  severity: AppMessageSeverity.info,
+                );
+              },
+            ),
         ];
       },
     );

@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "لا يتوفر وصف لهذا البث",
   "stationOpenLiveChat": "فتح المحادثة المباشرة",
   "stationViewerCount": "{count, plural, zero{{count} مشاهد} one{{count} مشاهد} two{مشاهدان} few{{count} مشاهدين} many{{count} مشاهدًا} other{{count} مشاهد}}",
-  "stationChatJumpToLatest": "الانتقال إلى أحدث الرسائل"
+  "stationChatJumpToLatest": "الانتقال إلى أحدث الرسائل",
+  "menuRemoveFromShelf": "الإزالة من «⁨{title}⁩»",
+  "menuRemovedFromShelf": "تمت الإزالة من «⁨{title}⁩»",
+  "menuRemoveFromShelfFailed": "تعذّرت الإزالة من «⁨{title}⁩»",
+  "menuNotInterested": "لست مهتمًا",
+  "menuNotInterestedDone": "لن يظهر في الوصول السريع",
+  "menuNotInterestedFailed": "تعذّر وضع علامة «لست مهتمًا»",
+  "stationHistoryTitle": "سجل المحطات"
 }

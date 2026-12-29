@@ -40,6 +40,7 @@ import '../widgets/library_collection_row.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_playlist_actions.dart';
+import '../widgets/ytm_menu_origin.dart';
 import '../widgets/ytm_track_tile.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 
@@ -1377,7 +1378,12 @@ class LibraryHistoryScreen extends ConsumerWidget {
   static const routePath = '/history';
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context, WidgetRef ref) => YtmHistoryScope(
+    title: context.l10n.libraryHistoryTitle,
+    child: _buildPage(context, ref),
+  );
+
+  Widget _buildPage(BuildContext context, WidgetRef ref) {
     final playerState = ref.watch(playerControllerProvider);
     final recentTracks = playerState.recentTracks;
     final bottomInset =

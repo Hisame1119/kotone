@@ -24,11 +24,13 @@ import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_podcast_parser.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/ytm_episode_actions.dart';
 import '../widgets/ytm_episode_row.dart';
+import '../widgets/ytm_menu_origin.dart';
 import 'ytm_episode_screen.dart';
 
 /// Route arguments of `/podcast`.
@@ -370,6 +372,9 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
           severity: AppMessageSeverity.info,
         );
       }
+      ref
+          .read(quickAccessHiddenProvider.notifier)
+          .onCollectionPlayed(widget.args.browseId);
       unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
       ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
     } finally {
@@ -474,7 +479,12 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => YtmPlaySourceScope(
+    browseId: widget.args.browseId,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     ref.listen(
       authControllerProvider.select((s) => (s.isSignedIn, s.feedCacheScope)),
       (prev, next) {

@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "此直播暂无简介",
   "stationOpenLiveChat": "打开实时聊天",
   "stationViewerCount": "{count, plural, other{{count} 人正在观看}}",
-  "stationChatJumpToLatest": "跳到最新消息"
+  "stationChatJumpToLatest": "跳到最新消息",
+  "menuRemoveFromShelf": "从“{title}”中移除",
+  "menuRemovedFromShelf": "已从“{title}”中移除",
+  "menuRemoveFromShelfFailed": "无法从“{title}”中移除",
+  "menuNotInterested": "不感兴趣",
+  "menuNotInterestedDone": "将不再显示在快捷访问中",
+  "menuNotInterestedFailed": "无法标记为不感兴趣",
+  "stationHistoryTitle": "电台历史记录"
 }

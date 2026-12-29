@@ -53,6 +53,8 @@
 | ムード | mood | ホームのムード別棚。表示ラベルだけ訳し、検索クエリは固定 |
 | ジャンル | genre | 検索のジャンル別入口。表示ラベルだけ訳し、検索クエリは固定 |
 | ステーション | station | YouTube Music のチャンネルごとの無限 MV ライブ配信。ページ名は複数形（Stations）。各言語の定訳: ko 스테이션、zh 电台、zh_Hant 電台、ar محطة、es estación、pt estação、fr station、de Station、it stazione、ru станция、uk станція、hi स्टेशन、id stasiun、th สถานี、vi đài phát、tr istasyon。ライブのバッジ（LIVE）は配信中の印 |
+| 〈棚名〉から削除 | remove from “〈name〉” | 履歴・最近再生・ステーション履歴からの削除。棚名は画面の表記のまま引用符で囲み（日本語は囲まない）、格変化させない |
+| 興味なし | not interested | クイックアクセスの項目を YouTube Music のおすすめから外す操作。公式アプリの表記に合わせる。各言語: ko 관심 없음、zh 不感兴趣、zh_Hant 不感興趣、ar لست مهتمًا、es No me interesa、pt Não tenho interesse、fr Pas intéressé、de Kein Interesse、it Non mi interessa、ru Не интересует、uk Не цікавить、hi दिलचस्पी नहीं है、id Tidak tertarik、th ไม่สนใจ、vi Không quan tâm、tr İlgilenmiyorum |
 | ライブチャット | live chat | ステーションライブ画面の読み取り専用ライブチャット。各言語: ko 실시간 채팅、zh 实时聊天、zh_Hant 即時聊天室、ar المحادثة المباشرة、es Chat en vivo、pt Chat ao vivo、fr Chat en direct、de Livechat、it Chat dal vivo、ru Чат、uk Чат、hi लाइव चैट、id Obrolan langsung、th แชทสด、vi Trò chuyện trực tiếp、tr Canlı sohbet |
 | 視聴者数（視聴中） | watching / viewers | ステーションの配信を今見ている人数。累計の再生回数（views）とは区別する。人数はロケール整形。各言語: ko 시청 중、zh 正在观看、zh_Hant 正在觀看、es espectadores、pt assistindo、fr spectateurs、de Zuschauer、it spettatori、ru зрители、uk глядачі、ar مشاهد、hi दर्शक、id menonton、th กำลังดู、vi đang xem、tr izleyici |
 | エピソード / 番組 | episode / show | ポッドキャストの 1 回分と、そのまとまり。de は Folge / Sendung、ru・uk は выпуск・випуск / шоу |

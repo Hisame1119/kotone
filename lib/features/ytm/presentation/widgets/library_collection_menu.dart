@@ -17,10 +17,12 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import 'mix_icon.dart';
 import 'ytm_browse_sheet.dart';
+import 'ytm_item_removal.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_tile.dart';
@@ -213,6 +215,7 @@ enum _CollectionMenuAction {
   artistShuffle,
   artistMix,
   share,
+  notInterested,
 }
 
 /// 共有（テストでは差し替える）。
@@ -249,6 +252,7 @@ Future<void> showLibraryCollectionMenu(
   WidgetRef ref,
   LibraryCollectionTarget target, {
   Rect? shareOrigin,
+  String? notInterestedToken,
 }) async {
   var resolved = target;
   // 自作プレイリスト判定はメニューを開く前に見出しを取得する。
@@ -304,9 +308,27 @@ Future<void> showLibraryCollectionMenu(
         : Icons.album_rounded,
     artworkShape: isArtist ? BoxShape.circle : BoxShape.rectangle,
     quickActions: quickActions,
-    actions: items,
+    actions: [
+      ...items,
+      if (notInterestedToken != null)
+        _item(
+          _CollectionMenuAction.notInterested,
+          Icons.not_interested_rounded,
+          context.l10n.menuNotInterested,
+        ),
+    ],
   );
   if (action == null || !context.mounted) return;
+  if (action == _CollectionMenuAction.notInterested) {
+    await markYtmItemNotInterested(
+      ProviderScope.containerOf(context, listen: false),
+      AppMessagePresenter.of(context),
+      context.l10n,
+      target.pinItem,
+      token: notInterestedToken!,
+    );
+    return;
+  }
   await _runAction(context, ref, target, action, shareOrigin: shareOrigin);
 }
 
@@ -317,6 +339,7 @@ Future<void> showYtmItemMenu(
   WidgetRef ref,
   YtmTrack item, {
   VoidCallback? onRemoveFromPlaylist,
+  String? notInterestedToken,
 }) async {
   if (item.isPlayable) {
     await showYtmTrackMenu(
@@ -324,6 +347,7 @@ Future<void> showYtmItemMenu(
       ref,
       item,
       onRemoveFromPlaylist: onRemoveFromPlaylist,
+      notInterestedToken: notInterestedToken,
     );
     return;
   }
@@ -338,6 +362,7 @@ Future<void> showYtmItemMenu(
     ref,
     LibraryCollectionTarget.fromLibraryItem(item, inLibrary: false),
     shareOrigin: origin,
+    notInterestedToken: notInterestedToken,
   );
 }
 
@@ -675,6 +700,9 @@ Future<void> _runAction(
   }
 
   switch (action) {
+    case _CollectionMenuAction.notInterested:
+      // Handled where the menu was opened, which has the token.
+      return;
     case _CollectionMenuAction.open:
       if (!context.mounted) return;
       if (target.pinItem.isPodcastShow && !target.fromDownloads) {
@@ -725,6 +753,9 @@ Future<void> _runAction(
       }
       final player = container.read(playerControllerProvider.notifier);
       if (action == _CollectionMenuAction.shuffle) {
+        container
+            .read(quickAccessHiddenProvider.notifier)
+            .onCollectionPlayed(target.browseId);
         unawaited(player.playQueue([...tracks]..shuffle()));
         container
             .read(playerOverlayControllerProvider)
@@ -979,6 +1010,9 @@ Future<void> _playArtist(
       notify(l10n.artistNoPlayableTracks);
       return;
     }
+    container
+        .read(quickAccessHiddenProvider.notifier)
+        .onCollectionPlayed(target.browseId);
     unawaited(
       container.read(playerControllerProvider.notifier).playQueue(queue),
     );

@@ -811,6 +811,31 @@ class YtmInnerTubeParser {
     return tracks;
   }
 
+  /// Rows of [videoId] in a `FEmusic_history` response and the tokens that
+  /// remove them. Fewer tokens than rows means that some cannot be removed.
+  static ({int rows, List<String> tokens}) parseHistoryRemovalTokens(
+    Map<String, dynamic> json,
+    String videoId,
+  ) {
+    var rows = 0;
+    final tokens = <String>[];
+    for (final section in _extractSectionContents(json)) {
+      final shelf = _asMap(_asMap(section)?['musicShelfRenderer']);
+      for (final raw in _asList(shelf?['contents'])) {
+        final parsed = _parseShelfItems([raw]);
+        if (!parsed.any((t) => t.isPlayable && t.videoId == videoId)) continue;
+        rows++;
+        final row = _asMap(raw);
+        final item =
+            _asMap(row?['musicResponsiveListItemRenderer']) ??
+            _asMap(row?['musicMultiRowListItemRenderer']);
+        final token = _menuFeedbackToken(item?['menu'], 'REMOVE_FROM_HISTORY');
+        if (token != null) tokens.add(token);
+      }
+    }
+    return (rows: rows, tokens: tokens);
+  }
+
   /// 認証済み `player` 応答から再生記録 URL（履歴への記録先）を取り出す。
   static String? extractPlaybackStatsUrl(Map<String, dynamic> json) =>
       extractStatsUrl(json, 'videostatsPlaybackUrl');
@@ -2059,6 +2084,7 @@ class YtmInnerTubeParser {
       isPinned: pinMeta.isPinned,
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
+      notInterestedToken: _menuFeedbackToken(item['menu'], 'NOT_INTERESTED'),
       isExplicit: _hasExplicitBadge(item),
       liveKind: liveKindOf(item),
       likeCount: parsedMeta.likeCount,
@@ -2161,6 +2187,7 @@ class YtmInnerTubeParser {
       isPinned: pinMeta.isPinned,
       pinFeedbackToken: pinMeta.pinToken,
       unpinFeedbackToken: pinMeta.unpinToken,
+      notInterestedToken: _menuFeedbackToken(item['menu'], 'NOT_INTERESTED'),
       isExplicit: _hasExplicitBadge(item),
       liveKind: liveKindOf(item),
       likeCount: parsedMeta.likeCount,
@@ -2261,6 +2288,22 @@ class YtmInnerTubeParser {
       );
     }
     return (isPinned: false, pinToken: null, unpinToken: null);
+  }
+
+  /// Feedback token of the plain menu entry with [iconType].
+  static String? _menuFeedbackToken(dynamic menuObj, String iconType) {
+    final items = _asList(_asMap(_asMap(menuObj)?['menuRenderer'])?['items']);
+    for (final raw in items) {
+      final entry = _asMap(_asMap(raw)?['menuServiceItemRenderer']);
+      if (_asString(_asMap(entry?['icon'])?['iconType']) != iconType) continue;
+      final token = _asString(
+        _asMap(
+          _asMap(entry?['serviceEndpoint'])?['feedbackEndpoint'],
+        )?['feedbackToken'],
+      )?.trim();
+      if (token != null && token.isNotEmpty) return token;
+    }
+    return null;
   }
 
   static YtmTrack? _parsePlaylistPanelVideo(Map<String, dynamic> panel) {

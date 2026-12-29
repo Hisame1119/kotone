@@ -8,6 +8,7 @@ import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../auth/domain/auth_models.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../data/quick_access_hidden_store.dart';
 import '../../data/ytm_feed_cache_store.dart';
 import '../../data/ytm_innertube_client.dart';
 import '../../data/ytm_live_chat_api.dart';
@@ -24,6 +25,7 @@ import '../../../downloads/presentation/providers/duration_backfill_providers.da
 import '../../../player/domain/duration_resolution.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/audio_quality_provider.dart';
+import 'quick_access_hidden_provider.dart';
 
 /// 端末ストレージへの YTM フィード永続キャッシュプロバイダ。
 final ytmFeedCacheStoreProvider = Provider<YtmFeedCacheStore>((_) {
@@ -381,6 +383,15 @@ final ytmAccountLikedSongsProvider =
       YtmAccountLikedSongsNotifier.new,
     );
 
+/// A pin taken out locally, with what is needed to put it back.
+typedef DetachedPin = ({
+  YtmTrack track,
+  int index,
+  String scope,
+  String? pinToken,
+  String? unpinToken,
+});
+
 class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
   final Map<String, ({String? pinToken, String? unpinToken})> _tokenCache = {};
   int _generation = 0;
@@ -476,7 +487,8 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final auth = ref.read(authControllerProvider);
     if (!auth.isSignedIn) return;
 
-    final serverPinned = <YtmTrack>[];
+    var serverPinned = <YtmTrack>[];
+    final serverUnpinned = <YtmTrack>[];
     final serverPinnedKeys = <String>{};
     final serverUnpinnedKeys = <String>{};
 
@@ -494,6 +506,7 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
         }
       } else if (item.hasPinFeedbackTokens) {
         serverUnpinnedKeys.add(key);
+        serverUnpinned.add(item);
       }
     }
 
@@ -502,6 +515,15 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final gen = _generation;
     final scope = auth.feedCacheScope;
     final store = ref.read(ytmQuickAccessStoreProvider);
+    // An answer from before "Not interested" must not pin the item again.
+    final stale = await ref
+        .read(quickAccessHiddenProvider.notifier)
+        .onServerPins(pinned: serverPinned, unpinned: serverUnpinned);
+    if (!ref.mounted) return;
+    serverPinned = [
+      for (final item in serverPinned)
+        if (!stale.contains(quickAccessHiddenKey(item))) item,
+    ];
     final current = List<YtmTrack>.from(
       state.asData?.value ?? await store.loadPins(scope),
     );
@@ -538,6 +560,51 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
     await store.savePins(scope, cleaned);
     _publishPinPriority(cleaned);
+  }
+
+  /// Takes the pin of [track] out on this device only. Null when not pinned.
+  Future<DetachedPin?> detachPin(YtmTrack track) async {
+    final gen = _generation;
+    final scope = ref.read(authControllerProvider).feedCacheScope;
+    final store = ref.read(ytmQuickAccessStoreProvider);
+    final current = List<YtmTrack>.from(
+      state.asData?.value ?? await store.loadPins(scope),
+    );
+    if (!ref.mounted || gen != _generation) return null;
+    final key = quickAccessTrackKey(track);
+    final index = current.indexWhere((t) => quickAccessTrackKey(t) == key);
+    if (index < 0) return null;
+    final pinned = current.removeAt(index);
+    final cached = _tokenCache[key];
+    state = AsyncData(List<YtmTrack>.unmodifiable(current));
+    await store.savePins(scope, current);
+    _publishPinPriority(current);
+    return (
+      track: pinned,
+      index: index,
+      scope: scope,
+      pinToken:
+          track.pinFeedbackToken ?? pinned.pinFeedbackToken ?? cached?.pinToken,
+      unpinToken:
+          track.unpinFeedbackToken ??
+          pinned.unpinFeedbackToken ??
+          cached?.unpinToken,
+    );
+  }
+
+  /// Undoes [detachPin], keeping other changes made since.
+  Future<void> reattachPin(DetachedPin pin) async {
+    if (ref.read(authControllerProvider).feedCacheScope != pin.scope) return;
+    final current = List<YtmTrack>.from(state.asData?.value ?? const []);
+    final key = quickAccessTrackKey(pin.track);
+    if (current.any((t) => quickAccessTrackKey(t) == key)) return;
+    current.insert(pin.index.clamp(0, current.length), pin.track);
+    while (current.length > YtmQuickAccessStore.maxPinnedItems) {
+      current.removeLast();
+    }
+    state = AsyncData(List<YtmTrack>.unmodifiable(current));
+    await ref.read(ytmQuickAccessStoreProvider).savePins(pin.scope, current);
+    _publishPinPriority(current);
   }
 
   /// 削除したプレイリストなど、[browseId] のピンを外す（無ければ何もしない）。
@@ -583,6 +650,8 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final nowPinned = !wasPinned;
     // Episodes can no longer be pinned, only unpinned (#159).
     if (nowPinned && track.isEpisode) return false;
+    final hidden = ref.read(quickAccessHiddenProvider.notifier);
+    final pinnedAtMs = hidden.clock().millisecondsSinceEpoch;
 
     final cachedTokens = _tokenCache[targetKey];
     final pinToken = track.pinFeedbackToken ?? cachedTokens?.pinToken;
@@ -670,6 +739,11 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       }
     }
 
+    if (nowPinned &&
+        ref.mounted &&
+        ref.read(authControllerProvider).feedCacheScope == scope) {
+      unawaited(hidden.onPinned(track, atMs: pinnedAtMs));
+    }
     return nowPinned;
   }
 }

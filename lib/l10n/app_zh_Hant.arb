@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "此直播沒有說明",
   "stationOpenLiveChat": "開啟即時聊天室",
   "stationViewerCount": "{count, plural, other{{count} 人正在觀看}}",
-  "stationChatJumpToLatest": "跳到最新訊息"
+  "stationChatJumpToLatest": "跳到最新訊息",
+  "menuRemoveFromShelf": "從“{title}”中移除",
+  "menuRemovedFromShelf": "已從“{title}”中移除",
+  "menuRemoveFromShelfFailed": "無法從“{title}”中移除",
+  "menuNotInterested": "不感興趣",
+  "menuNotInterestedDone": "將不再顯示在快速存取中",
+  "menuNotInterestedFailed": "無法標示為不感興趣",
+  "stationHistoryTitle": "電台歷史紀錄"
 }

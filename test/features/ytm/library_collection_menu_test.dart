@@ -17,6 +17,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/history_removed_ids_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
@@ -33,6 +34,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_artwork.dar
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_menu_sheet.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_shelf_section.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
+import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 final _creds = YtmAuthCredentials(
   rawCookie: 'SAPISID=test_sapisid; SID=test_sid',
@@ -225,6 +227,24 @@ class _Player extends PlayerController {
     bool autoPlay = true,
   }) async {
     played.add([for (final t in tracks) t.videoId]);
+  }
+
+  final List<String> removedFromHistory = [];
+  bool removeResult = true;
+
+  @override
+  Future<bool> removeFromHistory(String videoId) async {
+    removedFromHistory.add(videoId);
+    if (removeResult) {
+      ref.read(historyRemovedIdsProvider.notifier).add(videoId);
+      state = state.copyWith(
+        recentTracks: [
+          for (final t in state.recentTracks)
+            if (t.videoId != videoId) t,
+        ],
+      );
+    }
+    return removeResult;
   }
 
   @override
@@ -1807,5 +1827,148 @@ void main() {
       ['x'],
       ['single'],
     ]);
+  });
+
+  group('remove from the history (#301)', () {
+    const removeKey = Key('track_menu_remove_from_history');
+
+    testWidgets('history page: names the page, removes and reports', (
+      tester,
+    ) async {
+      final h = await _pump(
+        tester,
+        initialLocation: LibraryHistoryScreen.routePath,
+        recentTracks: [_t('x'), _t('y')],
+      );
+      await tester.longPress(find.text('Song x'));
+      await _settle(tester);
+      expect(find.text('履歴から削除'), findsOneWidget);
+      await tester.tap(find.byKey(removeKey));
+      await _settle(tester);
+      expect(h.player.removedFromHistory, ['x']);
+      expect(find.text('Song x'), findsNothing);
+      expect(find.text('Song y'), findsOneWidget);
+      expect(find.text('履歴から削除しました'), findsOneWidget);
+    });
+
+    testWidgets('a failure is reported and the song stays', (tester) async {
+      final h = await _pump(
+        tester,
+        initialLocation: LibraryHistoryScreen.routePath,
+        recentTracks: [_t('x')],
+      );
+      h.player.removeResult = false;
+      await tester.longPress(find.text('Song x'));
+      await _settle(tester);
+      await tester.tap(find.byKey(removeKey));
+      await _settle(tester);
+      expect(find.text('Song x'), findsOneWidget);
+      expect(find.text('履歴から削除できませんでした'), findsOneWidget);
+    });
+
+    testWidgets('recently played downloads: gone from the list, file kept', (
+      tester,
+    ) async {
+      final h = await _pump(
+        tester,
+        downloads: () => _SlowDownloads(
+          DownloadsState(
+            isLoaded: true,
+            items: {'a': _savedRecord('a'), 'b': _savedRecord('b')},
+          ),
+        ),
+        initialLocation: '/browse',
+        initialExtra: const YtmCollectionRouteArgs(
+          title: '最近再生した曲',
+          browseId: '',
+          downloadedTrackIds: ['a', 'b'],
+          downloadedGroupKind: DownloadedCollectionGroupKind.recentlyPlayed,
+        ),
+        recentTracks: [_t('a'), _t('b')],
+      );
+      await tester.longPress(find.text('Song a'));
+      await _settle(tester);
+      expect(find.text('最近再生した曲から削除'), findsOneWidget);
+      await tester.tap(find.byKey(removeKey));
+      await _settle(tester);
+      expect(find.text('Song a'), findsNothing);
+      expect(find.text('Song b'), findsOneWidget);
+      expect(h.dlState.isDownloaded('a'), isTrue);
+    });
+
+    testWidgets('other collections and lists do not offer it', (tester) async {
+      await _pump(
+        tester,
+        downloads: () => _SlowDownloads(
+          DownloadsState(isLoaded: true, items: {'a': _savedRecord('a')}),
+        ),
+        initialLocation: '/browse',
+        initialExtra: const YtmCollectionRouteArgs(
+          title: 'Saved',
+          browseId: '',
+          downloadedTrackIds: ['a'],
+          downloadedGroupKind: DownloadedCollectionGroupKind.downloadedSongs,
+        ),
+      );
+      await tester.longPress(find.text('Song a'));
+      await _settle(tester);
+      expect(find.byKey(const Key('track_menu_add_to_queue')), findsOneWidget);
+      expect(find.byKey(removeKey), findsNothing);
+    });
+
+    testWidgets('plain rows do not offer it', (tester) async {
+      await _pump(tester, initialLocation: '/tiles');
+      await tester.longPress(find.text('Song S1'));
+      await _settle(tester);
+      expect(find.byKey(const Key('track_menu_add_to_queue')), findsOneWidget);
+      expect(find.byKey(removeKey), findsNothing);
+      expect(find.byKey(const Key('track_menu_not_interested')), findsNothing);
+    });
+
+    for (final (name, locale, size, scale) in [
+      ('360pt', const Locale('de'), const Size(360, 640), 1.0),
+      ('RTL', const Locale('ar'), const Size(360, 640), 1.0),
+      ('1.3x text', const Locale('fr'), const Size(360, 640), 1.3),
+      ('landscape', const Locale('ru'), const Size(915, 412), 1.0),
+    ]) {
+      testWidgets('menu fits: $name', (tester) async {
+        final h = await _pump(
+          tester,
+          initialLocation: LibraryHistoryScreen.routePath,
+          recentTracks: [_t('x')],
+        );
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: h.container,
+            child: MaterialApp(
+              theme: ThemeData.dark(),
+              locale: locale,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: const LibraryHistoryScreen(),
+            ),
+          ),
+        );
+        await _settle(tester);
+        await tester.longPress(find.text('Song x'));
+        await _settle(tester);
+        await tester.scrollUntilVisible(
+          find.byKey(removeKey),
+          100,
+          scrollable: find.byType(Scrollable).last,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(removeKey));
+        await _settle(tester);
+        expect(h.player.removedFromHistory, ['x']);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

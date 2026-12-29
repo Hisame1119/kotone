@@ -2200,6 +2200,35 @@ void main() {
       },
     );
 
+    testWidgets('the more sheet removes a station from the history (#301)', (
+      tester,
+    ) async {
+      final h = await pumpFullApp(tester);
+      await go(tester, h.router, '/station', 16);
+      const removeKey = Key('station_remove_from_history');
+      final shown = h.c.read(stationControllerProvider).current!.videoId;
+      List<String> history() => [
+        for (final t in h.c.read(stationHistoryProvider)) t.videoId,
+      ];
+      expect(history(), contains(shown));
+
+      await tester.tap(find.byKey(const Key('station_more_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(removeKey), findsOneWidget);
+      await tester.tap(find.byKey(removeKey));
+      await _pumpFrames(tester, count: 10);
+      expect(history(), isNot(contains(shown)));
+      expect(h.c.read(stationControllerProvider).current!.videoId, shown);
+      expect(
+        h.c.read(stationControllerProvider).status,
+        StationPlaybackStatus.playing,
+      );
+
+      await tester.tap(find.byKey(const Key('station_more_btn')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(removeKey), findsNothing);
+    });
+
     testWidgets(
       'A2: modal sheet, expanded 16:9 round-trip, and direct /browse push keep 1 surface',
       (tester) async {

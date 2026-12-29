@@ -17,11 +17,13 @@ import '../../../settings/presentation/providers/general_settings_provider.dart'
 import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/artist_highlights_provider.dart';
+import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/mix_icon.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
+import '../widgets/ytm_menu_origin.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 
@@ -226,6 +228,9 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
         );
         return;
       }
+      ref
+          .read(quickAccessHiddenProvider.notifier)
+          .onCollectionPlayed(widget.args.browseId);
       unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
       ref.read(playerOverlayControllerProvider).expand(showLyrics: false);
     } catch (e) {
@@ -241,7 +246,12 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => YtmPlaySourceScope(
+    browseId: widget.args.browseId,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     ref.listen(
       authControllerProvider.select(
         (s) => (s.isSignedIn, s.feedCacheScope, s.feedRevision),

@@ -560,13 +560,16 @@ class StationController extends Notifier<StationState> {
   }
 
   /// Puts the shown and the loaded station back into [items] when they were
-  /// only dropped for being off the air. They go once the user is elsewhere.
-  List<YtmTrack> _keepShownOffAir(List<YtmTrack> items) {
+  /// only dropped for being off the air or for being removed from the history.
+  /// They go once the user is elsewhere.
+  List<YtmTrack> _keepShown(List<YtmTrack> items) {
     final offAir = ref.read(stationAvailabilityProvider);
+    final removed = ref.read(stationHistoryProvider.notifier).removedIds;
     var result = items;
     for (final track in [state.current, state.loadedTrack]) {
       if (track == null ||
-          !offAir.contains(track.videoId) ||
+          !(offAir.contains(track.videoId) ||
+              removed.contains(track.videoId)) ||
           result.any((t) => t.videoId == track.videoId)) {
         continue;
       }
@@ -589,7 +592,7 @@ class StationController extends Notifier<StationState> {
         temporary.videoId != currentId &&
         temporary.videoId != state.loadedVideoId &&
         ref.read(stationAvailabilityProvider).contains(temporary.videoId);
-    final items = _keepShownOffAir(
+    final items = _keepShown(
       _mergeItems(dropTemporary ? null : temporary, catalog),
     );
     var index = currentId == null

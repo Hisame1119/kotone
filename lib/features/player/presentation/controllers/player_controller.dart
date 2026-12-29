@@ -39,19 +39,23 @@ import '../../../lyrics/presentation/providers/hidden_lyrics_provider.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../translation/data/lyrics_translation_service.dart';
+import '../../../ytm/data/ytm_feedback_api.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/data/ytm_playback_stream_api.dart';
 import '../../../ytm/data/ytm_video_api.dart';
 import '../../../ytm/domain/video_pairing_models.dart';
 import '../../../ytm/domain/ytm_models.dart';
+import '../../../ytm/presentation/providers/quick_access_hidden_provider.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/audio_backend.dart';
 import '../../data/video_backend.dart';
 import '../../domain/duration_resolution.dart';
+import '../../domain/history_removals.dart';
 import '../../domain/player_models.dart';
 import '../../domain/recent_history_merge.dart';
 import '../../domain/stream_prefetch_manager.dart';
 import '../../domain/stream_retry_policy.dart';
+import '../providers/history_removed_ids_provider.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_providers.dart';
 import 'media_handoff.dart';
@@ -205,6 +209,7 @@ enum _BackgroundVideoResumeBlockReason {
 class PlayerController extends Notifier<PlayerQueueState> {
   static const String _likedKey = 'ytm_liked_video_ids_v1';
   static const String _recentKey = 'ytm_recent_tracks_v1';
+  static const String _historyRemovalsKey = 'ytm_history_removals_v1';
   static const String _recentPlayedAtKey = 'ytm_recent_played_at_v1';
   static const String _searchHistoryKey = 'ytm_search_history_v1';
   static const String _preferVideoKey = 'player_prefer_video';
@@ -769,6 +774,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 取得した履歴にまだ入っていない。
   int? _remoteHistoryFetchedAtMs;
 
+  /// Songs removed from the history that a fetched one may still contain.
+  final HistoryRemovals _historyRemovals = HistoryRemovals();
+  Future<void> _persistedDataLoaded = Future.value();
+
   /// 公式履歴の取得世代（認証の切り替えで進め、古い結果を捨てる）。
   int _remoteHistoryGeneration = 0;
   CancelToken? _remoteHistoryToken;
@@ -924,7 +933,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       unawaited(_videoBackend.setPreferredMaxHeight(next.maxHeight));
     });
     ref.onDispose(_disposeResources);
-    unawaited(_loadPersistedData());
+    _persistedDataLoaded = _loadPersistedData();
     ref.listen(authControllerProvider.select((s) => s.isSignedIn), (_, next) {
       if (!next) _dropHistorySession();
     });
@@ -2028,6 +2037,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       final preferVideo = prefs.getBool(_preferVideoKey);
       final rawRecent = prefs.getString(_recentKey);
       final playedAt = _decodePlayedAt(prefs.getString(_recentPlayedAtKey));
+      _restoreHistoryRemovals(prefs.getString(_historyRemovalsKey));
       var recent = <YtmTrack>[];
       if (rawRecent != null && rawRecent.isNotEmpty) {
         final decoded = jsonDecode(rawRecent);
@@ -2104,6 +2114,26 @@ class PlayerController extends Notifier<PlayerQueueState> {
       ]);
       await prefs.setString(_recentKey, encoded);
       await prefs.setString(_recentPlayedAtKey, jsonEncode(_recentPlayedAtMs));
+    } catch (_) {}
+  }
+
+  void _restoreHistoryRemovals(String? raw) {
+    if (raw == null) return;
+    try {
+      _historyRemovals
+        ..restore(jsonDecode(raw))
+        ..prune(clock().millisecondsSinceEpoch);
+    } catch (_) {
+      // Unreadable: a removed song may show up once more.
+    }
+  }
+
+  Future<void> _saveHistoryRemovals() async {
+    try {
+      _historyRemovals.prune(clock().millisecondsSinceEpoch);
+      final encoded = jsonEncode(_historyRemovals.toJson());
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_historyRemovalsKey, encoded);
     } catch (_) {}
   }
 
@@ -6897,7 +6927,104 @@ class PlayerController extends Notifier<PlayerQueueState> {
       track.videoId: clock().millisecondsSinceEpoch,
     }, updated);
     _publishRecentPriority(updated);
+    if (_historyRemovals.dropVideo(track.videoId)) {
+      unawaited(_saveHistoryRemovals());
+    }
+    ref.read(historyRemovedIdsProvider.notifier).remove(track.videoId);
+    ref.read(quickAccessHiddenProvider.notifier).onSongPlayed(track.videoId);
     return updated;
+  }
+
+  /// Removes [videoId] from the recently played songs of this device and, when
+  /// signed in, from the account watch history. Downloads are kept.
+  ///
+  /// The song disappears at once. When the account history refuses, it is put
+  /// back and the result is false.
+  Future<bool> removeFromHistory(String videoId) async {
+    // The saved play times decide whether a late entry has to be expected.
+    await _persistedDataLoaded;
+    if (!ref.mounted) return false;
+    final auth = ref.read(authControllerProvider);
+    final scope = auth.feedCacheScope;
+    final localBefore = state.localRecentTracks;
+    final remoteBefore = _remoteHistory;
+    final playedAt = _recentPlayedAtMs[videoId];
+    final removal = _historyRemovals.begin(
+      scope: scope,
+      videoId: videoId,
+      nowMs: clock().millisecondsSinceEpoch,
+      playedAtMs: playedAt,
+    );
+    List<YtmTrack> without(List<YtmTrack> tracks) => [
+      for (final t in tracks)
+        if (t.videoId != videoId) t,
+    ];
+    ref.read(historyRemovedIdsProvider.notifier).add(videoId);
+    _hasMutatedRecent = true;
+    _recentPlayedAtMs = {..._recentPlayedAtMs}..remove(videoId);
+    _remoteHistory = remoteBefore == null ? null : without(remoteBefore);
+    state = state.copyWith(localRecentTracks: without(localBefore));
+    _applyMergedRecent();
+    unawaited(_saveRecentTracks());
+
+    if (!auth.isSignedIn || isWebRuntime) {
+      _historyRemovals.drop(removal);
+      return true;
+    }
+    final removed = await _removeFromAccountHistory(videoId);
+    if (!ref.mounted) return removed;
+    if (removed) {
+      _historyRemovals.complete(removal, clock().millisecondsSinceEpoch);
+      unawaited(_saveHistoryRemovals());
+      return true;
+    }
+    // Played or removed again meanwhile: that is newer.
+    if (!_historyRemovals.isCurrent(removal)) return false;
+    _historyRemovals.drop(removal);
+    ref.read(historyRemovedIdsProvider.notifier).remove(videoId);
+    final local = localBefore.where((t) => t.videoId == videoId).firstOrNull;
+    if (local != null) {
+      if (playedAt != null) {
+        _recentPlayedAtMs = {..._recentPlayedAtMs, videoId: playedAt};
+      }
+      state = state.copyWith(
+        localRecentTracks: reinsertTrack(
+          current: state.localRecentTracks,
+          before: localBefore,
+          track: local,
+        ),
+      );
+      unawaited(_saveRecentTracks());
+    }
+    final remote = remoteBefore?.where((t) => t.videoId == videoId).firstOrNull;
+    final remoteNow = _remoteHistory;
+    if (remote != null &&
+        remoteNow != null &&
+        ref.read(authControllerProvider).feedCacheScope == scope) {
+      _remoteHistory = reinsertTrack(
+        current: remoteNow,
+        before: remoteBefore!,
+        track: remote,
+      );
+    }
+    _applyMergedRecent();
+    return false;
+  }
+
+  Future<bool> _removeFromAccountHistory(String videoId) async {
+    final api = _api;
+    if (api is! YtmFeedbackApi) return false;
+    try {
+      final removed = await (api as YtmFeedbackApi).removeFromPlaybackHistory(
+        videoId,
+      );
+      if (removed != true) DeviceLog.write('history', 'remove rejected');
+      return removed ?? false;
+    } catch (e) {
+      final kind = e is DioException ? e.type.name : e.runtimeType.toString();
+      DeviceLog.write('history', 'remove failed kind=$kind');
+      return false;
+    }
   }
 
   /// メタデータ補完の優先対象として最近再生の曲 ID を公開する。
@@ -6985,6 +7112,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
   }
 
+  /// Leaves out songs removed from the history and removes the entries that
+  /// reached the account only after their removal.
+  List<YtmTrack> _withoutRemoved(List<YtmTrack> fetched, int startedAtMs) {
+    final result = _historyRemovals.apply(
+      scope: ref.read(authControllerProvider).feedCacheScope,
+      fetched: fetched,
+      startedAtMs: startedAtMs,
+    );
+    for (final videoId in result.late) {
+      unawaited(_removeFromAccountHistory(videoId));
+    }
+    unawaited(
+      ref.read(quickAccessHiddenProvider.notifier).onHistoryFetched([
+        for (final t in fetched) t.videoId,
+      ], startedAtMs: startedAtMs),
+    );
+    return result.shown;
+  }
+
   void _applyMergedRecent() {
     final remote = _remoteHistory;
     state = state.copyWith(
@@ -7038,8 +7184,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final stopwatch = Stopwatch()..start();
     try {
       final result = await _api.fetchPlaybackHistory(cancelToken: token);
+      // The saved removals have to be known before anything is shown.
+      await _persistedDataLoaded;
       if (!ref.mounted || generation != _remoteHistoryGeneration) return;
-      _remoteHistory = result;
+      _remoteHistory = result == null
+          ? null
+          : _withoutRemoved(result, startedAt.millisecondsSinceEpoch);
       _remoteHistoryFetchedAtMs = result == null
           ? null
           : startedAt.millisecondsSinceEpoch;

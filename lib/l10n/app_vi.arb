@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Không có mô tả cho luồng phát này",
   "stationOpenLiveChat": "Mở trò chuyện trực tiếp",
   "stationViewerCount": "{count, plural, other{{count} người đang xem}}",
-  "stationChatJumpToLatest": "Đến tin nhắn mới nhất"
+  "stationChatJumpToLatest": "Đến tin nhắn mới nhất",
+  "menuRemoveFromShelf": "Xóa khỏi \"{title}\"",
+  "menuRemovedFromShelf": "Đã xóa khỏi \"{title}\"",
+  "menuRemoveFromShelfFailed": "Không thể xóa khỏi \"{title}\"",
+  "menuNotInterested": "Không quan tâm",
+  "menuNotInterestedDone": "Sẽ không hiển thị trong truy cập nhanh nữa",
+  "menuNotInterestedFailed": "Không thể đánh dấu là không quan tâm",
+  "stationHistoryTitle": "Lịch sử đài phát"
 }

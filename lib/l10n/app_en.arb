@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "No description available for this stream",
   "stationOpenLiveChat": "Open live chat",
   "stationViewerCount": "{count, plural, one{{count} watching} other{{count} watching}}",
-  "stationChatJumpToLatest": "Jump to latest messages"
+  "stationChatJumpToLatest": "Jump to latest messages",
+  "menuRemoveFromShelf": "Remove from “{title}”",
+  "menuRemovedFromShelf": "Removed from “{title}”",
+  "menuRemoveFromShelfFailed": "Could not remove from “{title}”",
+  "menuNotInterested": "Not interested",
+  "menuNotInterestedDone": "Hidden from quick access",
+  "menuNotInterestedFailed": "Could not mark as not interested",
+  "stationHistoryTitle": "Station history"
 }

@@ -38,11 +38,16 @@ final stationHistoryStoreProvider = Provider<StationHistoryStore>(
 /// 再生したステーションの履歴。
 class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
   bool _loaded = false;
+  Future<void> _historyLoaded = Future.value();
   final List<YtmTrack> _pendingBeforeLoad = [];
+  final Set<String> _removedIds = {};
+
+  /// Stations removed since the app started and not played again.
+  Set<String> get removedIds => Set.unmodifiable(_removedIds);
 
   @override
   List<YtmTrack> build() {
-    unawaited(_load());
+    _historyLoaded = _load();
     return const [];
   }
 
@@ -64,6 +69,7 @@ class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
   /// 再生を始めたステーションを先頭へ入れる。ステーション以外は入れない。
   void record(YtmTrack track) {
     if (!track.isStation || track.videoId.isEmpty) return;
+    _removedIds.remove(track.videoId);
     final clean = track.copyWith(clearDurationSeconds: true);
     if (!_loaded) {
       _pendingBeforeLoad.insert(0, clean);
@@ -72,6 +78,19 @@ class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
     }
     state = StationHistoryStore.prepend(state, clean);
     unawaited(ref.read(stationHistoryStoreProvider).save(state));
+  }
+
+  /// Removes [videoId] from the history. Playback is not affected.
+  Future<void> remove(String videoId) async {
+    await _historyLoaded;
+    if (!ref.mounted || !state.any((t) => t.videoId == videoId)) return;
+    // Known before the lists follow, so that the shown station can be kept.
+    _removedIds.add(videoId);
+    state = [
+      for (final t in state)
+        if (t.videoId != videoId) t,
+    ];
+    await ref.read(stationHistoryStoreProvider).save(state);
   }
 }
 
