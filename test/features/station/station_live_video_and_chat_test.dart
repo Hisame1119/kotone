@@ -3571,7 +3571,15 @@ void main() {
         final top = tester.getRect(slide(_station2)).top;
         expect(top, lessThanOrEqualTo(last));
         expect(tester.getRect(slide(_station1)).bottom, closeTo(top, 0.5));
-        expectSurfaceOn(_station1);
+        if (24 * (i + 1) < StationController.settleDelay.inMilliseconds) {
+          expectSurfaceOn(_station1);
+        } else {
+          // The next station loads already: artwork slides out instead (#296).
+          expect(
+            find.descendant(of: slide(_station1), matching: surface),
+            findsNothing,
+          );
+        }
         last = top;
       }
       await _pumpFrames(tester, count: 40);

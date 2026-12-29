@@ -772,7 +772,10 @@ void main() {
       final station = c.read(stationControllerProvider.notifier);
       await station.openAndPlay(_station1);
       await _settle();
-      c.read(playerControllerProvider.notifier).setSleepTimer(short);
+      // Always runs out while the swipe is still settling.
+      c
+          .read(playerControllerProvider.notifier)
+          .setSleepTimer(StationController.settleDelay ~/ 5);
       station.onPageChanged(1);
       await Future<void>.delayed(
         StationController.settleDelay + const Duration(milliseconds: 100),
