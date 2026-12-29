@@ -306,6 +306,64 @@ void main() {
         _expectRowVisibleInSheet(tester, 'Queue Song 13');
       },
     );
+
+    testWidgets(
+      'scroll alignment only moves the queue list and does not cut off tab animation or horizontal swipe drag',
+      (tester) async {
+        final queue = _makeQueue(20);
+        await _pumpPlayerWithQueue(
+          tester,
+          size: const Size(390, 844),
+          queue: queue,
+          initialIndex: 11,
+        );
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 24);
+
+        final pageViewFinder = find.byKey(const Key('queue_sheet_pageview'));
+        final pageController = tester
+            .widget<PageView>(pageViewFinder)
+            .controller!;
+
+        // Move to Related tab (page 2).
+        await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
+        await _pumpFrames(tester, count: 20);
+        expect(pageController.page, closeTo(2.0, 0.01));
+
+        // Tap Queue tab and sample mid-animation: PageView must still animate
+        // smoothly between 2.0 and 1.0 instead of snapping in 1 frame.
+        await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(pageController.page, greaterThan(1.05));
+        expect(pageController.page, lessThan(1.98));
+        await _pumpFrames(tester, count: 20);
+        expect(pageController.page, closeTo(1.0, 0.01));
+        _expectRowVisibleInSheet(tester, 'Queue Song 12');
+
+        // Move back to Related tab (page 2), then drag horizontally past the
+        // midpoint without releasing: onPageChanged(1) fires while dragging,
+        // yet PageView must stay under the finger instead of snapping to 1.0.
+        await tester.tap(find.byKey(const Key('drawer_tab_related_btn')));
+        await _pumpFrames(tester, count: 20);
+        expect(pageController.page, closeTo(2.0, 0.01));
+
+        final swipeY = tester.getTopLeft(pageViewFinder).dy + 120;
+        final gesture = await tester.startGesture(Offset(40, swipeY));
+        await tester.pump();
+        await gesture.moveBy(const Offset(230, 0));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 24));
+        expect(pageController.page, greaterThan(1.05));
+        expect(pageController.page, lessThan(1.5));
+
+        await gesture.up();
+        await _pumpFrames(tester, count: 24);
+        expect(pageController.page, closeTo(1.0, 0.01));
+        _expectRowVisibleInSheet(tester, 'Queue Song 12');
+      },
+    );
   });
 
   group('queue reorder and single-song removal (#321)', () {
@@ -359,6 +417,66 @@ void main() {
         ]);
         expect(state.currentIndex, 1);
         expect(state.currentTrack?.videoId, 'q_track_0');
+        expect(env.audio.setSourceCallCount, setsBefore);
+      },
+    );
+
+    testWidgets(
+      'tapping or holding the drag handle does not play the song or open the menu, and dragging after hold still reorders',
+      (tester) async {
+        final queue = _makeQueue(4);
+        final env = await _pumpPlayerWithQueue(
+          tester,
+          size: const Size(390, 844),
+          queue: queue,
+          initialIndex: 0,
+        );
+
+        await tester.tap(find.byKey(const Key('player_queue_btn')));
+        await _pumpFrames(tester, count: 24);
+
+        final setsBefore = env.audio.setSourceCallCount;
+        final handle0 = find.byKey(const Key('queue_reorder_handle_0'));
+        final handle2 = find.byKey(const Key('queue_reorder_handle_2'));
+
+        // Tapping the drag handle must neither play row 2 nor close the sheet.
+        await tester.tap(handle2);
+        await _pumpFrames(tester, count: 16);
+        expect(
+          env.container.read(playerControllerProvider).currentTrack?.videoId,
+          'q_track_0',
+        );
+        expect(env.audio.setSourceCallCount, setsBefore);
+        expect(find.byKey(const Key('queue_sheet_pageview')), findsOneWidget);
+
+        // Holding the drag handle past long-press timeout must NOT open the
+        // song menu, and moving afterwards must still reorder the row.
+        final start = tester.getCenter(handle2);
+        final targetY = tester.getTopLeft(handle0).dy - 40;
+        final gesture = await tester.startGesture(start);
+        await tester.pump(const Duration(milliseconds: 650));
+        expect(
+          find.byKey(const Key('track_menu_remove_from_queue')),
+          findsNothing,
+        );
+
+        const steps = 6;
+        for (var i = 1; i <= steps; i++) {
+          final y = start.dy + (targetY - start.dy) * (i / steps);
+          await gesture.moveTo(Offset(start.dx, y));
+          await tester.pump(const Duration(milliseconds: 40));
+        }
+        await gesture.up();
+        await _pumpFrames(tester, count: 24);
+
+        expect(
+          env.container
+              .read(playerControllerProvider)
+              .queue
+              .map((t) => t.videoId)
+              .toList(),
+          ['q_track_2', 'q_track_0', 'q_track_1', 'q_track_3'],
+        );
         expect(env.audio.setSourceCallCount, setsBefore);
       },
     );

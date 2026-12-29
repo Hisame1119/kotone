@@ -192,6 +192,11 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         ? (widget.trailingIsInteractive ? widget.trailingWidget : null)
         : (track.isPlayable ? buildMoreButton() : null);
     final splitTrailingForTv = isTvMode && trailingForTv != null;
+    final splitTrailingAccessory =
+        !splitTrailingForTv &&
+        widget.trailingWidget == null &&
+        track.isPlayable &&
+        widget.trailingAccessory != null;
 
     final mainContentRow = Row(
       children: [
@@ -291,10 +296,9 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         if (!splitTrailingForTv) ...[
           if (widget.trailingWidget != null)
             widget.trailingWidget!
-          else if (track.isPlayable) ...[
-            buildMoreButton(),
-            if (widget.trailingAccessory != null) widget.trailingAccessory!,
-          ] else if (track.isCollection)
+          else if (track.isPlayable)
+            buildMoreButton()
+          else if (track.isCollection)
             Icon(Icons.chevron_right_rounded, color: surface.fg(0.54)),
         ],
       ],
@@ -340,6 +344,43 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
               ),
             ],
           ),
+        ),
+      );
+    }
+
+    if (splitTrailingAccessory) {
+      final direction = Directionality.of(context);
+      final isRtl = direction == TextDirection.rtl;
+      final resolvedPadding = widget.contentPadding.resolve(direction);
+      final startPad = isRtl ? resolvedPadding.right : resolvedPadding.left;
+      final endPad = isRtl ? resolvedPadding.left : resolvedPadding.right;
+      return Opacity(
+        opacity: widget.dimmed ? 0.4 : 1.0,
+        child: Row(
+          children: [
+            Expanded(
+              child: TvFocusSurface(
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  onTap: onTapAction,
+                  onLongPress: onLongPressAction,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.only(
+                      start: startPad,
+                      top: resolvedPadding.top,
+                      bottom: resolvedPadding.bottom,
+                    ),
+                    child: mainContentRow,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: endPad),
+              child: widget.trailingAccessory!,
+            ),
+          ],
         ),
       );
     }

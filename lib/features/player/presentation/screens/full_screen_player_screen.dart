@@ -5717,11 +5717,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       return;
     }
 
-    final activeRowContext = _currentQueueRowKey.currentContext;
-    if (activeRowContext != null && activeRowContext.mounted) {
+    final activeRowRenderObject = _currentQueueRowKey.currentContext
+        ?.findRenderObject();
+    if (activeRowRenderObject != null && activeRowRenderObject.attached) {
       unawaited(
-        Scrollable.ensureVisible(
-          activeRowContext,
+        pos.ensureVisible(
+          activeRowRenderObject,
           alignment: 0.0,
           duration: Duration.zero,
         ),
