@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,9 +13,12 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/floating_glass_nav_bar.dart';
 import '../../../../app/nav_bar_scroll_tracker.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../cast/presentation/cast_sheet.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
+import '../../../tv/presentation/widgets/tv_nav_rail.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -64,6 +68,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   late final AnimationController _miniAppearController;
   late final Animation<double> _miniAppearCurve;
   late final PlayerOverlayController _overlayController;
+  FocusNode? _tvFocusBeforeExpand;
+  double _lastExpandProgress = 0.0;
 
   static const List<String> _tabPaths = ['/home', '/search', '/library'];
 
@@ -151,10 +157,31 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
     );
     _overlayController = ref.read(playerOverlayControllerProvider)
       ..attach(_expandController);
+    _expandController.addListener(_onExpandProgressChanged);
+  }
+
+  void _onExpandProgressChanged() {
+    final current = _expandController.value;
+    if (ref.read(isTvModeProvider)) {
+      if (_lastExpandProgress <= 0.01 && current > 0.01) {
+        _tvFocusBeforeExpand = FocusManager.instance.primaryFocus;
+      } else if (_lastExpandProgress > 0.01 && current <= 0.01) {
+        final saved = _tvFocusBeforeExpand;
+        _tvFocusBeforeExpand = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (saved != null && saved.context != null && saved.canRequestFocus) {
+            saved.requestFocus();
+          }
+        });
+      }
+    }
+    _lastExpandProgress = current;
   }
 
   @override
   void dispose() {
+    _expandController.removeListener(_onExpandProgressChanged);
     _overlayController.detach(_expandController);
     _miniAppearController.dispose();
     _expandController.dispose();
@@ -215,19 +242,25 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
       ),
     );
     final effectiveArtworkUrl = offlineArtworkUrl ?? currentTrack?.artworkUrl;
+    final isTvMode = ref.watch(isTvModeProvider);
+    final railExpanded = isTvMode
+        ? ref.watch(tvNavRailExpandedProvider)
+        : false;
     final isMainTabRoute =
         widget.location == '/home' ||
         widget.location == '/search' ||
         widget.location == '/library';
     final tabIndex = _tabPaths.indexOf(widget.location);
     if (tabIndex >= 0) _lastMainTabIndex = tabIndex;
-    final showsSubNav = showsSubRouteNav(widget.location);
-    // 下部タブバーがある画面（タブ画面、または折りたたみ式で出すサブ画面）
-    final hasNav = isMainTabRoute || showsSubNav;
+    final showsSubNav = isTvMode ? false : showsSubRouteNav(widget.location);
+    // 下部タブバーがある画面（TV では下部タブバーを持たないため常に false）
+    final hasNav = isTvMode ? false : (isMainTabRoute || showsSubNav);
     final tabNavCollapsed = ref.watch(appNavBarCollapsedProvider);
-    final navCollapsed = isMainTabRoute
-        ? tabNavCollapsed
-        : (showsSubNav && _subNavCollapsed);
+    final navCollapsed = isTvMode
+        ? false
+        : (isMainTabRoute
+              ? tabNavCollapsed
+              : (showsSubNav && _subNavCollapsed));
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final videoThumbnail = ref.watch(videoThumbnailEnabledProvider);
     final surface = context.kotoneTheme;
@@ -247,6 +280,23 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
       builder: (context, constraints) {
         final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
         final safePadding = MediaQuery.paddingOf(context);
+        final direction = Directionality.of(context);
+        final isRtl = direction == TextDirection.rtl;
+        final startOverscan = isRtl ? safePadding.right : safePadding.left;
+        final endOverscan = isRtl ? safePadding.left : safePadding.right;
+        final double miniStartInset = isTvMode
+            ? (isMainTabRoute
+                  ? startOverscan + kTvCollapsedRailWidth
+                  : startOverscan)
+            : 0.0;
+        final double miniEndInset = isTvMode ? endOverscan : 0.0;
+        final double miniLeftInset = isRtl ? miniEndInset : miniStartInset;
+        final double miniRightInset = isRtl ? miniStartInset : miniEndInset;
+        final double scrimStartInset = isTvMode && isMainTabRoute
+            ? startOverscan + kTvCollapsedRailWidth
+            : 0.0;
+        final double scrimLeftInset = isRtl ? 0.0 : scrimStartInset;
+        final double scrimRightInset = isRtl ? scrimStartInset : 0.0;
 
         return AnimatedBuilder(
           animation: Listenable.merge([
@@ -278,18 +328,23 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               safePadding: safePadding,
               isMainTabRoute: hasNav,
               navCollapsed: navCollapsed,
+              startInset: miniStartInset,
+              endInset: miniEndInset,
+              textDirection: direction,
             );
             final windowSize = MediaQuery.sizeOf(context);
             final layoutClass = AppLayoutClass.resolve(
               viewportSize,
               settings,
               AppLayout.canLockOrientation(windowSize: windowSize),
+              forceLandscape: isTvMode,
             );
             final expandedArtRect =
                 PlayerArtworkLayout.computeExpandedArtworkRect(
                   viewportSize: viewportSize,
                   safePadding: safePadding,
                   layoutClass: layoutClass,
+                  forceLandscape: isTvMode,
                   showWebVolumeBar: FullScreenPlayerScreen.showWebVolumeBar,
                   hinge: AppLayout.verticalHinge(
                     MediaQuery.displayFeaturesOf(context),
@@ -361,54 +416,103 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                 ? lerpDouble(24.0, 0.0, curved)!
                 : 0.0;
 
+            Widget contentLayer = ExcludeFocus(
+              excluding: isTvMode && progress > 0.05,
+              child: ExcludeSemantics(
+                excluding: progress >= 0.99,
+                child: IgnorePointer(
+                  ignoring: progress > 0.05,
+                  child: Transform.scale(
+                    scale: 1.0 - (0.035 * curved),
+                    alignment: Alignment.center,
+                    child: AppMessageInsets(
+                      margin: isTvMode
+                          ? appTvMessageMargin(
+                              hasTrack: hasMini,
+                              collapsedRailWidth: isMainTabRoute
+                                  ? kTvCollapsedRailWidth
+                                  : 0.0,
+                              textDirection: direction,
+                              extraBottom:
+                                  PlayerArtworkLayout.stackedMiniExtraHeight(
+                                    miniPlayerCount,
+                                  ),
+                            )
+                          : (isMainTabRoute
+                                ? appMainTabMessageMargin(
+                                    miniPlayerCount: miniPlayerCount,
+                                    navCollapsed: navCollapsed,
+                                  )
+                                : (showsSubNav
+                                      ? appSubRouteMessageMargin(
+                                          miniPlayerCount: miniPlayerCount,
+                                          navCollapsed: navCollapsed,
+                                        )
+                                      : kDefaultAppMessageMargin)),
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (showsSubNav) {
+                            _subNavScrollTracker.handle(
+                              notification,
+                              expand: () => _setSubNavCollapsed(false),
+                              collapse: () => _setSubNavCollapsed(true),
+                            );
+                          }
+                          return false;
+                        },
+                        child: _StationRouteActiveScope(
+                          onStationPage: onStationPage,
+                          child: child!,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+
+            if (isTvMode) {
+              contentLayer = Focus(
+                skipTraversal: true,
+                canRequestFocus: false,
+                onKeyEvent: (node, event) {
+                  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+                  if (event.logicalKey != LogicalKeyboardKey.arrowDown) {
+                    return KeyEventResult.ignored;
+                  }
+                  if (!hasMini || railExpanded || progress > 0.05) {
+                    return KeyEventResult.ignored;
+                  }
+                  final primary = FocusManager.instance.primaryFocus;
+                  if (primary == null) return KeyEventResult.ignored;
+                  final moved = primary.focusInDirection(
+                    TraversalDirection.down,
+                  );
+                  if (!moved) {
+                    ref
+                        .read(tvMiniPlayerReturnFocusProvider.notifier)
+                        .remember(primary);
+                    ref.read(tvMiniPlayerFocusNodeProvider).requestFocus();
+                  }
+                  return KeyEventResult.handled;
+                },
+                child: contentLayer,
+              );
+            }
+
             return PopScope(
-              canPop: currentTrack == null || !overlay.isExpanded,
+              canPop: isTvMode || currentTrack == null || !overlay.isExpanded,
               onPopInvokedWithResult: (didPop, _) {
-                if (!didPop && currentTrack != null && overlay.isExpanded) {
+                if (!isTvMode &&
+                    !didPop &&
+                    currentTrack != null &&
+                    overlay.isExpanded) {
                   overlay.collapse();
                 }
               },
               child: Stack(
                 children: [
-                  ExcludeSemantics(
-                    excluding: progress >= 0.99,
-                    child: IgnorePointer(
-                      ignoring: progress > 0.05,
-                      child: Transform.scale(
-                        scale: 1.0 - (0.035 * curved),
-                        alignment: Alignment.center,
-                        child: AppMessageInsets(
-                          margin: isMainTabRoute
-                              ? appMainTabMessageMargin(
-                                  miniPlayerCount: miniPlayerCount,
-                                  navCollapsed: navCollapsed,
-                                )
-                              : (showsSubNav
-                                    ? appSubRouteMessageMargin(
-                                        miniPlayerCount: miniPlayerCount,
-                                        navCollapsed: navCollapsed,
-                                      )
-                                    : kDefaultAppMessageMargin),
-                          child: NotificationListener<ScrollNotification>(
-                            onNotification: (notification) {
-                              if (showsSubRouteNav(widget.location)) {
-                                _subNavScrollTracker.handle(
-                                  notification,
-                                  expand: () => _setSubNavCollapsed(false),
-                                  collapse: () => _setSubNavCollapsed(true),
-                                );
-                              }
-                              return false;
-                            },
-                            child: _StationRouteActiveScope(
-                              onStationPage: onStationPage,
-                              child: child!,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  contentLayer,
                   if (showsSubNav) ...[
                     AnimatedPositioned(
                       key: const ValueKey('overlay_subroute_nav_scrim'),
@@ -453,10 +557,11 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   ],
                   if (hasMini && progress < 1.0)
                     AnimatedPositioned(
+                      key: const ValueKey('overlay_mini_scrim'),
                       duration: AppMotion.page,
                       curve: AppMotion.standard,
-                      left: 0,
-                      right: 0,
+                      left: scrimLeftInset,
+                      right: scrimRightInset,
                       bottom: 0,
                       height:
                           miniBottom +
@@ -469,7 +574,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                         child: AnimatedOpacity(
                           duration: AppMotion.medium,
                           curve: AppMotion.standard,
-                          opacity: !hasNav ? miniAlpha : 0.0,
+                          opacity: (!hasNav && !railExpanded) ? miniAlpha : 0.0,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
@@ -490,11 +595,17 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   if (hasMini && !stationAlone && progress < 1.0)
                     _buildMiniSlot(
                       key: const ValueKey('overlay_mini_player'),
+                      left: miniLeftInset,
+                      right: miniRightInset,
                       bottom: miniBottom,
                       startInset: collapsedStartInset,
                       progress: progress,
-                      alpha: miniAlpha,
+                      alpha:
+                          miniAlpha * (isTvMode && railExpanded ? 0.35 : 1.0),
                       slideY: miniAppearSlideY,
+                      excludeFocus:
+                          isTvMode && (railExpanded || progress > 0.05),
+                      ignorePointer: isTvMode && railExpanded,
                       child: MiniPlayer(
                         hideArtwork: progress > 0.0,
                         enableBlur: miniAlpha >= 0.99,
@@ -506,6 +617,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       progress < 1.0)
                     _buildMiniSlot(
                       key: const ValueKey('overlay_station_mini_player'),
+                      left: miniLeftInset,
+                      right: miniRightInset,
                       // Stack at full pill width above the song bar when a track is loaded;
                       // otherwise occupy the single mini-player slot.
                       bottom:
@@ -518,11 +631,17 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                           : collapsedStartInset,
                       progress: progress,
                       // Keep the exit slide visible even after stationActive becomes false.
-                      alpha: _stationExiting ? miniOpacity : miniAlpha,
+                      alpha:
+                          (_stationExiting ? miniOpacity : miniAlpha) *
+                          (isTvMode && railExpanded ? 0.35 : 1.0),
                       slideY: _stationExiting ? 0.0 : miniAppearSlideY,
+                      excludeFocus:
+                          isTvMode && (railExpanded || progress > 0.05),
+                      ignorePointer: isTvMode && railExpanded,
                       child: StationMiniPlayer(
                         enableBlur: miniAlpha >= 0.99,
                         onExitingChanged: _setStationExiting,
+                        attachTvFocusNode: stationAlone,
                       ),
                     ),
                   if (currentTrack != null && progress > 0.0)
@@ -618,40 +737,47 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   /// Single mini-player overlay slot.
   Widget _buildMiniSlot({
     required Key key,
+    double left = 0.0,
+    double right = 0.0,
     required double bottom,
     required double startInset,
     required double progress,
     required double alpha,
     required double slideY,
+    bool excludeFocus = false,
+    bool ignorePointer = false,
     required Widget child,
   }) {
     return AnimatedPositioned(
       key: key,
       duration: AppMotion.page,
       curve: AppMotion.standard,
-      left: 0,
-      right: 0,
+      left: left,
+      right: right,
       bottom: bottom,
-      child: IgnorePointer(
-        ignoring: progress > 0.1,
-        child: Opacity(
-          opacity: alpha,
-          child: Transform.translate(
-            offset: Offset(0, slideY),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: PlayerArtworkLayout.floatingHorizontalMargin,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: PlayerArtworkLayout.floatingMaxWidth,
+      child: ExcludeFocus(
+        excluding: excludeFocus,
+        child: IgnorePointer(
+          ignoring: progress > 0.1 || ignorePointer,
+          child: Opacity(
+            opacity: alpha,
+            child: Transform.translate(
+              offset: Offset(0, slideY),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: PlayerArtworkLayout.floatingHorizontalMargin,
                   ),
-                  child: AnimatedPadding(
-                    duration: AppMotion.page,
-                    curve: AppMotion.standard,
-                    padding: EdgeInsetsDirectional.only(start: startInset),
-                    child: child,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: PlayerArtworkLayout.floatingMaxWidth,
+                    ),
+                    child: AnimatedPadding(
+                      duration: AppMotion.page,
+                      curve: AppMotion.standard,
+                      padding: EdgeInsetsDirectional.only(start: startInset),
+                      child: child,
+                    ),
                   ),
                 ),
               ),

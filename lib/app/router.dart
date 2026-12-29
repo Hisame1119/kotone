@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform/tv_platform.dart';
 import '../core/platform/web_runtime.dart';
 import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
@@ -12,6 +13,7 @@ import '../features/player/presentation/widgets/player_overlay_host.dart';
 import '../features/settings/presentation/providers/general_settings_provider.dart';
 import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/settings/presentation/sheet/sheet_route.dart';
+import '../features/tv/presentation/widgets/tv_back_coordinator.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import '../features/ytm/domain/ytm_models.dart';
@@ -30,22 +32,31 @@ final rootNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>((ref) {
   return GlobalKey<NavigatorState>(debugLabel: 'rootNav');
 });
 
+/// ShellRoute 側ナビゲータのキー。TV の Back 一元調停でサブ画面や
+/// シェル側モーダル（ワイドのステーションコメント等）を pop するために使う。
+final shellNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>((ref) {
+  return GlobalKey<NavigatorState>(debugLabel: 'shellNav');
+});
+
 /// アプリ全体の [GoRouter] 設定プロバイダ。
 final appRouterProvider = Provider<GoRouter>((ref) {
   final rootNavigatorKey = ref.watch(rootNavigatorKeyProvider);
-  final shellNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'shellNav');
-  final initialLocation = ref.read(initialStartupTabProvider).routePath;
+  final shellNavigatorKey = ref.watch(shellNavigatorKeyProvider);
+  final isTvMode = ref.watch(isTvModeProvider);
+  final initialLocation = isTvMode
+      ? '/station'
+      : ref.read(initialStartupTabProvider).routePath;
 
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
-    observers: [_KeyboardDismissNavigatorObserver()],
+    observers: [_KeyboardDismissNavigatorObserver(isTvMode: isTvMode)],
     routes: [
       ShellRoute(
         navigatorKey: shellNavigatorKey,
         observers: [
           MaterialApp.createMaterialHeroController(),
-          _KeyboardDismissNavigatorObserver(),
+          _KeyboardDismissNavigatorObserver(isTvMode: isTvMode),
         ],
         builder: (context, state, child) {
           // アカウントシートが開いている間、プレイヤーを含むアプリ全体を奥へ縮める。
@@ -53,10 +64,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           // ナビ・ミニプレイヤー・全画面プレイヤーを含む全体を中央寄せする
           return _CenteredPortraitHost(
             child: SheetBackdropScaler(
-              child: PlayerOverlayHost(
-                location: state.uri.path,
-                routeExtra: state.extra,
-                child: child,
+              child: TvBackHost(
+                child: PlayerOverlayHost(
+                  location: state.uri.path,
+                  routeExtra: state.extra,
+                  child: child,
+                ),
               ),
             ),
           );
@@ -226,7 +239,12 @@ class _SettingsSheetLauncherState
 }
 
 class _KeyboardDismissNavigatorObserver extends NavigatorObserver {
+  _KeyboardDismissNavigatorObserver({required this.isTvMode});
+
+  final bool isTvMode;
+
   void _unfocus() {
+    if (isTvMode) return;
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
@@ -289,11 +307,13 @@ class _CenteredPortraitHostState extends ConsumerState<_CenteredPortraitHost> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(lyricsSettingsProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     final windowSize = MediaQuery.sizeOf(context);
     final shouldCenter = AppLayout.shouldCenterPortrait(
       windowSize: windowSize,
       settings: settings,
       canLockOrientation: AppLayout.canLockOrientation(windowSize: windowSize),
+      forceLandscape: isTvMode,
     );
     final targetWidth = shouldCenter
         ? AppLayout.centeredPortraitMaxWidth

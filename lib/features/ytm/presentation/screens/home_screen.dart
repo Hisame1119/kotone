@@ -11,6 +11,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -18,6 +19,7 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/widgets/app_icon_badge.dart';
 import '../../../settings/presentation/widgets/kotone_wordmark.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../data/ytm_quick_access_store.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
@@ -173,6 +175,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ) +
         MediaQuery.paddingOf(context).bottom;
 
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    Future<void> refreshHome() async {
+      final mood = _selectedMood;
+      if (mood != null) {
+        _moodCache.remove(mood);
+        await _selectMood(mood, forceRefresh: true);
+        return;
+      }
+      await Future.wait([
+        ref.read(ytmHomeShelvesProvider.notifier).refresh(),
+        ref.read(playerControllerProvider.notifier).refreshPlaybackHistory(),
+      ]);
+    }
+
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -195,6 +212,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
         ),
         actions: [
+          if (isTvMode)
+            IconButton(
+              key: const Key('home_tv_refresh_btn'),
+              tooltip: context.l10n.commonRefresh,
+              onPressed: () => unawaited(refreshHome()),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           IconButton(
             key: const Key('home_search_btn'),
             tooltip: context.l10n.navSearch,
@@ -207,55 +231,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           const AccountSettingsButton(),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          final mood = _selectedMood;
-          if (mood != null) {
-            _moodCache.remove(mood);
-            await _selectMood(mood, forceRefresh: true);
-            return;
-          }
-          await Future.wait([
-            ref.read(ytmHomeShelvesProvider.notifier).refresh(),
-            ref
-                .read(playerControllerProvider.notifier)
-                .refreshPlaybackHistory(),
-          ]);
-        },
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.only(bottom: bottomInset),
-          children: [
-            _buildMoodChipBar(),
-            SmoothContentSwitcher(
-              alignment: Alignment.topCenter,
-              child: _selectedMood != null
-                  ? _buildMoodBody(context, _selectedMood!, pinnedKeys)
-                  : shelvesAsync.when(
-                      loading: () => _buildLoadingBody(
-                        context,
-                        recentTracks,
-                        pinnedTracks,
-                        pinnedKeys,
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        left: isTvMode,
+        right: isTvMode,
+        child: RefreshIndicator(
+          onRefresh: refreshHome,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(bottom: bottomInset),
+            children: [
+              _buildMoodChipBar(),
+              SmoothContentSwitcher(
+                alignment: Alignment.topCenter,
+                child: _selectedMood != null
+                    ? _buildMoodBody(context, _selectedMood!, pinnedKeys)
+                    : shelvesAsync.when(
+                        loading: () => _buildLoadingBody(
+                          context,
+                          recentTracks,
+                          pinnedTracks,
+                          pinnedKeys,
+                        ),
+                        error: (err, _) => _buildErrorBody(
+                          context,
+                          ref,
+                          recentTracks,
+                          pinnedTracks,
+                          pinnedKeys,
+                          err,
+                        ),
+                        data: (shelves) => _buildShelvesList(
+                          context,
+                          recentTracks,
+                          pinnedTracks,
+                          pinnedKeys,
+                          shelves,
+                        ),
                       ),
-                      error: (err, _) => _buildErrorBody(
-                        context,
-                        ref,
-                        recentTracks,
-                        pinnedTracks,
-                        pinnedKeys,
-                        err,
-                      ),
-                      data: (shelves) => _buildShelvesList(
-                        context,
-                        recentTracks,
-                        pinnedTracks,
-                        pinnedKeys,
-                        shelves,
-                      ),
-                    ),
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -282,62 +299,67 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ? (isLiquid ? Colors.white.withValues(alpha: 0.90) : Colors.white)
               : surface.foreground;
           final selectedFg = surface.isDark ? Colors.black : Colors.white;
-          return MinTapTarget(
-            onTap: () => unawaited(_selectMood(mood)),
-            semanticLabel: _moodDisplayLabel(context.l10n, mood),
-            selected: selected,
-            child: SizedBox(
-              height: 36,
-              child: TactileScaleTap(
-                pressedScale: 0.94,
-                child: AnimatedContainer(
-                  duration: AppMotion.fast,
-                  curve: AppMotion.standard,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? selectedBg
-                        : surface.fill(isLiquid ? 0.14 : 0.10),
-                    gradient: (!selected && isLiquid && surface.isDark)
-                        ? LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.white.withValues(alpha: 0.22),
-                              Colors.white.withValues(alpha: 0.08),
-                            ],
-                          )
-                        : null,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
+          return TvFocusSurface(
+            borderRadius: BorderRadius.circular(999),
+            child: MinTapTarget(
+              onTap: () => unawaited(_selectMood(mood)),
+              semanticLabel: _moodDisplayLabel(context.l10n, mood),
+              selected: selected,
+              child: SizedBox(
+                height: 36,
+                child: TactileScaleTap(
+                  pressedScale: 0.94,
+                  child: AnimatedContainer(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    decoration: BoxDecoration(
                       color: selected
                           ? selectedBg
-                          : surface.hairline(isLiquid ? 0.28 : 0.14),
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      key: Key('home_mood_chip_${mood.name}'),
+                          : surface.fill(isLiquid ? 0.14 : 0.10),
+                      gradient: (!selected && isLiquid && surface.isDark)
+                          ? LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.white.withValues(alpha: 0.22),
+                                Colors.white.withValues(alpha: 0.08),
+                              ],
+                            )
+                          : null,
                       borderRadius: BorderRadius.circular(999),
-                      onTap: () => unawaited(_selectMood(mood)),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 7,
-                        ),
-                        child: Center(
-                          child: AnimatedDefaultTextStyle(
-                            duration: AppMotion.fast,
-                            curve: AppMotion.standard,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color: selected ? selectedFg : surface.fg(0.92),
+                      border: Border.all(
+                        color: selected
+                            ? selectedBg
+                            : surface.hairline(isLiquid ? 0.28 : 0.14),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        key: Key('home_mood_chip_${mood.name}'),
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => unawaited(_selectMood(mood)),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          child: Center(
+                            child: AnimatedDefaultTextStyle(
+                              duration: AppMotion.fast,
+                              curve: AppMotion.standard,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                                color: selected ? selectedFg : surface.fg(0.92),
+                              ),
+                              child: Text(
+                                _moodDisplayLabel(context.l10n, mood),
+                              ),
                             ),
-                            child: Text(_moodDisplayLabel(context.l10n, mood)),
                           ),
                         ),
                       ),
@@ -857,172 +879,176 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
         ? item.videoId
         : (item.browseId ?? item.title);
 
-    return TactileScaleTap(
-      pressedScale: 0.95,
-      child: KeyedSubtree(
-        key: _artworkKey,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: Material(
-            color: context.kotoneTheme.artworkPlaceholderBg,
-            child: InkWell(
-              onTap: () {
-                if (item.isCollection && item.browseId != null) {
-                  unawaited(
-                    showYtmBrowseSheet(
-                      context,
-                      title: item.title,
-                      browseId: item.browseId!,
-                      artworkUrl: item.artworkUrl,
-                      subtitle: item.artist,
-                      isPodcastShow: item.isPodcastShow,
-                    ),
-                  );
-                  return;
-                }
-                if (item.isEpisode && !widget.playEpisodesDirectly) {
-                  unawaited(showYtmEpisode(context, item));
-                  return;
-                }
-                if (item.isPlayable) {
-                  final rect = _measureRect();
-                  unawaited(
-                    ref
-                        .read(playerControllerProvider.notifier)
-                        // 選んだ 1 曲だけをキューにする（続きは自動再生）。
-                        // ミックス項目はミックスの曲群をキューにする（#81）。
-                        // サイコロは明示的なシャッフルとして全体をキューにする
-                        .playTrack(
-                          item,
-                          queue: ytmShouldQueueMix(item, inSongMixShelf: false)
-                              ? null
-                              : [item],
-                        ),
-                  );
-                  ref
-                      .read(playerOverlayControllerProvider)
-                      .expand(
-                        fromArtworkRect: rect,
-                        fromRadius: 10.0,
-                        showLyrics: false,
-                      );
-                }
-              },
-              onLongPress: () => unawaited(
-                _showQuickAccessMenu(context, item, widget.isPinned),
-              ),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final side = math.min(
-                    constraints.maxWidth,
-                    constraints.maxHeight,
-                  );
-                  final art = YtmArtwork(
-                    artworkUrl: item.artworkUrl,
-                    size: side,
-                    borderRadius: BorderRadius.circular(10),
-                    fallbackIcon: item.isCollection
-                        ? Icons.album_rounded
-                        : Icons.music_note_rounded,
-                  );
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      art,
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.38, 1.0],
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.84),
-                              ],
-                            ),
-                          ),
-                        ),
+    return TvFocusSurface(
+      borderRadius: BorderRadius.circular(10),
+      child: TactileScaleTap(
+        pressedScale: 0.95,
+        child: KeyedSubtree(
+          key: _artworkKey,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Material(
+              color: context.kotoneTheme.artworkPlaceholderBg,
+              child: InkWell(
+                onTap: () {
+                  if (item.isCollection && item.browseId != null) {
+                    unawaited(
+                      showYtmBrowseSheet(
+                        context,
+                        title: item.title,
+                        browseId: item.browseId!,
+                        artworkUrl: item.artworkUrl,
+                        subtitle: item.artist,
+                        isPodcastShow: item.isPodcastShow,
                       ),
-                      if (widget.isPinned)
-                        Positioned(
-                          key: Key('quick_access_pin_badge_$pinBadgeId'),
-                          top: 6,
-                          right: 6,
+                    );
+                    return;
+                  }
+                  if (item.isEpisode && !widget.playEpisodesDirectly) {
+                    unawaited(showYtmEpisode(context, item));
+                    return;
+                  }
+                  if (item.isPlayable) {
+                    final rect = _measureRect();
+                    unawaited(
+                      ref
+                          .read(playerControllerProvider.notifier)
+                          // 選んだ 1 曲だけをキューにする（続きは自動再生）。
+                          // ミックス項目はミックスの曲群をキューにする（#81）。
+                          // サイコロは明示的なシャッフルとして全体をキューにする
+                          .playTrack(
+                            item,
+                            queue:
+                                ytmShouldQueueMix(item, inSongMixShelf: false)
+                                ? null
+                                : [item],
+                          ),
+                    );
+                    ref
+                        .read(playerOverlayControllerProvider)
+                        .expand(
+                          fromArtworkRect: rect,
+                          fromRadius: 10.0,
+                          showLyrics: false,
+                        );
+                  }
+                },
+                onLongPress: () => unawaited(
+                  _showQuickAccessMenu(context, item, widget.isPinned),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final side = math.min(
+                      constraints.maxWidth,
+                      constraints.maxHeight,
+                    );
+                    final art = YtmArtwork(
+                      artworkUrl: item.artworkUrl,
+                      size: side,
+                      borderRadius: BorderRadius.circular(10),
+                      fallbackIcon: item.isCollection
+                          ? Icons.album_rounded
+                          : Icons.music_note_rounded,
+                    );
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        art,
+                        Positioned.fill(
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.62),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.28),
-                                width: 0.8,
-                              ),
-                            ),
-                            child: const Padding(
-                              padding: EdgeInsets.all(4),
-                              child: Icon(
-                                Icons.push_pin_rounded,
-                                size: 12,
-                                color: Color(0xFFFF8099),
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.38, 1.0],
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black.withValues(alpha: 0.84),
+                                ],
                               ),
                             ),
                           ),
                         ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: AnimatedOpacity(
-                            opacity: isCurrent ? 1.0 : 0.0,
-                            duration: AppMotion.fast,
-                            curve: AppMotion.standard,
+                        if (widget.isPinned)
+                          Positioned(
+                            key: Key('quick_access_pin_badge_$pinBadgeId'),
+                            top: 6,
+                            right: 6,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.42),
+                                color: Colors.black.withValues(alpha: 0.62),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.28),
+                                  width: 0.8,
+                                ),
                               ),
-                              child: const Center(
+                              child: const Padding(
+                                padding: EdgeInsets.all(4),
                                 child: Icon(
-                                  Icons.graphic_eq_rounded,
-                                  color: Color(0xFFFF2D55),
-                                  size: 28,
+                                  Icons.push_pin_rounded,
+                                  size: 12,
+                                  color: Color(0xFFFF8099),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: isCurrent ? 1.0 : 0.0,
+                              duration: AppMotion.fast,
+                              curve: AppMotion.standard,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.42),
+                                ),
+                                child: const Center(
+                                  child: Icon(
+                                    Icons.graphic_eq_rounded,
+                                    color: Color(0xFFFF2D55),
+                                    size: 28,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        left: 7,
-                        right: 7,
-                        bottom: 6,
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                item.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isCurrent
-                                      ? const Color(0xFFFF8099)
-                                      : Colors.white,
+                        Positioned(
+                          left: 7,
+                          right: 7,
+                          bottom: 6,
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isCurrent
+                                        ? const Color(0xFFFF8099)
+                                        : Colors.white,
+                                  ),
                                 ),
                               ),
-                            ),
-                            // アルバム・プレイリストは次の画面へ遷移することを示す。
-                            if (item.opensCollectionPage)
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                key: const Key('quick_access_chevron'),
-                                size: 15,
-                                color: Colors.white.withValues(alpha: 0.86),
-                              ),
-                          ],
+                              // アルバム・プレイリストは次の画面へ遷移することを示す。
+                              if (item.opensCollectionPage)
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  key: const Key('quick_access_chevron'),
+                                  size: 15,
+                                  color: Colors.white.withValues(alpha: 0.86),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),

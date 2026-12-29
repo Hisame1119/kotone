@@ -11,6 +11,7 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -575,7 +576,13 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                 child: _buildHeader(context, title, artworkUrl),
               ),
               if (_page != null)
-                SliverToBoxAdapter(child: _buildControls(context)),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverToBoxAdapter(child: _buildControls(context)),
+                ),
               if (_isLoading)
                 const SliverToBoxAdapter(
                   child: Padding(
@@ -584,28 +591,40 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                   ),
                 )
               else if (_hasError)
-                SliverToBoxAdapter(
-                  child: AppErrorState(
-                    message: l10n.podcastLoadFailed,
-                    retryButtonKey: const Key('podcast_retry_btn'),
-                    retryTooltip: l10n.commonRetry,
-                    onRetry: () => unawaited(
-                      _page == null
-                          ? _loadShow()
-                          : _applyList(sort: _sort, filter: _filter),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverToBoxAdapter(
+                    child: AppErrorState(
+                      message: l10n.podcastLoadFailed,
+                      retryButtonKey: const Key('podcast_retry_btn'),
+                      retryTooltip: l10n.commonRetry,
+                      onRetry: () => unawaited(
+                        _page == null
+                            ? _loadShow()
+                            : _applyList(sort: _sort, filter: _filter),
+                      ),
                     ),
                   ),
                 )
               else ...[
-                SliverList.separated(
-                  itemCount: episodes.length,
-                  separatorBuilder: (context, _) => Divider(
-                    height: 1,
-                    color: context.kotoneTheme.hairline(0.12),
-                  ),
-                  itemBuilder: (context, i) => YtmEpisodeRow(
-                    key: ValueKey(episodes[i].track.videoId),
-                    episode: episodes[i],
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverList.separated(
+                    itemCount: episodes.length,
+                    separatorBuilder: (context, _) => Divider(
+                      height: 1,
+                      color: context.kotoneTheme.hairline(0.12),
+                    ),
+                    itemBuilder: (context, i) => YtmEpisodeRow(
+                      key: ValueKey(episodes[i].track.videoId),
+                      episode: episodes[i],
+                    ),
                   ),
                 ),
                 if (loadingMore)
@@ -616,20 +635,32 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                     ),
                   )
                 else if (_loadMoreFailed)
-                  SliverToBoxAdapter(
-                    child: AppErrorState(
-                      message: l10n.menuLoadTracksFailed,
-                      retryButtonKey: const Key('podcast_more_retry_btn'),
-                      retryTooltip: l10n.commonRetry,
-                      onRetry: () => unawaited(
-                        _filter == _Filter.downloaded
-                            ? _loadAll(_generation)
-                            : _loadMore(),
+                  SliverSafeArea(
+                    top: false,
+                    bottom: false,
+                    left: ref.watch(isTvModeProvider),
+                    right: ref.watch(isTvModeProvider),
+                    sliver: SliverToBoxAdapter(
+                      child: AppErrorState(
+                        message: l10n.menuLoadTracksFailed,
+                        retryButtonKey: const Key('podcast_more_retry_btn'),
+                        retryTooltip: l10n.commonRetry,
+                        onRetry: () => unawaited(
+                          _filter == _Filter.downloaded
+                              ? _loadAll(_generation)
+                              : _loadMore(),
+                        ),
                       ),
                     ),
                   )
                 else if (episodes.isEmpty)
-                  SliverToBoxAdapter(child: _buildEmpty(context)),
+                  SliverSafeArea(
+                    top: false,
+                    bottom: false,
+                    left: ref.watch(isTvModeProvider),
+                    right: ref.watch(isTvModeProvider),
+                    sliver: SliverToBoxAdapter(child: _buildEmpty(context)),
+                  ),
               ],
               SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
             ],

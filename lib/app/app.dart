@@ -9,7 +9,7 @@ import '../features/settings/presentation/providers/app_locale_provider.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 import '../features/settings/presentation/providers/keep_screen_on_provider.dart';
 import '../features/tv/auth/tv_login_link.dart';
-import '../features/tv/presentation/screens/tv_app_shell.dart';
+import '../features/tv/presentation/widgets/tv_focus_theme.dart';
 import '../features/update/presentation/widgets/update_check_host.dart';
 import '../l10n/app_l10n.dart';
 import '../l10n/app_locale_resolution.dart';
@@ -35,41 +35,18 @@ class YtmLyricsApp extends ConsumerWidget {
     final themeModeOption = ref.watch(appThemeModeProvider);
     final accentOption = ref.watch(appAccentColorProvider);
     final localeOption = ref.watch(appLocaleProvider);
-
-    if (isTvMode) {
-      final navKey = ref.watch(rootNavigatorKeyProvider);
-      return MaterialApp(
-        title: 'Kotone',
-        navigatorKey: navKey,
-        debugShowCheckedModeBanner: false,
-        locale: localeOption.locale,
-        supportedLocales: AppLocalizations.supportedLocales,
-        localeListResolutionCallback: resolveAppLocale,
-        localizationsDelegates: kAppLocalizationsDelegates,
-        themeMode: ThemeMode.dark,
-        theme: buildYtmDarkTheme(accent: accentOption),
-        darkTheme: buildYtmDarkTheme(accent: accentOption),
-        home: const TvAppShell(),
-        builder: (context, child) {
-          final surface = context.kotoneTheme;
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: surface.systemUiOverlayStyle,
-            child: OrientationPolicyHost(
-              child: KeepScreenOnHost(
-                child: UpdateCheckHost(
-                  child: Stack(children: [?child, const FrameTimingOverlay()]),
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    }
-
     final router = ref.watch(appRouterProvider);
     final splashThumbnailTracker = ref.watch(
       startupSplashThumbnailTrackerProvider,
     );
+
+    final darkBase = buildYtmDarkTheme(accent: accentOption);
+    final darkTheme = isTvMode
+        ? applyTvFocusTheme(darkBase, KotoneSurfaceTheme.dark(accentOption))
+        : darkBase;
+    final lightTheme = isTvMode
+        ? darkTheme
+        : buildYtmLightTheme(accent: accentOption);
     return MaterialApp.router(
       title: 'Kotone',
       debugShowCheckedModeBanner: false,
@@ -79,30 +56,32 @@ class YtmLyricsApp extends ConsumerWidget {
       // 全て未対応なら英語）。明示選択は完全一致で素通しになる。
       localeListResolutionCallback: resolveAppLocale,
       localizationsDelegates: kAppLocalizationsDelegates,
-      themeMode: themeModeOption.themeMode,
-      theme: buildYtmLightTheme(accent: accentOption),
-      darkTheme: buildYtmDarkTheme(accent: accentOption),
+      themeMode: isTvMode ? ThemeMode.dark : themeModeOption.themeMode,
+      theme: lightTheme,
+      darkTheme: darkTheme,
       routerConfig: router,
       builder: (context, child) {
         final surface = context.kotoneTheme;
-        return AnnotatedRegion<SystemUiOverlayStyle>(
-          value: surface.systemUiOverlayStyle,
-          child: OrientationPolicyHost(
-            child: KeepScreenOnHost(
-              child: DiscordPresenceHost(
-                child: UpdateCheckHost(
-                  child: TvLoginLinkHost(
-                    child: IosDiscordPairLinkHost(
-                      child: Stack(
-                        children: [
-                          if (child != null)
-                            StartupSplashThumbnailScope(
-                              tracker: splashThumbnailTracker,
-                              child: child,
-                            ),
-                          const StartupSplashOverlay(),
-                          const FrameTimingOverlay(),
-                        ],
+        return TvInputHost(
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            value: surface.systemUiOverlayStyle,
+            child: OrientationPolicyHost(
+              child: KeepScreenOnHost(
+                child: DiscordPresenceHost(
+                  child: UpdateCheckHost(
+                    child: TvLoginLinkHost(
+                      child: IosDiscordPairLinkHost(
+                        child: Stack(
+                          children: [
+                            if (child != null)
+                              StartupSplashThumbnailScope(
+                                tracker: splashThumbnailTracker,
+                                child: child,
+                              ),
+                            const StartupSplashOverlay(),
+                            const FrameTimingOverlay(),
+                          ],
+                        ),
                       ),
                     ),
                   ),

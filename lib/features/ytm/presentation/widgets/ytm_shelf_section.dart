@@ -8,6 +8,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../domain/ytm_models.dart';
 import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
@@ -153,7 +154,7 @@ class YtmShelfSection extends ConsumerWidget {
           )
         else
           SizedBox(
-            height: 190,
+            height: 142.0 + MediaQuery.textScalerOf(context).scale(48.0),
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
@@ -245,129 +246,132 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
           : Icons.music_note_rounded,
     );
 
-    return TactileScaleTap(
-      pressedScale: 0.96,
-      child: SizedBox(
-        width: 142,
-        child: InkWell(
-          onLongPress: () => unawaited(showYtmItemMenu(context, ref, item)),
-          onTap: () {
-            if (item.isCollection && item.browseId != null) {
-              unawaited(
-                showYtmBrowseSheet(
-                  context,
-                  title: item.title,
-                  browseId: item.browseId!,
-                  artworkUrl: item.artworkUrl,
-                  subtitle: sub,
-                  itemType: item.itemType,
-                  isPodcastShow: item.isPodcastShow,
-                ),
-              );
-              return;
-            }
-            if (item.isEpisode && !widget.playEpisodesDirectly) {
-              unawaited(showYtmEpisode(context, item));
-              return;
-            }
-            if (item.isPlayable) {
-              final rect = _measureArtworkRect();
-              unawaited(
-                ref
-                    .read(playerControllerProvider.notifier)
-                    .playTrack(item, queue: widget.queueContext),
-              );
-              if (widget.openPlayerOnPlay) {
-                ref
-                    .read(playerOverlayControllerProvider)
-                    .expand(
-                      fromArtworkRect: rect,
-                      fromRadius: 12.0,
-                      showLyrics: false,
-                    );
+    return TvFocusSurface(
+      borderRadius: BorderRadius.circular(12),
+      child: TactileScaleTap(
+        pressedScale: 0.96,
+        child: SizedBox(
+          width: 142,
+          child: InkWell(
+            onLongPress: () => unawaited(showYtmItemMenu(context, ref, item)),
+            onTap: () {
+              if (item.isCollection && item.browseId != null) {
+                unawaited(
+                  showYtmBrowseSheet(
+                    context,
+                    title: item.title,
+                    browseId: item.browseId!,
+                    artworkUrl: item.artworkUrl,
+                    subtitle: sub,
+                    itemType: item.itemType,
+                    isPodcastShow: item.isPodcastShow,
+                  ),
+                );
+                return;
               }
-              widget.onTrackPlayed?.call();
-            }
-          },
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Stack(
-                  children: [
-                    KeyedSubtree(key: _artworkKey, child: artwork),
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          opacity: isCurrent ? 1.0 : 0.0,
-                          duration: AppMotion.fast,
-                          curve: AppMotion.standard,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.52),
-                              borderRadius: radius,
-                            ),
-                            child: Center(
-                              child: Icon(
-                                Icons.graphic_eq_rounded,
-                                color: surface.accent,
-                                size: 32,
+              if (item.isEpisode && !widget.playEpisodesDirectly) {
+                unawaited(showYtmEpisode(context, item));
+                return;
+              }
+              if (item.isPlayable) {
+                final rect = _measureArtworkRect();
+                unawaited(
+                  ref
+                      .read(playerControllerProvider.notifier)
+                      .playTrack(item, queue: widget.queueContext),
+                );
+                if (widget.openPlayerOnPlay) {
+                  ref
+                      .read(playerOverlayControllerProvider)
+                      .expand(
+                        fromArtworkRect: rect,
+                        fromRadius: 12.0,
+                        showLyrics: false,
+                      );
+                }
+                widget.onTrackPlayed?.call();
+              }
+            },
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(
+                    children: [
+                      KeyedSubtree(key: _artworkKey, child: artwork),
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            opacity: isCurrent ? 1.0 : 0.0,
+                            duration: AppMotion.fast,
+                            curve: AppMotion.standard,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.52),
+                                borderRadius: radius,
+                              ),
+                              child: Center(
+                                child: Icon(
+                                  Icons.graphic_eq_rounded,
+                                  color: surface.accent,
+                                  size: 32,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                AnimatedDefaultTextStyle(
-                  duration: AppMotion.fast,
-                  curve: AppMotion.standard,
-                  style:
-                      (Theme.of(context).textTheme.bodyMedium ??
-                              const TextStyle())
-                          .copyWith(
-                            fontWeight: isCurrent
-                                ? FontWeight.w700
-                                : FontWeight.w600,
-                            color: isCurrent
-                                ? surface.accent
-                                : surface.foreground,
-                          ),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          item.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      // アルバム・プレイリストは次の画面へ遷移することを示す。
-                      if (item.opensCollectionPage)
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          key: const Key('ytm_shelf_card_chevron'),
-                          size: 18,
-                          color: surface.fg(0.54),
-                        ),
                     ],
                   ),
-                ),
-                if (sub.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    sub,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: surface.fg(0.62)),
+                  const SizedBox(height: 8),
+                  AnimatedDefaultTextStyle(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    style:
+                        (Theme.of(context).textTheme.bodyMedium ??
+                                const TextStyle())
+                            .copyWith(
+                              fontWeight: isCurrent
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              color: isCurrent
+                                  ? surface.accent
+                                  : surface.foreground,
+                            ),
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        // アルバム・プレイリストは次の画面へ遷移することを示す。
+                        if (item.opensCollectionPage)
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            key: const Key('ytm_shelf_card_chevron'),
+                            size: 18,
+                            color: surface.fg(0.54),
+                          ),
+                      ],
+                    ),
                   ),
+                  if (sub.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: surface.fg(0.62)),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

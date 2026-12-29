@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/app_layout.dart';
+import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/tap_target.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/core/platform/tv_platform.dart';
@@ -17,15 +19,22 @@ import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_locale_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/account_sheet.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/screens/station_screen.dart';
 import 'package:ytm_lyrics_ios/features/tv/auth/tv_login_discovery.dart';
 import 'package:ytm_lyrics_ios/features/tv/auth/tv_login_providers.dart';
-import 'package:ytm_lyrics_ios/features/tv/presentation/screens/tv_app_shell.dart';
 import 'package:ytm_lyrics_ios/features/tv/presentation/screens/tv_login_sender_sheet.dart';
+import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_focus_theme.dart';
 import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_focusable.dart';
+import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_nav_rail.dart';
 import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_qr_code.dart';
 import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_unison_attribution_bar.dart';
 import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_update_dialog.dart';
@@ -35,6 +44,9 @@ import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 const _tvStation1 = YtmTrack(
@@ -47,6 +59,12 @@ const _tvStation2 = YtmTrack(
   videoId: 'tv_st_2',
   title: 'City Pop Radio',
   artist: 'Tokyo Wave',
+  liveKind: YtmLiveKind.station,
+);
+const _tvStation3 = YtmTrack(
+  videoId: 'tv_st_3',
+  title: 'Ambient Chill FM',
+  artist: 'Night Sky',
   liveKind: YtmLiveKind.station,
 );
 const _tvSong = YtmTrack(
@@ -95,11 +113,17 @@ class _FakeTvApi implements YtmApiClient, YtmLiveStreamApi {
   ];
 
   @override
+  Future<List<YtmShelf>> fetchExplore({CancelToken? cancelToken}) async =>
+      const [
+        YtmShelf(title: 'Explore', items: [_tvSong]),
+      ];
+
+  @override
   Future<List<YtmTrack>> search(
     String query, {
     YtmSearchFilter filter = YtmSearchFilter.songs,
     CancelToken? cancelToken,
-  }) async => const [];
+  }) async => const [_tvSong];
 
   @override
   Future<YtmWatchNextResult> fetchWatchNext(
@@ -209,320 +233,440 @@ class _StaticAuthController extends AuthController {
   YtmAuthState build() => _initial;
 }
 
+class _StaticLocaleNotifier extends AppLocaleNotifier {
+  _StaticLocaleNotifier(this._option);
+
+  final AppLocaleOption _option;
+
+  @override
+  AppLocaleOption build() => _option;
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    AppLayout.debugOverrideDisplayShortSide = 540.0;
+    AppLayout.debugOverrideCanLockOrientation = true;
   });
 
-  Future<void> pumpTvShell(
+  tearDown(() {
+    AppLayout.debugOverrideDisplayShortSide = null;
+    AppLayout.debugOverrideCanLockOrientation = null;
+  });
+
+  Future<ProviderContainer> pumpUnifiedTvApp(
     WidgetTester tester, {
-    Size size = const Size(1280, 720),
-    Locale locale = const Locale('en'),
+    Size size = const Size(960, 540),
+    AppLocaleOption localeOption = AppLocaleOption.en,
     double textScale = 1.0,
-    ProviderContainer? container,
+    YtmAuthState authState = const YtmAuthState(),
+    MockAudioBackend? audioBackend,
+    bool isTvMode = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+
+    final container = ProviderContainer(
+      overrides: [
+        isTvModeProvider.overrideWithValue(isTvMode),
+        onlineCheckerProvider.overrideWithValue(() async => true),
+        ytmInnerTubeClientProvider.overrideWithValue(_FakeTvApi()),
+        audioBackendProvider.overrideWithValue(
+          audioBackend ?? MockAudioBackend(),
+        ),
+        offlineMediaStoreProvider.overrideWithValue(
+          InMemoryOfflineMediaStore(),
+        ),
+        lyricsRepositoryProvider.overrideWithValue(
+          LyricsRepository(providers: [_UnisonLyricsProvider()]),
+        ),
+        stationCatalogProvider.overrideWith(
+          (ref) => const [_tvStation1, _tvStation2, _tvStation3],
+        ),
+        authControllerProvider.overrideWith(
+          () => _StaticAuthController(authState),
+        ),
+        appLocaleProvider.overrideWith(
+          () => _StaticLocaleNotifier(localeOption),
+        ),
+        packageInfoProvider.overrideWith(
+          (ref) async => PackageInfo(
+            appName: 'Kotone',
+            packageName: 'io.github.hisame1119.ytm_lyrics',
+            version: '0.2.2',
+            buildNumber: '400',
+          ),
+        ),
+      ],
+    );
+    // Register container disposal BEFORE view reset (addTearDown runs LIFO) so
+    // didChangeMetrics fires while the container is still alive.
+    addTearDown(container.dispose);
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
     });
 
-    final app = MaterialApp(
-      theme: buildYtmDarkTheme(),
-      locale: locale,
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: kAppLocalizationsDelegates,
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
-        child: child!,
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const YtmLyricsApp(),
       ),
-      home: const TvAppShell(),
     );
-
-    if (container != null) {
-      await tester.pumpWidget(
-        UncontrolledProviderScope(container: container, child: app),
-      );
-    } else {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            isTvModeProvider.overrideWithValue(true),
-            onlineCheckerProvider.overrideWithValue(() async => true),
-            ytmInnerTubeClientProvider.overrideWithValue(_FakeTvApi()),
-            audioBackendProvider.overrideWithValue(MockAudioBackend()),
-            offlineMediaStoreProvider.overrideWithValue(
-              InMemoryOfflineMediaStore(),
-            ),
-            lyricsRepositoryProvider.overrideWithValue(
-              LyricsRepository(providers: [_UnisonLyricsProvider()]),
-            ),
-            stationCatalogProvider.overrideWith(
-              (ref) => const [_tvStation1, _tvStation2],
-            ),
-            packageInfoProvider.overrideWith(
-              (ref) async => PackageInfo(
-                appName: 'Kotone',
-                packageName: 'io.github.hisame1119.ytm_lyrics',
-                version: '0.2.2',
-                buildNumber: '323',
-              ),
-            ),
-          ],
-          child: app,
-        ),
-      );
-    }
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 120));
+    return container;
   }
 
-  group('TvAppShell 10-foot layout, focus, stations, lyrics, and Back hierarchy', () {
+  group('Unified Google TV Android UI shell (A1-A6)', () {
     testWidgets(
-      'D-pad-only navigation moves from side rail into content, plays station, visits Settings, and returns via Back without taps',
+      'launches unified MaterialApp.router on /station in wide layout at 960x540 with collapsible rail and NavigationMode.directional',
       (tester) async {
-        await pumpTvShell(tester, size: const Size(1920, 1080));
-
-        // Initial focus starts on the Stations rail item.
-        expect(find.byKey(const Key('tv_stations_view')), findsOneWidget);
-        final stationsRailFocus = FocusManager.instance.primaryFocus;
-        expect(stationsRailFocus?.debugLabel, 'tv_rail_stations');
-
-        // D-pad Right MUST cross out of the side rail into main content.
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        final container = await pumpUnifiedTvApp(
+          tester,
+          size: const Size(960, 540),
+          localeOption: AppLocaleOption.ja,
+        );
+        // Even if saved landscapeLayout is false, TV stays wide (A2).
+        container
+            .read(lyricsSettingsProvider.notifier)
+            .setLandscapeLayout(false);
         await tester.pump(const Duration(milliseconds: 80));
-        final contentFocus = FocusManager.instance.primaryFocus;
-        expect(contentFocus, isNotNull);
-        expect(contentFocus?.debugLabel, isNot('tv_rail_stations'));
 
-        // Move focus down into station grid if Refresh button received focus first.
-        if (find
-            .descendant(
-              of: find.byKey(const Key('tv_stations_refresh_btn')),
-              matching: find.byWidgetPredicate(
-                (w) =>
-                    w is Focus &&
-                    w.focusNode == FocusManager.instance.primaryFocus,
-              ),
-            )
-            .evaluate()
-            .isNotEmpty) {
-          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-          await tester.pump(const Duration(milliseconds: 80));
-        }
-        // Select/Enter starts playback and switches to Station Now Playing.
-        await tester.sendKeyEvent(LogicalKeyboardKey.select);
-        await tester.pump(const Duration(milliseconds: 150));
-        expect(find.byKey(const Key('tv_station_now_playing')), findsOneWidget);
-
-        // Escape leaves Now Playing back to Stations rail.
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_stations_view')), findsOneWidget);
+        expect(find.byKey(const Key('tv_unified_app_shell')), findsOneWidget);
+        expect(find.byType(StationScreen), findsOneWidget);
+        expect(find.byKey(const Key('tv_nav_rail')), findsOneWidget);
         expect(
           FocusManager.instance.primaryFocus?.debugLabel,
-          'tv_rail_stations',
+          'tv_rail_station',
         );
 
-        // D-pad Down x3 reaches Settings rail item; Select switches to Settings.
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump(const Duration(milliseconds: 60));
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump(const Duration(milliseconds: 60));
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump(const Duration(milliseconds: 60));
+        // Rail starts expanded (24 overscan + 216 = 240dp) with >= 44pt targets.
+        final expandedBox = tester.getRect(
+          find.byKey(const Key('tv_nav_rail')),
+        );
         expect(
-          FocusManager.instance.primaryFocus?.debugLabel,
-          'tv_rail_settings',
+          expandedBox.width,
+          closeTo(kTvOverscanHorizontal + kTvExpandedRailWidth, 1.0),
         );
-        await tester.sendKeyEvent(LogicalKeyboardKey.select);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_settings_view')), findsOneWidget);
-
-        // D-pad Right enters Settings content; Escape returns focus to rail.
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(
-          FocusManager.instance.primaryFocus?.debugLabel,
-          isNot('tv_rail_settings'),
-        );
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump(const Duration(milliseconds: 80));
-        expect(
-          FocusManager.instance.primaryFocus?.debugLabel,
-          'tv_rail_settings',
-        );
-      },
-    );
-
-    testWidgets(
-      'launches on Stations with >=44pt controls, plays station, and handles Back hierarchy',
-      (tester) async {
-        await pumpTvShell(tester, size: const Size(1920, 1080));
-
-        expect(find.byKey(const Key('tv_stations_view')), findsOneWidget);
-        expect(find.byKey(const Key('tv_station_card_0')), findsOneWidget);
-
-        // Verify all TvFocusable widgets meet kMinTapTarget (44x44pt).
         for (final element in find.byType(TvFocusable).evaluate()) {
           final box = element.renderObject! as RenderBox;
           expect(box.size.width, greaterThanOrEqualTo(kMinTapTarget));
           expect(box.size.height, greaterThanOrEqualTo(kMinTapTarget));
         }
 
-        // Select station 0 -> opens Station Now Playing with explicit buttons.
-        await tester.tap(find.byKey(const Key('tv_station_card_0')));
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_station_now_playing')), findsOneWidget);
-        expect(find.byKey(const Key('tv_station_prev_btn')), findsOneWidget);
-        expect(
-          find.byKey(const Key('tv_station_play_pause_btn')),
-          findsOneWidget,
+        // TvInputHost sets NavigationMode.directional and overscan padding.
+        final mq = MediaQuery.of(
+          tester.element(find.byKey(const Key('tv_nav_rail'))),
         );
-        expect(find.byKey(const Key('tv_station_next_btn')), findsOneWidget);
+        expect(mq.navigationMode, NavigationMode.directional);
+        expect(mq.padding.left, greaterThanOrEqualTo(kTvOverscanHorizontal));
+        expect(mq.padding.top, greaterThanOrEqualTo(kTvOverscanVertical));
 
-        // Back from Now Playing returns to Stations tab.
+        // D-pad Right moves into StationScreen content and collapses rail to 64 + 24 = 88dp.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(container.read(tvNavRailExpandedProvider), isFalse);
+        final collapsedBox = tester.getRect(
+          find.byKey(const Key('tv_nav_rail')),
+        );
+        expect(
+          collapsedBox.width,
+          closeTo(kTvOverscanHorizontal + kTvCollapsedRailWidth, 1.0),
+        );
+
+        // Escape from content re-expands and focuses the side rail.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_stations_view')), findsOneWidget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(container.read(tvNavRailExpandedProvider), isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv_rail_station',
+        );
 
-        // Back on side rail opens exit confirmation dialog.
+        // Escape on side rail opens showAppConfirmDialog exit dialog.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_exit_confirm_dialog')), findsOneWidget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byKey(const Key('tv_exit_confirm_btn')), findsOneWidget);
 
-        // Cancel closes dialog cleanly.
-        await tester.tap(find.byKey(const Key('tv_exit_cancel_btn')));
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(find.byKey(const Key('tv_exit_confirm_dialog')), findsNothing);
+        // Escape again dismisses the root exit dialog.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byKey(const Key('tv_exit_confirm_btn')), findsNothing);
       },
     );
 
     testWidgets(
-      'song playback shows 2-pane synced lyrics, always-visible Unison bar, and fullscreen toggle',
+      'StationScreen fixed prev/next controls retain focus on continuous skip and Back closes wide comment sheet before expanding rail',
       (tester) async {
-        final container = ProviderContainer(
-          overrides: [
-            isTvModeProvider.overrideWithValue(true),
-            onlineCheckerProvider.overrideWithValue(() async => true),
-            ytmInnerTubeClientProvider.overrideWithValue(_FakeTvApi()),
-            audioBackendProvider.overrideWithValue(MockAudioBackend()),
-            offlineMediaStoreProvider.overrideWithValue(
-              InMemoryOfflineMediaStore(),
-            ),
-            lyricsRepositoryProvider.overrideWithValue(
-              LyricsRepository(providers: [_UnisonLyricsProvider()]),
-            ),
-            stationCatalogProvider.overrideWith(
-              (ref) => const [_tvStation1, _tvStation2],
-            ),
-            packageInfoProvider.overrideWith(
-              (ref) async => PackageInfo(
-                appName: 'Kotone',
-                packageName: 'io.github.hisame1119.ytm_lyrics',
-                version: '0.2.2',
-                buildNumber: '323',
-              ),
-            ),
-          ],
-        );
-        addTearDown(container.dispose);
-
-        await pumpTvShell(
+        final container = await pumpUnifiedTvApp(
           tester,
-          size: const Size(1280, 720),
-          container: container,
+          size: const Size(960, 540),
         );
 
-        await container
-            .read(playerControllerProvider.notifier)
-            .playTrack(_tvSong, queue: const [_tvSong]);
-        await tester.pump(const Duration(milliseconds: 120));
+        // Collapse rail into StationScreen.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('station_refresh_btn')), findsOneWidget);
+        expect(find.byKey(const Key('station_prev_btn')), findsOneWidget);
+        expect(find.byKey(const Key('station_next_btn')), findsOneWidget);
 
-        // Switch to Now Playing tab via side rail.
-        await tester.tap(find.byKey(const Key('tv_rail_nowPlaying')));
-        await tester.pump(const Duration(milliseconds: 150));
-
-        expect(find.byKey(const Key('tv_song_two_pane')), findsOneWidget);
+        // Focus station_next_btn and press Select twice -> station index advances 0 -> 1 -> 2
+        // without losing focus even though PageView changes pages.
+        final nextBtn = tester.widget<IconButton>(
+          find.byKey(const Key('station_next_btn')),
+        );
+        nextBtn.focusNode!.requestFocus();
+        await tester.pump();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(container.read(stationControllerProvider).index, 1);
         expect(
-          find.byKey(const Key('tv_unison_attribution_bar')),
-          findsOneWidget,
-        );
-        expect(find.textContaining('Unison'), findsWidgets);
-
-        // Enter fullscreen lyrics -> Unison bar remains visible.
-        await tester.ensureVisible(
-          find.byKey(const Key('tv_lyrics_fullscreen_btn')),
-        );
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.tap(find.byKey(const Key('tv_lyrics_fullscreen_btn')));
-        await tester.pump(const Duration(milliseconds: 120));
-        expect(
-          find.byKey(const Key('tv_lyrics_fullscreen_view')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('tv_unison_attribution_bar')),
-          findsOneWidget,
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'station_next_btn',
         );
 
-        // Back exits fullscreen back to 2-pane without leaving Now Playing.
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(container.read(stationControllerProvider).index, 2);
+        // At last station next is disabled, so focus transfers to prev instead of dropping.
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'station_prev_btn',
+        );
+
+        // Open wide comments modal bottom sheet (shell navigator modal).
+        await tester.tap(find.byKey(const Key('station_chat_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          container.read(shellNavigatorKeyProvider).currentState?.canPop(),
+          isTrue,
+        );
+
+        // Escape closes the shell modal first WITHOUT expanding the rail.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pump(const Duration(milliseconds: 120));
-        expect(find.byKey(const Key('tv_song_two_pane')), findsOneWidget);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          container.read(shellNavigatorKeyProvider).currentState?.canPop(),
+          isFalse,
+        );
+        expect(container.read(tvNavRailExpandedProvider), isFalse);
       },
     );
 
-    testWidgets('holds layout in RTL (ar) and textScale 1.3 without overflow', (
-      tester,
-    ) async {
-      await pumpTvShell(
-        tester,
-        size: const Size(1280, 720),
-        locale: const Locale('ar'),
-        textScale: 1.3,
-      );
-      expect(tester.takeException(), isNull);
+    testWidgets(
+      'switches tabs via D-pad, matches mini player rect & scrim visibility, expands full player with ExcludeFocus, scrubs +/-10s, opens lyrics drawer with Unison bar, and restores focus on Back',
+      (tester) async {
+        final backend = MockAudioBackend();
+        final container = await pumpUnifiedTvApp(
+          tester,
+          size: const Size(960, 540),
+          audioBackend: backend,
+        );
 
-      // Unison attribution bar also holds in RTL + 1.3x with long submitter.
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildYtmDarkTheme(),
-          locale: const Locale('ar'),
-          supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: kAppLocalizationsDelegates,
-          home: const MediaQuery(
-            data: MediaQueryData(textScaler: TextScaler.linear(1.3)),
-            child: Scaffold(
-              body: SizedBox(
-                width: 420,
-                child: TvUnisonAttributionBar(
-                  source: LyricsProviderType.unison,
-                  videoId: 'abc123',
-                  attribution: LyricsAttribution(
-                    providerName: 'Unison',
-                    providerUrl: 'https://unison.betterlyrics.org/song/abc123',
-                    submitterDisplayName:
-                        'LongSubmitterName_WithMixedRTL_1234567890',
-                    unisonLyricsId: 1,
-                  ),
-                ),
-              ),
-            ),
+        // Start playing a song with Unison lyrics.
+        await container
+            .read(playerControllerProvider.notifier)
+            .playTrack(_tvSong, queue: const [_tvSong]);
+        await tester.pump(const Duration(milliseconds: 180));
+
+        // Down on rail -> Home, Select -> switches to Home and collapses rail.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(FocusManager.instance.primaryFocus?.debugLabel, 'tv_rail_home');
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(find.byKey(const Key('home_tv_refresh_btn')), findsOneWidget);
+        expect(container.read(tvNavRailExpandedProvider), isFalse);
+
+        // Mini player sits at safeBottom (14) + floatingNavBottomMargin (10) = 24 from bottom
+        // and matches computeMiniContainerRect horizontally.
+        final miniRect = tester.getRect(
+          find.byKey(const Key('mini_player_active')),
+        );
+        final expectedMini = PlayerArtworkLayout.computeMiniContainerRect(
+          viewportSize: const Size(960, 540),
+          safePadding: const EdgeInsets.symmetric(
+            horizontal: kTvOverscanHorizontal,
+            vertical: kTvOverscanVertical,
           ),
-        ),
-      );
-      await tester.pump();
-      expect(
-        find.byKey(const Key('tv_unison_attribution_bar')),
-        findsOneWidget,
-      );
-      expect(tester.takeException(), isNull);
-    });
+          isMainTabRoute: false,
+          navCollapsed: false,
+          startInset: kTvOverscanHorizontal + kTvCollapsedRailWidth,
+          endInset: kTvOverscanHorizontal,
+          textDirection: TextDirection.ltr,
+        );
+        expect(miniRect.left, closeTo(expectedMini.left, 1.5));
+        expect(miniRect.width, closeTo(expectedMini.width, 1.5));
+        expect(miniRect.bottom, closeTo(expectedMini.bottom, 1.5));
+
+        // Move focus into mini player directly via shared FocusNode (same target as Down boundary)
+        // and verify TvFocusSurface draws a foreground 3dp accent border.
+        container.read(tvMiniPlayerFocusNodeProvider).requestFocus();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        final miniSurfaceContainer = tester.widget<Container>(
+          find
+              .descendant(
+                of: find.byKey(const Key('overlay_mini_player')),
+                matching: find.byWidgetPredicate(
+                  (w) =>
+                      w is Container && w.foregroundDecoration is BoxDecoration,
+                ),
+              )
+              .first,
+        );
+        final fgDeco =
+            miniSurfaceContainer.foregroundDecoration! as BoxDecoration;
+        expect(fgDeco.border, isNotNull);
+
+        // Activate mini player with Select -> expands FullScreenPlayerScreen.
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+        expect(
+          container.read(playerOverlayControllerProvider).isExpanded,
+          isTrue,
+        );
+
+        // Background fills full 960x540 viewport (no overscan framing/letterbox).
+        final fullPlayerRect = tester.getRect(
+          find.byKey(const Key('overlay_full_player')),
+        );
+        expect(fullPlayerRect, const Rect.fromLTWH(0, 0, 960, 540));
+
+        // Scrub bar supports D-pad Left/Right +/-10s seek.
+        final scrubGestureFinder = find.descendant(
+          of: find.byKey(const Key('player_capsule_scrub_bar')),
+          matching: find.byType(GestureDetector),
+        );
+        expect(scrubGestureFinder, findsWidgets);
+        Focus.of(tester.element(scrubGestureFinder.first)).requestFocus();
+        await tester.pump();
+        await tester.pump();
+        final beforePos = container.read(playerPositionNotifierProvider).value;
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(
+          container.read(playerPositionNotifierProvider).value,
+          greaterThanOrEqualTo(beforePos + 9000),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump(const Duration(milliseconds: 80));
+
+        // Open lyrics drawer via Lyrics button -> TV 1.25x fontScale + always-visible Unison bar.
+        await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.byType(LyricsView), findsOneWidget);
+        expect(
+          find.byKey(const Key('tv_unison_attribution_bar')),
+          findsOneWidget,
+        );
+        final lyricsWidget = tester.widget<LyricsView>(find.byType(LyricsView));
+        expect(lyricsWidget.fontScale, closeTo(1.25, 0.01));
+
+        // Escape #1 closes lyrics drawer (player stays expanded).
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          container.read(playerOverlayControllerProvider).isExpanded,
+          isTrue,
+        );
+
+        // Escape #2 collapses full-screen player back to Home.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          container.read(playerOverlayControllerProvider).isExpanded,
+          isFalse,
+        );
+
+        // Escape #3 expands rail while playing -> bottom scrim opacity becomes 0.0.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(container.read(tvNavRailExpandedProvider), isTrue);
+        final scrimOpacity = tester.widget<AnimatedOpacity>(
+          find.descendant(
+            of: find.byKey(const Key('overlay_mini_scrim')),
+            matching: find.byType(AnimatedOpacity),
+          ),
+        );
+        expect(scrimOpacity.opacity, 0.0);
+      },
+    );
+
+    testWidgets(
+      'SearchScreen TextField exits cleanly on arrowDown and RTL (ar) + 1.3x holds without overflow',
+      (tester) async {
+        final container = await pumpUnifiedTvApp(
+          tester,
+          size: const Size(960, 540),
+          localeOption: AppLocaleOption.ar,
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Switch to Search tab via router.
+        container.read(appRouterProvider).go('/search');
+        await tester.pump(const Duration(milliseconds: 180));
+        expect(find.byType(SearchScreen), findsOneWidget);
+
+        // Focus search TextField and press arrowDown -> focus escapes out of TextField.
+        final textField = tester.widget<TextField>(
+          find.byType(TextField).first,
+        );
+        textField.focusNode!.requestFocus();
+        await tester.pump();
+        expect(textField.focusNode!.hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(textField.focusNode!.hasFocus, isFalse);
+
+        // Navigate to sub-route /history -> horizontal overscan SafeArea applied.
+        container.read(appRouterProvider).push(LibraryHistoryScreen.routePath);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        expect(find.byKey(const Key('library_history_list')), findsOneWidget);
+        final historyRect = tester.getRect(
+          find.byKey(const Key('library_history_list')),
+        );
+        expect(historyRect.left, greaterThanOrEqualTo(kTvOverscanHorizontal));
+        expect(
+          960.0 - historyRect.right,
+          greaterThanOrEqualTo(kTvOverscanHorizontal),
+        );
+
+        // Escape pops sub-route back to main shell.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        expect(find.byKey(const Key('library_history_list')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
-  group('Mobile TV login entry & sender sheet responsive layouts', () {
+  group('TV Settings integration & non-regression (A2, A7)', () {
     final signedInState = YtmAuthState(
       credentials: YtmAuthCredentials(
         rawCookie: 'SAPISID=test_val; SID=sid_val',
@@ -533,7 +677,112 @@ void main() {
     );
 
     testWidgets(
-      'AccountPage shows Sign in to TV only when signed in with local credentials',
+      'TV DisplaySettingsPage hides landscape toggle, TV AccountPage shows phone login only when signed out, and AboutSettingsPage shows TV update check',
+      (tester) async {
+        // Signed-out TV AccountPage shows only phone login button.
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              isTvModeProvider.overrideWithValue(true),
+              authControllerProvider.overrideWith(
+                () => _StaticAuthController(const YtmAuthState()),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: AccountPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('account_tv_phone_login_btn')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('account_sign_in_tv_tile')), findsNothing);
+
+        // Signed-in TV AccountPage hides phone login button (no duplicate entry).
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('tv_account_signed_in_scope'),
+            overrides: [
+              isTvModeProvider.overrideWithValue(true),
+              authControllerProvider.overrideWith(
+                () => _StaticAuthController(signedInState),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: AccountPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('account_tv_phone_login_btn')),
+          findsNothing,
+        );
+
+        // TV DisplaySettingsPage hides landscape layout switch.
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('tv_display_settings_scope'),
+            overrides: [isTvModeProvider.overrideWithValue(true)],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: DisplaySettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('settings_landscape_layout_switch')),
+          findsNothing,
+        );
+
+        // TV AboutSettingsPage shows TV update check tile.
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('tv_about_settings_scope'),
+            overrides: [
+              isTvModeProvider.overrideWithValue(true),
+              packageInfoProvider.overrideWith(
+                (ref) async => PackageInfo(
+                  appName: 'Kotone',
+                  packageName: 'io.github.hisame1119.ytm_lyrics',
+                  version: '0.2.2',
+                  buildNumber: '400',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: AboutSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('settings_tv_check_update_tile')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Mobile AccountPage shows Sign in to TV only when signed in and AboutSettingsPage hides TV update check',
       (tester) async {
         // Signed out -> hidden.
         await tester.pumpWidget(
@@ -555,8 +804,12 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('account_sign_in_tv_tile')), findsNothing);
+        expect(
+          find.byKey(const Key('account_tv_phone_login_btn')),
+          findsNothing,
+        );
 
-        // Signed in -> shown.
+        // Signed in -> shown on mobile.
         await tester.pumpWidget(
           ProviderScope(
             key: const Key('account_signed_in_scope'),
@@ -579,6 +832,36 @@ void main() {
         expect(
           find.byKey(const Key('account_sign_in_tv_tile')),
           findsOneWidget,
+        );
+
+        // Mobile AboutSettingsPage hides TV check update tile.
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('mobile_about_settings_scope'),
+            overrides: [
+              isTvModeProvider.overrideWithValue(false),
+              packageInfoProvider.overrideWith(
+                (ref) async => PackageInfo(
+                  appName: 'Kotone',
+                  packageName: 'io.github.hisame1119.ytm_lyrics',
+                  version: '0.2.2',
+                  buildNumber: '400',
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: AboutSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('settings_tv_check_update_tile')),
+          findsNothing,
         );
       },
     );
@@ -685,9 +968,9 @@ void main() {
     }
   });
 
-  group('TvUpdateDialog metadataUnavailable UI', () {
+  group('TvUpdateDialog & TvUnisonAttributionBar responsive tests', () {
     testWidgets(
-      'shows QR and fixed download page action without raw URL strings',
+      'TvUpdateDialog metadataUnavailable shows QR and fixed download page action without raw URL strings',
       (tester) async {
         await tester.pumpWidget(
           ProviderScope(
@@ -715,6 +998,46 @@ void main() {
         expect(find.byType(TvQrCode), findsOneWidget);
         expect(find.text('Open download page'), findsOneWidget);
         expect(find.textContaining('https://'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'TvUnisonAttributionBar holds in RTL (ar) + 1.3x textScale with long submitter',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildYtmDarkTheme(),
+            locale: const Locale('ar'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: kAppLocalizationsDelegates,
+            home: const MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(1.3)),
+              child: Scaffold(
+                body: SizedBox(
+                  width: 420,
+                  child: TvUnisonAttributionBar(
+                    source: LyricsProviderType.unison,
+                    videoId: 'abc123',
+                    attribution: LyricsAttribution(
+                      providerName: 'Unison',
+                      providerUrl:
+                          'https://unison.betterlyrics.org/song/abc123',
+                      submitterDisplayName:
+                          'LongSubmitterName_WithMixedRTL_1234567890',
+                      unisonLyricsId: 1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('tv_unison_attribution_bar')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

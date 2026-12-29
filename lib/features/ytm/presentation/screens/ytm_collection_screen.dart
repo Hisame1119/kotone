@@ -8,6 +8,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -685,254 +686,282 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                         ),
                       )
                     else
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
-                        child: Text(
-                          displayTitle,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: surface.foreground,
-                              ),
+                      SafeArea(
+                        top: false,
+                        bottom: false,
+                        left: ref.watch(isTvModeProvider),
+                        right: ref.watch(isTvModeProvider),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                          child: Text(
+                            displayTitle,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleLarge
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: surface.foreground,
+                                ),
+                          ),
                         ),
                       ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(children: _buildHeaderMeta(context)),
+                    SafeArea(
+                      top: false,
+                      bottom: false,
+                      left: ref.watch(isTvModeProvider),
+                      right: ref.watch(isTvModeProvider),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Column(children: _buildHeaderMeta(context)),
+                      ),
                     ),
-                    AnimatedSize(
-                      duration: AppMotion.medium,
-                      curve: AppMotion.standard,
-                      alignment: Alignment.topCenter,
-                      child: (playable.isEmpty && !_isEditablePlaylist)
-                          ? const SizedBox(
-                              key: ValueKey('collection_actions_empty'),
-                              height: 12,
-                            )
-                          : Padding(
-                              key: const ValueKey('collection_actions_ready'),
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                16,
-                                20,
-                                12,
-                              ),
-                              child: Row(
-                                children: [
-                                  if (!isWebRuntime &&
-                                      playable.isNotEmpty &&
-                                      widget.args.downloadedGroupKind !=
-                                          DownloadedCollectionGroupKind
-                                              .recentlyPlayed &&
-                                      (!isDownloadedView || allDownloaded)) ...[
-                                    TactileScaleTap(
-                                      pressedScale: 0.92,
-                                      child: Tooltip(
-                                        message: allDownloaded
-                                            ? targetRecord == null
-                                                  ? context
-                                                        .l10n
-                                                        .downloadsAllDownloadedTooltip
-                                                  : targetRecord.isSmart
-                                                  ? context
-                                                        .l10n
-                                                        .downloadsSmartDownloadedTooltip
-                                                  : context
-                                                        .l10n
-                                                        .downloadsManualDownloadedTooltip
-                                            : anyDownloading
-                                            ? context.l10n.collectionDownloading
-                                            : context
-                                                  .l10n
-                                                  .collectionDownloadAll,
-                                        child: SizedBox(
-                                          width: 46,
-                                          height: 46,
-                                          child: FilledButton(
-                                            key: const Key(
-                                              'collection_download_all_btn',
-                                            ),
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: surface.fill(
-                                                0.12,
+                    SafeArea(
+                      top: false,
+                      bottom: false,
+                      left: ref.watch(isTvModeProvider),
+                      right: ref.watch(isTvModeProvider),
+                      child: AnimatedSize(
+                        duration: AppMotion.medium,
+                        curve: AppMotion.standard,
+                        alignment: Alignment.topCenter,
+                        child: (playable.isEmpty && !_isEditablePlaylist)
+                            ? const SizedBox(
+                                key: ValueKey('collection_actions_empty'),
+                                height: 12,
+                              )
+                            : Padding(
+                                key: const ValueKey('collection_actions_ready'),
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  16,
+                                  20,
+                                  12,
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (!isWebRuntime &&
+                                        playable.isNotEmpty &&
+                                        widget.args.downloadedGroupKind !=
+                                            DownloadedCollectionGroupKind
+                                                .recentlyPlayed &&
+                                        (!isDownloadedView ||
+                                            allDownloaded)) ...[
+                                      TactileScaleTap(
+                                        pressedScale: 0.92,
+                                        child: Tooltip(
+                                          message: allDownloaded
+                                              ? targetRecord == null
+                                                    ? context
+                                                          .l10n
+                                                          .downloadsAllDownloadedTooltip
+                                                    : targetRecord.isSmart
+                                                    ? context
+                                                          .l10n
+                                                          .downloadsSmartDownloadedTooltip
+                                                    : context
+                                                          .l10n
+                                                          .downloadsManualDownloadedTooltip
+                                              : anyDownloading
+                                              ? context
+                                                    .l10n
+                                                    .collectionDownloading
+                                              : context
+                                                    .l10n
+                                                    .collectionDownloadAll,
+                                          child: SizedBox(
+                                            width: 46,
+                                            height: 46,
+                                            child: FilledButton(
+                                              key: const Key(
+                                                'collection_download_all_btn',
                                               ),
-                                              foregroundColor:
-                                                  surface.foreground,
-                                              padding: EdgeInsets.zero,
-                                              shape: const CircleBorder(),
-                                            ),
-                                            // 全曲を読み終えるまで押せない
-                                            onPressed:
-                                                allDownloaded || !_isComplete
-                                                ? null
-                                                : () => unawaited(
-                                                    _downloadAll(
-                                                      playable,
-                                                      title: displayTitle,
-                                                      artworkUrl: headerArt,
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: surface.fill(
+                                                  0.12,
+                                                ),
+                                                foregroundColor:
+                                                    surface.foreground,
+                                                padding: EdgeInsets.zero,
+                                                shape: const CircleBorder(),
+                                              ),
+                                              // 全曲を読み終えるまで押せない
+                                              onPressed:
+                                                  allDownloaded || !_isComplete
+                                                  ? null
+                                                  : () => unawaited(
+                                                      _downloadAll(
+                                                        playable,
+                                                        title: displayTitle,
+                                                        artworkUrl: headerArt,
+                                                      ),
                                                     ),
-                                                  ),
-                                            child: anyDownloading
-                                                ? SizedBox(
-                                                    width: 18,
-                                                    height: 18,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                          color: surface
-                                                              .foreground,
-                                                        ),
-                                                  )
-                                                : allDownloaded
-                                                ? DownloadedMark.forRecord(
-                                                    targetRecord,
-                                                    size: 21,
-                                                    color: surface.isDark
-                                                        ? const Color(
-                                                            0xFF4ADE80,
-                                                          )
-                                                        : const Color(
-                                                            0xFF15803D,
+                                              child: anyDownloading
+                                                  ? SizedBox(
+                                                      width: 18,
+                                                      height: 18,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color: surface
+                                                                .foreground,
                                                           ),
-                                                  )
-                                                : Icon(
-                                                    Icons.download_rounded,
-                                                    size: 21,
-                                                    color: surface.foreground,
-                                                  ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                  ],
-                                  if (_isEditablePlaylist)
-                                    TactileScaleTap(
-                                      pressedScale: 0.92,
-                                      child: Tooltip(
-                                        message: _editMode
-                                            ? context.l10n.commonDone
-                                            : context.l10n.collectionReorder,
-                                        child: SizedBox(
-                                          width: 46,
-                                          height: 46,
-                                          child: FilledButton(
-                                            key: const Key(
-                                              'collection_edit_toggle',
-                                            ),
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: _editMode
-                                                  ? surface.foreground
-                                                  : surface.fill(0.12),
-                                              foregroundColor: _editMode
-                                                  ? surface.scaffoldBg
-                                                  : surface.foreground,
-                                              padding: EdgeInsets.zero,
-                                              shape: const CircleBorder(),
-                                            ),
-                                            onPressed: _editMode || reorderable
-                                                ? () => setState(
-                                                    () =>
-                                                        _editMode = !_editMode,
-                                                  )
-                                                : null,
-                                            child: Icon(
-                                              _editMode
-                                                  ? Icons.check_rounded
-                                                  : Icons.edit_rounded,
-                                              size: 20,
+                                                    )
+                                                  : allDownloaded
+                                                  ? DownloadedMark.forRecord(
+                                                      targetRecord,
+                                                      size: 21,
+                                                      color: surface.isDark
+                                                          ? const Color(
+                                                              0xFF4ADE80,
+                                                            )
+                                                          : const Color(
+                                                              0xFF15803D,
+                                                            ),
+                                                    )
+                                                  : Icon(
+                                                      Icons.download_rounded,
+                                                      size: 21,
+                                                      color: surface.foreground,
+                                                    ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                  const Spacer(),
-                                  if (playable.isNotEmpty) ...[
-                                    TactileScaleTap(
-                                      pressedScale: 0.92,
-                                      child: IconButton(
-                                        tooltip: context.l10n.commonShuffle,
-                                        onPressed: () =>
-                                            _playAll(playable, shuffle: true),
-                                        style: IconButton.styleFrom(
-                                          backgroundColor: surface.fill(0.12),
-                                          foregroundColor: surface.foreground,
-                                          minimumSize: const Size(46, 46),
-                                        ),
-                                        icon: const Icon(
-                                          Icons.shuffle_rounded,
-                                          size: 22,
+                                      const SizedBox(width: 12),
+                                    ],
+                                    if (_isEditablePlaylist)
+                                      TactileScaleTap(
+                                        pressedScale: 0.92,
+                                        child: Tooltip(
+                                          message: _editMode
+                                              ? context.l10n.commonDone
+                                              : context.l10n.collectionReorder,
+                                          child: SizedBox(
+                                            width: 46,
+                                            height: 46,
+                                            child: FilledButton(
+                                              key: const Key(
+                                                'collection_edit_toggle',
+                                              ),
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: _editMode
+                                                    ? surface.foreground
+                                                    : surface.fill(0.12),
+                                                foregroundColor: _editMode
+                                                    ? surface.scaffoldBg
+                                                    : surface.foreground,
+                                                padding: EdgeInsets.zero,
+                                                shape: const CircleBorder(),
+                                              ),
+                                              onPressed:
+                                                  _editMode || reorderable
+                                                  ? () => setState(
+                                                      () => _editMode =
+                                                          !_editMode,
+                                                    )
+                                                  : null,
+                                              child: Icon(
+                                                _editMode
+                                                    ? Icons.check_rounded
+                                                    : Icons.edit_rounded,
+                                                size: 20,
+                                              ),
+                                            ),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    TactileScaleTap(
-                                      pressedScale: 0.92,
-                                      child: IconButton(
-                                        tooltip: context.l10n.commonPlayAll,
-                                        onPressed: () => _playAll(playable),
-                                        style: IconButton.styleFrom(
-                                          backgroundColor: surface.foreground,
-                                          foregroundColor: surface.scaffoldBg,
-                                          minimumSize: const Size(54, 54),
-                                        ),
-                                        icon: const Icon(
-                                          Icons.play_arrow_rounded,
-                                          size: 30,
+                                    const Spacer(),
+                                    if (playable.isNotEmpty) ...[
+                                      TactileScaleTap(
+                                        pressedScale: 0.92,
+                                        child: IconButton(
+                                          tooltip: context.l10n.commonShuffle,
+                                          onPressed: () =>
+                                              _playAll(playable, shuffle: true),
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: surface.fill(0.12),
+                                            foregroundColor: surface.foreground,
+                                            minimumSize: const Size(46, 46),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.shuffle_rounded,
+                                            size: 22,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 12),
+                                      TactileScaleTap(
+                                        pressedScale: 0.92,
+                                        child: IconButton(
+                                          tooltip: context.l10n.commonPlayAll,
+                                          onPressed: () => _playAll(playable),
+                                          style: IconButton.styleFrom(
+                                            backgroundColor: surface.foreground,
+                                            foregroundColor: surface.scaffoldBg,
+                                            minimumSize: const Size(54, 54),
+                                          ),
+                                          icon: const Icon(
+                                            Icons.play_arrow_rounded,
+                                            size: 30,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
-                            ),
+                      ),
                     ),
                     if (_isEditablePlaylist)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                        child: TextButton(
-                          key: const Key('collection_add_song'),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 6,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            foregroundColor: surface.foreground,
-                          ),
-                          onPressed: _canModify && !_editMode
-                              ? () => unawaited(_openAddSongSheet())
-                              : null,
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: surface.fill(0.10),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Icon(
-                                  Icons.add_rounded,
-                                  color: surface.foreground,
-                                  size: 24,
-                                ),
+                      SafeArea(
+                        top: false,
+                        bottom: false,
+                        left: ref.watch(isTvModeProvider),
+                        right: ref.watch(isTvModeProvider),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                          child: TextButton(
+                            key: const Key('collection_add_song'),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 6,
                               ),
-                              const SizedBox(width: 14),
-                              Text(
-                                context.l10n.collectionAddSongs,
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: surface.foreground,
-                                    ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
                               ),
-                            ],
+                              foregroundColor: surface.foreground,
+                            ),
+                            onPressed: _canModify && !_editMode
+                                ? () => unawaited(_openAddSongSheet())
+                                : null,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                    color: surface.fill(0.10),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    Icons.add_rounded,
+                                    color: surface.foreground,
+                                    size: 24,
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Text(
+                                  context.l10n.collectionAddSongs,
+                                  style: Theme.of(context).textTheme.titleSmall
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: surface.foreground,
+                                      ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -944,130 +973,166 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               if ((_isLoading && _tracks.isEmpty) ||
                   _errorMessage != null ||
                   (listedTracks.isEmpty && !_isEditablePlaylist))
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: SmoothContentSwitcher(
-                    child: _isLoading
-                        ? const Center(
-                            key: ValueKey('collection_loading'),
-                            child: CircularProgressIndicator(),
-                          )
-                        : _errorMessage != null
-                        ? Center(
-                            key: const ValueKey('collection_error'),
-                            child: AppErrorState(
-                              message: context.l10n.collectionLoadFailed(
-                                localizeUserError(context.l10n, _errorMessage!),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: SmoothContentSwitcher(
+                      child: _isLoading
+                          ? const Center(
+                              key: ValueKey('collection_loading'),
+                              child: CircularProgressIndicator(),
+                            )
+                          : _errorMessage != null
+                          ? Center(
+                              key: const ValueKey('collection_error'),
+                              child: AppErrorState(
+                                message: context.l10n.collectionLoadFailed(
+                                  localizeUserError(
+                                    context.l10n,
+                                    _errorMessage!,
+                                  ),
+                                ),
+                                retryTooltip: context.l10n.commonRetry,
+                                onRetry: _load,
                               ),
-                              retryTooltip: context.l10n.commonRetry,
-                              onRetry: _load,
+                            )
+                          : Center(
+                              key: const ValueKey('collection_empty'),
+                              child: Text(context.l10n.collectionEmpty),
                             ),
-                          )
-                        : Center(
-                            key: const ValueKey('collection_empty'),
-                            child: Text(context.l10n.collectionEmpty),
-                          ),
+                    ),
                   ),
                 )
               else if (playable.isEmpty && _tracks.any((t) => t.isCollection))
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(12, 12, 12, bottomInset),
-                  sliver: SliverToBoxAdapter(
-                    child: Wrap(
-                      key: const Key('collection_card_grid'),
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 12,
-                      children: [
-                        for (final item in _tracks)
-                          YtmShelfCard(
-                            item: item,
-                            queueContext: const [],
-                            openPlayerOnPlay: true,
-                          ),
-                      ],
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverPadding(
+                    padding: EdgeInsets.fromLTRB(12, 12, 12, bottomInset),
+                    sliver: SliverToBoxAdapter(
+                      child: Wrap(
+                        key: const Key('collection_card_grid'),
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 12,
+                        children: [
+                          for (final item in _tracks)
+                            YtmShelfCard(
+                              item: item,
+                              queueContext: const [],
+                              openPlayerOnPlay: true,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 )
               else if (_editMode)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
-                  sliver: SliverReorderableList(
-                    itemCount: _tracks.length,
-                    onReorderItem: _onReorder,
-                    itemBuilder: (context, index) {
-                      final track = _tracks[index];
-                      return Material(
-                        key: ValueKey<String>(
-                          'reorder_${track.setVideoId ?? '${track.videoId}_$index'}',
-                        ),
-                        color: Colors.transparent,
-                        child: YtmTrackTile(
-                          track: track,
-                          queueContext: playable,
-                          // 編集中は長押しでメニューを開かない（並べ替えと競合させない）。
-                          openMenuOnLongPress: false,
-                          trailingWidget: ReorderableDragStartListener(
-                            index: index,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Icon(
-                                Icons.drag_handle_rounded,
-                                key: Key('reorder_handle_$index'),
-                                color: context.kotoneTheme.fg(0.70),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverPadding(
+                    padding: EdgeInsets.fromLTRB(0, 6, 0, bottomInset),
+                    sliver: SliverReorderableList(
+                      itemCount: _tracks.length,
+                      onReorderItem: _onReorder,
+                      itemBuilder: (context, index) {
+                        final track = _tracks[index];
+                        return Material(
+                          key: ValueKey<String>(
+                            'reorder_${track.setVideoId ?? '${track.videoId}_$index'}',
+                          ),
+                          color: Colors.transparent,
+                          child: YtmTrackTile(
+                            track: track,
+                            queueContext: playable,
+                            // 編集中は長押しでメニューを開かない（並べ替えと競合させない）。
+                            openMenuOnLongPress: false,
+                            trailingWidget: ReorderableDragStartListener(
+                              index: index,
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Icon(
+                                  Icons.drag_handle_rounded,
+                                  key: Key('reorder_handle_$index'),
+                                  color: context.kotoneTheme.fg(0.70),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 )
               else
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    0,
-                    6,
-                    0,
-                    _isEditablePlaylist ? 0 : bottomInset,
-                  ),
-                  sliver: SliverList.builder(
-                    itemCount: listedTracks.length,
-                    itemBuilder: (context, index) {
-                      final track = listedTracks[index];
-                      final saved =
-                          dlState == null ||
-                          dlState.isDownloaded(track.videoId);
-                      final canRemove =
-                          _canModify &&
-                          track.setVideoId != null &&
-                          track.videoId.isNotEmpty;
-                      return StaggeredFadeSlide(
-                        index: index.clamp(0, 6),
-                        beginOffset: const Offset(0, 0.04),
-                        child: YtmTrackTile(
-                          track: track,
-                          // 最近再生は選んだ 1 曲だけ（続きは自動再生）。それ以外は
-                          // 保存した曲は保存した曲の中で、灰色の曲は全曲の中で再生する
-                          queueContext: isRecentlyPlayedGroup
-                              ? [track]
-                              : (saved ? playable : allPlayable),
-                          dimmed: !saved,
-                          onRemoveFromPlaylist: canRemove
-                              ? () => unawaited(_removeTrack(track.setVideoId!))
-                              : null,
-                        ),
-                      );
-                    },
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                      0,
+                      6,
+                      0,
+                      _isEditablePlaylist ? 0 : bottomInset,
+                    ),
+                    sliver: SliverList.builder(
+                      itemCount: listedTracks.length,
+                      itemBuilder: (context, index) {
+                        final track = listedTracks[index];
+                        final saved =
+                            dlState == null ||
+                            dlState.isDownloaded(track.videoId);
+                        final canRemove =
+                            _canModify &&
+                            track.setVideoId != null &&
+                            track.videoId.isNotEmpty;
+                        return StaggeredFadeSlide(
+                          index: index.clamp(0, 6),
+                          beginOffset: const Offset(0, 0.04),
+                          child: YtmTrackTile(
+                            track: track,
+                            // 最近再生は選んだ 1 曲だけ（続きは自動再生）。それ以外は
+                            // 保存した曲は保存した曲の中で、灰色の曲は全曲の中で再生する
+                            queueContext: isRecentlyPlayedGroup
+                                ? [track]
+                                : (saved ? playable : allPlayable),
+                            dimmed: !saved,
+                            onRemoveFromPlaylist: canRemove
+                                ? () =>
+                                      unawaited(_removeTrack(track.setVideoId!))
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                 ),
               if (_isEditablePlaylist &&
                   !_editMode &&
                   !(_isLoading && _tracks.isEmpty) &&
                   _errorMessage == null)
-                SliverPadding(
-                  padding: EdgeInsets.only(bottom: bottomInset),
-                  sliver: SliverToBoxAdapter(child: _buildSuggestions(context)),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverPadding(
+                    padding: EdgeInsets.only(bottom: bottomInset),
+                    sliver: SliverToBoxAdapter(
+                      child: _buildSuggestions(context),
+                    ),
+                  ),
                 ),
             ],
           ),

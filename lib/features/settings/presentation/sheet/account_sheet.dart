@@ -29,6 +29,8 @@ import '../../../discord_presence/presentation/providers/ios_discord_relay_provi
 import '../../../discord_presence/presentation/widgets/ios_discord_pair_sheet.dart';
 import '../../../tv/presentation/screens/tv_login_sender_sheet.dart';
 import '../../../downloads/domain/download_models.dart';
+import '../../../tv/presentation/screens/tv_phone_login_view.dart';
+import '../../../tv/presentation/widgets/tv_update_dialog.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../feedback/domain/feedback_models.dart';
 import '../../../feedback/presentation/feedback_form_page.dart';
@@ -343,40 +345,69 @@ class _AccountSummary extends ConsumerWidget {
 class _AccountActions extends ConsumerWidget {
   const _AccountActions();
 
+  Future<void> _openTvPhoneLogin(BuildContext context) async {
+    await Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (routeContext) => Scaffold(
+          backgroundColor: routeContext.kotoneTheme.scaffoldBg,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: TvPhoneLoginView(
+                onCompleted: () => Navigator.of(routeContext).pop(),
+                onCancel: () => Navigator.of(routeContext).pop(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!authState.isSignedIn) ...[
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (!isWebRuntime)
-                FilledButton.icon(
-                  onPressed: () => context.push('/auth/login'),
-                  icon: const Icon(Icons.login_rounded, size: 18),
-                  label: Text(context.l10n.accountSignInGoogle),
-                ),
-              if (isWebRuntime)
-                FilledButton.icon(
-                  key: const Key('account_paste_cookie_btn'),
-                  onPressed: () => unawaited(_showCookieSheet(context, ref)),
-                  icon: const Icon(Icons.key_rounded, size: 18),
-                  label: Text(context.l10n.accountPasteCookie),
-                )
-              else
-                OutlinedButton.icon(
-                  key: const Key('account_paste_cookie_btn'),
-                  onPressed: () => unawaited(_showCookieSheet(context, ref)),
-                  icon: const Icon(Icons.key_rounded, size: 18),
-                  label: Text(context.l10n.accountPasteCookie),
-                ),
-            ],
-          ),
+          if (isTvMode)
+            FilledButton.icon(
+              key: const Key('account_tv_phone_login_btn'),
+              onPressed: () => unawaited(_openTvPhoneLogin(context)),
+              icon: const Icon(Icons.phonelink_lock_rounded, size: 18),
+              label: Text(context.l10n.tvLoginTitle),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!isWebRuntime)
+                  FilledButton.icon(
+                    onPressed: () => context.push('/auth/login'),
+                    icon: const Icon(Icons.login_rounded, size: 18),
+                    label: Text(context.l10n.accountSignInGoogle),
+                  ),
+                if (isWebRuntime)
+                  FilledButton.icon(
+                    key: const Key('account_paste_cookie_btn'),
+                    onPressed: () => unawaited(_showCookieSheet(context, ref)),
+                    icon: const Icon(Icons.key_rounded, size: 18),
+                    label: Text(context.l10n.accountPasteCookie),
+                  )
+                else
+                  OutlinedButton.icon(
+                    key: const Key('account_paste_cookie_btn'),
+                    onPressed: () => unawaited(_showCookieSheet(context, ref)),
+                    icon: const Icon(Icons.key_rounded, size: 18),
+                    label: Text(context.l10n.accountPasteCookie),
+                  ),
+              ],
+            ),
         ],
         if (authState.errorMessage != null) ...[
           const SizedBox(height: 8),
@@ -1367,9 +1398,10 @@ class DisplaySettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
+    final isTvMode = ref.watch(isTvModeProvider);
     // 折りたたみの開閉で端末初期値が変わったら説明文も追従させる
     MediaQuery.sizeOf(context);
-    final deviceDefault = AppLayout.deviceDefaultLandscape();
+    final deviceDefault = isTvMode ? true : AppLayout.deviceDefaultLandscape();
     final appIconState = ref.watch(appIconProvider);
     final themeModeOption = ref.watch(appThemeModeProvider);
     final accentOption = ref.watch(appAccentColorProvider);
@@ -1506,18 +1538,19 @@ class DisplaySettingsPage extends ConsumerWidget {
                   );
                 },
               ),
-            SettingsSwitchTile(
-              key: const Key('settings_landscape_layout_switch'),
-              title: l10n.settingsLandscapeTitle,
-              subtitle: l10n.settingsLandscapeSubtitle(
-                deviceDefault ? l10n.commonOn : l10n.commonOff,
+            if (!isTvMode)
+              SettingsSwitchTile(
+                key: const Key('settings_landscape_layout_switch'),
+                title: l10n.settingsLandscapeTitle,
+                subtitle: l10n.settingsLandscapeSubtitle(
+                  deviceDefault ? l10n.commonOn : l10n.commonOff,
+                ),
+                value: AppLayout.effectiveLandscape(
+                  settings,
+                  deviceDefaultLandscape: deviceDefault,
+                ),
+                onChanged: notifier.setLandscapeLayout,
               ),
-              value: AppLayout.effectiveLandscape(
-                settings,
-                deviceDefaultLandscape: deviceDefault,
-              ),
-              onChanged: notifier.setLandscapeLayout,
-            ),
             SettingsSwitchTile(
               title: l10n.settingsPerfOverlayTitle,
               subtitle: l10n.settingsPerfOverlaySubtitle,
@@ -2839,6 +2872,7 @@ class AboutSettingsPage extends StatelessWidget {
           ],
         ),
         if (!isWebRuntime) const _UpdateChannelSettings(),
+        if (!isWebRuntime) const _TvCheckUpdateSettings(),
         if (showFeedbackInternalSettings) const _FeedbackInternalSettings(),
         SettingsGroup(
           children: [
@@ -2871,6 +2905,82 @@ class AboutSettingsPage extends StatelessWidget {
                   unawaited(_openExternal('https://unison.betterlyrics.org/')),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+class _TvCheckUpdateSettings extends ConsumerStatefulWidget {
+  const _TvCheckUpdateSettings();
+
+  @override
+  ConsumerState<_TvCheckUpdateSettings> createState() =>
+      _TvCheckUpdateSettingsState();
+}
+
+class _TvCheckUpdateSettingsState
+    extends ConsumerState<_TvCheckUpdateSettings> {
+  bool _checking = false;
+  String? _statusNotice;
+
+  Future<void> _checkForUpdate() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _statusNotice = null;
+    });
+    try {
+      final info = await ref.read(packageInfoProvider.future);
+      final currentBuild = int.tryParse(info.buildNumber) ?? 0;
+      final checker = ref.read(updateCheckerProvider);
+      final latest = await checker.fetchLatestForSelectedChannel();
+      if (!mounted) return;
+      if (latest == null) {
+        setState(() => _statusNotice = context.l10n.msgTvUpdateDownloadFailed);
+        return;
+      }
+      if (latest.buildNumber <= currentBuild) {
+        setState(() => _statusNotice = context.l10n.tvUpdateUpToDate);
+        return;
+      }
+      await showTvUpdateDialog(
+        context,
+        latest: latest,
+        currentBuildNumber: currentBuild,
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _statusNotice = context.l10n.msgTvUpdateDownloadFailed);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _checking = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTvMode = ref.watch(isTvModeProvider);
+    if (!isTvMode) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    return SettingsGroup(
+      children: [
+        SettingsTile(
+          key: const Key('settings_tv_check_update_tile'),
+          leadingIcon: Icons.system_update_rounded,
+          title: l10n.tvSettingsCheckUpdate,
+          subtitle: _statusNotice,
+          trailing: _checking
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+          showChevron: !_checking,
+          onTap: _checking ? null : () => unawaited(_checkForUpdate()),
         ),
       ],
     );

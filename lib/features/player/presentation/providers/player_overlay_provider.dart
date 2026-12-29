@@ -77,12 +77,25 @@ class PlayerArtworkLayout {
     required EdgeInsets safePadding,
     required bool isMainTabRoute,
     bool navCollapsed = false,
+    double startInset = 0.0,
+    double endInset = 0.0,
+    TextDirection textDirection = TextDirection.ltr,
   }) {
+    final leftInset = textDirection == TextDirection.rtl
+        ? endInset
+        : startInset;
+    final rightInset = textDirection == TextDirection.rtl
+        ? startInset
+        : endInset;
+    final bandWidth = math.max(
+      0.0,
+      viewportSize.width - leftInset - rightInset,
+    );
     final pillWidth = math.min(
-      math.max(0.0, viewportSize.width - floatingHorizontalMargin * 2),
+      math.max(0.0, bandWidth - floatingHorizontalMargin * 2),
       floatingMaxWidth,
     );
-    final baseLeft = (viewportSize.width - pillWidth) / 2;
+    final baseLeft = leftInset + (bandWidth - pillWidth) / 2;
     final collapseInset = (isMainTabRoute && navCollapsed)
         ? (floatingNavHeight + collapsedNavGap)
         : 0.0;
@@ -240,13 +253,19 @@ class PlayerArtworkLayout {
     AppLayoutClass? layoutClass,
     LyricsSettingsState? settings,
     bool canLockOrientation = true,
+    bool forceLandscape = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
   }) {
     final resolvedLayout =
         layoutClass ??
         (settings != null
-            ? AppLayoutClass.resolve(viewportSize, settings, canLockOrientation)
+            ? AppLayoutClass.resolve(
+                viewportSize,
+                settings,
+                canLockOrientation,
+                forceLandscape: forceLandscape,
+              )
             : (viewportSize.width >= 840
                   ? AppLayoutClass.wide
                   : AppLayoutClass.portrait));
@@ -288,15 +307,24 @@ class PlayerArtworkLayout {
     required EdgeInsets safePadding,
     required bool isMainTabRoute,
     bool navCollapsed = false,
+    double startInset = 0.0,
+    double endInset = 0.0,
+    TextDirection textDirection = TextDirection.ltr,
   }) {
     final box = computeMiniContainerRect(
       viewportSize: viewportSize,
       safePadding: safePadding,
       isMainTabRoute: isMainTabRoute,
       navCollapsed: navCollapsed,
+      startInset: startInset,
+      endInset: endInset,
+      textDirection: textDirection,
     );
+    final artLeft = textDirection == TextDirection.rtl
+        ? box.right - miniArtworkLeftPadding - miniArtworkSize
+        : box.left + miniArtworkLeftPadding;
     return Rect.fromLTWH(
-      box.left + miniArtworkLeftPadding,
+      artLeft,
       box.top + (miniPlayerHeight - miniArtworkSize) / 2,
       miniArtworkSize,
       miniArtworkSize,

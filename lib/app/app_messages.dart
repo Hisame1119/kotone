@@ -125,6 +125,30 @@ EdgeInsets appSubRouteMessageMargin({
   return EdgeInsets.fromLTRB(16, 0, 16, chromeHeight + 8);
 }
 
+/// Computes the floating SnackBar margin on Google TV main-tab routes.
+///
+/// Omits bottom tab bar height (absent on TV) and does not double-add overscan
+/// horizontal/bottom safe padding because Material's floating [SnackBar]
+/// already applies `SafeArea(top: false, bottom: false)` and `viewPadding.bottom`.
+EdgeInsets appTvMessageMargin({
+  required bool hasTrack,
+  required double collapsedRailWidth,
+  required TextDirection textDirection,
+  double miniPlayerBottomMargin = 10.0,
+  double miniPlayerHeight = 58.0,
+  double extraBottom = 0.0,
+}) {
+  final bottom = hasTrack
+      ? miniPlayerBottomMargin + miniPlayerHeight + extraBottom + 16.0
+      : 16.0;
+  return EdgeInsetsDirectional.fromSTEB(
+    collapsedRailWidth + 16.0,
+    0,
+    16.0,
+    bottom,
+  ).resolve(textDirection);
+}
+
 /// Safely closes a SnackBar feature controller (no-op if already closed or replaced).
 void closeAppMessageController(
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? controller,

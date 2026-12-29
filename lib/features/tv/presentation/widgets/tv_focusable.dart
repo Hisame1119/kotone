@@ -29,6 +29,7 @@ class TvFocusable extends ConsumerStatefulWidget {
     this.minWidth = kMinTapTarget,
     this.minHeight = kMinTapTarget,
     this.enableScale = true,
+    this.autoScrollOnFocus = false,
     this.onFocusChange,
   });
 
@@ -46,6 +47,7 @@ class TvFocusable extends ConsumerStatefulWidget {
   final double minWidth;
   final double minHeight;
   final bool enableScale;
+  final bool autoScrollOnFocus;
   final ValueChanged<bool>? onFocusChange;
 
   @override
@@ -70,7 +72,7 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
       setState(() => _focused = hasFocus);
     }
     widget.onFocusChange?.call(hasFocus);
-    if (hasFocus) {
+    if (hasFocus && widget.autoScrollOnFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final scrollable = Scrollable.maybeOf(context);

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,12 +9,14 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_models.dart';
 import '../controllers/station_controller.dart';
@@ -43,6 +46,7 @@ class StationMiniPlayer extends ConsumerStatefulWidget {
     super.key,
     this.enableBlur = true,
     this.onExitingChanged,
+    this.attachTvFocusNode = true,
   });
 
   final bool enableBlur;
@@ -50,6 +54,11 @@ class StationMiniPlayer extends ConsumerStatefulWidget {
   /// True while the swipe-dismiss slide-out animation is running so the host
   /// keeps the widget mounted until the slide finishes.
   final ValueChanged<bool>? onExitingChanged;
+
+  /// Whether to attach [tvMiniPlayerFocusNodeProvider] in TV mode. When both
+  /// the song and station mini-players are visible simultaneously, the song
+  /// mini-player owns the shared focus node and this flag is set to false.
+  final bool attachTvFocusNode;
 
   @override
   ConsumerState<StationMiniPlayer> createState() => _StationMiniPlayerState();
@@ -149,14 +158,17 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     final isLoading = state.status == StationPlaybackStatus.loading;
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    void openStation() {
+      ref.read(playerOverlayControllerProvider).collapse();
+      GoRouter.of(context).go('/station');
+    }
 
     final bar = GestureDetector(
       key: const Key('station_mini_player'),
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        ref.read(playerOverlayControllerProvider).collapse();
-        GoRouter.of(context).go('/station');
-      },
+      onTap: openStation,
       onHorizontalDragStart: (_) => setState(() => _dragging = true),
       onHorizontalDragUpdate: (details) {
         if (!_exiting) setState(() => _offsetX += details.delta.dx);
@@ -279,7 +291,7 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
       ),
     );
 
-    return IgnorePointer(
+    final animatedBar = IgnorePointer(
       ignoring: _exiting,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: _offsetX),
@@ -300,6 +312,33 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
         },
         child: bar,
       ),
+    );
+
+    if (!isTvMode) return animatedBar;
+
+    return TvFocusSurface(
+      ownsFocus: true,
+      focusNode: widget.attachTvFocusNode
+          ? ref.watch(tvMiniPlayerFocusNodeProvider)
+          : null,
+      borderRadius: BorderRadius.circular(999),
+      onActivate: openStation,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          final target = ref.read(tvMiniPlayerReturnFocusProvider);
+          if (target != null &&
+              target.context != null &&
+              target.canRequestFocus) {
+            target.requestFocus();
+            return KeyEventResult.handled;
+          }
+          node.focusInDirection(TraversalDirection.up);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: animatedBar,
     );
   }
 }

@@ -15,6 +15,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
@@ -33,6 +34,9 @@ import '../../../lyrics/presentation/providers/unison_community_provider.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../../lyrics/presentation/widgets/lyrics_view.dart';
+import '../../../tv/presentation/widgets/tv_back_coordinator.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
+import '../../../tv/presentation/widgets/tv_unison_attribution_bar.dart';
 import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/video_pairing_models.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -403,9 +407,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   late final VideoSurfaceLeaseNotifier _leaseNotifier;
   late final VideoFullscreenActiveNotifier _fullscreenNotifier;
+  late final TvBackCoordinator _tvBackCoordinator;
   bool _openingFullscreenVideo = false;
   bool _videoLeaseSyncScheduled = false;
   bool? _lastMainLeaseAcquired;
+  final FocusNode _tvPlayPauseFocusNode = FocusNode(
+    debugLabel: 'tv_player_play_pause',
+  );
+  final FocusNode _tvDrawerFocusGroupNode = FocusNode(
+    debugLabel: 'tv_player_drawer_group',
+    skipTraversal: true,
+  );
+  FocusNode? _tvFocusBeforeDrawer;
+  bool _tvInitialFocusRequested = false;
 
   @override
   void initState() {
@@ -413,6 +427,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     _leaseNotifier = ref.read(videoSurfaceLeaseProvider.notifier);
     _fullscreenNotifier = ref.read(videoFullscreenActiveProvider.notifier);
+    _tvBackCoordinator = ref.read(tvBackCoordinatorProvider);
     _appResumed =
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
@@ -441,9 +456,42 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
     _drawerPageController = PageController(initialPage: _pageQueue);
     _scheduleVideoSurfaceSync();
+    if (ref.read(isTvModeProvider)) {
+      _tvBackCoordinator.registerPlayerDrawer(
+        isOpen: () => _drawerController.value > 0.05,
+        close: _closeDrawer,
+      );
+      if (widget.overlayProgress >= 0.95) {
+        _scheduleTvInitialPlayFocus();
+      }
+    }
     // 位置同期は用途別間隔のタイマーで行う（Ticker で毎フレーム起こさない）。
     // 書き込み自体は PlayerPositionNotifier.update へ一本化され、
     // バックエンドの位置ストリーム経由の書き込みと二重にならない。
+  }
+
+  void _scheduleTvInitialPlayFocus() {
+    if (_tvInitialFocusRequested) return;
+    _tvInitialFocusRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_drawerController.value <= 0.05 &&
+          _tvPlayPauseFocusNode.canRequestFocus) {
+        _tvPlayPauseFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _focusTvDrawerFirst() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _drawerController.value <= 0.05) return;
+      for (final node in _tvDrawerFocusGroupNode.traversalDescendants) {
+        if (node.canRequestFocus && !node.skipTraversal) {
+          node.requestFocus();
+          return;
+        }
+      }
+    });
   }
 
   @override
@@ -451,6 +499,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.overlayProgress != widget.overlayProgress) {
       _scheduleVideoSurfaceSync();
+      if (ref.read(isTvModeProvider)) {
+        if (widget.overlayProgress <= 0.05) {
+          _tvInitialFocusRequested = false;
+        } else if (widget.overlayProgress >= 0.95 &&
+            !_tvInitialFocusRequested) {
+          _scheduleTvInitialPlayFocus();
+        }
+      }
     }
     if (oldWidget.overlayProgress != widget.overlayProgress ||
         oldWidget.hideActiveArtwork != widget.hideActiveArtwork) {
@@ -460,6 +516,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
 
   @override
   void dispose() {
+    _tvBackCoordinator.unregisterPlayerDrawer(_closeDrawer);
+    _tvPlayPauseFocusNode.dispose();
+    _tvDrawerFocusGroupNode.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _drawerController.removeListener(_onDrawerControllerChanged);
     final leaseNotifier = _leaseNotifier;
@@ -1017,6 +1076,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// On mobile portrait: song-mode lyrics open full, video-mode lyrics and
   /// queue/related open half. Wide viewports always open full.
   void _openDrawer(int tabIndex, {double? targetStage}) {
+    final isTvMode = ref.read(isTvModeProvider);
+    if (isTvMode && _drawerController.value <= 0.05) {
+      _tvFocusBeforeDrawer = FocusManager.instance.primaryFocus;
+    }
     final clampedTab = tabIndex.clamp(_pageLyrics, _pageRelated);
     setState(() {
       _drawerTabIndex = clampedTab;
@@ -1038,11 +1101,34 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             : (clampedTab == _pageLyrics
                   ? (isVideoMode ? _drawerHalf : _drawerFull)
                   : _drawerHalf));
-    unawaited(_snapDrawerTo(resolvedStage));
+    unawaited(
+      _snapDrawerTo(resolvedStage).whenComplete(() {
+        if (isTvMode && mounted) {
+          _focusTvDrawerFirst();
+        }
+      }),
+    );
   }
 
   void _closeDrawer() {
-    unawaited(_snapDrawerTo(_drawerPeek));
+    final isTvMode = ref.read(isTvModeProvider);
+    final restoreTarget = _tvFocusBeforeDrawer;
+    _tvFocusBeforeDrawer = null;
+    unawaited(
+      _snapDrawerTo(_drawerPeek).whenComplete(() {
+        if (!isTvMode || !mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (restoreTarget != null &&
+              restoreTarget.context != null &&
+              restoreTarget.canRequestFocus) {
+            restoreTarget.requestFocus();
+          } else if (_tvPlayPauseFocusNode.canRequestFocus) {
+            _tvPlayPauseFocusNode.requestFocus();
+          }
+        });
+      }),
+    );
   }
 
   /// peek から開く経路専用に、タブとページをキューへ同期する。
@@ -1890,10 +1976,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   constraints.maxHeight,
                 );
                 final windowSize = MediaQuery.sizeOf(context);
+                final isTvMode = ref.watch(isTvModeProvider);
                 final targetLayout = AppLayoutClass.resolve(
                   viewportSize,
                   settings,
                   AppLayout.canLockOrientation(windowSize: windowSize),
+                  forceLandscape: isTvMode,
                 );
                 _displayedLayout ??= targetLayout;
                 if (targetLayout == _displayedLayout) {
@@ -1959,22 +2047,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                 layoutFade *
                                                 (1.0 - (drawerProgress / 0.30))
                                                     .clamp(0.0, 1.0);
-                                            return ExcludeSemantics(
+                                            return ExcludeFocus(
                                               excluding:
-                                                  drawerProgress >= 0.99 ||
-                                                  overlayFade <= 0.05,
-                                              child: IgnorePointer(
-                                                ignoring:
-                                                    drawerProgress > 0.05 ||
+                                                  isTvMode &&
+                                                  (drawerProgress > 0.05 ||
+                                                      overlayFade <= 0.05),
+                                              child: ExcludeSemantics(
+                                                excluding:
+                                                    drawerProgress >= 0.99 ||
                                                     overlayFade <= 0.05,
-                                                child: Opacity(
-                                                  opacity: chromeOpacity,
-                                                  child: Transform.scale(
-                                                    scale:
-                                                        1.0 -
-                                                        (0.04 * drawerProgress),
-                                                    alignment: Alignment.center,
-                                                    child: safeChild,
+                                                child: IgnorePointer(
+                                                  ignoring:
+                                                      drawerProgress > 0.05 ||
+                                                      overlayFade <= 0.05,
+                                                  child: Opacity(
+                                                    opacity: chromeOpacity,
+                                                    child: Transform.scale(
+                                                      scale:
+                                                          1.0 -
+                                                          (0.04 *
+                                                              drawerProgress),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      child: safeChild,
+                                                    ),
                                                   ),
                                                 ),
                                               ),
@@ -2022,18 +2118,23 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           ),
                           if (isWide)
                             Positioned.fill(
-                              child: Opacity(
-                                opacity: overlayFade * layoutFade,
-                                child: _buildQueueRelatedOverlay(
-                                  context,
-                                  viewportSize: effectiveViewportSize,
-                                  safePadding: safePadding,
-                                  drawerTravel: drawerTravel,
-                                  isWide: true,
-                                  overlay: overlay,
-                                  playerState: playerState,
-                                  settings: settings,
-                                  track: track,
+                              child: Focus(
+                                focusNode: _tvDrawerFocusGroupNode,
+                                skipTraversal: true,
+                                canRequestFocus: false,
+                                child: Opacity(
+                                  opacity: overlayFade * layoutFade,
+                                  child: _buildQueueRelatedOverlay(
+                                    context,
+                                    viewportSize: effectiveViewportSize,
+                                    safePadding: safePadding,
+                                    drawerTravel: drawerTravel,
+                                    isWide: true,
+                                    overlay: overlay,
+                                    playerState: playerState,
+                                    settings: settings,
+                                    track: track,
+                                  ),
                                 ),
                               ),
                             ),
@@ -5147,6 +5248,15 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           ? unisonState.requestStateFor(currentTrack.videoId)
           : const UnisonRequestUiState();
 
+      final isTvMode = ref.watch(isTvModeProvider);
+      final effectiveFontScale = isTvMode
+          ? (settings.fontScale * 1.25).clamp(1.0, 1.85)
+          : settings.fontScale;
+      final showTvUnisonBar =
+          isTvMode &&
+          (doc.source == LyricsProviderType.unison ||
+              doc.attribution?.isUnison == true);
+
       innerChild = Column(
         key: ValueKey<String>(
           'lyrics_doc_${doc.videoId}_${doc.source.name}_${unisonLyricsId ?? ''}',
@@ -5162,14 +5272,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
               lowPowerMode: _effectiveLowPower,
-              fontScale: settings.fontScale,
+              fontScale: effectiveFontScale,
               mainFontWeight: settings.fontWeight.mainWeight,
               bgFontWeight: settings.fontWeight.backgroundWeight,
               subtextScale: settings.subtextScale,
               romanOnly: settings.effectiveRomanOnly,
               textEffects: settings.textEffects,
-              controlsBottomInset: controlsBottomInset,
-              extraBottomInset: extraBottomInset,
+              controlsBottomInset: showTvUnisonBar ? 0.0 : controlsBottomInset,
+              extraBottomInset: showTvUnisonBar ? 0.0 : extraBottomInset,
               isViewportSettled: isViewportSettled,
               onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
               onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
@@ -5192,6 +5302,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   : null,
             ),
           ),
+          if (showTvUnisonBar)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                4,
+                16,
+                MediaQuery.paddingOf(context).bottom + 8,
+              ),
+              child: TvUnisonAttributionBar(
+                source: doc.source,
+                attribution: doc.attribution,
+                videoId: doc.videoId,
+              ),
+            ),
         ],
       );
     }
@@ -5785,6 +5909,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ? '-${_formatTimeMs(math.max(0, durationMs - displayPosMs))}'
                   : '0:00';
 
+              final isTvMode = ref.watch(isTvModeProvider);
               return PlayerCapsuleScrubBar(
                 key: const Key('player_capsule_scrub_bar'),
                 progress: progress,
@@ -5797,6 +5922,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 timeLabelsHeightFactor: timeLabelsHeightFactor,
                 barRadius: barRadius,
                 trackThickness: trackThickness,
+                enableTvFocus: isTvMode,
+                onStepSeekMs: hasDuration
+                    ? (deltaMs) {
+                        final nextMs = (displayPosMs + deltaMs).clamp(
+                          0,
+                          durationMs,
+                        );
+                        unawaited(controller.seekToMs(nextMs));
+                      }
+                    : null,
                 onScrubStart: (ratio) {
                   if (!hasDuration) return;
                   _isDraggingScrub = true;
@@ -5845,12 +5980,14 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     bool compact = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
+    final isTvMode = ref.watch(isTvModeProvider);
     return PlayerTransportControls(
       isPlaying: playerState.isPlaying,
       showLoading: playerState.isLoadingStream && !playerState.isPlaying,
       shuffle: playerState.shuffle,
       repeatMode: playerState.repeatMode,
       compact: compact,
+      playPauseFocusNode: isTvMode ? _tvPlayPauseFocusNode : null,
       onToggleShuffle: controller.toggleShuffle,
       onSkipPrevious: () => unawaited(controller.skipToPrevious()),
       onTogglePlayPause: () => unawaited(controller.togglePlayPause()),
@@ -5947,6 +6084,7 @@ class PlayerTransportControls extends StatelessWidget {
     required this.onSkipNext,
     required this.onCycleRepeatMode,
     this.compact = false,
+    this.playPauseFocusNode,
   });
 
   final bool isPlaying;
@@ -5954,6 +6092,7 @@ class PlayerTransportControls extends StatelessWidget {
   final bool shuffle;
   final PlayerRepeatMode repeatMode;
   final bool compact;
+  final FocusNode? playPauseFocusNode;
   final VoidCallback onToggleShuffle;
   final VoidCallback onSkipPrevious;
   final VoidCallback onTogglePlayPause;
@@ -6051,6 +6190,7 @@ class PlayerTransportControls extends StatelessWidget {
                     ? context.l10n.commonPause
                     : context.l10n.commonPlay,
                 child: FilledButton(
+                  focusNode: playPauseFocusNode,
                   style: FilledButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: Colors.black,
@@ -6182,6 +6322,8 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
     this.timeLabelsHeightFactor = 1.0,
     this.barRadius = 999.0,
     this.trackThickness = 5.5,
+    this.enableTvFocus = false,
+    this.onStepSeekMs,
   });
 
   final double progress;
@@ -6201,6 +6343,14 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
   /// 通常時のトラックの太さ（全展開では 3 まで細くなる）。
   final double trackThickness;
 
+  /// Google TV の D-pad フォーカスと左右 ±10 秒シークを有効にするか。
+  final bool enableTvFocus;
+
+  /// TV 左右キー押下時の相対シーク量（ミリ秒、常に左＝戻る・右＝進む）。
+  final ValueChanged<int>? onStepSeekMs;
+
+  static const int _tvStepSeekMs = 10000;
+
   @override
   Widget build(BuildContext context) {
     final trackHeight = isScrubbing ? trackThickness * 1.8 : trackThickness;
@@ -6215,108 +6365,132 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
         ? bufferedProgress.clamp(0.0, 1.0)
         : 0.0;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: enabled
-                  ? (d) => onScrubStart(
-                      scrubRatioForLocalX(
-                        localX: d.localPosition.dx,
-                        width: width,
-                      ),
-                    )
-                  : null,
-              onTapUp: enabled
-                  ? (d) => onScrubEnd(
-                      scrubRatioForLocalX(
-                        localX: d.localPosition.dx,
-                        width: width,
-                      ),
-                    )
-                  : null,
-              onTapCancel: enabled ? onScrubCancel : null,
-              onHorizontalDragStart: enabled
-                  ? (d) => onScrubStart(
-                      scrubRatioForLocalX(
-                        localX: d.localPosition.dx,
-                        width: width,
-                      ),
-                    )
-                  : null,
-              onHorizontalDragUpdate: enabled
-                  ? (d) => onScrubUpdate(
-                      scrubRatioForLocalX(
-                        localX: d.localPosition.dx,
-                        width: width,
-                      ),
-                    )
-                  : null,
-              onHorizontalDragEnd: enabled ? (_) => onScrubEnd(progress) : null,
-              onHorizontalDragCancel: enabled ? onScrubCancel : null,
-              child: SizedBox(
-                height: 28,
-                child: Center(
-                  child: ClipRRect(
-                    borderRadius: resolvedRadius,
-                    child: AnimatedContainer(
-                      duration: AppMotion.fast,
-                      curve: AppMotion.standard,
-                      height: trackHeight,
-                      width: double.infinity,
-                      color: Colors.white.withValues(
-                        alpha: isScrubbing ? 0.28 : 0.20,
-                      ),
-                      // シークバーは時間方向として固定する（RTL でも左が先頭）。
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (clampedBuffered > 0)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: FractionallySizedBox(
-                                key: const Key('player_scrub_buffered_bar'),
-                                widthFactor: clampedBuffered,
-                                heightFactor: 1.0,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(
-                                      alpha: isScrubbing ? 0.32 : 0.28,
-                                    ),
-                                    borderRadius: resolvedRadius,
-                                  ),
-                                ),
-                              ),
-                            ),
+    Widget buildTrackBar() {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          final gesture = GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: enabled
+                ? (d) => onScrubStart(
+                    scrubRatioForLocalX(
+                      localX: d.localPosition.dx,
+                      width: width,
+                    ),
+                  )
+                : null,
+            onTapUp: enabled
+                ? (d) => onScrubEnd(
+                    scrubRatioForLocalX(
+                      localX: d.localPosition.dx,
+                      width: width,
+                    ),
+                  )
+                : null,
+            onTapCancel: enabled ? onScrubCancel : null,
+            onHorizontalDragStart: enabled
+                ? (d) => onScrubStart(
+                    scrubRatioForLocalX(
+                      localX: d.localPosition.dx,
+                      width: width,
+                    ),
+                  )
+                : null,
+            onHorizontalDragUpdate: enabled
+                ? (d) => onScrubUpdate(
+                    scrubRatioForLocalX(
+                      localX: d.localPosition.dx,
+                      width: width,
+                    ),
+                  )
+                : null,
+            onHorizontalDragEnd: enabled ? (_) => onScrubEnd(progress) : null,
+            onHorizontalDragCancel: enabled ? onScrubCancel : null,
+            child: SizedBox(
+              height: 28,
+              child: Center(
+                child: ClipRRect(
+                  borderRadius: resolvedRadius,
+                  child: AnimatedContainer(
+                    duration: AppMotion.fast,
+                    curve: AppMotion.standard,
+                    height: trackHeight,
+                    width: double.infinity,
+                    color: Colors.white.withValues(
+                      alpha: isScrubbing ? 0.28 : 0.20,
+                    ),
+                    // シークバーは時間方向として固定する（RTL でも左が先頭）。
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (clampedBuffered > 0)
                           Align(
                             alignment: Alignment.centerLeft,
                             child: FractionallySizedBox(
-                              key: const Key('player_scrub_progress_bar'),
-                              widthFactor: clampedProgress,
+                              key: const Key('player_scrub_buffered_bar'),
+                              widthFactor: clampedBuffered,
                               heightFactor: 1.0,
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(
-                                    alpha: isScrubbing ? 1.0 : 0.88,
+                                    alpha: isScrubbing ? 0.32 : 0.28,
                                   ),
                                   borderRadius: resolvedRadius,
                                 ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: FractionallySizedBox(
+                            key: const Key('player_scrub_progress_bar'),
+                            widthFactor: clampedProgress,
+                            heightFactor: 1.0,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(
+                                  alpha: isScrubbing ? 1.0 : 0.88,
+                                ),
+                                borderRadius: resolvedRadius,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+          if (!enableTvFocus || !enabled) return gesture;
+          return TvFocusSurface(
+            ownsFocus: true,
+            borderRadius: resolvedRadius,
+            onKeyEvent: (node, event) {
+              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              // Time direction is always LTR even in RTL locales:
+              // Left = rewind 10s, Right = forward 10s.
+              if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+                onStepSeekMs?.call(-_tvStepSeekMs);
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+                onStepSeekMs?.call(_tvStepSeekMs);
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: gesture,
+          );
+        },
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        buildTrackBar(),
         ClipRect(
           child: Align(
             alignment: Alignment.topCenter,

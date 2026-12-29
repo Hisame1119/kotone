@@ -25,14 +25,19 @@ enum AppLayoutClass {
     LyricsSettingsState settings,
     bool canLockOrientation, {
     bool? deviceDefaultLandscape,
+    bool forceLandscape = false,
   }) {
     final isLandscapeShape = size.width > size.height;
+    if (forceLandscape && isLandscapeShape) {
+      return AppLayoutClass.wide;
+    }
     if (isLandscapeShape && size.height < 560 && !canLockOrientation) {
       return AppLayoutClass.wide;
     }
     final landscapeEnabled = AppLayout.effectiveLandscape(
       settings,
       deviceDefaultLandscape: deviceDefaultLandscape,
+      forceLandscape: forceLandscape,
     );
     if (!landscapeEnabled) {
       return AppLayoutClass.portrait;
@@ -88,10 +93,13 @@ class AppLayout {
   }
 
   /// 保存値があればそれ、なければ端末の初期値。
+  /// [forceLandscape] が true のときは保存値に関わらず常に横画面を有効にする（Google TV）。
   static bool effectiveLandscape(
     LyricsSettingsState settings, {
     bool? deviceDefaultLandscape,
+    bool forceLandscape = false,
   }) {
+    if (forceLandscape) return true;
     return settings.landscapeLayout ??
         deviceDefaultLandscape ??
         AppLayout.deviceDefaultLandscape();
@@ -133,7 +141,9 @@ class AppLayout {
     required LyricsSettingsState settings,
     required bool canLockOrientation,
     bool? deviceDefaultLandscape,
+    bool forceLandscape = false,
   }) {
+    if (forceLandscape) return false;
     if (canLockOrientation) return false;
     if (windowSize.width <= windowSize.height) return false;
     if (windowSize.height < 560) return false;
@@ -141,6 +151,7 @@ class AppLayout {
     return !effectiveLandscape(
       settings,
       deviceDefaultLandscape: deviceDefaultLandscape,
+      forceLandscape: forceLandscape,
     );
   }
 

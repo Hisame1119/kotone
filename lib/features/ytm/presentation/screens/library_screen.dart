@@ -17,6 +17,7 @@ import '../../../../app/ui_motion.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -346,6 +347,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
 
     final l10n = context.l10n;
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    Future<void> refreshLibrary() async {
+      final history = ref
+          .read(playerControllerProvider.notifier)
+          .refreshPlaybackHistory();
+      if (authState.isSignedIn) {
+        await Future.wait([
+          ref.read(ytmAccountLibraryProvider.notifier).refresh(),
+          _fetchRemoteLibraryPage(),
+        ]);
+      }
+      await history;
+    }
+
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
@@ -359,6 +375,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
         actions: [
+          if (isTvMode)
+            IconButton(
+              key: const Key('library_tv_refresh_btn'),
+              tooltip: l10n.commonRefresh,
+              onPressed: () => unawaited(refreshLibrary()),
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           if (canEditYtmPlaylists(ref))
             IconButton(
               key: const Key('library_new_playlist_btn'),
@@ -376,89 +399,84 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           const AccountSettingsButton(),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: () async {
-          final history = ref
-              .read(playerControllerProvider.notifier)
-              .refreshPlaybackHistory();
-          if (authState.isSignedIn) {
-            await Future.wait([
-              ref.read(ytmAccountLibraryProvider.notifier).refresh(),
-              _fetchRemoteLibraryPage(),
-            ]);
-          }
-          await history;
-        },
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.only(bottom: bottomInset),
-          children: [
-            _buildFilterChipsRow(),
-            _buildSortAndViewRow(context, serverSortOptions),
-            SmoothContentSwitcher(
-              duration: AppMotion.fast,
-              alignment: Alignment.topCenter,
-              child: Column(
-                key: ValueKey<String>(
-                  '${_filter?.name ?? 'unselected'}_${_isGridView}_${_localSort.name}_${_selectedServerSortLabel ?? ''}',
-                ),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (isDownloadsOnly) ...[
-                    _buildDownloadsContent(
-                      context,
-                      downloadsState: downloadsState,
-                      downloadedTracks: sortedDownloads,
-                      recentTracks: playerState.recentTracks,
-                      pinnedKeys: pinnedKeys,
-                    ),
-                  ] else ...[
-                    if (!authState.isSignedIn)
-                      _buildEmptyNotice(context, l10n.librarySignInNotice)
-                    else if ((_loadingRemotePage ||
-                            (_filter == null &&
-                                accountLibraryAsync.isLoading)) &&
-                        sortedRemoteItems.isEmpty)
-                      const Padding(
-                        key: ValueKey('library_account_loading'),
-                        padding: EdgeInsets.symmetric(vertical: 28),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    else if (sortedRemoteItems.isEmpty)
-                      _buildEmptyNotice(
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        left: isTvMode,
+        right: isTvMode,
+        child: RefreshIndicator(
+          onRefresh: refreshLibrary,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(bottom: bottomInset),
+            children: [
+              _buildFilterChipsRow(),
+              _buildSortAndViewRow(context, serverSortOptions),
+              SmoothContentSwitcher(
+                duration: AppMotion.fast,
+                alignment: Alignment.topCenter,
+                child: Column(
+                  key: ValueKey<String>(
+                    '${_filter?.name ?? 'unselected'}_${_isGridView}_${_localSort.name}_${_selectedServerSortLabel ?? ''}',
+                  ),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isDownloadsOnly) ...[
+                      _buildDownloadsContent(
                         context,
-                        _filter == null
-                            ? l10n.libraryEmptyAll
-                            : l10n.libraryEmptyFiltered(
-                                _libraryFilterLabel(l10n, _filter!),
-                              ),
-                      )
-                    else if (_isGridView)
-                      _LibraryArtworkGrid(
-                        tracks: sortedRemoteItems,
-                        queueContext: [
-                          for (final t in sortedRemoteItems)
-                            if (t.isPlayable) t,
-                        ],
+                        downloadsState: downloadsState,
+                        downloadedTracks: sortedDownloads,
+                        recentTracks: playerState.recentTracks,
                         pinnedKeys: pinnedKeys,
-                      )
-                    else
-                      for (final item in sortedRemoteItems)
-                        _LibraryItemRow(
-                          item: item,
+                      ),
+                    ] else ...[
+                      if (!authState.isSignedIn)
+                        _buildEmptyNotice(context, l10n.librarySignInNotice)
+                      else if ((_loadingRemotePage ||
+                              (_filter == null &&
+                                  accountLibraryAsync.isLoading)) &&
+                          sortedRemoteItems.isEmpty)
+                        const Padding(
+                          key: ValueKey('library_account_loading'),
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (sortedRemoteItems.isEmpty)
+                        _buildEmptyNotice(
+                          context,
+                          _filter == null
+                              ? l10n.libraryEmptyAll
+                              : l10n.libraryEmptyFiltered(
+                                  _libraryFilterLabel(l10n, _filter!),
+                                ),
+                        )
+                      else if (_isGridView)
+                        _LibraryArtworkGrid(
+                          tracks: sortedRemoteItems,
                           queueContext: [
                             for (final t in sortedRemoteItems)
                               if (t.isPlayable) t,
                           ],
-                          isPinned: pinnedKeys.contains(
-                            quickAccessTrackKey(item),
+                          pinnedKeys: pinnedKeys,
+                        )
+                      else
+                        for (final item in sortedRemoteItems)
+                          _LibraryItemRow(
+                            item: item,
+                            queueContext: [
+                              for (final t in sortedRemoteItems)
+                                if (t.isPlayable) t,
+                            ],
+                            isPinned: pinnedKeys.contains(
+                              quickAccessTrackKey(item),
+                            ),
                           ),
-                        ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1370,36 +1388,43 @@ class LibraryHistoryScreen extends ConsumerWidget {
         MediaQuery.paddingOf(context).bottom;
 
     final l10n = context.l10n;
+    final isTvMode = ref.watch(isTvModeProvider);
     return Scaffold(
       appBar: AppBar(title: Text(l10n.libraryHistoryTitle)),
-      body: RefreshIndicator(
-        onRefresh: () => ref
-            .read(playerControllerProvider.notifier)
-            .refreshPlaybackHistory(),
-        child: recentTracks.isEmpty
-            ? ListView(
-                key: const Key('library_history_list'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(16, 24, 16, bottomInset),
-                children: [
-                  Text(
-                    l10n.libraryHistoryEmpty,
-                    style: Theme.of(context).textTheme.bodyMedium
-                        ?.copyWith(color: context.kotoneTheme.fg(0.60)),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        left: isTvMode,
+        right: isTvMode,
+        child: RefreshIndicator(
+          onRefresh: () => ref
+              .read(playerControllerProvider.notifier)
+              .refreshPlaybackHistory(),
+          child: recentTracks.isEmpty
+              ? ListView(
+                  key: const Key('library_history_list'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(16, 24, 16, bottomInset),
+                  children: [
+                    Text(
+                      l10n.libraryHistoryEmpty,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: context.kotoneTheme.fg(0.60)),
+                    ),
+                  ],
+                )
+              : ListView.builder(
+                  key: const Key('library_history_list'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.only(bottom: bottomInset),
+                  itemCount: recentTracks.length,
+                  // 選んだ 1 曲だけをキューにする（続きは自動再生）
+                  itemBuilder: (context, index) => YtmTrackTile(
+                    track: recentTracks[index],
+                    queueContext: [recentTracks[index]],
                   ),
-                ],
-              )
-            : ListView.builder(
-                key: const Key('library_history_list'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.only(bottom: bottomInset),
-                itemCount: recentTracks.length,
-                // 選んだ 1 曲だけをキューにする（続きは自動再生）
-                itemBuilder: (context, index) => YtmTrackTile(
-                  track: recentTracks[index],
-                  queueContext: [recentTracks[index]],
                 ),
-              ),
+        ),
       ),
     );
   }
