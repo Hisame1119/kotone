@@ -907,5 +907,11 @@
   "menuNotInterested": "Не цікавить",
   "menuNotInterestedDone": "Більше не показуватиметься у швидкому доступі",
   "menuNotInterestedFailed": "Не вдалося позначити як «Не цікавить»",
-  "stationHistoryTitle": "Історія станцій"
+  "stationHistoryTitle": "Історія станцій",
+  "menuHideStation": "Приховати цю станцію",
+  "menuUnhideStation": "Знову показувати цю станцію",
+  "menuHideStationDone": "Станцію приховано",
+  "stationEmptyHiddenHint": "Ви приховали всі станції. Повернути їх можна в налаштуваннях, у розділі «{page}».",
+  "settingsHiddenStationsTitle": "Приховані станції",
+  "settingsHiddenStationsEmpty": "Немає прихованих станцій"
 }

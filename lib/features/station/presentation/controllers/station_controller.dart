@@ -22,9 +22,11 @@ import '../../../ytm/data/ytm_live_availability_api.dart';
 import '../../../ytm/data/ytm_live_stream_api.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
+import '../../domain/station_identity.dart';
 import '../../domain/station_models.dart';
 import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
+import '../providers/station_hidden_provider.dart';
 
 /// Outcome of trying to start the live video.
 enum _LiveVideoStart { started, unavailable, offAir, refused }
@@ -47,6 +49,10 @@ class StationController extends Notifier<StationState> {
 
   /// Most off-air stations passed over in a row before giving up.
   static const int maxOffAirSkips = 5;
+
+  /// Playing time after which a station the user did not pick by name counts as
+  /// played.
+  static const int playedAfterSeconds = 30;
 
   static const int _maxVisibilityRetries = 2;
   static const Duration _visibilityRetryDelay = Duration(milliseconds: 50);
@@ -80,8 +86,12 @@ class StationController extends Notifier<StationState> {
   /// Visibility handoff generation incremented on cancel/handoff.
   int _visibilityGeneration = 0;
 
-  /// Playback generation for which history has already been recorded once.
-  int _historyRecordedGeneration = -1;
+  /// The stay at the loaded station, kept over recoveries and backend changes.
+  _StationVisit? _visit;
+  Timer? _watchTimer;
+
+  /// Pauses asked for so far. The backend reports a pause only later.
+  int _pauseRequests = 0;
 
   /// Recovery counter for the current station.
   int _recoveryAttempts = 0;
@@ -125,6 +135,7 @@ class StationController extends Notifier<StationState> {
       _visibilityGeneration++;
       _settleTimer?.cancel();
       _settleTimer = null;
+      _endVisit();
       _liveStreamCancelToken?.cancel('disposed');
       _liveStreamCancelToken = null;
       _stateSub?.cancel();
@@ -137,6 +148,7 @@ class StationController extends Notifier<StationState> {
       _lifecycleListener?.dispose();
     });
     listenSelf(_syncMediaSession);
+    listenSelf((_, _) => _syncWatchTimer());
     try {
       _lifecycleListener?.dispose();
       _lifecycleListener = AppLifecycleListener(
@@ -186,7 +198,9 @@ class StationController extends Notifier<StationState> {
     });
     // The audio backend pauses and ducks itself; the video needs to be told.
     _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
-      if (!_owns || !state.isActive || !state.isUsingVideoBackend) return;
+      if (!_owns || !state.isActive) return;
+      _pauseRequests++;
+      if (!state.isUsingVideoBackend) return;
       _resumeOnReturn = false;
       unawaited(_videoBackend.pause());
     });
@@ -230,7 +244,7 @@ class StationController extends Notifier<StationState> {
           status: StationPlaybackStatus.playing,
           clearError: true,
         );
-        _recordHistoryOnce();
+        _recordOpened();
       case PlayerPlaybackStatus.paused:
         state = state.copyWith(status: StationPlaybackStatus.paused);
       case PlayerPlaybackStatus.loading:
@@ -517,6 +531,7 @@ class StationController extends Notifier<StationState> {
   void setAppForeground(bool foreground) {
     if (!ref.mounted || _isAppForeground == foreground) return;
     _isAppForeground = foreground;
+    _syncWatchTimer();
     if (!foreground) {
       _resumeOnReturn =
           _owns &&
@@ -543,6 +558,7 @@ class StationController extends Notifier<StationState> {
   }
 
   Future<void> _pauseLoaded() {
+    _pauseRequests++;
     _backend.cancelPendingInterruptionResume();
     _resumeOnReturn = false;
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
@@ -557,22 +573,19 @@ class StationController extends Notifier<StationState> {
     return [
       temporary,
       for (final t in catalog)
-        if (t.videoId != temporary.videoId) t,
+        if (!isSameStation(t, temporary)) t,
     ];
   }
 
-  /// Puts the shown and the loaded station back into [items] when they were
-  /// only dropped for being off the air or for being removed from the history.
-  /// They go once the user is elsewhere.
+  /// Puts the shown and the loaded station back into [items] when they are not
+  /// listed anymore. They go once the user is elsewhere.
   List<YtmTrack> _keepShown(List<YtmTrack> items) {
-    final offAir = ref.read(stationAvailabilityProvider);
-    final removed = ref.read(stationHistoryProvider.notifier).removedIds;
     var result = items;
-    for (final track in [state.current, state.loadedTrack]) {
-      if (track == null ||
-          !(offAir.contains(track.videoId) ||
-              removed.contains(track.videoId)) ||
-          result.any((t) => t.videoId == track.videoId)) {
+    for (final track in [
+      if (state.autoPlayArmed) state.current,
+      state.loadedTrack,
+    ]) {
+      if (track == null || result.any((t) => t.videoId == track.videoId)) {
         continue;
       }
       // Behind the nearest listed station before it, to keep the order.
@@ -593,7 +606,8 @@ class StationController extends Notifier<StationState> {
         temporary != null &&
         temporary.videoId != currentId &&
         temporary.videoId != state.loadedVideoId &&
-        ref.read(stationAvailabilityProvider).contains(temporary.videoId);
+        (ref.read(stationAvailabilityProvider).contains(temporary.videoId) ||
+            _isHidden(temporary));
     final items = _keepShown(
       _mergeItems(dropTemporary ? null : temporary, catalog),
     );
@@ -610,12 +624,74 @@ class StationController extends Notifier<StationState> {
     );
   }
 
+  bool _isHidden(YtmTrack track) =>
+      ref.read(stationHiddenProvider)?.any((t) => isSameStation(t, track)) ??
+      false;
+
+  /// Hides [track] from the list. A shown station gives way to the next one, or
+  /// stops when it is the only one.
+  Future<void> hideStation(YtmTrack track) async {
+    final hidden = ref.read(stationHiddenProvider.notifier);
+    final index = state.items.indexWhere((t) => t.videoId == track.videoId);
+    final isShown =
+        index >= 0 &&
+        (state.current?.videoId == track.videoId ||
+            state.loadedVideoId == track.videoId);
+    // On the TV the station stays until the user moves on.
+    if (!isShown || ref.read(playbackTargetProvider) != PlaybackTarget.phone) {
+      await hidden.hide(track);
+      return;
+    }
+    _settleTimer?.cancel();
+    final play =
+        state.isActive && _owns && state.status != StationPlaybackStatus.paused;
+    final count = state.items.length;
+    YtmTrack? next;
+    for (var i = 1; i < count && next == null; i++) {
+      final candidate = state.items[(index + i) % count];
+      if (!isSameStation(candidate, track)) next = candidate;
+    }
+    final wasArmed = state.autoPlayArmed;
+    final temporary = state.temporary;
+    state = state.copyWith(
+      index: next == null ? null : state.items.indexOf(next),
+      switchStep: 1,
+      clearTemporary: temporary != null && isSameStation(temporary, track),
+    );
+    if (next == null || !play) {
+      await close();
+      if (!ref.mounted) return;
+      state = state.copyWith(autoPlayArmed: next != null && wasArmed);
+    }
+    final generation = _generation;
+    final pauseRequests = _pauseRequests;
+    await hidden.hide(track);
+    if (!ref.mounted) return;
+    _applyCatalog(ref.read(stationCatalogProvider));
+    // Not when the user went elsewhere, paused or closed the player meanwhile.
+    if (next != null &&
+        play &&
+        generation == _generation &&
+        pauseRequests == _pauseRequests &&
+        _owns &&
+        state.status != StationPlaybackStatus.paused &&
+        state.current?.videoId == next.videoId) {
+      await _playIndex(state.index);
+    }
+  }
+
   /// Opens [track] immediately (inserting as temporary head if outside catalog).
   Future<void> openAndPlay(YtmTrack track) async {
     if (!track.isLiveStream || track.videoId.isEmpty) return;
     final catalog = ref.read(stationCatalogProvider);
     final inCatalog = catalog.any((t) => t.videoId == track.videoId);
-    final temporary = inCatalog ? state.temporary : track;
+    final previous = state.temporary;
+    final temporary = !inCatalog
+        ? track
+        // An older broadcast of the same station gives way.
+        : previous != null && isSameStation(previous, track)
+        ? null
+        : previous;
     final items = _mergeItems(temporary, catalog);
     final index = items.indexWhere((t) => t.videoId == track.videoId);
     _settleTimer?.cancel();
@@ -629,12 +705,20 @@ class StationController extends Notifier<StationState> {
     if (state.loadedVideoId == track.videoId &&
         _owns &&
         state.status != StationPlaybackStatus.error) {
-      if (!state.isPlaying) {
+      _visitOf(track).opened = true;
+      if (state.isPlaying) {
+        _recordOpened();
+      } else {
         await _playLoaded();
       }
       return;
     }
-    await _playIndex(state.index, chosenByUser: true, skipOffAir: false);
+    await _playIndex(
+      state.index,
+      chosenByUser: true,
+      opened: true,
+      skipOffAir: false,
+    );
   }
 
   /// Updates the focused station index and schedules auto-play after [settleDelay].
@@ -761,6 +845,7 @@ class StationController extends Notifier<StationState> {
     _visibilityGeneration++;
     _settleTimer?.cancel();
     _settleTimer = null;
+    _endVisit();
     _liveStreamCancelToken?.cancel('handoff_to_song');
     _liveStreamCancelToken = null;
 
@@ -835,6 +920,7 @@ class StationController extends Notifier<StationState> {
     int index, {
     bool recovery = false,
     bool chosenByUser = false,
+    bool opened = false,
     bool skipOffAir = true,
     int offAirSkips = 0,
   }) async {
@@ -848,6 +934,8 @@ class StationController extends Notifier<StationState> {
     final generation = ++_generation;
     _visibilityGeneration++;
     if (!recovery) _recoveryAttempts = 0;
+    final visit = _visitOf(track);
+    if (opened) visit.opened = true;
 
     final token = CancelToken();
     _liveStreamCancelToken?.cancel('play_index');
@@ -1186,17 +1274,78 @@ class StationController extends Notifier<StationState> {
     );
   }
 
-  /// Records station history once when playback starts.
-  void _recordHistoryOnce() {
-    if (_historyRecordedGeneration == _generation) return;
+  /// The running visit when it is one of [track], else a new one.
+  _StationVisit _visitOf(YtmTrack track) {
+    final visit = _visit;
+    if (visit != null && visit.videoId == track.videoId) return visit;
+    _endVisit();
+    return _visit = _StationVisit(track.videoId, _account);
+  }
+
+  void _endVisit() {
+    _visit = null;
+    _watchTimer?.cancel();
+    _watchTimer = null;
+  }
+
+  (String, int) get _account {
+    final auth = ref.read(authControllerProvider);
+    return (auth.feedCacheScope, auth.feedRevision);
+  }
+
+  /// Counts the playing time of a station that was not opened by name.
+  ///
+  /// The OS may stop a video in the background without a state change, so its
+  /// time counts only while the app is in front.
+  void _syncWatchTimer() {
+    final visit = _visit;
+    final counts =
+        visit != null &&
+        !visit.playsRecorded &&
+        state.isPlaying &&
+        state.loadedVideoId == visit.videoId &&
+        (!state.isUsingVideoBackend || _isAppForeground);
+    if (!counts) {
+      _watchTimer?.cancel();
+      _watchTimer = null;
+      return;
+    }
+    _watchTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (++visit.playedSeconds < playedAfterSeconds) return;
+      _recordPlay(visit);
+      _syncWatchTimer();
+    });
+  }
+
+  /// Records a station the user opened as soon as it plays.
+  void _recordOpened() {
+    final visit = _visit;
     final track = state.loadedTrack;
-    if (track == null) return;
-    ref.read(stationAvailabilityProvider.notifier).markOnAir(track.videoId);
-    _historyRecordedGeneration = _generation;
-    ref.read(stationHistoryProvider.notifier).record(track);
-    ref.read(playerControllerProvider.notifier).recordExternalRecent(track);
+    if (visit == null || !visit.opened || track?.videoId != visit.videoId) {
+      return;
+    }
+    if (!visit.openedRecorded) {
+      visit.openedRecorded = true;
+      if (!_isHidden(track!)) {
+        ref.read(stationHistoryProvider.notifier).record(track);
+      }
+    }
+    _recordPlay(visit);
+    _syncWatchTimer();
+  }
+
+  /// Records the visit in the recent tracks and the account history, once.
+  void _recordPlay(_StationVisit visit) {
+    final track = state.loadedTrack;
+    if (visit.playsRecorded || track?.videoId != visit.videoId) return;
+    visit.playsRecorded = true;
+    ref.read(playerControllerProvider.notifier).recordExternalRecent(track!);
     final signedIn = ref.read(authControllerProvider).isSignedIn;
-    if (!signedIn || !ref.read(playbackHistoryProvider)) return;
+    if (!signedIn ||
+        visit.account != _account ||
+        !ref.read(playbackHistoryProvider)) {
+      return;
+    }
     final api = ref.read(ytmInnerTubeClientProvider);
     unawaited(() async {
       try {
@@ -1204,6 +1353,22 @@ class StationController extends Notifier<StationState> {
       } catch (_) {}
     }());
   }
+}
+
+/// What is known about the stay at one station, from start to leaving it.
+class _StationVisit {
+  _StationVisit(this.videoId, this.account);
+
+  final String videoId;
+
+  /// Account the visit began with. Another one must not get it in its history.
+  final (String, int) account;
+
+  /// Picked by name on another page, not reached by swiping.
+  bool opened = false;
+  bool openedRecorded = false;
+  bool playsRecorded = false;
+  int playedSeconds = 0;
 }
 
 /// Splits the wait for a station into resolving, preparing and the total,

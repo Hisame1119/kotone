@@ -776,6 +776,13 @@ class YtmShelf {
 
   bool get isEpisodeShelf => episodes.isNotEmpty;
 
+  /// Whether this is the "Listen together" shelf, which holds the stations.
+  /// Requests always use `hl: ja`; the English title is only a safeguard.
+  bool get isListenTogether {
+    final name = title.trim().toLowerCase();
+    return name.contains('一緒に聴く') || name.contains('listen together');
+  }
+
   /// Copies this shelf with other items, usually a subset, keeping everything
   /// else. Episode details follow the order of [newItems] and are dropped when
   /// one of them has none.

@@ -11,6 +11,7 @@ import 'package:ytm_lyrics_ios/features/station/domain/station_models.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_availability_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_hidden_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_availability_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
@@ -86,7 +87,7 @@ void main() {
   late bool lowPower;
   late Duration originalRetryDelay;
 
-  setUp(() {
+  setUp(() async {
     SharedPreferences.setMockInitialValues({});
     originalRetryDelay = StationController.resolveRetryDelay;
     StationController.resolveRetryDelay = Duration.zero;
@@ -106,6 +107,9 @@ void main() {
         stationPinnedProvider.overrideWith((ref) => pinned),
       ],
     );
+    // The list stays empty until the hidden stations are loaded.
+    container.read(stationHiddenProvider);
+    await _flush();
   });
 
   tearDown(() {

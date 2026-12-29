@@ -907,5 +907,11 @@
   "menuNotInterested": "ไม่สนใจ",
   "menuNotInterestedDone": "จะไม่แสดงในการเข้าถึงด่วนอีก",
   "menuNotInterestedFailed": "ทำเครื่องหมายว่าไม่สนใจไม่ได้",
-  "stationHistoryTitle": "ประวัติสถานี"
+  "stationHistoryTitle": "ประวัติสถานี",
+  "menuHideStation": "ซ่อนสถานีนี้",
+  "menuUnhideStation": "แสดงสถานีนี้อีกครั้ง",
+  "menuHideStationDone": "ซ่อนสถานีแล้ว",
+  "stationEmptyHiddenHint": "คุณซ่อนสถานีทั้งหมดไว้ นำกลับมาแสดงได้ที่ \"{page}\" ในการตั้งค่า",
+  "settingsHiddenStationsTitle": "สถานีที่ซ่อนไว้",
+  "settingsHiddenStationsEmpty": "ไม่มีสถานีที่ซ่อนไว้"
 }

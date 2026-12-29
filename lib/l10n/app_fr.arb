@@ -907,5 +907,11 @@
   "menuNotInterested": "Pas intéressé",
   "menuNotInterestedDone": "Ne s’affichera plus dans l’accès rapide",
   "menuNotInterestedFailed": "Impossible de marquer comme « Pas intéressé »",
-  "stationHistoryTitle": "Historique des stations"
+  "stationHistoryTitle": "Historique des stations",
+  "menuHideStation": "Masquer cette station",
+  "menuUnhideStation": "Afficher à nouveau cette station",
+  "menuHideStationDone": "Station masquée",
+  "stationEmptyHiddenHint": "Vous avez masqué toutes les stations. Vous pouvez les rétablir dans « {page} », dans les Paramètres.",
+  "settingsHiddenStationsTitle": "Stations masquées",
+  "settingsHiddenStationsEmpty": "Aucune station masquée"
 }

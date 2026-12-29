@@ -907,5 +907,11 @@
   "menuNotInterested": "No me interesa",
   "menuNotInterestedDone": "Ya no aparecerá en Acceso rápido",
   "menuNotInterestedFailed": "No se pudo marcar como «No me interesa»",
-  "stationHistoryTitle": "Historial de estaciones"
+  "stationHistoryTitle": "Historial de estaciones",
+  "menuHideStation": "Ocultar esta estación",
+  "menuUnhideStation": "Volver a mostrar esta estación",
+  "menuHideStationDone": "Estación oculta",
+  "stationEmptyHiddenHint": "Has ocultado todas las estaciones. Puedes recuperarlas en Configuración, en «{page}».",
+  "settingsHiddenStationsTitle": "Estaciones ocultas",
+  "settingsHiddenStationsEmpty": "No hay estaciones ocultas"
 }

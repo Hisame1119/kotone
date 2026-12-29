@@ -907,5 +907,11 @@
   "menuNotInterested": "İlgilenmiyorum",
   "menuNotInterestedDone": "Artık hızlı erişimde gösterilmeyecek",
   "menuNotInterestedFailed": "“İlgilenmiyorum” olarak işaretlenemedi",
-  "stationHistoryTitle": "İstasyon geçmişi"
+  "stationHistoryTitle": "İstasyon geçmişi",
+  "menuHideStation": "Bu istasyonu gizle",
+  "menuUnhideStation": "Bu istasyonu yeniden göster",
+  "menuHideStationDone": "İstasyon gizlendi",
+  "stationEmptyHiddenHint": "Tüm istasyonları gizlediniz. Ayarlar’daki “{page}” bölümünden geri getirebilirsiniz.",
+  "settingsHiddenStationsTitle": "Gizlenen istasyonlar",
+  "settingsHiddenStationsEmpty": "Gizlenen istasyon yok"
 }

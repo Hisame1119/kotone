@@ -14,6 +14,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
@@ -27,13 +28,14 @@ import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../tv/presentation/widgets/tv_back_coordinator.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
+import '../../domain/station_identity.dart';
 import '../../domain/station_live_chat_models.dart';
 import '../../domain/station_models.dart';
 import '../controllers/station_controller.dart';
 import '../controllers/station_live_chat_controller.dart';
 import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
-import '../providers/station_shelf_provider.dart';
+import '../providers/station_hidden_provider.dart';
 import '../widgets/station_action_rail.dart';
 import '../widgets/station_channel_row.dart';
 import '../widgets/station_comments_sheet.dart';
@@ -175,6 +177,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   /// The stations are still to be checked during this visit.
   bool _awaitsAvailabilityCheck = false;
+
+  /// The next first station comes from undoing "hide".
+  bool _undoingHide = false;
   bool? _likeFeedbackLiked;
   int _likeFeedbackSeq = 0;
   Timer? _likeFeedbackTimer;
@@ -229,10 +234,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(
-        ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
-      );
-      unawaited(ref.read(stationShelfProvider.notifier).ensureFetched());
+      _ensureStations();
       if (widget.isPageVisible) _checkAvailabilityOncePlaying();
       _syncVisibilityNow();
       if (widget.isPageVisible) {
@@ -241,6 +243,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
       }
     });
   }
+
+  void _ensureStations({bool force = false}) => unawaited(
+    ref
+        .read(stationSearchDiscoveryProvider.notifier)
+        .ensureNeeded(force: force),
+  );
 
   /// Checks the listed stations once per visit, after one started to play:
   /// starting it must not compete with the checks.
@@ -275,7 +283,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
             _chatNotifier.deactivate();
           }
         } else {
-          unawaited(ref.read(stationShelfProvider.notifier).ensureFetched());
+          _ensureStations();
           _checkAvailabilityOncePlaying();
           unawaited(_stationNotifier.ensurePlayingCurrent());
           _syncChatActivation();
@@ -782,7 +790,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
           setState(() => _likeFeedbackLiked = null);
         }
         if (prev == null && next != null && widget.isPageVisible) {
-          unawaited(_stationNotifier.ensurePlayingCurrent());
+          if (_undoingHide) {
+            _undoingHide = false;
+          } else {
+            unawaited(_stationNotifier.ensurePlayingCurrent());
+          }
         }
         if (next == null || next.isEmpty) {
           if (_isExpanded) _exitExpandedToVertical();
@@ -796,6 +808,16 @@ class _StationScreenState extends ConsumerState<StationScreen>
             unawaited(_chatNotifier.activate(next));
           }
         }
+      },
+    );
+
+    // The stations of another account have to be looked for again.
+    ref.listen(
+      authControllerProvider.select(
+        (s) => (s.isLoading, s.feedCacheScope, s.feedRevision),
+      ),
+      (_, _) {
+        if (widget.isPageVisible) _ensureStations();
       },
     );
 
@@ -882,8 +904,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   ),
                   if (state.items.isEmpty)
                     _StationEmpty(
-                      isTvMode: isTvMode,
-                      onRetry: isTvMode ? _refreshStationCatalog : null,
+                      allHidden: ref.watch(stationAllHiddenProvider),
+                      onRetry: _refreshStationCatalog,
                     )
                   else if (isWide)
                     _buildWidePager(
@@ -935,12 +957,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
-  void _refreshStationCatalog() {
-    ref.invalidate(stationSearchDiscoveryProvider);
-    unawaited(
-      ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
-    );
-  }
+  void _refreshStationCatalog() => _ensureStations(force: true);
 
   void _skipStationOnTv(int delta, int currentIndex, int totalCount) {
     final targetIndex = currentIndex + delta;
@@ -1500,6 +1517,29 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
+  void _hideStation(YtmTrack track, AppMessagePresenter presenter) {
+    final l10n = context.l10n;
+    unawaited(_stationNotifier.hideStation(track));
+    presenter.show(
+      l10n.menuHideStationDone,
+      // Beside the action rail: over it, "undo" would lie on the "more" button
+      // needed for hiding the next station.
+      margin: const EdgeInsetsDirectional.fromSTEB(16, 0, 80, 12),
+      actionLabel: l10n.commonUndo,
+      onAction: () {
+        if (!mounted) return;
+        // Coming back to an empty list must not start playback.
+        _undoingHide = ref.read(stationControllerProvider).items.isEmpty;
+        unawaited(() async {
+          await ref.read(stationHiddenProvider.notifier).unhide(track);
+          // The page hears of the station in the next frame, if it came back.
+          await WidgetsBinding.instance.endOfFrame;
+          _undoingHide = false;
+        }());
+      },
+    );
+  }
+
   Future<void> _showMore(BuildContext context, YtmTrack track) {
     final playerNotifier = ref.read(playerControllerProvider.notifier);
     final presenter = AppMessagePresenter.of(context);
@@ -1517,6 +1557,11 @@ class _StationScreenState extends ConsumerState<StationScreen>
         final inHistory = sheetRef.watch(
           stationHistoryProvider.select(
             (history) => history.any((t) => t.videoId == track.videoId),
+          ),
+        );
+        final isHidden = sheetRef.watch(
+          stationHiddenProvider.select(
+            (hidden) => hidden?.any((t) => isSameStation(t, track)) ?? false,
           ),
         );
         final l10n = sheetContext.l10n;
@@ -1553,6 +1598,22 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   severity: AppMessageSeverity.info,
                 );
               },
+            ),
+          if (isHidden)
+            PlayerMoreSheetItem(
+              key: const Key('station_unhide'),
+              icon: Icons.visibility_outlined,
+              label: l10n.menuUnhideStation,
+              onTap: () => unawaited(
+                ref.read(stationHiddenProvider.notifier).unhide(track),
+              ),
+            )
+          else if (track.isStation)
+            PlayerMoreSheetItem(
+              key: const Key('station_hide'),
+              icon: Icons.visibility_off_outlined,
+              label: l10n.menuHideStation,
+              onTap: () => _hideStation(track, presenter),
             ),
         ];
       },
@@ -2308,10 +2369,11 @@ class _StationArtwork extends StatelessWidget {
 }
 
 class _StationEmpty extends StatelessWidget {
-  const _StationEmpty({this.isTvMode = false, this.onRetry});
+  const _StationEmpty({required this.allHidden, required this.onRetry});
 
-  final bool isTvMode;
-  final VoidCallback? onRetry;
+  /// Whether there are stations, but the user hides them all.
+  final bool allHidden;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -2341,7 +2403,9 @@ class _StationEmpty extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                l10n.stationEmptyHint,
+                allHidden
+                    ? l10n.stationEmptyHiddenHint(l10n.settingsCatAudio)
+                    : l10n.stationEmptyHint,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 14,
@@ -2349,18 +2413,16 @@ class _StationEmpty extends StatelessWidget {
                   color: Colors.white.withValues(alpha: 0.72),
                 ),
               ),
-              if (isTvMode && onRetry != null) ...[
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  key: const Key('station_empty_retry_btn'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
-                  ),
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(l10n.commonRetry),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                key: const Key('station_empty_retry_btn'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(kMinTapTarget, kMinTapTarget),
                 ),
-              ],
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(l10n.commonRetry),
+              ),
             ],
           ),
         ),

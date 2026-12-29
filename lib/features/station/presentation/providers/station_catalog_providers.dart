@@ -8,10 +8,12 @@ import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/station_history_store.dart';
+import '../../domain/station_identity.dart';
 import 'station_availability_provider.dart';
+import 'station_hidden_provider.dart';
 import 'station_shelf_provider.dart';
 
-/// ステーションページの一覧を、固定 → ホーム（覚えた棚の局を含む）→ 履歴 → 検索の順に、
+/// ステーションページの一覧を、固定 → 「一緒に聴く」の棚（覚えた局を含む）→ 自分で開いた局 → 検索の順に、
 /// videoId で重複を除いて組み立てる。ステーション以外は含めない。
 List<YtmTrack> buildStationCatalog({
   List<YtmTrack> pinned = const [],
@@ -35,15 +37,11 @@ final stationHistoryStoreProvider = Provider<StationHistoryStore>(
   (_) => const StationHistoryStore(),
 );
 
-/// 再生したステーションの履歴。
+/// 自分で選んで開いたステーションの履歴。
 class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
   bool _loaded = false;
   Future<void> _historyLoaded = Future.value();
   final List<YtmTrack> _pendingBeforeLoad = [];
-  final Set<String> _removedIds = {};
-
-  /// Stations removed since the app started and not played again.
-  Set<String> get removedIds => Set.unmodifiable(_removedIds);
 
   @override
   List<YtmTrack> build() {
@@ -66,10 +64,9 @@ class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
     }
   }
 
-  /// 再生を始めたステーションを先頭へ入れる。ステーション以外は入れない。
+  /// 開いて再生が始まったステーションを先頭へ入れる。ステーション以外は入れない。
   void record(YtmTrack track) {
     if (!track.isStation || track.videoId.isEmpty) return;
-    _removedIds.remove(track.videoId);
     final clean = track.copyWith(clearDurationSeconds: true);
     if (!_loaded) {
       _pendingBeforeLoad.insert(0, clean);
@@ -84,8 +81,6 @@ class StationHistoryNotifier extends Notifier<List<YtmTrack>> {
   Future<void> remove(String videoId) async {
     await _historyLoaded;
     if (!ref.mounted || !state.any((t) => t.videoId == videoId)) return;
-    // Known before the lists follow, so that the shown station can be kept.
-    _removedIds.add(videoId);
     state = [
       for (final t in state)
         if (t.videoId != videoId) t,
@@ -101,8 +96,8 @@ final stationHistoryProvider =
 
 /// 検索で見つけたステーション（メモリに [cacheTtl] だけ保持）。
 ///
-/// アプリ起動時には取得しない。ステーションページを初めて表示したときに
-/// [ensureFetched] を呼ぶ。
+/// 棚にも固定にも局が無い時だけ使う。アプリ起動時には取得しない。
+/// ステーションページを表示するたびに [ensureNeeded] を呼ぶ。
 class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
   static const Duration cacheTtl = Duration(hours: 6);
 
@@ -129,6 +124,16 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
     final foundAt = _foundAt;
     return foundAt != null &&
         clock().difference(foundAt) < StationAvailabilityNotifier.resultTtl;
+  }
+
+  /// Looks for the shelf of the current account, and searches only when there
+  /// is neither a shelf nor a pinned station. With [force] nothing cached is
+  /// used.
+  Future<void> ensureNeeded({bool force = false}) async {
+    await ref.read(stationShelfProvider.notifier).ensureFetched(force: force);
+    if (!ref.mounted || !ref.read(stationSearchNeededProvider)) return;
+    if (force) _retryAfter = null;
+    await ensureFetched();
   }
 
   Future<void> ensureFetched() {
@@ -187,6 +192,7 @@ final stationSearchDiscoveryProvider =
 
 /// 直近に出した一覧診断ログの要約（同じ内容を繰り返し出さないため）。
 String? _lastCatalogLogSummary;
+String? _lastListLogSummary;
 
 /// Stations the user pinned. They stay listed while off the air.
 final stationPinnedProvider = Provider<List<YtmTrack>>((ref) {
@@ -200,20 +206,66 @@ final stationPinnedProvider = Provider<List<YtmTrack>>((ref) {
   ];
 });
 
-/// ステーションページの一覧（一時項目を除く）。配信していない局は、固定した
-/// ものだけ残す。
+/// Every known station once, without those off the air.
+final _mergedStationsProvider = Provider<List<YtmTrack>>(
+  (ref) => mergeStations(
+    ref.watch(stationUnfilteredCatalogProvider),
+    offAir: ref.watch(stationAvailabilityProvider),
+    pinnedIds: {for (final t in ref.watch(stationPinnedProvider)) t.videoId},
+  ),
+);
+
+/// ステーションページの一覧（一時項目を除く）。同じ局は 1 つにまとめ、
+/// 配信していない局は固定したものだけ残し、表示しない局を外す。
 final stationCatalogProvider = Provider<List<YtmTrack>>((ref) {
   final all = ref.watch(stationUnfilteredCatalogProvider);
-  final offAir = ref.watch(stationAvailabilityProvider);
-  if (offAir.isEmpty) return all;
-  final pinnedIds = {
-    for (final t in ref.watch(stationPinnedProvider)) t.videoId,
-  };
-  return [
-    for (final t in all)
-      if (!offAir.contains(t.videoId) || pinnedIds.contains(t.videoId)) t,
+  final hidden = ref.watch(stationHiddenProvider);
+  // Nothing hidden may show up, not even for a moment.
+  if (hidden == null) return const [];
+  final merged = ref.watch(_mergedStationsProvider);
+  final listed = [
+    for (final t in merged)
+      if (!hidden.any((h) => isSameStation(h, t))) t,
   ];
+  final summary =
+      'listed total=${listed.length} known=${all.length} '
+      'merged=${all.length - merged.length} '
+      'hidden=${merged.length - listed.length}';
+  if (summary != _lastListLogSummary) {
+    _lastListLogSummary = summary;
+    DeviceLog.write('station', summary);
+  }
+  return listed;
 });
+
+/// Whether there are stations, but the user hides them all.
+final stationAllHiddenProvider = Provider<bool>((ref) {
+  final hidden = ref.watch(stationHiddenProvider);
+  if (hidden == null || hidden.isEmpty) return false;
+  final merged = ref.watch(_mergedStationsProvider);
+  return merged.isNotEmpty &&
+      merged.every((t) => hidden.any((h) => isSameStation(h, t)));
+});
+
+/// Whether the list has to be filled from the search: nothing is pinned and the
+/// shelf has no station on the air. Hidden stations count, so that hiding them
+/// all does not bring in unknown ones.
+final stationSearchNeededProvider = Provider<bool>((ref) {
+  if (ref.watch(stationPinnedProvider).any(_isListable)) return false;
+  final offAir = ref.watch(stationAvailabilityProvider);
+  return ![
+    ..._homeStations(ref),
+    ...ref.watch(stationShelfProvider),
+  ].any((t) => !offAir.contains(t.videoId));
+});
+
+bool _isListable(YtmTrack track) => track.isStation && track.videoId.isNotEmpty;
+
+/// Stations in the "Listen together" shelf of the shown home page.
+List<YtmTrack> _homeStations(Ref ref) => [
+  for (final shelf in ref.watch(ytmHomeShelvesProvider).value ?? const [])
+    if (shelf.isListenTogether) ...shelf.items.where(_isListable),
+];
 
 /// Checks which listed stations are still on the air: pinned ones first, then
 /// history, then the rest. Recent search results carry a current live badge
@@ -224,6 +276,7 @@ Future<void> refreshStationAvailability(WidgetRef ref) {
     if (ref.read(stationSearchDiscoveryProvider.notifier).isRecent)
       for (final t in search) t.videoId,
   };
+  final hidden = ref.read(stationHiddenProvider) ?? const [];
   final candidates = buildStationCatalog(
     pinned: ref.read(stationPinnedProvider),
     home: ref.read(stationHistoryProvider),
@@ -231,7 +284,9 @@ Future<void> refreshStationAvailability(WidgetRef ref) {
   );
   return ref.read(stationAvailabilityProvider.notifier).refresh([
     for (final t in candidates)
-      if (!searched.contains(t.videoId)) t.videoId,
+      if (!searched.contains(t.videoId) &&
+          !hidden.any((h) => isSameStation(h, t)))
+        t.videoId,
   ]);
 }
 
@@ -242,10 +297,13 @@ final stationUnfilteredCatalogProvider = Provider<List<YtmTrack>>((ref) {
   final pinned = ref.watch(stationPinnedProvider);
   final shelf = ref.watch(stationShelfProvider);
   final history = ref.watch(stationHistoryProvider);
-  final search = ref.watch(stationSearchDiscoveryProvider);
+  final searchNeeded = ref.watch(stationSearchNeededProvider);
+  final search = searchNeeded
+      ? ref.watch(stationSearchDiscoveryProvider)
+      : const <YtmTrack>[];
   final catalog = buildStationCatalog(
     pinned: pinned,
-    home: [...homeItems, ...shelf],
+    home: [..._homeStations(ref), ...shelf],
     history: history,
     search: search,
   );
@@ -263,6 +321,7 @@ final stationUnfilteredCatalogProvider = Provider<List<YtmTrack>>((ref) {
       'homeStationNoId=${homeItems.where((t) => t.isStation && t.videoId.isEmpty).length} '
       'shelf=${shelf.length} '
       'history=${history.length}/${stationsIn(history)} '
+      'searchNeeded=$searchNeeded '
       'search=${search.length}/${stationsIn(search)}';
   if (summary != _lastCatalogLogSummary) {
     _lastCatalogLogSummary = summary;

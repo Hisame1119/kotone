@@ -32,6 +32,7 @@ import 'package:ytm_lyrics_ios/features/settings/presentation/providers/app_loca
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/data/live_chat_image_cache.dart';
+import 'package:ytm_lyrics_ios/features/station/data/station_hidden_store.dart';
 import 'package:ytm_lyrics_ios/features/station/data/station_live_chat_parser.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_live_chat_models.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_models.dart';
@@ -2205,6 +2206,8 @@ void main() {
     ) async {
       final h = await pumpFullApp(tester);
       await go(tester, h.router, '/station', 16);
+      await h.c.read(stationControllerProvider.notifier).openAndPlay(_station1);
+      await _pumpFrames(tester);
       const removeKey = Key('station_remove_from_history');
       final shown = h.c.read(stationControllerProvider).current!.videoId;
       List<String> history() => [
@@ -3921,14 +3924,83 @@ void main() {
       expect(stateOf(h).index, 0);
       expectShown(tester, _station1);
 
-      // Emptied and filled again.
+      // The playing station stays until it is left (#295).
       catalog.replace(const []);
       await _pumpFrames(tester);
-      expect(find.byKey(const Key('station_empty')), findsOneWidget);
+      expectShown(tester, _station1);
       catalog.replace(const [_station2, _station3]);
       await _pumpFrames(tester);
+      expectShown(tester, _station1);
+      expect(stateOf(h).loadedVideoId, _station1.videoId);
+      expect(stateOf(h).items, hasLength(3));
+      await swipeUp(tester);
       expectShown(tester, _station2);
+      expect(stateOf(h).items.map((t) => t.videoId), [
+        _station2.videoId,
+        _station3.videoId,
+      ]);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('#295: hiding moves on, stops at the last one, and undoing '
+        'does not play', (tester) async {
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2],
+      );
+      Future<void> hide() async {
+        await tester.tap(find.byKey(const Key('station_more_btn')).first);
+        await _pumpFrames(tester);
+        await tester.tap(find.byKey(const Key('station_hide')));
+        await _pumpFrames(tester, count: 40);
+      }
+
+      await hide();
+      expectShown(tester, _station2);
+      expect(stateOf(h).loadedVideoId, _station2.videoId);
+      expect(stateOf(h).items, [_station2]);
+      expect(find.text('Station hidden'), findsOneWidget);
+
+      await hide();
+      expect(find.byKey(const Key('station_empty')), findsOneWidget);
+      expect(find.textContaining('hidden all stations'), findsOneWidget);
+      expect(find.byKey(const Key('station_empty_retry_btn')), findsOneWidget);
+      expect(stateOf(h).isActive, isFalse);
+
+      final starts = h.api.liveVideoCalls.length;
+      await tester.tap(find.text('Undo'));
+      await _pumpFrames(tester, count: 40);
+      expectShown(tester, _station2);
+      expect(stateOf(h).isActive, isFalse);
+      expect(h.api.liveVideoCalls, hasLength(starts));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('#295: the empty page fits narrow, wide, RTL and large text', (
+      tester,
+    ) async {
+      for (final (size, locale) in const [
+        (Size(360, 640), Locale('de')),
+        (Size(360, 640), Locale('ar')),
+        (Size(915, 412), Locale('de')),
+      ]) {
+        SharedPreferences.setMockInitialValues({
+          StationHiddenStore.storageKey: [jsonEncode(_station1.toJson())],
+        });
+        await _pumpStationScreen(
+          tester,
+          size: size,
+          locale: locale,
+          textScale: 1.3,
+          catalog: const [_station1],
+        );
+        expect(
+          find.byKey(const Key('station_empty_retry_btn')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
     });
 
     testWidgets('A11: low power and reduced motion switch 16:9 at once', (

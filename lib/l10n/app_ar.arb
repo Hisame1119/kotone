@@ -907,5 +907,11 @@
   "menuNotInterested": "لست مهتمًا",
   "menuNotInterestedDone": "لن يظهر في الوصول السريع",
   "menuNotInterestedFailed": "تعذّر وضع علامة «لست مهتمًا»",
-  "stationHistoryTitle": "سجل المحطات"
+  "stationHistoryTitle": "سجل المحطات",
+  "menuHideStation": "إخفاء هذه المحطة",
+  "menuUnhideStation": "إظهار هذه المحطة مجددًا",
+  "menuHideStationDone": "تم إخفاء المحطة",
+  "stationEmptyHiddenHint": "لقد أخفيت جميع المحطات. يمكنك إعادتها من «⁨{page}⁩» في الإعدادات.",
+  "settingsHiddenStationsTitle": "المحطات المخفية",
+  "settingsHiddenStationsEmpty": "لا توجد محطات مخفية"
 }

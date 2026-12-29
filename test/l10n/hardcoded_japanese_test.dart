@@ -51,17 +51,16 @@ const Map<String, Set<String>> _excludedLiterals = {
     '洋楽 ポップス',
     'ボカロ ボーカロイド',
   },
-  // アーティスト画面の単曲再生棚の判定用（サーバー棚タイトル。hl: ja 固定）。
-  'lib/features/ytm/domain/ytm_models.dart': {'動画', 'トップソング', '人気曲'},
+  // アーティスト画面の単曲再生棚と「一緒に聴く」棚の判定用（サーバー棚
+  // タイトル。hl: ja 固定）。
+  'lib/features/ytm/domain/ytm_models.dart': {'一緒に聴く', '動画', 'トップソング', '人気曲'},
   // サーバー側タイトル・副題の判定用。
   'lib/features/ytm/presentation/screens/ytm_collection_screen.dart': {
     'リキャップ',
     '自動プレイリスト',
   },
-  // 候補判定用の除外語と、サーバー棚タイトル「一緒に聴く」の判定用
-  // （ホーム続き取得の停止条件、表示文言ではない）。
+  // 候補判定用の除外語。
   'lib/features/ytm/data/ytm_innertube_client.dart': {
-    '一緒に聴く',
     'アカペラ',
     'インスト',
     'オフボーカル',

@@ -907,5 +907,11 @@
   "menuNotInterested": "Kein Interesse",
   "menuNotInterestedDone": "Wird nicht mehr im Schnellzugriff angezeigt",
   "menuNotInterestedFailed": "„Kein Interesse“ konnte nicht gespeichert werden",
-  "stationHistoryTitle": "Stationsverlauf"
+  "stationHistoryTitle": "Stationsverlauf",
+  "menuHideStation": "Diese Station ausblenden",
+  "menuUnhideStation": "Diese Station wieder einblenden",
+  "menuHideStationDone": "Station ausgeblendet",
+  "stationEmptyHiddenHint": "Du hast alle Stationen ausgeblendet. In den Einstellungen unter „{page}“ kannst du sie wieder einblenden.",
+  "settingsHiddenStationsTitle": "Ausgeblendete Stationen",
+  "settingsHiddenStationsEmpty": "Keine ausgeblendeten Stationen"
 }

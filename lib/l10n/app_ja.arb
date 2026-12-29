@@ -3595,5 +3595,34 @@
   },
   "@stationHistoryTitle": {
     "description": "再生したステーションの履歴の名前（名詞）"
+  },
+  "menuHideStation": "このステーションを表示しない",
+  "menuUnhideStation": "このステーションを再び表示",
+  "menuHideStationDone": "ステーションを表示しないようにしました",
+  "stationEmptyHiddenHint": "すべてのステーションを表示しない設定にしています。設定の「{page}」から戻せます。",
+  "settingsHiddenStationsTitle": "表示しないステーション",
+  "settingsHiddenStationsEmpty": "表示しないステーションはありません",
+  "@menuHideStation": {
+    "description": "ステーションの「…」メニュー。一覧に出さないようにする"
+  },
+  "@menuUnhideStation": {
+    "description": "表示しないステーションを開いた時の「…」メニュー"
+  },
+  "@menuHideStationDone": {
+    "description": "一覧に出さないようにした通知。「元に戻す」が付く"
+  },
+  "@stationEmptyHiddenHint": {
+    "description": "すべてのステーションを表示しない設定にした時の空の画面の案内。page は設定ページの名前",
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "@settingsHiddenStationsTitle": {
+    "description": "設定の項目名とページ名"
+  },
+  "@settingsHiddenStationsEmpty": {
+    "description": "表示しないステーションが無い時の案内"
   }
 }

@@ -516,13 +516,6 @@ class YtmInnerTubeClient
   /// ホーム棚の総数の上限（続きを辿っても際限なく増やさない）。
   static const int maxHomeShelves = 24;
 
-  /// 「一緒に聴く」棚か（InnerTube のリクエスト言語は `hl: ja` 固定だが、
-  /// 英語表記も念のため見る）。
-  static bool _isListenTogetherShelf(YtmShelf shelf) {
-    final title = shelf.title.trim().toLowerCase();
-    return title.contains('一緒に聴く') || title.contains('listen together');
-  }
-
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
     final json = await _postWebRemix(
@@ -541,7 +534,7 @@ class YtmInnerTubeClient
         continuationPages < maxHomeContinuationPages &&
         shelves.length < maxHomeShelves &&
         seenTokens.add(token) &&
-        !shelves.any(_isListenTogetherShelf)) {
+        !shelves.any((s) => s.isListenTogether)) {
       final Map<String, dynamic> contJson;
       try {
         contJson = await _postWebRemix(
@@ -576,8 +569,8 @@ class YtmInnerTubeClient
       'shelves first=$firstPageShelves total=${shelves.length} '
           'contAvailable=$continuationAvailable contPages=$continuationPages '
           'contFailed=$continuationFailed '
-          'listenTogether=${shelves.any(_isListenTogetherShelf)} '
-          'more=${shelves.any((s) => _isListenTogetherShelf(s) && s.browseId != null)} '
+          'listenTogether=${shelves.any((s) => s.isListenTogether)} '
+          'more=${shelves.any((s) => s.isListenTogether && s.browseId != null)} '
           // 棚タイトルは出さない（個人化棚では曲名・アーティスト名・
           // 表示名が入り得るため）。件数と真偽値だけを残す。
           'stationItems=$stationItems',

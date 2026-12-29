@@ -907,5 +907,11 @@
   "menuNotInterested": "दिलचस्पी नहीं है",
   "menuNotInterestedDone": "अब त्वरित एक्सेस में नहीं दिखेगा",
   "menuNotInterestedFailed": "\"दिलचस्पी नहीं है\" के रूप में मार्क नहीं हो सका",
-  "stationHistoryTitle": "स्टेशन इतिहास"
+  "stationHistoryTitle": "स्टेशन इतिहास",
+  "menuHideStation": "यह स्टेशन छिपाएं",
+  "menuUnhideStation": "यह स्टेशन फिर से दिखाएं",
+  "menuHideStationDone": "स्टेशन छिपाया गया",
+  "stationEmptyHiddenHint": "आपने सभी स्टेशन छिपा दिए हैं। इन्हें सेटिंग्स में \"{page}\" से वापस ला सकते हैं।",
+  "settingsHiddenStationsTitle": "छिपाए गए स्टेशन",
+  "settingsHiddenStationsEmpty": "कोई छिपाया गया स्टेशन नहीं है"
 }
