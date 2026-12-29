@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Perfis",
   "librarySignInNotice": "Faça login com o Google para ver sua biblioteca do YouTube Music.",
   "libraryEmptyAll": "Ainda não há nada na sua biblioteca",
+  "libraryLoadFailed": "Não foi possível carregar sua biblioteca",
   "libraryEmptyFiltered": "Ainda não há nada em {filter}",
   "libraryDownloadsEmpty": "Salve músicas offline pelo menu de uma música ou pelo botão de download do player.",
   "downloadsLyricsFailed": "Não foi possível buscar a letra",
