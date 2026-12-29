@@ -82,6 +82,9 @@ class NoopVideoBackend implements VideoPlaybackBackend {
   Future<void> setSpeed(double speed) async {}
 
   @override
+  int get loadId => 0;
+
+  @override
   Future<void> stop() async {}
 
   @override
