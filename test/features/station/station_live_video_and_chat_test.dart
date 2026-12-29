@@ -3746,6 +3746,55 @@ void main() {
       }
     });
 
+    testWidgets('#296: stations changed while loading end up playing', (
+      tester,
+    ) async {
+      final api = _FakeStationLiveApi();
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2, _station3],
+        customApi: api,
+      );
+      final station = h.container.read(stationControllerProvider.notifier);
+      // Each load ends while the next one is running, in and out of order.
+      for (final order in [
+        [0, 1, 2],
+        [2, 1, 0],
+        [1, 2, 0],
+      ]) {
+        final gates = <Completer<void>>[];
+        for (var i = 0; i < 3; i++) {
+          h.video.loadGate = Completer<void>();
+          gates.add(h.video.loadGate!);
+          unawaited(station.skip(1));
+          await _pumpFrames(tester, count: 6);
+        }
+        expect(stateOf(h).status, StationPlaybackStatus.loading);
+        for (final i in order) {
+          gates[i].complete();
+          await _pumpFrames(tester, count: 6);
+        }
+        final shown = stateOf(h).current!.videoId;
+        expect(stateOf(h).status, StationPlaybackStatus.playing);
+        expect(stateOf(h).isUsingVideoBackend, isTrue);
+        expect(stateOf(h).loadedVideoId, shown);
+        expect(h.video.lastLoadedUrl, contains(shown));
+        expect(h.video.status, PlayerPlaybackStatus.playing);
+      }
+      expect(api.liveAudioCalls, isEmpty);
+
+      // Closed while loading: nothing starts afterwards.
+      final gate = h.video.loadGate = Completer<void>();
+      unawaited(station.skip(1));
+      await _pumpFrames(tester, count: 6);
+      await station.close();
+      gate.complete();
+      await _pumpFrames(tester, count: 6);
+      expect(h.video.status, PlayerPlaybackStatus.idle);
+      expect(stateOf(h).isActive, isFalse);
+    });
+
     testWidgets('#104: a station that is over gives way at once', (
       tester,
     ) async {

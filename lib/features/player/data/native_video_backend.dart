@@ -290,6 +290,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   int _loadGeneration = 0;
 
+  /// Ends the wait for the player that is being prepared.
+  Completer<void>? _preparing;
+
   /// Bumped by play / pause so a late play never overrides a newer pause.
   int _playbackIntent = 0;
 
@@ -342,6 +345,9 @@ class NativeVideoBackend implements VideoPlaybackBackend {
 
   @override
   int get currentBufferedPositionMs => _bufferedPositionMs;
+
+  @override
+  int get loadId => _loadGeneration;
 
   @override
   Future<void> setVideoSource({
@@ -448,16 +454,24 @@ class NativeVideoBackend implements VideoPlaybackBackend {
     );
     try {
       final initStopwatch = Stopwatch()..start();
-      await controller.initialize();
+      // A load nobody wants anymore must not compete with the next one.
+      final abandoned = _preparing = Completer<void>();
+      await Future.any([controller.initialize(), abandoned.future]);
+      if (identical(_preparing, abandoned)) _preparing = null;
+      if (_disposed || generation != _loadGeneration) {
+        DeviceLog.write(
+          'video-backend',
+          'init dropped live=$isLive '
+              'afterMs=${initStopwatch.elapsedMilliseconds}',
+        );
+        await controller.dispose();
+        return null;
+      }
       DeviceLog.write(
         'video-backend',
         'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds} '
             'sized=${!controller.value.size.isEmpty}',
       );
-      if (_disposed || generation != _loadGeneration) {
-        await controller.dispose();
-        return null;
-      }
       await _prepareIosBackgroundPlayback();
       if (_disposed || generation != _loadGeneration) {
         await controller.dispose();
@@ -874,6 +888,8 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   Future<void> _disposeActiveController() async {
     _startStatsTimer?.cancel();
     _startStatsTimer = null;
+    _preparing?.complete();
+    _preparing = null;
     final c = _controller;
     final listener = _controllerListener;
     _controller = null;

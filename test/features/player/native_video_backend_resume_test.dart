@@ -14,6 +14,10 @@ class _FakePlatform extends VideoPlayerPlatform {
   final List<String> calls = [];
   int _nextId = 0;
 
+  /// Players that never get ready.
+  final Set<int> stuck = {};
+  final Set<int> disposed = {};
+
   /// Positions returned one by one; null fails the read. The last one repeats.
   List<int?> positions = [0];
 
@@ -38,6 +42,7 @@ class _FakePlatform extends VideoPlayerPlatform {
     final id = _nextId++;
     final events = StreamController<VideoEvent>();
     _events[id] = events;
+    if (stuck.contains(id)) return id;
     events.add(
       VideoEvent(
         eventType: VideoEventType.initialized,
@@ -74,7 +79,7 @@ class _FakePlatform extends VideoPlayerPlatform {
   Future<void> setMixWithOthers(bool mixWithOthers) async {}
 
   @override
-  Future<void> dispose(int playerId) async {}
+  Future<void> dispose(int playerId) async => disposed.add(playerId);
 
   @override
   Future<Duration> getPosition(int playerId) async {
@@ -157,6 +162,36 @@ void main() {
 
   /// Every read, including the plugin's own polling, moves forward.
   List<int?> advancing() => [for (var i = 1; i <= 200; i++) i * 100];
+
+  test('#296: a load nobody waits for anymore ends at once and leaves the '
+      'next one alone', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final backend = NativeVideoBackend();
+    addTearDown(backend.dispose);
+    Future<void> load(String name) => backend.setVideoSource(
+      url: 'https://live.invalid/$name.m3u8',
+      isLive: true,
+    );
+    platform.stuck.add(0);
+    final first = load('a');
+    final firstId = backend.loadId;
+    await Future<void>.delayed(Duration.zero);
+    final second = load('b');
+    expect(backend.loadId, isNot(firstId));
+    await Future.wait([first, second]).timeout(const Duration(seconds: 2));
+    expect(platform.disposed, {0});
+    await backend.play();
+    expect(platform.calls, contains('play:1'));
+
+    // A stop ends a load as well.
+    platform.stuck.add(2);
+    final third = load('c');
+    await Future<void>.delayed(Duration.zero);
+    await backend.stop();
+    await third.timeout(const Duration(seconds: 2));
+    expect(platform.disposed, {0, 1, 2});
+  });
 
   group('#296: start stats', () {
     late Object? Function() answer;

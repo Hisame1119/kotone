@@ -96,10 +96,23 @@ class StationController extends Notifier<StationState> {
   /// Recovery counter for the current station.
   int _recoveryAttempts = 0;
 
-  /// Reference-counted event suppression during intentional backend stops.
-  int _backendSwitchSuppressCount = 0;
+  /// Intentional backend stops and loads in progress, by the [_generation] that
+  /// makes them. One left behind must not mute the events of the new station.
+  final Map<int, int> _suppressions = {};
   bool get _isSuppressingBackendEvents =>
-      _backendSwitchSuppressCount > 0 || _isReleasing;
+      _suppressions.containsKey(_generation) || _isReleasing;
+
+  void _suppressEvents(int generation) =>
+      _suppressions.update(generation, (n) => n + 1, ifAbsent: () => 1);
+
+  void _allowEvents(int generation) {
+    final count = (_suppressions[generation] ?? 1) - 1;
+    if (count > 0) {
+      _suppressions[generation] = count;
+    } else {
+      _suppressions.remove(generation);
+    }
+  }
 
   Future<void>? _visibilityPump;
   bool _desiredVideoVisible = false;
@@ -394,53 +407,31 @@ class StationController extends Notifier<StationState> {
       stream = null;
     }
 
-    if (!ref.mounted ||
-        gen != _generation ||
-        visGen != _visibilityGeneration ||
-        !_owns ||
-        state.loadedVideoId != track.videoId) {
-      return;
-    }
+    bool isCurrent() =>
+        ref.mounted &&
+        gen == _generation &&
+        visGen == _visibilityGeneration &&
+        _owns &&
+        state.loadedVideoId == track.videoId;
+    if (!isCurrent()) return;
     if (stream == null || !stream.hasVideo || !stream.isLive) {
       // Keep audio running seamlessly when video stream is unavailable.
       return;
     }
 
-    _backendSwitchSuppressCount++;
+    _suppressEvents(gen);
     try {
       try {
-        await _videoBackend.setVolume(_videoVolume);
-        await _videoBackend.setPreferredMaxHeight(null, applyNow: false);
-        await _videoBackend.setReducedQuality(false);
-        await _videoBackend.setSpeed(1.0);
-        await _videoBackend.setVideoSource(
-          url: stream.url,
-          headers: stream.headers,
-          fallbackUrl: stream.fallbackUrl,
-          isLive: true,
-        );
+        if (!await _loadVideo(stream, isCurrent)) return;
       } catch (e) {
         DeviceLog.write(
           'station',
           'live video load failed kind=${e.runtimeType}',
         );
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
         return;
       }
 
-      if (!ref.mounted ||
-          gen != _generation ||
-          visGen != _visibilityGeneration ||
-          !_owns ||
-          state.loadedVideoId != track.videoId) {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-        return;
-      }
-
+      final load = _videoBackend.loadId;
       try {
         await _backend.pause();
       } catch (_) {}
@@ -448,13 +439,8 @@ class StationController extends Notifier<StationState> {
         await _backend.stop();
       } catch (_) {}
 
-      if (!ref.mounted ||
-          gen != _generation ||
-          visGen != _visibilityGeneration ||
-          !_owns) {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
+      if (!isCurrent()) {
+        await _stopLoad(load);
         return;
       }
 
@@ -466,7 +452,7 @@ class StationController extends Notifier<StationState> {
         clearError: true,
       );
     } finally {
-      _backendSwitchSuppressCount--;
+      _allowEvents(gen);
     }
 
     if (wasPlaying &&
@@ -862,6 +848,12 @@ class StationController extends Notifier<StationState> {
         await _videoBackend.stop();
       } catch (_) {}
     } else if (state.isActive) {
+      if (state.status == StationPlaybackStatus.loading) {
+        try {
+          await _videoBackend.stop();
+        } catch (_) {}
+        if (isStale()) return;
+      }
       try {
         await _backend.pause();
       } catch (_) {}
@@ -897,7 +889,8 @@ class StationController extends Notifier<StationState> {
     final wasVideo = state.isUsingVideoBackend;
     final wasActive = state.isActive;
     if (!wasVideo && !wasActive) return;
-    _backendSwitchSuppressCount++;
+    final generation = _generation;
+    _suppressEvents(generation);
     try {
       if (wasVideo) {
         try {
@@ -907,12 +900,18 @@ class StationController extends Notifier<StationState> {
           await _videoBackend.stop();
         } catch (_) {}
       } else {
+        if (state.status == StationPlaybackStatus.loading) {
+          // Its video may still be loading and would slow down the next one.
+          try {
+            await _videoBackend.stop();
+          } catch (_) {}
+        }
         try {
           await _backend.pause();
         } catch (_) {}
       }
     } finally {
-      _backendSwitchSuppressCount--;
+      _allowEvents(generation);
     }
   }
 
@@ -1217,43 +1216,29 @@ class StationController extends Notifier<StationState> {
     }
     timing.markResolved();
 
-    _backendSwitchSuppressCount++;
+    _suppressEvents(generation);
     try {
       try {
-        await _videoBackend.setVolume(_videoVolume);
-        await _videoBackend.setPreferredMaxHeight(null, applyNow: false);
-        await _videoBackend.setReducedQuality(false);
-        await _videoBackend.setSpeed(1.0);
-        await _videoBackend.setVideoSource(
-          url: stream.url,
-          headers: stream.headers,
-          fallbackUrl: stream.fallbackUrl,
-          isLive: true,
+        final loaded = await _loadVideo(
+          stream,
+          () => ref.mounted && generation == _generation && _owns,
         );
+        if (!loaded) return _LiveVideoStart.unavailable;
       } catch (e) {
         DeviceLog.write(
           'station',
           'video start failed kind=${e.runtimeType} recovery=$recovery',
         );
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
-        return _LiveVideoStart.unavailable;
-      }
-
-      if (!ref.mounted || generation != _generation || !_owns) {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
         return _LiveVideoStart.unavailable;
       }
 
       timing.markPrepared();
       state = state.copyWith(isUsingVideoBackend: true);
     } finally {
-      _backendSwitchSuppressCount--;
+      _allowEvents(generation);
     }
 
+    final load = _videoBackend.loadId;
     try {
       if (!_isAppForeground) _resumeOnReturn = true;
       await _videoBackend.play();
@@ -1263,19 +1248,60 @@ class StationController extends Notifier<StationState> {
         'station',
         'video play failed kind=${e.runtimeType} recovery=$recovery',
       );
-      _backendSwitchSuppressCount++;
+      _suppressEvents(generation);
       try {
-        try {
-          await _videoBackend.stop();
-        } catch (_) {}
+        await _stopLoad(load);
         if (ref.mounted && generation == _generation) {
           state = state.copyWith(isUsingVideoBackend: false);
         }
       } finally {
-        _backendSwitchSuppressCount--;
+        _allowEvents(generation);
       }
       return _LiveVideoStart.unavailable;
     }
+  }
+
+  /// Loads [stream] into the video player. False when the station is no longer
+  /// wanted, or when something else took the player over.
+  Future<bool> _loadVideo(
+    YtmStreamInfo stream,
+    bool Function() isCurrent,
+  ) async {
+    await _videoBackend.setVolume(_videoVolume);
+    await _videoBackend.setPreferredMaxHeight(null, applyNow: false);
+    await _videoBackend.setReducedQuality(false);
+    await _videoBackend.setSpeed(1.0);
+    // A newer station may be loading already.
+    if (!isCurrent()) return false;
+    final loading = _videoBackend.setVideoSource(
+      url: stream.url,
+      headers: stream.headers,
+      fallbackUrl: stream.fallbackUrl,
+      isLive: true,
+    );
+    final load = _videoBackend.loadId;
+    try {
+      await loading;
+    } catch (_) {
+      await _stopLoad(load);
+      rethrow;
+    }
+    if (isCurrent()) {
+      if (load == _videoBackend.loadId) return true;
+      DeviceLog.write('station', 'video load lost');
+      return false;
+    }
+    await _stopLoad(load);
+    return false;
+  }
+
+  /// Stops the video player unless it is about another load by now. Stopping
+  /// that one would leave its station loading forever.
+  Future<void> _stopLoad(int load) async {
+    if (load != _videoBackend.loadId) return;
+    try {
+      await _videoBackend.stop();
+    } catch (_) {}
   }
 
   /// Writes where the wait for the first sound went, once per start.

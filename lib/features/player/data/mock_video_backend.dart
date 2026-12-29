@@ -33,6 +33,11 @@ class MockVideoBackend implements VideoPlaybackBackend {
   bool _lastIsLive = false;
   bool _disposed = false;
 
+  int _loadId = 0;
+
+  @override
+  int get loadId => _loadId;
+
   int setSourceCallCount = 0;
   int playCallCount = 0;
   int resumeAfterForegroundCallCount = 0;
@@ -103,9 +108,11 @@ class MockVideoBackend implements VideoPlaybackBackend {
   }) async {
     if (_disposed) return;
     setSourceCallCount++;
+    final id = ++_loadId;
     final gate = loadGate;
     if (gate != null) await gate.future;
-    if (_disposed) return;
+    // Like the real player: another load or a stop takes its place silently.
+    if (_disposed || id != _loadId) return;
     if (failNextLoad) {
       failNextLoad = false;
       _surfaceNotifier.value = const VideoSurfaceState(hasError: true);
@@ -215,6 +222,7 @@ class MockVideoBackend implements VideoPlaybackBackend {
   Future<void> stop() async {
     if (_disposed) return;
     stopCallCount++;
+    _loadId++;
     _status = PlayerPlaybackStatus.idle;
     _positionMs = 0;
     _bufferedPositionMs = 0;
