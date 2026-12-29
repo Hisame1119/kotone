@@ -1016,6 +1016,11 @@ class StationController extends Notifier<StationState> {
               'elapsedMs=${stopwatch.elapsedMilliseconds}',
         );
         stream = null;
+      } on YtmLiveEndedException {
+        if (!ref.mounted || generation != _generation || !_owns) return;
+        _noteEnded(track);
+        onOffAir();
+        return;
       } on YtmLiveRefusedException {
         refused = true;
         _noteRefused(attempt);
@@ -1092,6 +1097,11 @@ class StationController extends Notifier<StationState> {
     ref.read(stationAvailabilityProvider.notifier).noteRefused();
   }
 
+  void _noteEnded(YtmTrack track) {
+    DeviceLog.write('station', 'ended says=signed-in');
+    ref.read(stationAvailabilityProvider.notifier).markOffAir(track.videoId);
+  }
+
   Future<bool> _isOffAir(YtmTrack track, CancelToken cancelToken) async =>
       await ref
           .read(stationAvailabilityProvider.notifier)
@@ -1164,6 +1174,12 @@ class StationController extends Notifier<StationState> {
               'elapsedMs=${stopwatch.elapsedMilliseconds}',
         );
         stream = null;
+      } on YtmLiveEndedException {
+        if (!ref.mounted || generation != _generation || !_owns) {
+          return _LiveVideoStart.unavailable;
+        }
+        _noteEnded(track);
+        return _LiveVideoStart.offAir;
       } on YtmLiveRefusedException {
         refused = true;
         _noteRefused(attempt);

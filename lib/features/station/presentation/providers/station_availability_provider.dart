@@ -65,6 +65,12 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
     _publish();
   }
 
+  /// Notes that [videoId] turned out to be over.
+  void markOffAir(String videoId) {
+    _remember(videoId, YtmLiveAvailability.offAir);
+    _publish();
+  }
+
   /// Checks those of [videoIds] without a recent result, one after another.
   ///
   /// The list changes once at the end, not after every answer.

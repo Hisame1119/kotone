@@ -44,6 +44,7 @@ class _FakeLiveResolver extends _FakePremiumResolver
   final bool live;
   int liveCalls = 0;
   bool hang = false;
+  bool ended = false;
   bool cancelled = false;
 
   @override
@@ -61,6 +62,7 @@ class _FakeLiveResolver extends _FakePremiumResolver
         type: DioExceptionType.cancel,
       );
     }
+    if (ended) throw const YtmLiveEndedException();
     if (!live) return null;
     return YtmStreamInfo(
       videoId: videoId,
@@ -265,6 +267,14 @@ void main() {
         await expectLater(client.resolveLiveAudioStream('vid1'), throwsRefused);
       }
       expect(guest.liveCalls + web.liveCalls, 0);
+    });
+
+    test('that are over say so', () async {
+      final resolver = _FakeLiveResolver()..ended = true;
+      final client = build(_Adapter(answers: refused), resolver);
+      final throwsEnded = throwsA(isA<YtmLiveEndedException>());
+      await expectLater(client.resolveLiveVideoStream('vid1'), throwsEnded);
+      await expectLater(client.resolveLiveAudioStream('vid1'), throwsEnded);
     });
 
     test('other failures stay as they were', () async {

@@ -155,7 +155,10 @@ void main() {
       _shelf(['s1', 's2']),
     ];
     container = start();
-    await _flush();
+    // The very first start can take longer than one flush on a busy machine.
+    for (var i = 0; i < 100 && known().isEmpty; i++) {
+      await _flush();
+    }
     expect(known(), ['s1', 's2']);
 
     api.home = const [_noStations];

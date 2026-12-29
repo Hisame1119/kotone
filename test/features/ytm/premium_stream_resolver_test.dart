@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_script_cache.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/signature_decipherer.dart';
 
 class _FakeDecipherer implements SignatureDecipherer {
@@ -381,6 +382,22 @@ void main() {
             _Adapter(live),
             decipherer: _FakeDecipherer(failFirst: true),
           ).resolveLiveHls('vid1'),
+          isNull,
+        );
+      });
+
+      test('tells a broadcast that is over from other failures', () async {
+        Map<String, dynamic> error({bool isLive = false}) => {
+          ...live(isLive: isLive, url: null),
+          'playabilityStatus': {'status': 'ERROR'},
+        };
+        await expectLater(
+          _resolver(_Adapter(error)).resolveLiveHls('vid1'),
+          throwsA(isA<YtmLiveEndedException>()),
+        );
+        expect(
+          await _resolver(_Adapter(() => error(isLive: true)))
+              .resolveLiveHls('vid1'),
           isNull,
         );
       });

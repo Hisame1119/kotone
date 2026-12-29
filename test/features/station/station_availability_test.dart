@@ -29,6 +29,7 @@ class _Api implements YtmApiClient, YtmLiveStreamApi, YtmLiveAvailabilityApi {
   final Set<String> offAir = {};
   final Set<String> unknown = {};
   final Set<String> refused = {};
+  final Set<String> ended = {};
   final List<String> checks = [];
   final List<String> resolves = [];
   int running = 0;
@@ -58,6 +59,7 @@ class _Api implements YtmApiClient, YtmLiveStreamApi, YtmLiveAvailabilityApi {
     CancelToken? cancelToken,
   }) async {
     resolves.add(videoId);
+    if (ended.contains(videoId)) throw const YtmLiveEndedException();
     if (refused.contains(videoId)) throw const YtmLiveRefusedException();
     if (offAir.contains(videoId) || unknown.contains(videoId)) return null;
     return YtmStreamInfo(
@@ -260,6 +262,30 @@ void main() {
       await _flush();
       expect(station().loadedVideoId, 'station_4');
       expect(station().status, StationPlaybackStatus.playing);
+    });
+
+    test('a station the signed-in route calls over is passed over and leaves '
+        'the list for a while (#104)', () async {
+      var now = DateTime(2026, 12, 29);
+      availability().clock = () => now;
+      api.ended.add('station_2');
+      await controller().openAndPlay(_station(1));
+      await _flush();
+      await controller().skip(1);
+      await _flush();
+      expect(station().loadedVideoId, 'station_3');
+      expect(station().status, StationPlaybackStatus.playing);
+      expect(api.resolves.where((id) => id == 'station_2'), hasLength(1));
+      expect(api.checks, isEmpty);
+      expect(listed(), ['station_1', 'station_3', 'station_4']);
+
+      now = now.add(const Duration(minutes: 31));
+      availability().markOnAir('station_3');
+      expect(listed(), contains('station_2'));
+
+      await controller().openAndPlay(_station(2));
+      await _flush();
+      expect(station().errorMessage?.kind, AppMessageKind.stationOffAir);
     });
 
     test('stops after five off-air stations in a row', () async {
