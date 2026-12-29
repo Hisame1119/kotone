@@ -115,7 +115,8 @@
 ### 3.1 再生
 
 - 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。曲行は `YtmTrackTile` の `queueContext`、棚は `YtmShelfSection` で渡すキューを決める。
-  - キュー内の 1 曲移動・1 曲削除は `PlayerController.moveQueueItem(from, to)`（`to` は取り除いた後の位置）と `PlayerController.removeFromQueue(index, videoId:)` に集約する。どちらも `queue` と `currentIndex`（添字で追従）だけを 1 回更新し、再生エンジン・再生位置・再生世代・`_unshuffledQueue` には触れない。再生中の曲は削除対象外とし、`videoId` 不一致は無視する（#321）。
+  - キュー内の 1 曲移動・1 曲削除は `PlayerController.moveQueueItem(from, to)`（`to` は取り除いた後の位置）と `PlayerController.removeFromQueue(index, videoId:)` に集約する。どちらも `queue` と `currentIndex`（添字で追従）だけを 1 回更新し、再生エンジン・再生位置・再生世代・`_unshuffledQueue` には触れない。再生中の曲は削除対象外とし、`videoId` 不一致は無視する（#321）。シャッフル中の各項目の元の位置（`_shuffleOrigins`）だけは同じ編集をする。
+  - 同じ曲はキューに 2 つ以上入り得る（#348）。キュー内の移動は `videoId` で探さず、`_playTrack(queueIndex:)` で位置を渡す。キューの項目を増減・並べ替える処理を足す時は `_editShuffleOrigins` で `_shuffleOrigins` も同じように変え、キューを作り直す時は `null` にする（シャッフル解除で各項目を元の位置へ戻すため）。
   - キューへの追加（`enqueueNext`・`addToQueue`・`enqueueNextAll`・`addAllToQueue`）は `QueueAddResult`（追加曲数・露骨な曲の非表示設定による全曲除外か・空キューから再生を開始したか）を返し、曲メニュー・プレイヤーのメニュー・まとまりのメニューすべてで `showQueueAddFeedback`／`queueAddFeedbackMessage`（`queue_add_feedback.dart`）から通知する（#322）。
   - `queue` に選んだ 1 曲だけを渡す（明示キュー）: キューはその 1 曲のまま保たれ、続きは自動再生（`_syncAutoplay` が末尾の曲を種に `RDAMVM<videoId>` を取得して `autoplayTracks` へ）になる。検索・ホームの全リスト・最近再生はこの形。
   - `queue` にリストを渡す: そのリストがキューになる（プレイリスト・アルバム・アーティスト詳細、ダウンロードミックス、ダウンロードした曲、保存コレクション、明示的な全曲再生・シャッフル・サイコロ）。
