@@ -921,6 +921,97 @@ void main() {
       },
     );
 
+    test('lyrics are kept when a hold starts and ends while the audio is being saved', () async {
+      SharedPreferences.setMockInitialValues(_smartOnPrefs(wifiOnly: true));
+      final network = _FakeNetworkStatusService(NetworkStatus.unmetered);
+      addTearDown(network.controller.close);
+      final fetcher = _RecordingBytesFetcher()
+        ..artworkStarted['art_keep_1'] = Completer<void>()
+        ..artworkGates['art_keep_1'] = Completer<void>();
+      final lyrics = _RecordingLyricsProvider()
+        ..gates['keep_1'] = Completer<void>();
+      final c = _makeContainer(
+        network: network,
+        api: _FakeYtmApi(),
+        fetcher: fetcher,
+        lyrics: lyrics,
+      );
+      addTearDown(c.dispose);
+      final ctrl = c.read(downloadControllerProvider.notifier);
+      DownloadsState read() => c.read(downloadControllerProvider);
+      await _waitFor(() => read().isLoaded);
+
+      await ctrl.downloadTracks([
+        _track('keep_1'),
+      ], priority: DownloadPriority.smart);
+      await _waitFor(
+        () =>
+            read().activeTasks['keep_1']?.audioReceived == true &&
+            lyrics.fetchedIds.contains('keep_1'),
+        label: 'audio received while lyrics are running',
+      );
+
+      network.emit(NetworkStatus.metered);
+      await _waitFor(
+        () => read().smartHold == SmartDownloadHoldReason.waitingForWifi,
+      );
+      network.emit(NetworkStatus.unmetered);
+      await _waitFor(() => read().smartHold == SmartDownloadHoldReason.none);
+      lyrics.gates['keep_1']!.complete();
+      await _waitFor(
+        () => !read().lyricsTasks.containsKey('keep_1'),
+        label: 'lyrics fetched before the audio is saved',
+      );
+      fetcher.artworkGates['art_keep_1']!.complete();
+      await _waitFor(() => read().isDownloaded('keep_1'));
+      expect(read().items['keep_1']!.hasLyrics, isTrue);
+    });
+
+    test('saving an already downloaded song in a manual collection starts its held lyrics', () async {
+      final store = InMemoryOfflineMediaStore();
+      final track = _track('own_1');
+      await store.saveTrack(
+        record: DownloadedTrackRecord(
+          track: track,
+          mimeType: 'audio/mp4',
+          audioSizeBytes: 100,
+          hasLyrics: false,
+          downloadedAt: DateTime.utc(2026, 12, 29),
+        ),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+      );
+      SharedPreferences.setMockInitialValues(_smartOnPrefs(wifiOnly: true));
+      final network = _FakeNetworkStatusService(NetworkStatus.metered);
+      addTearDown(network.controller.close);
+      final lyrics = _RecordingLyricsProvider();
+      final c = _makeContainer(
+        network: network,
+        api: _FakeYtmApi(),
+        fetcher: _RecordingBytesFetcher(),
+        lyrics: lyrics,
+        store: store,
+      );
+      addTearDown(c.dispose);
+      final ctrl = c.read(downloadControllerProvider.notifier);
+      DownloadsState read() => c.read(downloadControllerProvider);
+      await _waitFor(() => read().isLoaded);
+
+      ctrl.retryLyrics(track);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(lyrics.fetchedIds, isEmpty);
+      expect(read().lyricsTasks['own_1']?.status, LyricsTaskStatus.queued);
+
+      await ctrl.saveCollection(
+        id: 'PL_manual',
+        title: 'Manual',
+        isPlaylist: true,
+        tracks: [track],
+      );
+      await _waitFor(
+        () => read().items['own_1']!.hasLyrics,
+        label: 'held lyrics start once the song is owned manually',
+      );
+    });
     test('held smart lyrics stay queued while manual lyrics proceed, and running smart-only lyrics suspend and resume (#10a)', () async {
       final store = InMemoryOfflineMediaStore();
       final smartTrack = _track('lyr_smart');

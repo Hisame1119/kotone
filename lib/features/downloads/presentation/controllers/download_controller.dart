@@ -1347,7 +1347,10 @@ class DownloadController extends Notifier<DownloadsState> {
 
   void _holdRunningSmartLyrics() {
     for (final id in _lyricsRunningIds.toList(growable: false)) {
-      if (!_isSmartOnlyTrack(id)) continue;
+      // Only suspend lyrics for already-saved smart-only tracks. A track still
+      // finishing audio saving (audioReceived == true) holds its generation in
+      // _runSingleDownload, so bumping generation here would drop held lyrics.
+      if (!_isSmartOnlyTrack(id) || _runningIds.contains(id)) continue;
       final task = state.lyricsTasks[id];
       _bumpGeneration(id);
       final token = _lyricsTokens.remove(id);
@@ -2196,6 +2199,9 @@ class DownloadController extends Notifier<DownloadsState> {
     });
     if (!ref.mounted) return 0;
     final added = await downloadTracks(playable);
+    // Wake held lyrics even when every track in the collection is already saved
+    // (downloadTracks skips saved tracks and would not pump the lyrics queue).
+    _pumpLyricsQueue();
     unawaited(_cleanupUnusedImages());
     unawaited(_fetchCollectionImages(cleanId));
     return added;

@@ -15,6 +15,8 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowManager
@@ -25,6 +27,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.WeakHashMap
 
 private val discordPresenceEngineListener =
   object : FlutterEngine.EngineLifecycleListener {
@@ -43,6 +46,136 @@ private val discordPresenceEngineListener =
       }
     }
   }
+
+// Engines whose network status channel is already set up. A recreated activity
+// attaches to the same cached engine, and Dart does not listen again, so the
+// handler that owns the running subscription must stay in place.
+private val networkStatusEngines = WeakHashMap<FlutterEngine, Boolean>()
+
+// Engine-scoped network status handler so AudioServiceActivity's cached
+// FlutterEngine keeps receiving updates across Activity recreation and cleans
+// up when the engine restarts or is destroyed.
+private class NetworkStatusStreamHandler(
+  private val appContext: Context,
+) : EventChannel.StreamHandler, FlutterEngine.EngineLifecycleListener {
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var networkStatusSink: EventChannel.EventSink? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+  override fun onPreEngineRestart() {
+    cleanup()
+  }
+
+  override fun onEngineWillDestroy() {
+    cleanup()
+  }
+
+  override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+    unregisterNetworkCallback()
+    networkStatusSink = events
+    if (events == null) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+      emitNetworkStatus(events, "unsupported")
+      return
+    }
+    val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    if (cm == null) {
+      emitNetworkStatus(events, "unsupported")
+      return
+    }
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) {
+        // getNetworkCapabilities can transiently return null on onAvailable;
+        // wait for onCapabilitiesChanged instead of emitting a false offline.
+        val caps = cm.getNetworkCapabilities(network) ?: return
+        emitNetworkStatus(events, classifyNetworkCapabilities(caps))
+      }
+
+      override fun onCapabilitiesChanged(
+        network: Network,
+        networkCapabilities: NetworkCapabilities,
+      ) {
+        emitNetworkStatus(
+          events,
+          classifyNetworkCapabilities(networkCapabilities),
+        )
+      }
+
+      override fun onLost(network: Network) {
+        val active = cm.activeNetwork
+        if (active == null || active == network) {
+          emitNetworkStatus(events, "offline")
+        } else {
+          val caps = cm.getNetworkCapabilities(active) ?: return
+          emitNetworkStatus(events, classifyNetworkCapabilities(caps))
+        }
+      }
+
+      override fun onUnavailable() {
+        emitNetworkStatus(events, "offline")
+      }
+    }
+    try {
+      cm.registerDefaultNetworkCallback(callback)
+      networkCallback = callback
+      val active = cm.activeNetwork
+      if (active == null) {
+        emitNetworkStatus(events, "offline")
+      } else {
+        val caps = cm.getNetworkCapabilities(active)
+        if (caps != null) {
+          emitNetworkStatus(events, classifyNetworkCapabilities(caps))
+        }
+      }
+    } catch (e: Exception) {
+      networkCallback = null
+      mainHandler.post {
+        if (networkStatusSink === events) {
+          events.error("NETWORK_STATUS_ERROR", e.message, null)
+        }
+      }
+    }
+  }
+
+  override fun onCancel(arguments: Any?) {
+    cleanup()
+  }
+
+  private fun cleanup() {
+    networkStatusSink = null
+    unregisterNetworkCallback()
+  }
+
+  private fun unregisterNetworkCallback() {
+    val cb = networkCallback ?: return
+    networkCallback = null
+    val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    try {
+      cm?.unregisterNetworkCallback(cb)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun emitNetworkStatus(sink: EventChannel.EventSink, status: String) {
+    mainHandler.post {
+      if (networkStatusSink === sink) {
+        sink.success(status)
+      }
+    }
+  }
+
+  private fun classifyNetworkCapabilities(caps: NetworkCapabilities): String {
+    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+      return "offline"
+    }
+    // Treat cellular and metered Wi-Fi (e.g. tethering) as metered.
+    // Data Saver (restrictBackgroundStatus) is intentionally ignored.
+    val isMetered =
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    return if (isMetered) "metered" else "unmetered"
+  }
+}
 
 class MainActivity : AudioServiceActivity() {
   companion object {
@@ -135,7 +268,6 @@ class MainActivity : AudioServiceActivity() {
   }
 
   override fun onDestroy() {
-    unregisterNetworkCallback()
     DiscordPresenceBridge.onActivityDestroyed(this)
     super.onDestroy()
   }
@@ -219,10 +351,14 @@ class MainActivity : AudioServiceActivity() {
       "ytm_lyrics_ios/device_power_events",
     ).setStreamHandler(devicePowerStreamHandler)
 
-    EventChannel(
-      flutterEngine.dartExecutor.binaryMessenger,
-      "ytm_lyrics_ios/network_status_events",
-    ).setStreamHandler(networkStatusStreamHandler)
+    if (networkStatusEngines.put(flutterEngine, true) == null) {
+      val networkStatusHandler = NetworkStatusStreamHandler(applicationContext)
+      flutterEngine.addEngineLifecycleListener(networkStatusHandler)
+      EventChannel(
+        flutterEngine.dartExecutor.binaryMessenger,
+        "ytm_lyrics_ios/network_status_events",
+      ).setStreamHandler(networkStatusHandler)
+    }
 
     // Dart cannot clear the card once its engine is gone, so do it natively.
     flutterEngine.addEngineLifecycleListener(discordPresenceEngineListener)
@@ -430,113 +566,6 @@ class MainActivity : AudioServiceActivity() {
   private var powerEventSink: EventChannel.EventSink? = null
   private var powerReceiver: BroadcastReceiver? = null
   private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
-  private var networkStatusSink: EventChannel.EventSink? = null
-  private var networkCallback: ConnectivityManager.NetworkCallback? = null
-
-  private val networkStatusStreamHandler = object : EventChannel.StreamHandler {
-    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-      unregisterNetworkCallback()
-      networkStatusSink = events
-      if (events == null) return
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-        emitNetworkStatus(events, "unsupported")
-        return
-      }
-      val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-      if (cm == null) {
-        emitNetworkStatus(events, "unsupported")
-        return
-      }
-      val callback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-          emitNetworkStatus(
-            events,
-            classifyNetworkCapabilities(cm.getNetworkCapabilities(network)),
-          )
-        }
-
-        override fun onCapabilitiesChanged(
-          network: Network,
-          networkCapabilities: NetworkCapabilities,
-        ) {
-          emitNetworkStatus(
-            events,
-            classifyNetworkCapabilities(networkCapabilities),
-          )
-        }
-
-        override fun onLost(network: Network) {
-          val active = cm.activeNetwork
-          val status = if (active == null || active == network) {
-            "offline"
-          } else {
-            classifyNetworkCapabilities(cm.getNetworkCapabilities(active))
-          }
-          emitNetworkStatus(events, status)
-        }
-
-        override fun onUnavailable() {
-          emitNetworkStatus(events, "offline")
-        }
-      }
-      try {
-        cm.registerDefaultNetworkCallback(callback)
-        networkCallback = callback
-        val active = cm.activeNetwork
-        if (active == null) {
-          emitNetworkStatus(events, "offline")
-        } else {
-          emitNetworkStatus(
-            events,
-            classifyNetworkCapabilities(cm.getNetworkCapabilities(active)),
-          )
-        }
-      } catch (e: Exception) {
-        networkCallback = null
-        runOnUiThread {
-          if (networkStatusSink === events) {
-            events.error("NETWORK_STATUS_ERROR", e.message, null)
-          }
-        }
-      }
-    }
-
-    override fun onCancel(arguments: Any?) {
-      networkStatusSink = null
-      unregisterNetworkCallback()
-    }
-  }
-
-  private fun unregisterNetworkCallback() {
-    val cb = networkCallback ?: return
-    networkCallback = null
-    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    try {
-      cm?.unregisterNetworkCallback(cb)
-    } catch (_: Exception) {
-    }
-  }
-
-  private fun emitNetworkStatus(sink: EventChannel.EventSink, status: String) {
-    runOnUiThread {
-      if (networkStatusSink === sink) {
-        sink.success(status)
-      }
-    }
-  }
-
-  private fun classifyNetworkCapabilities(caps: NetworkCapabilities?): String {
-    if (caps == null) return "offline"
-    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-      return "offline"
-    }
-    // Treat cellular and metered Wi-Fi (e.g. tethering) as metered.
-    // Data Saver (restrictBackgroundStatus) is intentionally ignored.
-    val isMetered =
-      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-    return if (isMetered) "metered" else "unmetered"
-  }
 
   private val devicePowerStreamHandler = object : EventChannel.StreamHandler {
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
