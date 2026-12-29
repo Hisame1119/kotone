@@ -218,36 +218,70 @@ void main() {
       },
     );
 
-    test('resolveLiveVideoStream accepts verified live video HLS and rejects audio-only live HLS', () async {
-      var liveManifest = _videoHlsManifest;
+    test(
+      '#296: resolveLiveVideoStream does not read the master beforehand',
+      () async {
+        final adapter = _VideoStreamTestAdapter((options, body) {
+          if (options.uri.path.endsWith('/browse')) {
+            return {
+              'responseContext': {'visitorData': 'ANON_VD'},
+            };
+          }
+          if (options.uri.host == 'hls.example') {
+            fail('the master is left to the player');
+          }
+          return {
+            'playabilityStatus': {'status': 'OK'},
+            'videoDetails': {'isLive': true},
+            'streamingData': {
+              'hlsManifestUrl': 'https://hls.example/live.m3u8',
+            },
+          };
+        });
+
+        final dio = Dio()..httpClientAdapter = adapter;
+        final client = YtmInnerTubeClient(dio: dio, isWeb: false);
+
+        final liveOk = await client.resolveLiveVideoStream('live_1');
+        expect(liveOk, isNotNull);
+        expect(liveOk!.isLive, isTrue);
+        expect(liveOk.isHls, isTrue);
+        expect(liveOk.hasVideo, isTrue);
+        expect(liveOk.url, 'https://hls.example/live.m3u8');
+        expect(
+          adapter.calls.where((c) => _clientNameOf(c.body) == 'VISIONOS'),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('#296: a route without a running broadcast still moves on', () async {
+      final requestedClients = <String>[];
       final adapter = _VideoStreamTestAdapter((options, body) {
         if (options.uri.path.endsWith('/browse')) {
           return {
             'responseContext': {'visitorData': 'ANON_VD'},
           };
         }
-        if (options.uri.toString() == 'https://hls.example/live.m3u8') {
-          return liveManifest;
-        }
+        final clientName = _clientNameOf(body);
+        requestedClients.add(clientName);
         return {
           'playabilityStatus': {'status': 'OK'},
-          'videoDetails': {'isLive': true},
-          'streamingData': {'hlsManifestUrl': 'https://hls.example/live.m3u8'},
+          // Not live, then live without HLS, then a proper broadcast.
+          'videoDetails': {'isLive': clientName != 'VISIONOS'},
+          'streamingData': {
+            if (clientName != 'IOS')
+              'hlsManifestUrl': 'https://hls.example/$clientName.m3u8',
+          },
         };
       });
-
-      final dio = Dio()..httpClientAdapter = adapter;
-      final client = YtmInnerTubeClient(dio: dio, isWeb: false);
-
-      final liveOk = await client.resolveLiveVideoStream('live_1');
-      expect(liveOk, isNotNull);
-      expect(liveOk!.isLive, isTrue);
-      expect(liveOk.isHls, isTrue);
-      expect(liveOk.hasVideo, isTrue);
-
-      liveManifest = _audioOnlyHlsManifest;
-      final liveAudioOnly = await client.resolveLiveVideoStream('live_2');
-      expect(liveAudioOnly, isNull);
+      final client = YtmInnerTubeClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        isWeb: false,
+      );
+      final stream = await client.resolveLiveVideoStream('live_1');
+      expect(requestedClients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
+      expect(stream?.url, 'https://hls.example/IOS_PRODUCER.m3u8');
     });
 
     test('tries IOS_PRODUCER even when VISIONOS and IOS return OK audio-only HLS without muxed fallback', () async {

@@ -1739,11 +1739,7 @@ class YtmInnerTubeClient
         cancelToken,
       );
       if (signedIn == null) throw const YtmLiveRefusedException();
-      return await _finalizeVideoCandidate(
-        signedIn,
-        resolution,
-        requireLive: true,
-      );
+      return _liveVideoCandidate(signedIn);
     } on _AnonymousAttemptTimeout catch (e) {
       if (!e.deadlineExceeded) rethrow;
       DeviceLog.write('ytm-live-video', 'resolve deadline');
@@ -1865,17 +1861,31 @@ class YtmInnerTubeClient
     return null;
   }
 
+  /// Accepts a broadcast without reading its master playlist: the player loads
+  /// the same one again, so checking it here only delays the start.
+  YtmStreamInfo? _liveVideoCandidate(YtmStreamInfo candidate) {
+    if (!candidate.isLive || !candidate.isHls) return null;
+    return YtmStreamInfo(
+      videoId: candidate.videoId,
+      url: candidate.url,
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: candidate.bitrate,
+      hlsUrl: candidate.hlsUrl,
+      expiresAt: candidate.expiresAt,
+      isHls: true,
+      isLive: true,
+      hasVideo: true,
+      headers: candidate.headers,
+    );
+  }
+
   Future<YtmStreamInfo?> _finalizeVideoCandidate(
     YtmStreamInfo candidate,
     _AnonymousResolution resolution, {
     required bool requireLive,
   }) async {
-    if (requireLive && !candidate.isLive) {
-      return null;
-    }
-    if (!candidate.isHls) {
-      return (!requireLive && candidate.hasVideo) ? candidate : null;
-    }
+    if (requireLive) return _liveVideoCandidate(candidate);
+    if (!candidate.isHls) return candidate.hasVideo ? candidate : null;
 
     try {
       final response = await resolution.attempt(
@@ -1900,7 +1910,7 @@ class YtmInnerTubeClient
             durationSeconds: candidate.durationSeconds,
             durationMs: candidate.durationMs,
             hlsUrl: candidate.hlsUrl,
-            fallbackUrl: requireLive ? null : candidate.fallbackUrl,
+            fallbackUrl: candidate.fallbackUrl,
             expiresAt: candidate.expiresAt,
             isHls: true,
             isLive: candidate.isLive,
@@ -1919,7 +1929,7 @@ class YtmInnerTubeClient
 
     // Audio-only HLS or manifest fetch failure: fall back to muxed MP4 for VOD.
     final fallbackUrl = candidate.fallbackUrl;
-    if (!requireLive && fallbackUrl != null && fallbackUrl.isNotEmpty) {
+    if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
       return YtmStreamInfo(
         videoId: candidate.videoId,
         url: fallbackUrl,

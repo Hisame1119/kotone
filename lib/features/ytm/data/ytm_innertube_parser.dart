@@ -1380,7 +1380,8 @@ class YtmInnerTubeParser {
   ///
   /// When an HLS manifest URL is returned, [YtmStreamInfo.hasVideo] starts as
   /// `false` until the caller fetches the manifest and verifies video
-  /// renditions via [inspectHlsVideoMaster]. Any muxed `video/mp4` format is
+  /// renditions via [inspectHlsVideoMaster] (live callers assume video
+  /// instead). Any muxed `video/mp4` format is
   /// attached as [YtmStreamInfo.fallbackUrl] (or returned directly with
   /// `hasVideo: true` when no HLS manifest exists).
   static YtmStreamInfo? parsePlayerVideoStream(

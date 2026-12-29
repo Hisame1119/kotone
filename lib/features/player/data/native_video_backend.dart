@@ -300,6 +300,10 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   int _durationMs = 0;
   final _clock = VideoPositionClock();
   final _quality = VideoQualityCoordinator();
+
+  /// Load whose start was already measured, and the measurement still due.
+  int _measuredGeneration = -1;
+  Timer? _startStatsTimer;
   double _volume = 0.85;
   double _speed = 1.0;
   bool _isLive = false;
@@ -447,7 +451,8 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       await controller.initialize();
       DeviceLog.write(
         'video-backend',
-        'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds}',
+        'init ok live=$isLive initMs=${initStopwatch.elapsedMilliseconds} '
+            'sized=${!controller.value.size.isEmpty}',
       );
       if (_disposed || generation != _loadGeneration) {
         await controller.dispose();
@@ -577,6 +582,47 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       }
       _emitState(nextStatus, nextDurationMs);
     }
+    if (nextStatus == PlayerPlaybackStatus.playing) _scheduleStartStats();
+  }
+
+  static const Duration _startStatsDelay = Duration(seconds: 2);
+  static const List<String> _startStatsKeys = [
+    'startupMs',
+    'requests',
+    'transferMs',
+    'segmentMs',
+    'bytes',
+    'stalls',
+    'indicatedBps',
+    'observedBps',
+  ];
+
+  /// Logs once per live load how iOS spent the start (#296). The access log
+  /// is not filled in right away, hence the delay.
+  void _scheduleStartStats() {
+    if (!_isLive || _measuredGeneration == _loadGeneration) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    final generation = _measuredGeneration = _loadGeneration;
+    _startStatsTimer?.cancel();
+    _startStatsTimer = Timer(_startStatsDelay, () async {
+      if (_disposed || generation != _loadGeneration) return;
+      try {
+        final stats = await _iosBackgroundChannel
+            .invokeMapMethod<String, Object?>('startStats');
+        if (_disposed || generation != _loadGeneration || stats == null) return;
+        // Known numbers only, so nothing about the stream can slip through.
+        final parts = [
+          for (final key in _startStatsKeys)
+            if (stats[key] case final num value
+                when value.isFinite && value >= 0)
+              '$key=${value.round()}',
+        ];
+        if (parts.isEmpty) return;
+        DeviceLog.write('video-backend', 'start stats ${parts.join(' ')}');
+      } catch (_) {
+        // A diagnostic only: playback does not depend on it.
+      }
+    });
   }
 
   /// Exposes [_onControllerTick] to unit tests so status-transition logging
@@ -826,6 +872,8 @@ class NativeVideoBackend implements VideoPlaybackBackend {
   }
 
   Future<void> _disposeActiveController() async {
+    _startStatsTimer?.cancel();
+    _startStatsTimer = null;
     final c = _controller;
     final listener = _controllerListener;
     _controller = null;

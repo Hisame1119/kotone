@@ -66,6 +66,7 @@ class StationController extends Notifier<StationState> {
 
   /// Playback generation incremented on every station change/close/handoff.
   int _generation = 0;
+  _StartTiming? _startTiming;
 
   /// In-flight backend release and the [_generation] it started with.
   Future<void>? _pendingRelease;
@@ -219,6 +220,7 @@ class StationController extends Notifier<StationState> {
             'station',
             'playing video=$fromVideo recovery=$_recoveryAttempts',
           );
+          _logStartTiming(video: fromVideo);
           // Before the listeners check the list, to leave this one out.
           ref
               .read(stationAvailabilityProvider.notifier)
@@ -859,6 +861,7 @@ class StationController extends Notifier<StationState> {
       await _stopCurrentStationBackendQuietly();
       if (!ref.mounted || generation != _generation || !_owns) return;
     }
+    final timing = _startTiming = _StartTiming(generation);
 
     state = state.copyWith(
       index: index,
@@ -888,6 +891,7 @@ class StationController extends Notifier<StationState> {
         generation: generation,
         cancelToken: token,
         recovery: recovery,
+        timing: timing,
       );
       if (video == _LiveVideoStart.started ||
           !ref.mounted ||
@@ -960,6 +964,7 @@ class StationController extends Notifier<StationState> {
       _failUnavailable();
       return;
     }
+    timing.markResolved();
     try {
       await _backend.setVolume(ref.read(playerControllerProvider).volume);
       await _backend.setAudioSource(
@@ -969,6 +974,7 @@ class StationController extends Notifier<StationState> {
         isLive: true,
       );
       if (!ref.mounted || generation != _generation || !_owns) return;
+      timing.markPrepared();
       await _backend.play();
     } catch (e) {
       if (!ref.mounted || generation != _generation) return;
@@ -1043,6 +1049,7 @@ class StationController extends Notifier<StationState> {
     required int generation,
     required CancelToken cancelToken,
     required bool recovery,
+    required _StartTiming timing,
   }) async {
     final videoApi = ref.read(ytmVideoStreamApiProvider);
     if (videoApi == null || !_videoBackend.isSupported) {
@@ -1104,6 +1111,7 @@ class StationController extends Notifier<StationState> {
     if (stream == null) {
       return refused ? _LiveVideoStart.refused : _LiveVideoStart.unavailable;
     }
+    timing.markResolved();
 
     _backendSwitchSuppressCount++;
     try {
@@ -1136,6 +1144,7 @@ class StationController extends Notifier<StationState> {
         return _LiveVideoStart.unavailable;
       }
 
+      timing.markPrepared();
       state = state.copyWith(isUsingVideoBackend: true);
     } finally {
       _backendSwitchSuppressCount--;
@@ -1165,6 +1174,18 @@ class StationController extends Notifier<StationState> {
     }
   }
 
+  /// Writes where the wait for the first sound went, once per start.
+  void _logStartTiming({required bool video}) {
+    final timing = _startTiming;
+    _startTiming = null;
+    if (timing == null || timing.generation != _generation) return;
+    DeviceLog.write(
+      'station',
+      'start video=$video resolveMs=${timing.resolveMs} '
+          'prepareMs=${timing.prepareMs} totalMs=${timing.totalMs}',
+    );
+  }
+
   /// Records station history once when playback starts.
   void _recordHistoryOnce() {
     if (_historyRecordedGeneration == _generation) return;
@@ -1183,6 +1204,23 @@ class StationController extends Notifier<StationState> {
       } catch (_) {}
     }());
   }
+}
+
+/// Splits the wait for a station into resolving, preparing and the total,
+/// counted from when the previous one was stopped.
+class _StartTiming {
+  _StartTiming(this.generation);
+
+  final int generation;
+  final Stopwatch _stopwatch = Stopwatch()..start();
+  int resolveMs = 0;
+  int prepareMs = 0;
+
+  int get totalMs => _stopwatch.elapsedMilliseconds;
+
+  void markResolved() => resolveMs = totalMs;
+
+  void markPrepared() => prepareMs = totalMs - resolveMs;
 }
 
 final stationControllerProvider =

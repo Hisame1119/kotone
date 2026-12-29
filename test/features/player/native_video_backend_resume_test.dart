@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_video_backend.dart';
 
 /// A player whose position only moves when the test says so.
@@ -151,8 +152,111 @@ void main() {
     async.elapse(const Duration(seconds: 2));
   }
 
+  /// Calls that act on the player or the session; reading stats does not.
+  Iterable<String> touching() => channelCalls.where((c) => c != 'startStats');
+
   /// Every read, including the plugin's own polling, moves forward.
   List<int?> advancing() => [for (var i = 1; i <= 200; i++) i * 100];
+
+  group('#296: start stats', () {
+    late Object? Function() answer;
+
+    setUp(() {
+      DeviceLog.clearForTest();
+      answer = () => {
+        'startupMs': 1234.6,
+        'requests': 3.0,
+        'observedBps': double.nan,
+        'indicatedBps': -1.0,
+        'uri': 'https://secret.example/a',
+        'bytes': 'https://secret.example/b',
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(policyChannel, (call) async {
+            channelCalls.add(call.method);
+            return call.method == 'startStats' ? answer() : null;
+          });
+    });
+
+    int asked() => channelCalls.where((c) => c == 'startStats').length;
+    List<String> logged() => [
+      for (final line in DeviceLog.dump().split('\n'))
+        if (line.contains('start stats')) line,
+    ];
+    void start(FakeAsync async) {
+      platform.positions = advancing();
+      platform.emitPlaying(true);
+      async.flushMicrotasks();
+    }
+
+    test('are logged once per live load, known numbers only', () {
+      withPlayingVideo((async, backend) {
+        start(async);
+        async.elapse(const Duration(milliseconds: 1900));
+        expect(asked(), 0);
+        async.elapse(const Duration(milliseconds: 200));
+        platform.emitPlaying(false);
+        async.flushMicrotasks();
+        platform.emitPlaying(true);
+        async.elapse(const Duration(seconds: 5));
+        expect(asked(), 1);
+      });
+      expect(
+        logged().single,
+        endsWith('start stats startupMs=1235 requests=3'),
+      );
+      expect(DeviceLog.dump(), isNot(contains('secret.example')));
+    });
+
+    test('are dropped when the station changed meanwhile', () {
+      withPlayingVideo((async, backend) {
+        start(async);
+        async.elapse(const Duration(seconds: 1));
+        unawaited(backend.stop());
+        async.elapse(const Duration(seconds: 5));
+        expect(asked(), 0);
+      });
+      withPlayingVideo((async, backend) {
+        answer = () {
+          unawaited(backend.stop());
+          return {'startupMs': 1.0};
+        };
+        start(async);
+        async.elapse(const Duration(seconds: 3));
+        expect(asked(), 1);
+      });
+      expect(logged(), isEmpty);
+    });
+
+    test('missing or failing stats leave playback alone', () {
+      for (final reply in <Object? Function()>[
+        () => null,
+        () => throw PlatformException(code: 'none'),
+      ]) {
+        withPlayingVideo((async, backend) {
+          answer = reply;
+          start(async);
+          async.elapse(const Duration(seconds: 3));
+          expect(asked(), 1);
+          expect(platform.calls, isEmpty);
+        });
+      }
+      expect(logged(), isEmpty);
+    });
+
+    test('are left out for songs and on Android', () {
+      withPlayingVideo(isLive: false, (async, backend) {
+        start(async);
+        async.elapse(const Duration(seconds: 3));
+        expect(asked(), 0);
+      });
+      withPlayingVideo(target: TargetPlatform.android, (async, backend) {
+        start(async);
+        async.elapse(const Duration(seconds: 3));
+        expect(asked(), 0);
+      });
+    });
+  });
 
   for (final isLive in [true, false]) {
     final kind = isLive ? 'live' : 'normal';
@@ -162,7 +266,7 @@ void main() {
         platform.positions = advancing();
         resume(async, backend);
         expect(platform.calls, isEmpty);
-        expect(channelCalls, isEmpty);
+        expect(touching(), isEmpty);
       });
     });
 
@@ -202,7 +306,7 @@ void main() {
       async.elapse(const Duration(milliseconds: 50));
       resume(async, backend);
       expect(platform.calls, isEmpty);
-      expect(channelCalls, isEmpty);
+      expect(touching(), isEmpty);
     });
   });
 
@@ -335,7 +439,7 @@ void main() {
       unawaited(backend.resumeAfterForeground());
       async.flushMicrotasks();
       expect(platform.count('play'), 1);
-      expect(channelCalls, isEmpty);
+      expect(touching(), isEmpty);
     });
   });
 }
