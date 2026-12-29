@@ -648,6 +648,84 @@ void main() {
         expect(find.byType(AppErrorState), findsNothing);
       },
     );
+
+    testWidgets(
+      'sign-out clears stale remote items and error state and shows sign-in notice',
+      (tester) async {
+        final auth = _FakeAuthController(
+          YtmAuthState(credentials: _accountACreds),
+        );
+        final client = _FakeLibraryYtmClient();
+        client.onFetchLibrary = (_) async => const [
+          YtmShelf(title: 'Account A', items: [_samplePlaylist]),
+        ];
+        client.onFetchPage = (_, _, _) async =>
+            const YtmLibraryPage(items: [_samplePlaylist]);
+
+        await tester.pumpWidget(
+          _buildLibraryScope(client: client, authController: auth),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Night Drive Mix'), findsOneWidget);
+
+        auth.setAuthState(const YtmAuthState());
+        await tester.pumpAndSettle();
+
+        final l10n = AppLocalizations.of(
+          tester.element(find.byType(LibraryScreen)),
+        );
+        expect(find.text('Night Drive Mix'), findsNothing);
+        expect(find.byType(AppErrorState), findsNothing);
+        expect(find.text(l10n.librarySignInNotice), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'failed remote fetch on library tab settles initial remote status so startup splash is not blocked',
+      (tester) async {
+        final client = _FakeLibraryYtmClient();
+        client.onFetchLibrary = (_) async => throw _connectionError();
+        client.onFetchPage = (_, _, _) async => throw _connectionError();
+
+        await tester.pumpWidget(
+          _buildLibraryScope(client: client, isOnline: false),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(LibraryScreen)),
+        );
+        final status = container.read(libraryInitialRemoteStatusProvider);
+        expect(status.settled, isTrue);
+        expect(status.loading, isFalse);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'pull-to-refresh failure on empty screen shows AppErrorState without duplicate transient error toast',
+      (tester) async {
+        final client = _FakeLibraryYtmClient();
+        client.onFetchLibrary = (_) async => const [];
+        client.onFetchPage = (_, _, _) async => throw _connectionError();
+
+        await tester.pumpWidget(_buildLibraryScope(client: client));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('library_account_error')), findsOne);
+
+        final refreshIndicator = tester.widget<RefreshIndicator>(
+          find.byType(RefreshIndicator),
+        );
+        await refreshIndicator.onRefresh();
+        await tester.pump();
+
+        expect(find.byKey(const ValueKey('library_account_error')), findsOne);
+        expect(find.byType(AppGlassMessageSurface), findsNothing);
+      },
+    );
   });
 
   group(
