@@ -108,6 +108,7 @@ class _FakeStationLiveApi
   bool returnLiveVideo = true;
   final Set<String> offAir = {};
   final Set<String> refused = {};
+  bool refusedOnce = false;
   final List<String> availabilityChecks = [];
   Duration liveVideoDelay = Duration.zero;
   Duration liveAudioDelay = Duration.zero;
@@ -148,7 +149,10 @@ class _FakeStationLiveApi
         type: DioExceptionType.cancel,
       );
     }
-    if (refused.contains(videoId)) throw const YtmLiveRefusedException();
+    if (refused.contains(videoId)) {
+      if (refusedOnce) refused.remove(videoId);
+      throw const YtmLiveRefusedException();
+    }
     if (!returnLiveVideo || offAir.contains(videoId)) return null;
     return YtmStreamInfo(
       videoId: videoId,
@@ -3641,20 +3645,26 @@ void main() {
     testWidgets('#104: a refused station asks twice and nothing else', (
       tester,
     ) async {
-      final api = _FakeStationLiveApi()..refused.add(_station1.videoId);
-      final h = await _pumpStationScreen(
-        tester,
-        size: phone,
-        catalog: const [_station1, _station2],
-        customApi: api,
-      );
-      await tester.pump(StationController.resolveRetryDelay);
-      await _pumpFrames(tester, count: 60);
-      expect(stateOf(h).status, StationPlaybackStatus.error);
-      expect(api.liveVideoCalls, [_station1.videoId, _station1.videoId]);
-      expect(api.liveAudioCalls, isEmpty);
-      expect(api.availabilityChecks, isEmpty);
-      await tester.pumpWidget(const SizedBox.shrink());
+      // The second attempt may also fail for another reason.
+      for (final once in [false, true]) {
+        final api = _FakeStationLiveApi()
+          ..refused.add(_station1.videoId)
+          ..refusedOnce = once
+          ..returnLiveVideo = false;
+        final h = await _pumpStationScreen(
+          tester,
+          size: phone,
+          catalog: const [_station1, _station2],
+          customApi: api,
+        );
+        await tester.pump(StationController.resolveRetryDelay);
+        await _pumpFrames(tester, count: 60);
+        expect(stateOf(h).status, StationPlaybackStatus.error);
+        expect(api.liveVideoCalls, [_station1.videoId, _station1.videoId]);
+        expect(api.liveAudioCalls, isEmpty);
+        expect(api.availabilityChecks, isEmpty);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     });
 
     testWidgets('#295: the list is checked once, after playback started', (

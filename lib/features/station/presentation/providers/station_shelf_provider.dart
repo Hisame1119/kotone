@@ -25,10 +25,11 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
 
   int _generation = 0;
   bool _loaded = false;
+  Future<void> _loading = Future.value();
   DateTime? _refetchedAt;
   Future<void>? _inFlight;
 
-  /// Off-air stations reported before the stored ones were loaded.
+  /// Stations known to have ended.
   Set<String> _offAir = const {};
 
   late YtmFeedCacheStore _store;
@@ -43,9 +44,11 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     _loaded = false;
     _refetchedAt = null;
     _inFlight = null;
-    _offAir = const {};
+    _offAir = ref.read(stationAvailabilityProvider);
     _store = ref.watch(ytmFeedCacheStoreProvider);
     _scope = ref.watch(authControllerProvider.select((s) => s.feedCacheScope));
+    // On the web another account keeps the scope.
+    ref.watch(authControllerProvider.select((s) => s.feedRevision));
     final ready = ref.watch(authControllerProvider.select((s) => !s.isLoading));
     if (!ready) return const [];
 
@@ -54,7 +57,7 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
       _offAir = offAir;
       if (_loaded) _set(state);
     });
-    unawaited(_load(_generation));
+    _loading = _load(_generation);
     return const [];
   }
 
@@ -62,7 +65,8 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     final stored = await _store.loadTracks(_scope, _feedKey, maxAge: maxAge);
     if (!ref.mounted || generation != _generation) return;
     _loaded = true;
-    _set(stored ?? const []);
+    // Not saved again: that would extend [maxAge].
+    _set(stored ?? const [], save: false);
     _onHome(ref.read(ytmHomeShelvesProvider));
   }
 
@@ -75,7 +79,7 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   void _remember(List<YtmShelf> shelves) =>
       _set([for (final shelf in shelves) ...shelf.items, ...state]);
 
-  void _set(List<YtmTrack> tracks) {
+  void _set(List<YtmTrack> tracks, {bool save = true}) {
     final seen = <String>{};
     final next = [
       for (final t in tracks)
@@ -87,6 +91,9 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     ].take(maxStations).toList(growable: false);
     if (listEquals(next, state)) return;
     state = next;
+    if (!save || ref.read(authControllerProvider).feedCacheScope != _scope) {
+      return;
+    }
     unawaited(_store.saveTracks(_scope, _feedKey, next));
   }
 
@@ -107,10 +114,12 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
       if (!isCurrent()) return;
       if (shown.any((shelf) => shelf.items.any((t) => t.isStation))) return;
       _refetchedAt = clock();
+      await _loading;
+      if (!isCurrent()) return;
       final fresh = await ref.read(ytmInnerTubeClientProvider).fetchHome();
       if (!isCurrent()) return;
       final before = state.length;
-      if (_loaded) _remember(fresh);
+      _remember(fresh);
       DeviceLog.write(
         'station',
         'shelf refetch added=${state.length - before} known=${state.length}',

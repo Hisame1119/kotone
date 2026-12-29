@@ -4,11 +4,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/features/auth/data/auth_credential_store.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_availability_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_shelf_provider.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_feed_cache_store.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_availability_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
@@ -55,6 +57,47 @@ class _Api implements YtmApiClient, YtmLiveAvailabilityApi {
       throw UnimplementedError(invocation.memberName.toString());
 }
 
+class _SlowClearStore extends YtmFeedCacheStore {
+  Future<void> Function()? afterClear;
+  Completer<void>? loadGate;
+  int trackSaves = 0;
+
+  @override
+  Future<void> clearScope(String scope) async {
+    await super.clearScope(scope);
+    final run = afterClear;
+    afterClear = null;
+    await run?.call();
+  }
+
+  @override
+  Future<List<YtmTrack>?> loadTracks(
+    String scope,
+    String feedKey, {
+    Duration maxAge = const Duration(days: 7),
+  }) async {
+    if (feedKey == 'stations') await loadGate?.future;
+    return super.loadTracks(scope, feedKey, maxAge: maxAge);
+  }
+
+  @override
+  Future<void> saveTracks(String scope, String feedKey, List<YtmTrack> tracks) {
+    if (feedKey == 'stations') trackSaves++;
+    return super.saveTracks(scope, feedKey, tracks);
+  }
+}
+
+class _AuthStore implements AuthCredentialStore {
+  @override
+  Future<YtmAuthCredentials?> load() async => _Auth.account('a').credentials;
+
+  @override
+  Future<void> save(YtmAuthCredentials credentials) async {}
+
+  @override
+  Future<void> clear() async {}
+}
+
 class _Auth extends AuthController {
   static YtmAuthState account(String? id) => YtmAuthState(
     credentials: id == null
@@ -67,10 +110,11 @@ class _Auth extends AuthController {
     isLoading: false,
   );
 
-  @override
-  YtmAuthState build() => account('a');
-
   void use(String? id) => state = account(id);
+
+  /// Another account behind the same scope, as on the web.
+  void switchServerAccount() =>
+      state = state.copyWith(feedRevision: state.feedRevision + 1);
 }
 
 Future<void> _flush() => Future<void>.delayed(const Duration(milliseconds: 20));
@@ -79,15 +123,17 @@ void main() {
   late _Api api;
   late ProviderContainer container;
 
-  ProviderContainer start() {
+  ProviderContainer start({YtmFeedCacheStore? store, bool listen = true}) {
     final c = ProviderContainer(
       retry: (_, _) => null,
       overrides: [
         ytmInnerTubeClientProvider.overrideWithValue(api),
         authControllerProvider.overrideWith(_Auth.new),
+        authCredentialStoreProvider.overrideWithValue(_AuthStore()),
+        if (store != null) ytmFeedCacheStoreProvider.overrideWithValue(store),
       ],
     );
-    c.listen(stationShelfProvider, (_, _) {});
+    if (listen) c.listen(stationShelfProvider, (_, _) {});
     return c;
   }
 
@@ -233,5 +279,90 @@ void main() {
     await container.read(stationAvailabilityProvider.notifier).check('s0');
     await _flush();
     expect(known(), isNot(contains('s0')));
+  });
+
+  test('signing out leaves nothing of the account behind', () async {
+    api.home = [
+      _shelf(['s1']),
+    ];
+    container = start();
+    await _flush();
+    final scope = container.read(authControllerProvider).feedCacheScope;
+    final store = _SlowClearStore();
+    container.dispose();
+    container = start(store: store);
+    await _flush();
+
+    // The answer arrives after the stored stations were deleted, but before
+    // the account is gone.
+    store.afterClear = () async {
+      api.home = [
+        _shelf(['late']),
+      ];
+      await container.read(ytmHomeShelvesProvider.notifier).refresh();
+    };
+    await auth().signOut();
+    await _flush();
+    expect(await store.loadTracks(scope, 'stations'), isNull);
+    expect(await store.loadShelves(scope, 'home'), isNull);
+  });
+
+  test('another account in the same scope starts empty', () async {
+    api.home = [
+      _shelf(['s1']),
+    ];
+    container = start();
+    await _flush();
+    api.home = const [_noStations];
+    await YtmFeedCacheStore().clearAll();
+    auth().switchServerAccount();
+    await _flush();
+    expect(known(), isEmpty);
+  });
+
+  test('stations already known to have ended are not brought back', () async {
+    api.home = [
+      _shelf(['s1', 's2']),
+    ];
+    container = start();
+    await _flush();
+    container.dispose();
+    api
+      ..home = const [_noStations]
+      ..offAir.add('s1');
+    container = start(listen: false);
+    await container.read(stationAvailabilityProvider.notifier).check('s1');
+    container.listen(stationShelfProvider, (_, _) {});
+    await _flush();
+    expect(known(), ['s2']);
+  });
+
+  test('loading does not extend how long the stations are kept', () async {
+    api.home = [
+      _shelf(['s1']),
+    ];
+    container = start();
+    await _flush();
+    container.dispose();
+    final store = _SlowClearStore();
+    api.home = const [_noStations];
+    container = start(store: store);
+    await _flush();
+    expect(known(), ['s1']);
+    expect(store.trackSaves, 0);
+  });
+
+  test('an answer before the stored stations are loaded is used', () async {
+    final store = _SlowClearStore()..loadGate = Completer<void>();
+    container = start(store: store);
+    await _flush();
+    api.home = [
+      _shelf(['s1']),
+    ];
+    final fetched = shelf().ensureFetched();
+    await _flush();
+    store.loadGate!.complete();
+    await fetched;
+    expect(known(), ['s1']);
   });
 }

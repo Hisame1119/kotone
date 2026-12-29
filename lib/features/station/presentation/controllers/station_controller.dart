@@ -1047,10 +1047,10 @@ class StationController extends Notifier<StationState> {
     }
 
     YtmStreamInfo? stream;
+    // Stays set when a later attempt fails for another reason.
     var refused = false;
     for (var attempt = 1; attempt <= resolveAttempts; attempt++) {
       final stopwatch = Stopwatch()..start();
-      refused = false;
       try {
         stream = await videoApi.resolveLiveVideoStream(
           track.videoId,
