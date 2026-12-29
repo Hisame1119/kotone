@@ -1757,6 +1757,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
         initialPositionMs: _stationResumePositionMs,
         sleepSerial: sleepSerial,
       );
+      // Also when the sleep timer ran out meanwhile: the video loads paused, so
+      // that the next play goes on with it instead of the audio only.
       if (ref.mounted &&
           generation == _playbackGeneration &&
           !_casting &&
@@ -2557,7 +2559,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _videoRecovery = null;
     _suppressBackendEvents = true;
-    _awaitingInitialPlayback = true;
+    _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
     _expectedDurationMs = 0;
     _confirmedDuration = const ResolvedDuration.none();
     _lastUserSeekAt = null;

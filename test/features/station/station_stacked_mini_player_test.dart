@@ -14,10 +14,12 @@ import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/audio/local_demo_loader.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
@@ -29,6 +31,7 @@ import 'package:ytm_lyrics_ios/features/station/presentation/widgets/station_min
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
+import 'package:ytm_lyrics_ios/features/ytm/domain/video_pairing_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
@@ -151,6 +154,35 @@ class _FakeApi implements YtmApiClient, YtmLiveStreamApi, YtmVideoStreamApi {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError(invocation.memberName.toString());
+}
+
+/// Also has a music video for every song.
+class _PairedApi extends _FakeApi implements YtmPairingApi {
+  @override
+  Future<YtmStreamInfo?> resolveVideoStream(
+    String videoId, {
+    CancelToken? cancelToken,
+  }) async => _stream(videoId, live: false, video: true);
+
+  @override
+  Future<YtmTrackPairing> resolveTrackPairing(
+    YtmTrack track, {
+    YtmWatchNextResult? watchNext,
+    bool hideExplicit = false,
+    CancelToken? cancelToken,
+  }) async => YtmTrackPairing.paired(
+    songTrack: track,
+    videoTrack: track.copyWith(
+      videoId: 'mv_${track.videoId}',
+      itemType: YtmItemType.video,
+      musicVideoType: YtmMusicVideoType.omv,
+    ),
+    videoOffsetMs: 0,
+    fromOfficialCounterpart: true,
+  );
+
+  @override
+  void clearPairingCache() {}
 }
 
 /// Video backend that holds [stop] until [gate] completes.
@@ -743,6 +775,99 @@ void main() {
       await _settle();
       expect(c.read(playerControllerProvider).isPlaying, isTrue);
     });
+
+    for (final videoMode in const [false, true]) {
+      final mode = videoMode ? 'video' : 'song';
+      test(
+        'running out while the song comes back stays paused ($mode)',
+        () async {
+          final c = start(api: _PairedApi());
+          final player = c.read(playerControllerProvider.notifier);
+          PlayerQueueState state() => c.read(playerControllerProvider);
+          await player.playTrack(_song, queue: const [_song]);
+          await _settle();
+          if (videoMode) {
+            await player.setMediaMode(PlayerMediaMode.video);
+            await runOut();
+            expect(state().isUsingVideoBackend, isTrue);
+          }
+          await c
+              .read(stationControllerProvider.notifier)
+              .openAndPlay(_station1);
+          await _settle();
+          _expectStationPlaying(c);
+
+          final gate = video.gate = Completer<void>();
+          player.setSleepTimer(short);
+          final resume = player.togglePlayPause();
+          await runOut();
+          video.gate = null;
+          final plays = audio.playCallCount + video.playCallCount;
+          gate.complete();
+          await resume;
+          await runOut();
+          _expectStationStopped(c);
+          expect(state().isLoadingStream, isFalse);
+          expect(audio.playCallCount + video.playCallCount, plays);
+
+          // The next play goes on in the same mode.
+          await player.togglePlayPause();
+          await runOut();
+          expect(state().isPlaying, isTrue);
+          expect(state().isUsingVideoBackend, videoMode);
+        },
+      );
+    }
+
+    for (final (label, begin)
+        in <(String, Future<void> Function(PlayerController))>[
+          (
+            'the playback target changes',
+            (p) => p.switchPlaybackTarget(select: () {}, resume: true),
+          ),
+          (
+            'the local demo starts',
+            (p) => p.playLocalDemo(
+              const LoadedLocalDemo(
+                manifest: LocalDemoManifest(
+                  videoId: 'demo',
+                  title: 'Demo',
+                  artist: 'Artist',
+                  audioPath: 'demo.mp3',
+                  lyricsPath: 'demo.lrc',
+                  format: 'lrc',
+                ),
+                rawLyrics: '[00:01.00]Line',
+              ),
+            ),
+          ),
+        ]) {
+      test('running out while $label stays paused', () async {
+        final c = start();
+        final player = c.read(playerControllerProvider.notifier);
+        PlayerQueueState state() => c.read(playerControllerProvider);
+        await player.playTrack(_song, queue: const [_song]);
+        await _settle();
+        await c.read(stationControllerProvider.notifier).openAndPlay(_station1);
+        await _settle();
+        final gate = video.gate = Completer<void>();
+        player.setSleepTimer(short);
+        final done = begin(player);
+        await runOut();
+        video.gate = null;
+        final plays = audio.playCallCount + video.playCallCount;
+        gate.complete();
+        await done;
+        await runOut();
+        expect(c.read(playbackOwnerProvider), PlaybackOwner.song);
+        expect(state().status, PlayerPlaybackStatus.paused);
+        expect(state().isLoadingStream, isFalse);
+        expect(audio.playCallCount + video.playCallCount, plays);
+        await player.togglePlayPause();
+        await _settle();
+        expect(state().isPlaying, isTrue);
+      });
+    }
 
     test('running out while a station takes over leaves both silent', () async {
       final c = start();
