@@ -1971,7 +1971,7 @@ class YtmInnerTubeClient
   );
 
   /// Runs a signed-in request within [timeout]. Null on failure; only a
-  /// cancellation by the caller is thrown.
+  /// cancellation by the caller and [YtmLiveEndedException] are thrown.
   Future<YtmStreamInfo?> _runSignedIn({
     required String label,
     required Duration timeout,
@@ -2009,6 +2009,9 @@ class YtmInnerTubeClient
       );
       diag(timedOut ? 'timeout' : (stream != null ? 'ok' : 'null'));
       return stream;
+    } on YtmLiveEndedException {
+      diag('ended');
+      rethrow;
     } on DioException catch (e) {
       diag('dio-${e.type.name}');
       if (e.type == DioExceptionType.cancel &&

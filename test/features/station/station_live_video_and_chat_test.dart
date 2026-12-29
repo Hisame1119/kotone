@@ -109,6 +109,7 @@ class _FakeStationLiveApi
   bool returnLiveVideo = true;
   final Set<String> offAir = {};
   final Set<String> refused = {};
+  final Set<String> ended = {};
   bool refusedOnce = false;
   final List<String> availabilityChecks = [];
   Duration liveVideoDelay = Duration.zero;
@@ -150,6 +151,7 @@ class _FakeStationLiveApi
         type: DioExceptionType.cancel,
       );
     }
+    if (ended.contains(videoId)) throw const YtmLiveEndedException();
     if (refused.contains(videoId)) {
       if (refusedOnce) refused.remove(videoId);
       throw const YtmLiveRefusedException();
@@ -3742,6 +3744,23 @@ void main() {
         expect(api.availabilityChecks, isEmpty);
         await tester.pumpWidget(const SizedBox.shrink());
       }
+    });
+
+    testWidgets('#104: a station that is over gives way at once', (
+      tester,
+    ) async {
+      final api = _FakeStationLiveApi()..ended.add(_station1.videoId);
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2],
+        customApi: api,
+      );
+      await _pumpFrames(tester, count: 40);
+      expect(api.liveVideoCalls, [_station1.videoId, _station2.videoId]);
+      expect(api.liveAudioCalls, isEmpty);
+      expect(stateOf(h).items, [_station2]);
+      expect(stateOf(h).status, StationPlaybackStatus.playing);
     });
 
     testWidgets('#295: the list is checked once, after playback started', (

@@ -15,6 +15,7 @@ import '../../../core/diagnostics/device_log.dart';
 import 'premium_script_cache.dart';
 import 'signature_decipherer.dart';
 import 'ytm_innertube_parser.dart';
+import 'ytm_live_stream_api.dart';
 
 /// 認証済み WEB_REMIX 経路で Premium 高音質ストリームを解決する。
 ///
@@ -42,7 +43,8 @@ abstract interface class PremiumAudioResolver {
 /// are refused.
 abstract interface class SignedInLiveResolver {
   /// The HLS master of the broadcast [videoId], or null. No credentials are
-  /// part of the result.
+  /// part of the result. Throws [YtmLiveEndedException] when there is no such
+  /// broadcast.
   Future<YtmStreamInfo?> resolveLiveHls(
     String videoId, {
     String? visitorData,
@@ -540,6 +542,9 @@ class PremiumStreamResolver
       final streaming = data?['streamingData'];
       final master = streaming is Map ? streaming['hlsManifestUrl'] : null;
       _log('live playability=$status live=$live hls=${master is String}');
+      if (status == 'ERROR' && !live && master == null) {
+        throw const YtmLiveEndedException();
+      }
       if (status != 'OK' || !live || master is! String || master.isEmpty) {
         return null;
       }
@@ -582,6 +587,8 @@ class PremiumStreamResolver
       if (e.type == DioExceptionType.cancel) rethrow;
       _log('live request failed status=${e.response?.statusCode}');
       return null;
+    } on YtmLiveEndedException {
+      rethrow;
     } catch (e) {
       _log('live failed error=${e.runtimeType}');
       return null;
