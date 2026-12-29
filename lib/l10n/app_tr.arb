@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Çalınabilir şarkı yok",
   "menuPlayNextCount": "{count, plural, one{{count} şarkı sırada çalınacak} other{{count} şarkı sırada çalınacak}}",
   "menuAddedToQueueCount": "{count, plural, one{{count} şarkı sıraya eklendi} other{{count} şarkı sıraya eklendi}}",
+  "menuNotAddedHiddenExplicit": "“{setting}” açık olduğu için eklenmedi",
   "menuNoSavableTracks": "Kaydedilebilecek şarkı yok",
   "menuAllSaved": "Tüm şarkılar zaten kaydedildi",
   "menuDownloadDeletedTitle": "“{title}” indirmesi silindi",

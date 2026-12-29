@@ -34,8 +34,9 @@ enum _LiveVideoStart { started, unavailable, offAir, refused }
 /// Dedicated live station player sharing [AudioBackend] and
 /// [VideoPlaybackBackend] with [PlayerController] under [playbackOwnerProvider].
 class StationController extends Notifier<StationState> {
-  /// Delay after vertical paging stops before auto-playing the settled station.
-  static const Duration settleDelay = Duration(milliseconds: 500);
+  /// How long a station has to stay the shown one before it starts to load, so
+  /// that those flicked past are left out. Every millisecond is waited for.
+  static const Duration settleDelay = Duration(milliseconds: 150);
 
   /// Delay before retrying live stream resolution on transient empty response.
   @visibleForTesting

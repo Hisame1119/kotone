@@ -12,8 +12,10 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../player/presentation/controllers/player_controller.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../player/presentation/widgets/queue_add_feedback.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../domain/ytm_models.dart';
@@ -750,7 +752,16 @@ Future<void> _runAction(
       );
       if (tracks == null) return;
       if (tracks.isEmpty) {
-        notify(l10n.menuNoPlayableTracks);
+        if (action == _CollectionMenuAction.shuffle) {
+          notify(l10n.menuNoPlayableTracks);
+        } else if (context.mounted) {
+          showQueueAddFeedback(
+            presenter,
+            l10n,
+            const QueueAddResult(addedCount: 0),
+            playNext: action == _CollectionMenuAction.playNext,
+          );
+        }
         return;
       }
       final player = container.read(playerControllerProvider.notifier);
@@ -763,11 +774,27 @@ Future<void> _runAction(
             .read(playerOverlayControllerProvider)
             .expand(showLyrics: false);
       } else if (action == _CollectionMenuAction.playNext) {
-        player.enqueueNextAll(tracks);
-        notify(l10n.menuPlayNextCount(tracks.length));
+        final result = player.enqueueNextAll(tracks);
+        if (context.mounted) {
+          showQueueAddFeedback(
+            presenter,
+            l10n,
+            result,
+            playNext: true,
+            duration: result.addedCount > 0 ? const Duration(seconds: 2) : null,
+          );
+        }
       } else {
-        player.addAllToQueue(tracks);
-        notify(l10n.menuAddedToQueueCount(tracks.length));
+        final result = player.addAllToQueue(tracks);
+        if (context.mounted) {
+          showQueueAddFeedback(
+            presenter,
+            l10n,
+            result,
+            playNext: false,
+            duration: result.addedCount > 0 ? const Duration(seconds: 2) : null,
+          );
+        }
       }
     case _CollectionMenuAction.download:
       final tracks = await _resolveTracks(
