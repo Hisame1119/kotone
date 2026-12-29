@@ -213,6 +213,16 @@ abstract interface class YtmTrackLikeCountApi {
   Future<int?> fetchTrackLikeCount(String videoId, {CancelToken? cancelToken});
 }
 
+/// Searches without the account, so that results are not personalised.
+abstract interface class YtmSignedOutSearchApi {
+  /// Always empty on the web, where the proxy adds the account.
+  Future<List<YtmTrack>> searchSignedOut(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  });
+}
+
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
     implements
@@ -226,6 +236,7 @@ class YtmInnerTubeClient
         YtmLiveChatApi,
         YtmPairingApi,
         YtmPodcastApi,
+        YtmSignedOutSearchApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
@@ -564,6 +575,7 @@ class YtmInnerTubeClient
           'contAvailable=$continuationAvailable contPages=$continuationPages '
           'contFailed=$continuationFailed '
           'listenTogether=${shelves.any(_isListenTogetherShelf)} '
+          'more=${shelves.any((s) => _isListenTogetherShelf(s) && s.browseId != null)} '
           // 棚タイトルは出さない（個人化棚では曲名・アーティスト名・
           // 表示名が入り得るため）。件数と真偽値だけを残す。
           'stationItems=$stationItems',
@@ -627,6 +639,7 @@ class YtmInnerTubeClient
 
   /// Searches YouTube Music without any account credentials or signed-in
   /// visitor data so pairing lookups never pollute search history.
+  @override
   Future<List<YtmTrack>> searchSignedOut(
     String query, {
     YtmSearchFilter filter = YtmSearchFilter.songs,
@@ -1614,6 +1627,14 @@ class YtmInnerTubeClient
         forLive: true,
       );
       final stream = result.stream;
+      if (stream == null && resolution.loginRequired) {
+        final signedIn = await _resolveSignedInLive(
+          videoId,
+          resolution,
+          cancelToken,
+        );
+        return signedIn ?? (throw const YtmLiveRefusedException());
+      }
       if (stream == null || !stream.isLive) {
         DeviceLog.write(
           'ytm-live',
@@ -1704,8 +1725,20 @@ class YtmInnerTubeClient
       visitorData: _playerVisitorData,
     );
     try {
-      return await _resolveAnonymousVideoStream(
+      final anonymous = await _resolveAnonymousVideoStream(
         videoId,
+        resolution,
+        requireLive: true,
+      );
+      if (anonymous != null || !resolution.loginRequired) return anonymous;
+      final signedIn = await _resolveSignedInLive(
+        videoId,
+        resolution,
+        cancelToken,
+      );
+      if (signedIn == null) throw const YtmLiveRefusedException();
+      return await _finalizeVideoCandidate(
+        signedIn,
         resolution,
         requireLive: true,
       );
@@ -1713,6 +1746,34 @@ class YtmInnerTubeClient
       if (!e.deadlineExceeded) rethrow;
       DeviceLog.write('ytm-live-video', 'resolve deadline');
       return null;
+    }
+  }
+
+  /// The last resort for a broadcast the anonymous routes were refused for.
+  Future<YtmStreamInfo?> _resolveSignedInLive(
+    String videoId,
+    _AnonymousResolution resolution,
+    CancelToken? cancelToken,
+  ) async {
+    final resolver = _premiumResolver;
+    if (resolver is! SignedInLiveResolver || !_hasUsableCredentials()) {
+      return null;
+    }
+    final live = resolver as SignedInLiveResolver;
+    resolution.pauseDeadline();
+    try {
+      return await _runSignedIn(
+        label: 'signed-in live',
+        timeout: _lastResortTimeout,
+        cancelToken: cancelToken,
+        run: (token) => live.resolveLiveHls(
+          videoId,
+          visitorData: _visitorData,
+          cancelToken: token,
+        ),
+      );
+    } finally {
+      resolution.resumeDeadline();
     }
   }
 
@@ -1892,6 +1953,25 @@ class YtmInnerTubeClient
     String videoId, {
     CancelToken? cancelToken,
     bool lastResort = false,
+  }) => _runSignedIn(
+    label: 'premium lastResort=$lastResort',
+    timeout: lastResort ? _lastResortTimeout : _premiumTimeout,
+    cancelToken: cancelToken,
+    run: (token) => premiumResolver.resolve(
+      videoId,
+      visitorData: _visitorData,
+      cancelToken: token,
+      lastResort: lastResort,
+    ),
+  );
+
+  /// Runs a signed-in request within [timeout]. Null on failure; only a
+  /// cancellation by the caller is thrown.
+  Future<YtmStreamInfo?> _runSignedIn({
+    required String label,
+    required Duration timeout,
+    required CancelToken? cancelToken,
+    required Future<YtmStreamInfo?> Function(CancelToken token) run,
   }) async {
     final premiumToken = CancelToken();
     StreamSubscription<dynamic>? cancelSub;
@@ -1907,28 +1987,21 @@ class YtmInnerTubeClient
     final stopwatch = Stopwatch()..start();
     void diag(String outcome) => DeviceLog.write(
       'ytm-stream',
-      'premium lastResort=$lastResort outcome=$outcome '
+      '$label outcome=$outcome '
           'elapsedMs=${stopwatch.elapsedMilliseconds}',
     );
     try {
       var timedOut = false;
-      final stream = await premiumResolver
-          .resolve(
-            videoId,
-            visitorData: _visitorData,
-            cancelToken: premiumToken,
-            lastResort: lastResort,
-          )
-          .timeout(
-            lastResort ? _lastResortTimeout : _premiumTimeout,
-            onTimeout: () {
-              timedOut = true;
-              if (!premiumToken.isCancelled) {
-                premiumToken.cancel('premium timeout');
-              }
-              return null;
-            },
-          );
+      final stream = await run(premiumToken).timeout(
+        timeout,
+        onTimeout: () {
+          timedOut = true;
+          if (!premiumToken.isCancelled) {
+            premiumToken.cancel('premium timeout');
+          }
+          return null;
+        },
+      );
       diag(timedOut ? 'timeout' : (stream != null ? 'ok' : 'null'));
       return stream;
     } on DioException catch (e) {
@@ -2094,11 +2167,12 @@ class YtmInnerTubeClient
     );
     try {
       // Off the air only when every route agrees. The first unclear answer
-      // (LOGIN_REQUIRED, an error, ...) settles it as unknown.
+      // settles it.
       for (final clientName in const ['VISIONOS', 'IOS', 'IOS_PRODUCER']) {
         await _ensurePlayerVisitorData(resolution);
         final result = await _tryAudioRoute(videoId, clientName, resolution);
         if (result.stream?.isLive ?? false) return YtmLiveAvailability.onAir;
+        if (resolution.loginRequired) return YtmLiveAvailability.refused;
         if (!result.saysOffAir) return YtmLiveAvailability.unknown;
       }
       return YtmLiveAvailability.offAir;
@@ -2364,6 +2438,7 @@ class YtmInnerTubeClient
       // （UNPLAYABLE、LOGIN_REQUIRED 等）。status が無い応答や
       // OK だが format が無い応答は再生不可系に含めない。
       final playabilityUnavailable = statusName != null && statusName != 'OK';
+      if (statusName == 'LOGIN_REQUIRED') resolution.loginRequired = true;
       if (playabilityUnavailable) {
         // 不可応答の visitorData は取り込まず、後段の前に再取得させる。
         _invalidatePlayerVisitorData(resolution, visitorData);
@@ -3407,6 +3482,9 @@ class _AnonymousResolution {
 
   /// 再生不可で無効化され、後段の前に再取得が必要か。
   bool visitorDataNeedsReacquire = false;
+
+  /// Whether a route answered LOGIN_REQUIRED.
+  bool loginRequired = false;
 
   Duration get elapsed => _stopwatch.elapsed;
 

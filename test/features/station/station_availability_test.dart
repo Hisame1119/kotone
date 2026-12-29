@@ -27,6 +27,7 @@ YtmTrack _station(int n) => YtmTrack(
 class _Api implements YtmApiClient, YtmLiveStreamApi, YtmLiveAvailabilityApi {
   final Set<String> offAir = {};
   final Set<String> unknown = {};
+  final Set<String> refused = {};
   final List<String> checks = [];
   final List<String> resolves = [];
   int running = 0;
@@ -44,6 +45,7 @@ class _Api implements YtmApiClient, YtmLiveStreamApi, YtmLiveAvailabilityApi {
     await Future<void>.delayed(checkDelay);
     running--;
     if (unknown.contains(videoId)) return YtmLiveAvailability.unknown;
+    if (refused.contains(videoId)) return YtmLiveAvailability.refused;
     return offAir.contains(videoId)
         ? YtmLiveAvailability.offAir
         : YtmLiveAvailability.onAir;
@@ -55,6 +57,7 @@ class _Api implements YtmApiClient, YtmLiveStreamApi, YtmLiveAvailabilityApi {
     CancelToken? cancelToken,
   }) async {
     resolves.add(videoId);
+    if (refused.contains(videoId)) throw const YtmLiveRefusedException();
     if (offAir.contains(videoId) || unknown.contains(videoId)) return null;
     return YtmStreamInfo(
       videoId: videoId,
@@ -173,18 +176,35 @@ void main() {
       }
     });
 
-    test('checks at most 12 stations, two at a time', () async {
+    test('checks at most 4 stations, one at a time', () async {
       api.checkDelay = const Duration(milliseconds: 1);
       await availability().refresh([for (var i = 0; i < 30; i++) 's$i']);
-      expect(api.checks, hasLength(12));
-      expect(api.mostRunning, 2);
+      expect(api.checks, hasLength(4));
+      expect(api.mostRunning, 1);
+    });
+
+    test('a refusal stops the checks for ten minutes', () async {
+      var now = DateTime(2026, 12, 29);
+      availability().clock = () => now;
+      api.refused.add('station_1');
+      await availability().refresh([for (final t in all) t.videoId]);
+      expect(api.checks, ['station_1']);
+      expect(listed(), hasLength(4));
+
+      now = now.add(const Duration(minutes: 9));
+      await availability().refresh([for (final t in all) t.videoId]);
+      expect(api.checks, hasLength(1));
+
+      api.refused.clear();
+      now = now.add(const Duration(minutes: 2));
+      await availability().refresh([for (final t in all) t.videoId]);
+      expect(api.checks, hasLength(5));
     });
 
     test('gives up after unclear answers in a row', () async {
       api.unknown.addAll([for (var i = 0; i < 30; i++) 's$i']);
       await availability().refresh([for (var i = 0; i < 30; i++) 's$i']);
-      // One more may already be running next to the third.
-      expect(api.checks.length, lessThanOrEqualTo(4));
+      expect(api.checks, hasLength(3));
     });
 
     test('does nothing offline or in low power mode', () async {
@@ -205,7 +225,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 1));
       availability().stopRefresh();
       await refresh;
-      expect(api.checks, hasLength(2));
+      expect(api.checks, hasLength(1));
     });
   });
 
@@ -296,6 +316,20 @@ void main() {
       expect(api.resolves, hasLength(StationController.resolveAttempts));
       expect(station().errorMessage?.kind, AppMessageKind.streamUnavailable);
       expect(listed(), contains('station_1'));
+    });
+
+    test('a refusal is retried once, without asking if it is on air', () async {
+      api.refused.add('station_1');
+      await controller().openAndPlay(_station(1));
+      await _flush();
+      expect(api.resolves, hasLength(StationController.resolveAttempts));
+      expect(api.checks, isEmpty);
+      expect(station().errorMessage?.kind, AppMessageKind.streamUnavailable);
+      expect(listed(), contains('station_1'));
+
+      // Nor does the page add requests now.
+      await availability().refresh(['station_3']);
+      expect(api.checks, isEmpty);
     });
 
     test('the playing station stays listed until it is left', () async {

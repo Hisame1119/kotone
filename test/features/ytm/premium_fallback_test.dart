@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/premium_stream_resolver.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_live_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playback_stream_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
@@ -33,6 +34,43 @@ class _FakePremiumResolver implements PremiumAudioResolver {
   @override
   Future<void> warmUp() async {
     warmUpCalls++;
+  }
+}
+
+class _FakeLiveResolver extends _FakePremiumResolver
+    implements SignedInLiveResolver {
+  _FakeLiveResolver({this.live = true}) : super(null);
+
+  final bool live;
+  int liveCalls = 0;
+  bool hang = false;
+  bool cancelled = false;
+
+  @override
+  Future<YtmStreamInfo?> resolveLiveHls(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    liveCalls++;
+    if (hang) {
+      await cancelToken!.whenCancel;
+      cancelled = true;
+      throw DioException(
+        requestOptions: RequestOptions(path: 'live'),
+        type: DioExceptionType.cancel,
+      );
+    }
+    if (!live) return null;
+    return YtmStreamInfo(
+      videoId: videoId,
+      url: 'https://manifest.example/live.m3u8',
+      mimeType: 'application/vnd.apple.mpegurl',
+      bitrate: 0,
+      isHls: true,
+      isLive: true,
+      headers: const {'User-Agent': 'ua'},
+    );
   }
 }
 
@@ -88,6 +126,7 @@ class _Adapter implements HttpClientAdapter {
   /// true なら匿名の全経路が UNPLAYABLE を返す（Premium 限定曲の再現）。
   final bool unplayable;
   final List<String> clients = [];
+  final List<Map<String, dynamic>> manifestHeaders = [];
 
   @override
   Future<ResponseBody> fetch(
@@ -104,6 +143,14 @@ class _Adapter implements HttpClientAdapter {
         headers: {
           Headers.contentTypeHeader: [Headers.jsonContentType],
         },
+      );
+    }
+    if (options.path.contains('live.m3u8')) {
+      manifestHeaders.add(options.headers);
+      return ResponseBody.fromString(
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,'
+        'CODECS="mp4a.40.2,avc1.4D401E"\nhttps://manifest.example/v.m3u8\n',
+        200,
       );
     }
     final body = options.data as Map;
@@ -167,6 +214,93 @@ YtmStreamInfo _premiumInfo() {
 }
 
 void main() {
+  group('stations refused anonymously', () {
+    const refused = {
+      'VISIONOS': 'LOGIN_REQUIRED',
+      'IOS': 'LOGIN_REQUIRED',
+      'IOS_PRODUCER': 'LOGIN_REQUIRED',
+    };
+    YtmInnerTubeClient build(
+      _Adapter adapter,
+      _FakeLiveResolver resolver, {
+      bool signedIn = true,
+      bool isWeb = false,
+    }) => YtmInnerTubeClient(
+      dio: Dio()..httpClientAdapter = adapter,
+      isWeb: isWeb,
+      credentialsProvider: () => signedIn ? _creds : null,
+      highQualityAudioProvider: () => false,
+      premiumResolver: resolver,
+    );
+    final throwsRefused = throwsA(isA<YtmLiveRefusedException>());
+
+    test('are played through the signed-in route', () async {
+      final adapter = _Adapter(answers: refused);
+      final resolver = _FakeLiveResolver();
+      final client = build(adapter, resolver);
+      final video = await client.resolveLiveVideoStream('vid1');
+      expect(video?.hasVideo, isTrue);
+      expect(video?.isLive, isTrue);
+      expect(adapter.clients, ['VISIONOS', 'IOS', 'IOS_PRODUCER']);
+      // The credentials stay with the player request.
+      final names = [
+        for (final h in [...adapter.manifestHeaders, video!.headers])
+          ...h.keys.map((k) => k.toLowerCase()),
+      ];
+      expect(names, isNot(contains('cookie')));
+      expect(names, isNot(contains('authorization')));
+
+      final audio = await client.resolveLiveAudioStream('vid1');
+      expect(audio?.isLive, isTrue);
+      expect(resolver.liveCalls, 2);
+    });
+
+    test('say so when there is no signed-in route or it fails', () async {
+      final guest = _FakeLiveResolver();
+      final web = _FakeLiveResolver();
+      for (final client in [
+        build(_Adapter(answers: refused), guest, signedIn: false),
+        build(_Adapter(answers: refused), web, isWeb: true),
+        build(_Adapter(answers: refused), _FakeLiveResolver(live: false)),
+      ]) {
+        await expectLater(client.resolveLiveVideoStream('vid1'), throwsRefused);
+        await expectLater(client.resolveLiveAudioStream('vid1'), throwsRefused);
+      }
+      expect(guest.liveCalls + web.liveCalls, 0);
+    });
+
+    test('other failures stay as they were', () async {
+      final resolver = _FakeLiveResolver();
+      final client = build(_Adapter(unplayable: true), resolver);
+      expect(await client.resolveLiveVideoStream('vid1'), isNull);
+      expect(await client.resolveLiveAudioStream('vid1'), isNull);
+      expect(resolver.liveCalls, 0);
+    });
+
+    test('cancelling reaches the signed-in route', () async {
+      final resolver = _FakeLiveResolver()..hang = true;
+      final client = build(_Adapter(answers: refused), resolver);
+      final token = CancelToken();
+      final result = client.resolveLiveVideoStream('vid1', cancelToken: token);
+      final expectation = expectLater(
+        result,
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      while (resolver.liveCalls == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      token.cancel();
+      await expectation;
+      expect(resolver.cancelled, isTrue);
+    });
+  });
+
   test('premium result wins over anonymous path', () async {
     final adapter = _Adapter();
     final premium = _FakePremiumResolver(_premiumInfo());

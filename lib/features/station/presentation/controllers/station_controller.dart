@@ -19,6 +19,7 @@ import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/playback_history_provider.dart';
 import '../../../ytm/data/ytm_live_availability_api.dart';
+import '../../../ytm/data/ytm_live_stream_api.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../domain/station_models.dart';
@@ -26,7 +27,7 @@ import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
 
 /// Outcome of trying to start the live video.
-enum _LiveVideoStart { started, unavailable, offAir }
+enum _LiveVideoStart { started, unavailable, offAir, refused }
 
 /// Dedicated live station player sharing [AudioBackend] and
 /// [VideoPlaybackBackend] with [PlayerController] under [playbackOwnerProvider].
@@ -218,6 +219,10 @@ class StationController extends Notifier<StationState> {
             'station',
             'playing video=$fromVideo recovery=$_recoveryAttempts',
           );
+          // Before the listeners check the list, to leave this one out.
+          ref
+              .read(stationAvailabilityProvider.notifier)
+              .markOnAir(state.loadedVideoId!);
         }
         state = state.copyWith(
           status: StationPlaybackStatus.playing,
@@ -891,12 +896,18 @@ class StationController extends Notifier<StationState> {
         onOffAir();
         return;
       }
+      // The audio would come from the same routes.
+      if (video == _LiveVideoStart.refused) {
+        _failUnavailable();
+        return;
+      }
     }
 
     final api = ref.read(ytmLiveStreamApiProvider);
     YtmStreamInfo? stream;
     for (var attempt = 1; attempt <= resolveAttempts; attempt++) {
       final stopwatch = Stopwatch()..start();
+      var refused = false;
       try {
         stream = await api?.resolveLiveAudioStream(
           track.videoId,
@@ -909,6 +920,10 @@ class StationController extends Notifier<StationState> {
           'resolve failed kind=${e.runtimeType} attempt=$attempt '
               'elapsedMs=${stopwatch.elapsedMilliseconds}',
         );
+        stream = null;
+      } on YtmLiveRefusedException {
+        refused = true;
+        _noteRefused(attempt);
         stream = null;
       } catch (e) {
         DeviceLog.write(
@@ -925,7 +940,7 @@ class StationController extends Notifier<StationState> {
         'resolve empty attempt=$attempt/$resolveAttempts '
             'recovery=$recovery elapsedMs=${stopwatch.elapsedMilliseconds}',
       );
-      if (!wantVideo && attempt == 1) {
+      if (!wantVideo && attempt == 1 && !refused) {
         final offAir = await _isOffAir(track, token);
         if (!ref.mounted || generation != _generation || !_owns) return;
         if (offAir) {
@@ -939,10 +954,7 @@ class StationController extends Notifier<StationState> {
       }
     }
     if (stream == null) {
-      state = state.copyWith(
-        status: StationPlaybackStatus.error,
-        errorMessage: const AppMessage(AppMessageKind.streamUnavailable),
-      );
+      _failUnavailable();
       return;
     }
     try {
@@ -968,6 +980,19 @@ class StationController extends Notifier<StationState> {
         ),
       );
     }
+  }
+
+  void _failUnavailable() {
+    state = state.copyWith(
+      status: StationPlaybackStatus.error,
+      errorMessage: const AppMessage(AppMessageKind.streamUnavailable),
+    );
+  }
+
+  void _noteRefused(int attempt) {
+    if (!ref.mounted) return;
+    DeviceLog.write('station', 'refused attempt=$attempt/$resolveAttempts');
+    ref.read(stationAvailabilityProvider.notifier).noteRefused();
   }
 
   Future<bool> _isOffAir(YtmTrack track, CancelToken cancelToken) async =>
@@ -1022,6 +1047,8 @@ class StationController extends Notifier<StationState> {
     }
 
     YtmStreamInfo? stream;
+    // Stays set when a later attempt fails for another reason.
+    var refused = false;
     for (var attempt = 1; attempt <= resolveAttempts; attempt++) {
       final stopwatch = Stopwatch()..start();
       try {
@@ -1039,6 +1066,10 @@ class StationController extends Notifier<StationState> {
               'elapsedMs=${stopwatch.elapsedMilliseconds}',
         );
         stream = null;
+      } on YtmLiveRefusedException {
+        refused = true;
+        _noteRefused(attempt);
+        stream = null;
       } catch (e) {
         DeviceLog.write(
           'station',
@@ -1052,7 +1083,7 @@ class StationController extends Notifier<StationState> {
       }
       if (stream != null && stream.hasVideo && stream.isLive) break;
       stream = null;
-      if (attempt == 1) {
+      if (attempt == 1 && !refused) {
         final offAir = await _isOffAir(track, cancelToken);
         if (!ref.mounted || generation != _generation || !_owns) {
           return _LiveVideoStart.unavailable;
@@ -1067,7 +1098,9 @@ class StationController extends Notifier<StationState> {
       }
     }
 
-    if (stream == null) return _LiveVideoStart.unavailable;
+    if (stream == null) {
+      return refused ? _LiveVideoStart.refused : _LiveVideoStart.unavailable;
+    }
 
     _backendSwitchSuppressCount++;
     try {

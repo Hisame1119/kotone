@@ -14,19 +14,21 @@ const _station = YtmTrack(
   liveKind: YtmLiveKind.station,
 );
 
-class _SearchApi implements YtmApiClient {
+class _SearchApi implements YtmApiClient, YtmSignedOutSearchApi {
   int searchCalls = 0;
   final Set<YtmSearchFilter> filters = {};
+  final Set<String> words = {};
   List<YtmTrack> results = const [];
 
   @override
-  Future<List<YtmTrack>> search(
+  Future<List<YtmTrack>> searchSignedOut(
     String query, {
     YtmSearchFilter filter = YtmSearchFilter.songs,
     CancelToken? cancelToken,
   }) async {
     searchCalls++;
     filters.add(filter);
+    words.add(query);
     return results;
   }
 
@@ -81,6 +83,7 @@ void main() {
       expect(DeviceLog.dump(), contains('cache=full'));
       // Unfiltered results only yield the top one (#295).
       expect(api.filters, {YtmSearchFilter.videos});
+      expect(api.words, {'ステーション'});
 
       final discovery = container.read(stationSearchDiscoveryProvider.notifier);
       expect(discovery.isRecent, isTrue);

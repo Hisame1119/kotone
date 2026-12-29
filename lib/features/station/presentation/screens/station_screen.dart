@@ -33,6 +33,7 @@ import '../controllers/station_controller.dart';
 import '../controllers/station_live_chat_controller.dart';
 import '../providers/station_availability_provider.dart';
 import '../providers/station_catalog_providers.dart';
+import '../providers/station_shelf_provider.dart';
 import '../widgets/station_action_rail.dart';
 import '../widgets/station_channel_row.dart';
 import '../widgets/station_comments_sheet.dart';
@@ -171,6 +172,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
   bool _visibilitySyncScheduled = false;
   bool? _lastReportedVideoVisible;
   bool _wideChatModalOpen = false;
+
+  /// The stations are still to be checked during this visit.
+  bool _awaitsAvailabilityCheck = false;
   bool? _likeFeedbackLiked;
   int _likeFeedbackSeq = 0;
   Timer? _likeFeedbackTimer;
@@ -228,13 +232,29 @@ class _StationScreenState extends ConsumerState<StationScreen>
       unawaited(
         ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
       );
-      if (widget.isPageVisible) unawaited(refreshStationAvailability(ref));
+      unawaited(ref.read(stationShelfProvider.notifier).ensureFetched());
+      if (widget.isPageVisible) _checkAvailabilityOncePlaying();
       _syncVisibilityNow();
       if (widget.isPageVisible) {
         unawaited(_stationNotifier.ensurePlayingCurrent());
         _syncChatActivation();
       }
     });
+  }
+
+  /// Checks the listed stations once per visit, after one started to play:
+  /// starting it must not compete with the checks.
+  void _checkAvailabilityOncePlaying() {
+    _awaitsAvailabilityCheck = true;
+    _onStationStatus(ref.read(stationControllerProvider).status);
+  }
+
+  void _onStationStatus(StationPlaybackStatus status) {
+    if (!_awaitsAvailabilityCheck || status != StationPlaybackStatus.playing) {
+      return;
+    }
+    _awaitsAvailabilityCheck = false;
+    unawaited(refreshStationAvailability(ref));
   }
 
   @override
@@ -245,6 +265,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (!widget.isPageVisible) {
+          _awaitsAvailabilityCheck = false;
           ref.read(stationAvailabilityProvider.notifier).stopRefresh();
           _likeFeedbackTimer?.cancel();
           if (_likeFeedbackLiked != null) {
@@ -254,7 +275,8 @@ class _StationScreenState extends ConsumerState<StationScreen>
             _chatNotifier.deactivate();
           }
         } else {
-          unawaited(refreshStationAvailability(ref));
+          unawaited(ref.read(stationShelfProvider.notifier).ensureFetched());
+          _checkAvailabilityOncePlaying();
           unawaited(_stationNotifier.ensurePlayingCurrent());
           _syncChatActivation();
           if (_layout == _StationPortraitLayout.expandedDescription) {
@@ -735,6 +757,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<StationPlaybackStatus>(
+      stationControllerProvider.select((s) => s.status),
+      (_, next) => _onStationStatus(next),
+    );
     ref.listen<int>(
       stationControllerProvider.select((s) => s.index),
       (_, next) => _followIndex(next),

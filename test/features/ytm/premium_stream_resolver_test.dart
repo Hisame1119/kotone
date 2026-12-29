@@ -343,6 +343,75 @@ void main() {
       expect(adapter.playerPosts, 4);
     });
 
+    group('live', () {
+      const master =
+          'https://manifest.googlevideo.com/api/manifest/hls_variant'
+          '/expire/1798600000/n/old-n/file/index.m3u8';
+      Map<String, dynamic> live({bool isLive = true, String? url = master}) => {
+        'playabilityStatus': {'status': 'OK'},
+        'videoDetails': {'isLive': isLive},
+        'streamingData': {'hlsManifestUrl': ?url},
+      };
+
+      test('solves n in the path and hands out no credentials', () async {
+        final decipherer = _FakeDecipherer();
+        final info = await _resolver(
+          _Adapter(live),
+          decipherer: decipherer,
+        ).resolveLiveHls('vid1');
+        expect(info!.url, contains('/n/solved-n/file/'));
+        expect(info.isLive && info.isHls, isTrue);
+        expect(info.headers.keys, ['User-Agent']);
+        expect(decipherer.lastSigChallenge, isEmpty);
+      });
+
+      test('returns nothing unless it is live and n can be solved', () async {
+        for (final answer in [
+          live(isLive: false),
+          live(url: null),
+          loginRequired(),
+        ]) {
+          expect(
+            await _resolver(_Adapter(() => answer)).resolveLiveHls('vid1'),
+            isNull,
+          );
+        }
+        expect(
+          await _resolver(
+            _Adapter(live),
+            decipherer: _FakeDecipherer(failFirst: true),
+          ).resolveLiveHls('vid1'),
+          isNull,
+        );
+      });
+
+      test('refusals of stations never pause songs', () async {
+        var answer = loginRequired();
+        final adapter = _Adapter(() => answer);
+        final resolver = _resolver(adapter);
+        for (var i = 0; i < 4; i++) {
+          expect(await resolver.resolveLiveHls('vid1'), isNull);
+        }
+        answer = _premiumResponse();
+        expect(await resolver.resolve('song'), isNotNull);
+      });
+
+      test('a song failure count survives a station success', () async {
+        var answer = loginRequired();
+        final adapter = _Adapter(() => answer);
+        final resolver = _resolver(adapter);
+        await resolver.resolve('song1');
+        answer = live();
+        expect(await resolver.resolveLiveHls('vid1'), isNotNull);
+        answer = loginRequired();
+        await resolver.resolve('song2');
+        // Paused now, for stations as well.
+        final posts = adapter.playerPosts;
+        expect(await resolver.resolveLiveHls('vid1'), isNull);
+        expect(adapter.playerPosts, posts);
+      });
+    });
+
     Map<String, dynamic> directUrlResponse({required bool withN}) => {
       'playabilityStatus': {'status': 'OK'},
       'videoDetails': {'lengthSeconds': '200'},
